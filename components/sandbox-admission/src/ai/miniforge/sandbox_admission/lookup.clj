@@ -59,10 +59,9 @@
                      (= (:caller pointer) (get-in record [:actor :caller]))
                      (= (:key pointer) (get-in record [:request :key]))
                      (access/inspectable? context id record))
-            (if (and (= index (store/confirm-entry! db (address context id) index))
-                     (= row (store/confirm-entry! db k row)))
-              record
-              (registry/refusal :unavailable :unavailable))))))))
+            (anomaly/let-ok [pointer-row (store/confirm-entry! db (address context id) index)
+                             admission (store/confirm-entry! db k row)]
+              (if (= [index row] [pointer-row admission]) record (registry/refusal :unavailable :unavailable)))))))))
 
 (defn ^{:stratum 1} publish! [db context request {:keys [operation-id] :as result}]
   (if (and (uuid? operation-id)

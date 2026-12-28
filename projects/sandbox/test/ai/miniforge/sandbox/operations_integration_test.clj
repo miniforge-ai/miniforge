@@ -57,7 +57,7 @@
                settings #(store/entries (open))))
       (finally (doseq [f (reverse (file-seq root))] (Files/delete (.toPath f)))))))
 
-(defn- ^{:stratum 0} failing-pin [pin expected domain fault db identity]
+(defn- ^{:stratum 0} failing-pin [pin expected domain [stage fault] db identity]
   (let [backing (pin db identity)
         kind (if (#{:outage :decode} fault) :unavailable :fault)
         failed (anomaly/anomaly kind "private" {:ledger/operation fault})]
@@ -69,17 +69,19 @@
         (probe-pinned! [_] (store/probe-pinned! backing))
         store/LedgerStore
         (read-entry [_ k]
-          (if (and (#{:outage :read :decode} fault) (= domain (first k))) failed (store/read-entry backing k)))
+          (if (and (= :read stage) (= domain (first k))) failed (store/read-entry backing k)))
         store/ConfirmEntry
         (confirm-entry! [_ k row]
-          (if (and (= :confirm fault) (= domain (first k))) failed (store/confirm-entry! backing k row)))))))
+          (if (and (= :confirm stage) (= domain (first k)))
+            (if (= :changed fault) {} failed)
+            (store/confirm-entry! backing k row)))))))
 
 (defn- ^{:stratum 0} read-command [id suffix]
   (assoc (dissoc command :mutation) :read {:path (str "/v1/operations/" id suffix) :version "1.0"}))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(deftest ^{:stratum 1} refuse-before-admission
+(deftest ^{:stratum 1} test-refuse-before-admission
   (exercise!
    (fn [call! settings records]
      (doseq [bad [(assoc command :principal (random-uuid)) (assoc command :caller "other") (assoc command :tenant (random-uuid))
@@ -103,18 +105,19 @@
         hidden (assoc-in settings [:context :snapshot] (permissions []))
         denied (assoc settings :allow? #(not (contains? % "tenantId")))]
     (is (uuid? id))
-    (with-redefs [ledger/pin-store (partial failing-pin ledger/pin-store expected :sandbox/standalone :outage)]
+    (with-redefs [ledger/pin-store (partial failing-pin ledger/pin-store expected :sandbox/standalone [:read :outage])]
       (is (= {:status 503} (call! settings command))))
     (doseq [suffix ["" "/events"]]
       (is (= 200 (:status (call! settings (read-command id suffix)))))
       (is (= {:status 404} (call! settings (read-command (random-uuid) suffix))))
-      (doseq [domain [:sandbox/standalone :sandbox/create-lookup] fault [:read :confirm :decode]]
-        (with-redefs [ledger/pin-store (partial failing-pin ledger/pin-store expected domain fault)]
-          (when (= fault :confirm) (is (= {:status 404} (call! hidden (read-command id suffix)))))
+      (doseq [domain [:sandbox/standalone :sandbox/create-lookup]
+              [stage fault :as mode] [[:read :fault] [:read :decode] [:confirm :fault] [:confirm :decode] [:confirm :changed]]]
+        (with-redefs [ledger/pin-store (partial failing-pin ledger/pin-store expected domain mode)]
+          (when (= stage :confirm) (is (= {:status 404} (call! hidden (read-command id suffix)))))
           (is (= {:status 404} (call! denied (read-command id suffix))))
           (is (= {:status (if (= :decode fault) 404 503)} (call! settings (read-command id suffix)))))))))
 
-(deftest ^{:stratum 1} lost-store-generation-during-replay
+(deftest ^{:stratum 1} test-lost-store-generation-during-replay
   (exercise!
    (fn [call! settings _]
      (let [id (:operation-id (call! settings command))
@@ -132,7 +135,7 @@
        (is (uuid? id))
        (is (= {:status 503} (with-redefs [ledger/pin-store replace!] (call! settings request))))))))
 
-(deftest ^{:stratum 1} recover-after-admission-and-fence-replay
+(deftest ^{:stratum 1} test-recover-after-admission-and-fence-replay
   (exercise!
    (fn [call! settings records]
      (is (= {:status 503} (call! (assoc-in settings [:journal :gate] (Semaphore. 0)) command)))
@@ -189,7 +192,7 @@
        (is (= accepted (call! reader command)))
        (is (= 2 (count (records))))))))
 
-(deftest ^{:stratum 1} signed-create-and-replay-through-installed-routes
+(deftest ^{:stratum 1} test-signed-create-and-replay-through-installed-routes
   (exercise!
    (fn [call! settings records]
      (let [root (.getParent (.toPath (java.io.File. (get-in settings [:journal :directory]))))
@@ -230,7 +233,7 @@
              (reset! current false)
              (is (= 401 (first (send! [:status id])))))))))))
 
-(deftest ^{:stratum 1} policy-unavailable-before-lookup
+(deftest ^{:stratum 1} test-policy-unavailable-before-lookup
   (exercise!
    (fn [call! settings records]
      (let [id (:operation-id (call! settings command))
@@ -254,7 +257,7 @@
          (is (= {:status 404} (call! (assoc-in settings [:context :checker] (constantly :deny)) request))))
        (is (= 2 (count (records))))))))
 
-(deftest ^{:stratum 1} replay-before-first-observation
+(deftest ^{:stratum 1} test-replay-before-first-observation
   (exercise!
    (fn [call! settings records]
      (is (= {:status 503} (call! (assoc-in settings [:journal :gate] (Semaphore. 0)) command)))
@@ -281,7 +284,7 @@
               (mapv (juxt #(get % "position") #(get % "occurredAt") #(get % "recordedAt"))
                     (get-in (call! later resume) [:projection :events]))))))))
 
-(deftest ^{:stratum 1} bounded-provisioning-pages
+(deftest ^{:stratum 1} test-bounded-provisioning-pages
   (exercise!
    (fn [call! settings _]
      (let [id (:operation-id (call! settings command))
@@ -314,7 +317,7 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(deftest ^{:stratum 2} unavailable-admission-entry-during-replay
+(deftest ^{:stratum 2} test-unavailable-admission-entry-during-replay
   (exercise! check-admission-faults!))
 
-(comment (unavailable-admission-entry-during-replay))
+(comment (test-unavailable-admission-entry-during-replay))

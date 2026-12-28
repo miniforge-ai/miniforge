@@ -82,7 +82,7 @@
       (is (= :forbidden (replay/snapshot custody context state {:state "failed"} (hide field)))))
     (is (= :forbidden (replay/page custody context state nil (hide :nextCursor))))))
 
-(deftest ^{:stratum 0} refuse-before-shrinking-a-restricted-page
+(deftest ^{:stratum 0} test-refuse-before-shrinking-a-restricted-page
   (let [long-ref (apply str (repeat 256 "a"))
         event #(-> (fixture/next-event %)
                    (assoc "producer" long-ref "sourceEnvironmentId" "source" "environmentId" "destination")
