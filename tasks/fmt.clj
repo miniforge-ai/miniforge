@@ -20,6 +20,7 @@
    [babashka.fs :as fs]
    [babashka.process :as p]
    [clojure.string :as str]
+   [commit-budget]
    [fmt-wrap]
    [staged]
    [task-messages :as msg]))
@@ -100,21 +101,27 @@
 (defn ^{:stratum 2} md-staged
   "Format the staged Markdown: fix and restage each fully staged file
    (`fix-md!`), and only check one with changes left unstaged
-   (`check-md-only!`)."
+   (`check-md-only!`). Mid-merge it formats and checks nothing
+   (`commit-budget/merge-in-progress?`), as `lint/stratum-staged` and
+   `bb commit-budget` do: a merge stages every file the merged-in branch
+   brings, which its own PR already formatted, and fixing them would put
+   changes the merging author never made into the merge commit."
   []
-  (let [md-files (->> (staged-by-ext ".md")
-                      ;; Markdown under test-resources/ or fixtures/ is DATA —
-                      ;; verbatim copies of a generator's output that tests
-                      ;; parse. Wrapping it breaks the verbatim property and
-                      ;; can split a frontmatter value across lines, corrupting
-                      ;; what the fixture exists to pin. Prose formatting is
-                      ;; for prose.
-                      (remove #(re-find #"(?i)(^|/)(test-resources|fixtures?)/" %)))]
-    (if (seq md-files)
-      (let [dirty (staged/unstaged)]
-        (println "📝 Formatting" (count md-files) "Markdown file(s)...")
-        (when-let [partly (seq (filter dirty md-files))]
-          (check-md-only! partly))
-        (when-let [whole (seq (remove dirty md-files))]
-          (fix-md! whole)))
-      (println "✓ No Markdown files to format"))))
+  (if (commit-budget/merge-in-progress?)
+    (println (msg/t :fmt/merge-skipped))
+    (let [md-files (->> (staged-by-ext ".md")
+                        ;; Markdown under test-resources/ or fixtures/ is DATA —
+                        ;; verbatim copies of a generator's output that tests
+                        ;; parse. Wrapping it breaks the verbatim property and
+                        ;; can split a frontmatter value across lines, corrupting
+                        ;; what the fixture exists to pin. Prose formatting is
+                        ;; for prose.
+                        (remove #(re-find #"(?i)(^|/)(test-resources|fixtures?)/" %)))]
+      (if (seq md-files)
+        (let [dirty (staged/unstaged)]
+          (println "📝 Formatting" (count md-files) "Markdown file(s)...")
+          (when-let [partly (seq (filter dirty md-files))]
+            (check-md-only! partly))
+          (when-let [whole (seq (remove dirty md-files))]
+            (fix-md! whole)))
+        (println "✓ No Markdown files to format")))))

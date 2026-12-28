@@ -27,7 +27,7 @@ on:
         required: false
         default: 'Manual refresh'
 
-# GITHUB_TOKEN only checks out. The PR is pushed and opened with a GitHub
+# GITHUB_TOKEN only checks out. The PR is pushed and opened with a ci-bot-write
 # App token (see "Generate GitHub App token"): this repo does not let
 # GITHUB_TOKEN open pull requests, and a PR opened by GITHUB_TOKEN would
 # not trigger the pull_request workflows its required checks come from.
@@ -153,10 +153,12 @@ jobs:
         id: app-token
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
-          client-id: ${{ secrets.HOMEBREW_APP_ID }}
-          private-key: ${{ secrets.HOMEBREW_APP_PRIVATE_KEY }}
+          client-id: ${{ secrets.CI_BOT_WRITE_APPID }}
+          private-key: ${{ secrets.CI_BOT_WRITE_PEM }}
           owner: miniforge-ai
           repositories: miniforge
+          permission-contents: write
+          permission-pull-requests: write
 
       - name: Open pull request
         if: steps.diff.outputs.changed == 'true'
