@@ -1,0 +1,43 @@
+;; Git config keys that make git run a program, or load config that can.
+;; Taken from the keys the git 2.48.1 man pages document, plus the command
+;; of a configured hook. Each entry is a regex over the whole key, written
+;; lowercase, since `git config --list` and `--get-regexp` lowercase the
+;; section and name, and in the syntax POSIX extended regexes and Java
+;; share: the host git guard hands the joined list to `git config
+;; --get-regexp`, and the fix loop matches keys against it in Java.
+{:command-config/keys
+ [;; core programs and hooks
+  "core\\.(hookspath|fsmonitor|sshcommand|askpass|gitproxy|pager|editor|alternaterefscommand)"
+  "gc\\.recentobjectshook"
+  "uploadpack\\.packobjectshook"
+  "hook\\.(.*\\.)?command"
+  ;; config that loads more config
+  "include\\.path"
+  "includeif\\..*\\.path"
+  ;; editors, pagers, and aliases
+  "sequence\\.editor"
+  "pager\\..*"
+  "alias\\..*"
+  "interactive\\.difffilter"
+  ;; credentials and signing
+  "credential\\.(.*\\.)?helper"
+  "gpg\\.(.*\\.)?program"
+  "gpg\\.ssh\\.defaultkeycommand"
+  ;; content drivers
+  "filter\\..*\\.(clean|smudge|process)"
+  "diff\\.external"
+  "diff\\..*\\.(command|textconv)"
+  "merge\\..*\\.driver"
+  "(difftool|mergetool)\\..*\\.(cmd|path)"
+  "tar\\..*\\.command"
+  ;; transport
+  "remote\\..*\\.(uploadpack|receivepack|vcs)"
+  ;; viewers and other tools
+  "man\\.viewer"
+  "(man|browser)\\..*\\.(cmd|path)"
+  "(web|help|instaweb)\\.browser"
+  "instaweb\\.httpd"
+  "guitool\\..*\\.cmd"
+  "trailer\\..*\\.(command|cmd)"
+  "imap\\.tunnel"
+  "sendemail\\.(.*\\.)?(tocmd|cccmd|headercmd|sendmailcmd|smtpserver)"]}
