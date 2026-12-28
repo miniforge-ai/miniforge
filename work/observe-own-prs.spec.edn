@@ -61,7 +61,7 @@
   :theme :dogfood-resilience
   :rationale "A run's monitor can fix and push to PRs it never opened, including other sessions' PRs under the same account."
   :blocks []
-  :blocked-by []}
+  :blocked-by ["observe-phase-layer-budget.spec.edn"]}
 
  :normative-refs
  {:primary "specs/normative/N5-delta-4-automation-edge-correlator.md §4.2.1"

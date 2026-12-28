@@ -12,6 +12,9 @@
 now describes the third alone: the observe phase passes its run's PR numbers
 to the PR monitor.
 
+A new spec, `work/observe-phase-layer-budget.spec.edn`, blocks it. It splits
+the observe phase's namespace, which no commit can touch as it is.
+
 ## Motivation
 
 A work spec is the planner's and the implementer's main context. A task that
@@ -42,8 +45,18 @@ watches every open PR its account authored.
    removed. Their tests are on `main`. The two observe-phase criteria stay,
    unchanged.
 
-Title, priority, theme, normative refs and workflow type are unchanged, so
-`work/QUEUE.md` is unchanged.
+6. `:blocked-by` names `observe-phase-layer-budget.spec.edn`.
+7. `work/observe-phase-layer-budget.spec.edn` is new. `observe_phase.clj` has
+   five layers on `main`, and `bb lint:stratum` rejects a staged namespace
+   with more than three. The spec moves definitions to new namespaces, with
+   no change in behaviour.
+8. `work/QUEUE.md` is regenerated. It lists the new spec and marks
+   `observe-own-prs` as blocked.
+
+Dogfood run `96ba417e` (2026-12-27) showed the block. It implemented the
+remaining task in `observe_phase.clj`, and its implement and verify phases
+passed. The `:lint` gate excuses a finding the base commit has too. The
+pre-commit hook does not, so the change could not be committed.
 
 ## Testing Plan
 
@@ -53,6 +66,11 @@ Title, priority, theme, normative refs and workflow type are unchanged, so
 3. Each statement about the code was checked against `main`:
    `resolve-monitor-config`, `step-monitor-loop!`, `poll-prs` and
    `pr-info->worklist-entry`.
+4. The new spec's statements were checked the same way: the five `Layer`
+   headings of `observe_phase.clj`, the definitions it names, and
+   `config/phase/namespaces.edn`.
+5. `bb lint:stratum` over the run's staged change reported SL003 for
+   `observe_phase.clj`.
 
 ## Deployment Plan
 
@@ -63,10 +81,10 @@ No deployment steps. Only a work spec changes.
 1. [#3341](https://github.com/miniforge-ai/miniforge/pull/3341) and
    [#3355](https://github.com/miniforge-ai/miniforge/pull/3355) are the two
    merged tasks.
-2. The remaining task is the next dogfood run's input.
+2. The split is the next dogfood run's input, then the remaining task.
 
 ## Checklist
 
 1. No task that is still open was dropped.
 2. No statement about the code is out of date.
-3. `work/QUEUE.md` needs no change.
+3. `work/QUEUE.md` is regenerated.

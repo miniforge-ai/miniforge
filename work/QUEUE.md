@@ -36,7 +36,7 @@ Make miniforge capable of running miniforge without paying for
 | blocker | ● | dogfood-resilience | `workflow-resume-restore-failure-escalates.spec.edn` — Workflow resume — a failed local workspace restore stops the run instead of continuing without an environment | correctness+tokenconservation+dogfoodenabler |
 | blocker | ● | dogfood-resilience | `worktree-persistence-scratch-branch.spec.edn` — Persist worktrees outside /tmp + scratch-branch commits on every write | dogfoodenabler |
 | high | ● | dogfood-resilience | `already-done-claims-run-named-tests.spec.edn` — Already-done claims name a test per acceptance criterion, and verify runs exactly those tests | correctness+dogfoodenabler |
-| high | ● | dogfood-resilience | `observe-own-prs.spec.edn` — The observe phase's PR monitor acts only on the PRs its run opened | correctness+safety |
+| high | ● | dogfood-resilience | `observe-phase-layer-budget.spec.edn` — The observe phase's namespace fits the three-layer budget | correctness+dogfoodenabler |
 | high | ● | dogfood-resilience | `pedestal-interceptor-chain.spec.edn` — Pedestal-style interceptor chain for phase lifecycle | correctness+dogfoodenabler |
 | high | ● | dogfood-resilience | `phase-transition-graph-validator.spec.edn` — Phase transition graph validator — static checks over phase EDN configs | correctness+observation+dogfoodenabler |
 | high | ● | dogfood-resilience | `planner-convergence-and-artifact-submission.spec.edn` — Planner convergence — cached web tools, planner diagnostics, plan.edn tests | correctness+observation+tokenconservation+dogfoodenabler |
@@ -44,6 +44,7 @@ Make miniforge capable of running miniforge without paying for
 | high | ● | dogfood-resilience | `workflow-dependency-declarations.spec.edn` — Workflow dependency declarations — supervisor sequencing + DAG dependencies | dogfoodenabler |
 | blocker | ○ | dogfood-resilience | `workflow-phase-checkpoint-and-resume.spec.edn` — Workflow phase checkpoint + resume | tokenconservation+dogfoodenabler |
 | blocker | ○ | dogfood-resilience | `workflow-resume-fsm-advance-investigation.spec.edn` — Workflow resume — make FSM advance from production checkpoints, not just synthetic ones | observation+tokenconservation+dogfoodenabler |
+| high | ○ | dogfood-resilience | `observe-own-prs.spec.edn` — The observe phase's PR monitor acts only on the PRs its run opened | correctness+safety |
 | high | ○ | dogfood-resilience | `phase-boundary-contracts.spec.edn` — Phase boundary contracts — declare + enforce :phase/input-schema/:phase/output-schema (Ixi pattern, re-derived) | correctness+observation+dogfoodenabler |
 
 ## Theme — Independent Miniforge Sandbox (`sandbox`, status: planned)
