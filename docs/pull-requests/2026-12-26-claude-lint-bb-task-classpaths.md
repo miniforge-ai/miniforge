@@ -93,6 +93,9 @@ On the round where the doctor command still required the component directly,
      output a require left without a line end does not run into the map. It
      then prints the exception and each of its causes to stderr as one EDN
      map under `:bb-task-classpath/failure`, and exits 1.
+   - The `catch` binds the printer's settings, as code the require loaded may
+     have set their roots. With `*print-dup*` set, the map would print as
+     `#=(...)`, which EDN cannot read.
    - Each cause in that map is its message and, as text, the `:file` its data
      names. A file held as an object, such as a `java.io.File`, would print
      as a tagged literal that EDN cannot read.
@@ -151,6 +154,7 @@ remedy line of item 3.
   - a read error's message and the file its data names
   - the failure map among other output, printed twice, or after output a
     require left without a line end, and output with no failure map
+  - the failure map after loaded code set the printer's roots
   - a logged `Could not locate` error before a failure map that names no
     namespace, which adds no remedy or hint line
   - a message that spans lines or spells out a `\n` on one line
@@ -237,6 +241,8 @@ change. Run miniforge from a checkout that includes #3482.
       with regression tests
 - [x] Failure map on its own line after output with no line end, with a
       regression test
+- [x] Failure map readable after loaded code set the printer's roots, with
+      a regression test
 - [x] Paths relative to the checkout
 - [x] Report lines from the system catalog
 - [x] Gate report of failures only, compared line for line, with regression

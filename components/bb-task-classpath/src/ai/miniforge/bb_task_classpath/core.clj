@@ -85,8 +85,9 @@
                   (cause-data# [cause#] {:message (ex-message cause#)
                                          :file    (file-text# cause#)})
                   (chain-data# [e#] (mapv cause-data# (take-while some? (iterate ex-cause e#))))]
-            (binding [*out*                  *err*
-                      *print-namespace-maps* false]
+            ;; Bound, not left to their roots: code the require loaded may have set them.
+            (binding [*out* *err* *print-namespace-maps* false *print-length* nil *print-level* nil
+                      *print-readably* true *print-meta* false *print-dup* false]
               (println)
               (prn {~failure/failure-key (chain-data# failure#)}))
             (System/exit 1)))))))

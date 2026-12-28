@@ -152,10 +152,13 @@
      :source    source}))
 
 (def ^{:stratum 0} divided-file
-  "A source whose load prints to stderr with no line end, then throws with no
-   data or file: its namespace, path under check-src, message and content."
+  "A source whose load sets the printer's *print-dup* and *print-readably*
+   roots, prints to stderr with no line end, then throws with no data or
+   file: its namespace, path under check-src, message and content."
   {:ns 'a.divided :path "a/divided.clj" :message "Divide by zero"
-   :source "(ns a.divided)\n(binding [*out* *err*] (print \"no line end\") (flush))\n(/ 1 0)\n"})
+   :source (str "(ns a.divided)\n(alter-var-root #'*print-dup* (constantly true))\n"
+                "(alter-var-root #'*print-readably* (constantly false))\n"
+                "(binding [*out* *err*] (print \"no line end\") (flush))\n(/ 1 0)\n")})
 
 (defn ^{:stratum 0} failure-output
   "What a check's child prints to stderr for a failure whose exception
@@ -377,7 +380,7 @@
         (is (str/includes? findings (task-cause (pr-str [(:message object-file) (str check-src "/" (:path object-file))]))))))
     (delete-tree! missing)
     (delete-tree! unreadable)
-    (testing "and of an exception with no data, after output with no line end, naming the file that threw it, so the error moved to another file changes the line"
+    (testing "and of an exception with no data, after printer roots changed and output with no line end, naming the file that threw it, so the error moved to another file changes the line"
       (is (str/includes? (findings-of no-data) (task-cause (pr-str [(:message divided-file) (str check-src "/" (:path divided-file))])))))
     (delete-tree! object-data)
     (delete-tree! no-data)))
