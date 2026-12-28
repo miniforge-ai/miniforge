@@ -56,13 +56,19 @@ A cancelled pipeline run must leave no process behind, also when the process tha
 
 1. `recorded-test` (new), with real processes:
    1. A command does not run before its process is recorded, and never runs when the record is refused or throws.
-   2. A recorded process is stopped with the one it started, and a second stop finds nothing to do.
-   3. A process with the same pid and another start time is left alone, as is one whose start time is unknown.
-   4. A record read back from EDN, with a `Date` start time, still stops its process.
-   5. A command recorded only after its deadline, or once the thread was interrupted, never runs.
-   6. A stop that leaves the held shell running says so beside `:not-recorded`.
-2. `config-test`: a margin above 5000 ms is refused when the config loads.
-3. The existing tests of `run-bounded`, `stop-tree!` and `stop-group!` are unchanged.
+   2. A command recorded only after its deadline, or once the thread was interrupted, never runs.
+   3. A stop that leaves the held shell running says so beside `:not-recorded`.
+   4. Which pids a stop never looks for, and which start times count as the same.
+2. `recorded-integration-test` (new), in `projects/miniforge/test`, since each test takes a stop's grace or a JVM of
+   its own:
+   1. A recorded process is stopped with the one it started, and a second stop finds nothing to do.
+   2. A process with the same pid and another start time is left alone, as is one whose start time is unknown.
+   3. A helper JVM is killed while its command is still held: the command never runs.
+   4. A helper JVM is killed after its command ran: the command and its child outlive it. This JVM reads the record
+      back from the file, where the start time is a `Date`, and stops both.
+3. `run-test`: a held command runs in the environment given as `:env`.
+4. `config-test`: a margin above 5000 ms is refused when the config loads.
+5. The other tests of `run-bounded`, `stop-tree!` and `stop-group!` pass as before.
 
 ## Related Issues
 

@@ -16,15 +16,14 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.subprocess.recorded-test
-  "A command that runs only once its process is written down, and the stop
-   of a process by what was written down. Every process that is signalled
-   here is a child that the test started."
+  "A command that runs only once its process is written down. The stops by
+   what was written down are in the project's recorded-integration-test.
+   Every process that is signalled here is a child that the test started."
   (:require
-   [ai.miniforge.subprocess.group-fixtures :refer [clean-up! grace-ms handles printed-pids start!]]
+   [ai.miniforge.subprocess.group-fixtures :refer [grace-ms handles outliving-s]]
    [ai.miniforge.subprocess.interface :as sut]
    [ai.miniforge.subprocess.recorded :as recorded]
    [ai.miniforge.subprocess.termination :as termination]
-   [clojure.edn :as edn]
    [clojure.java.io :as io]
    [clojure.test :refer [deftest is testing]])
   (:import
@@ -47,17 +46,6 @@
 (defn- ^{:stratum 0} alive? [{:keys [pid]}]
   (boolean (some #(.isAlive ^ProcessHandle %) (handles [pid]))))
 
-(defn- ^{:stratum 0} with-tree
-  "Call `f` with what names a process of the test's own, and the pid of the
-   one that it started."
-  [f]
-  (let [process (start! ["sh" "-c" "sleep 600 & echo $!; wait"])
-        child   (first (printed-pids process 1))]
-    (try
-      (f (recorded/recorded process) child)
-      (finally
-        (clean-up! (handles [child (.pid process)]))))))
-
 (deftest ^{:stratum 0} test-start-times-read-back-as-dates-compare-as-instants
   (let [start (Instant/now)
         date  #(Date/from (.plusMillis start (long %)))]
@@ -77,7 +65,7 @@
   (let [stop-tree! termination/stop-tree!]
     (with-redefs [termination/stop-tree! (fn [process grace-ms] (stop-tree! process grace-ms) false)]
       (is (= {:outcome :timed-out :left-running? true}
-             (dissoc (sut/run-bounded ["sleep" "600"] {:timeout-ms 1}) :out :err))))))
+             (dissoc (sut/run-bounded ["sleep" (str outliving-s)] {:timeout-ms 1}) :out :err))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -99,35 +87,6 @@
   ([dir record! timeout-ms]
    (sut/run-bounded ["sh" "-c" "echo \"$1\"; touch ran" "script" "two words"]
                     {:dir dir :timeout-ms timeout-ms :grace-ms grace-ms :record! record!})))
-
-(deftest ^{:stratum 1} test-a-recorded-process-is-stopped-with-what-it-started
-  (with-tree
-    (fn [recorded child]
-      (is (= {:stopped? true} (sut/stop-recorded! recorded grace-ms)))
-      (is (= [false false] (mapv alive? [recorded {:pid child}])))
-      (testing "and stopping it again finds nothing to do"
-        (is (= {:stopped? true} (sut/stop-recorded! recorded grace-ms)))))))
-
-(deftest ^{:stratum 1} test-another-process-with-the-same-pid-is-left-alone
-  (with-tree
-    (fn [recorded _child]
-      (is (= {:stopped? true} (sut/stop-recorded! (update recorded :start #(.minusSeconds ^Instant % 3600)) grace-ms)))
-      (is (alive? recorded))
-      (testing "as is one that nobody can tell from it"
-        (is (= {:stopped? false :refused :start-unknown}
-               (sut/stop-recorded! (assoc recorded :start nil) grace-ms)))
-        (is (alive? recorded)))
-      (testing "but a start time that a corrected clock moved a little is still its own"
-        (is (= {:stopped? true} (sut/stop-recorded! (update recorded :start #(.plusMillis ^Instant % 1500)) grace-ms)))
-        (is (not (alive? recorded)))))))
-
-(deftest ^{:stratum 1} test-a-record-read-back-from-edn-still-stops-its-process
-  (with-tree
-    (fn [recorded child]
-      (let [read-back (edn/read-string (pr-str (update recorded :start #(Date/from ^Instant %))))]
-        (is (instance? Date (:start read-back)))
-        (is (= {:stopped? true} (sut/stop-recorded! read-back grace-ms)))
-        (is (= [false false] (mapv alive? [recorded {:pid child}])))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -174,8 +133,3 @@
           (is (= {:outcome :interrupted :out "" :err ""} ended))
           (is interrupted?))))
     (is (not (.exists (io/file dir "ran"))))))
-
-;------------------------------------------------------------------------------ Rich Comment
-(comment
-  (clojure.test/run-tests 'ai.miniforge.subprocess.recorded-test)
-  :leave-this-here)

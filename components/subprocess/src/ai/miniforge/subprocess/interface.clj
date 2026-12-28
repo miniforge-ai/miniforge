@@ -175,12 +175,14 @@
    never when it returned anything else (`{:outcome :not-recorded}`), when it
    threw, or when this JVM died meanwhile. Until then a shell, /bin/sh,
    holds the command and then becomes it, so one that is not there exits
-   127. `:record!` runs on the calling thread, and `:timeout-ms` does not
-   cut it short. When it returned true only after the deadline, or once
-   the calling thread was interrupted, the command does not run either:
-   the outcome is `:timed-out` or `:interrupted`, with empty :out and :err.
-   When the command did not run, `:left-running? true` says that the stop
-   of the held shell did not end it."
+   127. The shell has the command's `:env`: it looks for the command on the
+   PATH there, and adds entries of its own, such as PWD. `:record!` runs on
+   the calling thread, and `:timeout-ms` does not cut it short. When it
+   returned true only after the deadline, or once the calling thread was
+   interrupted, the command does not run either: the outcome is `:timed-out`
+   or `:interrupted`, with empty :out and :err. When the command did not
+   run, `:left-running? true` says that the stop of the held shell did not
+   end it."
   [argv opts]
   (run/run-bounded argv opts))
 
