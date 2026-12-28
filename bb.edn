@@ -991,6 +991,7 @@
                  "components/web-dashboard/resources"
                  "components/repo-index/src"
                  "components/repo-index/resources"
+                 "components/git-env/src"
                  "components/context-pack/src"
                  "components/context-pack/resources"
                  "bases/mcp-context-server/src"

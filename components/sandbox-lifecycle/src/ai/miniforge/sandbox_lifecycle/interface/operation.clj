@@ -54,12 +54,14 @@
 (defn ^{:stratum 1} start-create!
   "Record the first authorized request under the transition fence.
    Supply immutable admission facts, a unique event UUID retained across
-   retries and trusted service time. A replay confirms the current revision.
-   Never use this result to authorize dispatch."
-  [ports facts now]
-  (if (and (instance? Instant now) (start/valid? facts))
-    (start/create! ports facts now)
-    (anomaly/anomaly :invalid-input (translate :invalid) {})))
+   retries and trusted recording time. Supply the original admission
+   instant when available. Never use this result to authorize dispatch."
+  ([ports facts now] (start-create! ports facts nil now))
+  ([ports facts admitted now]
+   (if (and (instance? Instant now) (start/valid? facts)
+            (or (nil? admitted) (and (instance? Instant admitted) (not (.isAfter ^Instant admitted now)))))
+     (start/create! ports facts admitted now)
+     (anomaly/anomaly :invalid-input (translate :invalid) {}))))
 
 (defn ^{:stratum 1} record-provision-allow!
   "Only after durable confirmation of the standalone allow envelope for

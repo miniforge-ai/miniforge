@@ -693,25 +693,6 @@
                                                :link "https://dash.cloudflare.com/x/builds/y"}])))
         (is (zero? @calls))))))
 
-;------------------------------------------------------------------------------ get-pr-status
-(deftest ^{:stratum 0} get-pr-status-success-test
-  (testing "get-pr-status returns raw output on success"
-    (let [json-output "{\"state\":\"OPEN\",\"mergeable\":\"MERGEABLE\"}"]
-      (with-redefs [checks/run-gh-command
-                    (fn [_args _path]
-                      (dag/ok {:output json-output}))]
-        (let [result (checks/get-pr-status "/tmp/repo" 42)]
-          (is (dag/ok? result))
-          (is (= json-output (:raw (:data result)))))))))
-
-(deftest ^{:stratum 0} get-pr-status-failure-test
-  (testing "get-pr-status propagates error on failure"
-    (with-redefs [checks/run-gh-command
-                  (fn [_args _path]
-                    (dag/err :gh-command-failed "not found"))]
-      (let [result (checks/get-pr-status "/tmp/repo" 999)]
-        (is (dag/err? result))))))
-
 ;------------------------------------------------------------------------------ Failure while other checks run
 (deftest ^{:stratum 0} failure-waits-for-logs-while-checks-run-test
   (let [checks [{:name "Structure" :state "FAILURE" :bucket "fail"

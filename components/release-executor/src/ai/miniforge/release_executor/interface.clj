@@ -22,6 +22,7 @@
    This component is extracted to avoid circular dependencies between
    workflow and phase components."
   (:require
+   [ai.miniforge.git-env.interface :as git-env]
    [ai.miniforge.release-executor.core :as core]
    [ai.miniforge.release-executor.git :as git]
    [ai.miniforge.release-executor.metadata :as metadata]
@@ -90,11 +91,11 @@
   "The variables that bind a git command to one repository (what `git
    rev-parse --local-env-vars` prints). Every git call the release and
    fix-loop paths make drops them, so it acts on the worktree it runs in."
-  shell/repository-env-vars)
+  git-env/repository-env-vars)
 
 (def ^{:stratum 0} without-repository-env
   "`env` (a map) without `repository-env-vars`. Args: [env]."
-  shell/without-repository-env)
+  git-env/without-repository-env)
 
 (def ^{:stratum 0} local-git-env
   "This process's environment without `repository-env-vars`, for a git

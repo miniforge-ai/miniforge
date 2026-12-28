@@ -34,11 +34,11 @@
      [:map {:closed true} [:operation-id :uuid] [:outcome [:= :acquired]]
       [:environment-id :uuid] [:generation [:and :int [:= 1]]]]]]))
 
-(defn- ^{:stratum 0} event-id [{:keys [tenant operation]} position attempt]
+(defn ^{:stratum 0} event-id [{:keys [tenant operation]} position attempt]
   (let [key (str "sandbox/1.0/" tenant "/" operation "/" position "/" attempt)]
     (str (java.util.UUID/nameUUIDFromBytes (.getBytes key "UTF-8")))))
 
-(defn- ^{:stratum 0} ordered? [times]
+(defn ^{:stratum 0} ordered? [times]
   (let [stamps (mapv timestamp/utc times)]
     (and (every? some? stamps) (every? #(not (pos? %)) (map compare stamps (rest stamps))))))
 
@@ -51,7 +51,8 @@
                      (assoc scope "eventId" (event-id facts position attempt) "type" type
                             "position" position "producer" (:producer facts) "occurredAt" at
                             "recordedAt" at "payload" payload)))]
-    (and (= first-event (start/requested scope facts requested))
+    (and (ordered? [requested (get first-event "recordedAt") (get decision "recordedAt")])
+         (= first-event (start/requested scope facts requested (get first-event "recordedAt")))
          (= decision (expected decision 2 "sandbox.decided"
                                {"decision" "allow" "reasonCode" "authorized" "decisionRef" (str (:operation facts))}))
          (= transition (expected transition 3 "sandbox.transition"
@@ -67,6 +68,11 @@
       target (assoc "environmentId" (str target) "leaseGeneration" 1))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} acquired? [scope facts attempt receipt requested events]
+  (and (provisioned? scope facts attempt requested events)
+       (= :acquired (:outcome receipt))
+       (= (get events 3) (observation scope facts attempt receipt (get-in events [3 "recordedAt"])))))
 
 (defn ^{:stratum 2} record! [ports {:keys [tenant operation] :as facts} attempt outcome now]
   (let [scope {"tenantId" (str tenant) "operationId" (str operation) "version" "1.0"}]
