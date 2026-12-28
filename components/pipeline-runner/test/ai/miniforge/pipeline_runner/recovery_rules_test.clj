@@ -151,8 +151,8 @@
         stages [{:stage/id :check :stage/name "Check" :stage/dependencies [:ingest]}
                 {:stage/id :side :stage/name "Side" :stage/dependencies [:ingest]}
                 publish]
-        runs   [{:stage/id :check :quality-report {}} {:stage/id :side} {:stage/id :publish :publish/deliveries []}]
-        ran    {:stages stages :stage-runs runs}
+        wrote  {:stage/id :publish :status :completed :publish/deliveries []}
+        ran    {:stages stages :stage-runs [{:stage/id :check :quality-report {}} {:stage/id :side} wrote]}
         ids    {:ingest ["a" "b" "r" "q" "w"]}
         after  #(recovery/outcomes-after before {:sink %} ran ids now)
         judged [(outcome "r" {}) (rejected "q" "Side") (rejected "w" "Side" "Check")]]
@@ -171,11 +171,13 @@
   (let [unsure (assoc (outcome "c" {"Publish" :unknown "Mirror" :delivered}) :delivery/errors {"Publish" "timeout"})
         side   (assoc (rejected "x" "Side") :record/deliveries {"Publish" :delivered})
         before [unsure side (outcome "idle" {}) (outcome "gone" {"Publish" :delivered})]
-        ran    {:stage/id :publish :publish/deliveries []}
+        ran    {:stage/id :publish :status :completed :publish/deliveries []}
         idle   [(outcome "c" {"Publish" :not-attempted "Mirror" :not-attempted})]
-        threw  (assoc ran :publish/deliveries [{:record/id "new" :record/delivery :unknown}])
+        broke  (assoc ran :status :failed)
+        threw  (assoc broke :publish/deliveries [{:record/id "new" :record/delivery :unknown}])
         partly (update threw :publish/deliveries conj {:record/id "newer" :record/delivery :delivered})
         doubt  #(assoc % :record/deliveries {"Publish" :unknown})
+        doubts [unsure (doubt side) (outcome "idle" {}) (doubt (outcome "gone" {}))]
         gone   [(outcome "c" {"Mirror" :delivered}) (assoc side :record/deliveries {}) (outcome "idle" {})]
         after  (fn [sink run now]
                  (recovery/outcomes-after before {:sink sink} {:stages [publish] :stage-runs [run]} {} now))]
@@ -186,7 +188,9 @@
     (testing "the stage does not get to its sink → it replaces nothing"
       (is (= before (after whole-output-sink {:stage/id :publish} []))))
     (testing "its sink gives no account of what it wrote → what it delivered before is unknown, and nothing goes"
-      (is (= [unsure (doubt side) (outcome "idle" {}) (doubt (outcome "gone" {}))] (after whole-output-sink threw []))))
+      (is (= doubts (after whole-output-sink threw []))))
+    (testing "it has no record to send and its sink fails → what it delivered before is unknown, and nothing goes"
+      (is (= doubts (after whole-output-sink broke []))))
     (testing "a sink that does not write its whole output → the earlier deliveries stay as they were"
       (is (= before (after (reify conn/SinkConnector) threw []))))
     (testing "a delivery this run does not attempt → it keeps what the earlier run said, with the sink's error"

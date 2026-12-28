@@ -38,7 +38,9 @@ and the final totals as they were.
       called its sink. An earlier outcome that told only of such stages then goes. It stays when the record was
       rejected, when no stage finished with it, when it had no delivery, or when another stage delivered it.
       When the sink gave no account of the write, so that each delivery of the stage is unknown, nothing is
-      known of its target: what the stage delivered before becomes unknown, and no outcome goes.
+      known of its target: what the stage delivered before becomes unknown, and no outcome goes. The same
+      holds for a stage that had no record to send and whose call to the sink failed: it has no delivery, so
+      its status tells the failed call from a target that was written empty.
    4. A rejection stands until the stage that made it has judged the record again. A stage has judged the
       records that the stages before it produced, once its run has a quality report. So the rejection also
       stands when the record was read again but an earlier stage used it up, or when the stage failed.
@@ -75,11 +77,12 @@ and the final totals as they were.
    6. When a stage writes its whole target again: its deliveries and their errors go, while another stage's
       delivery, a rejection and a record without a delivery stay. A stage that did not get to its sink
       replaces nothing. A sink that accounted for no record leaves the stage's earlier deliveries unknown; one
-      that accounted for one record of two has written the target. A delivery this run did not attempt keeps
-      the earlier one, with the sink's error.
+      that accounted for one record of two has written the target. A stage with no record to send whose sink
+      failed leaves them unknown too. A delivery this run did not attempt keeps the earlier one, with the
+      sink's error.
    7. `left-open`, `unprocessed` and `run-status` answer for a record that was kept.
-2. I broke the rules in turn, 31 ways. Each time one of these tests failed. Six of the 31 passed unnoticed
-   until test 1.6 covered them.
+2. I broke the rules in turn, 33 ways. Each time one of these tests failed. Six of the 33 passed unnoticed
+   until test 1.6 covered them, and one until its case of the failed empty write did.
 3. The runner's other tests pass unchanged.
 
 ## Deployment Plan

@@ -64,10 +64,13 @@
       errors (assoc :delivery/errors errors))))
 
 (defn- ^{:stratum 0} unaccounted?
-  "Whether the publish stage behind `stage-run` called its sink and the
-   sink accounted for none of its records: each delivery is :unknown."
-  [{:publish/keys [deliveries]}]
-  (and (some? (seq deliveries))
+  "Whether the publish stage behind `stage-run` called its sink and nothing
+   says that the sink wrote: the stage did not complete, and no delivery is
+   known. A stage that had no record to send has no delivery, so only its
+   status tells a failed call from a target written empty."
+  [{:keys [status] :publish/keys [deliveries]}]
+  (and (some? deliveries)
+       (not= :completed status)
        (every? (comp #{:unknown} :record/delivery) deliveries)))
 
 (defn- ^{:stratum 0} doubting
