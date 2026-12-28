@@ -227,18 +227,12 @@
 
 ;------------------------------------------------------------------------------ Context operations
 (defn- ^{:stratum 0} kept-options
-  "OPTS as a context keeps them, given SNAPSHOT, the machine snapshot a
-   resume starts from, nil when the run has none.
-
-   Without :acting, so the context holds exactly one answer to 'who is
-   this acting for': :execution/acting. Left in both places, a resume
-   would put the resuming caller's identity in :execution/opts and the
-   original in :execution/acting, and a later reader picking the wrong
-   one gets a plausible wrong owner rather than an error.
-
-   With :create-pr? false when SNAPSHOT records :execution/create-pr?
-   false, whatever OPTS say: the run opened no PRs, and no resume turns
-   them on."
+  "OPTS as a context keeps them. Without :acting: :execution/acting is the
+   context's one answer to 'who is this acting for', and a resume must not
+   leave its caller's identity in :execution/opts as a second. With
+   :create-pr? false, whatever OPTS say, when SNAPSHOT records
+   :execution/create-pr? false. SNAPSHOT is the machine snapshot a resume
+   starts from, nil when the run has none."
   [opts snapshot]
   (cond-> (dissoc opts :acting)
     (false? (:execution/create-pr? snapshot)) (assoc :create-pr? false)))
