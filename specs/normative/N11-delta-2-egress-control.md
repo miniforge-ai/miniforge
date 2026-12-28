@@ -448,6 +448,7 @@ gateway program and the executor contain no backend-specific code.
 | `:stream-interrupted` | `{:event "error" :data {:type "error" :error {:type "api_error"}}}` | The event that ends a stream the upstream cut (§5.8.7) |
 | `:provider-env` | see below | The capsule variables that take the CLI off the gateway |
 | `:drain-ms` | `5000` | How long a stopped gateway waits for requests in flight to write their lines (§5.8.10) |
+| `:secret-wait-ms` | `30000` | How long a started gateway waits for its secret (§5.8.4); `30000` when absent |
 
 `:routes` is a vector of `{:method :path}` maps, matched exactly. A `:local` entry, always `{:status 204}`, is
 answered by the gateway itself, without contacting the upstream. Every `HEAD` route MUST be `:local`, since the
@@ -464,7 +465,8 @@ answers it with `204` and no body, never contacts the upstream for it, and recor
 (§5.8.10). Such a route needs no token (§5.8.5).
 
 The upstream is the declared `:upstream`, unless the miniforge process env sets the backend's base-URL variable
-(§5.2). That value then replaces `:upstream`. It MUST be an `https` URL, or the acquisition fails with
+(§5.2). That value then replaces `:upstream`. It MUST be an `https` URL with a host and no query or fragment,
+since the relay appends each request's path and query to it (§5.8.5), or the acquisition fails with
 `:egress/gateway-upstream-invalid`. The capsule never chooses the upstream.
 
 The acquisition fails with `:egress/credential-not-substitutable`, before it creates anything, when:
@@ -614,7 +616,8 @@ the container's configuration, which `inspect` prints, so §2.2 item 2's env fil
 2. The executor runs `exec -i` in the sidecar with a fixed command that writes stdin to a file in that tmpfs
    and renames it into place. The command's argv holds only paths. The stdin bytes are an EDN map of the token
    and the value, and under `:restricted` the address the gateway binds (§5.8.2).
-3. The gateway waits for that file, reads it, deletes it, and only then binds its listener.
+3. The gateway waits up to the declaration's `:secret-wait-ms` for that file, reads it, deletes it, and only
+   then binds its listener. Without the file by then, it exits.
 4. The sidecar's env is the image's `ENV` only. It inherits nothing from the miniforge process (§2.2 item 1).
    Its non-secret configuration (upstream, routes, headers, port, `:drain-ms`) reaches it as a read-only mounted
    EDN file. The executor takes `:drain-ms` from the declaration; the gateway has no value of its own and does not
