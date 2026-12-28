@@ -83,16 +83,16 @@
 ")
 
 (def ^{:stratum 0} ^:private fixable-file-content
-  "A single-layer file with a bare `defn` missing its `^{:stratum 0}`
-   annotation (SL001 — missing stratum annotation).  The stratum-lint
-   --fix mode injects the missing `^{:stratum 0}` metadata onto the bare
-   `defn` form, resolving SL001 without human intervention.  After --fix
-   the plain-check exits 0 and the file contains `^{:stratum`."
+  "A single-layer file whose `defn` carries a stale `^{:stratum 1}` under
+   the Layer 0 heading (SL006: tag and heading disagree).  --fix rewrites
+   the tag to match the heading, so the plain check then exits 0 and the
+   file contains `^{:stratum 0}`.  --fix never adds a tag to a def that
+   has none."
   "(ns fixture-fixable)
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn fixable-fn [] :ok)
+(defn ^{:stratum 1} fixable-fn [] :ok)
 ")
 
 (def ^{:stratum 0} ^:private killed-check-script
@@ -169,7 +169,7 @@
           (fs/delete-tree dir))))))
 
 (deftest ^{:stratum 1} test-fixable-file-exits-zero-and-rewrites
-  (testing "fixable-only file (SL001) → exit 0 and file contains ^{:stratum metadata"
+  (testing "fixable-only file (SL006) → exit 0 and the stale tag matches its heading"
     (let [{:keys [dir path]} (write-fixture! fixable-file-content ".clj")]
       (try
         (let [{:keys [exit out]} (run-task path)
@@ -180,8 +180,8 @@
               "a check that passes prints no findings explanation")
           (is (not (str/includes? out "rewrote"))
               "a fix that succeeds prints nothing the :lint gate would compare")
-          (is (str/includes? fixed-content "^{:stratum")
-              (str "fixed file should contain ^{:stratum metadata; got:\n" fixed-content)))
+          (is (str/includes? fixed-content "(defn ^{:stratum 0} fixable-fn")
+              (str "fixed file should tag fixable-fn ^{:stratum 0}; got:\n" fixed-content)))
         (finally
           (fs/delete-tree dir))))))
 
