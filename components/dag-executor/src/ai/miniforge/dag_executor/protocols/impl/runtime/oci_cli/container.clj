@@ -268,15 +268,18 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} remove-attempt-containers
-  "Remove each container launch `attempt` made, found by its
-   `attempt-label`. A `run -d` that fails can leave the container it created,
+  "Remove each container named `container-name` that launch `attempt`
+   made, found by its name and `attempt-label`; the gateway's sidecar
+   carries the same label and is left to its own release. A `run -d` that
+   fails can leave the container it created,
    since the runtime removes one whose start failed only with `--rm`. A
    container of the same name that another attempt made has another label
    and is left in place. :released? is true when the runtime lists none or
    removes each it lists, false when the list or a removal fails."
-  [descriptor attempt]
+  [descriptor container-name attempt]
   (let [listed (run-runtime-timed default-release-timeout-ms descriptor
-                                  "ps" "-a" "-q" "--filter" (str "label=" attempt-label "=" attempt))
+                                  "ps" "-a" "-q" "--filter" (str "label=" attempt-label "=" attempt)
+                                  "--filter" (str "name=^" container-name "$"))
         ids    (remove str/blank? (str/split-lines (get listed :out "")))]
     (result/ok {:released? (and (zero? (:exit listed))
                                 (every? #(zero? (:exit (run-runtime-timed default-release-timeout-ms

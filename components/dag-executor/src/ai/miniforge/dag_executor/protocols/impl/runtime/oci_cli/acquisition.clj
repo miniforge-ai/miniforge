@@ -73,15 +73,19 @@
    returns an ok result, whether it returns an error or throws (a failed
    env-file write, an interrupt), (remove!) runs first, out of reach of an
    interrupt (`without-interrupt`): only an ok result gives the caller an
-   environment id to release the container with."
-  [remove! f]
-  (let [ok? (volatile! false)]
-    (try
-      (let [r (f)]
-        (vreset! ok? (result/ok? r))
-        r)
-      (finally
-        (when-not @ok? (without-interrupt remove!))))))
+   environment id to release the container with. A returned error and
+   what (remove!) returned go to `merge-removal`, whose value is the result, so
+   the removal's outcome stays with the failure it follows."
+  [remove! f merge-removal]
+  (let [ok?     (volatile! false)
+        removed (volatile! nil)
+        r       (try
+                  (let [r (f)]
+                    (vreset! ok? (result/ok? r))
+                    r)
+                  (finally
+                    (when-not @ok? (vreset! removed (without-interrupt remove!)))))]
+    (if @ok? r (merge-removal r @removed))))
 
 (defn- ^{:stratum 1} call-acquire-body
   [body-fn]

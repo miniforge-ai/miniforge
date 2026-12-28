@@ -29,6 +29,7 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-sidecar :as sidecar]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.image :as oci-image]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.network :as network]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.session-files :as session-files]
    [ai.miniforge.dag-executor.result :as result]
    [ai.miniforge.llm.interface :as llm]
    [clojure.test :refer [deftest is testing]]))
@@ -42,6 +43,14 @@
 (def ^{:stratum 0} digest
   "A pinned image digest of the form the gate requires."
   (str "sha256:" (apply str (repeat 64 "a"))))
+
+(def ^{:stratum 0} rollbacks
+  "An acquire's failure after the sidecar started, for each rollback path:
+   a failed create, and a failed attach after the capsule started."
+  [["a create that fails" {#'oci-ctr/create-container (constantly (result/err :container-create-failed "no"))}
+    :container-create-failed]
+   ["an attach that fails" {#'network/connect! (constantly (result/err :egress/network-attach-failed "no"))}
+    :egress/network-attach-failed]])
 
 (defn- ^{:stratum 0} executor []
   (assoc (oci-cli/create-oci-cli-executor {:runtime-kind :podman}) :session-root nil))
@@ -99,7 +108,7 @@
         (testing "given a governed acquire and its release → image, sidecar, capsule, attach, then capsule, sidecar"
           (is (:ok? @acquired))
           (is (= [:build :sidecar-start :create :connect :stop :remove :sidecar-release] (steps calls)))
-          (is (= ["x-net" id] (subvec (nth @calls 3) 2)) "the capsule joins the network the record names")
+          (is (= ["x-net" "id"] (subvec (nth @calls 3) 2)) "the capsule, by its create's id, joins the record's network")
           (is (= (str "http://" id "-gateway:8790") (get-in plan [:env "ANTHROPIC_BASE_URL"])))
           (is (= {:requests 0} (get-in released [:data :evidence/model-gateway])) "the evidence is on the release")
           (is (contains? recorded id) "recorded under the environment id")
@@ -175,6 +184,47 @@
             (is (= expected (fx/code (acquire! ex fx/governed))))
             (is (= :sidecar-release (last (steps calls))))
             (is (empty? @(:gateways ex)))))))))
+
+(deftest ^{:stratum 2} test-a-rollback-keeps-the-gateways-failed-release
+  (doseq [[what overrides expected] rollbacks]
+    (with-fake-runtime (assoc overrides #'sidecar/release! (constantly (result/err :egress/gateway-release-failed "busy")))
+      (fn [_]
+        (testing (str "given " what " and a sidecar release that fails → that failure, with the gateway's under it")
+          (let [r (acquire! (executor) fx/governed)]
+            (is (= expected (fx/code r)))
+            (is (= :egress/gateway-release-failed (get-in r [:error :data :model-gateway :code])))))))))
+
+(deftest ^{:stratum 2} test-a-rollback-releases-the-gateway-before-deleting-the-directory
+  (let [delete session-files/delete-tree!]
+    (doseq [[what overrides] rollbacks]
+      (let [root (session-files/root!)]
+        (with-fake-runtime (assoc overrides #'session-files/delete-tree! (fn [_] (throw (java.io.IOException. "busy"))))
+          (fn [calls]
+            (testing (str "given " what " and a directory delete that throws → the acquire fails; its gateway released")
+              (is (= :acquire-failed (fx/code (acquire! (assoc (executor) :session-root (delay root)) fx/governed))))
+              (is (some #{:sidecar-release} (steps calls))))))
+        (delete root)))))
+
+(deftest ^{:stratum 2} test-a-launch-without-the-key-never-joins-a-record-left-under-its-name
+  (with-fake-runtime {}
+    (fn [calls]
+      (let [ex (executor)]
+        (reset! (:gateways ex) {(oci-ctr/container-name-for task-id) {:attempt "earlier" :capsule-attach ["old-net"]}})
+        (testing "given a record an earlier acquisition left under the name → a launch without the key joins no network"
+          (is (:ok? (acquire! ex (dissoc fx/governed :model-gateway/backend))))
+          (is (not-any? #{:connect} (steps calls))))))))
+
+(deftest ^{:stratum 2} test-a-refused-or-unbuilt-launch-makes-no-session-directory
+  (doseq [[what overrides env-config expected]
+          [["a gateway refusal" {} (assoc fx/governed :network-profile :none) :egress/gateway-needs-network]
+           ["an image build that fails" {#'oci-image/ensure-task-image! (constantly (result/err :image-build-failed "no"))}
+            fx/governed :image-build-failed]]]
+    (with-fake-runtime overrides
+      (fn [_]
+        (let [root (delay (throw (ex-info "the session root was made" {})))]
+          (testing (str "given " what " → that failure, and the session root never made")
+            (is (= expected (fx/code (acquire! (assoc (executor) :session-root root) env-config))))
+            (is (not (realized? root)))))))))
 
 (deftest ^{:stratum 2} test-a-failed-acquire-leaves-another-acquisitions-gateway-of-the-same-name
   (with-fake-runtime {#'sidecar/start! (constantly (result/err :egress/gateway-start-failed "name in use"))}
