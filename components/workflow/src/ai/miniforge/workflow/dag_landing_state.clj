@@ -82,6 +82,17 @@
   [path]
   (count (str/split path #"/")))
 
+(defn ^{:stratum 0} uninterrupted
+  "F's value, called with this thread's interrupt flag clear, and the flag
+   set again afterwards when it was set on entry. The channel
+   `write-new-file!` writes through closes when its thread is
+   interrupted, so without this a landing an interrupt stopped could not
+   write back the files it puts back."
+  [f]
+  (let [interrupted? (Thread/interrupted)]
+    (try (f)
+         (finally (when interrupted? (.interrupt (Thread/currentThread)))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} own-state

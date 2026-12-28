@@ -80,15 +80,19 @@
    (`permit!`). Nothing is read or written through a link, and a path
    unreadable now or when it was recorded is left as it is. Returns the
    paths that do not hold their recorded state or could not be read,
-   which may hold part of the landing; empty when every one came back."
+   which may hold part of the landing; empty when every one came back.
+   An interrupted apply leaves the thread's interrupt flag set, so the
+   restore runs with it clear (`dag-landing-state/uninterrupted`)."
   [root snapshot]
-  (let [deepest-first (sort-by (comp - landing-state/depth key) snapshot)]
-    (run! #(clear! root %) deepest-first)
-    (doseq [[path state] (sort-by (comp landing-state/depth key) snapshot)]
-      (when (= :absent (:kind (landing-state/path-state root path)))
-        (try+ (landing-state/write-state! (fs/path root path) state)
-              (catch java.io.IOException _ nil))))
-    (run! #(permit! root %) deepest-first)
-    (into [] (comp (remove #(restored? root %)) (map key)) (sort-by key snapshot))))
+  (landing-state/uninterrupted
+   (fn []
+     (let [deepest-first (sort-by (comp - landing-state/depth key) snapshot)]
+       (run! #(clear! root %) deepest-first)
+       (doseq [[path state] (sort-by (comp landing-state/depth key) snapshot)]
+         (when (= :absent (:kind (landing-state/path-state root path)))
+           (try+ (landing-state/write-state! (fs/path root path) state)
+                 (catch java.io.IOException _ nil))))
+       (run! #(permit! root %) deepest-first)
+       (into [] (comp (remove #(restored? root %)) (map key)) (sort-by key snapshot))))))
 
 (comment ::dag-landing-snapshot)

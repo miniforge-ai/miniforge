@@ -350,4 +350,41 @@
             (is (= ["kept.txt"] (sut/restore! root before))))
           (is (= "appeared\n" (content root "kept.txt"))))))))
 
+(deftest ^{:stratum 1} test-a-landing-stopped-by-an-interrupt-is-put-back
+  (testing "given an interrupted thread → the restore puts back what the landing rewrote,
+            deleted and added, and the thread stays interrupted"
+    (with-root
+      (fn [root]
+        (write! root "kept.txt" "before\n")
+        (write! root "gone.txt" "gone\n")
+        (.interrupt (Thread/currentThread))
+        (let [[before missed flags]
+              (try
+                (let [before (sut/snapshot root ["kept.txt" "gone.txt" "added.txt"])
+                      flag   (.isInterrupted (Thread/currentThread))]
+                  (write! root "kept.txt" "half")
+                  (fs/delete (fs/path root "gone.txt"))
+                  (write! root "added.txt" "added\n")
+                  [before (sut/restore! root before) [flag (.isInterrupted (Thread/currentThread))]])
+                (finally (Thread/interrupted)))]
+          (is (= :file (get-in before ["kept.txt" :kind])))
+          (is (= [] missed))
+          (is (= ["before\n" "gone\n" nil] (mapv #(content root %) ["kept.txt" "gone.txt" "added.txt"])))
+          (is (= [true true] flags)))))))
+
+(deftest ^{:stratum 1} test-a-restore-leaves-a-thread-that-was-not-interrupted-so
+  (testing "given a thread that is not interrupted → after a snapshot and a restore it is
+            still not interrupted"
+    (with-root
+      (fn [root]
+        (write! root "kept.txt" "before\n")
+        ;; Each flag is read outside `is`, which clears a pending interrupt.
+        (let [before (sut/snapshot root ["kept.txt"])
+              flag   (Thread/interrupted)
+              _      (write! root "kept.txt" "half")
+              missed (sut/restore! root before)
+              after  (Thread/interrupted)]
+          (is (= [] missed))
+          (is (= [false false] [flag after])))))))
+
 (comment ::dag-landing-snapshot-test)
