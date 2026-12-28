@@ -22,7 +22,8 @@
    accepted records are published, and a run that left some record out ends
    :partial. It fails when that leaves nothing to publish."
   (:require
-   [ai.miniforge.pipeline-runner.messages :as msg]))
+   [ai.miniforge.pipeline-runner.messages :as msg]
+   [ai.miniforge.pipeline-runner.record-outcomes :refer [record-counts]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -41,14 +42,14 @@
     (or (= delivered (reduce + (vals counts)))
         (and (= :allow-partial policy) (pos? delivered)))))
 
-(defn- ^{:stratum 0} left-out?
-  "Whether a rule rejected the record or some publish stage did not deliver
-   it."
-  [{:record/keys [verdict deliveries]}]
-  (or (= :rejected verdict)
-      (boolean (some #(not= :delivered %) (vals deliveries)))))
+(defn- ^{:stratum 0} unfinished?
+  "Whether no stage finished with the record: one that had it failed, or
+   one that was due it did not start. In a run whose stages all completed,
+   only a recovery has such a record, kept from the run it recovers."
+  [{:record/keys [processing]}]
+  (contains? #{:failed :pending} processing))
 
-(defn- ^{:stratum 0} upstream
+(defn ^{:stratum 0} upstream
   "The ids of every stage that `stage-id` depends on, directly or through
    others, in `stage-map`."
   [stage-map stage-id]
@@ -77,6 +78,22 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} left-out?
+  "Whether a rule rejected the record, no stage finished with it, or some
+   publish stage did not deliver it."
+  [{:record/keys [verdict deliveries] :as outcome}]
+  (or (= :rejected verdict)
+      (unfinished? outcome)
+      (boolean (some #(not= :delivered %) (vals deliveries)))))
+
+(defn ^{:stratum 1} unprocessed
+  "How many of `record-outcomes` no stage finished with, when `policy` asks
+   for every record, or nil."
+  [policy record-outcomes]
+  (let [n (count (filter unfinished? record-outcomes))]
+    (when (and (= :require-complete policy) (pos? n))
+      n)))
+
 (defn ^{:stratum 1} rejected-upstream
   "The rejections, {:record/id id :rule/ids [...]}, of every stage run that
    stage `stage-id` depends on."
@@ -84,7 +101,19 @@
   (let [stages (upstream stage-map stage-id)]
     (into [] (comp (filter (comp stages :stage/id)) (mapcat :quality/rejections)) stage-runs)))
 
-(defn ^{:stratum 1} run-status
+(defn ^{:stratum 1} left-open
+  "The names of the publish stages that did not do what `policy` asks, by
+   the `record-outcomes` of a run. A stage of this run that did not has failed
+   it. A recovery also has the outcomes of the earlier run's stages, and one
+   of those that was not spawned again can fail nothing."
+  [policy record-outcomes]
+  (into (sorted-set)
+        (comp (remove (comp (partial enough? policy) val)) (map key))
+        (:records/by-delivery (record-counts record-outcomes))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} run-status
   "The status of a run whose stages all completed: :partial when `policy` is
    :allow-partial and some record was left out, :completed otherwise."
   [policy record-outcomes]
