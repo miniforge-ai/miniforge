@@ -1,0 +1,147 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns fmt-test
+  "The cljfmt tasks: which files they format, how a staged file is fixed
+   or only checked, and that the pinned cljfmt reads .cljfmt.edn."
+  (:require [babashka.fs :as fs]
+            [babashka.process :as p]
+            [clojure.string :as str]
+            [clojure.test :refer [deftest is testing]]
+            [fmt]
+            [lint]
+            [task-messages :as msg]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} ^:private formatted-source
+  "A namespace as .cljfmt.edn formats it: try+ and let-ok bodies indented
+   like try and let. cljfmt's defaults indent both as function calls, so
+   this passes the check only with the repository's settings read."
+  (str "(ns sample\n"
+       "  (:require [ai.miniforge.anomaly.interface :as anomaly]))\n"
+       "\n"
+       "(defn f [x]\n"
+       "  (try+\n"
+       "    (anomaly/let-ok [y x]\n"
+       "      y)\n"
+       "    (catch Object _ nil)))\n"))
+
+(defn ^{:stratum 0} ^:private unindented
+  "SOURCE with every line's indentation removed."
+  [source]
+  (str/replace source #"(?m)^ +" ""))
+
+(defn ^{:stratum 0} ^:private exits-in-turn
+  "A `p/shell` stand-in: records each run's arguments in CALLS and exits
+   with the entry of EXITS for that run, 0 past their end."
+  [calls exits]
+  (fn [_opts & args]
+    (let [run (count @calls)]
+      (swap! calls conj (vec args))
+      {:exit (get exits run 0)})))
+
+(defn ^{:stratum 0} ^:private recording-cljfmt
+  "A `fmt/cljfmt` stand-in: records [mode paths] in CALLS and exits with
+   the entry of EXITS for that mode, 0 when it has none."
+  [calls exits]
+  (fn [mode paths]
+    (swap! calls conj [mode (vec paths)])
+    (get exits mode 0)))
+
+(defn ^{:stratum 0} ^:private recording-restage
+  "A `fmt/restage` stand-in: records [:restage paths] in CALLS, exits 0."
+  [calls]
+  (fn [paths]
+    (swap! calls conj [:restage (vec paths)])
+    0))
+
+(defn ^{:stratum 0} ^:private returned-and-printed
+  "Call F; return what it returned, as :result, and what it printed, as :out."
+  [f]
+  (let [result (volatile! nil)
+        out    (with-out-str (vreset! result (f)))]
+    {:result @result :out out}))
+
+(deftest ^{:stratum 0} test-clj-sources-are-cljfmt-files-outside-vendored-configs
+  (testing "given mixed paths → cljfmt's source extensions, without library-shipped clj-kondo configs"
+    (is (= ["a.clj" "b.cljs" "c.cljc" "d.cljx" "e.bb" ".clj-kondo/hooks/h.clj"]
+           (fmt/clj-sources ["a.clj" "b.cljs" "c.cljc" "d.cljx" "e.bb" "bb.edn" "README.md"
+                             ".cljfmt.edn" ".clj-kondo/hooks/h.clj"
+                             ".clj-kondo/imports/lib/hooks.clj"])))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} ^:private staged-run
+  "Run `fmt/clj-staged` over STAGED, of which DIRTY also have unstaged
+   changes, with cljfmt exiting by mode as EXITS says. Returns its :result,
+   its :out, and the cljfmt and restage :calls it made."
+  [staged dirty exits]
+  (let [calls (atom [])]
+    (with-redefs [fmt/staged-files    (constantly staged)
+                  lint/unstaged-files (constantly (set dirty))
+                  fmt/cljfmt          (recording-cljfmt calls exits)
+                  fmt/restage         (recording-restage calls)]
+      (assoc (returned-and-printed fmt/clj-staged) :calls @calls))))
+
+(deftest ^{:stratum 1} test-run-batched-splits-paths-and-keeps-the-worst-exit
+  (testing "given five paths in batches of two → three runs, and the highest exit"
+    (let [calls (atom [])]
+      (with-redefs [p/shell (exits-in-turn calls [0 2 1])]
+        (is (= 2 (fmt/run-batched ["tool"] 2 ["a" "b" "c" "d" "e"]))))
+      (is (= [["tool" "a" "b"] ["tool" "c" "d"] ["tool" "e"]] @calls))))
+  (testing "given no paths → no run, exit 0"
+    (let [calls (atom [])]
+      (with-redefs [p/shell (exits-in-turn calls [])]
+        (is (= 0 (fmt/run-batched ["tool"] 2 []))))
+      (is (empty? @calls)))))
+
+(deftest ^{:stratum 1} test-clj-all-runs-cljfmt-over-tracked-clojure-files
+  (testing "given tracked files → cljfmt runs over the Clojure ones; nil when it exits 0, else its exit"
+    (doseq [[exit expected] [[0 nil] [1 1]]]
+      (let [calls (atom [])]
+        (with-redefs [fmt/tracked-files (constantly ["a.clj" "bb.edn"])
+                      fmt/cljfmt        (recording-cljfmt calls {:check exit})]
+          (is (= expected (:result (returned-and-printed #(fmt/clj-all :check))))))
+        (is (= [[:check ["a.clj"]]] @calls))))))
+
+(deftest ^{:stratum 1} test-pinned-cljfmt-formats-with-the-repository-settings
+  (testing "given a file indented as .cljfmt.edn says → :check passes; unindented → :check fails, :fix restores it"
+    (fs/with-temp-dir [dir {:prefix "fmt-test-"}]
+      (let [formatted (str (fs/path dir "formatted.clj"))
+            broken    (str (fs/path dir "broken.clj"))]
+        (spit formatted formatted-source)
+        (spit broken (unindented formatted-source))
+        (is (= 0 (fmt/cljfmt :check [formatted])))
+        (is (= 1 (fmt/cljfmt :check [broken])))
+        (is (= 0 (fmt/cljfmt :fix [broken])))
+        (is (= formatted-source (slurp broken)))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-clj-staged-fixes-whole-files-and-checks-partly-staged-ones
+  (testing "given a fully and a partly staged file → the first is fixed and re-staged, the second only checked"
+    (let [{:keys [result calls out]} (staged-run ["whole.clj" "partly.clj" "notes.md"] ["partly.clj"] {})]
+      (is (nil? result))
+      (is (= [[:fix ["whole.clj"]] [:restage ["whole.clj"]] [:check ["partly.clj"]]] calls))
+      (is (str/includes? out (msg/t :fmt/partially-staged-check-only))))))
+
+(deftest ^{:stratum 2} test-clj-staged-fails-the-commit-on-an-unformatted-partly-staged-file
+  (testing "given cljfmt's check exits 1 → clj-staged returns 1 and says what to run"
+    (let [{:keys [result out]} (staged-run ["partly.clj"] ["partly.clj"] {:check 1})]
+      (is (= 1 result))
+      (is (str/includes? out (msg/t :fmt/clj-staged-failed {:exit 1}))))))

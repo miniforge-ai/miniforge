@@ -19,7 +19,9 @@
   (:require
    [babashka.process :as p]
    [clojure.string :as str]
-   [fmt-wrap]))
+   [fmt-wrap]
+   [lint]
+   [task-messages :as msg]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -29,13 +31,95 @@
       str/split-lines
       (->> (remove str/blank?))))
 
+(defn ^{:stratum 0} tracked-files []
+  (-> (p/sh "git" "ls-files")
+      :out
+      str/split-lines
+      (->> (remove str/blank?))))
+
+(def ^{:stratum 0} cljfmt-command
+  "cljfmt's CLI, with the release pinned in tasks/fmt/cljfmt.edn read in
+   place of the workspace's bb.edn. `--deps-root /` gives every checkout
+   one cache entry, as `stratum.policy/tool-root` does for stratum-lint,
+   so a cljfmt resolved once starts without Java in a fresh worktree."
+  ["bb" "--config" "tasks/fmt/cljfmt.edn" "--deps-root" "/" "-m" "cljfmt.main"])
+
+(def ^{:stratum 0} cljfmt-file-pattern
+  "cljfmt's default --file-pattern: Clojure, ClojureScript, .cljc, .cljx
+   and Babashka sources."
+  #"\.(?:clj[csx]?|bb)$")
+
+(def ^{:stratum 0} vendored-dir
+  "clj-kondo configs that libraries ship, copied in by clj-kondo. They stay
+   as each library wrote them."
+  ".clj-kondo/imports/")
+
+(def ^{:stratum 0} batch-files
+  "Most paths one cljfmt or git run is given. 200 repository paths stay
+   well under Windows' 32,767-character command line."
+  200)
+
+(defn ^{:stratum 0} run-batched
+  "Run COMMAND over PATHS, at most SIZE paths a run, and return the
+   highest exit: 0 when every run exits 0, as when there are no PATHS."
+  [command size paths]
+  (->> (partition-all size paths)
+       (mapv #(:exit (apply p/shell {:continue true} (concat command %))))
+       (reduce max 0)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} staged-by-ext [ext]
   (->> (staged-files)
        (filter (fn [f] (str/ends-with? f ext)))))
 
+(defn ^{:stratum 1} clj-sources
+  "The PATHS cljfmt formats: those `cljfmt-file-pattern` matches, outside
+   `vendored-dir`."
+  [paths]
+  (->> paths
+       (filter #(re-find cljfmt-file-pattern %))
+       (remove #(str/starts-with? % vendored-dir))))
+
+(defn ^{:stratum 1} cljfmt
+  "Run cljfmt's MODE, :check or :fix, over PATHS, reading .cljfmt.edn at
+   the repository root, and return the highest exit. :check exits 1 when a
+   file is not formatted, after printing the change :fix would make."
+  [mode paths]
+  (run-batched (conj cljfmt-command (name mode) "--parallel") batch-files paths))
+
+(defn ^{:stratum 1} restage [paths]
+  (run-batched ["git" "add" "--"] batch-files paths))
+
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} clj-staged
+  "Format the staged Clojure files with cljfmt and re-stage them. Returns
+   nil, or the exit to fail the commit with. A file with unstaged changes
+   is only checked: fixing rewrites the working-tree file, and staging
+   that would commit the changes left out of the commit.
+   `lint/stratum-staged` treats such a file the same way."
+  []
+  (let [dirty                     (lint/unstaged-files)
+        files                     (clj-sources (staged-files))
+        {partly true whole false} (group-by (comp boolean dirty) files)]
+    (println (msg/t :fmt/clj-staged {:count (count files)}))
+    (when (seq partly)
+      (println (msg/t :severity/warning) (msg/t :fmt/partially-staged-check-only)
+               (str/join (msg/t :list/separator) partly)))
+    (let [exit (max (cljfmt :fix whole) (restage whole) (cljfmt :check partly))]
+      (when (pos? exit)
+        (println (msg/t :severity/error) (msg/t :fmt/clj-staged-failed {:exit exit}))
+        exit))))
+
+(defn ^{:stratum 2} clj-all
+  "Run cljfmt's MODE (see `cljfmt`) over every tracked Clojure file.
+   Returns nil, or the exit to fail with."
+  [mode]
+  (let [exit (cljfmt mode (clj-sources (tracked-files)))]
+    (when (pos? exit)
+      (println (msg/t :severity/error) (msg/t :fmt/clj-all-failed {:exit exit}))
+      exit)))
 
 (defn ^{:stratum 2} md-staged []
   (let [md-files (->> (staged-by-ext ".md")
