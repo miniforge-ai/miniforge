@@ -23,6 +23,7 @@
    [ai.miniforge.pipeline-runner.interface :as runner]
    [ai.miniforge.pipeline-runner.record-fixtures
     :refer [allow-partial checked-stages quality-pack run sink stage unreachable-sink]]
+   [ai.miniforge.pipeline-runner.record-outcomes :refer [outcomes?]]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]))
 
@@ -46,6 +47,21 @@
   (let [ingested (atom false)]
     {:cancelled? #(deref ingested)
      :spawn-fns  {:ingested (fn [_records _config] (reset! ingested true) [])}}))
+
+(deftest ^{:stratum 0} test-outcomes-from-a-file-are-checked
+  (let [outcome  {:record/id "a" :record/processing :processed :record/verdict :accepted
+                  :record/deliveries {"Publish" :delivered}}
+        rejected (assoc outcome :record/id "r" :record/verdict :rejected :rule/ids [:must-be-ok]
+                        :rule/stages {"Check" [:must-be-ok]})]
+    (is (true? (outcomes? [outcome rejected])))
+    (doseq [[why damaged] {"not a list"              outcome
+                           "a record twice"          [outcome outcome]
+                           "a blank id"              [(assoc outcome :record/id " ")]
+                           "a rejection by no stage" [(dissoc rejected :rule/stages)]
+                           "stages without rules"    [(assoc rejected :rule/stages ["Check"])]
+                           "an unknown delivery"     [(assoc outcome :record/deliveries {"Publish" :sent})]
+                           "a stage that is no name" [(assoc outcome :record/deliveries {:publish :delivered})]}]
+      (is (false? (outcomes? damaged)) why))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -77,17 +93,25 @@
         (is (= [(assoc pending :record/id "a")] (:pipeline-run/record-outcomes finished)))))))
 
 (deftest ^{:stratum 1} test-a-spawned-publish-stage-has-its-own-name
-  (let [spawning #(vector (stage "Ingest" :ingest {:stage/spawn-fn :one-publish :child/name %} [])
-                          (stage "Publish" :publish {} ["Ingest"]))
-        finished #(run {:pipeline/record-id :id} (spawning %) [{:id "a"}] (sink-answering {}))]
+  (let [spawning (fn [child-name family]
+                   [(stage "Ingest" :ingest {:stage/spawn-fn :one-child :child/name child-name :child/family family} [])
+                    (stage "Check" :validate {:stage/pass-through? true} ["Ingest"])
+                    (stage "Publish" :publish {} ["Check"])])
+        finished #(run {:pipeline/record-id :id} (spawning %1 %2) [{:id "a"}] (sink-answering {}))]
     (testing "a stage spawns a publish stage named as another → it fails, since one name would stand for two deliveries"
-      (let [{:pipeline-run/keys [status stage-runs]} (finished "Publish")]
+      (let [{:pipeline-run/keys [status stage-runs]} (finished "Publish" :publish)]
         (is (= :failed status))
         (is (= ["Ingest"] (map :stage/name stage-runs)))
         (is (str/includes? (:error-message (first stage-runs)) "publish stage named Publish"))))
+    (testing "or a validate stage named as another → it fails, since one name would stand for two rejections"
+      (let [{:pipeline-run/keys [status stage-runs]} (finished "Check" :validate)]
+        (is (= [:failed ["Ingest"]] [status (map :stage/name stage-runs)]))
+        (is (str/includes? (:error-message (first stage-runs)) "validate stage named Check"))))
+    (testing "but the name of a stage of another family is free"
+      (is (= :completed (:pipeline-run/status (finished "Check" :publish)))))
     (testing "with a name of its own → both deliveries are listed"
       (is (= [{"Publish" :delivered "Archive" :delivered}]
-             (map :record/deliveries (:pipeline-run/record-outcomes (finished "Archive"))))))))
+             (map :record/deliveries (:pipeline-run/record-outcomes (finished "Archive" :publish))))))))
 
 (deftest ^{:stratum 1} test-an-ingest-stage-uses-up-no-record
   (testing "an ingest stage waits for another and reads other records → the first one's records are not consumed by it, nor failed with it"
@@ -140,7 +164,7 @@
       (is (= [{:record/id "a" :record/processing :processed :record/verdict :accepted
                :record/deliveries {"Publish" :delivered}}
               {:record/id "b" :record/processing :processed :record/verdict :rejected
-               :rule/ids [:must-be-ok] :rule/stages ["Check"] :record/deliveries {}}
+               :rule/ids [:must-be-ok] :rule/stages {"Check" [:must-be-ok]} :record/deliveries {}}
               {:record/id "c" :record/processing :processed :record/verdict :accepted
                :record/deliveries {"Publish" :failed}}
               {:record/id "d" :record/processing :processed :record/verdict :accepted
