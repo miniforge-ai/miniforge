@@ -40,7 +40,7 @@
        (assoc-in [:detail :focused-pane] focused-pane)
        (assoc-in [:detail :pane-selections] pane-selections)
        (assoc-in [:detail :selected-pr] {:pr/id 1 :pr/title "Test PR"
-                                          :pr/repo "acme/repo" :pr/number 42}))))
+                                         :pr/repo "acme/repo" :pr/number 42}))))
 
 ;; ---------------------------------------------------------------------------
 ;; Entering PR detail initializes pane state
@@ -191,7 +191,7 @@
 
   (testing "Shift-Tab in pr-detail cycles focused-pane backward"
     (let [m (update/update-model (pr-detail-model 2 {0 0, 1 0, 2 0, 3 0})
-                                  [:input :key/shift-tab])]
+                                 [:input :key/shift-tab])]
       (is (= 1 (get-in m [:detail :focused-pane])))))
 
   (testing "Tab wraps pane in pr-detail after cycling through all 5"

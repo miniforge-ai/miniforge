@@ -15,9 +15,9 @@
 
 (defn ^{:stratum 0} legacy-email-context [ctx baseline]
   (let [measure #(phase/verification-receipt %
-                  (-> support/verification-measurements
-                      (assoc :environment-fingerprint baseline)
-                      (assoc-in [:observations "native"] (native/frame "person@example.com"))))]
+                                             (-> support/verification-measurements
+                                                 (assoc :environment-fingerprint baseline)
+                                                 (assoc-in [:observations "native"] (native/frame "person@example.com"))))]
     (-> (storage/configured ctx)
         (update :execution/opts dissoc :opsv/verification-environment)
         (assoc-in [:execution/opts :opsv/adapter]
@@ -37,8 +37,8 @@
         prepared (native-observation baseline value)
         measured (native-observation (merge baseline (environment/changes)) value)
         result (verification/verify ctx (partial verification/prepare calls prepared)
-                 (partial verification/measure calls directory measured))
+                                    (partial verification/measure calls directory measured))
         retained (get-in @calls [1 2])
         final (artifact/read-published directory
-                (get-in result [:opsv/phase-artifact-ids :verification-environment]))]
+                                       (get-in result [:opsv/phase-artifact-ids :verification-environment]))]
     {:result result :retained retained :final final :stages (mapv first @calls)}))

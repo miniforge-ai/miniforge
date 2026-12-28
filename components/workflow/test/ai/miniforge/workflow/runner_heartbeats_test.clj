@@ -47,8 +47,8 @@
   (let [owned (handles) calls (atom []) failure (Error. "fixture fatal stop")]
     (with-redefs [events/stop-phase-heartbeat! (partial stop-recording calls failure)]
       (try+ (heartbeats/stop-all! owned)
-        (is false "fatal failure must propagate")
-        (catch Error caught (is (identical? failure caught)))))
+            (is false "fatal failure must propagate")
+            (catch Error caught (is (identical? failure caught)))))
     (is (= [:first :second] @calls))
     (is (= {:plan :first} @owned))
     (with-redefs [events/stop-phase-heartbeat! (constantly nil)]

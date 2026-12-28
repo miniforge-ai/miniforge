@@ -77,6 +77,15 @@
    policy does not apply unless a repository file grants it."
   #"unless a rule or a file in the repository grants that exemption;\s+then cite the file")
 
+(def ^{:stratum 0} design-recap-stays-out
+  "Implementer text keeping a design recap out of the source."
+  #"leave that recap out of comments and docstrings")
+
+(def ^{:stratum 0} needed-comments-stay-in
+  "Implementer text keeping there required comments, reasons and
+   invariants the code does not show, and caller duties."
+  #"Keep in the\s+source a comment that a rule requires beside the code, a reason or an\s+invariant the code does not show, and what a caller must know or do")
+
 (def ^{:stratum 0} uncited-exemption-blocks
   "Reviewer text making an uncited exemption claim a blocking issue."
   #"is a\s+blocking issue unless it cites a rule or a repository file that grants\s+the exemption")
@@ -88,6 +97,27 @@
 (def ^{:stratum 0} warnings-block-rule
   "Reviewer text letting several warnings justify :changes-requested."
   #"multiple warning")
+
+(def ^{:stratum 0} files-changed-template-heading
+  "A `## Files Changed` heading line in a prompt's PR-description template."
+  #"(?m)^\s*## Files Changed\s*$")
+
+(def ^{:stratum 0} files-list-left-to-executor
+  "Releaser text leaving the changed-files list to the release executor."
+  #"Do not add a `## Files Changed` section: the release executor appends\s+the list of changed files from every code artifact")
+
+(def ^{:stratum 0} first-example-pr-description
+  "The PR description of a prompt's first release-artifact example."
+  #"(?s):release/pr-description \"(.*?)\"\s*\n\s*:release/files-summary")
+
+(def ^{:stratum 0} markdown-heading
+  "A `## <heading>` line, capturing the heading text."
+  #"(?m)^##\s+(.+?)\s*$")
+
+(def ^{:stratum 0} blocker-overrides-approval
+  "Reviewer text saying that an approval listing a blocking issue
+   requests changes."
+  #"An\s+`:approved` or `:conditionally-approved` decision that lists a `:blocking`\s+issue is treated as `:changes-requested`")
 
 (def ^{:stratum 0} layer-placement-left-to-lint
   "Reviewer text leaving a def's layer to the :lint gate in a file its
@@ -106,6 +136,20 @@
 (def ^{:stratum 0} upward-call-still-blocks
   "Reviewer text keeping upward calls and the layer budget blocking."
   #"In any Clojure\s+file, still block on a def that calls a def in a higher layer of the\s+same file, and on a file with more than three layers")
+
+(def ^{:stratum 0} producer-shape-for-inputs
+  "Implementer text requiring the shape the producing code writes, found
+   within the reads the Turn Budget allows."
+  #"use the exact key, nesting and value shape that code writes\. Find it in\s+the 'Existing Files' section, or read it as one of the reads your Turn\s+Budget allows")
+
+(def ^{:stratum 0} read-with-no-writer-blocks
+  "Reviewer text making a read that nothing outside tests writes a blocking
+   issue, for data the repository produces."
+  #"If nothing outside tests writes it, or the writer\s+uses another key, nesting or shape, the new code never runs outside its\s+tests\. That is `:blocking` even when the tests pass")
+
+(def ^{:stratum 0} outside-input-exempt
+  "Reviewer text keeping input from outside the repository out of the check."
+  #"Input from outside\s+the repository, such as user config or an external API, has no writer\s+here, so this check does not apply to it")
 
 (defn- ^{:stratum 0} fault-anomaly
   [f]
@@ -188,6 +232,12 @@
       (is (str/includes? system policy-rules-heading))
       (is (re-find policy-rules-precedence system)))))
 
+(deftest ^{:stratum 1} test-implementer-keeps-a-design-recap-out-of-the-source
+  (testing "given the implementer prompt → a design recap stays out of comments and docstrings, and the notes a reader needs stay in"
+    (let [system (:prompt/system (prompts/load-prompt-data :implementer))]
+      (is (re-find design-recap-stays-out system))
+      (is (re-find needed-comments-stay-in system)))))
+
 (deftest ^{:stratum 1} test-prompts-require-a-source-for-any-exemption
   (testing "given the implementer prompt → it forbids claiming an exemption no repository file grants"
     (is (re-find uncited-exemption-ban
@@ -196,10 +246,20 @@
     (is (re-find uncited-exemption-blocks
                  (:prompt/system (prompts/load-prompt-data :reviewer))))))
 
+(deftest ^{:stratum 1} test-prompts-trace-a-read-to-its-writer
+  (testing "given the implementer prompt → it uses the shape the producing code writes, in the code and in test inputs"
+    (is (re-find producer-shape-for-inputs
+                 (:prompt/system (prompts/load-prompt-data :implementer)))))
+  (testing "given the reviewer prompt → a read of repository data that nothing outside tests writes is a blocking issue, and outside input is exempt"
+    (let [system (:prompt/system (prompts/load-prompt-data :reviewer))]
+      (is (re-find read-with-no-writer-blocks system))
+      (is (re-find outside-input-exempt system)))))
+
 (deftest ^{:stratum 1} test-reviewer-prompt-blocks-on-severity-alone
-  (testing "given the reviewer prompt → only :blocking issues block, and no rule lets warnings block"
+  (testing "given the reviewer prompt → only :blocking issues block, a :blocking issue blocks an approval, and no rule lets warnings block"
     (let [system (:prompt/system (prompts/load-prompt-data :reviewer))]
       (is (re-find warnings-never-block system))
+      (is (re-find blocker-overrides-approval system))
       (is (nil? (re-find warnings-block-rule system))))))
 
 (deftest ^{:stratum 1} test-reviewer-prompt-leaves-layer-placement-to-lint
@@ -209,3 +269,18 @@
       (is (re-find lint-coverage-condition system))
       (is (re-find uncovered-file-reviewed system))
       (is (re-find upward-call-still-blocks system)))))
+
+(deftest ^{:stratum 1} test-releaser-prompt-leaves-the-files-list-to-the-executor
+  (testing "given the releaser prompt → its PR-description template has no ## Files Changed section, and it says the executor appends the list"
+    (let [system (:prompt/system (prompts/load-prompt-data :releaser))]
+      (is (nil? (re-find files-changed-template-heading system)))
+      (is (re-find files-list-left-to-executor system)))))
+
+(deftest ^{:stratum 1} test-releaser-example-description-has-the-required-sections
+  (testing "given the releaser prompt's output-format example → its PR description has Summary, Why and Test plan, in that order"
+    (let [system (:prompt/system (prompts/load-prompt-data :releaser))]
+      (is (= ["Summary" "Why" "Test plan"]
+             (some->> (re-find first-example-pr-description system)
+                      second
+                      (re-seq markdown-heading)
+                      (mapv second)))))))

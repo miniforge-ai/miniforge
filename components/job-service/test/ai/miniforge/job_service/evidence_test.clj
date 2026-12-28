@@ -71,7 +71,7 @@
     (is (empty? @called))
     (is (= :anomalies.job-service/artifact-content-unavailable
            (anomaly/subtype (service/artifact-content (assoc svc :artifact-content-limit 2)
-                                                        owner run-id artifact-id))))
+                                                      owner run-id artifact-id))))
     (is (= [:artifact] @called))
     (testing "a valid digest is insufficient when the reference has the wrong byte length"
       (swap! reference assoc :size-bytes 4)

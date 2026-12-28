@@ -10,7 +10,7 @@
 
 (defn- ^{:stratum 0} structured-failure []
   (try+ (throw+ {:fixture/failure true})
-    (catch Object _ (:throwable &throw-context))))
+        (catch Object _ (:throwable &throw-context))))
 
 (defn- ^{:stratum 0} operation [calls label failure]
   (swap! calls conj label)
@@ -23,7 +23,7 @@
 (defn- ^{:stratum 1} run-pair [calls primary secondary]
   (try+ (cleanup/finish! (partial operation calls :primary primary)
                          (partial operation calls :cleanup secondary))
-    (catch Object _ (:throwable &throw-context))))
+        (catch Object _ (:throwable &throw-context))))
 
 (defn- ^{:stratum 1} failure-cases []
   [[(failure) (failure) :primary]

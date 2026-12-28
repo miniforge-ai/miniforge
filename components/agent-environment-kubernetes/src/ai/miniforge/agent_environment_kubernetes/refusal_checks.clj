@@ -269,13 +269,13 @@
                               activation (control-answer :check/foreign-bindings-refused :own/binding-creation bound)
                               binding-after (when (= :answer/admitted bound)
                                               (first (conformance/run [(first before-bind)]
-                                                                     (constantly (assoc asked :after-binding? true)))))
+                                                                      (constantly (assoc asked :after-binding? true)))))
                               binding (combine-results :by-binding-stage [:dry-run :creation :after]
                                                        (cond-> [binding activation] binding-after (conj binding-after)))
                               checks (found after-bind)
                               named-after (if (= :answer/admitted bound)
                                             (first (conformance/run [(second before-bind)]
-                                                                   (constantly (assoc asked :after-binding? true))))
+                                                                    (constantly (assoc asked :after-binding? true))))
                                             (assoc activation :check/id :check/named-grants-refused))
                               named (combine-results :by-binding-stage [:before :after] [named-before named-after])]
                           (conj (into [binding] checks) named (first (found [others])))))))]

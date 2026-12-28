@@ -136,11 +136,11 @@
                   (.mkdir ctx)
                   (io/copy dockerfile (io/file ctx "Dockerfile"))
                   (let [r  (unless-interrupted
-                             (run-runtime-timed build-timeout-ms descriptor "build"
-                                                "--iidfile" (str iid)
-                                                "-t" (images/image :gateway)
-                                                "-f" (str (io/file ctx "Dockerfile"))
-                                                (str ctx)))
+                            (run-runtime-timed build-timeout-ms descriptor "build"
+                                               "--iidfile" (str iid)
+                                               "-t" (images/image :gateway)
+                                               "-f" (str (io/file ctx "Dockerfile"))
+                                               (str ctx)))
                         id (when (and (zero? (:exit r)) (.exists ^File iid)) (image-id (slurp iid)))]
                     (cond
                       (not (zero? (:exit r))) (failed (str/trim (str (:err r))))

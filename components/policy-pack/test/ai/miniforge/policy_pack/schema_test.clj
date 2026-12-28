@@ -162,11 +162,11 @@
 
   (testing "full applicability map is valid"
     (is (sv/valid? types/RuleApplicability
-                    {:task-types #{:create :modify}
-                     :file-globs ["**/*.tf"]
-                     :resource-patterns ["aws_s3_bucket.*"]
-                     :repo-types #{:terraform-module}
-                     :phases #{:plan :implement}})))
+                   {:task-types #{:create :modify}
+                    :file-globs ["**/*.tf"]
+                    :resource-patterns ["aws_s3_bucket.*"]
+                    :repo-types #{:terraform-module}
+                    :phases #{:plan :implement}})))
 
   (testing "task-types must be a set of TaskType"
     (is (not (sv/valid? types/RuleApplicability {:task-types #{:unknown}}))))
@@ -194,27 +194,27 @@
 
   (testing "detection with string pattern"
     (is (sv/valid? types/RuleDetection {:type :diff-analysis
-                                       :pattern "^-\\s*import"})))
+                                        :pattern "^-\\s*import"})))
 
   (testing "detection with regex pattern"
     (is (sv/valid? types/RuleDetection {:type :content-scan
-                                       :pattern #"secret.*key"})))
+                                        :pattern #"secret.*key"})))
 
   (testing "detection with multiple patterns"
     (is (sv/valid? types/RuleDetection {:type :content-scan
-                                       :patterns ["pattern-a" #"pattern-b"]})))
+                                        :patterns ["pattern-a" #"pattern-b"]})))
 
   (testing "detection with context-lines"
     (is (sv/valid? types/RuleDetection {:type :diff-analysis
-                                       :context-lines 3})))
+                                        :context-lines 3})))
 
   (testing "detection with custom-fn symbol"
     (is (sv/valid? types/RuleDetection {:type :custom
-                                       :custom-fn 'my.ns/detect-fn})))
+                                        :custom-fn 'my.ns/detect-fn})))
 
   (testing "detection with capability keyword"
     (is (sv/valid? types/RuleDetection {:type :capability
-                                       :capability :lint})))
+                                        :capability :lint})))
 
   (testing "type is required"
     (is (not (sv/valid? types/RuleDetection {}))))
@@ -226,19 +226,19 @@
 (deftest ^{:stratum 0} rule-enforcement-config-schema-test
   (testing "minimal enforcement: action + message"
     (is (sv/valid? types/RuleEnforcementConfig
-                    {:action :hard-halt :message "Stop!"})))
+                   {:action :hard-halt :message "Stop!"})))
 
   (testing "enforcement with remediation"
     (is (sv/valid? types/RuleEnforcementConfig
-                    {:action :warn
-                     :message "Warning"
-                     :remediation "Fix by doing X"})))
+                   {:action :warn
+                    :message "Warning"
+                    :remediation "Fix by doing X"})))
 
   (testing "enforcement with approvers"
     (is (sv/valid? types/RuleEnforcementConfig
-                    {:action :require-approval
-                     :message "Needs approval"
-                     :approvers [:human :security]})))
+                   {:action :require-approval
+                    :message "Needs approval"
+                    :approvers [:human :security]})))
 
   (testing "action is required"
     (is (not (sv/valid? types/RuleEnforcementConfig {:message "oops"}))))
@@ -249,18 +249,18 @@
 (deftest ^{:stratum 0} rule-example-schema-test
   (testing "valid example with all fields"
     (is (sv/valid? types/RuleExample
-                    {:description "Test case"
-                     :input "some code"
-                     :expected :pass
-                     :explanation "It passes because..."})))
+                   {:description "Test case"
+                    :input "some code"
+                    :expected :pass
+                    :explanation "It passes because..."})))
 
   (testing "minimal example (no explanation)"
     (is (sv/valid? types/RuleExample
-                    {:description "Test" :input "code" :expected :fail})))
+                   {:description "Test" :input "code" :expected :fail})))
 
   (testing "expected must be :pass or :fail"
     (is (not (sv/valid? types/RuleExample
-                         {:description "Test" :input "code" :expected :error}))))
+                        {:description "Test" :input "code" :expected :error}))))
 
   (testing "description, input, expected are required"
     (is (not (sv/valid? types/RuleExample {:input "code" :expected :pass})))
@@ -595,8 +595,8 @@
                                 :pack/trust-level :trusted
                                 :pack/authority :authority/instruction)
           builtin-pack  (assoc minimal-valid-pack
-                                :pack/id "ai.miniforge/builtin"
-                                :pack/trust-level :trusted)]
+                               :pack/id "ai.miniforge/builtin"
+                               :pack/trust-level :trusted)]
       (is (sut/valid-pack? standards-pack))
       (is (sut/valid-pack? builtin-pack))
       (is (not= (:pack/id standards-pack) (:pack/id builtin-pack))))))

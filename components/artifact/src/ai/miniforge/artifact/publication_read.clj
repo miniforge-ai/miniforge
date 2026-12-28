@@ -13,10 +13,10 @@
 
 (defn- ^{:stratum 0} decoded [bytes id]
   (boundary/call-with-exception-handling id :fault :publication/read-failed
-    #(let [value (record/decode bytes)]
-       (if (and (schema/valid-artifact? value) (= id (:artifact/id value)))
-         value
-         (failure :fault :publication/read-failed id)))))
+                                         #(let [value (record/decode bytes)]
+                                            (if (and (schema/valid-artifact? value) (= id (:artifact/id value)))
+                                              value
+                                              (failure :fault :publication/read-failed id)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

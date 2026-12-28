@@ -401,7 +401,7 @@
     (let [{:keys [controller]} (create-test-controller
                                 ;; First check fails, second succeeds
                                 :ci-monitor-fn (mock-ci-monitor [mock-ci-failure
-                                                                  mock-ci-success]))]
+                                                                 mock-ci-success]))]
 
       (simulate-pr-creation! controller mock-pr-info)
 

@@ -43,9 +43,9 @@
 
 (defn ^{:stratum 2} evaluate [ctx request baseline]
   (anomaly/let-ok [configured (settings ctx)
-                  _bounded (reporting/admit [configured request baseline])
-                  governed (policy ctx request)
-                  observed (receipt/admit preparation/Receipt :experiment/invalid-preflight request baseline)]
+                   _bounded (reporting/admit [configured request baseline])
+                   governed (policy ctx request)
+                   observed (receipt/admit preparation/Receipt :experiment/invalid-preflight request baseline)]
     (preflight/evaluate ctx configured request observed governed)))
 
 (comment ::runtime-policy-only-no-native-io-or-grant-issuance)

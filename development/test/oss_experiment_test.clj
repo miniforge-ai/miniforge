@@ -77,9 +77,9 @@
       (doseq [[key value] {"user.name" "Fixture" "user.email" "fixture@miniforge.ai" "commit.gpgsign" "false"}]
         (git "config" key value))
       (write! root "deps.edn" (pr-str {:paths ["components/example/src"]
-                                      :deps {'org.clojure/clojure {:mvn/version "1.12.0"}}
-                                      :aliases {:test {:extra-paths ["components/example/test"]}
-                                                :dev {:extra-paths ["components/example/test-resources"]}}}))
+                                       :deps {'org.clojure/clojure {:mvn/version "1.12.0"}}
+                                       :aliases {:test {:extra-paths ["components/example/test"]}
+                                                 :dev {:extra-paths ["components/example/test-resources"]}}}))
       (write! root source "(ns example.core)\n(defn value [] 0)\n")
       (write! root test "(ns example.core-test)\n")
       (write! root resource ":baseline")

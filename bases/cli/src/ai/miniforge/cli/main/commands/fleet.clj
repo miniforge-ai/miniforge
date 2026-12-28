@@ -97,14 +97,14 @@
         (display/print-error (messages/t :fleet/watch-unavailable))
         (println)
         (println (messages/t :fleet/watch-use-web
-                            {:command (app-config/command-string "web")}))
+                             {:command (app-config/command-string "web")}))
         (shared/exit! 1)))))
 
 ;; fleet prs — PRs across fleet
 (defn- ^{:stratum 0} fetch-prs-for-repo [repo]
   (let [result (process/sh "gh" "pr" "list" "--repo" repo
-                            "--json" "number,title,state,author,createdAt,additions,deletions,changedFiles"
-                            "--limit" (str shared/max-prs-per-repo))]
+                           "--json" "number,title,state,author,createdAt,additions,deletions,changedFiles"
+                           "--limit" (str shared/max-prs-per-repo))]
     (when (zero? (:exit result))
       (try (json/parse-string (:out result) true)
            (catch Exception _ [])))))
@@ -190,7 +190,7 @@
       (do
         (display/print-error (messages/t :fleet/prs-no-repos))
         (println (messages/t :fleet/prs-add-hint
-                            {:command (app-config/command-string "fleet add <repo>")})))
+                             {:command (app-config/command-string "fleet add <repo>")})))
       (do
         (println)
         (println (display/style (messages/t :fleet/prs-header) :foreground :cyan :bold true))

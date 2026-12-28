@@ -119,8 +119,8 @@
       (update :pack/extends #(or % []))
       (map-instant-keys ensure-instant)
       (cond->
-        (and (:pack/connector-types manifest)
-             (not (set? (:pack/connector-types manifest))))
+       (and (:pack/connector-types manifest)
+            (not (set? (:pack/connector-types manifest))))
         (update :pack/connector-types set))))
 
 ;; Directory loader — helpers

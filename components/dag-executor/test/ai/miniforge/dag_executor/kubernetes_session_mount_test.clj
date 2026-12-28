@@ -92,7 +92,7 @@
     (with-redefs [client/run-kubectl-bounded (constantly {:exit 0 :out "" :err ""})]
       (testing "given a copy that succeeds → ok, in either direction"
         (is (every? result/ok? [(kubernetes/copy-to-pod "k" "ns" "pod-1" "/l" "/r")
-                               (kubernetes/copy-from-pod "k" "ns" "pod-1" "/r" "/l")]))))))
+                                (kubernetes/copy-from-pod "k" "ns" "pod-1" "/r" "/l")]))))))
 
 (deftest ^{:stratum 0} test-a-bounded-kubectl-call-names-why-it-stopped
   (let [seen (atom nil)]

@@ -39,7 +39,7 @@
         rebound (assoc malformed :recovery/hash digest)]
     (is (false? (:passed? (gate/check nil {:opsv/recovery-plan changed :opsv/recovery-admission settings}))))
     (is (false? (:passed? (gate/check nil {:opsv/recovery-plan rebound
-                                         :opsv/recovery-admission (assoc settings :recovery/approved-plan-hashes #{digest})}))))))
+                                           :opsv/recovery-admission (assoc settings :recovery/approved-plan-hashes #{digest})}))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -56,9 +56,9 @@
 
 (defn- ^{:stratum 1} check-remediation [{:keys [ctx] :as fixture}]
   (doseq [[changed action] [[(update ctx :execution/opts dissoc :opsv/recovery-plan-admission)
-                            :approve-exact-recovery-plan]
-                           [(assoc-in ctx [:execution/opts :opsv/recovery-plan-admission :recovery/environment] "other")
-                            :declare-matching-staging-recovery-target]]]
+                             :approve-exact-recovery-plan]
+                            [(assoc-in ctx [:execution/opts :opsv/recovery-plan-admission :recovery/environment] "other")
+                             :declare-matching-staging-recovery-target]]]
     (let [result (fixtures/admit (assoc fixture :ctx changed))
           guidance (remediation action result)]
       (is (= :deny (verdict result)))
@@ -99,12 +99,12 @@
   (let [fixture (assoc-in fixture [:ctx :execution/opts :opsv/governance :policy/context
                                    :opsv/production-allowlist] #{"staging"})]
     (doseq [[path value] [[[:ctx :execution/opts :opsv/governance :policy/context :opsv/allowed-environments] #{}]
-                        [[:ctx :execution/opts :opsv/governance :policy/context :opsv/instrumentation-status :cpu :reliable?] false]
-                        [[:ctx :execution/opts :opsv/governance :policy/context :opsv/blast-radius-limits :max-node-delta] 0]
-                        [[:ctx :execution/opts :opsv/governance :policy/context :opsv/production-environments] #{"staging"}]
-                        [[:ctx :execution/input :opsv/metric-snapshot-artifact-refs] []]
-                        [[:ctx :execution/opts :opsv/recovery-plan-admission :recovery/environment] "other"]
-                        [[:ctx :execution/opts :opsv/recovery-plan-admission :recovery/declaration :kubernetes/deployment-name] "other"]]]
+                          [[:ctx :execution/opts :opsv/governance :policy/context :opsv/instrumentation-status :cpu :reliable?] false]
+                          [[:ctx :execution/opts :opsv/governance :policy/context :opsv/blast-radius-limits :max-node-delta] 0]
+                          [[:ctx :execution/opts :opsv/governance :policy/context :opsv/production-environments] #{"staging"}]
+                          [[:ctx :execution/input :opsv/metric-snapshot-artifact-refs] []]
+                          [[:ctx :execution/opts :opsv/recovery-plan-admission :recovery/environment] "other"]
+                          [[:ctx :execution/opts :opsv/recovery-plan-admission :recovery/declaration :kubernetes/deployment-name] "other"]]]
       (is (= :deny (verdict (fixtures/admit (assoc-in fixture path value))))))))
 
 (defn- ^{:stratum 1} check-hash [fixture]
@@ -149,6 +149,6 @@
 
 (deftest ^{:stratum 2} recovery-declaration-cannot-switch-to-another-service-in-the-same-pack-test
   (fixtures/with-input #(update-in % [:experiment-pack/targets :services] conj other-service)
-                       check-multi-service-declaration))
+    check-multi-service-declaration))
 
 (comment ::no-fake-retention-grant-or-provider-execution)

@@ -287,9 +287,9 @@
 
    Returns: cleanup function (fn [] ...) to call on shutdown."
   [stream dispatch-fn & [{:keys [throttle-ms stale-after-ms stale-check-ms]
-                           :or   {throttle-ms    1000
-                                  stale-after-ms 30000
-                                  stale-check-ms 5000}}]]
+                          :or   {throttle-ms    1000
+                                 stale-after-ms 30000
+                                 stale-check-ms 5000}}]]
   (let [aggregator      (create-chunk-aggregator dispatch-fn throttle-ms)
         last-event-ms   (atom (System/currentTimeMillis))
         staleness       (create-staleness-checker dispatch-fn last-event-ms

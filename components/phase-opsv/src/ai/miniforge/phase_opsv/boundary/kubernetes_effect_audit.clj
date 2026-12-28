@@ -27,8 +27,8 @@
 
 (defn- ^{:stratum 1} read-bound! [ctx directory id decision]
   (anomaly/let-ok [record (effect/read-record directory id)
-                  assembly (evidence/get-opsv-assembly (:opsv/evidence-assembly-store ctx)
-                                                     (get-in ctx [:execution/input :opsv/evidence-bundle-id]))]
+                   assembly (evidence/get-opsv-assembly (:opsv/evidence-assembly-store ctx)
+                                                        (get-in ctx [:execution/input :opsv/evidence-bundle-id]))]
     (if (and (context/stream ctx) (model/correlated? ctx id decision record assembly))
       record
       (refused :conflict id))))

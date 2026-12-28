@@ -67,16 +67,16 @@
 
 (deftest ^{:stratum 2} successful-lineage-is-specific-to-one-measured-attempt-test
   (storage/with-context
-   (fn [ctx directory]
-     (let [ready (synthesized ctx)
-           original (:opsv/policy-hash (support/phase-output ready :opsv/synthesize))
-           first-attempt (run-verification ready)
-           second-attempt (run-verification ready)]
-       (is (= (:opsv/verification-result first-attempt) (:opsv/verification-result second-attempt)))
-       (doseq [output [first-attempt second-attempt]]
-         (assert-lineage directory original output))
-       (is (not= (artifact-id first-attempt :verification-lineage)
-                 (artifact-id second-attempt :verification-lineage)))))))
+    (fn [ctx directory]
+      (let [ready (synthesized ctx)
+            original (:opsv/policy-hash (support/phase-output ready :opsv/synthesize))
+            first-attempt (run-verification ready)
+            second-attempt (run-verification ready)]
+        (is (= (:opsv/verification-result first-attempt) (:opsv/verification-result second-attempt)))
+        (doseq [output [first-attempt second-attempt]]
+          (assert-lineage directory original output))
+        (is (not= (artifact-id first-attempt :verification-lineage)
+                  (artifact-id second-attempt :verification-lineage)))))))
 
 (deftest ^{:stratum 2} failed-verification-does-not-publish-success-lineage-test
   (storage/with-context verify-rejected-attempt))

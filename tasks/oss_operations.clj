@@ -65,7 +65,7 @@
       (str/blank? id) (contains? #{"no_candidate" "daily_budget"} status)
       (not= 1 (count matches)) false
       (= "tabled" (:status record)) (contains? #{"factory_reported_already_satisfied" "baseline_already_satisfied"}
-                                              (:reason record))
+                                               (:reason record))
       (= "adopted" (:status record)) (and (true? (:experiment_passed record)) (not (str/blank? (:merge_commit record))))
       (= "pr_open" (:status record)) (true? (:experiment_passed record))
       :else false)))
@@ -115,9 +115,12 @@
   ;; Read Git configuration only from the trusted checkout. Never check out a worker tree.
   (command! repository "git" "-c" "fetch.fsckObjects=true" "fetch" "--no-tags" "--no-recurse-submodules" bundle "HEAD")
   (let [trust (str "gpg.ssh.allowedSignersFile=" signers)
+        ;; ssh-keygen checks the signature, not a signing program the host's Git configuration names.
+        checker "gpg.ssh.program=ssh-keygen"
         ;; %G? is G only for a good signature. Require the issued principal and the exact commit too.
         proof "--format=%H:%G?:%GS"
-        verified (process/shell {:dir repository :out :string} "git" "-c" trust "log" "-1" proof "FETCH_HEAD" "--")]
+        verified (process/shell {:dir repository :out :string}
+                                "git" "-c" trust "-c" checker "log" "-1" proof "FETCH_HEAD" "--")]
     (checked [:= (str sha ":G:" factory-email)] (str/trim (:out verified)))))
 
 (defn ^{:stratum 1} setup-factory! []
@@ -125,7 +128,7 @@
   (command! "." "git" "--no-lazy-fetch" "rev-parse" "--verify" "HEAD")
   (let [versions (checked ToolVersions (json/parse-string (slurp ".github/tool-versions.json") true))]
     (command! "." "npm" "install" "--global" (str "markdownlint-cli@" (:markdownlint-cli versions))
-               (str "opencode-ai@" (:opencode versions)))
+              (str "opencode-ai@" (:opencode versions)))
     (search/prepare! (:catalog/ripgrep (isolation/load-policy isolation/resource))
                      (System/getenv "NPM_CONFIG_PREFIX"))
     (process/shell {:out :string :err :inherit

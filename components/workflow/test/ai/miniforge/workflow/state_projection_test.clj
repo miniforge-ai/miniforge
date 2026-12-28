@@ -9,7 +9,7 @@
 
 (deftest ^{:stratum 0} empty-pipeline-pause-and-resume-project-authoritative-status
   (let [machine (fsm/compile-execution-machine
-                  {:workflow/id :empty-projection :workflow/pipeline []})
+                 {:workflow/id :empty-projection :workflow/pipeline []})
         running (fsm/start-execution machine (fsm/initialize-execution machine))
         paused (fsm/transition-execution machine running :pause)
         resumed (fsm/transition-execution machine paused :resume)]

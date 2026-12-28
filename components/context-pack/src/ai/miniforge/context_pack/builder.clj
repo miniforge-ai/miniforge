@@ -24,12 +24,12 @@
    item-fn takes (pack, item) and returns updated pack."
   [pack items item-fn]
   (reduce
-    (fn [p item]
-      (if (budget/exhausted? p)
-        (reduced p)
-        (item-fn p item)))
-    pack
-    items))
+   (fn [p item]
+     (if (budget/exhausted? p)
+       (reduced p)
+       (item-fn p item)))
+   pack
+   items))
 
 ;; Pack assembly steps
 (defn- ^{:stratum 0} add-repo-map
@@ -47,7 +47,7 @@
   "Try to add a single file to the pack within budget."
   [pack file]
   (budget/try-add-item pack :file (:path file) (:content file)
-    #(update % :files conj file)))
+                       #(update % :files conj file)))
 
 (defn- ^{:stratum 0} load-files
   "Load and deduplicate files from the repo index."
@@ -70,11 +70,11 @@
   "Create a budget audit snapshot for a context pack."
   [pack]
   (factory/->budget-audit
-    (:phase pack)
-    (:budget pack)
-    (:tokens-used pack)
-    (:exhausted? pack)
-    (count (:sources pack))))
+   (:phase pack)
+   (:budget pack)
+   (:tokens-used pack)
+   (:exhausted? pack)
+   (count (:sources pack))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -82,7 +82,7 @@
   "Try to add a single search hit to the pack within budget."
   [pack hit]
   (budget/try-add-item pack :search (:path hit) (snippet-text hit)
-    #(update % :search-results conj hit)))
+                       #(update % :search-results conj hit)))
 
 (defn- ^{:stratum 1} add-files
   "Add file contents to the pack within budget."

@@ -36,8 +36,8 @@
 
 (deftest ^{:stratum 1} provider-rate-limits-project-degraded-health
   (let [rolling-state (rel/apply-dependency-signals {}
-                                             [(dependency-failure {})]
-                                             [])
+                                                    [(dependency-failure {})]
+                                                    [])
         projection (rel/project-dependency-health rolling-state)
         anthropic-health (get projection :anthropic)]
     (is (= :degraded (:dependency/status anthropic-health)))

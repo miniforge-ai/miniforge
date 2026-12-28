@@ -130,12 +130,12 @@
   ([calls answers] (installed calls answers {}))
   ([calls answers {:keys [frozen wrap pause] :or {wrap identity pause (constantly nil)}}]
    (let [class-json (json/generate-string {:metadata {:name fx/kata} :scheduling kata-scheduling})
-        probe-namespace (json/generate-string {:metadata {:name "miniforge-agent-environment-probe-x1"}})
-        healthy [[["config" "view"] (fx/result 0 fx/server)]
-                 [["version"] (fx/result 0 (version-out "37"))]
-                 [["get" "namespaces"] (fx/result 0 managed-listing)]
-                 [["create" "-f" "-" "-o" "json"] (fx/result 0 probe-namespace)]
-                 [["get" "runtimeclass"] (fx/result 0 class-json)]]]
+         probe-namespace (json/generate-string {:metadata {:name "miniforge-agent-environment-probe-x1"}})
+         healthy [[["config" "view"] (fx/result 0 fx/server)]
+                  [["version"] (fx/result 0 (version-out "37"))]
+                  [["get" "namespaces"] (fx/result 0 managed-listing)]
+                  [["create" "-f" "-" "-o" "json"] (fx/result 0 probe-namespace)]
+                  [["get" "runtimeclass"] (fx/result 0 class-json)]]]
      (kubernetes/install-access! (fx/settings) (wrap (fx/enforcing-runner calls (into answers healthy) frozen)) pause))))
 
 (deftest ^{:stratum 1} test-the-node-default-runtime-is-named-as-empty

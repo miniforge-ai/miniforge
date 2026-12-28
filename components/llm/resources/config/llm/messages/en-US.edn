@@ -7,6 +7,10 @@
   :stream.system/run-cancelled
   "Run cancelled; agent process stopped"
 
+  ;; llm/backends.edn failed its schema as it loaded.
+  :backends.system/invalid
+  "llm/backends.edn is invalid at {path}"
+
   ;; An agent CLI start refused because miniforge's exit stop has begun.
   :agent-process.system/exit-in-progress
   "miniforge is exiting; agent process not started"
@@ -95,6 +99,11 @@
 
   :capsule/exec-argv-failed
   "The task capsule's executor gave no exec command for the agent CLI: {reason}"
+
+  ;; Why a backend was removed (backend_registry.clj removed-backends).
+  ;; The CLI adds what to do next.
+  :client/cursor-removed
+  "Miniforge no longer supports the Cursor backend, because it cannot enforce its tool controls on Cursor's CLI."
 
   :client/network-access-invalid
   ":network-access? takes true or false, and true only on the codex backend; got {value} on {backend}"

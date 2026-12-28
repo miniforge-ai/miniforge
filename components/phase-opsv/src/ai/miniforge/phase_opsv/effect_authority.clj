@@ -12,7 +12,7 @@
   ;; Registration can publish the grant before an interrupted durability check refuses it.
   (let [interrupted? (Thread/interrupted)]
     (try+ (grant/revoke-stored! (:authority-directory runtime) (:grant/id issued) :revocation/superseded now)
-      (finally (when interrupted? (.interrupt (Thread/currentThread)))))))
+          (finally (when interrupted? (.interrupt (Thread/currentThread)))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

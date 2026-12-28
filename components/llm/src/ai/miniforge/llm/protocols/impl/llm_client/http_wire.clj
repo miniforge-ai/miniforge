@@ -135,20 +135,20 @@
    status alongside the provider's own error text."
   [{:keys [status message]}]
   (responses/llm-error (responses/http-status->category status)
-             "api_error"
-             (msg/t :http-provider.system/api-error
-                    {:status status
-                     :message (or message
-                                  (msg/t :http-provider.system/unknown-api-error))})))
+                       "api_error"
+                       (msg/t :http-provider.system/api-error
+                              {:status status
+                               :message (or message
+                                            (msg/t :http-provider.system/unknown-api-error))})))
 
 (defn- ^{:stratum 0} response-parse-error
   "Wrap a canonical JSON-parse anomaly in the LLM failure shape without
    discarding its operation, HTTP status, or exception provenance."
   [parse-anomaly]
   (responses/llm-error :anomalies/fault
-             "parse_error"
-             (:anomaly/message parse-anomaly)
-             {:failure-anomaly parse-anomaly}))
+                       "parse_error"
+                       (:anomaly/message parse-anomaly)
+                       {:failure-anomaly parse-anomaly}))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -218,8 +218,8 @@
         :else
         (let [stop-reason (responses/normalize-finish-reason (:done_reason body))]
           (cond-> (responses/llm-success (get-in body [:message :content] "")
-                               {:usage (token-usage (:prompt_eval_count body)
-                                                    (:eval_count body))})
+                                         {:usage (token-usage (:prompt_eval_count body)
+                                                              (:eval_count body))})
             stop-reason (assoc :stop-reason stop-reason)))))))
 
 (defn ^{:stratum 1} anthropic-request-body
@@ -277,7 +277,7 @@
                     ;; The tokens it consumed stay too, so the call's cost
                     ;; can be counted.
                     (cond-> (responses/llm-error :anomalies.agent/llm-error "empty_success_output"
-                                       (msg/t :http-provider.system/no-generated-text))
+                                                 (msg/t :http-provider.system/no-generated-text))
                       (seq usage) (assoc :usage usage
                                          :tokens (+ (get usage :input-tokens 0)
                                                     (get usage :output-tokens 0))))

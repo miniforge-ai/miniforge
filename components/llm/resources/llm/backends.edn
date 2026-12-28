@@ -98,6 +98,8 @@
            :routes             [{:method "POST" :path "/v1/messages"}
                                 {:method "POST" :path "/v1/messages/count_tokens"}
                                 {:method "HEAD" :path "/api/hello" :local {:status 204}}]
+           ;; How long a started gateway waits for its secret (§5.8.4).
+           :secret-wait-ms     30000
            ;; Anthropic's own streaming error form. The leading blank
            ;; lines end an event the cut left open.
            :stream-interrupted {:event "error"
@@ -122,6 +124,10 @@
          ;; Prompt delivery: stdin. Codex supports `-` as the prompt
          ;; placeholder; this keeps large synthesis prompts off argv.
          :prompt-via :stdin
+         ;; System prompt delivery: argv (`-c developer_instructions=…`), as
+         ;; Codex reads it from no file. One over the host's limit on a
+         ;; single argument (see :claude) leads the prompt instead.
+         :system-prompt-overflow :prompt
          ;; `codex exec --json` writes JSONL events on the buffered path
          ;; too, so a buffered call's output is read with the stream
          ;; parser, not as plain text (cli-output/parse-jsonl-output).
@@ -211,15 +217,6 @@
               :model-in-url? true
               :api-key-env "GEMINI_API_KEY"
               :probe-endpoint "https://generativelanguage.googleapis.com/"}
-
- :cursor {:cmd "agent"
-          :streaming? false
-          :description "Cursor AI via CLI"
-          :provider "Cursor"
-          :requires-cli? true
-          :credential-env ["CURSOR_API_KEY"]
-          :prompt-via :argv
-          :probe-endpoint "https://api2.cursor.sh/"}
 
  :opencode {:cmd "opencode"
             :streaming? false

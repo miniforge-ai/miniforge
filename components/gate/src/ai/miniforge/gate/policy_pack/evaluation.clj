@@ -52,8 +52,8 @@
   "Revision pins for the envelope: the pack ids+versions evaluated."
   [packs]
   {:pins/pack-revision (clojure.string/join ","
-                        (map #(str (name (or (:pack/id %) :unknown)) "@"
-                                   (or (:pack/version %) "?")) packs))
+                                            (map #(str (name (or (:pack/id %) :unknown)) "@"
+                                                       (or (:pack/version %) "?")) packs))
    :pins/rule-ids (vec (keep :rule/id (mapcat :pack/rules packs)))
    :pins/event-watermark nil})
 

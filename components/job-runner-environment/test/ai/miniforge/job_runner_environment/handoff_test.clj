@@ -47,22 +47,21 @@
     (fixture/with-root
       (fn [root]
         (let [{:keys [options]} (fixture/runtime root)
-              authority-options (select-keys options [:environment :generate! :credential-ttl-seconds])
-              authority (model/hosted-authority authority-options)
+              authority (model/hosted-authority (fixture/authority-options options))
               {:keys [acting request attempt config spend-grant]} (fixture/plan root (random-uuid) {})
               begin! #((:begin-placement! %) acting request attempt config (:grant/id spend-grant))
               published? (atom false)
               publish! durability/publish-bytes!]
           (is (true? ((:placement-ready? authority))))
           (let [failed (with-redefs [durability/publish-bytes! (fn [tmp bytes place!]
-                                                               (if @published?
-                                                                 (anomaly/anomaly :fault "fixture lost intent acknowledgement" {})
-                                                                 (let [result (publish! tmp bytes place!)]
-                                                                   (when (str/includes? (String. ^bytes bytes "UTF-8") ":placement/config-digest")
-                                                                     (reset! published? true))
-                                                                   result)))]
+                                                                 (if @published?
+                                                                   (anomaly/anomaly :fault "fixture lost intent acknowledgement" {})
+                                                                   (let [result (publish! tmp bytes place!)]
+                                                                     (when (str/includes? (String. ^bytes bytes "UTF-8") ":placement/config-digest")
+                                                                       (reset! published? true))
+                                                                     result)))]
                          (begin! authority))
-                peer (model/hosted-authority authority-options)
+                peer (model/hosted-authority (fixture/authority-options options))
                 id (:placement/id (first ((:pending-placements peer))))]
             (is @published?)
             (is (anomaly/anomaly? failed))
@@ -78,9 +77,8 @@
   (fixture/with-root
     (fn [root]
       (let [{:keys [options]} (fixture/runtime root)
-            authority-options (select-keys options [:environment :generate! :credential-ttl-seconds])
-            left (model/hosted-authority authority-options)
-            right (model/hosted-authority authority-options)
+            left (model/hosted-authority (fixture/authority-options options))
+            right (model/hosted-authority (fixture/authority-options options))
             {:keys [acting request attempt config spend-grant]} (fixture/plan root (random-uuid) {})
             begin! #((:begin-placement! %) acting request attempt config (:grant/id spend-grant))
             entered (promise)
@@ -89,15 +87,15 @@
         (is (true? ((:placement-ready? left))))
         (is (true? ((:placement-ready? right))))
         (with-redefs [durability/publish-bytes! (fn [tmp bytes place!]
-                                                 (when (str/includes? (String. ^bytes bytes "UTF-8") ":placement/config-digest")
-                                                   (deliver entered true) @release)
-                                                 (publish! tmp bytes place!))]
+                                                  (when (str/includes? (String. ^bytes bytes "UTF-8") ":placement/config-digest")
+                                                    (deliver entered true) @release)
+                                                  (publish! tmp bytes place!))]
           (let [winner (future (begin! left))]
             (try
-              (is (true? (deref entered 2000 false)))
+              (is (true? (deref entered fixture/deref-wait-ms false)))
               (is (anomaly/anomaly? (begin! right)))
               (finally (deliver release true)))
-            (is (string? (:placement/id (deref winner 5000 nil))))))
+            (is (string? (:placement/id (deref winner fixture/deref-wait-ms nil))))))
         (is (anomaly/anomaly? (begin! right)))
         (is (= 1 (count ((:pending-placements right)))))))))
 
@@ -105,7 +103,7 @@
   (fixture/with-root
     (fn [root]
       (let [{:keys [options environment]} (fixture/runtime root)
-            authority (model/hosted-authority (select-keys options [:environment :generate! :credential-ttl-seconds]))
+            authority (model/hosted-authority (fixture/authority-options options))
             {:keys [acting request attempt config spend-grant provision-grant]} (fixture/plan root (random-uuid) {})
             begin! #((:begin-placement! authority) acting request % config (:grant/id spend-grant))
             first-request (:placement/request (begin! attempt))
@@ -125,7 +123,7 @@
   (fixture/with-root
     (fn [root]
       (let [{:keys [options environment]} (fixture/runtime root)
-            authority (model/hosted-authority (select-keys options [:environment :generate! :credential-ttl-seconds]))
+            authority (model/hosted-authority (fixture/authority-options options))
             {:keys [acting request attempt config spend-grant provision-grant]} (fixture/plan root (random-uuid) {})
             {:placement/keys [id request]} ((:begin-placement! authority) acting request attempt config (:grant/id spend-grant))
             lease (:environment/lease (env/acquire! environment acting provision-grant request))
@@ -136,13 +134,13 @@
         (is (= {:ledger/revision 1} ((:record-launch! authority) binding fixture/profile)))
         (try
           (with-redefs [durability/publish-bytes! (fn [tmp bytes place!]
-                                                   (if (str/includes? (String. ^bytes bytes "UTF-8") ":credential/expires-at")
-                                                     (do (reset! observed (:placement/credential-id (first ((:pending-placements authority)))))
-                                                         (let [withdrawal (future ((:revoke-credential! authority) @observed))]
-                                                           (is (= :anomalies.execution-grant/admission-busy
-                                                                  (anomaly/subtype (deref withdrawal 5000 nil)))))
-                                                         (anomaly/anomaly :fault "fixture credential publication interrupted" {}))
-                                                     (publish! tmp bytes place!)))]
+                                                    (if (str/includes? (String. ^bytes bytes "UTF-8") ":credential/expires-at")
+                                                      (do (reset! observed (:placement/credential-id (first ((:pending-placements authority)))))
+                                                          (let [withdrawal (future ((:revoke-credential! authority) @observed))]
+                                                            (is (= :anomalies.execution-grant/admission-busy
+                                                                   (anomaly/subtype (deref withdrawal fixture/deref-wait-ms nil)))))
+                                                          (anomaly/anomaly :fault "fixture credential publication interrupted" {}))
+                                                      (publish! tmp bytes place!)))]
             (let [failed ((:issue-placement-credential! authority) id acting binding fixture/profile)]
               (is (anomaly/anomaly? failed))
               (is (= @observed (get-in failed [:anomaly/data :credential/id])))
@@ -154,7 +152,7 @@
   (fixture/with-root
     (fn [root]
       (let [{:keys [options environment]} (fixture/runtime root)
-            authority (model/hosted-authority (select-keys options [:environment :generate! :credential-ttl-seconds]))
+            authority (model/hosted-authority (fixture/authority-options options))
             {:keys [acting request attempt config spend-grant provision-grant]} (fixture/plan root (random-uuid) {})
             {:placement/keys [id request]} ((:begin-placement! authority) acting request attempt config (:grant/id spend-grant))
             lease (:environment/lease (env/acquire! environment acting provision-grant request))
@@ -172,8 +170,7 @@
   (fixture/with-root
     (fn [root]
       (let [{:keys [options environment]} (fixture/runtime root)
-            authority-options (select-keys options [:environment :generate! :credential-ttl-seconds])
-            authority (model/hosted-authority authority-options)
+            authority (model/hosted-authority (fixture/authority-options options))
             {:keys [acting request attempt config spend-grant provision-grant]} (fixture/plan root (random-uuid) {})
             {:placement/keys [id request]} ((:begin-placement! authority) acting request attempt config (:grant/id spend-grant))
             lease (:environment/lease (env/acquire! environment acting provision-grant request))
@@ -184,14 +181,14 @@
         (is (= {:ledger/revision 1} ((:record-launch! authority) binding fixture/profile)))
         (try
           (let [failed (with-redefs [durability/publish-bytes! (fn [tmp bytes place!]
-                                                               (if @published?
-                                                                 (anomaly/anomaly :fault "fixture lost issuance acknowledgement" {})
-                                                                 (let [result (publish! tmp bytes place!)]
-                                                                   (when (str/includes? (String. ^bytes bytes "UTF-8") ":credential/expires-at")
-                                                                     (reset! published? true))
-                                                                   result)))]
+                                                                 (if @published?
+                                                                   (anomaly/anomaly :fault "fixture lost issuance acknowledgement" {})
+                                                                   (let [result (publish! tmp bytes place!)]
+                                                                     (when (str/includes? (String. ^bytes bytes "UTF-8") ":credential/expires-at")
+                                                                       (reset! published? true))
+                                                                     result)))]
                          ((:issue-placement-credential! authority) id acting binding fixture/profile))
-                peer (model/hosted-authority authority-options)
+                peer (model/hosted-authority (fixture/authority-options options))
                 digest (:placement/credential-id ((:close-placement! peer) id))]
             (is @published?)
             (is (anomaly/anomaly? failed))
@@ -204,8 +201,7 @@
   (fixture/with-root
     (fn [root]
       (let [{:keys [options environment]} (fixture/runtime root)
-            authority-options (select-keys options [:environment :generate! :credential-ttl-seconds])
-            authority (model/hosted-authority authority-options)
+            authority (model/hosted-authority (fixture/authority-options options))
             {:keys [acting request attempt config spend-grant provision-grant]} (fixture/plan root (random-uuid) {})
             {:placement/keys [id request]} ((:begin-placement! authority) acting request attempt config (:grant/id spend-grant))
             lease (:environment/lease (env/acquire! environment acting provision-grant request))
@@ -216,14 +212,14 @@
         (is (= {:ledger/revision 1} ((:record-launch! authority) binding fixture/profile)))
         (try
           (let [failed (with-redefs [durability/publish-bytes! (fn [tmp bytes place!]
-                                                               (if @published?
-                                                                 (anomaly/anomaly :fault "fixture lost digest acknowledgement" {})
-                                                                 (let [result (publish! tmp bytes place!)]
-                                                                   (when (str/includes? (String. ^bytes bytes "UTF-8") ":placement/credential-id")
-                                                                     (reset! published? true))
-                                                                   result)))]
+                                                                 (if @published?
+                                                                   (anomaly/anomaly :fault "fixture lost digest acknowledgement" {})
+                                                                   (let [result (publish! tmp bytes place!)]
+                                                                     (when (str/includes? (String. ^bytes bytes "UTF-8") ":placement/credential-id")
+                                                                       (reset! published? true))
+                                                                     result)))]
                          ((:issue-placement-credential! authority) id acting binding fixture/profile))
-                peer (model/hosted-authority authority-options)]
+                peer (model/hosted-authority (fixture/authority-options options))]
             (is @published?)
             (is (anomaly/anomaly? failed))
             (is (= {} ((:close-placement! peer) id)))
@@ -239,7 +235,7 @@
   (fixture/with-root
     (fn [root]
       (let [{:keys [options]} (fixture/runtime root)
-            authority (model/hosted-authority (select-keys options [:environment :generate! :credential-ttl-seconds]))
+            authority (model/hosted-authority (fixture/authority-options options))
             plan (fixture/plan root (random-uuid) {})
             id (begin authority plan)
             outage (anomaly/anomaly :fault "fixture settlement lost" {})
@@ -248,7 +244,7 @@
             steps (atom 0)]
         (is (= {} ((:close-placement! authority) id)))
         (with-redefs [durability/publish-bytes! (fn [tmp bytes place!]
-                                                   (if (= 3 (swap! steps inc)) outage (publish! tmp bytes place!)))
+                                                  (if (= 3 (swap! steps inc)) outage (publish! tmp bytes place!)))
                       durability/confirm! (fn [file] (if (>= @steps 3) outage (confirm! file)))]
           (is (anomaly/anomaly? ((:finish-placement! authority) id))))
         (let [[pending] ((:pending-placements authority))]
@@ -262,7 +258,7 @@
   (fixture/with-root
     (fn [root]
       (let [{:keys [options]} (fixture/runtime root)
-            authority (model/hosted-authority (select-keys options [:environment :generate! :credential-ttl-seconds]))
+            authority (model/hosted-authority (fixture/authority-options options))
             plan (fixture/plan root (random-uuid) {})
             id (begin authority plan)
             tenant (:acting/tenant-id (:acting plan))
@@ -279,7 +275,7 @@
   (fixture/with-root
     (fn [root]
       (let [{:keys [options]} (fixture/runtime root)
-            authority (model/hosted-authority (select-keys options [:environment :generate! :credential-ttl-seconds]))
+            authority (model/hosted-authority (fixture/authority-options options))
             plan (fixture/plan root (random-uuid) {})
             id (begin authority plan)
             tenant (:acting/tenant-id (:acting plan))]
@@ -287,9 +283,9 @@
                ((:write-controls! authority) tenant nil {:policy {:policy/revision "r1" :policy/destinations {}}})))
         (let [directory (io/file root "grants" "model-controls")
               policy-file (some #(when (and (.isFile %) (str/ends-with? (.getName %) ".edn")
-                                             (str/includes? (slurp %) (str ":ledger/key " (pr-str (model/hosted-policy-key tenant)))))
-                                    %) (file-seq directory))
-              peer (model/hosted-authority (select-keys options [:environment :generate! :credential-ttl-seconds]))]
+                                            (str/includes? (slurp %) (str ":ledger/key " (pr-str (model/hosted-policy-key tenant)))))
+                                   %) (file-seq directory))
+              peer (model/hosted-authority (fixture/authority-options options))]
           (is policy-file)
           (spit policy-file "{")
           (is (= [id] (mapv :placement/id ((:pending-placements peer))))))))))

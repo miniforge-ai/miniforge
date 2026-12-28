@@ -18,8 +18,8 @@
         declared (:discovery/declaration configuration)
         bounds (:discovery/replica-bounds configuration)]
     (anomaly/let-ok [captured (kubernetes/observe-verification! settings declared)
-                    projected (fingerprint/project captured bounds)
-                    drivers (signals/observe! configuration)]
+                     projected (fingerprint/project captured bounds)
+                     drivers (signals/observe! configuration)]
       {:discovery/kubernetes-verification projected
        :discovery/candidate-drivers drivers})))
 

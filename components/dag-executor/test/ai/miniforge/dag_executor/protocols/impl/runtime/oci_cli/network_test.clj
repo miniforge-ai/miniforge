@@ -165,8 +165,8 @@
       (is (= {:released? true :removed nil} (result/unwrap r)))
       (is (= [ls-argv] calls))))
   (doseq [[state members] [["running" {"running-capsule" :running "other-capsule" :running}]
-                            ["created, never started" {"created-capsule" :created}]
-                            ["stopped" {"stopped-capsule" :stopped}]]]
+                           ["created, never started" {"created-capsule" :created}]
+                           ["stopped" {"stopped-capsule" :stopped}]]]
     (testing (str "given a " state " container on the network → release fails naming it; nothing is removed")
       (let [[r calls] (run (with-members members) #(network/remove-network! podman "n1" "attempt-1"))]
         (is (= :egress/network-in-use (get-in r [:error :code])))

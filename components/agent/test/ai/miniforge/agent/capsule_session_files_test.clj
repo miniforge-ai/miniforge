@@ -88,7 +88,7 @@
         log   (atom [])
         seen  (atom nil)]
     (session/with-session (governed-context log (support/session-files-context calls))
-                          (fn [s] (reset! seen s) :done))
+      (fn [s] (reset! seen s) :done))
     (let [{:keys [dir session-id mcp-config-path supervision]} @seen
           config-dir (str "/run/miniforge-session/" session-id)
           server (get-in (json/parse-string (support/written-file calls "mcp-config.json"))
@@ -117,7 +117,7 @@
              [(:success llm-result) (get-in llm-result [:error :type]) (get-in llm-result [:error :message])]))
       (is (= [:fault {:missing :execution/write-session-files-fn :component :agent/artifact-session}]
              ((juxt :anomaly/type :anomaly/data) (:anomaly llm-result))))
-      (is (session/allowlist-refused? llm-result))
+      (is (session/session-refused? llm-result))
       (is (= [nil {} :capsule] ((juxt :artifact :worktree-artifacts :session-mode) r)))
       (is (false? @ran))
       (is (= 1 (count (filter #(str/starts-with? % "rm -rf '/tmp/miniforge-artifacts-") @log))) "removed once")
@@ -176,14 +176,14 @@
       (git! repo "add" "README.md")
       (git! repo "commit" "-q" "-m" "init")
       (session/with-session
-       (merge (governed-context (atom []) fns)
-              {:execution/execute-fn host-exec :execution/capsule-workdir repo})
-       (fn [s]
+        (merge (governed-context (atom []) fns)
+               {:execution/execute-fn host-exec :execution/capsule-workdir repo})
+        (fn [s]
          ;; What the agent and the context server write during the session.
-         (session/write-context-cache-for-session! s {"src/a.clj" "(ns a)"})
-         (host-exec nil nil (str "echo '{}' > '" (:dir s) "/artifact.edn'") {:workdir repo})
-         (git! repo "add" "-A")
-         (reset! staged (git! repo "status" "--porcelain"))))
+          (session/write-context-cache-for-session! s {"src/a.clj" "(ns a)"})
+          (host-exec nil nil (str "echo '{}' > '" (:dir s) "/artifact.edn'") {:workdir repo})
+          (git! repo "add" "-A")
+          (reset! staged (git! repo "status" "--porcelain"))))
       (testing "given a session's files and outputs written during it → git add -A in the checkout stages none"
         (is (= 1 (count @calls)) "the session files were written")
         (is (= [0 ""] ((juxt :exit :out) @staged))))

@@ -148,13 +148,13 @@
    as `?`) does not."
   [x]
   (try+
-   (let [text  (hash/canonical-edn x)
-         bytes (.getBytes ^String text StandardCharsets/UTF_8)
-         utf8  (String. bytes StandardCharsets/UTF_8)]
-     (and (= text utf8)
-          (= x (edn/read-string text))))
-   (catch Exception _ false)
-   (catch map? _ false)))
+    (let [text  (hash/canonical-edn x)
+          bytes (.getBytes ^String text StandardCharsets/UTF_8)
+          utf8  (String. bytes StandardCharsets/UTF_8)]
+      (and (= text utf8)
+           (= x (edn/read-string text))))
+    (catch Exception _ false)
+    (catch map? _ false)))
 
 (defn- ^{:stratum 0} duplicate-name [stages]
   (->> stages (map :stage/name) frequencies (filter #(< 1 (val %))) ffirst))

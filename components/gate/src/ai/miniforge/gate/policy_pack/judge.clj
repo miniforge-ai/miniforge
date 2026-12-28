@@ -32,10 +32,10 @@
    interrupted, so the batch can be remembered either way."
   [llm-client complete-fn acting-rules files verdicts]
   (try+
-   (semantic/analyze-rules-on-files llm-client complete-fn acting-rules files
-                                    {:verdicts verdicts})
-   (catch Object _
-     {::thrown (:throwable &throw-context)})))
+    (semantic/analyze-rules-on-files llm-client complete-fn acting-rules files
+                                     {:verdicts verdicts})
+    (catch Object _
+      {::thrown (:throwable &throw-context)})))
 
 ;------------------------------------------------------------------------------ Layer 1
 

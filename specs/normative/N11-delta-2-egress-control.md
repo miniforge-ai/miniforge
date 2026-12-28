@@ -448,6 +448,7 @@ gateway program and the executor contain no backend-specific code.
 | `:stream-interrupted` | `{:event "error" :data {:type "error" :error {:type "api_error"}}}` | The event that ends a stream the upstream cut (§5.8.7) |
 | `:provider-env` | see below | The capsule variables that take the CLI off the gateway |
 | `:drain-ms` | `5000` | How long a stopped gateway waits for requests in flight to write their lines (§5.8.10) |
+| `:secret-wait-ms` | `30000` | How long a started gateway waits for its secret (§5.8.4); `30000` when absent |
 
 `:routes` is a vector of `{:method :path}` maps, matched exactly. A `:local` entry, always `{:status 204}`, is
 answered by the gateway itself, without contacting the upstream. Every `HEAD` route MUST be `:local`, since the
@@ -464,7 +465,8 @@ answers it with `204` and no body, never contacts the upstream for it, and recor
 (§5.8.10). Such a route needs no token (§5.8.5).
 
 The upstream is the declared `:upstream`, unless the miniforge process env sets the backend's base-URL variable
-(§5.2). That value then replaces `:upstream`. It MUST be an `https` URL, or the acquisition fails with
+(§5.2). That value then replaces `:upstream`. It MUST be an `https` URL with a host and no query or fragment,
+since the relay appends each request's path and query to it (§5.8.5), or the acquisition fails with
 `:egress/gateway-upstream-invalid`. The capsule never chooses the upstream.
 
 The acquisition fails with `:egress/credential-not-substitutable`, before it creates anything, when:
@@ -614,7 +616,8 @@ the container's configuration, which `inspect` prints, so §2.2 item 2's env fil
 2. The executor runs `exec -i` in the sidecar with a fixed command that writes stdin to a file in that tmpfs
    and renames it into place. The command's argv holds only paths. The stdin bytes are an EDN map of the token
    and the value, and under `:restricted` the address the gateway binds (§5.8.2).
-3. The gateway waits for that file, reads it, deletes it, and only then binds its listener.
+3. The gateway waits up to the declaration's `:secret-wait-ms` for that file, reads it, deletes it, and only
+   then binds its listener. Without the file by then, it exits.
 4. The sidecar's env is the image's `ENV` only. It inherits nothing from the miniforge process (§2.2 item 1).
    Its non-secret configuration (upstream, routes, headers, port, `:drain-ms`) reaches it as a read-only mounted
    EDN file. The executor takes `:drain-ms` from the declaration; the gateway has no value of its own and does not
@@ -1128,11 +1131,12 @@ The contract of §1–§7 is substrate-agnostic. On Kubernetes:
    therefore MUST name a separate node-isolation control, such as a host firewall or a plugin's host-endpoint
    policy. Before reporting acquisition, the executor MUST also show that the task pod cannot connect to its
    node's addresses or to a port served by a host-network pod.
-5. The task pod MUST set `automountServiceAccountToken: false` and MUST draw nothing from a Secret: no `secret`
-   volume, no projected volume with a `serviceAccountToken` or `secret` source, and no container, init container
-   or ephemeral container whose `env` uses `secretKeyRef` or whose `envFrom` uses `secretRef`. A service-account
-   token or other Secret value in the pod could be sent out through an allowed host and used against a public API
-   endpoint.
+5. The task pod MUST set `automountServiceAccountToken: false` and MUST draw nothing from a Secret. Its volumes MUST
+   be `emptyDir`, `configMap`, `downwardAPI` or `projected`, and a projected volume's sources MUST be `configMap`,
+   `downwardAPI` or `clusterTrustBundle`. No other volume type is allowed: a CSI driver, a host path, a claim or a
+   network file system can hold a credential without naming a Secret. No container, init container or ephemeral
+   container may use `secretKeyRef` in `env` or `secretRef` in `envFrom`. A service-account token or other Secret
+   value in the pod could be sent out through an allowed host and used against a public API endpoint.
 6. The proxy pod's ingress policy MUST admit only its task pod.
 7. The task pod's and the proxy pod's NetworkPolicies MUST exist before either pod is created. Teardown deletes the
    task pod, then the proxy pod, and MUST delete a NetworkPolicy only when no pod that the policy selects remains.
@@ -1762,7 +1766,7 @@ PR. Paths are under `components/dag-executor/src/ai/miniforge/dag_executor/` unl
 - **Kubernetes.** Governed selection uses the dag-executor's `KubernetesExecutor`. Its Job spec
   (`protocols/impl/kubernetes.clj`) sets `automountServiceAccountToken: false`, and before it accepts the
   environment the executor checks that the Job template the API server returns and the running Pod both still set
-  it and carry none of the token and Secret sources that §10 item 5 lists (`mount-disabled?`,
+  it and carry only what §10 item 5 allows (`mount-disabled?`,
   `protocols/impl/kubernetes_task_token.clj`), which meets that item. The Job spec carries no network restriction, and
   the executor creates no NetworkPolicy. The separate
   `components/agent-environment-kubernetes`, which `projects/agent-environments` and `projects/job-service` use,
