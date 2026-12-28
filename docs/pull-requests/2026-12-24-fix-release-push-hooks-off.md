@@ -43,7 +43,9 @@ listing and returns, in place of the command:
    URL for the capsule.
    The error's `:reason` is `:entries`, `:unreadable`, `:malformed` or
    `:no-remote`. Its text and data name each entry's scope and key,
-   never a value, and never hold the listing's output.
+   never a value, and never hold the listing's output. A key that holds
+   a URL is named with its userinfo replaced by `***`
+   (`host-git-guard/redact-credentials`).
 2. the listing's exit code with no output, when the call's deadline or
    an interrupt stopped the listing, so the caller sees the stop as for
    any command. A listing the deadline stopped keeps `:timed-out? true`.
@@ -75,6 +77,17 @@ and `branch.<name>.remote` and `branch.<name>.merge`. The system and
 command scopes are not checked: the capsule runs as uid 1000 on a
 read-only root, and the command scope is the executor's own env.
 
+An OCI acquire also checks its paths before anything runs
+(`path-roots/path-refusal`, from `launch/acquire-by-deadline`). Its
+workdir, and the container path of each caller mount, read-only ones
+included, must be one of the roots or under one: `:path-roots` in
+`capsule-git-config.edn` (`/workspace`, `/tmp`, `/mnt`) and the
+capsule's HOME. A path must be absolute, with no `.` or `..` segment
+and no `:` or `,`, and is compared by segment, so `/workspace2` is not
+under `/workspace`. Any other path is refused as
+`:capsule-path-refused`, naming the path and the roots, and no runtime
+command runs.
+
 Main's PR #3379 refuses a token that is not a string. For a command
 with `:git-credentials?`, `execute!` returns that `:git-token-invalid`
 error first, before the listing runs (`refused-credential`). A command
@@ -96,15 +109,19 @@ gets the check, whichever caller runs it.
 
 | File | Change |
 |------|--------|
-| `runtime/capsule-git-config.edn` (new) | The allowlist, the trusted scopes, the locks, the protocols, the refused selector variables and the env, `PATH` included. |
+| `runtime/capsule-git-config.edn` (new) | The allowlist, the trusted scopes, the locks, the protocols, the refused selector variables, the env, `PATH` included, and the path roots. |
 | `runtime/oci_cli/capsule_config_rules.clj` (new) | Reads capsule-git-config.edn and checks it against its Malli schema (`checked`). |
 | `runtime/oci_cli/capsule_config.clj` (new) | `listing-argv`, `parse-listing`, `version-argv`, `listing-opts`, `stopped-listing`, `git-version-failure`, `selector-env-failure`, `workspace-config-failure`, `locked-env`. |
+| `runtime/oci_cli/path_roots.clj` (new) | `path-segments`, `under-a-root?` and `path-refusal`. |
+| `runtime/oci_cli/launch.clj` | `acquire-by-deadline` returns `path-refusal`'s error before the body runs. |
 | `runtime/oci_cli.clj` | `execute!` refuses a selector env, then checks the git version, then runs the listing and the check before a credentialed command, after #3379's token refusal. |
 | `runtime/oci_cli/git_version.clj` | New `at-least?`; `below?` and it read the version through one private `version`. |
 | `protocols/executor.clj` | `credentialed?`; `execute!`'s docstring names `:credential-env?`. |
 | `runtime/oci_cli/git_credentials.clj` | `git-config-env` is public, for `lock-entries`. |
 | `runtime/messages/en-US.edn` | Catalog text for each refusal. |
 | `oci_cli_capsule_config_test.clj` (new) | The parse, the allowlist, the URL check, the locks and the wiring. |
+| `oci_cli_path_roots_test.clj` (new) | Acquires with each refused path, through `acquire-environment!` on a stand-in runtime CLI. |
+| `acquire_path_roots_integration_test.clj` (new, project test) | Acquires with each accepted path, the same way. |
 | `oci_cli_test_support.clj` | `after-clean-listing` answers the git version read and the listing for tests of a credentialed command. |
 | `oci_cli_test.clj`, `oci_cli_safe_workdir_test.clj`, `oci_cli_fake_runtime_test.clj` | See below. |
 | `environment_deadline_integration_test.clj` (project test) | `execute-with-credentials` answers the listing. |
@@ -141,11 +158,12 @@ the testing standard's names:
    own checkout, and is unchanged.
 2. The Kubernetes executor is unchanged here. PR #3440 has it refuse a
    credentialed command.
-3. The check covers the commands run through `execute!`.
+3. The config check covers the commands run through `execute!`; the
+   path check covers the OCI executor's acquire.
 
 ### Size
 
-The PR has 815 reportable lines, over the 600 budget. It had 577
+The PR has 1078 reportable lines, over the 600 budget. It had 577
 before review. The fix for Copilot's thread 5058763981 added
 `stopped-listing` and its tests (621). The fixes for threads
 5059902830, 5059902858 and 5059902869, and the config's schema, added
@@ -153,12 +171,15 @@ before review. The fix for Copilot's thread 5058763981 added
 The merge with main 20dee4998b added 3: `oci_cli_test_support.clj`
 holds this PR's `after-clean-listing` and main's capture-limit helpers,
 and `oci_cli_test.clj` refers to both. The git version check, for
-thread 5071641626, added 101, 43 of them tests.
+thread 5071641626, added 101, 43 of them tests. The fixes for threads
+5079096716 and 5079096652 took it to 1078; their commit counts 170, 90
+of them tests.
 It is one change: the config check, its locks, and a test for each
-config it refuses. Moving the tests or the review fixes to another PR
-would leave this one's code untested or with the findings open.
+config it refuses, with the review fixes. Moving the tests or the review
+fixes to another PR would leave this one's code untested or with the
+findings open.
 
-MINIFORGE_PR_BUDGET_OVERRIDE: one config check and its tests; review fixes and the merge with main took it to 916.
+MINIFORGE_PR_BUDGET_OVERRIDE: a config check, a path check and their tests; review fixes and a merge took it to 1078.
 
 ## Testing Plan
 
@@ -214,6 +235,58 @@ Results on this PR's tree:
    assertions with 0 failures. A mutant that runs the listing before
    the token refusal failed 1 assertion, in #3379's
    `test-a-refused-token-fails-a-credentialed-command-before-it-runs`.
+
+### Acquire paths and a key's userinfo
+
+Copilot's review of 956ef63a6b:
+
+1. Thread 5079096716: a refused key that holds a URL, such as
+   `credential.https://user:secret@example.test.helper`, is named with
+   its userinfo replaced by `***`, in `:findings` and the message.
+2. Thread 5079096652: an acquire's workdir and caller mount paths must
+   be under the path roots, as the Overview says.
+
+Tests:
+
+1. `test-a-refused-key-names-its-url-without-the-userinfo` (new,
+   `oci-cli-capsule-config-test`): the key above is refused, named
+   `credential.https://***@example.test.helper` in the finding and the
+   message, and `secret` is nowhere in the result.
+2. Through `acquire-environment!` on a stand-in runtime CLI, in
+   `oci-cli-path-roots-test` (new) unless named otherwise:
+   1. `test-a-workdir-under-no-root-launches-nothing`: the workdirs
+      `/usr/local/bin`, `/usr/local`, `/usr/bin/x`, `/etc`, `/usr/lib`,
+      `/`, a relative one, `/workspace/../etc`, `/workspace/./sub`,
+      `/workspace2`, one with `:` and one with `,` are each refused,
+      with the catalog text, and no runtime command runs.
+   2. `test-a-caller-mount-under-no-root-launches-nothing`: a trusted
+      writable mount at `/bin` and a read-only one at `/usr/local/bin`
+      are each refused, and no runtime command runs.
+   3. `test-a-path-under-a-root-goes-on-to-the-runtime`, in the project
+      test `acquire-path-roots-integration-test` (new): `/workspace`,
+      `/workspace//sub/`, `/tmp`, no workdir, and a mount under `/mnt`
+      reach the runtime.
+   4. `test-a-root-matches-whole-segments`: `/workspace2` and `/` are
+      not under `/workspace`.
+
+Results: `oci-cli-test` 80, `oci-cli-security-gate-test` 37,
+`executor-test` 26, `environment-deadline-integration-test` 24,
+`oci-cli-capsule-config-test` 22, `oci-cli-image-test` 20,
+`host-git-guard-test` 18, `capsule-merge-test` 15,
+`oci-cli-fake-runtime-test` 9, `session-mount-test` 7,
+`oci-cli-path-roots-test` 4, `oci-cli-safe-workdir-test` 3,
+`oci-cli-git-version-test` 2 and `capsule-path-integration-test` 1 ran
+268 tests and 1545 assertions, with 0 failures and 0 errors, every CPU
+shown to the JVM. The accepted-path test took 1219 ms, warm best of
+three, so it moved to the project test above. After the move,
+`oci-cli-path-roots-test` 3, `acquire-path-roots-integration-test` 1
+and `oci-cli-capsule-config-test` 22 ran 26 tests and 245 assertions,
+0 failures, 0 errors. Warm best of three: the project test 1260 ms,
+the workdir test 9 ms, the others 2 ms or less. Mutants, each caught
+and restored: the redaction dropped, 3 failures in the key test; the
+root compared as a string prefix, 4 in the workdir and segment tests;
+the mount check dropped, 6 in the mount test; the `..` check dropped,
+3 in the workdir test; every path refused, 10 in the project test.
 
 ### The git version
 
@@ -464,5 +537,6 @@ runs only after its workspace config passes the check.
 1. [x] Apache header on the new Clojure files.
 2. [x] Catalog text for each refusal.
 3. [x] stratum-lint passes on the changed files without warn mode.
-4. [x] The new tests take under 100 ms.
+4. [x] The new component tests take under 100 ms; the accepted-path
+   acquire test, 1260 ms, is a project test.
 5. [x] Results recorded above.

@@ -17,7 +17,8 @@
 ;; limitations under the License.
 (ns ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.capsule-config-rules
   "capsule-git-config.edn, the data of the workspace git config check
-   (`oci-cli.capsule-config`), read once and checked against its schema."
+   (`oci-cli.capsule-config`) and of the paths an acquire may name
+   (`oci-cli.path-roots`), read once and checked against its schema."
   (:require
    [ai.miniforge.config.interface :as config]
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
@@ -41,7 +42,8 @@
    [:protocols [:vector :string]]
    [:allowed-protocols [:set :string]]
    [:selector-env [:set :string]]
-   [:env [:map-of :string :string]]])
+   [:env [:map-of :string :string]]
+   [:path-roots {:optional true} [:vector [:re #"^(/[^/:,]+)+$"]]]])
 
 ;------------------------------------------------------------------------------ Layer 1
 

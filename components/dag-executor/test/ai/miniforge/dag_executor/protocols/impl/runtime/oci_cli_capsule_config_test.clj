@@ -377,6 +377,17 @@
         (is (= [finding] (get-in r [:error :data :findings])) label)
         (is (str/includes? (get-in r [:error :message]) (str (:scope finding) " " (:key finding))) label)))))
 
+(deftest ^{:stratum 2} test-a-refused-key-names-its-url-without-the-userinfo
+  (testing "given a refused key whose URL carries user:secret@ → named with ***@, the secret in neither the
+            text nor :findings"
+    (let [r (cc/workspace-config-failure (listed (conj cloned ["local" "credential.https://user:secret@example.test.helper"
+                                                               planted]))
+                                         recorded-clone-url)]
+      (is (= [{:scope "local" :key "credential.https://***@example.test.helper"}]
+             (get-in r [:error :data :findings])))
+      (is (str/includes? (get-in r [:error :message]) "local credential.https://***@example.test.helper"))
+      (is (not (str/includes? (pr-str r) "secret")) (pr-str r)))))
+
 (deftest ^{:stratum 2} test-a-refusal-never-holds-a-config-value
   (testing "given every refused entry planted with one value → neither the text nor the data holds it"
     (let [r (cc/workspace-config-failure (listed (into cloned (map second vectors))) recorded-clone-url)]
