@@ -49,7 +49,8 @@
   "Options for the two ways a run is resumed: in place, from its machine
    snapshot, and as a new attempt under a fresh id."
   []
-  [{:resume-machine-snapshot (records/build-machine-snapshot (context/create-context (workflow) {} {}))
+  [{:resume-machine-snapshot (records/build-machine-snapshot
+                             (assoc (context/create-context (workflow) {} {}) :execution/mode :local))
     :resume-phase-results {}}
    {:workflow-id (random-uuid)}])
 

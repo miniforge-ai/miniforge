@@ -1,0 +1,39 @@
+;; Captured layout of an Ubuntu Actions worker with substitute runner paths.
+{:runner {:job "/scratch/job"
+          :passwd "/scratch/passwd"
+          :user "1001:1001"
+          :uid "1001"
+          :cli "/tmp/usr/local/opt/ClojureTools"
+          :jdk "/opt/hostedtoolcache/Java_Temurin/21"
+          :ipc "/scratch/ipc"
+          :tool "/lint/src"}
+ :accounts ["root:!:0:0:root:/root:/usr/sbin/nologin"
+            "worker:x:1001:1001:factory:/job/home:/bin/sh"]
+ :worker ["type=bind,src=/scratch/job,dst=/job"
+          "type=bind,src=/scratch/passwd,dst=/etc/passwd,readonly"
+          "type=bind,src=/tmp/usr/local/opt/ClojureTools,dst=/tmp/usr/local/opt/ClojureTools,readonly"
+          "type=bind,src=/opt/hostedtoolcache/Java_Temurin/21,dst=/jdk,readonly"
+          "type=bind,src=/opt/hostedtoolcache/Java_Temurin/21/lib/security/cacerts,dst=/trust/cacerts,readonly"
+          "type=bind,src=/bin/bb,dst=/usr/local/bin/bb,readonly"
+          "type=bind,src=/bin/clj-kondo,dst=/usr/local/bin/clj-kondo,readonly"
+          "type=bind,src=/bin/gh,dst=/usr/local/bin/gh,readonly"
+          "type=bind,src=/scratch/ipc,dst=/ipc,readonly"]
+ :inspector ["type=bind,src=/bin/bb,dst=/usr/local/bin/bb,readonly"
+             "type=bind,src=tasks/stratum,dst=/tasks/stratum,readonly"
+             "type=bind,src=/lint/src,dst=/tool,readonly"
+             "type=bind,src=/scratch/ipc,dst=/ipc"]
+ :isolation ["--cap-drop=ALL" "--security-opt=no-new-privileges" "1001:1001"]
+ :listener ["--config" "/tasks/stratum/bb.edn" "-cp" "/tasks:/tool" "serve" "/ipc/lint.sock"]
+ :offline ["--network=none" "--read-only" "--log-driver=none"]
+ :model-env #{"GH_TOKEN" "OPENROUTER_API_KEY" "MINIFORGE_LLM_MODEL" "OSS_RETRY_ID" "OSS_RETRY_PROPOSAL"}
+ :verification ["bb" "catalog:verify-worker" "../implementation/result.json"
+                "../implementation/change.bundle" "/scratch/trusted-signers"]
+ :setup ["--source" "/scratch/job/source" "--worker"]
+ :retry-id "3db6a4a9-9a2b-4668-8c80-06bdb6d4b955"
+ :proposal "ab1c9f759817f7cb80d6975549e406b36b27945a"
+ :execution ["bb" "miniforge" "catalog" "execute" "--source" "/scratch/job/source"
+             "--request" "/scratch/job/request.json" "--output" "/scratch/job"]
+ :locale "LC_ALL=C.UTF-8"
+ :tls "JAVA_TOOL_OPTIONS=-Djavax.net.ssl.trustStore=/trust/cacerts"
+ :lint-env ["MINIFORGE_STRATUM_SOCKET=/ipc/lint.sock"
+            "MINIFORGE_AGENT_ENV_ALLOW=MINIFORGE_STRATUM_SOCKET"]}

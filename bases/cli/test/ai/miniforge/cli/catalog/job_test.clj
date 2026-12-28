@@ -18,6 +18,7 @@
 (ns ai.miniforge.cli.catalog.job-test
   (:require [babashka.fs :as fs]
             [clojure.test :refer [deftest is]]
+            [ai.miniforge.cli.catalog.command :as command]
             [ai.miniforge.cli.catalog.factory :as factory]
             [ai.miniforge.cli.catalog.fixtures :as f]
             [ai.miniforge.cli.catalog.github :as github]
@@ -70,6 +71,7 @@
             lookup [:exists :absent :unavailable]]
       (with-redefs [state/verify-source! (fn [& _] nil)
                     publisher/import! (fn [& _] nil)
+                    publisher/signed-preparation! (fn [_ _ prepared] prepared)
                     publication/with-checkout! (fn [_config _record prepared _source operation] (operation "/tmp/worktree" prepared))
                     publisher/remote-publication! (fn [& _] (if (= :exception error)
                                                              (throw (ex-info "Publication response lost" {}))
@@ -78,12 +80,62 @@
                                               :exists (f/pull-request :state "OPEN")
                                               :absent nil
                                               :unavailable (throw (ex-info "Lookup unavailable" {}))))]
-        (let [outcome (publisher/publish! (state/configuration) "/tmp/source" record result "/tmp/bundle")]
+        (let [outcome (publisher/publish! (state/configuration) "/tmp/source" record result "/tmp/bundle" identity)]
           (is (= "running" (:status outcome)))
           (is (= "publication_pending_reconciliation" (:reason outcome)))
           (when (= :exists lookup) (is (= 9 (:pr_number outcome)))))))))
 
+(defn ^{:stratum 0} checkpoint-command! [path events fault _directory cmd & args]
+  (case [cmd (first args)]
+    ["git" "branch"] "oss-catalog-state"
+    ["git" "add"] ""
+    ["git" "diff"] "products/miniforge/implementations.json"
+    ["bb" "catalog:sign"] (do (is (= "." _directory)) f/merged-sha)
+    ["git" "push"] (let [saved (first (:attempts (state/json-file path nil)))]
+                     (when (and (= fault :checkpoint) (= "running" (:status saved)))
+                       (throw (ex-info "Checkpoint unavailable" {})))
+                     (swap! events conj [(:status saved) (:signed_head saved)])
+                     (when (and (= fault :checkpoint-response) (= "running" (:status saved)))
+                       (throw (ex-info "Checkpoint response lost" {}))))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} command-durably-binds-publication-to-the-attempt-before-push
+  (doseq [fault [nil :checkpoint :checkpoint-response :publication]]
+    (let [root (fs/create-temp-dir {:prefix "catalog-checkpoint-"})
+          config (state/configuration)
+          path #(state/state-path root config %)
+          result (fs/path root "result.json")
+          record (dissoc (f/record :status "running" :started_at "2026-12-19T00:00:00Z" :baseline_commit f/target-sha)
+                         :pr_number :head_commit :adoption_head :experiment_passed :factory_review_passed)
+          events (atom [])]
+      (try
+        (state/atomic-json! (path :catalog) {:schema_version 1 :cards []})
+        (state/atomic-json! (path :assessment) {:target (:target-repo config) :assessments []})
+        (state/atomic-json! (path :ledger) {:schema_version 1 :attempts [record]})
+        (state/atomic-json! result {:schema_version 1 :id (:id record) :status "prepared"
+                                    :factory_review_passed true :prepared {:branch (:branch record) :commit-sha f/source-sha}})
+        (with-redefs [state/verify-source! (constantly nil)
+                      state/execute! (partial checkpoint-command! (path :ledger) events fault)
+                      publisher/import! (constantly nil)
+                      publication/with-checkout! (fn [_ _ prepared _ op] (op "checkout" prepared))
+                      publisher/remote-publication! (fn [_ _ _ prepared]
+                                                      (swap! events conj [:publish (:commit-sha prepared)])
+                                                      (when (= fault :publication) (throw (ex-info "Response lost" {})))
+                                                      (publish! (atom nil) prepared nil))
+                      github/find-pr (constantly nil)
+                      command/published! (constantly nil)
+                      command/write-outputs! (constantly nil)]
+          (with-out-str (command/publish! {:opts {:id (:id record) :state root :source "source" :result result}})))
+        (let [saved (first (get-in (state/snapshot root config) [:ledger :attempts]))]
+          (is (= f/merged-sha (:signed_head saved)))
+          (is (= (case fault
+                   :checkpoint [["failed" f/merged-sha]]
+                   :checkpoint-response [["running" f/merged-sha] ["failed" f/merged-sha]]
+                   [["running" f/merged-sha] [:publish f/merged-sha]
+                    [(if fault "running" "pr_open") f/merged-sha]])
+                 @events)))
+        (finally (fs/delete-tree root))))))
 
 (defn ^{:stratum 1} bundle-fixture! []
   (let [{:keys [root baseline prepared]} (fixtures/fixture! false)
@@ -112,6 +164,8 @@
 (deftest ^{:stratum 2} privileged-publisher-imports-only-a-bound-commit-and-never-runs-candidate-code
   (let [{:keys [root receiving output record result wire-equal?]} (bundle-fixture!)
         seen (atom nil)
+        signed (apply str (repeat 40 "a"))
+        checkpoint (atom nil)
         poisoned (update result :prepared assoc :executor {:host true} :worktree-path "/wrong"
                          :github-token "fixture-not-a-token" :context {:untrusted true})]
     (try
@@ -120,16 +174,25 @@
                     publication/restore-publication-worktree! restore!
                     publication/commit-reviewed-tree! refuse-execution!
                     factory/execute! refuse-execution!
+                    publisher/signed-preparation! (fn [directory attempt prepared]
+                                                    (is (= record attempt))
+                                                    (is (= (get-in result [:prepared :commit-sha])
+                                                           (state/execute! directory "git" "rev-parse" "HEAD")))
+                                                    (assoc prepared :commit-sha signed))
                     github/find-pr (constantly nil)
-                    release/publish-committed-release (partial publish! seen)]
-        (let [outcome (publisher/publish! (state/configuration) receiving record poisoned (str (fs/path output "change.bundle")))]
+                    release/publish-committed-release (fn [prepared context]
+                                                        (is (= signed @checkpoint))
+                                                        (publish! seen prepared context))]
+        (let [outcome (publisher/publish! (state/configuration) receiving record poisoned
+                                          (str (fs/path output "change.bundle")) #(reset! checkpoint %))]
           (is (= "pr_open" (:status outcome)))
-          (is (= (get-in result [:prepared :commit-sha]) (:head_commit outcome)))
+          (is (= signed (:head_commit outcome) (:commit-sha @seen)))
           (is (not-any? #(contains? @seen %) [:executor :worktree-path :github-token :context]))
           (is (= (:baseline_commit record) (state/execute! receiving "git" "rev-parse" "HEAD"))))
         (reset! seen nil)
         (let [wrong (assoc-in result [:prepared :branch] "main")
-              outcome (publisher/publish! (state/configuration) receiving record wrong (str (fs/path output "change.bundle")))]
+              outcome (publisher/publish! (state/configuration) receiving record wrong
+                                          (str (fs/path output "change.bundle")) refuse-execution!)]
           (is (= "failed" (:status outcome)))
           (is (nil? @seen))))
       (finally (doseq [path [root receiving output]] (fs/delete-tree path))))))

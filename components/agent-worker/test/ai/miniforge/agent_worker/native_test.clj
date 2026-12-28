@@ -143,6 +143,8 @@
   (let [w (nf/native-world :worker/codex nil)
         session (fx/start! w (fx/config :worker/codex) 1 prompt)]
     (is (str/includes? (first (nf/launched-scripts w)) "'codex' 'exec' '--json'"))
+    (testing "given no profile → Codex keeps all it can do, as its environment confines it"
+      (is (not-any? #(str/includes? (first (nf/launched-scripts w)) %) ["--disable" "read-only" "web_search" "agents.enabled"])))
     (nf/write-stream! w codex-completed)
     (is (= {:usage/status :usage/partial :usage/input-tokens 30 :usage/output-tokens 40 :usage/cost-usd nil}
            (worker/usage (:wc w) (:acting w) session)))
@@ -165,6 +167,11 @@
     (is (str/includes? launch "model_providers.miniforge.stream_max_retries=0"))
     (is (str/includes? launch "shell_environment_policy.exclude=[\"MINIFORGE_MODEL_TOKEN\"]"))
     (is (str/includes? launch "'--sandbox=workspace-write'"))
+    (testing "given that profile → a shell, and no image tools, apps, web search or sub-agents"
+      (is (not (str/includes? launch "shell_tool")))
+      (doseq [off ["'--disable' 'view_image'" "'--disable' 'image_generation'" "'--disable' 'apps'"
+                   "web_search=\"disabled\"" "agents.enabled=false"]]
+        (is (str/includes? launch off))))
     (doseq [bad ["http://other.invalid/v1" "https://user@model.invalid/v1"
                  "https://model.invalid/v1?target=x" "https://model.invalid/v1#fragment"]]
       (is (= :invalid-input (:anomaly/type (worker/governed-codex-worker bad)))))))
@@ -323,11 +330,12 @@
       (let [failed (launch)]
         (is (= :not-found (:anomaly/type failed)))
         (is (true? (get-in failed [:anomaly/data :call/may-still-run?])))))
-    (testing "given a recorded pid that cannot be parsed → launch-failed, marked may still run"
-      (pid! "x\n")
-      (let [failed (launch)]
-        (is (= :anomalies.agent-worker/launch-failed (reason failed)))
-        (is (true? (get-in failed [:anomaly/data :call/may-still-run?])))))
+    (doseq [recorded ["x\n" "4343\n" "4343:100:42:00000000000000000000000000000001\n" "0.100\n" "1.100\n" "042.100\n"]]
+      (testing (str "given a recorded identity that is not a pid and start time (" (str/trim recorded) ") → launch-failed, marked may still run")
+        (pid! recorded)
+        (let [failed (launch)]
+          (is (= :anomalies.agent-worker/launch-failed (reason failed)))
+          (is (true? (get-in failed [:anomaly/data :call/may-still-run?]))))))
     (is (empty? (nf/launched-scripts w)) "nothing launched")))
 
 (deftest ^{:stratum 1} test-a-start-whose-launch-failed-after-starting-is-recovered-by-retrying
@@ -385,6 +393,33 @@
       (is (= :anomalies.agent-worker/native-session-unknown
              (reason (steered (str (str/replace claude-init "\"native-9\"" "\"\"") "\n"
                                    (str/replace claude-result "\"native-7\"" "7") "\n"))))))))
+
+(deftest ^{:stratum 1} test-governed-usage-does-not-return-raw-diagnostics
+  (let [governed (worker/governed-codex-worker "https://model.fixture.invalid/v1")
+        w (fx/world {:worker/codex governed} {} {:fake/exec-fn (partial nf/respond nil (atom 0))})
+        session (fx/start! w (fx/config :worker/codex) 1 prompt)
+        secret (apply str (repeat 43 "A"))]
+    (nf/write-stream! w (str secret "\n"))
+    (let [result (worker/usage (:wc w) (:acting w) session)]
+      (is (= :anomalies.agent-worker/stream-unparseable (reason result)))
+      (is (= {:stream/line 1} (:anomaly/data result)))
+      (is (not (str/includes? (pr-str result) secret))))
+    (with-redefs [turn/read-stream (fn [& _] (anomaly/anomaly :fault secret {:output secret}))]
+      (let [result (worker/usage (:wc w) (:acting w) session)]
+        (is (= :fault (:anomaly/type result)))
+        (is (not (str/includes? (pr-str result) secret)))))))
+
+(deftest ^{:stratum 1} test-governed-inspection-does-not-return-raw-diagnostics
+  (let [governed (worker/governed-codex-worker "https://model.fixture.invalid/v1")
+        w (fx/world {:worker/codex governed} {} {:fake/exec-fn (partial nf/respond nil (atom 0))})
+        session (fx/start! w (fx/config :worker/codex) 1 prompt)
+        secret (apply str (repeat 43 "B"))]
+    (with-redefs [turn/status (fn [& _] (anomaly/sub-anomaly :fault :anomalies.agent-worker/status-failed
+                                                             secret {:exec/stderr secret}))]
+      (let [result (worker/inspect (:wc w) (:acting w) session)]
+        (is (= :anomalies.agent-worker/status-failed (reason result)))
+        (is (= {} (:anomaly/data result)))
+        (is (not (str/includes? (pr-str result) secret)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

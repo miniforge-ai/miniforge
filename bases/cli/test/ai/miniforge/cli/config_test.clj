@@ -182,10 +182,13 @@
           path (str (.resolve dir "config.edn"))]
       (with-out-str
         (config/cmd-set {:config path :key "llm.backend" :value "opencode"})
-        (config/cmd-set {:config path :key "llm.model" :value "anthropic/claude-sonnet-4-5"}))
+        (config/cmd-set {:config path :key "llm.model" :value "anthropic/claude-sonnet-4-5"})
+        (config/cmd-set {:config path :key "governance.policy-judge.policy-judge/finding-scope"
+                         :value "edited-forms"}))
       (let [saved (edn/read-string (slurp path))]
         (is (= :opencode (get-in saved [:llm :backend])))
-        (is (= "anthropic/claude-sonnet-4-5" (get-in saved [:llm :model])))))))
+        (is (= "anthropic/claude-sonnet-4-5" (get-in saved [:llm :model])))
+        (is (= :edited-forms (get-in saved [:governance :policy-judge :policy-judge/finding-scope])))))))
 
 (deftest ^{:stratum 0} config-set-stores-model-ids-as-strings-test
   (testing "llm.model and the tier keys are stored as strings, whatever EDN reads the value as"

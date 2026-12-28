@@ -22,6 +22,10 @@
   "Lock inodes remain beside reserved UUID directories across record replacement."
   ".lock")
 
+(def ^{:stratum 0} lock-identity-suffix
+  "Append to the lock path for its create-only device and inode receipt."
+  ".identity")
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} runs (io/file root records-directory))

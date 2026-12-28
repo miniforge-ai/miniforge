@@ -28,7 +28,8 @@
    [babashka.fs :as fs]
    [babashka.process :as p]
    [clojure.string :as str]
-   [clojure.test :refer [deftest is testing run-tests]])
+   [clojure.test :refer [deftest is testing run-tests]]
+   [task-messages :as msg])
   (:refer-clojure :exclude [run!]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -94,6 +95,16 @@
 (defn fixable-fn [] :ok)
 ")
 
+(def ^{:stratum 0} ^:private killed-check-script
+  "A stand-in for the `bb` that runs stratum-lint: --fix succeeds quietly,
+   and the plain check prints a finding on its last file, then ends itself
+   with SIGKILL before it finishes, as an out-of-memory kill would."
+  (str "#!/bin/sh\n"
+       "case \" $* \" in *\" --fix \"*) exit 0;; esac\n"
+       "for f; do last=$f; done\n"
+       "printf '%s:1:1: SL003 file uses 4 distinct layers (max 3)\\n' \"$last\"\n"
+       "kill -9 $$\n"))
+
 ;------------------------------------------------------------------------------ Layer 1  — subprocess helpers
 (defn ^{:stratum 0} run-task
   "Invoke `bb lint:stratum-files` with `args` as a subprocess from the
@@ -151,7 +162,9 @@
           (is (= 1 exit)
               (str "lint:stratum-files on an over-budget file should exit 1; file: " path))
           (is (str/includes? out "SL003")
-              (str "stdout should contain SL003; got: " (pr-str out))))
+              (str "stdout should contain SL003; got: " (pr-str out)))
+          (is (str/includes? out (msg/t :stratum/findings-remain))
+              "stdout should explain that relabelling cannot clear SL003"))
         (finally
           (fs/delete-tree dir))))))
 
@@ -159,12 +172,36 @@
   (testing "fixable-only file (SL001) → exit 0 and file contains ^{:stratum metadata"
     (let [{:keys [dir path]} (write-fixture! fixable-file-content ".clj")]
       (try
-        (let [{:keys [exit]} (run-task path)
-              fixed-content   (slurp path)]
+        (let [{:keys [exit out]} (run-task path)
+              fixed-content       (slurp path)]
           (is (zero? exit)
               (str "lint:stratum-files on a fixable file should exit 0; file: " path))
+          (is (not (str/includes? out (msg/t :stratum/findings-remain)))
+              "a check that passes prints no findings explanation")
+          (is (not (str/includes? out "rewrote"))
+              "a fix that succeeds prints nothing the :lint gate would compare")
           (is (str/includes? fixed-content "^{:stratum")
               (str "fixed file should contain ^{:stratum metadata; got:\n" fixed-content)))
+        (finally
+          (fs/delete-tree dir))))))
+
+(deftest ^{:stratum 1} test-a-check-a-signal-ended-keeps-its-exit
+  (testing "stratum-lint killed by SIGKILL after printing a finding → exit 137, not the tool-error exit 2, and says the check could not run"
+    (let [{:keys [dir path]} (write-fixture! clean-file-content ".clj")
+          bin  (str (fs/create-dirs (fs/path dir "bin")))
+          fake (str (fs/path bin "bb"))]
+      (try
+        (spit fake killed-check-script)
+        (fs/set-posix-file-permissions fake "rwx------")
+        (let [{:keys [exit out]} (p/sh {:out :string :err :string
+                                        :extra-env {"PATH" (str bin ":" (System/getenv "PATH"))}}
+                                       (str (fs/which "bb")) "lint:stratum-files" path)]
+          (is (= 137 exit)
+              (str "a killed check should exit with its signal; out: " (pr-str out)))
+          (is (str/includes? out "SL003")
+              "the finding printed before the kill is shown")
+          (is (str/includes? out (msg/t :stratum/post-fix-check-failed {:exit 137}))
+              "stdout should say the check could not run"))
         (finally
           (fs/delete-tree dir))))))
 

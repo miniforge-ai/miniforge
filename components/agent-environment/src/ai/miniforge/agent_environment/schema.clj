@@ -42,7 +42,7 @@
 (def ^{:stratum 0} operations
   "The lifecycle operations a receipt can record."
   [:environment/preflight :environment/acquire :environment/readiness
-   :environment/exec :environment/copy :environment/persist-artifacts :environment/artifacts :environment/judge
+   :environment/exec :environment/model-dispatch :environment/copy :environment/persist-artifacts :environment/artifacts :environment/judge
    :environment/cancel :environment/release :environment/reconcile :environment/sweep])
 
 (def ^{:stratum 0} outcomes
@@ -100,6 +100,7 @@
    [:environment/principal-id :uuid]
    [:environment/run-id :uuid]
    [:environment/task-id :uuid]
+   [:environment/placement-id {:optional true} Sha256Hex]
    [:environment/template-hash Sha256Hex]
    [:environment/policy-hash Sha256Hex]
    [:environment/isolation (into [:enum] isolation-levels)]
@@ -149,6 +150,7 @@
    [:receipt/task-id :uuid]
    [:receipt/environment-uid [:maybe NonBlank]]
    [:receipt/lease-generation [:maybe pos-int?]]
+   [:receipt/effect-id {:optional true} :uuid]
    [:receipt/steps [:vector Step]]
    [:receipt/reason [:maybe :keyword]]
    [:receipt/at inst?]])
@@ -160,5 +162,6 @@
   [:map {:closed true}
    [:environment/request Request]
    [:environment/uid NonBlank]
+   [:environment/workload-uid {:optional true} NonBlank]
    [:environment/namespace NamespaceName]
    [:environment/lease Lease]])

@@ -120,6 +120,20 @@
       (is (= 401 (:status response)))
       (is (str/includes? (:body response) "Invalid username or password.")))))
 
+(deftest ^{:stratum 2} login-return-to-stays-on-this-server-test
+  (testing "a return-to that a browser reads as another host returns to /"
+    (doseq [return-to ["%2F%5Celsewhere.example"
+                       "%2F%2Felsewhere.example"
+                       "%2F%09%2Felsewhere.example"
+                       "%2F%0A%2Felsewhere.example"
+                       "https%3A%2F%2Felsewhere.example"]]
+      (let [handler (server/create-handler (fresh-state))
+            response (handler (form-request "/login"
+                                            (str "username=alice&password=wonderland&return-to="
+                                                 return-to)))]
+        (is (= 302 (:status response)))
+        (is (= "/" (get-in response [:headers "Location"])) return-to)))))
+
 (deftest ^{:stratum 2} logout-clears-session-test
   (testing "POST /logout clears the current session cookie"
     (let [state (fresh-state)

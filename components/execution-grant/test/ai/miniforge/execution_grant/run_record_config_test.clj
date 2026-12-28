@@ -10,6 +10,8 @@
 (deftest ^{:stratum 0} loaded-record-budget-is-the-deployed-data
   (let [revised (settings/load-budget "config/execution-grant/retained-run-record-example.edn")]
     (is (= (config/load-config-resource settings/resource) settings/budget))
+    (is (= 10000 (:record/startup-timeout-ms settings/budget)))
+    (is (not (contains? revised :record/startup-timeout-ms)))
     (is (< (:record/timeout-ms settings/budget) (:record/timeout-ms revised)))
     (is (< (:record/exit-timeout-ms settings/budget) (:record/exit-timeout-ms revised)))))
 

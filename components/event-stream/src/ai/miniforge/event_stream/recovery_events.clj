@@ -43,8 +43,11 @@
           (assoc (failure-fields failure) :machine/state state)))
 
 (defn ^{:stratum 1} resumed [stream workflow-id state phase skipping]
-  (create :workflow/resumed stream workflow-id
-          {:from-state state :from-phase phase :skipping skipping}))
+  (let [draft (create :workflow/resumed stream workflow-id
+                      {:from-state state :from-phase phase :skipping skipping})]
+    (if (and (= :workflow/no-phase phase) (not (anomaly/any-anomaly? draft)))
+      (assoc draft :event/version "1.1.0")
+      draft)))
 
 (defn ^{:stratum 1} spec-hash-mismatch [stream workflow-id expected actual]
   (create :workflow/spec-hash-mismatch stream workflow-id

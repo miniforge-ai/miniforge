@@ -6,7 +6,6 @@
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.effect-transaction.interface :as effect]
             [ai.miniforge.phase-opsv.boundary.http-transport :as transport]
-            [ai.miniforge.phase-opsv.boundary.kubernetes-effect-http :as http]
             [ai.miniforge.phase-opsv.boundary.kubernetes-load-start :as start]
             [ai.miniforge.phase-opsv.boundary.kubernetes-owned-load-provider :as admission]
             [ai.miniforge.phase-opsv.kubernetes-load-start-outcome :as outcome]
@@ -23,11 +22,10 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} patch! [runtime record dispatch]
+(defn ^{:stratum 1} submit! [send! runtime record dispatch]
   (anomaly/let-ok [configured (admission/admit runtime record dispatch valid-arguments? :load/invalid-start-provider)
                   _canonical (admission/reconstruct! runtime record start/prepare! :load/start-request-refused)]
-    (effect/call-with-provider-dispatch! dispatch
-      (partial http/send! configured record #{transport/success-status} outcome/report outcome/refused) (diagnostics))))
+    (send! dispatch configured record #{transport/success-status}
+           outcome/report outcome/refused (diagnostics))))
 
-(comment
-  (patch! {} {} identity))
+(comment ::exact-provider-admission)

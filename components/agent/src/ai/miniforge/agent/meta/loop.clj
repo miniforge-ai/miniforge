@@ -1,14 +1,15 @@
 ;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
-
 (ns ai.miniforge.agent.meta.loop
   "Meta-agent loop orchestration per N1 §3.3.
 
    Wires the complete closed loop:
      reliability → diagnosis → improvement → evaluation → deployment → learning
 
-   Layer 0: Cycle context and pipeline stages (pure where possible)
-   Layer 1: Meta-loop cycle (stateful)"
+   Layer 0: Cycle context, pipeline stages, cycle results and the run-stream feed
+   Layer 1: Context from an event stream; one pass of the pipeline
+   Layer 2: Context constructor and the meta-loop cycle (stateful)"
   (:require
+   [ai.miniforge.agent.meta.sli-subscriber :as sli-subscriber]
    [ai.miniforge.reliability.interface :as reliability]
    [ai.miniforge.diagnosis.interface :as diagnosis]
    [ai.miniforge.improvement.interface :as improvement]
@@ -16,66 +17,34 @@
    [ai.miniforge.event-stream.interface.events :as events]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
 ;; Cycle context
-
-(defn- empty-metrics-store
-  []
-  {:workflow-metrics []
-   :failure-events []
-   :phase-metrics []
-   :gate-metrics []
-   :tool-metrics []
-   :context-metrics []})
-
-(defn- context-map
+(defn- ^{:stratum 0} context-map
   [opts]
-  (merge {:cycle-count (atom 0)
-          :metrics-store (atom (empty-metrics-store))}
-         opts))
+  (let [empty-store {:workflow-metrics []
+                     :failure-events []
+                     :phase-metrics []
+                     :gate-metrics []
+                     :tool-metrics []
+                     :context-metrics []}]
+    (merge {:cycle-count (atom 0)
+            :metrics-store (atom empty-store)}
+           opts)))
 
-(defn- event-stream-context
-  [event-stream config]
-  (context-map
-   {:event-stream event-stream
-    :reliability-engine (reliability/create-engine event-stream (:reliability config))
-    :degradation-manager (reliability/create-degradation-manager event-stream (:degradation config))
-    :diagnosis-config (:diagnosis config)
-    :improvement-pipeline (improvement/create-pipeline)
-    :knowledge-store (:knowledge-store config)}))
-
-(defn create-meta-loop-context
-  "Create the context required to run meta-loop cycles.
-
-   Arguments - all are instances of the respective component interfaces:
-     :reliability-engine    - from reliability/create-engine
-     :degradation-manager   - from reliability/create-degradation-manager
-     :diagnosis-config      - optional config for signal extraction
-     :improvement-pipeline  - from improvement/create-pipeline
-     :event-stream          - event stream atom
-     :knowledge-store       - optional knowledge store for learning capture"
-  ([context-or-event-stream]
-   (if (map? context-or-event-stream)
-     (context-map context-or-event-stream)
-     (event-stream-context context-or-event-stream nil)))
-  ([event-stream config]
-   (event-stream-context event-stream config)))
-
-;------------------------------------------------------------------------------ Layer 0
 ;; Pipeline stages
-
-(defn- compute-reliability
+(defn- ^{:stratum 0} compute-reliability
   "Step 1: Compute SLIs, check SLOs, update error budgets."
   [reliability-engine metrics]
   (when reliability-engine
     (reliability/compute-cycle! reliability-engine metrics)))
 
-(defn- evaluate-degradation
+(defn- ^{:stratum 0} evaluate-degradation
   "Step 2: Evaluate budget state and transition degradation mode if warranted."
   [degradation-manager reliability-result]
   (when (and degradation-manager reliability-result)
     (reliability/evaluate-degradation! degradation-manager (:budgets reliability-result))))
 
-(defn- run-diagnosis
+(defn- ^{:stratum 0} run-diagnosis
   "Steps 3-4: Extract signals, correlate symptoms, generate diagnoses."
   [diagnosis-data reliability-result diagnosis-config]
   (let [input (merge diagnosis-data
@@ -83,7 +52,7 @@
                        {:slo-checks (:slo-checks reliability-result)}))]
     (diagnosis/run-diagnosis input diagnosis-config)))
 
-(defn- generate-proposals
+(defn- ^{:stratum 0} generate-proposals
   "Steps 5-6: Generate improvement proposals and store in pipeline.
    Skipped when in safe-mode."
   [diagnoses degradation-mode improvement-pipeline]
@@ -95,30 +64,14 @@
           (improvement/store-proposal! improvement-pipeline p)))
       props)))
 
-(defn- emit-cycle-event
+(defn- ^{:stratum 0} emit-cycle-event
   "Step 7: Emit :meta-loop/cycle-completed summary event."
   [event-stream summary]
   (when event-stream
     (stream/publish! event-stream
                      (events/meta-loop-cycle-completed event-stream summary))))
 
-(defn- execute-cycle
-  [ctx metrics diagnosis-data]
-  (let [{:keys [reliability-engine degradation-manager
-                diagnosis-config improvement-pipeline]} ctx
-        reliability-result (compute-reliability reliability-engine metrics)
-        degradation-mode (or (evaluate-degradation degradation-manager reliability-result)
-                             :nominal)
-        diagnosis-result (run-diagnosis diagnosis-data reliability-result diagnosis-config)
-        proposals (generate-proposals (:diagnoses diagnosis-result)
-                                      degradation-mode
-                                      improvement-pipeline)]
-    {:degradation-mode degradation-mode
-     :diagnosis-result diagnosis-result
-     :proposals proposals
-     :reliability-result reliability-result}))
-
-(defn- cycle-summary
+(defn- ^{:stratum 0} cycle-summary
   [cycle-number cycle-data]
   (let [{:keys [degradation-mode diagnosis-result proposals reliability-result]} cycle-data]
     {:cycle-number cycle-number
@@ -129,7 +82,7 @@
      :diagnoses (count (:diagnoses diagnosis-result))
      :proposals (count (or proposals []))}))
 
-(defn- cycle-result
+(defn- ^{:stratum 0} cycle-result
   [started-at duration-ms cycle-data]
   (let [{:keys [degradation-mode diagnosis-result proposals reliability-result]} cycle-data
         breaches (get reliability-result :breaches [])
@@ -149,10 +102,69 @@
      :cycle/degradation-mode degradation-mode
      :cycle/recommendation recommendation}))
 
-;------------------------------------------------------------------------------ Layer 1
-;; Meta-loop cycle
+(defn ^{:stratum 0} attach-run-stream!
+  "Append the SLI entries of each event on RUN-STREAM, a run's event
+   stream, to CTX's metrics store, which the next cycles compute from.
+   The store keeps entries for the longest window CTX's reliability engine
+   computes. The engine's :config holds its windows merged over the
+   reliability defaults, which that component does not expose otherwise.
+   Returns SUBSCRIBER-ID; pass it to the event stream's `unsubscribe!`
+   when the run ends."
+  [ctx run-stream subscriber-id]
+  (sli-subscriber/subscribe-to-run! run-stream
+                                    (:metrics-store ctx)
+                                    subscriber-id
+                                    (get-in ctx [:reliability-engine :config :windows])))
 
-(defn run-meta-loop-cycle!
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} event-stream-context
+  [event-stream config]
+  (context-map
+   {:event-stream event-stream
+    :reliability-engine (reliability/create-engine event-stream (:reliability config))
+    :degradation-manager (reliability/create-degradation-manager event-stream (:degradation config))
+    :diagnosis-config (:diagnosis config)
+    :improvement-pipeline (improvement/create-pipeline)
+    :knowledge-store (:knowledge-store config)}))
+
+(defn- ^{:stratum 1} execute-cycle
+  [ctx metrics diagnosis-data]
+  (let [{:keys [reliability-engine degradation-manager
+                diagnosis-config improvement-pipeline]} ctx
+        reliability-result (compute-reliability reliability-engine metrics)
+        degradation-mode (or (evaluate-degradation degradation-manager reliability-result)
+                             :nominal)
+        diagnosis-result (run-diagnosis diagnosis-data reliability-result diagnosis-config)
+        proposals (generate-proposals (:diagnoses diagnosis-result)
+                                      degradation-mode
+                                      improvement-pipeline)]
+    {:degradation-mode degradation-mode
+     :diagnosis-result diagnosis-result
+     :proposals proposals
+     :reliability-result reliability-result}))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} create-meta-loop-context
+  "Create the context required to run meta-loop cycles.
+
+   Arguments - all are instances of the respective component interfaces:
+     :reliability-engine    - from reliability/create-engine
+     :degradation-manager   - from reliability/create-degradation-manager
+     :diagnosis-config      - optional config for signal extraction
+     :improvement-pipeline  - from improvement/create-pipeline
+     :event-stream          - event stream atom
+     :knowledge-store       - optional knowledge store for learning capture"
+  ([context-or-event-stream]
+   (if (map? context-or-event-stream)
+     (context-map context-or-event-stream)
+     (event-stream-context context-or-event-stream nil)))
+  ([event-stream config]
+   (event-stream-context event-stream config)))
+
+;; Meta-loop cycle
+(defn ^{:stratum 2} run-meta-loop-cycle!
   "Execute one complete meta-loop cycle.
 
    Arguments:
@@ -187,33 +199,6 @@
          summary (cycle-summary cycle-number completed-cycle)]
      (emit-cycle-event (:event-stream ctx) summary)
      summary)))
-
-(defn record-workflow-outcome!
-  "Record a workflow completion for use in the next meta-loop cycle."
-  [ctx workflow-id status & [failure-class]]
-  (let [now (java.util.Date.)]
-    (swap! (:metrics-store ctx) update :workflow-metrics conj
-           {:workflow/id workflow-id
-            :status status
-            :timestamp now})
-    (when failure-class
-      (swap! (:metrics-store ctx) update :failure-events conj
-             {:failure/class failure-class
-              :workflow/id workflow-id
-              :timestamp now})))
-  nil)
-
-(defn run-cycle-from-context!
-  "Run one meta-loop cycle using the accumulated metrics in `ctx`."
-  [ctx & [training-examples]]
-  (run-meta-loop-cycle!
-   {:event-stream (:event-stream ctx)
-    :reliability-engine (:reliability-engine ctx)
-    :degradation-manager (:degradation-manager ctx)
-    :diagnosis-config (:diagnosis-config ctx)
-    :improvement-pipeline (:improvement-pipeline ctx)
-    :metrics @(:metrics-store ctx)
-    :training-examples training-examples}))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

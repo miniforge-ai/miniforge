@@ -19,7 +19,7 @@
 {:spec/title "Phase loader: report missing optional phase namespaces, and test load failures"
 
  :spec/description
- "Dogfood verification once surfaced `ai.miniforge.phase.done-test` errors in the `miniforge-tui` project: `FileNotFoundException` for `ai/miniforge/workflow_compliance_scanner/phases`. Adding the namespace's brick to the TUI project fixed that run. The loader itself is unchanged: phase.loader/load-phase-implementations! requires every namespace listed in phase-software-factory's config/phase/namespaces.edn and has no notion of an optional one, so the next project that omits a listed brick fails the same way. Make missing optional phase namespaces a reported skip, and pin with tests that a present namespace's load error still fails."
+ "Dogfood verification once surfaced `ai.miniforge.phase.done-test` errors in the `miniforge-tui` project: `FileNotFoundException` for `ai/miniforge/workflow_compliance_scanner/phases`. Adding the namespace's brick to the TUI project fixed that run. That fix left the loader as it was: phase.loader/ensure-phase-implementations-loaded! requires every namespace listed in phase-software-factory's config/phase/namespaces.edn and has no notion of an optional one, so the next project that omits a listed brick fails the same way. Make missing optional phase namespaces a reported skip, and pin with tests that a present namespace's load error still fails."
 
  :spec/intent {:type :bugfix
                :scope ["projects/miniforge-tui"

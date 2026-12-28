@@ -60,12 +60,19 @@
 
 (defn- ^{:stratum 0} started
   "Start `argv` in `dir` (nil: this process's directory), or nil when it
-   cannot start (no such program, no such directory)."
-  ^Process [argv dir]
+   cannot start (no such program, no such directory). With `env`, a map,
+   the process's environment is that map alone, each key by `name` and
+   each value by `str`, as clojure.java.shell's :env gives it; with nil,
+   this process's."
+  ^Process [argv dir env]
   (try
-    (-> (ProcessBuilder. ^List (mapv str argv))
-        (cond-> dir (.directory (File. (str dir))))
-        (.start))
+    (let [^ProcessBuilder builder (cond-> (ProcessBuilder. ^List (mapv str argv))
+                                    dir (.directory (File. (str dir))))]
+      (when env
+        (doto (.environment builder)
+          (.clear)
+          (.putAll (update-vals (update-keys env name) str))))
+      (.start builder))
     (catch IOException _ nil)))
 
 (defn- ^{:stratum 0} close-stdin!
@@ -166,7 +173,8 @@
 (defn ^{:stratum 2} run-bounded
   "Run `argv` in `:dir` (default: this process's directory) to its end
    within `:timeout-ms` (required), keeping at most `:max-bytes` of each
-   stream (default: the capture limit).
+   stream (default: the capture limit), with `:env` (a map) as its whole
+   environment (default: this process's).
 
    Returns `{:outcome :exited :exit n :out s :err s}`, or `{:outcome o
    :out s :err s}` with what was read before `o` — `:timed-out`,
@@ -184,12 +192,12 @@
    With `:record!`, see the interface, a shell holds the command until that
    returned true, and `{:outcome :not-recorded}` is the answer when it did
    not (`release!`)."
-  [argv {:keys [dir timeout-ms max-bytes grace-ms record!]}]
+  [argv {:keys [dir env timeout-ms max-bytes grace-ms record!]}]
   ;; The deadline comes first: a call without :timeout-ms throws before
   ;; there is a process to leave running.
   (let [deadline (+ (System/nanoTime) (* nanos-per-ms timeout-ms))
         grace-ms (or grace-ms default-grace-ms)
-        process  (started (cond->> argv record! (into held-prefix)) dir)]
+        process  (started (cond->> argv record! (into held-prefix)) dir env)]
     (if (nil? process)
       {:outcome :not-started}
       (or

@@ -51,10 +51,11 @@
 (defn- ^{:stratum 0} recording-capsule-exec-fn
   "A `capsule-exec-fn` whose executor records each command it is given."
   [calls]
-  (llm/capsule-exec-fn (fn [_executor _env-id cmd _opts]
-                         (swap! calls conj cmd)
-                         {:data {:stdout "ok" :exit-code 0}})
-                       :executor "env-1" "/workspace"))
+  (llm/capsule-exec-fn {:execute! (fn [_executor _env-id cmd _opts]
+                                   (swap! calls conj cmd)
+                                   {:ok? true :data {:stdout "ok" :exit-code 0}})
+                        :copy-to! (fn [& _] {:ok? true :data {}})
+                        :executor :executor :env-id "env-1" :workdir "/workspace"}))
 
 (deftest ^{:stratum 0} claude-backend-declares-system-prompt-via-file-test
   (testing "given the claude backend → it takes the system prompt from a file"

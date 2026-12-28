@@ -100,6 +100,25 @@
     (is (= 1 (:entry/generation (lease/reserve nil (request) claim nil))))
     (is (= 4 (:entry/generation (lease/reserve (entry :state/released (request) :generation 3) (request) claim nil))))))
 
+(deftest ^{:stratum 2} test-expiry-fences-earlier-confirmed-absence
+  (let [tagged (request :environment/placement-id "first")
+        next-request (request :environment/placement-id "second")
+        claim (lease/claim controller-id expires-at)
+        reserved (lease/reserve nil tagged claim nil)
+        absent (lease/reconciled reserved nil true false)
+        fenced (lease/abandon-expired tagged expires-at absent)
+        replacement (lease/reserve absent next-request claim nil)
+        retained (lease/abandon-expired tagged expires-at replacement)]
+    (is (= absent (lease/abandon-expired tagged now absent)))
+    (is (= :new (:decision/kind (lease/acquire-decision absent tagged now))))
+    (is (= :anomalies.agent-environment/environment-released
+           (:decision/reason (lease/acquire-decision fenced tagged now))))
+    (is (= :anomalies.agent-environment/environment-released
+           (:decision/reason (lease/acquire-decision retained tagged now))))
+    (is (= next-request (:entry/request retained)))
+    (is (= (:entry/generation replacement) (:entry/generation retained)))
+    (is (= (:entry/state replacement) (:entry/state retained)))))
+
 (deftest ^{:stratum 2} test-requests-compare-by-digest
   (testing "given the same moment as a Date → the same request, a duplicate"
     (let [as-date (request :environment/expires-at (java.util.Date/from expires-at))

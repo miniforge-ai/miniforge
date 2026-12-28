@@ -126,8 +126,12 @@
   (let [dir (temp-dir)
         s (env/journal-ledger dir)]
     (is (= :anomalies.agent-environment/ledger-unavailable (reason (store/write-entry! s k nil {:entry/handle (Object.)}))))
-    (is (= :history/invalid-record (:ledger/detail (:anomaly/data (store/write-entry! s k nil [:not-a-map])))))
+    (is (= [:history/invalid-record (.getPath (chain-files/chain-file dir k 1))]
+           ((juxt :ledger/detail :ledger/path) (:anomaly/data (store/write-entry! s k nil [:not-a-map])))))
     (is (nil? (get-in (store/write-entry! s k nil {:entry/handle (Object.)}) [:anomaly/data :ledger/undo])))
+    (is (= [:encode :encode]
+           (mapv #(get-in (store/write-entry! s k nil {:entry/handle %}) [:anomaly/data :ledger/operation])
+                 [(Object.) ##NaN])))
     (is (= [] (env/ledger-history dir k)))))
 
 (deftest ^{:stratum 1} test-a-read-returns-the-stored-entry-not-a-shared-object
@@ -403,6 +407,16 @@
       (is (= {:ledger/detail :history/missing-record :ledger/revision revisions} (refusal-detail (store/read-entry s k))))
       (is (= :anomalies.agent-environment/ledger-unavailable (reason (store/write-entry! s k revisions (entry-at 9))))))))
 
+(deftest ^{:stratum 2} test-a-refused-record-is-named-by-its-file
+  (doseq [[why damage! refused] [["deleted" #(io/delete-file (chain-files/chain-file % k 2)) 2]
+                                 ["changed" #(rewrite! % 2 (fn [record] (assoc record :ledger/entry (entry-at 9)))) 3]]]
+    (testing (str "given a record " why " → the path of the one that no longer fits")
+      (let [dir (written-chain)]
+        (damage! dir)
+        (is (= (repeat 2 (.getPath (chain-files/chain-file dir k refused)))
+               (mapv (comp :ledger/path :anomaly/data)
+                     [(store/read-entry (env/journal-ledger dir) k) (env/ledger-history dir k)])))))))
+
 (deftest ^{:stratum 2} test-a-file-that-is-not-a-record-is-refused
   (let [dir (written-chain)]
     (spit (io/file (chain-dir dir k) "notes.edn") "{}")
@@ -425,3 +439,27 @@
         (rewrite! dir 1 #(assoc % :ledger/key bad-key))
         (is (= :history/broken-chain (:ledger/detail (:anomaly/data (store/entries (env/journal-ledger dir)))))
             (str bad-key))))))
+
+(deftest ^{:stratum 2} test-journal-write-probe-keeps-bounded-sidecar-out-of-history
+  (let [dir (written-chain)
+        journal (env/journal-ledger dir)
+        before (store/entries journal)
+        history (env/ledger-history dir k)]
+    (is (true? (store/probe-pinned! journal)))
+    (is (true? (store/probe-pinned! journal)))
+    (is (= before (store/entries (env/journal-ledger dir))))
+    (is (= history (env/ledger-history dir k)))))
+
+(deftest ^{:stratum 2} test-journal-listing-tolerates-a-stage-renamed-after-listing
+  (let [dir (written-chain)
+        journal (env/journal-ledger dir)
+        before (store/entries journal)
+        stage (io/file dir ".lease-ledger-stage-fixture.tmp")
+        target (io/file dir ".lease-ledger-probe")
+        list! disk/directory-entries]
+    (spit stage "staging")
+    (with-redefs [disk/directory-entries (fn [directory]
+                                           (let [entries (list! directory)]
+                                             (when (= (io/file dir) directory) (.renameTo stage target))
+                                             entries))]
+      (is (= before (store/entries journal))))))

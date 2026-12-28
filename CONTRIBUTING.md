@@ -151,10 +151,13 @@ bb ccov
 We use:
 
 - **clj-kondo** for linting (configured in `.clj-kondo/config.edn`)
-- **cljfmt** for formatting (automatic via pre-commit)
+- **markdownlint** for formatting Markdown: `bb pre-commit` runs `bb fmt:md`, which wraps long prose lines in staged
+  Markdown files (except under `test-resources/` or `fixtures/`), then runs `markdownlint --fix` on them.
+- **stratum-lint** for the stratified layout of Clojure files: `bb pre-commit` runs `bb lint:stratum`, which regroups
+  the defs of fully staged `.clj` and `.cljc` files under regenerated Layer headings.
 - **Polylith** for architecture (components, bases, projects)
 
-Style is enforced via pre-commit hooks.
+Style is enforced via pre-commit hooks. No pre-commit step or CI job runs cljfmt or another Clojure code formatter.
 
 ## Common Tasks
 

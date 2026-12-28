@@ -8,6 +8,7 @@
             [ai.miniforge.execution-grant.opsv-scope-fixtures :as clock]
             [ai.miniforge.opsv-actuation.interface :as actuation]
             [ai.miniforge.phase-opsv.interface :as phase]
+            [ai.miniforge.phase-opsv.kubernetes-forward-execution-fixtures :as forward]
             [ai.miniforge.phase-opsv.kubernetes-load-start-execution-fixtures :as fixtures]
             [cheshire.core :as json]
             [clojure.test :refer [deftest is]]))
@@ -38,8 +39,8 @@
     (is (contains? (:opsv/grant-refs assembly) (:effect/grant-id result)))
     (is (not-any? #(contains? (:effect/observed result) %) [:load/started? :slo/passed? :recovery/verified?]))))
 
-(defn- ^{:stratum 0} check-disabled [{:keys [host/context] :as fixture}]
-  (swap! context update :execution/opts dissoc :opsv/experiment-execution)
+(defn- ^{:stratum 0} check-disabled [fixture]
+  (forward/disabled fixture)
   (let [[result calls] (fixtures/execute fixture)]
     (is (anomaly/anomaly? result))
     (is (empty? calls))
@@ -73,8 +74,7 @@
 
 (defn- ^{:stratum 1} change-policy! [fixture calls _options]
   (when (= claimed-provider-pod-read (fixtures/pod-reads fixture calls))
-    (swap! (:host/context fixture) assoc-in
-           [:execution/opts :opsv/governance :policy/context :opsv/allowed-environments] #{})))
+    (forward/deny-policy! fixture)))
 
 (defn- ^{:stratum 1} stop! [fixture calls _options]
   (when (= claimed-provider-pod-read (fixtures/pod-reads fixture calls))

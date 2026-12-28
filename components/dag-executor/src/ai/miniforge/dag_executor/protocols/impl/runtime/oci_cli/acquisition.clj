@@ -46,7 +46,9 @@
   [f]
   (let [task (future (try+ {::value (f)}
                            (catch Object _ {::thrown (:throwable &throw-context)})))]
-    (loop [interrupted? (Boolean/valueOf (Thread/interrupted))]
+    ;; `identity` boxes the flag: on the JVM `recur` cannot give a primitive
+    ;; local the boxed `true`, and under babashka `Boolean/valueOf` throws.
+    (loop [interrupted? (identity (Thread/interrupted))]
       (let [r (try+ (deref task)
                     (catch InterruptedException _ ::interrupted))]
         (if (= ::interrupted r)
@@ -115,9 +117,10 @@
      in `ExecutionException`; this fn captures the original throwable so
      callers receive explicit failure data instead of exception control
      flow.
-   - `future-cancel` only interrupts the worker thread; it does NOT
-     interrupt owned child processes now that runtime calls use
-     ProcessBuilder directly instead of `clojure.java.shell/sh`."
+   - `future-cancel` only interrupts the worker thread. A runtime
+     command the worker is waiting on stops then: the process runners
+     destroy its process tree when interrupted
+     (`process/run-runtime-timed`)."
   [timeout-ms body-fn abandon!]
   (if (or (nil? timeout-ms) (not (pos? timeout-ms)))
     (call-acquire-body body-fn)

@@ -35,6 +35,7 @@
   (tools/register-handler! :context-grep  context-cache/handle-context-grep)
   (tools/register-handler! :context-glob  context-cache/handle-context-glob)
   (tools/register-handler! :context-write context-cache/handle-context-write)
+  (tools/register-handler! :context-edit  context-cache/handle-context-edit)
   (tools/register-handler! :answer-peg context-cache/handle-answer-peg)
   (tools/register-handler! :consider-situation codex-tool/handle-consider-situation))
 
@@ -75,8 +76,8 @@
    Arguments:
    - artifact-dir — directory path for context cache and miss tracking
    - source-root — repo root for read-side filesystem fallback
-   - workdir — write target for context_write (the agent's worktree); defaults
-     to source-root when absent"
+   - workdir — write target for context_write and context_edit (the agent's
+     worktree); defaults to source-root when absent"
   ([artifact-dir source-root] (run-server artifact-dir source-root nil))
   ([artifact-dir source-root workdir]
    (rpc/log-stderr "miniforge-context MCP server started, artifact-dir:" artifact-dir

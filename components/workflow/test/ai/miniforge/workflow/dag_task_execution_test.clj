@@ -91,12 +91,22 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(deftest ^{:stratum 1} a-failed-task-carries-verify-s-rate-limit-judgement-test
+(deftest ^{:stratum 1} a-failed-task-carries-its-phase-s-rate-limit-judgement-test
   (testing "given verify's error, which verify judged not a rate limit, as the only error → it is carried"
     (let [result (failed-task-result
                   {:verify (judgment/judged-phase judgment/failing-tests-summary false)})]
       (is (= judgment/failing-tests-summary (get-in result [:error :message])))
       (is (false? (get-in result [:error :data :rate-limited?])))))
+  (testing "given implement ended on an unfinished check named for rate limits → it is carried"
+    (let [result (failed-task-result {:implement judgment/unfinished-check-phase})]
+      (is (= judgment/unfinished-check-reason (get-in result [:error :message])))
+      (is (false? (get-in result [:error :data :rate-limited?])))))
+  (testing "given implement's rate limit beside an error verify judged not one → verify's judgement is not carried"
+    (let [result (failed-task-result
+                  {:implement (judgment/judged-phase judgment/limit-reply true)
+                   :verify (judgment/judged-phase judgment/failing-tests-summary false)})]
+      (is (= judgment/limit-reply (get-in result [:error :message])))
+      (is (not (contains? (get-in result [:error :data]) :rate-limited?)))))
   (testing "given verify's error with no judgement against a rate limit → none is carried"
     (let [result (failed-task-result {:verify (judgment/judged-phase judgment/limit-reply nil)})]
       (is (= judgment/limit-reply (get-in result [:error :message])))
@@ -107,14 +117,15 @@
       (is (= judgment/missed-limit-wording (get-in result [:error :message])))
       (is (not (contains? (get-in result [:error :data]) :rate-limited?))))))
 
-(deftest ^{:stratum 1} the-dag-keeps-verify-s-rate-limit-judgement-test
-  (testing "given a task that failed on verify's error, which reads as a rate limit → the run fails, not pauses"
-    (let [result (run-one-task-plan
-                  (failed-task-result
-                   {:verify (judgment/judged-phase judgment/failing-tests-summary false)}))]
-      (is (not (:success? result)))
-      (is (not (:paused? result)))
-      (is (= 1 (:tasks-failed result)))))
+(deftest ^{:stratum 1} the-dag-keeps-a-phase-s-rate-limit-judgement-test
+  (doseq [[given phase-results]
+          [["verify's error" {:verify (judgment/judged-phase judgment/failing-tests-summary false)}]
+           ["implement's unfinished check" {:implement judgment/unfinished-check-phase}]]]
+    (testing (str "given a task that failed on " given ", which reads as a rate limit → the run fails, not pauses")
+      (let [result (run-one-task-plan (failed-task-result phase-results))]
+        (is (not (:success? result)))
+        (is (not (:paused? result)))
+        (is (= 1 (:tasks-failed result))))))
   (testing "given a task that failed on implement's error → the run pauses for the rate limit"
     (let [result (run-one-task-plan
                   (failed-task-result

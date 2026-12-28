@@ -11,7 +11,8 @@
 (defn ^{:stratum 0} record-file [root]
   (fs/path root paths/records-directory fixture/id paths/record-name))
 
-(defn ^{:stratum 0} lock-file [root]
-  (fs/path root paths/records-directory (str fixture/id paths/lock-suffix)))
+(defn ^{:stratum 0} lock-file
+  ([root] (lock-file root fixture/id))
+  ([root id] (fs/path root paths/records-directory (str id paths/lock-suffix))))
 
 (comment (record-file "."))

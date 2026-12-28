@@ -19,9 +19,14 @@
   (:require
    [ai.miniforge.agent-environment-kubernetes.fixtures :as fx]
    [ai.miniforge.agent-environment-kubernetes.manifests :as manifests]
-   [clojure.test :refer [deftest is testing]]))
+   [clojure.test :refer [deftest is testing]])
+  (:import
+   [java.time Instant]
+   [java.util Date]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} now (Instant/parse "2026-12-13T00:00:00Z"))
 
 (def ^{:stratum 0} kata-runtime {:runtime/class fx/kata :runtime/node-selector fx/kata-nodes})
 
@@ -53,7 +58,7 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} test-pod-names-the-runtime-class-it-requires
-  (let [spec (:spec (manifests/pod-manifest (fx/settings) kata-runtime fx/placed fx/request))]
+  (let [spec (:spec (manifests/pod-manifest (fx/settings) kata-runtime fx/placed fx/request now))]
     (testing "given a dedicated-kernel runtime → its RuntimeClass and nodes, never the node default"
       (is (= fx/kata (:runtimeClassName spec)))
       (is (= fx/kata-nodes (:nodeSelector spec))))
@@ -65,7 +70,7 @@
     (is (= {:cpu "500m" :memory "512Mi" :ephemeral-storage "1024Mi"} (get-in spec [:containers 0 :resources :limits])))))
 
 (deftest ^{:stratum 1} test-every-mount-is-a-declared-scratch-volume
-  (let [spec (:spec (manifests/pod-manifest (fx/settings) default-runtime fx/placed fx/request))
+  (let [spec (:spec (manifests/pod-manifest (fx/settings) default-runtime fx/placed fx/request now))
         declared (set (map :name (:volumes spec)))
         container (get-in spec [:containers 0])
         mounted (set (map :mountPath (:volumeMounts container)))]
@@ -74,7 +79,7 @@
     (is (= declared (set (map :name (:volumeMounts container)))))))
 
 (deftest ^{:stratum 1} test-the-pod-name-is-bound-to-the-namespace-uid
-  (is (= fx/pod (get-in (manifests/pod-manifest (fx/settings) default-runtime fx/placed fx/request) [:metadata :name]))))
+  (is (= fx/pod (get-in (manifests/pod-manifest (fx/settings) default-runtime fx/placed fx/request now) [:metadata :name]))))
 
 (deftest ^{:stratum 1} test-the-pod-is-owned-by-the-namespace-uid-it-was-made-for
   (let [owner {:apiVersion "v1"
@@ -87,23 +92,23 @@
         check-pod (manifests/check-pod-manifest (fx/settings) default-runtime fx/placed "check-x" spec 1)]
     (testing "the workload pod and a check pod each name their namespace as controller, so no other controller adopts them"
       (is (= [[owner] [owner]]
-             [(get-in (manifests/pod-manifest (fx/settings) default-runtime fx/placed fx/request) [:metadata :ownerReferences])
+             [(get-in (manifests/pod-manifest (fx/settings) default-runtime fx/placed fx/request now) [:metadata :ownerReferences])
               (get-in check-pod [:metadata :ownerReferences])])))))
 
 (deftest ^{:stratum 1} test-node-default-runtime-omits-the-runtime-class
-  (let [spec (:spec (manifests/pod-manifest (fx/settings) default-runtime fx/placed fx/request))]
+  (let [spec (:spec (manifests/pod-manifest (fx/settings) default-runtime fx/placed fx/request now))]
     (is (not (contains? spec :runtimeClassName)))
     (is (not (contains? spec :nodeSelector)))))
 
 (deftest ^{:stratum 1} test-pod-tolerates-only-the-runtime-specified-taint
   (let [tolerations [fx/workload-pool-toleration]
         runtime (assoc kata-runtime :runtime/tolerations tolerations)
-        spec (:spec (manifests/pod-manifest (fx/settings) runtime fx/placed fx/request))]
+        spec (:spec (manifests/pod-manifest (fx/settings) runtime fx/placed fx/request now))]
     (is (= tolerations (:tolerations spec)))
     (is (not (contains? (manifests/placement kata-runtime) :tolerations)))))
 
 (deftest ^{:stratum 1} test-each-declared-service-is-a-probed-container-with-its-own-tmp
-  (let [spec (:spec (manifests/pod-manifest (assoc (fx/settings) :kubernetes/services fx/services) default-runtime fx/placed fx/request))
+  (let [spec (:spec (manifests/pod-manifest (assoc (fx/settings) :kubernetes/services fx/services) default-runtime fx/placed fx/request now))
         [workload db cache] (:containers spec)
         tmp-of #(set (map :name (:volumeMounts %)))]
     (testing "given two services → the workload first, then each service by name"
@@ -150,3 +155,14 @@
       (is (= {:requests limits :limits limits} (:resources container))))
     (testing "a readiness gate nothing sets, so it is never a ready endpoint"
       (is (= [{:conditionType manifests/check-readiness-gate}] (get-in pod [:spec :readinessGates]))))))
+
+(deftest ^{:stratum 1} test-a-keyed-workload-stops-at-its-lease-end
+  (let [keyed (assoc fx/request :environment/isolation :isolation/shared-kernel :environment/namespace-key? true
+                     :environment/expires-at (.plusMillis now 3599999))
+        deadline #(get-in (manifests/pod-manifest (fx/settings) default-runtime fx/placed % now) [:spec :activeDeadlineSeconds])]
+    (testing "given a lease ending 3599.999 seconds from now → 3599 whole seconds, rounded down"
+      (is (= 3599 (deadline keyed))))
+    (testing "given the same end as a Date → the same deadline"
+      (is (= 3599 (deadline (update keyed :environment/expires-at #(Date/from %))))))
+    (testing "given an ordinary request → no deadline"
+      (is (nil? (deadline fx/request))))))

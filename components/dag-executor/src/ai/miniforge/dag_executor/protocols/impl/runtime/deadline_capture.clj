@@ -59,7 +59,7 @@
   (let [exited? (.waitFor child (deadline/remaining-ns until) TimeUnit/NANOSECONDS)
         captured? (and exited? (every? (partial output-finished? until) capture))]
     (cond
-      (deadline/expired? until) (failure :deadline)
+      (deadline/expired? until) (assoc (failure :deadline) :captured (process/captured capture))
       (some process/overflowed? capture) (failure :output-limit)
       (not captured?) (failure :incomplete-output)
       :else (completed child capture))))

@@ -25,6 +25,7 @@
   :anomalies.agent-worker/conflicting-submission "This attempt was already submitted with different content"
   :anomalies.agent-worker/unknown-session "This session is not the one recorded for its attempt"
   :anomalies.agent-worker/turn-in-progress "The session's current turn is still running"
+  :anomalies.agent-worker/record-unavailable "The durable worker record is unavailable"
   :anomalies.agent-worker/environment-not-ready "The environment is not ready; retry once it is"
   :anomalies.agent-worker/turn-unsettled "Inspection did not show that the session's current turn ended"
   :anomalies.agent-worker/turn-uncertain "Another call may have started this turn, with other text or for another submission; only the same call recovers it"
@@ -36,5 +37,8 @@
   :anomalies.agent-worker/launch-in-flight "The turn's launch is claimed but has recorded no pid yet, so it may still start"
   :anomalies.agent-worker/native-session-unknown "No native session id has been reported to resume"
   :anomalies.agent-worker/spend-unknown "An earlier turn reported no cost, so the attempt's remaining budget is unknown"
+  :anomalies.agent-worker/hosted-operation-failed "Hosted native worker operation failed"
+  :anomalies.agent-worker/hosted-usage-unavailable "Hosted native usage could not be read"
   :anomalies.agent-worker/stream-unparseable "A complete line of the turn's stream could not be parsed, so its usage is unknown"
-  :anomalies.agent-worker/budget-exhausted "The attempt's earlier turns spent its whole budget"}}
+  :anomalies.agent-worker/budget-exhausted "The attempt's earlier turns spent its whole budget"
+  :status/group-unsettled "The process table kept changing, or no process left in the group of a wrapper that has gone carries the turn mark"}}

@@ -32,10 +32,12 @@
    steers only callers outside it; redefine `commands/exec!` to steer the
    operations here too."
   (:require
+   [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.release-executor.messages :as msg]
    [ai.miniforge.release-executor.pr-lookup :as pr-lookup]
    [ai.miniforge.release-executor.result :as result]
    [ai.miniforge.release-executor.sandbox.commands :as commands]
+   [ai.miniforge.release-executor.timeouts-config :as timeouts-config]
    [ai.miniforge.redaction.interface :as redaction]
    [clojure.string :as str]))
 
@@ -74,27 +76,14 @@
   "Alias of `commands/count-test-defs`."
   commands/count-test-defs)
 
-(defn ^{:stratum 0} track-operation
-  "Update metrics for a completed file operation."
-  [metrics {:keys [action path]} op-result]
-  (if (result/succeeded? op-result)
-    (case action
-      :create (update metrics :created inc)
-      :modify (update metrics :modified inc)
-      :delete (update metrics :deleted inc)
-      metrics)
-    (update metrics :errors conj
-           {:type :file-operation-failed
-            :message (:error op-result)
-            :file path
-            :action action})))
-
 (defn ^{:stratum 0} remote-branch-sha!
   "The commit origin's `branch` points at, via `git ls-remote` in the
    sandbox: {:success? true :sha sha-or-nil} (nil: no such branch), or the
    failed command's result. The ls-remote asks the executor for git
    credentials, since origin in the capsule holds none; the local
-   `remote get-url` checks do not."
+   `remote get-url` checks do not. Only the exact ref is read
+   (`dag/ls-remote-sha`), so a decoy such as
+   refs/heads/x/refs/heads/`branch` cannot stand in for it."
   [executor env-id branch exec-opts]
   (or (commands/validate-safe-branch-name branch)
       (let [fetch  (commands/exec! executor env-id "git remote get-url origin" exec-opts)
@@ -108,19 +97,8 @@
           (let [r (commands/exec! executor env-id ["git" "ls-remote" "origin" (str "refs/heads/" branch)]
                                   (assoc exec-opts :git-credentials? true))]
             (if (result/succeeded? r)
-              (result/shell-success {:sha (-> (str/trim (:output r "")) (str/split #"\s+") first not-empty)})
+              (result/shell-success {:sha (dag/ls-remote-sha (str/trim (:output r "")) branch)})
               r))))))
-
-(defn ^{:stratum 0} find-pr!
-  "Look up the PR `branch` already has, in any state, via gh in the sandbox
-   (see pr-lookup). Optional exec-opts supports :env for GH_TOKEN. Returns
-   {:success? true :pr pr-or-nil}, or the failed command's result."
-  [executor env-id branch exec-opts]
-  (or (commands/validate-safe-branch-name branch)
-      (let [r (commands/exec! executor env-id (pr-lookup/lookup-argv branch) exec-opts)]
-        (if (result/succeeded? r)
-          (result/shell-success {:pr (pr-lookup/parse-lookup (:output r))})
-          r))))
 
 (defn ^{:stratum 0} stage-files!
   "Stage files in the sandbox container. Returns a shell failure result if
@@ -228,14 +206,6 @@
                    "echo '" encoded "' | base64 -d > '" path "'")]
       (commands/exec! executor env-id cmd))))
 
-(defn ^{:stratum 0} delete-file!
-  "Delete a file inside the sandbox container.
-   Returns a shell failure result if `path` is unsafe."
-  [executor env-id path]
-  (if-let [invalid (commands/validate-safe-container-path path)]
-    invalid
-    (commands/exec! executor env-id (str "rm -f '" path "'"))))
-
 (defn ^{:stratum 0} push-branch!
   "Push branch to origin inside the sandbox container.
    Optional opts supports :env for credential injection.
@@ -260,12 +230,18 @@
          result))))))
 
 (defn- ^{:stratum 0} look-up-head
-  "pr-lookup/head-from-lookups for the branch checked out in the sandbox.
-   The git reads take `exec-opts` without its :env, so they run where gh
-   will run and without the token."
-  [executor env-id exec-opts]
-  (let [opts (dissoc exec-opts :env)]
-    (pr-lookup/head-from-lookups (commands/exec! executor env-id pr-lookup/branch-argv opts)
+  "pr-lookup/head-from-lookups for `head-branch`, else for the branch
+   checked out in the sandbox. The git reads take `exec-opts` without its
+   :env, so they run where gh will run and without the token. Each reads
+   config, which a FIFO can hold with no end, so it stops at the deadline
+   for a config listing, or at a shorter :timeout-ms the caller sets."
+  [executor env-id head-branch exec-opts]
+  (let [limit (get timeouts-config/timeouts :release-executor/config-list-timeout-ms)
+        opts  (-> (dissoc exec-opts :env)
+                  (update :timeout-ms #(if (and % (pos? %)) (min % limit) limit)))]
+    (pr-lookup/head-from-lookups (if head-branch
+                                   (result/shell-success {:output head-branch})
+                                   (commands/exec! executor env-id pr-lookup/branch-argv opts))
                                  (commands/exec! executor env-id pr-lookup/push-url-argv opts))))
 
 (defn ^{:stratum 0} diff-stats-range
@@ -300,6 +276,22 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} find-pr!
+  "Look up the PR `branch` already has, in any state, via gh in the sandbox
+   (see pr-lookup). Only a PR from the repository origin pushes to counts
+   (`look-up-head`): another fork's PR from a branch of the same name is
+   not this release's. Optional exec-opts supports :env for GH_TOKEN.
+   Returns {:success? true :pr pr-or-nil}, or the failed command's result.
+   A stopped lookup of the head is that result, and gh does not run."
+  [executor env-id branch exec-opts]
+  (or (commands/validate-safe-branch-name branch)
+      (let [{:keys [stopped repository]} (look-up-head executor env-id branch exec-opts)]
+        (or stopped
+            (let [r (commands/exec! executor env-id (pr-lookup/lookup-argv branch) exec-opts)]
+              (if (result/succeeded? r)
+                (result/shell-success {:pr (pr-lookup/parse-lookup repository (:output r))})
+                r))))))
+
 (defn ^{:stratum 1} create-pr!
   "Create a pull request using gh CLI inside the sandbox container.
    Optional exec-opts supports :env for GH_TOKEN injection.
@@ -325,7 +317,7 @@
   ([executor env-id {:keys [title body base-branch]} exec-opts]
    (let [base (or base-branch "main")]
      (or (commands/validate-safe-branch-name base)
-         (let [{:keys [stopped branch head]} (look-up-head executor env-id exec-opts)]
+         (let [{:keys [stopped branch head]} (look-up-head executor env-id nil exec-opts)]
            (or stopped
                (some-> branch commands/validate-safe-branch-name)
                (let [escaped-title (str/replace (redaction/redact title) "'" "'\\''")
@@ -351,22 +343,6 @@
                    (result/shell-failure (:error r) (merge {:pr-url nil :pr-number nil}
                                                            (select-keys r [:timed-out? :interrupted?])))))))))))
 
-(defn ^{:stratum 1} metrics->result
-  "Convert operation metrics to a final result, staging files if no errors."
-  [executor env-id written-paths {:keys [created modified deleted errors]}]
-  (let [file-metrics {:files-written created
-                      :files-modified modified
-                      :files-deleted deleted}]
-    (if (seq errors)
-      {:success? false :errors errors :metrics file-metrics}
-      (let [stage-r (stage-files! executor env-id written-paths)]
-        (if (result/succeeded? stage-r)
-          {:success? true
-           :metrics (assoc file-metrics :total-operations (+ created modified deleted))}
-          {:success? false
-           :errors [{:type :git-stage-failed :message (:error stage-r)}]
-           :metrics file-metrics})))))
-
 (defn ^{:stratum 1} create-branch!
   "Create a new git branch inside the sandbox container, off the current
    HEAD (so phase-boundary commits already on the task branch carry
@@ -388,28 +364,3 @@
         (if-not (result/succeeded? fetch-r)
           (result/shell-failure (str "Failed to fetch: " (:error fetch-r)) {:branch nil})
           (try-checkout-branch executor env-id branch-name default-branch))))))
-
-;; File batch operations (mirrors files.clj write-and-stage-files!)
-(defn ^{:stratum 1} apply-file-operation!
-  "Apply a single file operation (create, modify, delete) in the sandbox."
-  [executor env-id {:keys [action path content]}]
-  (case action
-    :create (write-file! executor env-id path content)
-    :modify (write-file! executor env-id path content)
-    :delete (delete-file! executor env-id path)
-    (result/shell-failure (str "Unknown action: " action))))
-
-;------------------------------------------------------------------------------ Layer 2
-
-(defn ^{:stratum 2} write-and-stage-files!
-  "Write code artifact files into the sandbox and stage them.
-   Returns result map matching files/write-and-stage-files! contract."
-  [executor env-id code-artifacts]
-  (let [all-files (mapcat :code/files code-artifacts)
-        metrics (reduce
-                 (fn [m file-op]
-                   (let [r (apply-file-operation! executor env-id file-op)]
-                     (track-operation m file-op r)))
-                 {:created 0 :modified 0 :deleted 0 :errors []}
-                 all-files)]
-    (metrics->result executor env-id (map :path all-files) metrics)))

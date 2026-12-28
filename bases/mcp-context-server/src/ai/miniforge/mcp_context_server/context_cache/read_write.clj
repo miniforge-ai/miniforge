@@ -52,7 +52,44 @@
   ;; write-root a second time.
   (some? (state/confined-path (state/write-root) (.getAbsolutePath (io/file target)))))
 
+(defn ^{:stratum 0} hard-linked?
+  "True when the file `target` has other hard links. A write changes the file
+   under those names too: one can lie outside the worktree, and one inside keeps
+   its old text in the cache. False where the file system does not count links."
+  [target]
+  (let [path (.toPath (io/file target))]
+    (and (.isFile (io/file target))
+         (contains? (set (.supportedFileAttributeViews (.getFileSystem path))) "unix")
+         (< 1 (java.nio.file.Files/getAttribute path "unix:nlink" (make-array java.nio.file.LinkOption 0))))))
+
+(defn ^{:stratum 0} utf-8-content
+  "The text of file `f`, or nil when its bytes are not UTF-8. Decoding those
+   loses them, so text written back would change parts of the file nobody
+   edited."
+  [f]
+  (let [raw     (java.nio.file.Files/readAllBytes (.toPath (io/file f)))
+        decoded (String. ^bytes raw "UTF-8")]
+    (when (java.util.Arrays/equals ^bytes raw (.getBytes decoded "UTF-8"))
+      decoded)))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} write-through!
+  "Write `content` to `target`, the file `path` names in the worktree, and
+   cache it under `path` and under every cached name that leads to that file
+   there: another spelling, or a symlink, would otherwise keep the old text.
+   The entries carry the new file's mtime, so `cache-stale?` trusts them over
+   an older or absent source-root copy."
+  [path target content]
+  (io/make-parents target)
+  (spit target content)
+  (let [canonical #(.getCanonicalPath (io/file %))
+        written?  #(= (canonical target) (canonical (resolve-write-path %)))
+        names     (cons path (filter written? (keys (state/cached-files))))
+        mtime     (.lastModified (io/file target))]
+    (swap! state/cache-state #(-> %
+                                  (update :files into (map vector names (repeat content)))
+                                  (update :mtimes into (map vector names (repeat mtime)))))))
 
 (defn ^{:stratum 1} load-cache!
   "Load the context cache from two sources (freshest wins):
@@ -99,7 +136,7 @@
                                 (assoc-in [:files path] content)
                                 (assoc-in [:mtimes path] (file-mtime path)))))
 
-(defn- ^{:stratum 1} cache-stale?
+(defn ^{:stratum 1} cache-stale?
   "True only when the cached entry can be PROVEN out of date: we recorded an
    mtime for it, the file still exists, and it was modified after we cached.
    When there's no recorded mtime or no on-disk file, staleness cannot be
@@ -111,6 +148,18 @@
   (let [cached (get-in @state/cache-state [:mtimes path])
         disk   (file-mtime path)]
     (boolean (and cached disk (> disk cached)))))
+
+(defn ^{:stratum 1} disk-current?
+  "True when source-root's file for `path` holds the cached text or newer:
+   a regular file changed after the recorded mtime, or at it when writes go
+   there too, as a write to a separate worktree records that file's mtime."
+  [path]
+  (let [cached (get-in @state/cache-state [:mtimes path])
+        disk   (file-mtime path)
+        source (io/file (state/resolve-source-path path))
+        same?  #(= (.getCanonicalPath source) (.getCanonicalPath (io/file (resolve-write-path path))))]
+    (boolean (and cached disk (.isFile source)
+                  (or (> disk cached) (and (= disk cached) (same?)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

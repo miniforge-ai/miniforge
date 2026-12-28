@@ -80,6 +80,8 @@
   :application/invalid-policy-evaluation
   "Policy evaluator returned no usable verdict"
 
+  :application/attested-history
+  "A trusted controller must verify this workflow before retry."
   :application/no-resume-context
   "The target workflow has no reconstructable resume context"
 

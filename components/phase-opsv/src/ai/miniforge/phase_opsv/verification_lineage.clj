@@ -8,17 +8,11 @@
             [ai.miniforge.opsv.interface :as opsv]
             [ai.miniforge.phase-opsv.boundary.verification-reporting :as reporting]
             [ai.miniforge.phase-opsv.protected-material :as protected]
+            [ai.miniforge.phase-opsv.verification-artifact-reference :as reference]
             [ai.miniforge.phase-opsv.verification-schema :as verification]
             [malli.core :as m]))
 
 ;------------------------------------------------------------------------------ Layer 0
-
-(defn- ^{:stratum 0} kind [record]
-  (get-in record [:artifact/metadata :opsv/material-kind]))
-
-(defn- ^{:stratum 0} reference [record]
-  {:artifact/id (:artifact/id record)
-   :content/hash (get-in record [:artifact/metadata :content/hash])})
 
 (defn- ^{:stratum 0} identified? [receipt]
   (and (uuid? (:verification/id receipt))
@@ -37,17 +31,13 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} successful-content [policy-hash records]
-  (let [{:keys [policy verification verification-measurements verification-environment]}
-        (into {} (map (juxt kind identity)) records)
+(defn ^{:stratum 1} successful-content [policy-hash records]
+  (let [{:keys [policy verification verification-measurements] :as by-kind}
+        (into {} (map (juxt reference/kind identity)) records)
         receipt (:artifact/content verification-measurements)]
     (when (and (passed? verification) (identified? receipt) (matching-policy? policy-hash policy))
-      (cond-> (assoc (select-keys receipt verification/correlation-keys)
-                     :opsv/policy-hash policy-hash
-                     :verification/published-policy (reference policy)
-                     :verification/verdict (reference verification)
-                     :verification/measurements (reference verification-measurements))
-        verification-environment (assoc :verification/environment (reference verification-environment))))))
+      (assoc (merge (select-keys receipt verification/correlation-keys) (reference/links by-kind))
+             :opsv/policy-hash policy-hash))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

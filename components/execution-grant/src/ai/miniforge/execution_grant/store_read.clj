@@ -8,6 +8,7 @@
             [clojure.edn :as edn]
             [malli.core :as m])
   (:import [java.io File InputStreamReader PushbackReader StringReader]
+           [java.nio ByteBuffer]
            [java.nio.charset CodingErrorAction StandardCharsets]
            [java.nio.file Files LinkOption NoSuchFileException OpenOption StandardOpenOption]))
 
@@ -50,6 +51,12 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
+(defn ^{:stratum 2} decode-utf8-record [bytes identity-key id record-schema on-error]
+  (try
+    (let [encoded (str (.decode (utf8-decoder) (ByteBuffer/wrap bytes)))]
+      (checked-record encoded identity-key id record-schema on-error))
+    (catch Exception _ (on-error))))
+
 (defn ^{:stratum 2} read-record
   ([file identity-key id record-schema on-error]
    (read-record file identity-key id record-schema on-error true (constantly true)))
@@ -62,9 +69,6 @@
        (cond (absent? file) nil
              may-retry? (read-record file identity-key id record-schema on-error false protected?)
              :else (on-error)))
-     (catch InterruptedException interrupted
-       (.interrupt (Thread/currentThread))
-       (throw interrupted))
      (catch Exception _ (on-error)))))
 
 (comment

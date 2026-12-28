@@ -22,7 +22,8 @@
    The pipeline has two branches with no dependency between them, Issues
    and Users. Issues spawns one Notes child per issue while the run is
    going. Check waits for both branches and the children and rejects the
-   one record without a :title; Publish writes what is left to a file.")
+   one record without a :title; Publish writes what is left to a file, so
+   the run ends :partial.")
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -51,6 +52,8 @@
   {:pipeline/name            "Admitted Plan Gate"
    :pipeline/version         "1.0.0"
    :pipeline/mode            :full-refresh
+   :pipeline/record-id       :key
+   :pipeline/publication     :allow-partial
    :pipeline/input-datasets  []
    :pipeline/output-datasets []
    :pipeline/stages

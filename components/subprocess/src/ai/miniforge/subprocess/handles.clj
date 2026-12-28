@@ -18,6 +18,8 @@
 (ns ai.miniforge.subprocess.handles
   "Signalling processes by their handles and waiting, for a bounded time,
    until they exited."
+  (:require
+   [ai.miniforge.subprocess.pid-guard :as pid-guard])
   (:import
    (java.lang ProcessHandle)
    (java.util.concurrent ExecutionException TimeUnit TimeoutException)))
@@ -27,11 +29,13 @@
 (def ^{:stratum 0} nanos-per-ms 1000000)
 
 (defn ^{:stratum 0} signal!
-  "Send each live handle in `handles` SIGTERM, or SIGKILL when `force?`.
+  "Send each live handle in `handles` SIGTERM, or SIGKILL when `force?`,
+   skipping any whose pid is 1 or this JVM's (`pid-guard/signalable?`).
    The JDK checks the handle's start time before it signals (see
    `termination`)."
   [force? handles]
-  (doseq [^ProcessHandle handle handles :when (.isAlive handle)]
+  (doseq [^ProcessHandle handle handles
+          :when (and (pid-guard/signalable? (.pid handle)) (.isAlive handle))]
     (if force? (.destroyForcibly handle) (.destroy handle))))
 
 (defn ^{:stratum 0} exit-slice

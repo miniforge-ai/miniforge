@@ -15,7 +15,6 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-
 (ns ai.miniforge.workflow.observe-phase-test
   (:require
    [ai.miniforge.clock.interface :as clock]
@@ -23,73 +22,103 @@
    [ai.miniforge.pr-lifecycle.interface :as pr-lifecycle]
    [ai.miniforge.schema.interface :as schema]
    [ai.miniforge.workflow.observe-phase :as sut]
+   [ai.miniforge.workflow.observe-phase.config :as observe-config]
+   [ai.miniforge.workflow.observe-phase.worklist :as worklist]
    [clojure.test :refer [deftest is testing]]))
+
+;------------------------------------------------------------------------------ Layer 0
 
 ;; Named test constants — all duplicated literals centralised here (rule 006).
 ;; Values are arbitrary stubs; tests care about plumbing, not specific numbers.
-
-(def ^:private test-poll-interval-ms
+(def ^{:stratum 0} ^:private test-poll-interval-ms
   "Stub poll interval used across observe-phase tests. Value is arbitrary;
    tests care about plumbing, not the specific ms figure."
   60000)
 
-(def ^:private test-abandon-after-hours
+(def ^{:stratum 0} ^:private test-abandon-after-hours
   "Stub abandon window used across observe-phase tests."
   72)
 
-(def ^:private test-deref-timeout-ms
+(def ^{:stratum 0} ^:private test-deref-timeout-ms
   "Upper bound for deref calls in async observe-phase tests. 2s is ample
    headroom; tests that need the loop to *not* run synchronously will see
    it complete far sooner."
   2000)
 
-(def ^:private test-max-total-fix-attempts
+(def ^{:stratum 0} ^:private test-max-total-fix-attempts
   "Stub max-total-fix-attempts-per-pr used in resolve-monitor-config-test.
    Both the mock and the assertion reference this constant so they stay in sync."
   10)
 
-(def ^:private test-override-poll-interval-ms
+(def ^{:stratum 0} ^:private test-override-poll-interval-ms
   "Stub poll-interval-ms context override used in resolve-monitor-config-test.
    Referenced in both the context map and the assertion."
   15000)
 
-(def ^:private three-days-in-seconds
+(def ^{:stratum 0} ^:private three-days-in-seconds
   "72h expressed as seconds — the default observe-phase budget.time-seconds value."
   259200)
 
-(def ^:private sample-pr
+(def ^{:stratum 0} ^:private sample-pr
   ;; Single-PR release key shape (:pr-number/:pr-url/:branch/:commit-sha),
   ;; as built by phase-software-factory/release.clj. Used in tests where the
   ;; specific key shape is not under test.
   {:pr-number 42 :pr-url "https://github.com/org/repo/pull/42" :branch "mf/x" :commit-sha "deadbeef"})
 
-;------------------------------------------------------------------------------ Layer 0
 ;; Private helper tests: pr-url->repo, pr-info->worklist-entry,
 ;; remote-origin-url, try-persist-worklist!, resolve-pr-infos,
 ;; resolve-monitor-config, and config loading.
-
-(deftest pr-url->repo-test
+(deftest ^{:stratum 0} pr-url->repo-test
   (testing "standard GitHub PR URL extracts owner/repo"
-    (is (= "org/repo" (#'sut/pr-url->repo "https://github.com/org/repo/pull/42"))))
+    (is (= "org/repo" (#'worklist/pr-url->repo "https://github.com/org/repo/pull/42"))))
   (testing "URL with numeric PR number still parses"
-    (is (= "myorg/myrepo" (#'sut/pr-url->repo "https://github.com/myorg/myrepo/pull/1"))))
+    (is (= "myorg/myrepo" (#'worklist/pr-url->repo "https://github.com/myorg/myrepo/pull/1"))))
   (testing "non-GitHub URL without 'pull' segment returns nil"
-    (is (nil? (#'sut/pr-url->repo "https://gitlab.com/org/repo/merge_requests/1"))))
+    (is (nil? (#'worklist/pr-url->repo "https://gitlab.com/org/repo/merge_requests/1"))))
   (testing "nil returns nil"
-    (is (nil? (#'sut/pr-url->repo nil))))
+    (is (nil? (#'worklist/pr-url->repo nil))))
   (testing "non-string value returns nil"
-    (is (nil? (#'sut/pr-url->repo 42))))
+    (is (nil? (#'worklist/pr-url->repo 42))))
   (testing "bare repo URL with no pull path returns nil"
-    (is (nil? (#'sut/pr-url->repo "https://github.com/org/repo"))))
+    (is (nil? (#'worklist/pr-url->repo "https://github.com/org/repo"))))
   (testing "malformed string with no slashes returns nil"
-    (is (nil? (#'sut/pr-url->repo "not-a-url"))))
+    (is (nil? (#'worklist/pr-url->repo "not-a-url"))))
   (testing "empty string returns nil"
-    (is (nil? (#'sut/pr-url->repo "")))))
+    (is (nil? (#'worklist/pr-url->repo "")))))
 
-(deftest pr-info->worklist-entry-test
+(deftest ^{:stratum 0} remote-origin-url-test
+  (testing "blank worktree-path returns nil without shelling out"
+    (is (nil? (#'worklist/remote-origin-url ""))))
+  (testing "nil worktree-path returns nil without shelling out"
+    (is (nil? (#'worklist/remote-origin-url nil))))
+  (testing "whitespace-only worktree-path returns nil without shelling out"
+    (is (nil? (#'worklist/remote-origin-url "   ")))))
+
+(deftest ^{:stratum 0} enter-observe-skips-when-no-prs-test
+  (testing "no PRs to observe -> :skipped, no monitor future"
+    (let [ctx (sut/enter-observe {})]
+      (is (= :completed (get-in ctx [:phase :status])))
+      (is (= :skipped (get-in ctx [:phase :result :output :observe/status])))
+      (is (nil? (:execution/pr-monitor-future ctx))))))
+
+(deftest ^{:stratum 0} enter-observe-empty-prs-skips-persistence-test
+  ;; When there are no pr-infos, enter-observe returns :skipped before reaching
+  ;; the persistence call. persist-worklist! must never be invoked.
+  (testing "no pr-infos → persist-worklist! is never invoked"
+    (let [persist-call-count (atom 0)]
+      (with-redefs [pr-lifecycle/persist-worklist! (fn [& _]
+                                                     (swap! persist-call-count inc)
+                                                     (schema/success :worklist {}))]
+        (sut/enter-observe {})
+        (is (zero? @persist-call-count)
+            "persist-worklist! must not be called when there are no PRs to observe")))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} pr-info->worklist-entry-test
   (let [fixed-now (java.util.Date. 0)]
     (testing ":pr/url + :pr/number key shape (DAG release shape)"
-      (let [entry (#'sut/pr-info->worklist-entry
+      (let [entry (#'worklist/pr-info->worklist-entry
                    {:pr/url "https://github.com/org/repo/pull/42" :pr/number 42}
                    test-poll-interval-ms test-abandon-after-hours fixed-now)]
         (is (= "https://github.com/org/repo/pull/42" (:pr/url entry)))
@@ -100,7 +129,7 @@
         (is (= test-abandon-after-hours (:pr/abandon-after-hours entry)))))
 
     (testing ":pr-url + :pr-number key shape (single-PR release shape)"
-      (let [entry (#'sut/pr-info->worklist-entry
+      (let [entry (#'worklist/pr-info->worklist-entry
                    {:pr-url "https://github.com/org/repo/pull/7" :pr-number 7}
                    30000 48 fixed-now)]
         (is (= "https://github.com/org/repo/pull/7" (:pr/url entry)))
@@ -108,22 +137,22 @@
         (is (= "org/repo" (:pr/repo entry)))))
 
     (testing "missing url returns nil"
-      (is (nil? (#'sut/pr-info->worklist-entry
+      (is (nil? (#'worklist/pr-info->worklist-entry
                  {:pr/number 1}
                  test-poll-interval-ms test-abandon-after-hours fixed-now))))
 
     (testing "missing number returns nil"
-      (is (nil? (#'sut/pr-info->worklist-entry
+      (is (nil? (#'worklist/pr-info->worklist-entry
                  {:pr/url "https://github.com/org/repo/pull/1"}
                  test-poll-interval-ms test-abandon-after-hours fixed-now))))
 
     (testing "non-GitHub URL with no parseable repo and no explicit :pr/repo returns nil"
-      (is (nil? (#'sut/pr-info->worklist-entry
+      (is (nil? (#'worklist/pr-info->worklist-entry
                  {:pr/url "https://notgithub.example.com/pr/1" :pr/number 1}
                  test-poll-interval-ms test-abandon-after-hours fixed-now))))
 
     (testing "explicit :pr/repo overrides URL parsing"
-      (let [entry (#'sut/pr-info->worklist-entry
+      (let [entry (#'worklist/pr-info->worklist-entry
                    {:pr/url "https://notgithub.example.com/pr/1"
                     :pr/number 1
                     :pr/repo "myorg/myrepo"}
@@ -131,14 +160,14 @@
         (is (= "myorg/myrepo" (:pr/repo entry)))))
 
     (testing "nil poll-interval-ms omits :pr/poll-interval key"
-      (let [entry (#'sut/pr-info->worklist-entry
+      (let [entry (#'worklist/pr-info->worklist-entry
                    {:pr/url "https://github.com/org/repo/pull/1" :pr/number 1}
                    nil test-abandon-after-hours fixed-now)]
         (is (some? entry))
         (is (not (contains? entry :pr/poll-interval)))))
 
     (testing "nil abandon-after-hours omits :pr/abandon-after-hours key"
-      (let [entry (#'sut/pr-info->worklist-entry
+      (let [entry (#'worklist/pr-info->worklist-entry
                    {:pr/url "https://github.com/org/repo/pull/1" :pr/number 1}
                    test-poll-interval-ms nil fixed-now)]
         (is (some? entry))
@@ -146,24 +175,15 @@
 
     (testing "timestamp comes from the now argument, not wall clock"
       (let [t     (java.util.Date. 123456789)
-            entry (#'sut/pr-info->worklist-entry
+            entry (#'worklist/pr-info->worklist-entry
                    {:pr/url "https://github.com/org/repo/pull/1" :pr/number 1}
                    test-poll-interval-ms test-abandon-after-hours t)]
         (is (= t (:pr/added-at entry)))))))
 
-(deftest remote-origin-url-test
-  (testing "blank worktree-path returns nil without shelling out"
-    (is (nil? (#'sut/remote-origin-url ""))))
-  (testing "nil worktree-path returns nil without shelling out"
-    (is (nil? (#'sut/remote-origin-url nil))))
-  (testing "whitespace-only worktree-path returns nil without shelling out"
-    (is (nil? (#'sut/remote-origin-url "   ")))))
-
-(deftest try-persist-worklist!-never-throws-test
+(deftest ^{:stratum 1} try-persist-worklist!-never-throws-test
   ;; try-persist-worklist! must NEVER throw regardless of what the downstream
   ;; persistence call does. All four sub-cases exercise this contract.
-  (let [remote-url-var (ns-resolve 'ai.miniforge.workflow.observe-phase
-                                   'remote-origin-url)]
+  (let [remote-url-var #'worklist/remote-origin-url]
     (testing "exception from persist-worklist! is swallowed, not rethrown"
       (with-redefs-fn
         {remote-url-var                    (fn [_] "https://github.com/org/repo.git")
@@ -173,7 +193,7 @@
          #'config/miniforge-home           (constantly "/tmp")
          #'clock/now-ms                    (constantly 0)}
         (fn []
-          (is (nil? (#'sut/try-persist-worklist!
+          (is (nil? (#'worklist/try-persist-worklist!
                      {:worktree-path       "/tmp/repo"
                       :poll-interval-ms    test-poll-interval-ms
                       :abandon-after-hours test-abandon-after-hours}
@@ -187,7 +207,7 @@
          #'pr-lifecycle/worklist-repo-key (fn [_] (throw (RuntimeException. "no key")))
          #'clock/now-ms                   (constantly 0)}
         (fn []
-          (is (nil? (#'sut/try-persist-worklist!
+          (is (nil? (#'worklist/try-persist-worklist!
                      {:worktree-path       "/tmp/repo"
                       :poll-interval-ms    test-poll-interval-ms
                       :abandon-after-hours test-abandon-after-hours}
@@ -196,7 +216,7 @@
     (testing "blank worktree-path skips the persist block without throwing"
       ;; remote-origin-url returns nil for blank path → the when block is never entered
       (with-redefs [clock/now-ms (constantly 0)]
-        (is (nil? (#'sut/try-persist-worklist!
+        (is (nil? (#'worklist/try-persist-worklist!
                    {:worktree-path       ""
                     :poll-interval-ms    test-poll-interval-ms
                     :abandon-after-hours test-abandon-after-hours}
@@ -211,14 +231,14 @@
          #'config/miniforge-home           (constantly "/tmp")
          #'clock/now-ms                    (constantly 0)}
         (fn []
-          (is (nil? (#'sut/try-persist-worklist!
+          (is (nil? (#'worklist/try-persist-worklist!
                      {:worktree-path       "/tmp/repo"
                       :poll-interval-ms    test-poll-interval-ms
                       :abandon-after-hours test-abandon-after-hours}
                      [{:pr/url "https://github.com/org/repo/pull/1" :pr/number 1}]
                      nil))))))))
 
-(deftest resolve-pr-infos-test
+(deftest ^{:stratum 1} resolve-pr-infos-test
   (testing "DAG path: returns the populated dag-pr-infos"
     (is (= [sample-pr]
            (vec (#'sut/resolve-pr-infos {:execution/dag-pr-infos [sample-pr]})))))
@@ -242,22 +262,22 @@
              :execution/phase-results
              {:release {:result {:output {:workflow/pr-info sample-pr}}}}})))))
 
-(deftest default-config-loaded-from-edn-test
+(deftest ^{:stratum 1} default-config-loaded-from-edn-test
   (testing "observe phase defaults come from resource config"
     (is (= :default (:agent sut/default-config)))
     (is (= three-days-in-seconds (get-in sut/default-config [:budget :time-seconds])))
     (is (= [] (:gates sut/default-config)))))
 
-(deftest resolve-monitor-config-test
+(deftest ^{:stratum 1} resolve-monitor-config-test
   (testing "context overrides are merged over shared monitor defaults"
-    (with-redefs [sut/load-monitor-defaults
+    (with-redefs [observe-config/load-monitor-defaults
                   (fn []
                     {:poll-interval-ms            test-poll-interval-ms
                      :self-author                 nil
                      :max-fix-attempts-per-comment 3
                      :max-total-fix-attempts-per-pr test-max-total-fix-attempts
                      :abandon-after-hours         test-abandon-after-hours})]
-      (let [cfg (#'sut/resolve-monitor-config
+      (let [cfg (#'observe-config/resolve-monitor-config
                  {:execution/worktree-path "/tmp/repo"
                   :execution/self-author   "miniforge[bot]"
                   :config {:pr-monitor/poll-interval-ms test-override-poll-interval-ms}}
@@ -266,10 +286,8 @@
         (is (= "miniforge[bot]" (:self-author cfg)))
         (is (= test-max-total-fix-attempts (:max-total-fix-attempts-per-pr cfg)))))))
 
-;------------------------------------------------------------------------------ Layer 1
 ;; enter-observe integration tests: detach contract, skip paths, persistence wiring.
-
-(deftest enter-observe-detaches-monitor-test
+(deftest ^{:stratum 1} enter-observe-detaches-monitor-test
   ;; Observe must NOT block the workflow thread — it starts the monitor on a
   ;; detached future and returns :monitoring immediately. A synchronous loop
   ;; could block for up to :abandon-after-hours.
@@ -277,7 +295,7 @@
     (let [loop-released    (promise)
           loop-entered     (promise)
           monitor-sentinel (Object.)]
-      (with-redefs [sut/resolve-monitor-config    (fn [& _] {:self-author "miniforge[bot]"})
+      (with-redefs [observe-config/resolve-monitor-config (fn [& _] {:self-author "miniforge[bot]"})
                     pr-lifecycle/create-pr-monitor (fn [_] monitor-sentinel)
                     pr-lifecycle/run-pr-monitor-loop
                     (fn [monitor author]
@@ -301,22 +319,13 @@
           (is (= {:comments-received 0}
                  (deref (:execution/pr-monitor-future ctx) test-deref-timeout-ms :timed-out))))))))
 
-(deftest enter-observe-skips-when-no-prs-test
-  (testing "no PRs to observe -> :skipped, no monitor future"
-    (let [ctx (sut/enter-observe {})]
-      (is (= :completed (get-in ctx [:phase :status])))
-      (is (= :skipped (get-in ctx [:phase :result :output :observe/status])))
-      (is (nil? (:execution/pr-monitor-future ctx))))))
-
-(deftest enter-observe-calls-persist-worklist!-test
+(deftest ^{:stratum 1} enter-observe-calls-persist-worklist!-test
   ;; Verify persistence wiring: when pr-infos are present and self-author resolves,
   ;; persist-worklist! is called once with an entry that carries the PR data.
   ;; Both key shapes (single-PR :pr-url/:pr-number and DAG :pr/url/:pr/number) are
   ;; tested to confirm both paths reach the persistence call correctly.
-  (let [remote-url-var      (ns-resolve 'ai.miniforge.workflow.observe-phase
-                                        'remote-origin-url)
-        resolve-monitor-var (ns-resolve 'ai.miniforge.workflow.observe-phase
-                                        'resolve-monitor-config)]
+  (let [remote-url-var      #'worklist/remote-origin-url
+        resolve-monitor-var #'observe-config/resolve-monitor-config]
 
     (testing "single-PR key shape (:pr-url/:pr-number) → persist-worklist! called with correct entry"
       (let [persist-calls (atom [])]
@@ -391,27 +400,13 @@
               (is (= :monitoring (get-in ctx [:phase :result :output :observe/status]))
                   "phase result must be :monitoring for the DAG namespaced shape path"))))))))
 
-(deftest enter-observe-empty-prs-skips-persistence-test
-  ;; When there are no pr-infos, enter-observe returns :skipped before reaching
-  ;; the persistence call. persist-worklist! must never be invoked.
-  (testing "no pr-infos → persist-worklist! is never invoked"
-    (let [persist-call-count (atom 0)]
-      (with-redefs [pr-lifecycle/persist-worklist! (fn [& _]
-                                                     (swap! persist-call-count inc)
-                                                     (schema/success :worklist {}))]
-        (sut/enter-observe {})
-        (is (zero? @persist-call-count)
-            "persist-worklist! must not be called when there are no PRs to observe")))))
-
-(deftest enter-observe-persist-failure-result-shape-unchanged-test
+(deftest ^{:stratum 1} enter-observe-persist-failure-result-shape-unchanged-test
   ;; try-persist-worklist! is best-effort: a failure return from persist-worklist!
   ;; logs a warning but must not alter the phase result shape. The caller sees
   ;; :monitoring with :monitor-detached? true regardless.
   (testing "persist-worklist! returning a failure anomaly → phase result still :monitoring"
-    (let [remote-url-var      (ns-resolve 'ai.miniforge.workflow.observe-phase
-                                          'remote-origin-url)
-          resolve-monitor-var (ns-resolve 'ai.miniforge.workflow.observe-phase
-                                          'resolve-monitor-config)]
+    (let [remote-url-var      #'worklist/remote-origin-url
+          resolve-monitor-var #'observe-config/resolve-monitor-config]
       (with-redefs-fn
         {remote-url-var              (fn [_] "https://github.com/org/repo.git")
          resolve-monitor-var         (fn [& _]

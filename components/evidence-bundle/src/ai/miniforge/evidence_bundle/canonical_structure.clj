@@ -4,6 +4,7 @@
 (ns ai.miniforge.evidence-bundle.canonical-structure
   "Compose canonical schema reports without copying domain schemas."
   (:require [ai.miniforge.evidence-bundle.schema :as schema]
+            [ai.miniforge.evidence-bundle.schema.control-action :as control]
             [ai.miniforge.evidence-bundle.schema.domain :as domain]
             [ai.miniforge.evidence-bundle.schema.opsv :as opsv]
             [ai.miniforge.evidence-bundle.schema.phase-linkage :as phase-linkage]
@@ -21,6 +22,10 @@
 
 (defn- ^{:stratum 0} field-errors [field-schema value]
   (:errors (validation/validate-schema field-schema value)))
+
+(defn- ^{:stratum 0} control-link-errors [bundle]
+  (when-not (every? control/linked? (:evidence/control-actions bundle))
+    [{:code :invalid-control-event-link}]))
 
 (defn- ^{:stratum 0} opsv-errors [bundle]
   (when (and (contains? bundle :evidence/opsv)
@@ -85,6 +90,7 @@
                (mapcat (partial structured-errors bundle) structured-fields)
                (mapcat (partial collection-errors bundle) collection-fields)
                (mapcat (partial phase-output-errors bundle) phase-linkage/phase-fields)
+               (control-link-errors bundle)
                (opsv-errors bundle))))
 
 (comment

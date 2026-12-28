@@ -20,61 +20,53 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:stratum 0} signed-timestamps
-  "The grant timestamps inside the signature."
-  [:grant/issued-at :grant/expires-at])
-
-(defn- ^{:stratum 0} instant-at
-  "`fields` with the timestamp under `k` as an Instant. A value that is not
-   `inst?` is left as it is, so it fails verification instead of throwing."
-  [fields k]
-  (if (inst? (get fields k))
-    (update fields k temporal/->instant)
-    fields))
-
 (defn- ^{:stratum 0} unsignable
   "The `:invalid-input` anomaly for a grant holding a value the signer
-   cannot encode losslessly, such as a character in its scope."
-  [grant e]
+   cannot encode losslessly, such as a character in its scope, from the
+   signer's own anomaly `refused`."
+  [grant refused]
   (anomaly/sub-anomaly :invalid-input :anomalies.execution-grant/invalid
                        (msg/t :grant/unsignable)
-                       {:grant/id (:grant/id grant) :error (ex-message e)}))
+                       {:grant/id (:grant/id grant)
+                        :error (get-in refused [:anomaly/data :error])}))
+
+(defn- ^{:stratum 0} issued-fields
+  "The fields the signature covers, with timestamps normalized to Instants."
+  [grant]
+  (reduce (fn [fields k]
+            (if (inst? (get fields k))
+              (update fields k temporal/->instant)
+              fields))
+          (dissoc grant :grant/signature :grant/revoked-at :grant/revocation-reason)
+          [:grant/issued-at :grant/expires-at]))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} issued-fields
-  "What the signature covers: `grant` without its signature or revocation
-   marker, with its timestamps as Instants."
+(defn ^{:stratum 1} sign
+  "`grant` carrying the runtime signature of its issued fields; the anomaly
+   that kept the runtime's custody from signing; or an `:invalid-input`
+   anomaly when a field holds a value the signer cannot encode (`Scope`
+   admits any value)."
   [grant]
-  (reduce instant-at
-          (dissoc grant :grant/signature :grant/revoked-at :grant/revocation-reason)
-          signed-timestamps))
+  (let [signature (signing/sign (signing/runtime-custody) (issued-fields grant))]
+    (cond
+      (not (anomaly/anomaly? signature)) (assoc grant :grant/signature signature)
+      (= :invalid-input (:anomaly/type signature)) (unsignable grant signature)
+      :else signature)))
+
+(defn ^{:stratum 1} check-signature
+  "Whether `grant` carries this runtime's signature over its issued fields,
+   or the anomaly that kept the runtime's custody from telling."
+  [grant]
+  (and (map? grant)
+       (signing/check (signing/runtime-custody) (issued-fields grant) (:grant/signature grant))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} sign
-  "`grant` carrying the runtime signature of its issued fields; the anomaly
-   that kept the runtime key from loading; or an `:invalid-input` anomaly
-   when a field holds a value the signer cannot encode (`Scope` admits any
-   value)."
-  [grant]
-  (let [key-bytes (signing/load-or-create-key!)]
-    (if (anomaly/anomaly? key-bytes)
-      key-bytes
-      ;; Plain try: execution-grant has no slingshot dependency (rule 211,
-      ;; case 1). signing/sign throws only for a value it cannot encode.
-      (try
-        (assoc grant :grant/signature (signing/sign key-bytes (issued-fields grant)))
-        (catch Exception e (unsignable grant e))))))
-
 (defn ^{:stratum 2} signed?
-  "True only when `grant` carries this runtime's signature over its issued
-   fields. False when the key cannot load."
+  "True only when the grant signature verifies."
   [grant]
-  (let [key-bytes (signing/load-or-create-key!)]
-    (and (map? grant)
-         (not (anomaly/anomaly? key-bytes))
-         (signing/signed? key-bytes (issued-fields grant) (:grant/signature grant)))))
+  (true? (check-signature grant)))
 
 (comment
   (signed? {}))

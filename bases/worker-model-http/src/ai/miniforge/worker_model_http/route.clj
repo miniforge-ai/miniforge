@@ -35,22 +35,42 @@
       ::unavailable)
     (catch Exception _ ::unavailable)))
 
+(defn- ^{:stratum 0} effect-error [status code id]
+  (assoc-in (response/error status code) [:headers "x-miniforge-effect-id"] (str id)))
+
+(defn- ^{:stratum 0} retained-id [anomaly]
+  (let [{:effect/keys [id state]} (:anomaly/data anomaly)]
+    (when (and (= :conflict (:anomaly/type anomaly))
+               (uuid? id) (#{:committing :unknown-outcome :succeeded :failed :reconciled} state))
+      id)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} dispatch! [ports prepare! profile token input]
-  (let [effect-id (guarded-prepare prepare! token profile input)]
+  (let [prepared (guarded-prepare prepare! token profile input)
+        id (if (uuid? prepared) prepared (:model/effect-id prepared))
+        resolved-profile (get prepared :model/profile profile)
+        pending (retained-id prepared)]
     (cond
-      (= ::unavailable effect-id) (response/error 503 "model_authority_unavailable")
-      (not (uuid? effect-id)) (response/error 403 "model_request_refused")
+      (or (= ::unavailable prepared) (#{:unavailable :fault :timeout} (:anomaly/type prepared)))
+      (response/error 503 "model_authority_unavailable")
+      pending (effect-error 409 "model_request_already_claimed" pending)
+      (= :conflict (:anomaly/type prepared)) (response/error 409 "model_request_conflict")
+      (not (uuid? id)) (response/error 403 "model_request_refused")
       :else
       (let [{:model/keys [provider-id output] :as result}
-            (model/invoke! ports profile token {:model/effect-id effect-id :model/input input})
-            reply (when (and provider-id output) (response/codex-response provider-id output))]
+            (model/invoke! ports resolved-profile token {:model/effect-id id :model/input input})
+            reply (when (and provider-id output) (response/codex-response provider-id output))
+            pending (retained-id result)]
         (cond
           reply reply
+          pending (effect-error 409 "model_request_already_claimed" pending)
           (= :conflict (:anomaly/type result)) (response/error 409 "model_request_already_claimed")
-          (= :unavailable (:anomaly/type result)) (response/error 503 "model_authority_unavailable")
-          (= :unknown-outcome (:effect/state result)) (response/error 502 "model_outcome_unknown")
+          (#{:unavailable :fault :timeout} (:anomaly/type result)) (response/error 503 "model_authority_unavailable")
+          (= :unknown-outcome (:effect/state result))
+          (effect-error 502 "model_outcome_unknown" id)
+          (= :failed (:effect/state result))
+          (effect-error 403 "model_request_refused" id)
           :else (response/error 403 "model_request_refused"))))))
 
 ;------------------------------------------------------------------------------ Layer 2

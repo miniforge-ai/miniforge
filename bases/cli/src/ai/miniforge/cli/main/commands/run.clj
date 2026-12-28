@@ -85,7 +85,8 @@
   (display/print-info (messages/t :run/parsing-spec {:path spec-path}))
   (let [source-dir (str (fs/parent (fs/absolutize spec-path)))
         execution-opts (cond-> {}
-                         (:worktree opts) (assoc :worktree-path (:worktree opts)))
+                         (:worktree opts) (assoc :worktree-path (:worktree opts))
+                         (:no-pr opts)    (assoc :create-pr? false))
         parsed-spec (-> (spec-parser/read-spec-file spec-path)
                         (assoc :spec/source-dir source-dir))
         validation  (spec-parser/validate-spec parsed-spec)

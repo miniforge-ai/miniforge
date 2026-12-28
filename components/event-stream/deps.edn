@@ -13,6 +13,7 @@
         ai.miniforge/response {:local/root "../response"}
         ai.miniforge/resource-cleanup {:local/root "../resource-cleanup"}
         ai.miniforge/schema {:local/root "../schema"}
+        ai.miniforge/workflow-identity {:local/root "../workflow-identity"}
         cheshire/cheshire {:mvn/version "5.13.0"}
         com.cognitect/transit-clj {:mvn/version "1.0.333"}
         metosin/malli {:mvn/version "0.16.4"}

@@ -19,6 +19,7 @@
   (:require
    [clojure.java.io :as io]
    [clojure.test :refer [deftest testing is]]
+   [ai.miniforge.knowledge.interface :as knowledge]
    [ai.miniforge.knowledge.loader :as sut]
    [ai.miniforge.knowledge.store :as store])
   (:import
@@ -33,8 +34,8 @@
       (with-redefs [sut/load-rules (fn [_store rules-dir]
                                      (reset! captured-rules-dir rules-dir)
                                      {:loaded 0 :failed 0})
-                    sut/load-docs (fn [_store _project-root]
-                                    {:loaded 0 :failed 0 :files []})]
+                    sut/load-project-docs (fn [_store _project-root]
+                                            {:loaded 0 :failed 0 :files []})]
         (is (= 0 (:total (sut/initialize-knowledge-store! ::store {}))))
         (is (= ".cursor/rules" @captured-rules-dir))))))
 
@@ -44,13 +45,13 @@
       (with-redefs [sut/load-rules (fn [_store rules-dir]
                                      (reset! captured-rules-dir rules-dir)
                                      {:loaded 2 :failed 0})
-                    sut/load-docs (fn [_store _project-root]
-                                    {:loaded 1 :failed 0 :files []})]
+                    sut/load-project-docs (fn [_store _project-root]
+                                            {:loaded 1 :failed 0 :files []})]
         (let [result (sut/initialize-knowledge-store! ::store {:rules-dir ".standards"})]
           (is (= ".standards" @captured-rules-dir))
           (is (= 3 (:total result))))))))
 
-(defn- temp-project-root
+(defn- ^{:stratum 0} temp-project-root
   "A fresh temp directory with `files` ({relative-path content}) written
    under it."
   [files]
@@ -62,16 +63,18 @@
         (spit file content)))
     dir))
 
-(defn- delete-tree [dir]
+(defn- ^{:stratum 0} delete-tree [dir]
   (doseq [file (reverse (file-seq dir))]
     (io/delete-file file true)))
 
-(defn- load-docs-from [dir]
+(defn- ^{:stratum 0} load-docs-from [dir]
   (let [knowledge-store (store/create-store)]
     {:result (sut/load-project-docs knowledge-store (str dir))
      :store knowledge-store}))
 
-(deftest ^{:stratum 0} load-project-docs-names-loaded-files-test
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} load-project-docs-names-loaded-files-test
   (testing "given a lowercase agents.md → it loads and :files names it"
     (let [dir (temp-project-root {"agents.md" "# Agents\n\nProject guidance."})]
       (try
@@ -82,7 +85,7 @@
         (finally
           (delete-tree dir))))))
 
-(deftest ^{:stratum 0} load-project-docs-uppercase-names-test
+(deftest ^{:stratum 1} load-project-docs-uppercase-names-test
   (testing "given uppercase AGENTS.md and CLAUDE.md → each loads once, under
             its real name, on case-sensitive filesystems too"
     (let [dir (temp-project-root {"AGENTS.md" "# Agents"
@@ -97,7 +100,7 @@
         (finally
           (delete-tree dir))))))
 
-(deftest ^{:stratum 0} load-project-docs-dot-claude-test
+(deftest ^{:stratum 1} load-project-docs-dot-claude-test
   (testing "given CLAUDE.md and .claude/CLAUDE.md → both load, each with its
             own origin and uid"
     (let [dir (temp-project-root {"CLAUDE.md" "# Root"
@@ -112,7 +115,7 @@
         (finally
           (delete-tree dir))))))
 
-(deftest ^{:stratum 0} load-project-docs-symlink-loads-once-test
+(deftest ^{:stratum 1} load-project-docs-symlink-loads-once-test
   (testing "given CLAUDE.md symlinked to AGENTS.md → the file loads once, as AGENTS.md"
     (let [dir (temp-project-root {"AGENTS.md" "# Agents"})]
       (try
@@ -125,7 +128,7 @@
         (finally
           (delete-tree dir))))))
 
-(deftest ^{:stratum 0} load-project-docs-hard-link-loads-once-test
+(deftest ^{:stratum 1} load-project-docs-hard-link-loads-once-test
   (testing "given CLAUDE.md hard-linked to AGENTS.md → the file loads once, as AGENTS.md"
     (let [dir (temp-project-root {"AGENTS.md" "# Agents"})]
       (try
@@ -134,5 +137,35 @@
         (let [{:keys [result]} (load-docs-from dir)]
           (is (= 1 (:loaded result)))
           (is (= ["AGENTS.md"] (:files result))))
+        (finally
+          (delete-tree dir))))))
+
+(deftest ^{:stratum 1} load-rules-from-directory-stores-each-rule-test
+  (testing "given a rule with frontmatter in a subdirectory and one without → each is stored, tagged and named by its path"
+    (let [dir (temp-project-root {"foundations/stratified-design.mdc" "---\ndescription: Strata\ndewey: \"010\"\n---\nBody text."
+                                  "index.mdc" "No frontmatter."
+                                  "notes.md" "Not a rule."})]
+      (try
+        (let [knowledge-store (store/create-store)
+              result (knowledge/load-rules-from-directory knowledge-store (str dir))
+              fields [:zettel/uid :zettel/title :zettel/dewey :zettel/tags :zettel/content :zettel/type]]
+          (is (= {:loaded 2 :failed 0} (select-keys result [:loaded :failed])))
+          (is (= [{:zettel/uid "index" :zettel/title "Index" :zettel/dewey nil :zettel/tags [:index]
+                   :zettel/content "No frontmatter." :zettel/type :rule}
+                  {:zettel/uid "stratified-design" :zettel/title "Strata" :zettel/dewey "010"
+                   :zettel/tags [:foundations :stratified-design] :zettel/content "Body text." :zettel/type :rule}]
+                 (map #(select-keys % fields) (sort-by :zettel/uid (:zettels result)))))
+          (is (= #{"index.mdc" "foundations/stratified-design.mdc"}
+                 (set (map (comp :origin :zettel/source) (:zettels result)))))
+          (is (= "Strata" (:zettel/title (knowledge/get-zettel knowledge-store "stratified-design")))))
+        (finally
+          (delete-tree dir))))))
+
+(deftest ^{:stratum 1} load-rules-from-a-missing-directory-test
+  (testing "given a directory that is not there → nothing is loaded and nothing fails"
+    (let [dir (temp-project-root {})]
+      (try
+        (is (= {:loaded 0 :failed 0 :zettels []}
+               (knowledge/load-rules-from-directory (store/create-store) (str (io/file dir "none")))))
         (finally
           (delete-tree dir))))))

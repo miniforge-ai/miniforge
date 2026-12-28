@@ -22,6 +22,7 @@
    print qq($dev $inode\n);
    my $permit;
    sysread(STDIN, $permit, 1) == 1 && $permit eq '1' or exit 64;
+   select(undef, undef, undef, undef) if $fault eq 'never-ready';
    print qq($ready\n);
    if ($fault eq 'blocked-stdin') { select(undef, undef, undef, 15); exit 71; }
    defined(do { local $/; scalar <STDIN> }) or exit 64;
@@ -40,6 +41,15 @@
 (defn ^{:stratum 0} observe-send! [entered send! child request]
   (deliver entered true)
   (send! child request))
+
+(defn ^{:stratum 0} track-deadline [budgets after-ms duration]
+  (let [until (after-ms duration)]
+    (swap! budgets assoc until duration)
+    until))
+
+(defn ^{:stratum 0} observe-wait [budgets waited remaining-ms until]
+  (deliver waited (get @budgets until))
+  (remaining-ms until))
 
 (defn ^{:stratum 0} refuse-stop! [held stop! child timeout]
   (if (identical? @held child) false (stop! child timeout)))

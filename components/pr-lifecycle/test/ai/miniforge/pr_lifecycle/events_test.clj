@@ -21,7 +21,9 @@
    Tests event constructors, event bus pub/sub, and event queries."
   (:require
    [clojure.test :refer [deftest testing is are]]
-   [ai.miniforge.pr-lifecycle.events :as events]))
+   [ai.miniforge.logging.interface :as log]
+   [ai.miniforge.pr-lifecycle.events :as events]
+   [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -233,7 +235,40 @@
     (let [bus (events/create-event-bus)]
       (events/subscribe! bus :thrower (fn [_] (throw (Exception. "boom"))))
       (events/publish! bus (events/ci-passed dag-id run-id task-id 1 "a") nil)
-      (is (= 1 (count (:events @bus)))))))
+      (is (= 1 (count (:events @bus))))))
+
+  (doseq [[broken callback filter-fn] [["callback" (fn [_] (throw (ex-info "boom" {}))) (constantly true)]
+                                       ["filter" identity (fn [_] (throw (ex-info "boom" {})))]]]
+    (testing (str "given a subscriber whose " broken " throws → it is logged, and the
+                   other subscriber and the publisher get the event")
+      (let [bus           (events/create-event-bus)
+            [logger logs] (log/collecting-logger)
+            received      (atom [])
+            event         (events/ci-passed dag-id run-id task-id 1 "a")]
+        (events/subscribe! bus :broken callback filter-fn)
+        (events/subscribe! bus :working #(swap! received conj %))
+        (is (= event (events/publish! bus event logger)))
+        (is (= [event] @received))
+        (is (= [{:subscriber-id :broken :event-type :pr/ci-passed :error "boom"}]
+               (map :data (filter #(= :event/callback-error (:log/event %)) @logs)))))))
+
+  (testing "given a callback that throws an exception whose causes form a cycle → publish! still returns"
+    (let [bus   (events/create-event-bus)
+          event (events/ci-passed dag-id run-id task-id 1 "a")
+          inner (Exception. "inner")
+          outer (Exception. "outer" inner)]
+      (.initCause inner outer)
+      (events/subscribe! bus :broken (fn [_] (throw outer)))
+      (is (= event (deref (future (events/publish! bus event nil)) 5000 :never-returned)))))
+
+  (doseq [fatal [(InterruptedException. "stop") (AssertionError. "broken")]]
+    (testing (str "given a callback that fails with " fatal " → it is thrown on, and an
+                   interrupt is set on the thread again")
+      (let [bus (events/create-event-bus)]
+        (events/subscribe! bus :broken (fn [_] (throw (ex-info "callback" {} fatal))))
+        (let [left (try+ (events/publish! bus (events/ci-passed dag-id run-id task-id 1 "a") nil)
+                         (catch Throwable t t))]
+          (is (= [(instance? InterruptedException fatal) fatal] [(Thread/interrupted) left])))))))
 
 ;------------------------------------------------------------------------------ Event Queries
 (deftest ^{:stratum 1} events-for-task-test

@@ -49,9 +49,9 @@
     {:checkpoint/status :committed})
 
   conn/SinkConnector
-  (publish [_ _handle _schema-name records _opts]
+  (publish [_ _handle _schema-name _records opts]
     (swap! calls conj :publish)
-    {:publish/records-written (count records) :publish/records-failed 0}))
+    (conn/acknowledge-all (:publish/record-ids opts))))
 
 (defrecord ^{:stratum 0} SourceOnlyConnector [calls]
   conn/Connector
@@ -71,9 +71,9 @@
 
 (defrecord ^{:stratum 0} SinkWithoutConnector [calls]
   conn/SinkConnector
-  (publish [_ _handle _schema-name records _opts]
+  (publish [_ _handle _schema-name _records opts]
     (swap! calls conj :publish)
-    {:publish/records-written (count records) :publish/records-failed 0}))
+    (conn/acknowledge-all (:publish/record-ids opts))))
 
 (def ^{:stratum 0} ^:private source-ref (random-uuid))
 

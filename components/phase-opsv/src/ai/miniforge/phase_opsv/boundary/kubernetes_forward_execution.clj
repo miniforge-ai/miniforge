@@ -24,7 +24,9 @@
 
 (defn- ^{:stratum 0} commit-prepared! [kind runtime input prepared now]
   (anomaly/let-ok [issued ((:issue kind) runtime prepared now)]
-    (result/complete! runtime input issued now (partial transaction/execute! kind runtime prepared input issued now))))
+    (let [transact! (partial transaction/execute! kind runtime prepared input issued now)
+          execute! (if-let [track (:track-transaction kind)] (partial track runtime transact!) transact!)]
+      (result/complete! runtime input issued now execute!))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

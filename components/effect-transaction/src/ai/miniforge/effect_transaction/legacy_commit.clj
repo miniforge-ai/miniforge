@@ -13,17 +13,21 @@
   [effect-fn _record]
   (effect-fn))
 
+(defn- ^{:stratum 0} governed-only? [{class :effect/class proposal :effect/proposal}]
+  (or (grant/experiment-authority-required? class proposal)
+      (grant/policy-apply-authority-required? class proposal)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} commit-loaded! [dir t grant-record now effect-fn]
-  (if (grant/experiment-authority-required? (:effect/class t) (:effect/proposal t))
+  (if (governed-only? t)
     (commit/deny! dir t (grant/authorize nil {} now) now)
     (commit/commit-record! dir t grant-record now (partial invoke-legacy effect-fn))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} commit!
-  "Reload the proposal; experiment effects require current authority, never legacy snapshots."
+  "Reload the proposal; governed OPSV effects never accept legacy snapshots."
   [dir candidate grant-record _usage now effect-fn]
   (let [t (commit/read-proposed dir (:effect/id candidate))]
     (if (anomaly/anomaly? t)

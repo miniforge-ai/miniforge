@@ -1,5 +1,8 @@
 {:artifact/messages
- {:publication/invalid "Immutable artifact publication requires a canonical directory and a valid artifact."
+ {:candidate/invalid "Candidate retention requires runtime scope, input labels and a retention deadline."
+  :candidate/access-unavailable "Artifact access authority is unavailable."
+  :candidate/denied "Candidate inspection is not authorized."
+  :publication/invalid "Immutable artifact publication requires a canonical directory and a valid artifact."
   :publication/unsafe-path "Artifact publication requires an existing canonical, non-symlinked directory."
   :publication/read-failed "Published artifact is corrupt or is not a regular file."
   :publication/id-conflict "Artifact identity already names different content."

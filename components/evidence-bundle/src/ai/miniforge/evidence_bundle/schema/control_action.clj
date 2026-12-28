@@ -25,6 +25,13 @@
     [:approvers [:vector [:map [:principal :string] [:timestamp inst?] [:decision :keyword]]]]]
    [:fn #(= 1 (count (set (vals (select-keys % [:status :approval-status])))))]])
 
+(defn ^{:stratum 0} linked? [{:action/keys [type result request-event-id execution-event-id] :as action}]
+  (or (not= :full-stop type)
+      (and (uuid? request-event-id)
+           (if (= :pending (:status result))
+             (not (contains? action :action/execution-event-id))
+             (and (uuid? execution-event-id) (not= request-event-id execution-event-id))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} requester? [value] (schema/valid? Requester value))

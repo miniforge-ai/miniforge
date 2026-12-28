@@ -11,11 +11,18 @@
 (def ^{:stratum 0} Budget
   [:map {:closed true}
    [:record/limit-bytes record/RecordByteLimit]
+   [:record/startup-timeout-ms {:optional true} lock/Milliseconds]
    [:record/timeout-ms lock/Milliseconds]
    [:record/exit-timeout-ms lock/Milliseconds]])
+
+(def ^{:stratum 0} LaunchStopFlag
+  [:fn #(and (instance? clojure.lang.Ref %) (boolean? @%))])
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} Arguments [:tuple spec/QualifiedRoot record/Request Budget])
+
+(def ^{:stratum 1} GuardArguments
+  [:tuple spec/QualifiedRoot record/RecordId Budget LaunchStopFlag fn?])
 
 (comment Arguments)

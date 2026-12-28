@@ -70,3 +70,12 @@
     (is (= "Budget exhausted" (get-in data [:error :message])))
     (is (= :opsv/actuate (get-in data [:options :workflow/failure-phase])))
     (is (= :failure.class/resource (get-in data [:options :failure/class])))))
+
+(deftest ^{:stratum 1} failure-class-is-the-class-the-failed-event-reports
+  (let [message "Socket stalled"
+        cause (anomaly/exception-anomaly :fault message
+                                        (java.net.SocketTimeoutException. message))
+        ctx (context cause)]
+    (is (= :failure.class/timeout (facts/failure-class ctx)))
+    (is (= (get-in (facts/data ctx) [:options :failure/class]) (facts/failure-class ctx)))
+    (is (= :failure.class/unknown (facts/failure-class {})))))
