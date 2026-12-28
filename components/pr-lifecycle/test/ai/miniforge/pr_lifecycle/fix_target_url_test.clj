@@ -21,7 +21,9 @@
   (:require
    [ai.miniforge.pr-lifecycle.fix-target-url :as sut]
    [clojure.string :as str]
-   [clojure.test :refer [deftest is testing]]))
+   [clojure.test :refer [deftest is testing]])
+  (:import
+   (java.util Locale)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -50,13 +52,28 @@
       (is (= parts (sut/url-parts address)) address))))
 
 (deftest ^{:stratum 0} test-an-authority-git-and-curl-read-apart-names-no-host
-  (testing "given an https, ssh or scp-like authority holding a ?, #, backslash, whitespace or control character, or a :// one with two @ → its transport and no host"
+  (testing "given an https, ssh or scp-like authority holding a ?, #, backslash or a character outside printable ASCII, or a :// one with two @ → its transport and no host"
     (doseq [address ["https://evil?@github.com/o/r" "https://evil#@github.com/o/r" "https://evil\\@github.com/o/r"
                      "https://ev il@github.com/o/r" "https://evil\u0001@github.com/o/r" "https://a@b@github.com/o/r"
-                     "https://github.com?/o/r" "ssh://evil?@github.com/o/r" "evil?@github.com:o/r" "evil#x@github.com:o/r"]]
+                     "https://github.com?/o/r" "ssh://evil?@github.com/o/r" "evil?@github.com:o/r" "evil#x@github.com:o/r"
+                     "https://bitbuc\u212Aet.org/o/r" "https://g\u0130thub.com/o/r" "https://github\u00A0.com/o/r"
+                     "https://user\u00A0@github.com/o/r" "ssh://git@g\u0130thub.com/o/r" "git@bitbuc\u212Aet.org:o/r"
+                     "git@github\u00A0.com:o/r" "git\u00A0@github.com:o/r"]]
       (is (= {:scheme (if (str/starts-with? address "https") "https" "ssh")} (sut/url-parts address)) address)))
   (testing "given a percent-encoded ? in the user → the host after the @, as curl reads it"
     (is (= "github.com" (:host (sut/url-parts "https://evil%3F@github.com/o/r"))))))
+
+(deftest ^{:stratum 0} test-uppercase-ascii-parses-alike-in-every-default-locale
+  (testing "given a tr-TR default locale, whose lowercase I is a dotless i → an uppercase host, scheme and helper name lowercased as ASCII"
+    ;; clojure.test runs one test at a time; the default locale is restored before this test returns.
+    (let [before (Locale/getDefault)]
+      (try
+        (Locale/setDefault (Locale/forLanguageTag "tr-TR"))
+        (is (= {:scheme "https" :host "github.com" :port nil :path "/o/r"} (sut/url-parts "HTTPS://GITHUB.COM/o/r")))
+        (is (= "github.com" (:host (sut/url-parts "git@GITHUB.COM:o/r"))))
+        (is (= {:scheme "file" :path "/tmp/x"} (sut/url-parts "FILE:///tmp/x")))
+        (is (= {:scheme "gitx"} (sut/url-parts "GITX::/tmp/x")))
+        (finally (Locale/setDefault before))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

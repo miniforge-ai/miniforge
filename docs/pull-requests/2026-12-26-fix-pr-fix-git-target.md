@@ -32,8 +32,9 @@ again.
 3. `fix-target-url` (new):
    1. `url-parts`: the transport, lowercase host, port and path of an https:// or ssh:// URL or an scp-like
       `[user@]host:path`; the path of a file:// URL or a path; only the name of any other scheme or remote helper.
-      The authority runs to the first `/` (to the `:` for scp-like). One that holds a `?`, `#`, backslash,
-      whitespace or control character names no host, nor does an https:// or ssh:// one with two `@`.
+      The authority runs to the first `/` (to the `:` for scp-like). One that holds a `?`, `#`, backslash or a
+      character outside printable ASCII names no host, nor does an https:// or ssh:// one with two `@`. The scheme,
+      a helper's name and the host are lowercased as ASCII, whatever the default locale.
    2. `repository`: what two addresses share when they are of one repository: the host, with a port other than the
       one the given ports name for its transport, and the path without leading or trailing slashes or a trailing
       `.git`, or a file address's path.
@@ -67,21 +68,24 @@ again.
       scp-like with a name and a bracketed host; file URL; absolute and relative paths; a remote helper; http and
       git+ssh.
    2. `test-an-authority-git-and-curl-read-apart-names-no-host`: https, ssh:// and scp-like authorities holding a
-      `?`, `#`, backslash, space or control character, or two `@`, give no host; a percent-encoded `?` in the user
-      does not.
-   3. `test-two-addresses-are-of-one-repository-when-host-and-path-match`: https, ssh and scp-like forms of one
+      `?`, `#`, backslash, space or control character, a Kelvin sign, a dotted capital I or a no-break space in the
+      host or the user, or two `@`, give no host; a percent-encoded `?` in the user does not.
+   3. `test-uppercase-ascii-parses-alike-in-every-default-locale`: under a tr-TR default locale, an uppercase https
+      and scp-like host, a `FILE://` scheme and a helper's name are lowercased as ASCII. The test sets the default
+      locale and restores it before it returns; clojure.test runs one test at a time.
+   4. `test-two-addresses-are-of-one-repository-when-host-and-path-match`: https, ssh and scp-like forms of one
       repository; another path or host; file addresses; a helper's; the transport's own port named, and another
       port.
-   4. `test-the-longest-prefix-rule-applies-and-the-first-base-wins-a-tie`: the longest prefix, a tie between bases
+   5. `test-the-longest-prefix-rule-applies-and-the-first-base-wins-a-tie`: the longest prefix, a tie between bases
       settled by the first base, a dotted base, no match, a key without a value.
-   5. `test-a-push-takes-its-pushinsteadof-rule-before-the-insteadof-one`.
+   6. `test-a-push-takes-its-pushinsteadof-rule-before-the-insteadof-one`.
 2. `fix-target-test`:
    1. `test-the-address-rules-file-is-checked-against-its-schema`: the shipped file loads; 5 malformed variants throw.
    2. `test-an-address-the-url-rules-keep-on-the-pr-repository-is-allowed`: no rule; a pushInsteadOf rule from https
       to the repository's ssh address, which a push takes and a fetch does not; ssh on port 22.
    3. `test-an-address-of-another-transport-repository-or-port-is-refused`: http, a remote helper, another host,
       another repository, ports 2222 (named in the message) and 8443, ssh.github.com:443 and ssh.github.com,
-      authorities holding a `?`, `#` or backslash before the host, an address with no host.
+      authorities holding a `?`, `#` or backslash before the host or a Kelvin sign in it, an address with no host.
    4. `test-a-file-address-is-allowed-only-on-the-operators-protocol-file-allow`: none, local, global, system, and a
       later `never` in global config.
    5. `test-an-address-the-url-rules-would-rewrite-again-is-refused`: an insteadOf rule on the address for a fetch
@@ -99,9 +103,9 @@ again.
    2. `test-a-refused-address-is-one-git-would-not-use-as-given`: the push refused as rewritten again is one git
       rewrites again; the URL refused for a remote named by it is one whose `ls-remote --get-url` gives that
       remote's url.
-4. Under babashka: the two component namespaces, 13 tests, 86 assertions passed; the project namespace, 2 tests, 17
+4. Under babashka: the two component namespaces, 14 tests, 99 assertions passed; the project namespace, 2 tests, 17
    assertions passed.
-5. Under babashka, 44 mutants, all killed, with the restored namespaces' 13 tests and 86 assertions passing: a tie
+5. Under babashka, 51 mutants, all killed, with the restored namespaces' 14 tests and 99 assertions passing: a tie
    given to the last base, the first prefix taken over a longer one, rules not grouped by base, a push without a
    pushInsteadOf rule not taking insteadOf, a push reading insteadOf rules as its own, a host's case kept, an
    scp-like address read as a path, a remote helper not recognised, a trailing `.git`, a leading slash or a file
@@ -111,20 +115,23 @@ again.
    schema constraint loosened, a left-out key given no default, a default that allows an http setting, an
    authority's characters left unchecked for a :// address and for an scp-like one, a `?` and `#` allowed, a
    backslash allowed, a user that holds an `@`, the port left out of the repository, the transport's own port
-   counted, the hostless refusal dropped, and the repository compared before the port.
-6. On the JVM, the two component namespaces, `*warn-on-reflection*` on and no warning in the new namespaces: 13 tests,
-   86 assertions, 0 failures, 0 errors. Six passes in one JVM, each even pass in reverse order: 78 tests, 516
-   assertions. The slowest best warm pass was 1 ms (`test-the-address-rules-file-is-checked-against-its-schema`, first
-   pass 9 ms). The project namespace's two tests took 977 ms and 421 ms at their best warm pass, over the 100 ms a
-   brick test may take: 2 tests, 17 assertions, 0 failures, 0 errors.
+   counted, the hostless refusal dropped, the repository compared before the port, each of the four lowercasings
+   done in the default locale, and the :// and scp-like authority checks, and the address check's, narrowed to
+   whitespace and control characters.
+6. On the JVM, the two component namespaces, `*warn-on-reflection*` on and no warning in the new namespaces: 14 tests,
+   99 assertions, 0 failures, 0 errors. Six passes in one JVM, each even pass in reverse order: 84 tests, 594
+   assertions. Every best warm pass took under 1 ms; the slowest first pass was 9 ms
+   (`test-the-address-rules-file-is-checked-against-its-schema`). The project namespace's two tests took 1113 ms and
+   439 ms at their best warm pass, over the 100 ms a brick test may take: 2 tests, 17 assertions, 0 failures, 0
+   errors.
 
 ## Size
 
-491 reportable lines, under the 600-line budget: 245 source, 246 test, counted from `fix/pr-fix-helper-allowlist`.
-Five commits, of 166 lines (the rules file, its schema and `fix-target-url`), 190 (`fix-target`, its messages and
-its address tests), 86 (the listing-entry tests and the project test), 22 (the rules' named defaults) and 77 (an
-authority that names no host, and the port in what two addresses share). The fifth changes lines the first and
-second wrote.
+511 reportable lines, under the 600-line budget: 249 source, 262 test, counted from `fix/pr-fix-helper-allowlist`.
+Six commits, of 166 lines (the rules file, its schema and `fix-target-url`), 190 (`fix-target`, its messages and
+its address tests), 86 (the listing-entry tests and the project test), 22 (the rules' named defaults), 77 (an
+authority that names no host, and the port in what two addresses share) and 50 (an authority outside printable
+ASCII, and ASCII lowercasing). The fifth and sixth change lines the first and second wrote.
 
 ## Deployment Plan
 

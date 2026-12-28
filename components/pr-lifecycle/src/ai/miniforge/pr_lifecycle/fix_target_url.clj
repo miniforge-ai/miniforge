@@ -23,7 +23,9 @@
    whose first value of that variable came first in the config. A push
    takes its pushInsteadOf rule when one applies, else the insteadOf one."
   (:require
-   [clojure.string :as str]))
+   [clojure.string :as str])
+  (:import
+   (java.util Locale)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -32,30 +34,32 @@
    or ssh:// URL, or the scp-like [user@]host:path that git reaches by ssh,
    has a lowercase :host and a numeric :port, or nil when it names none.
    An authority, which runs to the first / (to the : for scp-like), names
-   no host when it holds a ?, #, backslash, whitespace or control
-   character, nor a :// one with two @: no address needs them, and git,
-   curl and ssh do not read them alike (curl ends an authority at a ? or
-   #). A file://
+   no host when it holds a ?, #, backslash or a character outside
+   printable ASCII, nor a :// one with two @: no address needs them (a
+   host outside ASCII is written in punycode), and git, curl and ssh do
+   not read them alike (curl ends an authority at a ? or #). Scheme,
+   helper name and host are lowercased as ASCII, whatever the default
+   locale. A file://
    URL or a path has scheme \"file\" and a :path. Any other address has
    only the :scheme it names: a remote helper's name before ::, or the
    scheme before ://."
   [address]
   (if-let [[_ helper] (re-matches #"(?s)([A-Za-z][A-Za-z0-9+.-]*)::.*" address)]
-    {:scheme (str/lower-case helper)}
+    {:scheme (.toLowerCase ^String helper Locale/ROOT)}
     (if-let [[_ scheme rest] (re-matches #"(?s)([A-Za-z][A-Za-z0-9+.-]*)://(.*)" address)]
-      (let [scheme (str/lower-case scheme)
+      (let [scheme (.toLowerCase ^String scheme Locale/ROOT)
             [_ authority path] (re-matches #"(?s)([^/]*)(/.*)?" rest)
-            [_ host port] (when-not (re-find #"[?#\\\s\p{Cntrl}]" authority)
+            [_ host port] (when-not (re-find #"[?#\\]|[^\x21-\x7E]" authority)
                             (re-matches #"(?s)(?:[^@]*@)?(\[[^\]]*\]|[^@:\[\]]+)(?::(\d*))?" authority))]
         (case scheme
           ("https" "ssh") (cond-> {:scheme scheme}
-                            host (assoc :host (str/lower-case host) :port (some-> (not-empty port) parse-long)
+                            host (assoc :host (.toLowerCase ^String host Locale/ROOT) :port (some-> (not-empty port) parse-long)
                                         :path (or path "")))
           "file" {:scheme "file" :path rest}
           {:scheme scheme}))
       (if-let [[_ authority host path] (re-matches #"(?s)((?:[^@/:]*@)?(\[[^\]/]*\]|[^@/:\[\]]+)):(.*)" address)]
         (cond-> {:scheme "ssh"}
-          (not (re-find #"[?#\\\s\p{Cntrl}]" authority)) (assoc :host (str/lower-case host) :port nil :path path))
+          (not (re-find #"[?#\\]|[^\x21-\x7E]" authority)) (assoc :host (.toLowerCase ^String host Locale/ROOT) :port nil :path path))
         {:scheme "file" :path address}))))
 
 (defn ^{:stratum 0} repository

@@ -241,7 +241,7 @@
   :fix/target-elsewhere
   "the config's url rules give an address of another repository, on {host}"
   :fix/target-no-host
-  "the config's url rules give an address whose authority names no host the fix loop reads: it is empty, holds two @, or holds a ?, #, backslash, whitespace or control character"
+  "the config's url rules give an address whose authority names no host the fix loop reads: it is empty, holds two @, or holds a ?, #, backslash or a character outside printable ASCII"
   :fix/target-port
   "the address names port {port}, and the fix loop uses only {scheme}'s default port, {default}"
   :fix/target-not-fixed
