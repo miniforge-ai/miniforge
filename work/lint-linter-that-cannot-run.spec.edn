@@ -39,19 +39,23 @@
   base tree, as it does for findings. The failure does not come from the
   change when that base run fails the same way: it ends on its own, exits
   non-zero, names none of its files, and prints each line of the failed
-  run at least as often. Lines compare as `line-key` compares lines that
-  are not findings, with each run of digits as N, and `split-by-base`
-  counts them. Then the linter cannot run here. The entry is one error
-  that carries `:check/unfinished`. Its message and its reason come from
-  a new gate message, which says the check fails on the base commit as
-  well, without naming a file. The message holds the linter's output; the
-  reason does not, as for the other unfinished endings.
+  run, unchanged, at least as often. `split-by-base` counts them with
+  `identity` as the key, as `repository-outcome` compares a
+  repository-wide linter's lines. Then the linter cannot run here. The
+  entry is one error that carries `:check/unfinished`. Its message and
+  its reason come from a new gate message, which says the check fails on
+  the base commit as well, without naming a file. The message holds the
+  linter's output; the reason does not, as for the other unfinished
+  endings.
 
   Two failures that print different lines need not share a cause. The
   change may break the linter's configuration on a host where the base
   run fails for a missing credential, and an edit can repair the first.
   So a failed run with a line the base run lacks keeps today's result.
-  One that printed no line does too: nothing shows the two share a cause.
+  A line that differs only in a digit counts as lacking: `cannot load
+  version2/interface` is not the base's `cannot load version1/interface`.
+  A failed run that printed no line keeps today's result too: nothing
+  shows the two share a cause.
 
   'Names none of its files' means no line of the run's output contains
   one of the paths the linter was given, in either form `printed-paths`
@@ -82,6 +86,7 @@
  :spec/acceptance-criteria
  ["A lint test: a file-scoped linter that exits non-zero, names none of its files and prints the same lines at the head and at the base denies with one error that carries :check/unfinished"
   "A lint test: the same head run with a base run that exits non-zero and prints a different line denies with one error that carries no :check/unfinished"
+  "A lint test: a head line that differs from the base run's only in a digit denies with one error that carries no :check/unfinished"
   "A lint test: a head run and a base run that exit non-zero and print nothing deny with one error that carries no :check/unfinished"
   "A lint test: the same head run with a base run that exits 0 denies with one error that carries no :check/unfinished"
   "A lint test: the same head run when the base holds none of the files denies with one error that carries no :check/unfinished"
