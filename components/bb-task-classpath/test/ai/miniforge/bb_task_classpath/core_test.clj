@@ -52,20 +52,17 @@
       :task        (eb/extract-artifact-from-file nil)}}})
 
 (def ^{:stratum 0} missing-namespace-message
-  "Babashka's message for a require that names a namespace no directory
-   on the classpath holds."
+  "Babashka's message for a require of a namespace no classpath entry holds."
   (str "Could not locate ai/miniforge/tech_version_predicates/interface.bb, "
        "ai/miniforge/tech_version_predicates/interface.clj or "
        "ai/miniforge/tech_version_predicates/interface.cljc on classpath."))
 
 (def ^{:stratum 0} missing-resource-path
-  "The classpath path, without an extension, of the namespace
-   missing-namespace-message names."
+  "The classpath path, without extension, of missing-namespace-message's namespace."
   "ai/miniforge/tech_version_predicates/interface")
 
 (def ^{:stratum 0} holding-src
-  "The src directory of the brick that holds the missing namespace: the
-   :extra-paths entry the remedy names."
+  "The src directory of the missing namespace's brick: the entry the remedy names."
   "components/tech-version-predicates/src")
 
 (def ^{:stratum 0} holding-resources
@@ -74,8 +71,7 @@
   "components/tech-version-predicates/resources")
 
 (def ^{:stratum 0} cli-main-file
-  "A source file of a base, to show bases are searched and to stand in
-   for a file a failure names."
+  "A base's source file: bases are searched, and it stands in for a file a failure names."
   "bases/cli/src/ai/miniforge/cli/main.clj")
 
 (def ^{:stratum 0} failed-task
@@ -83,8 +79,7 @@
   'miniforge)
 
 (def ^{:stratum 0} bb-edn-file
-  "The bb.edn path the failure-lines tests pass, which the remedy line
-   names."
+  "The bb.edn path the failure-lines tests pass and the remedy line names."
   "bb.edn")
 
 (def ^{:stratum 0} failed-header
@@ -109,8 +104,7 @@
   -1073741819)
 
 (def ^{:stratum 0} startup-error
-  "Output of a check whose child failed before its program ran, with no
-   failure line."
+  "Output of a child that failed before its program ran: no failure line."
   "Exception in thread \"main\" java.lang.NoClassDefFoundError: a/B")
 
 (def ^{:stratum 0} other-startup-error
@@ -122,8 +116,7 @@
   "Syntax error")
 
 (def ^{:stratum 0} remedy-prefix
-  "The start of the remedy line for failed-task in bb-edn-file, before
-   the entries it names."
+  "The remedy line for failed-task in bb-edn-file, up to the entries it names."
   "Task miniforge in bb.edn needs these in its :extra-paths, each with its brick's resources directory if it has one: ")
 
 (def ^{:stratum 0} absent-namespace
@@ -168,8 +161,7 @@
     (pr-str {failure/failure-key chain})))
 
 (defn ^{:stratum 0} brick-tree!
-  "A new temporary repository root holding FILES and DIRS, both given
-   relative to it."
+  "A new temporary repository root holding FILES and DIRS, relative to it."
   [files dirs]
   (let [root (.toFile (Files/createTempDirectory "bb-task-classpath" (make-array FileAttribute 0)))]
     (doseq [file files]

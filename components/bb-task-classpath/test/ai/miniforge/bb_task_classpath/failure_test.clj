@@ -96,8 +96,7 @@
   (str (.getCanonicalPath (io/file root)) java.io.File/separator file))
 
 (defn ^{:stratum 0} message-causes
-  "The cause-lines under ROOT of a failure whose message is LINES joined
-   by newlines."
+  "The cause-lines under ROOT of a failure whose message is LINES, newline-joined."
   [root & lines]
   (sut/cause-lines root [{:message (str/join "\n" lines) :file nil}]))
 

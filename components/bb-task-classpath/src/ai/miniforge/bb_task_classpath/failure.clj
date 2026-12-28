@@ -17,11 +17,9 @@
 ;; limitations under the License.
 (ns ai.miniforge.bb-task-classpath.failure
   "The failure a check's child reports, and the lines that name its
-   cause. The child reports a failure as data, not as Babashka's printed
-   report: one EDN line under `failure-key`, the message and the file of
-   the exception and of each of its causes. Babashka's report is prose
-   whose message can hold lines that read like its fields and section
-   rules, so no reading of it can tell where a message ends.
+   cause. The child prints it as one EDN line under `failure-key`, the
+   message and file of the exception and of each cause. Babashka's own
+   report cannot be read: a message in it can look like its fields.
 
    Layer 0: the key a failure is printed under, the file name of no file,
             and taking the reader's position out of a message
@@ -37,8 +35,7 @@
 
 (def ^{:stratum 0} failure-key
   "The key of the one-line EDN map a failed check's child prints to
-   stderr: the exception and each of its causes, each as its message and
-   the file its data names, or nil."
+   stderr: each exception of its chain as a message and a file or nil."
   :bb-task-classpath/failure)
 
 (def ^{:stratum 0} no-source-file
@@ -47,31 +44,27 @@
   "NO_SOURCE_PATH")
 
 (defn ^{:stratum 0} without-position
-  "MESSAGE without the position Babashka's reader gives for the opening
-   delimiter an unclosed or unmatched one was to match, as in `to match (
-   at [2,1]` or `to match [ at [2 8]`. An edit above it moves that
-   position, and the message names the same cause without it. The
-   reader's opening delimiter is one of `\"`, `(`, `[` and `{`, so a
-   position after any other text stays."
+  "MESSAGE without the reader's position, as in `to match ( at [2,1]` or
+   `[2 8]`, of the opening delimiter an unclosed or unmatched one was to
+   match: an edit above it moves that position. Only a position after one
+   of the reader's delimiters `\"`, `(`, `[` and `{` is taken out."
   [message]
   (str/replace message #"(to match [\"(\[{]) at \[\d+[, ]\d+\]" "$1"))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} failure-line?
-  "Whether LINE is the one that holds a failed check's EDN map: printed
-   with namespace maps off, it starts with an opening brace, `failure-key`
-   and a space."
+  "Whether LINE holds a failed check's EDN map, which, with namespace
+   maps off, starts with an opening brace, `failure-key` and a space."
   [line]
   (str/starts-with? line (str "{" failure-key " ")))
 
 (defn ^{:stratum 1} cause-line
   "One exception of a failure chain as one line: the EDN vector of its
    message and, when its data names one other than `no-source-file`, its
-   file, with REPO-ROOT's path taken out of both and the message
-   `without-position`; nil when it has neither. EDN escapes a line break,
-   and the file stays beside its own message, so moving a file from one
-   exception to another changes the lines."
+   file, both without REPO-ROOT's path and the message `without-position`;
+   nil when it has neither. EDN escapes a line break, and a file moved to
+   another exception changes the lines."
   [repo-root {:keys [message file]}]
   (let [text  (some->> message (remedy/without-root repo-root) without-position)
         place (when-not (= no-source-file file)
@@ -82,11 +75,9 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} failure-chain
-  "The exception chain a failed check's child printed in OUTPUT: the
-   last line `failure-line?` holds true for, read as EDN, under
-   `failure-key`; nil when no line does, as when the child failed before
-   its program ran. The child prints that line last, right before it
-   exits."
+  "The exception chain under `failure-key` in the last line of OUTPUT
+   that `failure-line?` holds for, the line a failed child prints last;
+   nil when no line does, as when the child failed before its program ran."
   [output]
   (some->> (str/split-lines (str output))
            (filter failure-line?)

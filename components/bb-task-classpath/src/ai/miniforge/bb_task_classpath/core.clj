@@ -66,14 +66,11 @@
   "Program for a fresh bb process: reconstruct the task's classpath,
    then require its entry namespaces. The path separator is resolved
    in the child so the program is portable across platforms. When a
-   step throws, the child prints the exception and its causes to stderr
-   as one EDN map under failure/failure-key, each as its message and, as
-   text, the file its data names, and exits 1. A file the data holds as
-   an object, such as a java.io.File, would print as a tagged literal
-   EDN cannot read. The catch is marked :sci/error, so Babashka wraps the
-   exception in one whose data names the file of the form that threw,
-   even when the exception's own data names none. Line and column are
-   left out: an edit elsewhere in that file moves them."
+   step throws, the child prints to stderr one EDN map under
+   failure/failure-key, each exception's message and its data's file as
+   text (a java.io.File prints as a tag EDN cannot read), and exits 1.
+   The :sci/error catch makes Babashka name the file of the form that
+   threw. Line and column are left out, as an edit in that file moves them."
   [{:keys [paths deps namespaces]}]
   (binding [*print-meta* true]
     (pr-str
@@ -98,15 +95,12 @@
 
 (defn ^{:stratum 0} failure-lines
   "The lines check-all! prints under REPORT for a task whose entry
-   namespaces did not load: a header; the captured output's non-blank
-   lines with REPO-ROOT's path taken out, the child's failure line
-   shown as its cause-lines; under :findings, those cause-lines alone when
-   the child printed one, or else every output line, each after the task's
-   name, so one task's cause never matches another's; and, when
-   that output names a namespace a brick under REPO-ROOT holds and the
-   task's :extra-paths lack that brick's src directory, a line that names
-   it. The line names src alone, so a resources directory added to the
-   brick or to the task leaves it as the base printed it."
+   namespaces did not load: a header; the output's non-blank lines without
+   REPO-ROOT's path, the child's failure line shown as its cause-lines;
+   under :findings, those cause-lines alone if there are any, else every
+   output line, each after the task's name so two tasks' causes differ;
+   and a line naming the src directory of each brick that holds a missing
+   namespace, when the task's :extra-paths lack one."
   [report repo-root bb-edn-path {:keys [task exit out err] listed :paths}]
   (let [paths     (some->> (remedy/missing-resource (str out "\n" err))
                            (remedy/extra-paths-for repo-root))
@@ -138,10 +132,9 @@
 
 (defn ^{:stratum 1} task-lines
   "The lines check-all! prints under REPORT for one task's check RESULT:
-   failure-lines when its entry namespaces did not load; else none under
-   :findings, and a line naming the task otherwise. A :findings report
-   lists only failures, so a task that loads, or a fix to one of two
-   failing tasks, adds no line the report at the task's base lacks."
+   failure-lines when its entry namespaces did not load; else a line
+   naming the task, or none under :findings, which lists only failures so
+   a task that loads adds no line the report at the base lacks."
   [report repo-root bb-edn-path {:keys [task exit] :as result}]
   (cond
     (not (zero? exit))   (failure-lines report repo-root bb-edn-path result)
@@ -167,10 +160,8 @@
   "Load-check every bb.edn task declaring both :extra-paths and
    :requires (a task relying solely on root :requires has no entry
    namespaces of its own to check). Prints each task's task-lines under
-   :report: by default one line per task plus, on failure, the captured
-   output and any :extra-paths entries to add; under :findings, the lint
-   gate's report, only the tasks that fail, each with the lines of its
-   output that name the cause. Returns exit-code's code for the checks."
+   :report, :full by default or :findings for the lint gate. Returns
+   exit-code's code for the checks."
   [{:keys [repo-root bb-edn-path report]
     :or   {repo-root "." bb-edn-path "bb.edn" report :full}}]
   (let [bb-edn  (edn/read-string (slurp (io/file repo-root bb-edn-path)))

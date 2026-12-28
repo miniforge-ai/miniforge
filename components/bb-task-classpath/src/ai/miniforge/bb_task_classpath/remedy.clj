@@ -60,10 +60,9 @@
   (some->> output (re-find missing-namespace-pattern) second))
 
 (defn ^{:stratum 1} extra-paths-for
-  "The directories under REPO-ROOT that put RESOURCE on a classpath: the
-   src directory of each brick holding RESOURCE as a source file, relative
-   to REPO-ROOT. A brick's resources directory is left out, so whether the
-   brick has one does not change what a failure names."
+  "The src directory, relative to REPO-ROOT, of each brick holding
+   RESOURCE as a source file. A brick's resources directory is left out,
+   so whether the brick has one does not change what a failure names."
   [repo-root resource]
   (vec (for [kind  brick-kinds
              brick (sort (.list (io/file repo-root kind)))
