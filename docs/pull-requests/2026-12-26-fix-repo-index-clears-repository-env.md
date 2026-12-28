@@ -37,7 +37,10 @@ The first commit moves the list and changes no behavior. The second is the fix.
       without them. Its namespace, `ai.miniforge.git-env.interface`, is its own. API surface class 1 (internal
       domain boundary, rule API-001), as its namespace docstring says: it is pure data and a pure function for
       bricks of this workspace, with no wire format.
-   2. `interface_test.clj` (below).
+   2. `core.clj` holds the list and the function; `interface.clj` holds their contract docstrings and passes
+      through to `core`, as `languages/clojure`'s interface pattern requires (no implementation in
+      `interface.clj`). This split came after Copilot's review of 55fb338ed2 (thread PRRT_kwDOQ8eOgc7JY7Xv).
+   3. `interface_test.clj` (below).
 2. `release-executor`: `shell.clj` drops its `repository-env-vars` and `without-repository-env` and calls
    `git-env/without-repository-env`. `interface.clj` re-exports git-env's two definitions under the same names,
    so its callers are unchanged. `deps.edn` gains git-env. `git_env_test.clj` and
@@ -115,6 +118,16 @@ On main ddba4adb29 with this change:
    3. Mutants: R1 fails 4 assertions, R2 1, R3 6, G1 4 and T1 1. With the source restored, 0 failures.
    4. `poly check`: exit 0; warning 207 is main's. stratum-lint: no finding, and its autofix changed nothing.
       clj-kondo: no error or warning.
+9. After Copilot's review of 55fb338ed2, with git-env split into `core` and its interface, on the branch merged
+   with main f8f2676c9b:
+   1. Item 8.1's tests with #3525's `dag_one_task_test`, `dag_one_task_config_test` and
+      `dag_combined_output_integration_test`: 658 tests, 13,767 assertions, 0 failures. git-env on its own
+      classpath: 2 tests, 5 assertions.
+   2. Mutants, with G1 now in `core.clj`: R1 fails 4 assertions, R2 1, R3 6, G1 4 and T1 1. G1 now fails
+      `without-repository-env`'s test, since the interface's list keeps the value it read when it loaded. With
+      the source restored, 0 failures.
+   3. `bb check:bb-classpaths` passes. `poly check`: exit 0; warning 207 is main's. stratum-lint: no finding,
+      and its autofix changed nothing. clj-kondo: no error or warning.
 
 ## Deployment Plan
 

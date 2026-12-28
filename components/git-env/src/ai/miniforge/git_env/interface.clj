@@ -20,7 +20,9 @@
    variables that bind a git command to one repository,
    and an environment without them. Pure data and one pure function with
    no dependencies, so every brick that starts git, babashka tasks
-   included, reads the same list.")
+   included, reads the same list."
+  (:require
+   [ai.miniforge.git-env.core :as core]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -29,24 +31,14 @@
    git command to one repository, which git itself clears when it moves
    to another. A child that inherits one (a git hook exports GIT_DIR,
    GIT_INDEX_FILE and others) acts on that repository, not on the
-   worktree it runs in. The 15 names of git 2.40 and later, then
-   GIT_INTERNAL_SUPER_PREFIX, which git 2.11 through 2.39 also list; the
-   same list #2013 strips in the test launchers. A list, not the `GIT_`
-   prefix: GIT_SSH_COMMAND, GIT_CONFIG_GLOBAL and the author and
-   committer variables bind no repository."
-  ["GIT_ALTERNATE_OBJECT_DIRECTORIES" "GIT_CONFIG" "GIT_CONFIG_PARAMETERS"
-   "GIT_CONFIG_COUNT" "GIT_OBJECT_DIRECTORY" "GIT_DIR" "GIT_WORK_TREE"
-   "GIT_IMPLICIT_WORK_TREE" "GIT_GRAFT_FILE" "GIT_INDEX_FILE"
-   "GIT_NO_REPLACE_OBJECTS" "GIT_REPLACE_REF_BASE" "GIT_PREFIX"
-   "GIT_SHALLOW_FILE" "GIT_COMMON_DIR" "GIT_INTERNAL_SUPER_PREFIX"])
+   worktree it runs in. A list of 16 names, not the `GIT_` prefix."
+  core/repository-env-vars)
 
-;------------------------------------------------------------------------------ Layer 1
-
-(defn ^{:stratum 1} without-repository-env
+(defn ^{:stratum 0} without-repository-env
   "ENV (a map, or a java.util.Map such as System/getenv) as a map without
    `repository-env-vars`."
   [env]
-  (apply dissoc (into {} env) repository-env-vars))
+  (core/without-repository-env env))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
