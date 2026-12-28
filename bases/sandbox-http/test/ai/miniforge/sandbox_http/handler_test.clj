@@ -70,6 +70,22 @@
          (is (= 1023 (.available in)))
          (is (= 1 (count @calls))))))))
 
+(deftest ^{:stratum 1} forward-response-limit-only-to-event-reads
+  (enrolled
+   (fn [settings sign]
+     (let [path (str "/v1/operations/" (random-uuid))
+           events (view/get-view (str path "/events?cursor=old"))
+           snapshot (view/get-view path)
+           mutation (view/create-view)
+           calls (atom [])
+           capture! (fn [cmd] (swap! calls conj cmd) {:status 404})]
+       (doseq [request [events snapshot mutation]]
+         (is (= [404 {}] (invoke! (assoc settings :response-limit 2371) (sign request) capture!))))
+       (is (= [(assoc-in (fixture/enrolled-view events) [:read :response-limit] 2371)
+               (fixture/enrolled-view snapshot)
+               (fixture/enrolled-view mutation)]
+              @calls))))))
+
 (deftest ^{:stratum 1} only-project-authorized-results
   (enrolled
    (fn [settings sign]
