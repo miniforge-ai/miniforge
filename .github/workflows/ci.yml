@@ -116,6 +116,16 @@ jobs:
           bb lint:clj:all 2>&1 | tee clj-kondo.log
           echo "::endgroup::"
 
+      # Pre-commit formats only the files a commit stages (`bb fmt:clj`).
+      # This checks every tracked file, which also catches a commit made
+      # without the hook.
+      - name: Check Clojure formatting
+        run: |
+          set -o pipefail
+          echo "::group::cljfmt"
+          bb fmt:clj:check 2>&1 | tee cljfmt.log
+          echo "::endgroup::"
+
       # clj-kondo reads the types generated from Malli function schemas. A
       # schema change without `bb lint:malli-types` leaves them stale.
       - name: Check Malli clj-kondo types
@@ -160,6 +170,7 @@ jobs:
           name: lint-logs-${{ github.sha }}
           path: |
             clj-kondo.log
+            cljfmt.log
             malli-types.log
             bb-classpaths.log
             resource-collisions.log
