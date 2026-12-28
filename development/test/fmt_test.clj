@@ -23,7 +23,7 @@
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
             [fmt]
-            [lint]
+            [staged]
             [task-messages :as msg]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -109,9 +109,9 @@
     (fs/with-temp-dir [dir {:prefix "fmt-test-no-repo-"}]
       (let [shell p/shell]
         (with-redefs [p/shell (fn [opts & args] (apply shell (assoc opts :dir (str dir) :err :string) args))]
-          (is (thrown? clojure.lang.ExceptionInfo (fmt/staged-files)))
+          (is (thrown? clojure.lang.ExceptionInfo (staged/files)))
           (is (thrown? clojure.lang.ExceptionInfo (fmt/tracked-files)))
-          (is (thrown? clojure.lang.ExceptionInfo (lint/unstaged-files))))))))
+          (is (thrown? clojure.lang.ExceptionInfo (staged/unstaged))))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -129,20 +129,6 @@
         (with-redefs [p/shell (fn [opts & args] (apply shell (assoc opts :dir (str repo)) args))]
           (is (= 0 (fmt/restage ["a[1].clj"])))))
       (is (= "a[1].clj\n" (:out (git! repo "diff" "--cached" "--name-only")))))))
-
-(deftest ^{:stratum 1} test-staged-files-lists-a-renamed-file-by-its-new-path
-  (testing "given a file renamed and edited, both staged → listed by its new path"
-    (fs/with-temp-dir [repo {:prefix "fmt-test-repo-"}]
-      (git! repo "init" "-q")
-      (spit (str (fs/path repo "a.clj")) "(ns a)\n\n(defn f [x]\n  (inc x))\n\n(defn g [y]\n  (dec y))\n")
-      (git! repo "add" "a.clj")
-      (git! repo "-c" "user.name=test" "-c" "user.email=test@example.invalid" "commit" "-q" "-m" "add a")
-      (git! repo "mv" "a.clj" "b.clj")
-      (spit (str (fs/path repo "b.clj")) "(defn h [z]\n(str z))\n" :append true)
-      (git! repo "add" "b.clj")
-      (let [shell p/shell]
-        (with-redefs [p/shell (fn [opts & args] (apply shell (assoc opts :dir (str repo)) args))]
-          (is (= ["b.clj"] (fmt/staged-files))))))))
 
 (deftest ^{:stratum 1} test-copy-index-copies-staged-content-not-the-working-tree
   (testing "given a file changed after staging → the copy holds the staged content, under the same path"
@@ -164,11 +150,11 @@
    its :out, and the cljfmt and restage :calls it made."
   [staged dirty exits]
   (let [calls (atom [])]
-    (with-redefs [fmt/staged-files    (constantly staged)
-                  lint/unstaged-files (constantly (set dirty))
-                  fmt/cljfmt          (recording-cljfmt calls exits)
-                  fmt/restage         (recording-restage calls)
-                  fmt/copy-index      (recording-copy-index calls)]
+    (with-redefs [staged/files    (constantly staged)
+                  staged/unstaged (constantly (set dirty))
+                  fmt/cljfmt      (recording-cljfmt calls exits)
+                  fmt/restage     (recording-restage calls)
+                  fmt/copy-index  (recording-copy-index calls)]
       (assoc (returned-and-printed fmt/clj-staged) :calls @calls))))
 
 (deftest ^{:stratum 1} test-run-batched-splits-paths-and-keeps-the-worst-exit
@@ -213,7 +199,7 @@
       (is (= [[:fix ["whole.clj"]] [:restage ["whole.clj"]]
               [:copy-index ["partly.clj"]] [:check ["index/partly.clj"]]]
              calls))
-      (is (str/includes? out (msg/t :fmt/partially-staged-check-only))))))
+      (is (str/includes? out (msg/t :fmt/clj-partially-staged-check-only))))))
 
 (deftest ^{:stratum 2} test-clj-staged-fails-the-commit-on-an-unformatted-partly-staged-file
   (testing "given cljfmt's check exits 1 → clj-staged returns 1 and says what to run"

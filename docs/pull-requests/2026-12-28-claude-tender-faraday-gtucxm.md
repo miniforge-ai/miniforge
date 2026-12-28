@@ -44,30 +44,22 @@ to the line before, and come back as 166 lines.
 
 - `fmt/clj-staged` formats the staged Clojure and Babashka sources and re-stages them. A file that also has unstaged
   changes is not fixed, because fixing it would rewrite the working-tree file and re-staging it would commit the
-  changes left out; `lint/stratum-staged` does not fix one either. `fmt/copy-index` copies its staged content out of
+  changes left out; `fmt/md-staged` and `lint/stratum-staged` do not fix one either. `fmt/copy-index` copies its staged
+  content out of
   the index (`git checkout-index`) into a temporary directory, and cljfmt checks the copy, so the check covers what
   the commit holds. An unformatted one fails the commit.
-- The staged listing stays line-separated, so it matches `lint/unstaged-files`. A path git quotes there (non-ASCII
-  characters) is skipped by the hook and caught by CI: `fmt/tracked-files` reads `git ls-files -z`. Reading only the
-  staged listing NUL-separated would mistake a quoted partially staged path for a fully staged one, and fixing and
-  re-staging it would commit its unstaged changes.
+- The staged and unstaged listings are `staged/files` and `staged/unstaged` (`tasks/staged.clj`), which the lint,
+  stratum and Markdown steps read too. They list a rename by its new name and read paths NUL-separated, so a
+  non-ASCII name is matched in both lists. `fmt/tracked-files` reads `git ls-files -z` for the same reason.
+- `staged/names`, behind both listings, and `fmt/tracked-files` run git with `p/shell`, which throws when git fails.
+  With `p/sh`, a failed listing (an unreadable index) read as no files: every step passed having checked nothing,
+  and `bb fmt:clj:check` too. An empty unstaged list would also pass every partially staged file off as fully
+  staged, so `fmt/clj-staged` would fix and re-stage it and commit its unstaged changes.
 - Merge commits are not exempt, unlike `bb commit-budget` and `bb lint:stratum`. Those exemptions keep incoming
   files that were already gated from blocking a merge. CI keeps `main` formatted, so incoming files pass cljfmt
   unchanged; what it changes in a merge is the branch's own lines, in files both sides changed.
-- `fmt/staged-files` lists renames too (`--diff-filter=ACMR`), by their new path, so a file renamed and edited in
-  one commit is formatted. The hook's prose check already lists renames the same way. `bb fmt:md` shares the listing,
-  so it now formats a renamed Markdown file as well. `lint.clj` keeps its own listing, which leaves renames out
-  (`--diff-filter=ACM`), so clj-kondo and stratum-lint still skip a renamed file; that predates this PR.
-- `fmt/staged-files` and `fmt/tracked-files` run git with `p/shell`, which throws when git fails. With `p/sh`, a
-  failed listing (an unreadable index) read as no files, and `bb fmt:clj:check` passed having checked nothing.
-- `lint/unstaged-files`, which tells a partially staged file from a fully staged one, now throws when git fails too.
-  An empty listing would have passed every partially staged file off as fully staged, so `fmt/clj-staged` would fix
-  and re-stage it and commit its unstaged changes. `lint/stratum-staged` reads the same listing and is covered the
-  same way.
 - `fmt/restage` runs `git --literal-pathspecs add`. A plain `git add -- a[1].clj` reads the path as a glob, which
-  also matches `a1.clj`, and stages that file's unstaged changes. `fmt/md-staged` now re-stages through
-  `fmt/restage` too, in place of its own `git add` per file. `stratum.clj`'s re-stage still uses a plain
-  `git add --`; that predates this PR.
+  also matches `a1.clj`, and stages that file's unstaged changes.
 - `fmt/clj-all` runs cljfmt's `:check` or `:fix` over every tracked Clojure file.
 - `fmt/clj-sources` selects paths by cljfmt's own default file pattern (`.clj`, `.cljs`, `.cljc`, `.cljx`, `.bb`)
   outside `.clj-kondo/imports/`, which holds the clj-kondo configs libraries ship.
@@ -79,12 +71,10 @@ to the line before, and come back as 166 lines.
 - `.cljfmt.edn` keeps cljfmt's defaults and adds `:extra-indents` for `try+`, `let-ok`, `when-let-ok` and the test
   guards `when-docker`, `when-task-runner`, `when-clojure-image` and `when-k8s`, indenting them like `try`, `let`,
   `when-let` and `when`. Editors that format with cljfmt read the same file.
-- `development/test/fmt_test.clj` pins the file selection, the NUL-separated tracked listing, a staged rename's new
-  path (in a temporary repository), that a failed git listing throws, that re-staging `a[1].clj` leaves `a1.clj`
-  unstaged, the batching, the
-  fix-or-check split, that the index copy holds the staged content and not the working tree's (in a temporary
-  repository), the failing exit, and that the pinned cljfmt reads `.cljfmt.edn` (a `try+`/`let-ok` sample passes the
-  check only with it).
+- `development/test/fmt_test.clj` pins the file selection, the NUL-separated tracked listing, that a failed git
+  listing throws, that re-staging `a[1].clj` leaves `a1.clj` unstaged, the batching, the fix-or-check split, that
+  the index copy holds the staged content and not the working tree's (in a temporary repository), the failing exit,
+  and that the pinned cljfmt reads `.cljfmt.edn` (a `try+`/`let-ok` sample passes the check only with it).
 
 How the configuration was chosen. These measurements were taken on `main` at `303de88`.
 
@@ -101,7 +91,8 @@ How the configuration was chosen. These measurements were taken on `main` at `30
 - CI's Lint job runs `bb fmt:clj:check` and uploads `cljfmt.log` with the other lint logs.
 - Docs:
   - `docs/development-guidelines.md`: its Enforcement section lists the new pre-commit step and the CI check, in place
-    of "no pre-commit step or CI job runs cljfmt".
+    of "no pre-commit step or CI job runs cljfmt". Its Markdown step says that a partially staged file is only
+    checked, as `bb fmt:md` does since #3507.
   - `CONTRIBUTING.md`: its Code Style section names cljfmt.
   - `agents.md`: its task list names `bb fmt:clj`.
 
@@ -120,9 +111,6 @@ result.
   first. The `:lint` gate's commands are held to starting without Java (`development/test/lint_gate_commands_test.clj`).
   So declaring cljfmt there is a separate change. The guidelines still say this repository declares no formatter.
 - **stratum-lint's autofix of the reformatted files** (see below).
-- **`bb fmt:md` and partially staged Markdown.** `fmt/md-staged` fixes and re-stages every staged Markdown file,
-  including one with unstaged changes, which it then commits. That predates this PR; it is a separate change to
-  `bb fmt:md`'s behavior.
 
 ## Pre-commit on the reformat commit
 
@@ -151,7 +139,8 @@ Behavior: commit 3 is whitespace only, checked file by file against its parent i
 
 The new code:
 
-- `fmt-test` (11 tests), `lint-test` and `task-messages-test` pass, including the run of the real pinned cljfmt.
+- `fmt-test` (10 tests), `staged-test`, `lint-test` and `task-messages-test` pass, including the run of the real
+  pinned cljfmt.
 - `bb test:dev` ran 190 tests. Three failed in this session's container for reasons outside this PR: two because the
   JVM's locale was not UTF-8, so paths with non-ASCII names could not be made, and one because
   `ssh-keygen` was not installed. Run again with `LC_ALL=C.UTF-8` and `ssh-keygen` installed, their namespaces pass.

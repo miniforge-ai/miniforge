@@ -606,7 +606,8 @@ These guidelines are enforced through:
      sources (except under `.clj-kondo/imports/`) and re-stages them. A file that also has unstaged changes is not
      fixed: its staged content is checked, and fails the commit if cljfmt would change it.
    - Markdown formatting (`bb fmt:md`): wraps long prose lines in staged Markdown files (except under
-     `test-resources/` or `fixtures/`), then runs `markdownlint --fix` on them
+     `test-resources/` or `fixtures/`), then runs `markdownlint --fix` on them and re-stages them. A file that also
+     has unstaged changes is not fixed: `markdownlint` checks its staged content, and a finding fails the commit.
    - Curated smoke tests and GraalVM/Babashka compatibility checks
 
    In a workflow run, the implement phase's `:format` gate runs only the formatters a repository declares under
