@@ -58,6 +58,26 @@
   (or (first (filter #(= target-path (key %)) entries))
       (first (sort-by (juxt (comp count key) key) entries))))
 
+(defn- ^{:stratum 0} freshest-entry
+  "Of `entries`, names of one cached file, the one whose content the cache
+   stored last, by the mtimes in `mtimes`, a name with none counting as
+   oldest; among equals, the shortest name.
+   A read refreshes only the name it was given, so an older name can still
+   hold the file's earlier content."
+  [mtimes entries]
+  (first (sort-by (juxt (comp - #(or (get mtimes %) 0) key) (comp count key) key) entries)))
+
+(defn- ^{:stratum 0} java-regex?
+  "Whether `pattern-str` is a string that compiles as a Java regex, which
+   the cached files are searched with. ripgrep reads some patterns Java
+   rejects, such as `(?P<name>...)`; compiling is the only way Java offers
+   to tell."
+  [pattern-str]
+  (and (string? pattern-str)
+       (try
+         (some? (re-pattern pattern-str))
+         (catch java.util.regex.PatternSyntaxException _e false))))
+
 (defn- ^{:stratum 0} search-cached-files
   "Grep across a map of {path → content} for a pattern.
    Returns a flat vector of grep result maps."
@@ -147,12 +167,15 @@
 
 (defn- ^{:stratum 1} one-name-per-file
   "`files`, a {path → content} map, with one name kept for each file it
-   holds under several, comparing canonical paths."
-  [target-path files]
+   holds under several, comparing canonical paths. The name is the one
+   `preferred-entry` picks; the content is the one the cache stored last
+   under any of them, by the mtimes in `mtimes`."
+  [target-path mtimes files]
   (->> files
        (group-by #(or (canonical-path (key %)) (key %)))
        vals
-       (map #(preferred-entry target-path %))
+       (map (juxt (comp key (partial preferred-entry target-path))
+                  (comp val (partial freshest-entry mtimes))))
        (into {})))
 
 (defn- ^{:stratum 1} uncached-results
@@ -187,7 +210,9 @@
    other file they cover, so a match in a file nothing has read yet is
    found too. A file the cache holds under several names is searched once,
    under the name the path gives when it is one of them, else under the
-   shortest. ripgrep skips hidden and git-ignored files. Returns
+   shortest, with the content cached last. A pattern Java's regex engine
+   rejects is searched with ripgrep alone, as the cached files cannot be.
+   ripgrep skips hidden and git-ignored files. Returns
    {:matches :total}: at most `max-grep-results` matches, the cached files'
    first and then the others by path and line, and how many there were.
    Caches each file a returned match comes from that the cache did not
@@ -197,7 +222,10 @@
   (if (and target-path (nil? (state/resolve-source-path target-path)))
     {:matches [] :total 0}
     (let [files   (state/cached-files)
-          scoped  (one-name-per-file target-path (filter-cached-files files target-path glob-filter))
+          scoped  (if (java-regex? pattern-str)
+                    (one-name-per-file target-path (:mtimes @state/cache-state)
+                                       (filter-cached-files files target-path glob-filter))
+                    {})
           cached  (search-cached-files scoped pattern-str)
           found   (sort-by (juxt :path :line-number)
                            (uncached-results (shell-grep pattern-str target-path glob-filter) scoped))

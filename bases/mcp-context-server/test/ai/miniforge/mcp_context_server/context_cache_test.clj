@@ -238,6 +238,10 @@
    depth; the cache matches it against a whole path."
   "*.clj")
 
+(def ^{:stratum 0} no-matches
+  "What context_grep's reply holds when nothing matched."
+  #"[Nn]o matches")
+
 (defn ^{:stratum 0} first-line-match
   "The line context_grep returns for `text` on the first line of `path`."
   [path text]
@@ -260,21 +264,21 @@
 
 (defn ^{:stratum 1} grep-lines
   "The lines context_grep returns for `key-pattern`, with `args` naming a
-   path or a glob."
+   path, a glob or another pattern."
   [args]
   (str/split-lines
-   (read-text (cache/handle-context-grep (assoc args "pattern" key-pattern)))))
+   (read-text (cache/handle-context-grep (merge {"pattern" key-pattern} args)))))
 
 (deftest ^{:stratum 1} handle-context-grep-no-match-test
   (testing "returns no matches message"
     (with-temp-dir
       (fn [dir]
-        ;; An empty source root: the rg fallback searches it, so it must
-        ;; not be this checkout, where this very file holds the pattern.
+        ;; An empty source root: ripgrep searches it, so it must not be
+        ;; this checkout, where this very file holds the pattern.
         (swap! cache/cache-state assoc :source-root dir)
         (swap! cache/cache-state assoc-in [:files "src/core.clj"] "(ns core)")
         (let [result (cache/handle-context-grep {"pattern" "zzz_nonexistent_zzz"})]
-          (is (re-find #"[Nn]o matches" (get-in result [:content 0 :text]))))))))
+          (is (re-find no-matches (get-in result [:content 0 :text]))))))))
 
 (deftest ^{:stratum 1} flush-answers-writes-and-skips-empty-test
   (with-temp-dir
@@ -608,6 +612,37 @@
           (swap! cache/cache-state assoc-in [:files outside] key-read)
           (is (= [(first-line-match (str up-from-link "/" (.getName (io/file reader-file))) key-read)]
                  (grep-lines {"path" up-from-link}))))))))
+
+(deftest ^{:stratum 2} handle-context-grep-searches-a-file-under-its-newest-content-test
+  (testing "given a file cached under two names, the shorter one holding its earlier content → a search with no path searches the content cached last"
+    (with-source-root
+      (fn [dir]
+        (let [dot-name (str "./" reader-file)]
+          (spit-file dir reader-file key-read)
+          (swap! cache/cache-state assoc
+                 :files  {reader-file "(:task/other m)" dot-name key-read}
+                 :mtimes {reader-file 1 dot-name 2})
+          (is (= [(first-line-match reader-file key-read)] (grep-lines {}))))))))
+
+(deftest ^{:stratum 2} handle-context-grep-repeats-a-pattern-java-rejects-test
+  (testing "given a pattern ripgrep reads and Java's regex engine rejects → a repeated search finds the file the first one cached"
+    (with-source-root
+      (fn [dir]
+        (let [args     {"pattern" "(?P<key>:task/key)"}
+              expected [(first-line-match reader-file key-read)]]
+          (spit-file dir reader-file key-read)
+          (is (= expected (grep-lines args)))
+          (is (contains? (:files @cache/cache-state) reader-file)
+              "the first search cached the file")
+          (is (= expected (grep-lines args))))))))
+
+(deftest ^{:stratum 2} handle-context-grep-without-a-pattern-test
+  (testing "given no pattern → no matches, as before the cache was checked for Java patterns"
+    (with-source-root
+      (fn [dir]
+        (spit-file dir reader-file key-read)
+        (swap! cache/cache-state assoc-in [:files reader-file] key-read)
+        (is (re-find no-matches (read-text (cache/handle-context-grep {}))))))))
 
 (deftest ^{:stratum 2} handle-context-grep-repeats-a-glob-search-test
   (testing "given a glob search that cached a file the glob does not match as a whole path → the same search finds it again"
