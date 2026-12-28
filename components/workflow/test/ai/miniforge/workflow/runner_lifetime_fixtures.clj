@@ -46,7 +46,7 @@
                   events/stop-phase-heartbeat! (partial stop! calls stop-failure (:stop-once? failures))
                   cleanup/post-workflow-cleanup! (partial release! calls captured (:cleanup failures))]
       (let [result (try+ (runner/run-pipeline (workflow) {} {:skip-lifecycle-events true})
-                     (catch Object _ (:throwable &throw-context)))]
+                         (catch Object _ (:throwable &throw-context)))]
         {:result result :calls @calls :cleanup @captured}))))
 
 (comment ::public-runner-lifetime-fixtures)

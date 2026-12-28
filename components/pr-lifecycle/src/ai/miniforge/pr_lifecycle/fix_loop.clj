@@ -120,7 +120,7 @@
 
    Returns {:success? bool :artifact patch-artifact :metrics {...}}"
   [fix-context generate-fn context & {:keys [_gates max-iterations]
-                                       :or {max-iterations 3}}]
+                                      :or {max-iterations 3}}]
   (let [logger (:logger context)
         task {:task/id (:fix/task-id fix-context)
               :task/type :fix
@@ -209,16 +209,16 @@
    Nil when one cannot be read, so that the fix is not applied."
   [worktree-path fix-artifact]
   (try+
-   (into {}
-         (keep (fn [{:keys [path]}]
-                 (when-let [full (or (policy-fs/safe-worktree-path worktree-path path)
-                                     (policy-fs/safe-worktree-entry-path worktree-path path))]
-                   (let [p (.toPath (io/file full))
-                         nofollow (into-array LinkOption [LinkOption/NOFOLLOW_LINKS])]
-                     [path (when (Files/isRegularFile p nofollow)
-                             [(Files/readAllBytes p) (Files/getPosixFilePermissions p nofollow)])]))))
-         (:code/files fix-artifact))
-   (catch Exception _ nil)))
+    (into {}
+          (keep (fn [{:keys [path]}]
+                  (when-let [full (or (policy-fs/safe-worktree-path worktree-path path)
+                                      (policy-fs/safe-worktree-entry-path worktree-path path))]
+                    (let [p (.toPath (io/file full))
+                          nofollow (into-array LinkOption [LinkOption/NOFOLLOW_LINKS])]
+                      [path (when (Files/isRegularFile p nofollow)
+                              [(Files/readAllBytes p) (Files/getPosixFilePermissions p nofollow)])]))))
+          (:code/files fix-artifact))
+    (catch Exception _ nil)))
 
 (defn ^{:stratum 0} take-back-fix!
   "Put each path of BEFORE (`fix-file-bytes`) back as it was before a
@@ -237,16 +237,16 @@
           :when full
           :let [p (.toPath (io/file full))]]
     (try+
-     (if content
-       (do (when (fs/directory? p {:nofollow-links true})
+      (if content
+        (do (when (fs/directory? p {:nofollow-links true})
              ;; Throws at a folder that is not empty, so that one stays.
-             (fs/walk-file-tree p {:post-visit-dir (fn [folder _] (fs/delete folder) :continue)}))
-           (io/make-parents (io/file full))
-           (io/copy ^bytes content (io/file full))
-           (Files/setPosixFilePermissions p perms))
-       (when (Files/isRegularFile p (into-array LinkOption [LinkOption/NOFOLLOW_LINKS]))
-         (Files/delete p)))
-     (catch Exception _ nil))))
+              (fs/walk-file-tree p {:post-visit-dir (fn [folder _] (fs/delete folder) :continue)}))
+            (io/make-parents (io/file full))
+            (io/copy ^bytes content (io/file full))
+            (Files/setPosixFilePermissions p perms))
+        (when (Files/isRegularFile p (into-array LinkOption [LinkOption/NOFOLLOW_LINKS]))
+          (Files/delete p)))
+      (catch Exception _ nil))))
 
 (defn ^{:stratum 0} apply-fix-to-worktree
   "Apply a fix artifact to the git worktree.
@@ -378,7 +378,7 @@
 
    Returns DAG result with reply and resolution status"
   [worktree-path fix-context fix-pr-number logger & {:keys [auto-resolve]
-                                                      :or {auto-resolve true}}]
+                                                     :or {auto-resolve true}}]
   (let [comment-id (:fix/comment-id fix-context)
         parent-pr-number (:fix/parent-pr-number fix-context)]
 

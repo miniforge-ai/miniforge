@@ -319,10 +319,10 @@
    acquisition returns."
   [environment]
   (try+ (boundary/head-sha (:worktree-path environment))
-    (catch Object _
-      (cleanup/after-failure!
-       (:throwable &throw-context)
-       #(boundary/release! (:executor environment) (:environment-id environment))))))
+        (catch Object _
+          (cleanup/after-failure!
+           (:throwable &throw-context)
+           #(boundary/release! (:executor environment) (:environment-id environment))))))
 
 (defn- ^{:stratum 0} release-acquired!
   "Release ENVIRONMENT, and the host worktree a governed capsule holds."
@@ -341,8 +341,8 @@
    returns."
   [event-stream run-id environment]
   (try+ (notifications/warn-open-egress! env-logger event-stream run-id environment)
-    (catch Object _
-      (cleanup/after-failure! (:throwable &throw-context) (partial release-acquired! environment)))))
+        (catch Object _
+          (cleanup/after-failure! (:throwable &throw-context) (partial release-acquired! environment)))))
 
 (defn ^{:stratum 1} refuse-skipped-environment-conflict!
   "Throw an :anomalies/incorrect anomaly when OPTS skip the execution

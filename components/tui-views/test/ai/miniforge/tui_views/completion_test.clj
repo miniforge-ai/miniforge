@@ -280,13 +280,13 @@
 (deftest ^{:stratum 0} tab-completion-integration-test
   (testing "Full Tab completion flow: type, tab, select, accept"
     (let [m (util/apply-updates (util/fresh-model)
-              [;; Enter command mode
-               [:input {:key :key/colon :char \:}]
+                                [;; Enter command mode
+                                 [:input {:key :key/colon :char \:}]
                ;; Type "th"
-               [:input {:key nil :char \t}]
-               [:input {:key :key/h :char \h}]
+                                 [:input {:key nil :char \t}]
+                                 [:input {:key :key/h :char \h}]
                ;; Tab to open completions
-               [:input :key/tab]])]
+                                 [:input :key/tab]])]
       (is (util/mode-is? m :command))
       (is (true? (:completing? m)))
       (is (some #{"theme"} (:completions m)))
@@ -297,41 +297,41 @@
 
   (testing "Esc dismisses completions without exiting command mode"
     (let [m (util/apply-updates (util/fresh-model)
-              [[:input {:key :key/colon :char \:}]
-               [:input {:key nil :char \t}]
-               [:input {:key :key/h :char \h}]
-               [:input :key/tab]         ;; open completions
-               [:input :key/escape]])]   ;; dismiss
+                                [[:input {:key :key/colon :char \:}]
+                                 [:input {:key nil :char \t}]
+                                 [:input {:key :key/h :char \h}]
+                                 [:input :key/tab]         ;; open completions
+                                 [:input :key/escape]])]   ;; dismiss
       (is (util/mode-is? m :command))
       (is (false? (:completing? m)))))
 
   (testing "Typing a char dismisses completions"
     (let [m (util/apply-updates (util/fresh-model)
-              [[:input {:key :key/colon :char \:}]
-               [:input {:key nil :char \t}]
-               [:input {:key :key/h :char \h}]
-               [:input :key/tab]                  ;; open completions
-               [:input {:key :key/e :char \e}]])] ;; type 'e' -> dismiss
+                                [[:input {:key :key/colon :char \:}]
+                                 [:input {:key nil :char \t}]
+                                 [:input {:key :key/h :char \h}]
+                                 [:input :key/tab]                  ;; open completions
+                                 [:input {:key :key/e :char \e}]])] ;; type 'e' -> dismiss
       (is (util/mode-is? m :command))
       (is (false? (:completing? m)))
       (is (= ":the" (:command-buf m)))))
 
   (testing "Backspace dismisses completions"
     (let [m (util/apply-updates (util/fresh-model)
-              [[:input {:key :key/colon :char \:}]
-               [:input {:key nil :char \t}]
-               [:input {:key :key/h :char \h}]
-               [:input :key/tab]            ;; open completions
-               [:input :key/backspace]])]   ;; backspace -> dismiss
+                                [[:input {:key :key/colon :char \:}]
+                                 [:input {:key nil :char \t}]
+                                 [:input {:key :key/h :char \h}]
+                                 [:input :key/tab]            ;; open completions
+                                 [:input :key/backspace]])]   ;; backspace -> dismiss
       (is (util/mode-is? m :command))
       (is (false? (:completing? m)))
       (is (= ":t" (:command-buf m)))))
 
   (testing "Down/Up arrows navigate completions"
     (let [m (util/apply-updates (util/fresh-model)
-              [[:input {:key :key/colon :char \:}]
+                                [[:input {:key :key/colon :char \:}]
                ;; Empty partial -> all commands
-               [:input :key/tab]])]
+                                 [:input :key/tab]])]
       (is (true? (:completing? m)))
       (is (= 0 (:completion-idx m)))
       ;; Down arrow
@@ -343,20 +343,20 @@
 
   (testing "Shift+Tab opens command completions selecting the last item"
     (let [m (util/apply-updates (util/fresh-model)
-              [[:input {:key :key/colon :char \:}]
-               [:input :key/shift-tab]])]
+                                [[:input {:key :key/colon :char \:}]
+                                 [:input :key/shift-tab]])]
       (is (true? (:completing? m)))
       (is (= (dec (count (:completions m))) (:completion-idx m)))))
 
   (testing "Enter on bare :theme opens theme picker instead of executing"
     (let [m (util/apply-updates (util/fresh-model)
-              [[:input {:key :key/colon :char \:}]
-               [:input {:key nil :char \t}]
-               [:input {:key :key/h :char \h}]
-               [:input {:key :key/e :char \e}]
-               [:input {:key nil :char \m}]
-               [:input {:key :key/e :char \e}]
-               [:input :key/enter]])]
+                                [[:input {:key :key/colon :char \:}]
+                                 [:input {:key nil :char \t}]
+                                 [:input {:key :key/h :char \h}]
+                                 [:input {:key :key/e :char \e}]
+                                 [:input {:key nil :char \m}]
+                                 [:input {:key :key/e :char \e}]
+                                 [:input :key/enter]])]
       (is (util/mode-is? m :command))
       (is (= ":theme " (:command-buf m)))
       (is (true? (:completing? m)))))
@@ -364,16 +364,16 @@
   (testing "Enter on bare :add-repo opens repo picker instead of executing"
     (with-redefs [pr-sync/get-configured-repos (fn [] ["acme/local"])]
       (let [m (util/apply-updates (util/fresh-model)
-                [[:input {:key :key/colon :char \:}]
-                 [:input {:key :key/a :char \a}]
-                 [:input {:key :key/d :char \d}]
-                 [:input {:key :key/d :char \d}]
-                 [:input {:key nil :char \-}]
-                 [:input {:key :key/r :char \r}]
-                 [:input {:key :key/e :char \e}]
-                 [:input {:key nil :char \p}]
-                 [:input {:key :key/o :char \o}]
-                 [:input :key/enter]])]
+                                  [[:input {:key :key/colon :char \:}]
+                                   [:input {:key :key/a :char \a}]
+                                   [:input {:key :key/d :char \d}]
+                                   [:input {:key :key/d :char \d}]
+                                   [:input {:key nil :char \-}]
+                                   [:input {:key :key/r :char \r}]
+                                   [:input {:key :key/e :char \e}]
+                                   [:input {:key nil :char \p}]
+                                   [:input {:key :key/o :char \o}]
+                                   [:input :key/enter]])]
         (is (util/mode-is? m :command))
         (is (= ":add-repo " (:command-buf m)))
         (is (true? (:completing? m)))

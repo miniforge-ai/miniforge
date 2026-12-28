@@ -54,8 +54,8 @@
      (llm/governed-client
       (llm/create-client {:backend backend
                           exec-key (capsule-exec/capsule-exec-fn {:execute! execute! :copy-to! (fn [& _] {:ok? true})
-                                                         :executor ::executor :env-id "env-1"
-                                                         :workdir "/workspace"})})))))
+                                                                  :executor ::executor :env-id "env-1"
+                                                                  :workdir "/workspace"})})))))
 
 (deftest ^{:stratum 0} test-an-http-backend-is-not-refused
   (testing "given a governed HTTP backend client → no refusal: it starts no process"
@@ -140,8 +140,8 @@
                        {:ok? true :data {:stdout (completion/mock-claude-output "ok" 0) :stderr "" :exit-code 0}})
             client (llm/create-client {:backend :claude
                                        :exec-fn (capsule-exec/capsule-exec-fn {:execute! execute! :copy-to! (fn [& _] {:ok? true})
-                                                                      :executor ::executor :env-id "env-1"
-                                                                      :workdir "/workspace"})})
+                                                                               :executor ::executor :env-id "env-1"
+                                                                               :workdir "/workspace"})})
             {:keys [response starts]} (run-recorded client :complete)]
         (is (= ["ok" "claude" []] [(:content response) (some #{"claude"} (first @executed)) starts]))))))
 

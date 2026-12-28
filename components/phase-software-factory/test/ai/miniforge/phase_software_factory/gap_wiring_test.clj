@@ -33,23 +33,23 @@
     (is (= [{:type :review-blocking
              :payload {:severity :blocking :description "d" :file "f.clj"}}]
            (gap-wiring/review-signals
-             {:review/issues [{:severity :blocking :description "d" :file "f.clj"}
-                              {:severity :warning :description "w"}]
-              :review/blocking-issues ["d"]}))))
+            {:review/issues [{:severity :blocking :description "d" :file "f.clj"}
+                             {:severity :warning :description "w"}]
+             :review/blocking-issues ["d"]}))))
   (testing "string fallback when no map-shaped issues exist"
     (is (= [{:type :review-blocking :payload "gate says no"}]
            (gap-wiring/review-signals
-             {:review/blocking-issues ["gate says no"]})))))
+            {:review/blocking-issues ["gate says no"]})))))
 
 (deftest ^{:stratum 0} gate-signals-read-the-namespaced-keys-only
   (is (= [{:type :gate-failure
            :payload {:reason/code :reason/gate-check-failed :reason/detail "x"}}]
          (gap-wiring/gate-signals
-           {:phase/status :failed
-            :phase/gate-errors [{:reason/code :reason/gate-check-failed
-                                 :reason/detail "x"}]
+          {:phase/status :failed
+           :phase/gate-errors [{:reason/code :reason/gate-check-failed
+                                :reason/detail "x"}]
             ;; the bare key is leave-clobbered and must be ignored
-            :status :completed})))
+           :status :completed})))
   (is (nil? (gap-wiring/gate-signals {:phase/status :completed
                                       :phase/gate-errors []}))))
 
@@ -59,9 +59,9 @@
             :payload {:anomaly/category :anomalies.review/needs-decomposition
                       :anomaly/message "m"}}
            (gap-wiring/terminal-signal
-             {:error {:message "m"
-                      :anomaly/category :anomalies.review/needs-decomposition
-                      :anomaly/message "m"}}))))
+            {:error {:message "m"
+                     :anomaly/category :anomalies.review/needs-decomposition
+                     :anomaly/message "m"}}))))
   (testing "implement's plain error map (no category)"
     (is (= {:type :terminal-anomaly
             :payload {:anomaly/category nil :anomaly/message "agent failed"}}
@@ -78,8 +78,8 @@
   "Fresh temp checkpoint root for one test run."
   []
   (str (java.nio.file.Files/createTempDirectory
-         "gap-wiring-test-"
-         (into-array java.nio.file.attribute.FileAttribute []))))
+        "gap-wiring-test-"
+        (into-array java.nio.file.attribute.FileAttribute []))))
 
 (defn- ^{:stratum 0} run-ctx
   "Execution-context fragment shaped like the runner's real ctx at phase

@@ -308,8 +308,8 @@
                 :success (:result processed)
                 :escalate (:result processed)
                 :continue (recur (rest remaining-strategies)
-                                (inc attempt)
-                                (conj results repair-result))))
+                                 (inc attempt)
+                                 (conj results repair-result))))
             ;; Strategy can't handle these errors, skip to next
             (recur (rest remaining-strategies)
                    attempt

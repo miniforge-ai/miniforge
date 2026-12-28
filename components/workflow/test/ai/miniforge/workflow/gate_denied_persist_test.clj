@@ -80,26 +80,26 @@
   ([gates artifact]
    (governed-phase! phase-test-support/runner-test-implement gates artifact {}))
   ([phase gates artifact extra]
-  (let [cmds    (atom [])
-        exec!   (fn [cmd]
-                  (swap! cmds conj (if (string? cmd) cmd (str/join " " cmd)))
-                  {:data {:stdout "abc123" :exit-code 0}})
-        wf      {:workflow/id :gate-denied-persist :workflow/version "1.0.0"
-                 :workflow/pipeline [{:phase phase}]}
-        context (assoc (ctx/create-context wf {:task "t"} {})
-                       :execution/mode :governed
-                       :execution/executor ::capsule
-                       :execution/environment-id "env-1"
-                       :execution/task-branch "task/x"
+   (let [cmds    (atom [])
+         exec!   (fn [cmd]
+                   (swap! cmds conj (if (string? cmd) cmd (str/join " " cmd)))
+                   {:data {:stdout "abc123" :exit-code 0}})
+         wf      {:workflow/id :gate-denied-persist :workflow/version "1.0.0"
+                  :workflow/pipeline [{:phase phase}]}
+         context (assoc (ctx/create-context wf {:task "t"} {})
+                        :execution/mode :governed
+                        :execution/executor ::capsule
+                        :execution/environment-id "env-1"
+                        :execution/task-branch "task/x"
                        ;; The gate decision must be persisted for an allowed
                        ;; phase to advance; this durable sink stands in for
                        ;; the file sink.
-                       :event-stream (events/create-event-stream
-                                      {:sinks [(events/durable-sink (fn [_event] nil))]}))]
-    (with-redefs [dag/persist-workspace! (fn [_ _ opts] (workspace/git-persist! exec! opts))
-                  host-reads/refusal (if (::guarded? extra) host-reads/refusal (constantly nil))]
-      (phase-step/execute-phase [(writer phase gates artifact)] (merge context (dissoc extra ::guarded?)) {} nil))
-    @cmds)))
+                        :event-stream (events/create-event-stream
+                                       {:sinks [(events/durable-sink (fn [_event] nil))]}))]
+     (with-redefs [dag/persist-workspace! (fn [_ _ opts] (workspace/git-persist! exec! opts))
+                   host-reads/refusal (if (::guarded? extra) host-reads/refusal (constantly nil))]
+       (phase-step/execute-phase [(writer phase gates artifact)] (merge context (dissoc extra ::guarded?)) {} nil))
+     @cmds)))
 
 ;------------------------------------------------------------------------------ Layer 2
 

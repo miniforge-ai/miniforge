@@ -161,60 +161,60 @@
   (let [test-url "https://api.example.com/"]
     (testing "2xx response → healthy"
       (is (healthy?
-            test-url
-            {:env no-proxy-env :http-client (stub-http-client {:status 200 :body ""})})))
+           test-url
+           {:env no-proxy-env :http-client (stub-http-client {:status 200 :body ""})})))
 
     (testing "4xx response → healthy (server reachable, just rejected the request)"
       (is (healthy?
-            test-url
-            {:env no-proxy-env :http-client (stub-http-client {:status 405 :body "Method Not Allowed"})}))
+           test-url
+           {:env no-proxy-env :http-client (stub-http-client {:status 405 :body "Method Not Allowed"})}))
       (is (healthy?
-            test-url
-            {:env no-proxy-env :http-client (stub-http-client {:status 401 :body "Unauthorized"})})))
+           test-url
+           {:env no-proxy-env :http-client (stub-http-client {:status 401 :body "Unauthorized"})})))
 
     (testing "5xx response → healthy (provider degraded but network is up)"
       (is (healthy?
-            test-url
-            {:env no-proxy-env :http-client (stub-http-client {:status 503 :body "Service Unavailable"})})))
+           test-url
+           {:env no-proxy-env :http-client (stub-http-client {:status 503 :body "Service Unavailable"})})))
 
     (testing "3xx redirect response → healthy"
       (is (healthy?
-            test-url
-            {:env no-proxy-env :http-client (stub-http-client {:status 301 :body ""
-                                             :headers {"Location" "https://elsewhere"}})})))))
+           test-url
+           {:env no-proxy-env :http-client (stub-http-client {:status 301 :body ""
+                                                              :headers {"Location" "https://elsewhere"}})})))))
 
 (deftest ^{:stratum 1} probe-network-treats-connection-failure-as-down-test
   (let [test-url "https://api.example.com/"]
     (testing ":error key (connection refused, DNS failure, etc.) → false"
       (is (true? (unreachable?
-                    test-url
-                    {:env no-proxy-env :http-client (stub-http-client
-                                    {:error (java.net.ConnectException. "Connection refused")})}))))
+                  test-url
+                  {:env no-proxy-env :http-client (stub-http-client
+                                                   {:error (java.net.ConnectException. "Connection refused")})}))))
 
     (testing "unknown-host exception → false"
       (is (true? (unreachable?
-                    test-url
-                    {:env no-proxy-env :http-client (stub-http-client
-                                    {:error (java.net.UnknownHostException. "no such host")})}))))
+                  test-url
+                  {:env no-proxy-env :http-client (stub-http-client
+                                                   {:error (java.net.UnknownHostException. "no such host")})}))))
 
     (testing "timeout exception → false"
       (is (true? (unreachable?
-                    test-url
-                    {:env no-proxy-env :http-client (stub-http-client
-                                    {:error (java.net.SocketTimeoutException. "timeout")})}))))
+                  test-url
+                  {:env no-proxy-env :http-client (stub-http-client
+                                                   {:error (java.net.SocketTimeoutException. "timeout")})}))))
 
     (testing "response missing :status field → false"
       (is (true? (unreachable?
-                    test-url
-                    {:env no-proxy-env :http-client (stub-http-client {:body "anomalous"})}))))
+                  test-url
+                  {:env no-proxy-env :http-client (stub-http-client {:body "anomalous"})}))))
 
     (testing "non-map response → false"
       (is (true? (unreachable?
-                    test-url
-                    {:env no-proxy-env :http-client (stub-http-client nil)})))
+                  test-url
+                  {:env no-proxy-env :http-client (stub-http-client nil)})))
       (is (true? (unreachable?
-                    test-url
-                    {:env no-proxy-env :http-client (stub-http-client "not-a-map")}))))))
+                  test-url
+                  {:env no-proxy-env :http-client (stub-http-client "not-a-map")}))))))
 
 (deftest ^{:stratum 1} probe-network-treats-thrown-exception-as-down-test
   ;; Regression for PR #1051 comment review: http-kit can surface
@@ -226,33 +226,33 @@
   (let [test-url "https://api.example.com/"]
     (testing "synchronous exception from the http-client → false"
       (is (true? (unreachable?
-                    test-url
-                    {:env no-proxy-env :http-client (throwing-http-client
-                                    (java.net.ConnectException. "Connection refused"))}))))
+                  test-url
+                  {:env no-proxy-env :http-client (throwing-http-client
+                                                   (java.net.ConnectException. "Connection refused"))}))))
 
     (testing "exception on @deref → false"
       (is (true? (unreachable?
-                    test-url
-                    {:env no-proxy-env :http-client (throwing-on-deref-http-client
-                                    (java.net.SocketTimeoutException. "timeout"))}))))
+                  test-url
+                  {:env no-proxy-env :http-client (throwing-on-deref-http-client
+                                                   (java.net.SocketTimeoutException. "timeout"))}))))
 
     (testing "RuntimeException from either path → false (defensive)"
       (is (true? (unreachable?
-                    test-url
-                    {:env no-proxy-env :http-client (throwing-http-client
-                                    (RuntimeException. "DNS resolver crash"))})))
+                  test-url
+                  {:env no-proxy-env :http-client (throwing-http-client
+                                                   (RuntimeException. "DNS resolver crash"))})))
       (is (true? (unreachable?
-                    test-url
-                    {:env no-proxy-env :http-client (throwing-on-deref-http-client
-                                    (RuntimeException. "wat"))}))))))
+                  test-url
+                  {:env no-proxy-env :http-client (throwing-on-deref-http-client
+                                                   (RuntimeException. "wat"))}))))))
 
 ;------------------------------------------------------------------------------ Request shape
 (deftest ^{:stratum 1} probe-network-sends-head-request-test
   (testing "probe uses HEAD method against the URL it was given"
     (let [capture (atom {})]
       (nh/probe-network
-        "https://api.anthropic.com/"
-        {:env no-proxy-env :http-client (stub-http-client {:status 200} :capture capture)})
+       "https://api.anthropic.com/"
+       {:env no-proxy-env :http-client (stub-http-client {:status 200} :capture capture)})
       (is (= :head (get-in @capture [:last-request :method])))
       (is (= "https://api.anthropic.com/"
              (get-in @capture [:last-request :url]))
@@ -262,8 +262,8 @@
   (testing "default-probe-timeout-ms is propagated to the http-client"
     (let [capture (atom {})]
       (nh/probe-network
-        "https://api.example.com/"
-        {:env no-proxy-env :http-client (stub-http-client {:status 200} :capture capture)})
+       "https://api.example.com/"
+       {:env no-proxy-env :http-client (stub-http-client {:status 200} :capture capture)})
       (is (= nh/default-probe-timeout-ms
              (get-in @capture [:last-request :timeout]))))))
 
@@ -271,9 +271,9 @@
   (testing ":timeout-ms in opts overrides the default"
     (let [capture (atom {})]
       (nh/probe-network
-        "https://api.example.com/"
-        {:timeout-ms  500
-         :http-client (stub-http-client {:status 200} :capture capture)})
+       "https://api.example.com/"
+       {:timeout-ms  500
+        :http-client (stub-http-client {:status 200} :capture capture)})
       (is (= 500 (get-in @capture [:last-request :timeout]))))))
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -285,35 +285,35 @@
             :let [refused (tls-failure failure)]]
       (testing (str "TLS handshake refused for " (name kind) " in :error → :probe-untrusted")
         (is (untrusted?
-              test-url
-              {:env no-proxy-env :http-client (stub-http-client {:error refused})})))
+             test-url
+             {:env no-proxy-env :http-client (stub-http-client {:error refused})})))
 
       (testing (str "TLS handshake refused for " (name kind) ", thrown → :probe-untrusted")
         (is (untrusted?
-              test-url
-              {:env no-proxy-env :http-client (throwing-http-client refused)}))
+             test-url
+             {:env no-proxy-env :http-client (throwing-http-client refused)}))
         (is (untrusted?
-              test-url
-              {:env no-proxy-env :http-client (throwing-on-deref-http-client refused)}))))
+             test-url
+             {:env no-proxy-env :http-client (throwing-on-deref-http-client refused)}))))
 
     (testing "a certificate failure outside a TLS handshake is not a trust failure"
       (let [bare (:no-trust-anchor (certificate-failures))]
         (is (unreachable?
-              test-url
-              {:env no-proxy-env :http-client (stub-http-client {:error bare})}))))))
+             test-url
+             {:env no-proxy-env :http-client (stub-http-client {:error bare})}))))))
 
 (deftest ^{:stratum 2} probe-network-keeps-handshake-drops-unreachable-test
   (let [test-url "https://api.example.com/"]
     (doseq [[kind failure] (handshake-drops)]
       (testing (str "TLS handshake cut short by " (name kind) " → :unreachable")
         (is (unreachable?
-              test-url
-              {:env no-proxy-env :http-client (stub-http-client {:error failure})}))
+             test-url
+             {:env no-proxy-env :http-client (stub-http-client {:error failure})}))
         (is (unreachable?
-              test-url
-              {:env no-proxy-env :http-client (throwing-http-client failure)}))))
+             test-url
+             {:env no-proxy-env :http-client (throwing-http-client failure)}))))
 
     (testing "a cause chain that loops back on itself ends → :unreachable"
       (is (unreachable?
-            test-url
-            {:env no-proxy-env :http-client (stub-http-client {:error (cyclic-failure)})})))))
+           test-url
+           {:env no-proxy-env :http-client (stub-http-client {:error (cyclic-failure)})})))))

@@ -101,7 +101,7 @@
 (defn ^{:stratum 1} reserve! [authority predecessor plan options]
   (let [{:keys [acting request attempt config provision-grant spend-grant]} plan]
     ((:reserve-successor! authority) (:placement/id predecessor) acting request attempt config
-     (:grant/id provision-grant) (:grant/id spend-grant) (launch-for plan options))))
+                                     (:grant/id provision-grant) (:grant/id spend-grant) (launch-for plan options))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -121,10 +121,10 @@
         (is (= :anomalies.job-control/not-dispatched
                (anomaly/subtype (fence/read-fence! environment job))))
         (with-redefs [durability/publish-bytes! (fn [tmp bytes place!]
-                                                 (when (str/includes? (String. ^bytes bytes "UTF-8") ":stop/target-digest")
-                                                   (deliver entered true)
-                                                   (deref release fixture/deref-wait-ms false))
-                                                 (publish! tmp bytes place!))]
+                                                  (when (str/includes? (String. ^bytes bytes "UTF-8") ":stop/target-digest")
+                                                    (deliver entered true)
+                                                    (deref release fixture/deref-wait-ms false))
+                                                  (publish! tmp bytes place!))]
           (let [stop (future (fence/fence! environment job))]
             (try
               (is (true? (deref entered fixture/deref-wait-ms false)))
@@ -187,11 +187,11 @@
             outage (anomaly/anomaly :unavailable "fixture stop publication interrupted" {})]
         (approve-and-settle! environment authority source)
         (with-redefs [durability/publish-bytes! (fn [tmp bytes place!]
-                                                 (cond
-                                                   @interrupted? outage
-                                                   (str/includes? (String. ^bytes bytes "UTF-8") ":stop/target-digest")
-                                                   (do (reset! interrupted? true) outage)
-                                                   :else (publish! tmp bytes place!)))]
+                                                  (cond
+                                                    @interrupted? outage
+                                                    (str/includes? (String. ^bytes bytes "UTF-8") ":stop/target-digest")
+                                                    (do (reset! interrupted? true) outage)
+                                                    :else (publish! tmp bytes place!)))]
           (is (anomaly/anomaly? (fence/fence! environment job))))
         (is @interrupted?)
         (is (anomaly/anomaly? (reserve! (authority-for options) source next-plan options)))
@@ -214,11 +214,11 @@
             publish! durability/publish-bytes!
             outage (anomaly/anomaly :unavailable "fixture outcome publication interrupted" {})]
         (with-redefs [durability/publish-bytes! (fn [tmp bytes place!]
-                                                 (cond
-                                                   @interrupted? outage
-                                                   (str/includes? (String. ^bytes bytes "UTF-8") ":placement/outcome :cancelled")
-                                                   (do (reset! interrupted? true) outage)
-                                                   :else (publish! tmp bytes place!)))]
+                                                  (cond
+                                                    @interrupted? outage
+                                                    (str/includes? (String. ^bytes bytes "UTF-8") ":placement/outcome :cancelled")
+                                                    (do (reset! interrupted? true) outage)
+                                                    :else (publish! tmp bytes place!)))]
           (is (anomaly/anomaly? (fence/fence! environment job)))
           (is (anomaly/anomaly? (fence/read-fence! environment job))))
         (is @interrupted?)
@@ -259,8 +259,8 @@
           (if (= :model-claim interruption)
             (let [dispatch! env/model-dispatch!]
               (with-redefs [env/model-dispatch! (fn [& args]
-                                                 (is (= :cancelled (:placement/outcome (fence/fence! environment job))))
-                                                 (apply dispatch! args))]
+                                                  (is (= :cancelled (:placement/outcome (fence/fence! environment job))))
+                                                  (apply dispatch! args))]
                 (is (anomaly/anomaly? (model/invoke! (:ports authority) fixture/profile token request)))))
             (do
               (with-redefs [durability/publish-bytes!
@@ -325,8 +325,8 @@
                                                                   (let [handoff ((:supervised-placement! authority) (:control/run-id binding) 1)
                                                                         stale-id (hash/content-hash :stale)]
                                                                     (apply! (cond-> handoff @stale?
-                                                                              (assoc :placement/id stale-id)
-                                                                              @stale? (assoc-in [:placement/request :environment/placement-id] stale-id)))))})
+                                                                                    (assoc :placement/id stale-id)
+                                                                                    @stale? (assoc-in [:placement/request :environment/placement-id] stale-id)))))})
             apply! (:apply-provider-control! ports) read! (:read-control-proof! ports)
             dispatched (atom 0)]
         (is (nil? (read! first-control)))
@@ -336,8 +336,8 @@
         (is (nil? (read! first-control)))
         (reset! stale? false)
         (with-redefs [env/cancel! (fn [& _]
-                                   (swap! dispatched inc)
-                                   (throw (ex-info "Fixture lost native stop reply" {})))]
+                                    (swap! dispatched inc)
+                                    (throw (ex-info "Fixture lost native stop reply" {})))]
           (is (thrown? clojure.lang.ExceptionInfo (apply! first-control))))
         (is (= 1 @dispatched))
         (is (true? ((:record-placement-outcome! authority) (:placement/id source) :cancelled)))
@@ -377,13 +377,13 @@
             lost? (atom false) publish! durability/publish-bytes!
             outage (anomaly/anomaly :unavailable "fixture intent publication interrupted" {})]
         (with-redefs [durability/publish-bytes! (fn [tmp bytes place!]
-                                                 (let [encoded (String. ^bytes bytes "UTF-8")]
-                                                   (cond
-                                                     @lost? outage
-                                                     (and (str/includes? encoded ":worker-model/placement ")
-                                                          (str/includes? encoded ":placement/acting"))
-                                                     (do (reset! lost? true) outage)
-                                                     :else (publish! tmp bytes place!))))]
+                                                  (let [encoded (String. ^bytes bytes "UTF-8")]
+                                                    (cond
+                                                      @lost? outage
+                                                      (and (str/includes? encoded ":worker-model/placement ")
+                                                           (str/includes? encoded ":placement/acting"))
+                                                      (do (reset! lost? true) outage)
+                                                      :else (publish! tmp bytes place!))))]
           (is (anomaly/anomaly? (root-placement! authority plan options)))
           (is @lost?)
           (let [result (fence/read-root-fence! environment job)]
@@ -414,11 +414,11 @@
             lost? (atom false) publish! durability/publish-bytes!
             outage (anomaly/anomaly :unavailable "fixture lease publication interrupted" {})]
         (with-redefs [durability/publish-bytes! (fn [tmp bytes place!]
-                                                 (cond
-                                                   @lost? outage
-                                                   (str/includes? (String. ^bytes bytes "UTF-8") ":placement/lease")
-                                                   (do (reset! lost? true) outage)
-                                                   :else (publish! tmp bytes place!)))]
+                                                  (cond
+                                                    @lost? outage
+                                                    (str/includes? (String. ^bytes bytes "UTF-8") ":placement/lease")
+                                                    (do (reset! lost? true) outage)
+                                                    :else (publish! tmp bytes place!)))]
           (is (anomaly/anomaly? ((:record-placement-lease! authority) id lease binding))))
         (is @lost?)
         (let [handoff ((:supervised-placement! authority) (:stop/run-id job) 1)]

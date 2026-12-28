@@ -298,7 +298,7 @@
                  (nil? artifact)
                  (seq worktree-artifacts))
         (parsing/emit-system-message! :info/mcp-artifact-skipped
-                              (or workdir "<no-workdir>")))
+                                      (or workdir "<no-workdir>")))
       ;; Hard-failure WARN: neither submission channel produced an artifact
       ;; and the session wrote no role file.
       (when (and (:explicit-workdir? session)
@@ -599,24 +599,24 @@
         moved? (and (or (seq files) roles) (config-root-moved? session))]
     ;; Clean up injected MCP entries from project-scoped config files
     (try+
-     (doseq [path files
-             :when (not (or moved? (linked-config? (:config-root session) path)))]
-       (when-not (some->> (get (:mcp-config-restore session) path)
-                          (cli-config/restore-config! path))
-         (cleanup-codex-mcp-config! path)))
+      (doseq [path files
+              :when (not (or moved? (linked-config? (:config-root session) path)))]
+        (when-not (some->> (get (:mcp-config-restore session) path)
+                           (cli-config/restore-config! path))
+          (cleanup-codex-mcp-config! path)))
      ;; After the configs: a role link may lead to one, which the config
      ;; cleanup must see as the session left it. In `finally`, so a config
      ;; the cleanup cannot read leaves no session role file behind.
-     (finally
-       (when-not moved?
-         (some->> roles (readers/restore-role-files! (:workdir session))))))
+      (finally
+        (when-not moved?
+          (some->> roles (readers/restore-role-files! (:workdir session))))))
     ;; A moved root that is the session directory is no longer ours: a
     ;; link or an empty directory there is removed, any other is left.
     (try+
-     (if (and (= (:dir session) (:config-root session)) (config-root-moved? session))
-       (fs/delete-if-exists (:dir session))
-       (fs/delete-tree (:dir session)))
-     (catch Object _ nil))
+      (if (and (= (:dir session) (:config-root session)) (config-root-moved? session))
+        (fs/delete-if-exists (:dir session))
+        (fs/delete-tree (:dir session)))
+      (catch Object _ nil))
     (when moved?
       (let [message (msg/t :artifact-session/config-root-moved {:root (:config-root session)})]
         (binding [*out* *err*] (println message))
@@ -793,13 +793,13 @@
    A governed session whose session files were not written returns its
    refusal as `:llm-result` without calling `body-fn` or reading anything."
   [context body-fn]
-    (if (governed? context)
-      (let [session (-> (apply create-capsule-session! (governed-session-args context))
-                        (assoc :role (:agent/role context))
-                        write-capsule-mcp-config!)]
-        (if (:refusal session)
-          (refused-session-result session)
-          (run-session session body-fn read-capsule-session-outputs cleanup-capsule-session! :capsule)))
+  (if (governed? context)
+    (let [session (-> (apply create-capsule-session! (governed-session-args context))
+                      (assoc :role (:agent/role context))
+                      write-capsule-mcp-config!)]
+      (if (:refusal session)
+        (refused-session-result session)
+        (run-session session body-fn read-capsule-session-outputs cleanup-capsule-session! :capsule)))
     (let [workdir (:execution/worktree-path context)
           session (-> (if workdir
                         (create-session! {:workdir workdir

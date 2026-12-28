@@ -91,7 +91,7 @@
      `:files-skipped` lists each as {:path :reason}."
   [repo-root]
   (when-let [tree-sha (scanner-git/tree-sha repo-root)]
-    (when-let [blobs (scanner-git/blob-entries repo-root)]
+    (when-let [blobs (scanner-git/blob-entries repo-root tree-sha)]
       (let [skipped (into [] (keep (fn [{:keys [path]}]
                                      (when-let [reason (skip-reason repo-root path)]
                                        {:path path :reason reason})))

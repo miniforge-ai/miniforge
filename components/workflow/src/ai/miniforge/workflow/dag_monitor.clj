@@ -89,16 +89,16 @@
          (map (fn [{:keys [pr-number task-id]}]
                 [pr-number
                  (pr-lifecycle/create-controller
-                   dag-id run-id task-id
-                   {:task/id task-id
-                    :task/title (str "Task " (when task-id (subs (str task-id) 0 8)))}
-                   :worktree-path (:worktree-path context)
-                   :event-bus event-bus
-                   :logger (:logger context)
-                   :generate-fn (:generate-fn context)
-                   :merge-policy (:merge-policy context)
-                   :resolve-fn resolve-fn
-                   :max-fix-iterations (get context :max-fix-iterations 5))]))
+                  dag-id run-id task-id
+                  {:task/id task-id
+                   :task/title (str "Task " (when task-id (subs (str task-id) 0 8)))}
+                  :worktree-path (:worktree-path context)
+                  :event-bus event-bus
+                  :logger (:logger context)
+                  :generate-fn (:generate-fn context)
+                  :merge-policy (:merge-policy context)
+                  :resolve-fn resolve-fn
+                  :max-fix-iterations (get context :max-fix-iterations 5))]))
          (into {}))))
 
 (defn ^{:stratum 0} build-monitor-result
@@ -146,7 +146,7 @@
                            :data {:pr-number pr-num
                                   :error (.getMessage e)}}))
               (pr-train/fail-merge manager train-id pr-num
-                                    (.getMessage e)))))))))
+                                   (.getMessage e)))))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

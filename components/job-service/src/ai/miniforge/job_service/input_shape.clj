@@ -30,7 +30,7 @@
   (cond
     (instance? Pattern node) (.pattern ^Pattern node)
     (map? node) (update-keys (cond-> node
-                              (vector? (:items node)) (assoc :minItems (count (:items node))))
+                               (vector? (:items node)) (assoc :minItems (count (:items node))))
                              #(if (keyword? %) (name %) %))
     :else node))
 

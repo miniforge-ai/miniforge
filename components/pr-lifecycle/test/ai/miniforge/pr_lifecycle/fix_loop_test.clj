@@ -143,7 +143,7 @@
                       (dag/ok {:reply-posted true :resolved false}))]
         (let [ctx {:fix/comment-id 789 :fix/parent-pr-number 123}
               result (fix/resolve-comment-thread "/tmp" ctx 456 nil
-                                                  :auto-resolve false)]
+                                                 :auto-resolve false)]
           (is (dag/ok? result))
           (is (= [:auto-resolve false] (take-last 2 @call))))))))
 
@@ -192,7 +192,7 @@
     (let [failure {:type :ci-failure :summary "test failures"}
           prev [{:attempt 1 :error "first try failed"}]
           ctx (fix/create-fix-context test-task test-pr-info failure
-                                       :previous-fixes prev)]
+                                      :previous-fixes prev)]
       (is (= prev (:fix/previous-fixes ctx))))))
 
 (deftest ^{:stratum 1} create-fix-context-comment-metadata-test

@@ -125,19 +125,19 @@
   "{:output o} for usable scenario output, else {:failure f}."
   [gate scenario]
   (try+
-   (let [output   (scenario)
-         problems (verdict/output-problems gate output)]
-     (if problems
-       {:failure {:error/kind    :scenario/invalid-output
-                  :error/message (msg/t :criterion/scenario-invalid
-                                        {:problems (str/join "; " problems)})}}
-       {:output output}))
-   (catch thrown-value? _
-     {:failure (thrown-failure (:throwable &throw-context))})
-   (catch Exception e
-     {:failure (thrown-failure e)})
-   (catch AssertionError e
-     {:failure (thrown-failure e)})))
+    (let [output   (scenario)
+          problems (verdict/output-problems gate output)]
+      (if problems
+        {:failure {:error/kind    :scenario/invalid-output
+                   :error/message (msg/t :criterion/scenario-invalid
+                                         {:problems (str/join "; " problems)})}}
+        {:output output}))
+    (catch thrown-value? _
+      {:failure (thrown-failure (:throwable &throw-context))})
+    (catch Exception e
+      {:failure (thrown-failure e)})
+    (catch AssertionError e
+      {:failure (thrown-failure e)})))
 
 (defn- ^{:stratum 1} assemble-report
   "The report for one run; passing rows pass only on pinned evidence."
@@ -185,14 +185,14 @@
         (if-not (m/validate schema/Report report)
           {:report report :invalid-report (pr-str (me/humanize (m/explain schema/Report report)))}
           (try+
-           (let [written (writer/write-report! out-dir report)]
-             (if (anomaly/anomaly? written)
-               {:report report :write-failure (:anomaly/message written)}
-               {:report report :paths written}))
-           (catch thrown-value? _
-             {:report report :write-failure (write-failure-message (:throwable &throw-context))})
-           (catch Exception e
-             {:report report :write-failure (write-failure-message e)})))))))
+            (let [written (writer/write-report! out-dir report)]
+              (if (anomaly/anomaly? written)
+                {:report report :write-failure (:anomaly/message written)}
+                {:report report :paths written}))
+            (catch thrown-value? _
+              {:report report :write-failure (write-failure-message (:throwable &throw-context))})
+            (catch Exception e
+              {:report report :write-failure (write-failure-message e)})))))))
 
 (comment
   (run-gate! {:gate/id :fixture/gate :gate/title "Fixture"

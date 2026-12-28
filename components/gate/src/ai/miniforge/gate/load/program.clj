@@ -427,9 +427,9 @@
                     'timed-out-report timed-out-report
                     'misnamed-message (messages/t :load/misnamed)]
         program    (readable-str (list 'do
-                                           (list 'clojure.core/in-ns (list 'quote runner-ns))
-                                           (list 'clojure.core/refer ''clojure.core)
-                                           (list 'let bindings load-program)))]
+                                       (list 'clojure.core/in-ns (list 'quote runner-ns))
+                                       (list 'clojure.core/refer ''clojure.core)
+                                       (list 'let bindings load-program)))]
     ["sh" "-c" script "sh" program]))
 
 (defn ^{:stratum 2} outcome->result

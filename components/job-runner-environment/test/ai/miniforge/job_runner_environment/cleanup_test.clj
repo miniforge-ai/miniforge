@@ -39,7 +39,7 @@
                    :revoke-credential! revoke!
                    :finish-placement! (fn [& _] (swap! events conj :settle) true)}
         result (with-redefs [env/pin-lease-controller (fn [c _] c)
-                              env/release! (fn [& _]
+                             env/release! (fn [& _]
                                             (swap! threads conj (Thread/currentThread))
                                             (swap! events conj :release)
                                             {:call/outcome :outcome/applied})]
@@ -70,8 +70,8 @@
     (let [releases (atom 0)
           settled (atom false)
           authority {:lease-store-pin! (constantly {})
-                   :close-placement! (constantly {})
-                   :revoke-credential! (constantly true)
+                     :close-placement! (constantly {})
+                     :revoke-credential! (constantly true)
                      :finish-placement! (fn [& _] (reset! settled true))}]
       (with-redefs [env/pin-lease-controller (fn [c _] c)
                     env/placement-deleted? (constantly deleted?)
@@ -85,7 +85,7 @@
                :lease/environment-uid "fixture" :lease/generation 1}
         calls (atom [])]
     (with-redefs [env/pin-lease-controller (fn [c _] c)
-                              env/release! (fn [_ acting received] (swap! calls conj [acting received]))]
+                  env/release! (fn [_ acting received] (swap! calls conj [acting received]))]
       (cleanup/release-partial! nil :fixture (anomaly/anomaly :fault "fixture partial acquire" {:environment/lease lease}))
       (cleanup/release-partial! nil :fixture (anomaly/anomaly :fault "fixture absent lease" {})))
     (is (= [[:fixture lease]] @calls))))

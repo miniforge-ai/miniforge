@@ -67,8 +67,8 @@
     (is (= spec (:kubernetes/pod-spec (phase/project-kubernetes-pod-volume-bindings spec))))
     (is (anomaly/anomaly? (phase/project-kubernetes-pod-volume-bindings changed)))
     (is (anomaly/anomaly?
-          (phase/project-kubernetes-pod-volume-bindings
-            (update-in spec ["containers" 0 "volumeDevices" 0] dissoc "devicePath"))))))
+         (phase/project-kubernetes-pod-volume-bindings
+          (update-in spec ["containers" 0 "volumeDevices" 0] dissoc "devicePath"))))))
 
 (deftest ^{:stratum 0} a-generated-looking-name-with-different-volume-content-stays-literal-test
   (let [name "kube-api-access-bcdfg"

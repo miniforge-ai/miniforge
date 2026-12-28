@@ -65,7 +65,7 @@
     (is (= :local (:execution/mode context)))
     (is (empty? (preparation/build-pipeline workflow)))
     (is (anomaly/anomaly?
-          (preparation/build-initial-context workflow {} {:execution-mode :governed} port)))))
+         (preparation/build-initial-context workflow {} {:execution-mode :governed} port)))))
 
 (deftest ^{:stratum 1} callbacks-preserve-order-and-caller-arguments
   (let [calls (atom [])
@@ -73,8 +73,8 @@
         interceptor {:config {:phase :verify}}
         result {:status :success}
         wrapped (callbacks/wrap-phase-callbacks
-                  nil {:on-phase-start (recording calls :caller-started nil)
-                       :on-phase-complete (recording calls :caller-completed nil)})]
+                 nil {:on-phase-start (recording calls :caller-started nil)
+                      :on-phase-complete (recording calls :caller-completed nil)})]
     (with-redefs [events/publish-phase-started! (recording calls :started nil)
                   events/start-phase-heartbeat! (recording calls :heartbeat-started :handle)
                   events/stop-phase-heartbeat! (recording calls :heartbeat-stopped nil)
@@ -83,8 +83,8 @@
       ((:on-phase-complete wrapped) context interceptor result)
       ((:stop-phase-heartbeats! wrapped)))
     (is (= [:started :heartbeat-started :caller-started
-             :heartbeat-stopped :completed :caller-completed]
-            (mapv first @calls)))
+            :heartbeat-stopped :completed :caller-completed]
+           (mapv first @calls)))
     (is (= [context interceptor] (second (nth @calls 2))))
     (is (= [context interceptor result] (second (last @calls))))))
 
@@ -95,7 +95,7 @@
                   iteration/execute-single-iteration
                   (fn [_ context _ _] (swap! calls inc) context)]
       (let [result (pipeline-loop/execute-pipeline-loop
-                     [{:phase :implement}] context {} (atom {}) 50)]
+                    [{:phase :implement}] context {} (atom {}) 50)]
         (is (= :failed (:execution/status result)))
         (is (= 2 @calls))
         (is (= :phase-retries-exhausted (-> result :execution/errors last :type)))))))
@@ -106,7 +106,7 @@
            ["HTTP 429 rate limit" :failed [:phase :persist]]]]
     (let [calls (atom [])
           context (assoc-in (stuck-context)
-                             [:execution/phase-results :implement :error :message] message)]
+                            [:execution/phase-results :implement :error :message] message)]
       (with-redefs [execution/execute-phase-step (recording calls :phase context)
                     environment/persist-workspace-at-phase-boundary! (recording calls :persist nil)
                     events/check-backend-health-at-boundary! (recording calls :health nil)]

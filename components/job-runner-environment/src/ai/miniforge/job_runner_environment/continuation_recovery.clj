@@ -19,7 +19,7 @@
     (and (inst? expiry) (<= (inst-ms expiry) (inst-ms ((env/model-clock environment)))))))
 
 (defn- ^{:stratum 0} launch! [{:keys [authority model-profile continuation-plan! continuation-ports!] :as runtime}
-                             cleanup! load! run-id inputs resources source accepted successor]
+                              cleanup! load! run-id inputs resources source accepted successor]
   (let [workflow (load!)
         planned (when (and workflow (not (anomaly/anomaly? workflow)))
                   (continuation-plan! workflow run-id inputs resources source accepted

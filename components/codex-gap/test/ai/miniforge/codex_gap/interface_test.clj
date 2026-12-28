@@ -64,8 +64,8 @@
   ;; clean runs. Same append/read machinery as the miss ledger, separate
   ;; file, so neither contaminates the other.
   (let [dir (str (java.nio.file.Files/createTempDirectory
-                   "codex-gap-test-"
-                   (into-array java.nio.file.attribute.FileAttribute [])))
+                  "codex-gap-test-"
+                  (into-array java.nio.file.attribute.FileAttribute [])))
         entry (gap/build-consultation-entry
                {:run-id "run-1" :phase :implement
                 :consultation {:status :pinned :pin-read? true
@@ -118,8 +118,8 @@
 
 (defn- ^{:stratum 0} temp-run-dir []
   (str (java.nio.file.Files/createTempDirectory
-         "codex-gap-test-"
-         (into-array java.nio.file.attribute.FileAttribute []))))
+        "codex-gap-test-"
+        (into-array java.nio.file.attribute.FileAttribute []))))
 
 (defn- ^{:stratum 0} report-over-runs
   "The bb codex-gap-report aggregation: every run's ledger is read, the
@@ -235,8 +235,8 @@
 
 (deftest ^{:stratum 1} ledger-round-trips-and-survives-corrupt-lines
   (let [dir (str (java.nio.file.Files/createTempDirectory
-                   "codex-gap-test-"
-                   (into-array java.nio.file.attribute.FileAttribute [])))
+                  "codex-gap-test-"
+                  (into-array java.nio.file.attribute.FileAttribute [])))
         e1 (gap/build-entry {:run-id "run-1" :phase :implement
                              :signal drift-signal
                              :situation "changing-one-side-of-a-boundary"
@@ -282,10 +282,10 @@
 
 (deftest ^{:stratum 1} ledger-write-failure-is-data-not-a-throw
   (let [r (gap/record-miss! "/dev/null/not-a-dir" (gap/build-entry
-                                                    {:run-id "x" :phase :implement
-                                                     :signal drift-signal :situation nil
-                                                     :consultation nil :bucket :uncovered
-                                                     :attribution nil}))]
+                                                   {:run-id "x" :phase :implement
+                                                    :signal drift-signal :situation nil
+                                                    :consultation nil :bucket :uncovered
+                                                    :attribution nil}))]
     (is (= :ledger-write-failed (:codex-gap/anomaly r)))))
 
 (deftest ^{:stratum 1} gap-report-is-a-vector-with-member-ids-and-no-scalar
@@ -406,8 +406,8 @@
 (deftest ^{:stratum 1} recorded-consultations-feed-the-coverage-rate
   ;; The bb codex-gap-report path: entries recorded per run, read back, reported.
   (let [dir (str (java.nio.file.Files/createTempDirectory
-                   "codex-gap-match-"
-                   (into-array java.nio.file.attribute.FileAttribute [])))]
+                  "codex-gap-match-"
+                  (into-array java.nio.file.attribute.FileAttribute [])))]
     (gap/record-consultation! dir pinned)
     (gap/record-consultation! dir (consultation :skipped :situation-ambiguous unmatched-situation))
     (let [consultations (:entries (gap/read-consultations dir))

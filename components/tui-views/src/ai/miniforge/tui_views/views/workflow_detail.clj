@@ -55,35 +55,35 @@
 
 (defn ^{:stratum 0} render-agent-output [agent output [cols rows]]
   (layout/box [cols rows]
-    {:title (if agent
-              (msg/t :workflow/agent-status-label
-                     {:agent (name (:agent agent))
-                      :status (name (:status agent :idle))})
-              (msg/t :workflow/agent-output))
-     :border :single :fg :default
-     :content-fn
-     (fn [[ic ir]]
-       (let [lines (if (seq output)
-                     (str/split-lines output)
-                     [(msg/t :workflow/waiting-for-agent-output)])
-             offset (max 0 (- (count lines) ir))]
-         (widget/scrollable [ic ir]
-           {:lines lines
-            :offset offset
-            :fg :default})))}))
+              {:title (if agent
+                        (msg/t :workflow/agent-status-label
+                               {:agent (name (:agent agent))
+                                :status (name (:status agent :idle))})
+                        (msg/t :workflow/agent-output))
+               :border :single :fg :default
+               :content-fn
+               (fn [[ic ir]]
+                 (let [lines (if (seq output)
+                               (str/split-lines output)
+                               [(msg/t :workflow/waiting-for-agent-output)])
+                       offset (max 0 (- (count lines) ir))]
+                   (widget/scrollable [ic ir]
+                                      {:lines lines
+                                       :offset offset
+                                       :fg :default})))}))
 
 (defn ^{:stratum 0} render-footer [[cols rows]]
   (layout/text [cols rows]
-    (msg/t :workflow/detail-footer)
-    {:fg :default}))
+               (msg/t :workflow/detail-footer)
+               {:fg :default}))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} format-phase-node [{:keys [phase status tokens cost-usd]}]
   (let [suffix (status-suffix status)
         metrics (str/join " " (keep identity
-                                     [(format-tokens tokens)
-                                      (format-cost cost-usd)]))]
+                                    [(format-tokens tokens)
+                                     (format-cost cost-usd)]))]
     {:label (str (name phase) suffix
                  (when (seq metrics) (str "  " metrics)))
      :depth 0
@@ -91,8 +91,8 @@
 
 (defn ^{:stratum 1} render-title-bar [wf detail [cols rows]]
   (let [metrics-parts (keep identity
-                             [(format-tokens (:tokens detail))
-                              (format-cost (:cost-usd detail))])
+                            [(format-tokens (:tokens detail))
+                             (format-cost (:cost-usd detail))])
         metrics-str (when (seq metrics-parts)
                       (str " │ " (str/join " " metrics-parts)))]
     (layout/text [cols rows]
@@ -107,14 +107,14 @@
 
 (defn ^{:stratum 2} render-phase-list [phases [cols rows]]
   (layout/box [cols rows]
-    {:title (msg/t :evidence/phases) :border :single :fg :default
-     :content-fn
-     (fn [[ic ir]]
-       (if (empty? phases)
-         (layout/text [ic ir] (msg/t :workflow/waiting-for-phases))
-         (widget/tree [ic ir]
-           {:nodes (mapv format-phase-node phases)
-            :selected 0})))}))
+              {:title (msg/t :evidence/phases) :border :single :fg :default
+               :content-fn
+               (fn [[ic ir]]
+                 (if (empty? phases)
+                   (layout/text [ic ir] (msg/t :workflow/waiting-for-phases))
+                   (widget/tree [ic ir]
+                                {:nodes (mapv format-phase-node phases)
+                                 :selected 0})))}))
 
 ;------------------------------------------------------------------------------ Layer 3
 
@@ -129,14 +129,14 @@
         agent (:current-agent detail)
         output (:agent-output detail)]
     (layout/split-v [cols rows] (/ 2.0 rows)
-      (fn [size] (render-title-bar wf detail size))
-      (fn [[c r]]
-        (layout/split-v [c r] (/ (- r 2.0) r)
-          (fn [[mc mr]]
-            (layout/split-h [mc mr] 0.35
-              (fn [size] (render-phase-list phases size))
-              (fn [size] (render-agent-output agent output size))))
-          render-footer)))))
+                    (fn [size] (render-title-bar wf detail size))
+                    (fn [[c r]]
+                      (layout/split-v [c r] (/ (- r 2.0) r)
+                                      (fn [[mc mr]]
+                                        (layout/split-h [mc mr] 0.35
+                                                        (fn [size] (render-phase-list phases size))
+                                                        (fn [size] (render-agent-output agent output size))))
+                                      render-footer)))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

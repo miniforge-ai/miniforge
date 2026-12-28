@@ -28,7 +28,7 @@
         existing (read! ledger source)]
     (cond
       (nil? existing) (anomaly/let-ok [accepted (record/verified! read-proof! candidate)
-                                      _ (store/write-entry! ledger key nil accepted)]
+                                       _ (store/write-entry! ledger key nil accepted)]
                         (confirm! ledger source accepted))
       (= :anomalies.worker-model/checkpoint-acceptance-conflict (anomaly/subtype existing)) existing
       (anomaly/anomaly? existing)

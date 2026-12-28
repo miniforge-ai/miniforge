@@ -62,7 +62,7 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (def ^{:stratum 2} base-pack (make-pack "base" [base-rule-a base-rule-b]
-                           :taxonomy-ref {:taxonomy/id :miniforge/dewey
-                                          :taxonomy/min-version "1.0.0"}))
+                                        :taxonomy-ref {:taxonomy/id :miniforge/dewey
+                                                       :taxonomy/min-version "1.0.0"}))
 
 (def ^{:stratum 2} extra-pack (make-pack "extra" [extra-rule-c]))

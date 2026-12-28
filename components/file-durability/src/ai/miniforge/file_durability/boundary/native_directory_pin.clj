@@ -24,8 +24,8 @@
 (defn ^{:stratum 1} open! [path until shutdown-ms]
   (if (deadline/live? until)
     (owned/call-with-release! (process/start! path)
-                             (partial process/release! path shutdown-ms)
-                             (partial bind! path until shutdown-ms))
+                              (partial process/release! path shutdown-ms)
+                              (partial bind! path until shutdown-ms))
     (boundary/unqualified-store path :storage/directory-descriptor)))
 
 (comment (satisfies? lease/DescriptorIdentity nil))

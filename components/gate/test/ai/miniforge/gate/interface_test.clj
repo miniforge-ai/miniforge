@@ -120,22 +120,22 @@
   (testing "no-secrets gate fails when secrets detected"
     ;; Pattern expects: password = "value" format
     (let [result (gate/check-gate :no-secrets
-                                   {:content "password = \"mysecretpassword123\""}
-                                   {})]
+                                  {:content "password = \"mysecretpassword123\""}
+                                  {})]
       (is (not (:passed? result))))))
 
 (deftest ^{:stratum 0} check-gate-plan-complete-valid-test
   (testing "plan-complete gate passes for complete plan"
     (let [result (gate/check-gate :plan-complete
-                                   {:plan {:steps [{:name "step1"}]}}
-                                   {})]
+                                  {:plan {:steps [{:name "step1"}]}}
+                                  {})]
       (is (:passed? result)))))
 
 (deftest ^{:stratum 0} check-gate-plan-complete-empty-test
   (testing "plan-complete gate fails for empty plan"
     (let [result (gate/check-gate :plan-complete
-                                   {:plan {:steps []}}
-                                   {})]
+                                  {:plan {:steps []}}
+                                  {})]
       (is (not (:passed? result))))))
 
 ;; ============================================================================
@@ -144,8 +144,8 @@
 (deftest ^{:stratum 0} check-gates-all-pass-test
   (testing "check-gates returns passed when all gates pass"
     (let [result (gate/check-gates [:syntax]
-                                    {:content "(+ 1 2)"}
-                                    {})]
+                                   {:content "(+ 1 2)"}
+                                   {})]
       (is (:passed? result))
       (is (empty? (:failed-gates result))))))
 
@@ -153,8 +153,8 @@
   (testing "check-gates returns failed when any gate fails"
     ;; Pattern expects: password = "value" format
     (let [result (gate/check-gates [:syntax :no-secrets]
-                                    {:content "password = \"secretpassword123\""}
-                                    {})]
+                                   {:content "password = \"secretpassword123\""}
+                                   {})]
       ;; Syntax passes but secrets fails
       (is (not (:passed? result)))
       (is (seq (:failed-gates result))))))
@@ -190,16 +190,16 @@
 (deftest ^{:stratum 0} check-gates-chain-all-pass-test
   (testing "check-gates-chain succeeds when all gates pass"
     (let [chain (gate/check-gates-chain [:syntax]
-                                         {:content "(+ 1 2)"}
-                                         {})]
+                                        {:content "(+ 1 2)"}
+                                        {})]
       (is (response/succeeded? chain))
       (is (= [:syntax] (response/operations chain))))))
 
 (deftest ^{:stratum 0} check-gates-chain-one-fails-test
   (testing "check-gates-chain fails when any gate fails"
     (let [chain (gate/check-gates-chain [:syntax :no-secrets]
-                                         {:content "password = \"secretpassword123\""}
-                                         {})]
+                                        {:content "password = \"secretpassword123\""}
+                                        {})]
       ;; Syntax passes but secrets fails
       (is (response/failed? chain))
       (is (= :no-secrets (:operation (response/first-failure chain))))
@@ -260,20 +260,20 @@
 (deftest ^{:stratum 0} check-gate-review-approved-via-decision-test
   (testing "review-approved gate passes when :review/decision is :approved"
     (let [result (gate/check-gate :review-approved
-                                   {:review/decision :approved}
-                                   {})]
+                                  {:review/decision :approved}
+                                  {})]
       (is (:passed? result))))
 
   (testing "review-approved gate passes when :review/decision is :conditionally-approved"
     (let [result (gate/check-gate :review-approved
-                                   {:review/decision :conditionally-approved}
-                                   {})]
+                                  {:review/decision :conditionally-approved}
+                                  {})]
       (is (:passed? result))))
 
   (testing "review-approved gate fails when :review/decision is :rejected"
     (let [result (gate/check-gate :review-approved
-                                   {:review/decision :rejected}
-                                   {})]
+                                  {:review/decision :rejected}
+                                  {})]
       (is (not (:passed? result)))
       (is (= :not-approved (get-in (first (:errors result)) [:type])))))
 

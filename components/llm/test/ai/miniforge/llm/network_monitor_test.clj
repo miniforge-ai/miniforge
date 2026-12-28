@@ -130,13 +130,13 @@
         probe-fn (probed (scripted-probe statuses) probe-count settled)
         on-drop (partial deliver settled)
         stop! (nm/start-network-monitor!
-                {:probe-url         test-probe-url
-                 :backend-key       :claude
-                 :probe-interval-ms fast-probe-interval-ms
-                 :failure-threshold fast-failure-threshold
-                 :probe-fn          probe-fn
-                 :on-drop           on-drop
-                 :logger            logger})
+               {:probe-url         test-probe-url
+                :backend-key       :claude
+                :probe-interval-ms fast-probe-interval-ms
+                :failure-threshold fast-failure-threshold
+                :probe-fn          probe-fn
+                :on-drop           on-drop
+                :logger            logger})
         outcome (deref settled probe-wait-ms ::timeout)
         drop-diagnostic (when (map? outcome) outcome)
         completed? (not= ::timeout outcome)]
@@ -150,12 +150,12 @@
   (testing "every probe returns :up → on-drop never called"
     (let [record (atom {:calls []})
           stop!  (nm/start-network-monitor!
-                   {:probe-url         "https://test.example.com/"
-                    :backend-key       :claude
-                    :probe-interval-ms fast-probe-interval-ms
-                    :failure-threshold fast-failure-threshold
-                    :probe-fn          (scripted-probe [:up :up :up :up :up :up])
-                    :on-drop           (record-call record nil)})]
+                  {:probe-url         "https://test.example.com/"
+                   :backend-key       :claude
+                   :probe-interval-ms fast-probe-interval-ms
+                   :failure-threshold fast-failure-threshold
+                   :probe-fn          (scripted-probe [:up :up :up :up :up :up])
+                   :on-drop           (record-call record nil)})]
       (try
         ;; Let the scheduler run through several probe cycles.
         (Thread/sleep (* fast-probe-interval-ms 10))
@@ -172,13 +172,13 @@
           ;; The first down increments to 1. The up resets to 0. Each
           ;; subsequent down increments anew; never reaches 3.
           stop! (nm/start-network-monitor!
-                  {:probe-url         "https://test.example.com/"
-                    :backend-key       :claude
-                   :probe-interval-ms fast-probe-interval-ms
-                   :failure-threshold fast-failure-threshold
-                   :probe-fn          (scripted-probe
-                                        [:down :up :down :down :up :up :up])
-                   :on-drop           (record-call record nil)})]
+                 {:probe-url         "https://test.example.com/"
+                  :backend-key       :claude
+                  :probe-interval-ms fast-probe-interval-ms
+                  :failure-threshold fast-failure-threshold
+                  :probe-fn          (scripted-probe
+                                      [:down :up :down :down :up :up :up])
+                  :on-drop           (record-call record nil)})]
       (try
         (Thread/sleep (* fast-probe-interval-ms 12))
         (is (empty? (:calls @record))
@@ -192,13 +192,13 @@
     (let [record (atom {:calls []})
           latch  (promise)
           stop!  (nm/start-network-monitor!
-                   {:probe-url         "https://test.example.com/"
-                    :backend-key       :claude
-                    :probe-interval-ms fast-probe-interval-ms
-                    :failure-threshold fast-failure-threshold
-                    :probe-fn          (scripted-probe [:down :down :down
-                                                        :down :down :down :down])
-                    :on-drop           (record-call record latch)})]
+                  {:probe-url         "https://test.example.com/"
+                   :backend-key       :claude
+                   :probe-interval-ms fast-probe-interval-ms
+                   :failure-threshold fast-failure-threshold
+                   :probe-fn          (scripted-probe [:down :down :down
+                                                       :down :down :down :down])
+                   :on-drop           (record-call record latch)})]
       (try
         ;; Wait for fire; give it generous margin (10x the minimum)
         (is (= :fired (wait-for-fire-or-timeout latch
@@ -218,12 +218,12 @@
     (let [record (atom {:calls []})
           latch  (promise)
           stop!  (nm/start-network-monitor!
-                   {:probe-url         "https://test.example.com/"
-                    :backend-key       :codex
-                    :probe-interval-ms fast-probe-interval-ms
-                    :failure-threshold fast-failure-threshold
-                    :probe-fn          (scripted-probe [:down :down :down])
-                    :on-drop           (record-call record latch)})]
+                  {:probe-url         "https://test.example.com/"
+                   :backend-key       :codex
+                   :probe-interval-ms fast-probe-interval-ms
+                   :failure-threshold fast-failure-threshold
+                   :probe-fn          (scripted-probe [:down :down :down])
+                   :on-drop           (record-call record latch)})]
       (try
         (wait-for-fire-or-timeout latch (* fast-probe-interval-ms 50))
         (let [diag (first (:calls @record))]
@@ -249,12 +249,12 @@
           throwing-probe (fn [_probe-url]
                            (throw (RuntimeException. "DNS failure")))
           stop!  (nm/start-network-monitor!
-                   {:probe-url         "https://test.example.com/"
-                    :backend-key       :claude
-                    :probe-interval-ms fast-probe-interval-ms
-                    :failure-threshold fast-failure-threshold
-                    :probe-fn          throwing-probe
-                    :on-drop           (record-call record latch)})]
+                  {:probe-url         "https://test.example.com/"
+                   :backend-key       :claude
+                   :probe-interval-ms fast-probe-interval-ms
+                   :failure-threshold fast-failure-threshold
+                   :probe-fn          throwing-probe
+                   :on-drop           (record-call record latch)})]
       (try
         (is (= :fired (wait-for-fire-or-timeout latch
                                                 (* fast-probe-interval-ms 50)))
@@ -268,12 +268,12 @@
   (testing "stop! invoked before the threshold is reached → on-drop never fires"
     (let [record (atom {:calls []})
           stop!  (nm/start-network-monitor!
-                   {:probe-url         "https://test.example.com/"
-                    :backend-key       :claude
-                    :probe-interval-ms fast-probe-interval-ms
-                    :failure-threshold fast-failure-threshold
-                    :probe-fn          (scripted-probe [:down :down :down])
-                    :on-drop           (record-call record nil)})]
+                  {:probe-url         "https://test.example.com/"
+                   :backend-key       :claude
+                   :probe-interval-ms fast-probe-interval-ms
+                   :failure-threshold fast-failure-threshold
+                   :probe-fn          (scripted-probe [:down :down :down])
+                   :on-drop           (record-call record nil)})]
       ;; Stop immediately — the daemon hasn't had time to complete a single
       ;; full probe interval, let alone three. on-drop must not fire.
       (stop!)
@@ -284,12 +284,12 @@
 (deftest ^{:stratum 1} stop!-is-idempotent-test
   (testing "calling stop! twice is a no-op the second time"
     (let [stop! (nm/start-network-monitor!
-                  {:probe-url         "https://test.example.com/"
-                    :backend-key       :claude
-                   :probe-interval-ms fast-probe-interval-ms
-                   :failure-threshold fast-failure-threshold
-                   :probe-fn          (scripted-probe [:up])
-                   :on-drop           (fn [_] nil)})]
+                 {:probe-url         "https://test.example.com/"
+                  :backend-key       :claude
+                  :probe-interval-ms fast-probe-interval-ms
+                  :failure-threshold fast-failure-threshold
+                  :probe-fn          (scripted-probe [:up])
+                  :on-drop           (fn [_] nil)})]
       (stop!)
       (is (nil? (stop!))
           "second stop! returns nil — does not throw"))))
@@ -298,67 +298,67 @@
 (deftest ^{:stratum 1} start-monitor-rejects-missing-probe-url-test
   (is (thrown? AssertionError
                (nm/start-network-monitor!
-                 {:backend-key       :claude
-                  :probe-interval-ms fast-probe-interval-ms
-                  :failure-threshold fast-failure-threshold
-                  :probe-fn          (scripted-probe [:up])
-                  :on-drop           (fn [_] nil)}))
+                {:backend-key       :claude
+                 :probe-interval-ms fast-probe-interval-ms
+                 :failure-threshold fast-failure-threshold
+                 :probe-fn          (scripted-probe [:up])
+                 :on-drop           (fn [_] nil)}))
       "no probe-url → assertion failure (programmer error per rule 005)")
   (is (thrown? AssertionError
                (nm/start-network-monitor!
-                 {:probe-url         ""
-                  :backend-key       :claude
-                  :probe-interval-ms fast-probe-interval-ms
-                  :failure-threshold fast-failure-threshold
-                  :probe-fn          (scripted-probe [:up])
-                  :on-drop           (fn [_] nil)}))
+                {:probe-url         ""
+                 :backend-key       :claude
+                 :probe-interval-ms fast-probe-interval-ms
+                 :failure-threshold fast-failure-threshold
+                 :probe-fn          (scripted-probe [:up])
+                 :on-drop           (fn [_] nil)}))
       "empty :probe-url is not a usable URL"))
 
 (deftest ^{:stratum 1} start-monitor-rejects-non-positive-interval-test
   (is (thrown? AssertionError
                (nm/start-network-monitor!
-                 {:probe-url         "https://test.example.com/"
-                    :backend-key       :claude
-                  :probe-interval-ms 0
-                  :failure-threshold fast-failure-threshold
-                  :probe-fn          (scripted-probe [:up])
-                  :on-drop           (fn [_] nil)})))
+                {:probe-url         "https://test.example.com/"
+                 :backend-key       :claude
+                 :probe-interval-ms 0
+                 :failure-threshold fast-failure-threshold
+                 :probe-fn          (scripted-probe [:up])
+                 :on-drop           (fn [_] nil)})))
   (is (thrown? AssertionError
                (nm/start-network-monitor!
-                 {:probe-url         "https://test.example.com/"
-                    :backend-key       :claude
-                  :probe-interval-ms -1
-                  :failure-threshold fast-failure-threshold
-                  :probe-fn          (scripted-probe [:up])
-                  :on-drop           (fn [_] nil)}))))
+                {:probe-url         "https://test.example.com/"
+                 :backend-key       :claude
+                 :probe-interval-ms -1
+                 :failure-threshold fast-failure-threshold
+                 :probe-fn          (scripted-probe [:up])
+                 :on-drop           (fn [_] nil)}))))
 
 (deftest ^{:stratum 1} start-monitor-rejects-non-positive-threshold-test
   (is (thrown? AssertionError
                (nm/start-network-monitor!
-                 {:probe-url         "https://test.example.com/"
-                    :backend-key       :claude
-                  :probe-interval-ms fast-probe-interval-ms
-                  :failure-threshold 0
-                  :probe-fn          (scripted-probe [:up])
-                  :on-drop           (fn [_] nil)})))
+                {:probe-url         "https://test.example.com/"
+                 :backend-key       :claude
+                 :probe-interval-ms fast-probe-interval-ms
+                 :failure-threshold 0
+                 :probe-fn          (scripted-probe [:up])
+                 :on-drop           (fn [_] nil)})))
   (is (thrown? AssertionError
                (nm/start-network-monitor!
-                 {:probe-url         "https://test.example.com/"
-                    :backend-key       :claude
-                  :probe-interval-ms fast-probe-interval-ms
-                  :failure-threshold -2
-                  :probe-fn          (scripted-probe [:up])
-                  :on-drop           (fn [_] nil)}))))
+                {:probe-url         "https://test.example.com/"
+                 :backend-key       :claude
+                 :probe-interval-ms fast-probe-interval-ms
+                 :failure-threshold -2
+                 :probe-fn          (scripted-probe [:up])
+                 :on-drop           (fn [_] nil)}))))
 
 (deftest ^{:stratum 1} start-monitor-rejects-non-fn-on-drop-test
   (is (thrown? AssertionError
                (nm/start-network-monitor!
-                 {:probe-url         "https://test.example.com/"
-                  :backend-key       :claude
-                  :probe-interval-ms fast-probe-interval-ms
-                  :failure-threshold fast-failure-threshold
-                  :probe-fn          (scripted-probe [:up])
-                  :on-drop           "not-a-fn"}))))
+                {:probe-url         "https://test.example.com/"
+                 :backend-key       :claude
+                 :probe-interval-ms fast-probe-interval-ms
+                 :failure-threshold fast-failure-threshold
+                 :probe-fn          (scripted-probe [:up])
+                 :on-drop           "not-a-fn"}))))
 
 ;------------------------------------------------------------------------------ Concurrent stop + threshold race (CAS regression)
 ;; Copilot review on PR #1053 flagged a race: the pre-fix worker
@@ -378,12 +378,12 @@
             ;; Probe-fn that immediately returns :down so the worker
             ;; reaches the threshold-check arm on its very first iteration.
             stop! (nm/start-network-monitor!
-                    {:probe-url         "https://test.example.com/"
-                     :backend-key       :claude
-                     :probe-interval-ms 1
-                     :failure-threshold 1
-                     :probe-fn          (scripted-probe [:down])
-                     :on-drop           (record-call record nil)})]
+                   {:probe-url         "https://test.example.com/"
+                    :backend-key       :claude
+                    :probe-interval-ms 1
+                    :failure-threshold 1
+                    :probe-fn          (scripted-probe [:down])
+                    :on-drop           (record-call record nil)})]
         ;; Race window: stop! and the first probe cycle both run.
         ;; With the CAS, exactly one wins.
         (stop!)
@@ -404,12 +404,12 @@
     (let [record (atom {:calls []})
           latch  (promise)
           stop!  (nm/start-network-monitor!
-                   {:probe-url         "https://test.example.com/"
-                    :backend-key       :claude
-                    :probe-interval-ms 5
-                    :failure-threshold 1
-                    :probe-fn          (scripted-probe (repeat 20 :down))
-                    :on-drop           (record-call record latch)})]
+                  {:probe-url         "https://test.example.com/"
+                   :backend-key       :claude
+                   :probe-interval-ms 5
+                   :failure-threshold 1
+                   :probe-fn          (scripted-probe (repeat 20 :down))
+                   :on-drop           (record-call record latch)})]
       (try
         (wait-for-fire-or-timeout latch 500)
         (Thread/sleep 50)

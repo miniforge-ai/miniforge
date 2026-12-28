@@ -25,8 +25,8 @@
             [ai.miniforge.dag-executor.result :as result]
             [ai.miniforge.gate.interface :as gate]
             [ai.miniforge.logging.interface :as log]
-   [ai.miniforge.phase.interface.boundary-commit :as boundary-commit]
-   [ai.miniforge.workflow.messages :as messages]
+            [ai.miniforge.phase.interface.boundary-commit :as boundary-commit]
+            [ai.miniforge.workflow.messages :as messages]
             [ai.miniforge.workflow.runner-environment :as env]))
 
 ;------------------------------------------------------------------------------ Layer 0

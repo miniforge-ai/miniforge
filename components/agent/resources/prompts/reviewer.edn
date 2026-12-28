@@ -129,6 +129,17 @@ You must output a structured review as a Clojure map:
      state the interrupted thread reads afterward must be written BEFORE the
      kill, or the reader can observe it unset (read race). Flag kill/interrupt
      calls that precede the state write they're supposed to make visible.
+   - **A read with no writer**: when the change adds a read of a map key,
+     a nested path or a value's shape from data the repository produces
+     elsewhere, find what writes it outside tests: search source and
+     resource files for the key with `context_grep` (one regex can cover
+     several keys). If nothing outside tests writes it, or the writer
+     uses another key, nesting or shape, the new code never runs outside its
+     tests. That is `:blocking` even when the tests pass, because a test
+     that builds its input by hand proves only its own shape. Name the
+     writer in the issue, or say that you found none. Input from outside
+     the repository, such as user config or an external API, has no writer
+     here, so this check does not apply to it.
 
 ## Severity Levels
 

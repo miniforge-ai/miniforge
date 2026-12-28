@@ -71,7 +71,7 @@
                           (merge {:event/dimension dimension :event/to to :event/at f/fixture-time} data)))))
 
 (defn ^{:stratum 1} with-service [root {:keys [audit-ready? effects proof runs workflow-result]
-         :or {workflow-result (constantly :completed)}} visit]
+                                        :or {workflow-result (constantly :completed)}} visit]
   (let [directory (assoc caller/conformance-scenario :directory/signing-keys f/fixture-keys)
         adapter (require-success (caller/signed-reference-adapter directory {:now (constantly f/fixture-time)}))
         backing (require-success (ledger/file-ledger root))

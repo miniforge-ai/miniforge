@@ -92,5 +92,5 @@
     _commit-r (git-sh worktree-path "commit" "-m" (commit-message applied-fixes))
     sha-r     (git-sh worktree-path "rev-parse" "HEAD")
     _push-r   (git-sh worktree-path "push")]
-   (dag/ok {:commit-sha (:output (:data sha-r))
-            :pushed?    true})))
+    (dag/ok {:commit-sha (:output (:data sha-r))
+             :pushed?    true})))

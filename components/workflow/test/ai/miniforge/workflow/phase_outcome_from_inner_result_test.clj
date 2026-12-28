@@ -63,17 +63,17 @@
 (deftest ^{:stratum 1} outer-completed-inner-failed-reports-failure
   (testing "inner :status :failed also propagates"
     (is (= :failure (:outcome (build {:name :x :status :completed
-                                       :result {:status :failed}}))))))
+                                      :result {:status :failed}}))))))
 
 (deftest ^{:stratum 1} outer-completed-inner-failure-reports-failure
   (testing "inner :status :failure also propagates (response/failure shape)"
     (is (= :failure (:outcome (build {:name :x :status :completed
-                                       :result {:status :failure}}))))))
+                                      :result {:status :failure}}))))))
 
 (deftest ^{:stratum 1} inner-success-false-reports-failure
   (testing ":result :success? false propagates as failure (DAG-result shape)"
     (is (= :failure (:outcome (build {:name :x :status :completed
-                                       :result {:success? false}}))))))
+                                      :result {:success? false}}))))))
 
 (deftest ^{:stratum 1} genuine-success-still-success
   (testing "both outer and inner healthy → :success"

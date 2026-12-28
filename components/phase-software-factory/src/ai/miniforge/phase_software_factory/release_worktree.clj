@@ -217,7 +217,7 @@
   [root-path]
   (try
     (let [{:keys [exit out err]} (shell/sh "git" "status" "--porcelain" "-uall" "-z" :dir root-path
-                                             :env (release-executor/local-git-env))]
+                                           :env (release-executor/local-git-env))]
       (if-let [failure (release-scan/command-failure "git status --porcelain -uall -z" exit err nil)]
         (release-scan/git-status-failed root-path failure)
         (->> (porcelain-z-entries out)
@@ -229,7 +229,7 @@
                          ;; Keep a symlink's path but never follow it: its
                          ;; target may lie outside the worktree (see release-scan).
                          (java.nio.file.Files/isSymbolicLink (.toPath file))
-                                                {:path path :content "" :action action}
+                         {:path path :content "" :action action}
                          (.isFile file)         {:path path :content (slurp file) :action action}))))
              (filter agent/substantive-file?)
              vec)))

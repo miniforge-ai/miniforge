@@ -94,10 +94,10 @@
 (deftest ^{:stratum 0} capsule-exec-refuses-env-entries-test
   (let [seen (atom nil)
         exec (capsule-exec/capsule-exec-fn {:execute! (fn [_executor _env-id cmd opts]
-                                                (reset! seen (assoc opts :cmd cmd))
-                                                {:ok? true :data {:stdout "ok" :exit-code 0}})
-                                    :copy-to! (fn [& _] {:ok? true :data {}})
-                                    :executor :executor :env-id "env-1" :workdir "/workspace"})]
+                                                        (reset! seen (assoc opts :cmd cmd))
+                                                        {:ok? true :data {:stdout "ok" :exit-code 0}})
+                                            :copy-to! (fn [& _] {:ok? true :data {}})
+                                            :executor :executor :env-id "env-1" :workdir "/workspace"})]
     (testing "a call carrying env entries is refused, not run without its permissions or with them in argv"
       (let [result (exec ["opencode" "run" "p"] {:env {"OPENCODE_CONFIG_CONTENT" "{\"k\":\"secret\"}"}})]
         (is (= 1 (:exit result)))

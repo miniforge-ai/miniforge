@@ -39,7 +39,7 @@
 
 (defn ^{:stratum 0} listing [{:keys [session query] :as context} _]
   (answers/shown context (client/environments session (:cursor (request/accepted [:map [:cursor {:optional true} schema/Reference]] query)))
-         environments/listing))
+                 environments/listing))
 
 (defn ^{:stratum 0} catalog [{:keys [session] :as context} _]
   (answers/shown context (client/definitions session) launch/catalog))

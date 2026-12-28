@@ -45,8 +45,8 @@
 
 (deftest ^{:stratum 2} runtime-decisions-preserve-all-three-outcomes
   (doseq [[obligations expected] [[[] :allow]
-                                 [[{:obligation/type :obligation/approval-required}] :deny]
-                                 [[{:obligation/type :obligation/audit-recorded}] :allow-with-obligations]]]
+                                  [[{:obligation/type :obligation/approval-required}] :deny]
+                                  [[{:obligation/type :obligation/audit-recorded}] :allow-with-obligations]]]
     (let [event (decision-draft obligations)]
       (is (= expected (get-in event [:gate/decision-envelope :envelope/decision])))
       (is (= [[:workflow (:workflow/id event)] event] (events/prepare-current-publication event)))
@@ -61,7 +61,7 @@
       (is (refused? (update event :gate/decision-envelope dissoc field))))
     (is (refused? (assoc event :gate/decision-envelope {})))
     (is (refused? (assoc-in event [:gate/decision-envelope :envelope/reasons]
-                           [{:reason/code :unknown :reason/detail "fixture reason"}]))))
+                            [{:reason/code :unknown :reason/detail "fixture reason"}]))))
   (doseq [changed [{:rule/id "not-a-keyword"} {:rule/status :unknown}
                    {:rule/severity :major} {:rule/enforcement :unknown}
                    {:envelope/id "not-a-uuid"} {:rule/violation {:match-count -1}}]]
@@ -69,7 +69,7 @@
 
 (deftest ^{:stratum 2} each-profile-requires-identity-and-payload-without-caller-positions
   (doseq [[event required] [[(decision-draft []) [:envelope/id :gate/decision-envelope]]
-                           [(rule-draft :passed) [:rule/id :rule/status]]]]
+                            [(rule-draft :passed) [:rule/id :rule/status]]]]
     (is (not (refused? event)))
     (doseq [field (concat [:workflow/id :gate/phase :scope/type :event/version] required)]
       (is (refused? (dissoc event field))))
@@ -90,7 +90,7 @@
   (doseq [severity [:critical :high :medium :low :info]
           enforcement [:hard-halt :require-approval :warn :audit]]
     (is (not (refused? (assoc (rule-draft :passed)
-                             :rule/severity severity :rule/enforcement enforcement :envelope/id (random-uuid)))))))
+                              :rule/severity severity :rule/enforcement enforcement :envelope/id (random-uuid)))))))
 
 (deftest ^{:stratum 2} sensitive-decision-content-fails-without-leaking-or-rewriting-provenance
   (let [event (decision-draft [{:obligation/type :obligation/audit-recorded}])]

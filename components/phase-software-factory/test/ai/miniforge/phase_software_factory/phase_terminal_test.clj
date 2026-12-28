@@ -157,7 +157,7 @@
   (testing ":curator/no-files-written error code maps to :curator-rejected"
     (let [result {:status  :error
                   :error   {:data {:code :curator/no-files-written}
-                             :message "Curator: no files written"}}]
+                            :message "Curator: no files written"}}]
       (is (= :curator-rejected (reason result)))))
 
   (testing ":curator/no-files-written beats :rate-limited? hint (stall wins over curator)"
@@ -184,7 +184,7 @@
   (testing ":tool-error error code maps to :tool-error"
     (let [result {:status :error
                   :error  {:data {:code :tool-error}
-                            :message "MCP tool invocation failed"}}]
+                           :message "MCP tool invocation failed"}}]
       (is (= :tool-error (reason result))))))
 
 (deftest ^{:stratum 1} tool-error-from-rate-limit-hint

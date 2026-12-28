@@ -21,10 +21,16 @@
 
 (defn ^{:stratum 1} call-with-cancel-signal
   "Call F with CANCELLED? (a zero-argument function) as the cancel check
-   for every LLM call F makes on this thread, and on futures it starts."
+   for every LLM call F makes on this thread, and on futures it starts. A
+   check already bound, an enclosing run's, still applies: a call is
+   cancelled when either check says so, so a nested run, such as a DAG
+   task's, cannot drop its parent's cancel or deadline."
   [cancelled? f]
-  (binding [*cancel-requested?* cancelled?]
-    (f)))
+  (let [enclosing *cancel-requested?*]
+    (binding [*cancel-requested?* (if enclosing
+                                    #(boolean (or (enclosing) (cancelled?)))
+                                    cancelled?)]
+      (f))))
 
 (defn ^{:stratum 1} cancelled-timeout
   "The adaptive-timeout reason that ends a stream because its run was

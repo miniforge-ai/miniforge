@@ -25,5 +25,5 @@
     :dataset/content-hash content-hash
     :dataset/created-at created-at}
    (select-keys metadata [:dataset/name :dataset/schema :dataset/storage-location
-                           :dataset/version :dataset/lineage :dataset/partitioning
-                           :dataset/metadata])))
+                          :dataset/version :dataset/lineage :dataset/partitioning
+                          :dataset/metadata])))

@@ -74,28 +74,28 @@
                    :on-phase-complete (fn [_ctx _interceptor _result]
                                         nil)}
         ctx (context/create-workflow-context {:callbacks callbacks
-                                             :event-stream event-stream
-                                             :workflow-id workflow-id
-                                             :workflow-type (:workflow/id workflow)
-                                             :workflow-version (:workflow/version workflow)
-                                             :llm-client llm-client
-                                             :quiet quiet
-                                             :spec-title (:plan/title plan)
-                                             :control-state control-state
-                                             :source-dir (some-> (:spec opts) worktree/worktree-root)
-                                             :skip-lifecycle-events false})
+                                              :event-stream event-stream
+                                              :workflow-id workflow-id
+                                              :workflow-type (:workflow/id workflow)
+                                              :workflow-version (:workflow/version workflow)
+                                              :llm-client llm-client
+                                              :quiet quiet
+                                              :spec-title (:plan/title plan)
+                                              :control-state control-state
+                                              :source-dir (some-> (:spec opts) worktree/worktree-root)
+                                              :skip-lifecycle-events false})
         repo-path (:source-root ctx)
         ;; Enrich context with workflow definition for sub-workflow construction,
         ;; and the pipeline each task's sub-workflow runs through. A spec run gets
         ;; :execution/run-pipeline-fn from the runner's initial context; this
         ;; path never builds one, so it supplies the same runner here.
         ctx (cond-> (assoc ctx :execution/workflow workflow
-                               :execution/run-pipeline-fn workflow/run-pipeline
+                           :execution/run-pipeline-fn workflow/run-pipeline
                                ;; Parent-branch merges read this one, a task's own run the next.
-                               :execution/repo-path repo-path
-                               :execution/opts {:repo-path repo-path}
-                               :workflow-id workflow-id
-                               :pre-completed-ids (get opts :pre-completed-dag-tasks #{}))
+                           :execution/repo-path repo-path
+                           :execution/opts {:repo-path repo-path}
+                           :workflow-id workflow-id
+                           :pre-completed-ids (get opts :pre-completed-dag-tasks #{}))
               ;; Each task's sub-workflow takes its PR choice from here.
               (:no-pr opts) (assoc-in [:execution/opts :create-pr?] false))]
     (when-not quiet

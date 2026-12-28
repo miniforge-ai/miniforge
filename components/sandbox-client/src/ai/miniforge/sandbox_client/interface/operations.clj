@@ -61,7 +61,9 @@
 (defn ^{:stratum 2} invoke!
   "Supply trusted enrollment and service pins. The transport must authenticate
    the peer, disable retries and redirects, validate headers and limit bytes.
-   No automatic recovery. A resumed event command carries the prior position."
+   A ready create triggers bounded, separately negotiated reads of its history.
+   :verified confirms the initial operation only. Check live access separately.
+   No mutation is retried. A resumed event command carries the prior position."
   [settings command]
   (try
     (cond
