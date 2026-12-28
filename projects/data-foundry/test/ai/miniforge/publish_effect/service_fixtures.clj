@@ -21,7 +21,7 @@
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.effect-transaction.interface :as fx]
-   [ai.miniforge.publish-effect.fixtures :refer [in-own-directory new-directory now target write]]
+   [ai.miniforge.publish-effect.fixtures :refer [new-directory now target]]
    [ai.miniforge.publish-effect.interface :as publish-effect]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -58,6 +58,11 @@
   [{:keys [directory]}]
   (sort (map :effect/state (fx/list-records directory))))
 
+(defn ^{:stratum 0} status
+  "The status that delivering `operation` to `service` ends with."
+  [effects service operation]
+  (:operation/status (publish-effect/deliver! effects service operation)))
+
 (defn ^{:stratum 0} effects
   "The effects of an attempt that owns its run, in new directories."
   []
@@ -82,6 +87,3 @@
   "`service`, whose answer to a write is lost after it applied it."
   [service]
   (update service :write! #(comp unreachable %)))
-
-(comment
-  (in-own-directory #(publish-effect/deliver! (effects) (service (documents)) (write))))

@@ -33,6 +33,12 @@
   :operation/record-missing
   "this machine has no record of it"
 
+  :operation/record-invalid
+  "what this machine holds for one of its attempts does not read as a record"
+
+  :operation/history-incomplete
+  "an attempt at it has no record here, though a later one has"
+
   :write/not-owner
   "This process no longer owns the attempt that the write to {target} belongs to. Nothing was sent."
 

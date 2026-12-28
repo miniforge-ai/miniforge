@@ -36,7 +36,7 @@
    one's `:key` in `identity`. The ids and the key are UUIDs. An
    `:invalid-input` anomaly when one is not, when the target or the revision
    is blank or cannot be encoded, or when the payload holds something that
-   EDN cannot."
+   EDN cannot, or a map key that holds a collection other than a vector."
   [identity payload]
   (operation/operation identity payload))
 
@@ -57,7 +57,9 @@
                 payload; this write was not sent
      :unknown   nobody can say; it is not sent again until the service does.
                 Also when another delivery of the key is under way, since
-                only one runs at a time on a machine
+                only one runs at a time on a machine, and when the record
+                of one of its attempts is damaged, or is gone while that
+                of a later one is kept
 
    `effects` says how writes are recorded and allowed:
 

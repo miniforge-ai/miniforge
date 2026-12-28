@@ -8,7 +8,8 @@
 
 ## Layer
 
-`publish-effect`: its third function, `deliver!`. Nothing calls it yet; the pipeline runner does in a later PR.
+1. `publish-effect`: its third function, `deliver!`. Nothing calls it yet; the pipeline runner does in a later PR.
+2. `effect-transaction`: `attempt-ids`, the id of every attempt an effect may have.
 
 ## Overview
 
@@ -25,7 +26,10 @@ again may write twice, and not sending it may lose it.
 1. `deliver!` takes the key's turn (`turn.clj`, from the PR below). While another delivery of the key runs on the
    machine, it sends nothing and returns `:unknown`.
 2. `deliver!` then reads the attempts that are on record for the key. A last attempt that was to write something else
-   makes this one a `:conflict`, whatever became of it.
+   makes this one a `:conflict`, whatever became of it. It looks at every attempt the key may have
+   (`attempt-ids`), not only up to the first one without a record. Nothing is sent, and the status is `:unknown`,
+   when what the store holds for an attempt does not read as a record, or when an attempt has no record while a
+   later one has. A new attempt would take the missing one's id, and be read as the earlier of the two.
 3. After an earlier attempt, the service is asked by the key before anything is sent, also when that attempt was
    refused. It is not asked when the record already says that the write was applied:
 
@@ -56,10 +60,13 @@ again may write twice, and not sending it may lose it.
    the status is `:unknown` and nothing is sent.
 5. The revision can still change between the check and the write. Only the service can rule that out, so the write
    carries the revision that it expects.
-6. A write costs one grant, one lock file and three writes of its record.
+6. A write costs one grant, one lock file and three writes of its record. Each delivery also looks for the record
+   of every attempt the key may have, which is 64 file lookups.
 7. Records survive a killed process. The effect store does not flush them, so a power loss may lose one. The next
    attempt then sends the write under the same key, and the service drops it if it has it already. When that write
-   moved the target, the next attempt is refused before it is sent, and asks the service by the key.
+   moved the target, the next attempt is refused before it is sent, and asks the service by the key. When the lost
+   record is that of an earlier attempt and a later one is kept, the key stays `:unknown` on this machine: nothing
+   is sent under it again, and the service is not asked.
 8. The service's answer is kept only in an attempt that is still open: one whose write went out with no answer. When
    the service confirms a write after its attempt was refused or its record was lost, no open attempt is left to
    hold the answer, and a finished record cannot take a new one. The delivery returns `:applied`, but the next
@@ -70,27 +77,36 @@ again may write twice, and not sending it may lose it.
 
 ## Testing Plan
 
-`delivery-test` uses a service kept in memory that counts the writes it gets:
+`delivery-integration-test` uses a service kept in memory that counts the writes it gets. It is in
+`projects/data-foundry/test`, since most of its tests take longer than a brick's tests may:
 
-1. A write delivered twice reaches the service once, also when the first answer was lost.
+1. A write delivered twice reaches the service once, also when the first answer was lost. A first attempt does
+   not ask the service for an earlier one.
 2. A write that never arrived, or was refused, is sent again under the same key once the service says it has none.
+   After that, the record of the second attempt is the one that counts.
 3. The service says nothing, cannot be reached, or leaves out the status or the hash: the attempt stays open.
-4. Another payload under a used key is a conflict.
-5. Nothing is sent when a check fails, when a record is damaged, or when records cannot be kept.
-6. The answer to a write cannot be recorded: the attempt stays open, and the next one asks.
-7. The record of an applied write is lost: the revision check stops the next attempt, which then finds the write by its
-   key.
+4. Another payload, tenant, revision or target under a used key is a conflict, whether the earlier write was
+   applied, left open or refused, and also when the service cannot be asked.
+5. Nothing is sent when a check fails or when records cannot be kept.
+6. Nothing is sent when the file of an attempt does not read, or reads as `false` or as a map that is no record.
+   A file that reads as `nil` is taken for no record. The next attempt cannot have its id, so nothing is sent
+   either.
+7. Nothing is sent, for this payload or another, when the record of an earlier attempt is gone and a later one
+   is there. No attempt is recorded in its place.
+8. The answer to a write cannot be recorded: the attempt stays open, and the next one asks.
+9. The record of an applied write is lost: the revision check stops the next attempt, which then finds the write by its
+   key. When the service does not say, the error names what stopped the attempt.
+10. An interrupt during the write stays set for the caller.
 
-`racing-delivery-test` covers what happens meanwhile:
+`attempt-test` checks that `attempt-ids` starts with the first two attempts and has 64 ids, each its own.
 
-1. An earlier attempt arrives after the service said that it has none, and the target moves or the grant goes.
-2. Another delivery of the key starts in this process, or another process holds the key.
-3. Somebody else settles the attempt while its write is out.
-4. Another tenant, revision or target under a used key is a conflict, also when the service cannot be asked.
-5. An interrupt during the write stays set for the caller.
+I broke the code in 22 places, one at a time. Examples are skipping the question to the service, the turn, the
+ownership check, the record of an earlier attempt, each part of the conflict check, and the two checks of the
+attempts on record. These tests noticed each one.
 
-I also broke the code in 18 places, one at a time. Examples are skipping the question to the service, the turn, the
-ownership check, or the record of an earlier attempt. The tests noticed each one.
+More tests of what happens while a delivery runs follow in a PR of their own, to keep this one under the size
+limit: an earlier attempt that arrives late, two deliveries of a key at once, a key that another process delivers,
+and somebody else settling the attempt. They add cases; each branch they pass through is already among the 22.
 
 ## Deployment Plan
 

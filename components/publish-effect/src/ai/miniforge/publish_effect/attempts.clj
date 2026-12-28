@@ -32,6 +32,12 @@
 (defn- ^{:stratum 0} basis [{:operation/keys [key]}]
   [:effect/publish key])
 
+(defn- ^{:stratum 0} unusable
+  "The anomaly for an operation whose attempt records do not say which was
+   its last; `message` names why."
+  [message {:operation/keys [key]}]
+  (anomaly/anomaly :fault (msg/t message) {:operation/key key}))
+
 (defn- ^{:stratum 0} observed!
   "What the service says became of `operation`, see `service/observation`,
    or an anomaly. It holds for every attempt so far. When the outcome of
@@ -45,14 +51,19 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} latest
-  "The record of the last attempt at `operation`, nil when there is none, or
-   an anomaly when one cannot be read."
+  "The record of the last attempt at `operation`, or nil when there is none.
+   An anomaly when the store cannot say which that is: what it holds for an
+   attempt does not read as a record, or an attempt has none while a later
+   one has. The next attempt would take the missing one's id, and be read as
+   the earlier of the two."
   [{:keys [directory]} operation]
-  (loop [n 0, found nil]
-    (let [attempt (fx/read-record directory (fx/attempt-id (basis operation) n))]
-      (if (or (nil? attempt) (anomaly/anomaly? attempt))
-        (or attempt found)
-        (recur (inc n) attempt)))))
+  (let [slots    (mapv #(fx/read-record directory %) (fx/attempt-ids (basis operation)))
+        held     (remove nil? slots)
+        recorded (take-while some? slots)]
+    (cond
+      (not-every? fx/valid? held)          (unusable :operation/record-invalid operation)
+      (not= (count held) (count recorded)) (unusable :operation/history-incomplete operation)
+      :else                                (last recorded))))
 
 (defn ^{:stratum 1} next-id
   "The id of the next attempt at `operation`, or an anomaly when it has had
