@@ -20,7 +20,8 @@
    semantics, and the end-to-end check against a real temp git repo —
    the trap-bench shape (producer renamed, untested consumer stale) is
    the fixture, per feedback: fixtures match the real producer's output."
-  (:require [clojure.string :as str]
+  (:require [babashka.fs :as fs]
+            [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
             [ai.miniforge.gate.git-fixtures :refer [fifo-link! head-of persist-attempt!
                                                     relative-to-cwd temp-git-repo
@@ -156,6 +157,28 @@
              {:execution/worktree-path dir})]
       (is (false? (:passed? r)))
       (is (= [:stale-references-git-unfinished] (mapv :type (:errors r)))))))
+
+(deftest ^{:stratum 0} test-a-producer-whose-lookup-fails-denies-as-unfinished
+  (let [producer "(ns producer)\n(defn read-ledger [] {:skipped 0})\n"
+        dir      (temp-git-repo {"src/producer.clj" producer
+                                 "src/report.clj"   "(ns report (:require [producer :as p]))\n(defn n [] (p/read-ledger))\n"})
+        locked   (fs/path dir "locked")]
+    (try
+      (fs/create-dirs locked)
+      (spit (str (fs/path locked "producer.clj")) producer)
+      (fs/delete (fs/path dir "src/producer.clj"))
+      (fs/create-sym-link (fs/path dir "src/producer.clj") (fs/path locked "producer.clj"))
+      (fs/set-posix-file-permissions locked "---------")
+      (if (fs/executable? locked)
+        (println "SKIPPED test-a-producer-whose-lookup-fails-denies-as-unfinished:"
+                 "this process can search a directory with mode ---------, as root can")
+        (testing "given the only changed file, a producer, made a link to an unchanged copy under a directory the reader cannot search → denied with the unfinished error, not skipped"
+          (let [r ((:check (registry/get-gate :stale-references)) {} {:execution/worktree-path dir})]
+            (is (false? (:passed? r)))
+            (is (= [:stale-references-git-unfinished] (mapv :type (:errors r)))))))
+      (finally
+        (fs/set-posix-file-permissions locked "rwxr-xr-x")
+        (fs/delete-tree dir)))))
 
 (deftest ^{:stratum 0} check-does-not-open-a-fifo
   (testing "given an untracked link to a FIFO in the worktree → the gate

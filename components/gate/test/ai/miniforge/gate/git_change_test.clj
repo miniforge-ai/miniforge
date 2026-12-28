@@ -20,6 +20,7 @@
    base text, and measure from the task base, never HEAD."
   (:require [ai.miniforge.config.interface :as config]
             [ai.miniforge.gate.git-change :as git-change]
+            [ai.miniforge.gate.git-change-watch :as watch]
             [ai.miniforge.gate.timeouts-config :as timeouts-config]
             [ai.miniforge.gate.git-fixtures :refer [capsule-ctx fifo-link! head-of temp-git-repo
                                                     without-blocking]]
@@ -102,6 +103,35 @@
       (is (= "(ns a)\n" (git-change/file-text ctx "link.clj")) "a link to a regular file is read through")
       (is (nil? (without-blocking fifo #(git-change/file-text ctx "pipe.clj"))) "a link to a FIFO is not opened")
       (is (nil? (git-change/file-text ctx "missing.clj"))))))
+
+(deftest ^{:stratum 0} test-a-file-read-tells-an-answer-from-a-lookup-that-fails
+  (let [dir    (temp-git-repo {"a.clj" "(ns a)\n" "locked/f.clj" "(ns f)\n"})
+        link!  (fn [link target] (fs/create-sym-link (fs/path dir link) (fs/path target)))
+        locked (fs/path dir "locked")
+        read-path (fn [ctx path] (take 2 (watch/watched ctx #(git-change/file-text % path))))]
+    (fs/create-dirs (fs/path dir "dir"))
+    (doseq [[link target] [["link-dir" "dir"] ["dangling" "nowhere"] ["loop-a" "loop-b"] ["loop-b" "loop-a"]
+                           ["link-locked" "locked/f.clj"] ["ldir" "locked"]]]
+      (link! link target))
+    (try
+      (doseq [ctx [{:execution/worktree-path dir} (capsule-ctx dir)]]
+        (testing "given a path shown not to be a regular file: missing, under a missing directory or a file, a directory or a link to one → nil, nothing noted"
+          (doseq [path ["missing.clj" "gone/missing.clj" "a.clj/under" "dir" "link-dir"]]
+            (is (= [nil #{}] (read-path ctx path)) path)))
+        (testing "given a link whose target does not resolve, or a path under one → nil, noted as exit 4"
+          (doseq [path ["dangling" "loop-a" "dangling/x.clj"]]
+            (is (= [nil #{[:exited 4]}] (read-path ctx path)) path))))
+      (fs/set-posix-file-permissions locked "---------")
+      (if (fs/executable? locked)
+        (println "SKIPPED test-a-file-read-tells-an-answer-from-a-lookup-that-fails, unsearchable rows:"
+                 "this process can search a directory with mode ---------, as root can")
+        (doseq [ctx [{:execution/worktree-path dir} (capsule-ctx dir)]]
+          (testing "given a file or a missing name under a directory the reader cannot search, a link to one, or a path through a link to that directory → nil, noted as exit 4"
+            (doseq [path ["locked/f.clj" "locked/missing.clj" "link-locked" "ldir/f.clj"]]
+              (is (= [nil #{[:exited 4]}] (read-path ctx path)) path)))))
+      (finally
+        (fs/set-posix-file-permissions locked "rwxr-xr-x")
+        (fs/delete-tree dir)))))
 
 (deftest ^{:stratum 0} test-a-checkout-file-script-runs-its-read-only-after-the-checks
   (testing "given cat → #3275's checkout-file-cat, character for character"
