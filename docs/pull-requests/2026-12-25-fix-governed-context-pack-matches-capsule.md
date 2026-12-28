@@ -508,6 +508,11 @@ On the tree merged with main c9aa09b48a:
        `dag_combined_output_integration_test`, 60 tests, 271 assertions, no failure. The count test takes 772–833 ms
        in three runs. Mutants 55–59 each fail tests: 55, 1 failure; 56, 4; 57, 1; 58, 4; 59, 1, the new row. With
        the source restored, 0 failures.
+    7. Merged with main 022dde6d3a in 97dab39c38, after #3434 changed `dag_one_task.clj`: the same 49 namespaces,
+       494 tests, 2577 assertions, no failure. `dag_one_task_test`, `dag_one_task_config_test`,
+       `dag_combined_output_test`, `dag_landing_snapshot_test` and `dag_merge_git_test`: 27 tests, 158 assertions, no
+       failure. `poly check`: no error; warning 207 is main's. `git show --remerge-diff` of the merge prints nothing,
+       and cljfmt changes no line of this PR's Clojure files.
 
 ## Deployment Plan
 
@@ -548,7 +553,7 @@ lowers the count from 1107 to 1088: `--no-replace-objects` in the host's git rep
 and its tests (PRRT_kwDOQ8eOgc7JKi1r and PRRT_kwDOQ8eOgc7JMIMW). The merges with main 95763cf77b and 0674a64f7b
 change no line of this PR. Then its findings on 0f6a278c21, 80 lines with their tests: the capsule's index entries
 counted in the capsule (PRRT_kwDOQ8eOgc7JlnmJ), and what the byte check compares (PRRT_kwDOQ8eOgc7Jlnmo). The
-merge with main 8cf252aefa changes no line of this PR.
+merges with main 8cf252aefa and 022dde6d3a change no line of this PR.
 
 ## Related Issues/PRs
 
