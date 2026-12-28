@@ -18,6 +18,7 @@
   :fmt/partially-staged-check-only "Skipping the Markdown fix for file(s) with unstaged changes — checking only:"
   :fmt/check-only-failed "Markdown lint failed on the staged content of {files} — stage the file fully to allow the fix, or fix the staged content by hand."
   :fmt/restage-failed "Failed to re-stage {file} after the Markdown fix:"
+  :fmt/merge-skipped "Markdown formatting skipped: a merge is in progress, and the files it brings were formatted on their own PRs."
   :stratum/restage-failed "Failed to re-stage {file} after autofix:"
   :stratum/partially-staged-check-only "Skipping autofix for partially-staged file(s) — checking only:"
   :stratum/check-only-failed "Stratified-design lint failed — stage the file fully to allow autofix, or fix headings by hand. Exit code: {exit}"
