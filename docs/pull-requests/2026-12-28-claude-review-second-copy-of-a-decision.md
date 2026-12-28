@@ -9,9 +9,10 @@
 ## Overview
 
 The reviewer prompt gains one item under "Recurring miniforge defects": a second copy of a decision. When the change
-decides something a repository function already decides, the reviewer finds that function with `context_grep` and
-checks that the new code calls it. A copy that can give a different answer is a blocking issue. The issue names an
-input on which the two differ, and the fix calls the existing function or derives both answers from one place.
+decides something a repository function already decides, the reviewer finds that function with `context_grep`. It
+traces the change's answer back to that function's own answer. A call is not enough, since the code can read another
+field of the result or work the answer out again. A copy that can give a different answer is a blocking issue. The
+issue names an input on which the two differ. The fix uses the function's own answer or derives both from one place.
 
 Base branch: `main`.
 
@@ -23,23 +24,29 @@ a `pr evaluate` CLI command.
 
 - The overall verdict, `:evaluation/passed?`, comes from `core/check-artifact`'s `:blocking` list. That list holds
   `:hard-halt` violations and violations `detection/classify-violations` cannot classify.
+- `check-artifact` also returns its own answer, `:passed?`, which fails on `:require-approval` violations too. So on
+  main the overall verdict already departs from `check-artifact`: a lone `:require-approval` violation fails
+  `:passed?` and leaves `:blocking` empty, and the evaluation passes. `evaluate-external-pr` calls `check-artifact`,
+  so a rule that only asked for the call would not catch this.
 - The new per-rule result did not call `classify-violations`. It used its own set, `#{:hard-halt :require-approval}`,
   to mark a rule `:fail`, and marked every other violated rule `:warn`.
 - The two disagree on two inputs. A rule with a `:require-approval` violation is `:fail` while the overall verdict
   passes. The report then reads "Result: Passed" above a FAIL row, and the command exits 0. A rule whose action is off
-  the vocabulary is `:warn` while the overall verdict fails.
+  the vocabulary is `:warn` while the overall verdict fails. The first `:fail` agrees with `check-artifact`'s own
+  `:passed?`; the second `:warn` agrees with none of them.
 - A probe against the run's output confirmed both cases. The run's own tests passed: 33 tests, 500 assertions.
 
 Each review had the code-quality rule's DRY section in context and did not flag the copy. That section is about
 helpers copied between namespaces, and this copy was written fresh, not pasted. The new item asks the reviewer to look
-for the existing decision whether or not the code was copied.
+for the existing decision whether or not the code was copied. It also asks the reviewer to follow the answer past
+the call.
 
 ## Changes in Detail
 
 | File | Change |
 |------|--------|
 | `components/agent/resources/prompts/reviewer.edn` | New item "A second copy of a decision" after "A read with no writer". |
-| `components/agent/test/ai/miniforge/agent/prompts_test.clj` | `second-copy-of-a-decision-blocks` matches the new item's search, blocking and fix sentences. `test-reviewer-prompt-blocks-a-second-copy-of-a-decision` checks it in the reviewer prompt. |
+| `components/agent/test/ai/miniforge/agent/prompts_test.clj` | `second-copy-of-a-decision-blocks` matches the new item's trace, blocking and fix sentences in full. `test-reviewer-prompt-blocks-a-second-copy-of-a-decision` checks it in the reviewer prompt. |
 
 - The item names a hardcoded set of blocking actions as its example, because that was the copy in the dogfood run.
 - The item is only in the reviewer prompt. The implementer and planner prompts are unchanged.
@@ -49,6 +56,8 @@ for the existing decision whether or not the code was copied.
 
 - `prompts-test` passes: 15 tests, 57 assertions, 0 failures.
 - Against main's reviewer prompt, the new check fails. A Python regex check with the same pattern found no match.
+- The pattern also rejects two weakened texts: "`:blocking` only if a test fails", and "A call to the function is
+  enough".
 - The pre-commit hook passed for the commit.
 
 ## Deployment Plan
@@ -59,8 +68,11 @@ None. The prompts load from resources on the next run.
 
 - #3604 added the "A read with no writer" item that this item follows. Its PR doc is
   `docs/pull-requests/2026-12-27-claude-reads-need-a-writer.md`.
-- The dogfood run's output is not landed. Its per-rule result needs to agree with the overall verdict first, and
-  whether `:require-approval` should fail an external PR evaluation is a separate decision.
+- The dogfood run's output is not landed. Its per-rule result needs to agree with the overall verdict first.
+  Whether `:evaluation/passed?` should follow `check-artifact`'s `:passed?` on `:require-approval` violations is a
+  separate decision.
+- The review retry that runs when a rejection lists no blockers has no `context_grep`, so it cannot apply this item.
+  That is fixed in a separate PR.
 
 ## Checklist
 
