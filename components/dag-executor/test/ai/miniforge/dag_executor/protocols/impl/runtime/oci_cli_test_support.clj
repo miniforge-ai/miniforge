@@ -105,13 +105,17 @@
 
 (defn ^{:stratum 1} after-clean-listing
   "EXEC, a stand-in for `exec-in-container`, behind one that answers the
-   workspace config listing a credentialed command runs first
-   (`capsule-config/listing-argv`) with a workspace cloned from CLONE-URL
-   (`recorded-clone-url` by default), so the command reaches EXEC."
+   git version read and the workspace config listing a credentialed
+   command runs first (`capsule-config/version-argv`, with git 2.43.0, and
+   `capsule-config/listing-argv`, with a workspace cloned from CLONE-URL,
+   `recorded-clone-url` by default), so the command reaches EXEC."
   ([exec] (after-clean-listing recorded-clone-url exec))
   ([clone-url exec]
    (fn [descriptor container-id command opts started]
-     (if (= capsule-config/listing-argv command)
+     (condp = command
+       capsule-config/version-argv
+       (result/ok {:exit-code 0 :stdout "git version 2.43.0\n" :stderr ""})
+       capsule-config/listing-argv
        (result/ok {:exit-code 0
                    :stdout    (str "local\u0000remote.origin.url\n" clone-url "\u0000")
                    :stderr    ""})
