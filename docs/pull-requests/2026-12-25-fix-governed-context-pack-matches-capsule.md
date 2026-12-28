@@ -446,6 +446,19 @@ On the tree merged with main c9aa09b48a:
       0 failures.
    4. `poly check`: no error; warning 207 is main's.
    5. stratum-lint: no finding, after the relabel in Changes item 8.4. clj-kondo and markdownlint: no finding.
+9. With Changes item 9, on 97dcb3074e: the fix 1cb934180b merged with main 95763cf77b, then with main 0674a64f7b.
+   Neither merge resolved a conflict; `git show --remerge-diff` of each prints nothing.
+   1. All `components/phase-software-factory` and `components/repo-index` test namespaces, both integration
+      namespaces, `dag_delivered_run_test`, `dag_one_task_test`, `dag_one_task_config_test`,
+      `scanner_git_env_integration_test` and git-env's `interface_test`, 57 namespaces: 562 tests, 14016
+      assertions, no failure. The three new namespaces: 27 tests, 178 assertions.
+   2. In three runs in one JVM, the component tests take 0.1–1.1 ms. The rewritten replacement-ref test takes
+      837–915 ms and spawns git, so it stays in `projects/miniforge`.
+   3. Mutants 42–44 and 46–54 each fail tests: 42, 3 failures; 43, 4; 44, 3; 46, 1; 47, 1; 48, 3; 49, 3; 50,
+      12; 51, 2; 52, 8; 53, 8; 54, 3. Mutant 49 was rewritten for the host's new argv. With the source restored,
+      0 failures. Mutants 38, 39 and 45 are not run: Changes item 9 removes their code.
+   4. `poly check`: no error; warning 207 is main's. `bb check:bb-classpaths` passes.
+   5. stratum-lint: no finding and no relabel. clj-kondo: no finding. The pre-commit hook passed on 1cb934180b.
 
 ## Deployment Plan
 
@@ -463,7 +476,7 @@ unmarked. On a filesystem without links, any checkout with a tracked link lands 
 
 MINIFORGE_PR_BUDGET_OVERRIDE: the lines past the 600-line budget fix Copilot's review findings on this PR's own change.
 
-The PR is 1108 reportable lines. It was 491 when Copilot reviewed 82fe6269a9. The lines added since fix its findings
+The PR is 1088 reportable lines. It was 491 when Copilot reviewed 82fe6269a9. The lines added since fix its findings
 on that head: the pack checked again before reuse (thread 5058759706), the returned interrupt (5058759720), the probe
 deadline (5058759737), the clean host worktree (5058759748), and the integration test's real capsule hash
 (5058759772). Then its findings on 4a0f7e4fc2: the pack built afresh on every governed entry (5059295048 and
@@ -481,7 +494,10 @@ of them integration tests that run real git: the fixture's link-safe delete and 
 (PRRT_kwDOQ8eOgc7JMIMG and PRRT_kwDOQ8eOgc7JMIMm), a replacement base without a trailing `/`
 (PRRT_kwDOQ8eOgc7JMIMW), and the deadlines' upper bound (PRRT_kwDOQ8eOgc7JMIMk). Then its findings on
 61bc5fad87, 87 lines with their tests: each checkout's own working tree (PRRT_kwDOQ8eOgc7JNoUh), and both
-checkouts probed again after the scan (PRRT_kwDOQ8eOgc7JNoUM).
+checkouts probed again after the scan (PRRT_kwDOQ8eOgc7JNoUM). After the merge with main 91a379cf0d, Changes item 9
+lowers the count from 1107 to 1088: `--no-replace-objects` in the host's git replaces the replacement-ref check
+and its tests (PRRT_kwDOQ8eOgc7JKi1r and PRRT_kwDOQ8eOgc7JMIMW). The merges with main 95763cf77b and 0674a64f7b
+change no line of this PR.
 
 ## Related Issues/PRs
 
