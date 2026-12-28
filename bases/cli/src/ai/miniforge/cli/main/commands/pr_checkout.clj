@@ -26,6 +26,9 @@
    [ai.miniforge.cli.main.commands.pr-checkout.command :as command]
    [ai.miniforge.cli.main.display :as display]
    [ai.miniforge.cli.messages :as messages]
+   [ai.miniforge.release-executor.interface :as release]
+   [babashka.fs :as fs]
+   [babashka.process :as process]
    [cheshire.core :as json]
    [clojure.string :as str]))
 
@@ -51,6 +54,13 @@
   [branch]
   (str "refs/heads/" branch))
 
+(defn- ^{:stratum 0} plain-name?
+  "Whether git takes `branch`, the branch of PR `number`, for a name. It
+   reads one that starts with a dash as an option. Prints if not."
+  [branch number]
+  (or (not (str/starts-with? branch "-"))
+      (display/print-error (messages/t :pr/checkout-branch-name {:branch branch :n number}))))
+
 (defn- ^{:stratum 0} commit-named
   "What git takes for the commit `id` alone: a bare id can name a branch."
   [id]
@@ -58,9 +68,16 @@
 
 (defn- ^{:stratum 0} check-out!
   "Run git's checkout with `args` in `dir`. It leaves submodules and ignored
-   files alone. Returns nil, after printing git's error, when it fails."
+   files alone. Then check what other files or another branch can change:
+   which directory `dir` leads to, when it goes through a link, and the
+   config. Returns nil, after printing why, when any of this fails."
   [dir & args]
-  (command/run-or-report dir (apply command/git "checkout" "--no-recurse-submodules" "--no-overwrite-ignore" args)))
+  (let [place (fs/canonicalize dir)]
+    (when (command/run-or-report dir (apply command/git "checkout" "--no-recurse-submodules" "--no-overwrite-ignore" args))
+      (let [now (fs/canonicalize dir)]
+        (if (= place now)
+          (command/safe-config? dir)
+          (display/print-error (messages/t :pr/checkout-other-directory {:path dir :now now})))))))
 
 (defn- ^{:stratum 0} record!
   "Move `dir`'s record of an origin branch, `ref`, from `old` to `commit`,
@@ -111,6 +128,18 @@
     (let [{:keys [headRefName headRefOid isCrossRepository]} (json/parse-string out true)]
       {:branch headRefName :commit headRefOid :fork? isCrossRepository})))
 
+(defn ^{:stratum 1} in-repository-of
+  "Call `f`, and have each gh command it runs ask about the repository of
+   `pr`. gh otherwise goes by GH_REPO, GH_HOST and the remotes, and the
+   repository those name can have a PR of the same number. The commands also
+   start without the variables that bind git to another repository."
+  [pr f]
+  (binding [process/*defaults* (-> process/*defaults*
+                                   (assoc :env (release/local-git-env))
+                                   (update :extra-env #(assoc (release/without-repository-env %)
+                                                              "GH_HOST" "github.com" "GH_REPO" (repository pr))))]
+    (f)))
+
 (defn- ^{:stratum 1} push-url
   "The URL that `dir` pushes to as `remote`. Nil, after printing an error,
    unless each URL it fetches from and pushes to names the repository of
@@ -127,15 +156,26 @@
        (messages/t :pr/checkout-other-remote {:remote remote :repository (repository pr)})))))
 
 (defn- ^{:stratum 1} movable?
-  "Whether `dir`'s local branch of `head` can move forward to the PR's
-   commit. Checks it out where it is, and prints why when it cannot move."
+  "Whether `dir`'s local branch of `head` can be made at the PR's commit, or
+   move forward to it. Checks out one that is there, where it is. Prints why
+   when the branch cannot move."
   [dir {:keys [number]} {:keys [branch commit]}]
-  (and (or (command/exits-zero? dir (command/git "merge-base" "--is-ancestor" (branch-ref branch) commit))
-           (display/print-error (messages/t :pr/checkout-diverged {:branch branch :n number})))
-       ;; Git refuses this for a branch that another worktree has.
-       (check-out! dir branch "--")
-       ;; Config can apply to one branch only.
-       (command/safe-config? dir)))
+  (let [local (branch-ref branch)
+        is?   #(command/exits-zero? dir (apply command/git %&))]
+    (cond
+      ;; Git would move the branch it points to, or make that one.
+      (is? "symbolic-ref" "--quiet" local)
+      (display/print-error (messages/t :pr/checkout-alias {:branch branch}))
+
+      (not (is? "show-ref" "--verify" "--quiet" local))
+      true
+
+      (not (is? "merge-base" "--is-ancestor" local commit))
+      (display/print-error (messages/t :pr/checkout-diverged {:branch branch :n number}))
+
+      ;; Git refuses this for a branch that another worktree has.
+      :else
+      (check-out! dir branch "--"))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -164,13 +204,14 @@
 
    It refuses a fork's PR, and one when origin is not its repository or
    origin's branch is not at that commit: a push would then miss the PR.
+   It refuses a branch whose name git reads as an option, too.
 
    A local branch of that name with a commit the PR lacks is left as it is,
    and so is a file in the way, ignored or not."
   [dir {:keys [number] :as pr} {:keys [branch commit fork?] :as head}]
   (let [local (branch-ref branch)
         run   #(command/run-or-report dir (apply command/git %&))
-        known (when (and (command/safe-config? dir) (push-url dir pr))
+        known (when (and (plain-name? branch number) (command/safe-config? dir) (push-url dir pr))
                 (run "for-each-ref" "--format=%(objectname)" (tracking-ref branch)))]
     (when (and known
                ;; Moves no ref: a tracking ref can point to a branch, and the
@@ -180,8 +221,7 @@
                         (some #{(str commit "\t" local)} (str/split-lines (str (run "ls-remote" remote local)))))
                    (display/print-error
                     (messages/t :pr/checkout-head-elsewhere {:remote remote :branch branch :n number})))
-               (or (not (command/exits-zero? dir (command/git "show-ref" "--verify" "--quiet" local)))
-                   (movable? dir pr head))
+               (movable? dir pr head)
                (check-out! dir "--detach" (commit-named commit))
                ;; Makes the branch or moves it forward. Git refuses to drop a
                ;; commit, or to move a branch that is checked out anywhere.

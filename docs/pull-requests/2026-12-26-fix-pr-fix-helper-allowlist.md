@@ -131,7 +131,7 @@ credential in a value does not reach a log.
 ## Related Issues/PRs
 
 Part of the stack that replaces PR #2263 (`fix/pr-monitor-cli-wiring`), which was over the 600-line PR budget.
-Follows `fix/pr-fix-command-config-keys` and `fix/pr-fix-helper-paths`, and opens after both merge. Replaces the
+Follows `fix/pr-fix-command-config-keys` and `fix/pr-fix-helper-paths`, and merges after both. Replaces the
 helper check of #3436 (`fix/pr-fix-helper-rules`).
 
 ## Checklist
