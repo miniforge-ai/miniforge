@@ -396,7 +396,10 @@
    between them. Every wait ends by :deadline-ms, the run's deadline in
    epoch milliseconds, when given: the wait for the tests too, since
    time spent inferring the command and starting the process comes out
-   of a TIMEOUT-MS computed before them.
+   of a TIMEOUT-MS computed before them. When the deadline cuts that wait
+   below the timeout and ends it, the tests are stopped as on a timeout,
+   and the result is a `:deadline-passed?` one
+   (`:verify/deadline-passed-running`), not the timeout's.
 
    Output past the subprocess capture limit on either stream stops the
    process tree, and the run fails with the start of the output
@@ -416,11 +419,12 @@
             stop!    (partial destroy-process-tree! (:proc proc))
             drains   [(subprocess/drain-stream (:out proc) {:on-overflow stop!})
                       (subprocess/drain-stream (:err proc) {:on-overflow stop!})]
-            done-fut (future @proc)]
+            done-fut (future @proc)
+            wait-ms  (wait-before-deadline-ms timeout-ms deadline-ms)]
         ;; Plain `try`: this component has no slingshot dependency
         ;; (rule 211 exemption a).
         (try
-          (if (not= ::timeout (deref done-fut (wait-before-deadline-ms timeout-ms deadline-ms) ::timeout))
+          (if (not= ::timeout (deref done-fut wait-ms ::timeout))
             (let [exit      (:exit @done-fut 1)
                   settle-ms (wait-before-deadline-ms output-settle-ms deadline-ms)
                   settled?  (drains-settled? drains settle-ms)]
@@ -438,10 +442,13 @@
               ;; cancel it so the thread doesn't leak across verify runs.
               (when (= ::timeout (deref done-fut (wait-before-deadline-ms 5000 deadline-ms) ::timeout))
                 (future-cancel done-fut))
-              (assoc (test-error-result
-                       (messages/t :verify/timed-out
-                                   {:timeout-ms timeout-ms :test-cmd cmd}))
-                     :timed-out? true)))
+              (if (< wait-ms timeout-ms)
+                (assoc (test-error-result (messages/t :verify/deadline-passed-running {:test-cmd cmd}))
+                       :deadline-passed? true)
+                (assoc (test-error-result
+                         (messages/t :verify/timed-out
+                                     {:timeout-ms timeout-ms :test-cmd cmd}))
+                       :timed-out? true))))
           (catch InterruptedException _
             ;; The phase thread was interrupted mid-run. Kill the test
             ;; process tree (it would keep running against the worktree),
