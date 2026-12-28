@@ -1,0 +1,126 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.agent-environment.initial-lease-test
+  (:require
+   [ai.miniforge.agent-environment.conformance.fixtures :as fx]
+   [ai.miniforge.agent-environment.fake :as fake]
+   [ai.miniforge.agent-environment.interface :as env]
+   [ai.miniforge.agent-environment.ledger-faults :as faults]
+   [ai.miniforge.agent-environment.lifecycle.active-lease :as active]
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.ledger-store.interface :as ledger]
+   [ai.miniforge.ledger-store.interface.protocol :as store]
+   [clojure.test :refer [deftest is]]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} reopened [db confirm!]
+  (reify
+    store/DurableLedger
+    (durable? [_] true)
+    store/LedgerStore
+    (read-entry [_ k] (store/read-entry db k))
+    (write-entry! [_ _ _ _] (is false "Recovery cannot allocate or replace a lease"))
+    (entries [_] (store/entries db))
+    store/ConfirmEntry
+    (confirm-entry! [_ k expected] (confirm! k expected))))
+
+(defn- ^{:stratum 0} example []
+  (let [{:keys [a] :as w} (fx/world (env/fake-provider) :isolation/shared-kernel)]
+    (assoc w :request (fx/request w a) :grant (fx/provision-grant w a))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-recover-only-the-original-live-request
+  (let [{:keys [a b c grant request] :as w} (example)
+        id (:grant/id grant)
+        lookup #(env/initial-acquisition c a id %)]
+    (is (nil? (lookup request)))
+    (is (empty? (fx/outcomes w :environment/acquire)))
+    (let [lease (:environment/lease (env/acquire! c a grant request))]
+      (is (= 1 (:lease/generation lease)))
+      (is (nil? (env/placement-lease c a request)))
+      (is (nil? (env/initial-acquisition c b id request)))
+      (is (nil? (env/initial-acquisition c (assoc a :acting/principal-id (random-uuid)) id request)))
+      (is (nil? (env/initial-acquisition c a (random-uuid) request)))
+      (is (anomaly/anomaly? (env/initial-acquisition c a nil request)))
+      (is (anomaly/anomaly? (lookup (dissoc request :environment/task-id))))
+      (doseq [wrong [(assoc request :environment/policy-hash (:environment/template-hash request))
+                     (assoc request :environment/task-id (random-uuid))
+                     (assoc request :environment/run-id (random-uuid))
+                     (update-in request [:environment/limits :limits/memory-mib] inc)]]
+        (is (nil? (lookup wrong))))
+      (is (= lease (:environment/lease (lookup request))))
+      (is (= [:outcome/applied] (fx/outcomes w :environment/acquire)))
+      (is (= :outcome/applied (:call/outcome (env/release! c a lease))))
+      (is (nil? (lookup request)))
+      (is (= 2 (get-in (env/acquire! c a grant request) [:environment/lease :lease/generation])))
+      (is (nil? (lookup request))))))
+
+(deftest ^{:stratum 1} test-recheck-the-grant-and-exclude-worker-placements
+  (let [{:keys [a c grant grants request]} (example)
+        id (:grant/id grant)]
+    (is (some? (:environment/lease (env/acquire! c a grant request))))
+    (swap! grants dissoc id)
+    (is (nil? (env/initial-acquisition c a id request))))
+  (let [{:keys [a c grant request]} (example)
+        tagged (assoc request :environment/placement-id (:environment/template-hash request))
+        lease (:environment/lease (env/acquire! c a grant tagged))]
+    (is (some? lease))
+    (is (= lease (env/placement-lease c a tagged)))
+    (is (nil? (env/initial-acquisition c a (:grant/id grant) tagged)))))
+
+(deftest ^{:stratum 1} test-observe-replacement-and-concurrent-release
+  (let [{:keys [a c grant request]} (example)
+        acquired (env/acquire! c a grant request)]
+    (is (some? (:environment/lease acquired)))
+    (fake/replace-uid! (:controller/provider c) (:environment/namespace acquired))
+    (is (nil? (:environment/lease (env/initial-acquisition c a (:grant/id grant) request)))))
+  (let [{:keys [a c grant request]} (example)
+        lease (:environment/lease (env/acquire! c a grant request))
+        confirm active/active-lease
+        released (atom nil)]
+    (with-redefs [active/active-lease
+                  (fn [controller actor token]
+                    (let [live (confirm controller actor token)]
+                      (is (= lease (:environment/lease live)))
+                      (reset! released (:call/outcome (env/release! c a lease)))
+                      live))]
+      (is (nil? (env/initial-acquisition c a (:grant/id grant) request))))
+    (is (= :outcome/applied @released))))
+
+(deftest ^{:stratum 1} test-require-the-exact-durable-row-after-reopening
+  (let [{:keys [a c grant request] :as w} (example)
+        lease (:environment/lease (env/acquire! c a grant request))
+        db (:controller/ledger c)
+        key (mapv request [:environment/tenant-id :environment/run-id :environment/task-id])
+        row (store/read-entry db key)
+        seen (atom [])
+        lookup (fn [reply]
+                 (let [confirm! (fn [k expected] (swap! seen conj [k expected]) reply)
+                       controller (assoc c :controller/ledger (reopened db confirm!))]
+                   (env/initial-acquisition controller a (:grant/id grant) request)))]
+    (is (pos-int? (:ledger/revision row)))
+    (with-redefs [ledger/durable? (constantly true)]
+      (is (nil? (env/initial-acquisition c a (:grant/id grant) request))))
+    (is (= faults/down (lookup faults/down)))
+    (is (nil? (lookup (update row :ledger/revision inc))))
+    (is (nil? (lookup (assoc-in row [:ledger/entry :entry/grant-id] (random-uuid)))))
+    (is (= lease (:environment/lease (lookup row))))
+    (is (= (repeat 4 [key row]) @seen))
+    (is (= [:outcome/applied] (fx/outcomes w :environment/acquire)))))
