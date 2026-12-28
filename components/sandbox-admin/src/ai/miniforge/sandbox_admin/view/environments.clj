@@ -72,7 +72,7 @@
                   (for [{:keys [operationId action state changedAt]} operations]
                     [:li (parts/announced (str "operation/" operationId) (text/label :verb action) (text/label :operation state))
                      [:span [:a {:href (str "/operations/" operationId)} (text/label :verb action)]
-                          [:small [:time {:datetime changedAt} changedAt]]]
+                      [:small [:time {:datetime changedAt} changedAt]]]
                      (parts/tag :operation state)])]
                  [:p.muted (t :activity/none)])))
 
@@ -157,7 +157,7 @@
    {:scope scope :title (:name env) :current :environments
     :refresh (if (pending? env) refresh idle-refresh)}
    [:p.cluster [:span (parts/announced (:environmentId env) (text/label :state state) (text/label :access access))
-                 (parts/tag :state state (text/stale? now observedAt)) (access-tag now access expiresAt observedAt)]
+                (parts/tag :state state (text/stale? now observedAt)) (access-tag now access expiresAt observedAt)]
     [:span.muted (str/join " · " [(:name project) (:name owner) (text/until now expiresAt)])]]
    (cleanup-notice env)
    (when (= "seed-failed" state) (parts/notice :bad (t :dataset/partial)))

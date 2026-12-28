@@ -91,32 +91,32 @@
     (let [stream (no-op-stream)
           wf-id  (random-uuid)
           event  (phase-events/phase-completed stream wf-id :implement
-                                       {:outcome :success
-                                        :phase/termination-reason :normal})]
+                                               {:outcome :success
+                                                :phase/termination-reason :normal})]
       (is (= :normal (:phase/termination-reason event)))))
 
   (testing "termination-reason :agent-stalled is passed through"
     (let [stream (no-op-stream)
           wf-id  (random-uuid)
           event  (phase-events/phase-completed stream wf-id :implement
-                                       {:outcome :failure
-                                        :phase/termination-reason :agent-stalled})]
+                                               {:outcome :failure
+                                                :phase/termination-reason :agent-stalled})]
       (is (= :agent-stalled (:phase/termination-reason event)))))
 
   (testing "termination-reason :curator-rejected is passed through"
     (let [stream (no-op-stream)
           wf-id  (random-uuid)
           event  (phase-events/phase-completed stream wf-id :verify
-                                       {:outcome :failure
-                                        :phase/termination-reason :curator-rejected})]
+                                               {:outcome :failure
+                                                :phase/termination-reason :curator-rejected})]
       (is (= :curator-rejected (:phase/termination-reason event)))))
 
   (testing "termination-reason :tool-error is passed through"
     (let [stream (no-op-stream)
           wf-id  (random-uuid)
           event  (phase-events/phase-completed stream wf-id :implement
-                                       {:outcome :failure
-                                        :phase/termination-reason :tool-error})]
+                                               {:outcome :failure
+                                                :phase/termination-reason :tool-error})]
       (is (= :tool-error (:phase/termination-reason event)))))
 
   (testing "absence of termination-reason leaves key absent"
@@ -129,9 +129,9 @@
     (let [stream (no-op-stream)
           wf-id  (random-uuid)
           event  (phase-events/phase-completed stream wf-id :implement
-                                       {:outcome :success
-                                        :duration-ms 4200
-                                        :phase/termination-reason :normal})]
+                                               {:outcome :success
+                                                :duration-ms 4200
+                                                :phase/termination-reason :normal})]
       (is (= :success (:phase/outcome event)))
       (is (= 4200 (:phase/duration-ms event)))
       (is (= :normal (:phase/termination-reason event))))))

@@ -61,7 +61,7 @@
         ctx      (pc/create-resolution-context
                   {:rule-registry (pc/resolve-rules (pc/create-rule-registry))
                    :stage-configs {"Validate" {:stage/quality-pack {:pack/id    :environment-pack
-                                                                     :pack/rules rules}}}})]
+                                                                    :pack/rules rules}}}})]
     (get-in (pc/resolve-pipeline env-only ctx)
             [:pipeline/stages 0 :stage/config :stage/quality-pack :pack/rules])))
 

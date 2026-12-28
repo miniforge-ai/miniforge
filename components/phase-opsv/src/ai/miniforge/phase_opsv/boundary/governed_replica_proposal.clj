@@ -28,7 +28,7 @@
   (if-not (valid-original? baseline)
     (anomaly/anomaly :conflict (msg/ts :replicas/unusable-original) {})
     (anomaly/let-ok [prepared (native/prepare (:declaration input) (:request input) baseline
-                                            (:current input) (:parameters input))]
+                                              (:current input) (:parameters input))]
       (model/proposal ctx input prepared))))
 
 ;------------------------------------------------------------------------------ Layer 2

@@ -262,9 +262,9 @@
 (deftest ^{:stratum 2} sync-status-fragment-no-timestamp-test
   (testing "Sync with nil timestamp omits time display"
     (let [result (sut/sync-status-fragment {:status :success
-                                              :timestamp nil
-                                              :synced 1 :failed 0
-                                              :failures []})]
+                                            :timestamp nil
+                                            :synced 1 :failed 0
+                                            :failures []})]
       (is (vector? result))
       ;; Should still render badge and counts
       (is (contains-string? result "success"))
@@ -273,8 +273,8 @@
 (deftest ^{:stratum 2} sync-status-fragment-with-message-test
   (testing "Sync with message renders message div"
     (let [result (sut/sync-status-fragment {:status :partial
-                                              :timestamp (java.util.Date.)
-                                              :synced 1 :failed 1
-                                              :message "Some repos failed"
-                                              :failures []})]
+                                            :timestamp (java.util.Date.)
+                                            :synced 1 :failed 1
+                                            :message "Some repos failed"
+                                            :failures []})]
       (is (contains-string? result "Some repos failed")))))

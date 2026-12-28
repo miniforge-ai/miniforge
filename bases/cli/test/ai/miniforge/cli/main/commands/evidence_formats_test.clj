@@ -26,7 +26,7 @@
 
 (deftest ^{:stratum 0} document-language-tracks-the-rendered-catalog
   (let [catalog (assoc (messages/catalog) :evidence/document-language "fr-FR"
-                                         :evidence/header "Dossiers de preuve")]
+                       :evidence/header "Dossiers de preuve")]
     (with-redefs [messages/catalog (constantly catalog)]
       (let [html (formats/encode {} "html")]
         (is (.contains html "lang=\"fr-FR\""))

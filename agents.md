@@ -68,6 +68,7 @@ miniforge/
 bb tasks              # List all tasks
 bb pre-commit         # Run lint + format + test
 bb lint:clj           # Lint staged Clojure files
+bb fmt:clj            # Format staged Clojure (cljfmt)
 bb fmt:md             # Format staged Markdown
 bb test               # Test changed projects, and the bb tasks when they changed
 bb hooks:install      # Install pre-commit hook

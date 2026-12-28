@@ -45,4 +45,4 @@
       (is (= "9ae9e86b7bd6cb1472d9373702d8249973da0832" (git-object/object-id "SHA-1" blob-type-name content))
           "what git hash-object gives")
       (is (= "blob 2\u0000ab" (text (with-open [in (InflaterInputStream. (ByteArrayInputStream. file))]
-                                         (.readAllBytes in))))))))
+                                      (.readAllBytes in))))))))

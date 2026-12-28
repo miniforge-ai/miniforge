@@ -177,7 +177,7 @@
                   (deleted c target (:cleanup/uid cleanup) cleanup)
                   {:steps [support/unreported-step] :applied? false :verified? false})
                 recorded (controller/settle! c lease (partial outcome-recorded cleanup applied? verified?
-                                                    (ended-model-calls c entry)))
+                                                              (ended-model-calls c entry)))
                 settled (or (superseded cleanup recorded) recorded)
                 steps (cleanup-steps steps recorded entry)]
             (support/recorded-call settled {:call/outcome (receipt/steps-outcome steps)} steps)))))))
@@ -207,7 +207,7 @@
       {:cleanup/receipt nil :cleanup/recorded changed}
       (let [{:keys [steps applied? verified?]} (deleted c target (:cleanup/uid retained) retained)
             recorded (controller/change-entry! c k (partial outcome-recorded retained applied? verified?
-                                                (ended-model-calls c (:ledger/after changed))))
+                                                            (ended-model-calls c (:ledger/after changed))))
             steps (cleanup-steps steps recorded (:ledger/after changed))
             outcome (receipt/steps-outcome steps)
             cleaned (controller/record! c subject :environment/release outcome steps reason)]

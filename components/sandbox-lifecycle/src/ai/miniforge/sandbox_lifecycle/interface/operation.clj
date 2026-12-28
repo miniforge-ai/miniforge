@@ -27,8 +27,10 @@
    [ai.miniforge.sandbox-lifecycle.progress :as progress]
    [ai.miniforge.sandbox-lifecycle.projection :as display]
    [ai.miniforge.sandbox-lifecycle.recording :as audit]
+   [ai.miniforge.sandbox-lifecycle.replay :as replay]
    [ai.miniforge.sandbox-lifecycle.service :as service]
    [ai.miniforge.sandbox-lifecycle.start :as start]
+   [ai.miniforge.sandbox-lifecycle.window :as window]
    [malli.core :as m])
   (:import (java.time Instant)))
 
@@ -43,23 +45,49 @@
 (defn ^{:stratum 0} read!
   "Supply :snapshot or {:cursor token}, with nil for the initial page.
    Hold the current authorization read lock through delivery. Rebuild the
-   context on every request. Authorize scope, items and complete response."
+   context on every request. Authorize scope, items and complete response.
+   For an allocated target, approve {:action :sandbox/discover :environmentId id}
+   explicitly to include its ID in the snapshot."
   [ports context request allowed?]
   (if (fn? allowed?)
     (service/fetch! ports context request allowed?)
     :forbidden))
 
+(defn- ^{:stratum 0} admitted [custody context request allowed? requested-at]
+  (let [state (assoc (window/open (:stream context)) :revision 1)
+        view {:action "create" :state "admitted" :requestedAt requested-at :changedAt requested-at}]
+    (cond
+      (not= :snapshot request)
+      (replay/page custody context state (:cursor request) allowed? (:response-limit request))
+      (display/valid? view) (replay/snapshot custody context state view allowed?)
+      :else :unavailable)))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} read-create!
+  "Use only a confirmed, authorized admission under the same service fence.
+   Supply :snapshot or {:cursor token :response-limit bytes}. Only a pinned
+   journal reporting absence can supply a position-zero view."
+  [ports context request allowed? {:keys [operation-id requested-at]}]
+  (if (and (uuid? operation-id) (= (str operation-id) (get-in context [:stream "operationId"])))
+    (let [result (read! ports context request allowed?)]
+      (if (= :missing result)
+        (admitted (:custody ports) context request allowed? requested-at)
+        result))
+    :forbidden))
 
 (defn ^{:stratum 1} start-create!
   "Record the first authorized request under the transition fence.
    Supply immutable admission facts, a unique event UUID retained across
-   retries and trusted service time. A replay confirms the current revision.
-   Never use this result to authorize dispatch."
-  [ports facts now]
-  (if (and (instance? Instant now) (start/valid? facts))
-    (start/create! ports facts now)
-    (anomaly/anomaly :invalid-input (translate :invalid) {})))
+   retries and trusted recording time. Supply the original admission
+   instant when available. A first write cannot predate admission. A retry
+   uses the recorded observation. Never use this result to authorize dispatch."
+  ([ports facts now] (start-create! ports facts nil now))
+  ([ports facts admitted now]
+   (if (and (instance? Instant now) (start/valid? facts)
+            (or (nil? admitted) (instance? Instant admitted)))
+     (start/create! ports facts admitted now)
+     (anomaly/anomaly :invalid-input (translate :invalid) {}))))
 
 (defn ^{:stratum 1} record-provision-allow!
   "Only after durable confirmation of the standalone allow envelope for

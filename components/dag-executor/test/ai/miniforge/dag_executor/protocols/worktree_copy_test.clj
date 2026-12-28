@@ -73,12 +73,12 @@
         dest-dir (make-temp-dir! "wt-dest-")]
     (testing "../../etc/shadow escapes the worktree root → :path-traversal"
       (let [r (worktree-files/copy-file-from worktree "../../etc/shadow"
-                                  (str dest-dir "/out.txt"))]
+                                             (str dest-dir "/out.txt"))]
         (is (result/err? r))
         (is (= :path-traversal (error-code r)))))
     (testing "../escaped.txt escapes the worktree root → :path-traversal"
       (let [r (worktree-files/copy-file-from worktree "../escaped.txt"
-                                  (str dest-dir "/out2.txt"))]
+                                             (str dest-dir "/out2.txt"))]
         (is (result/err? r))
         (is (= :path-traversal (error-code r)))))))
 
@@ -89,6 +89,6 @@
         _         (write-temp-file! (str worktree "/subdir/result.txt") "done")]
     (testing "a valid nested path inside the worktree is copied out"
       (let [r (worktree-files/copy-file-from worktree "subdir/result.txt"
-                                  (str dest-dir "/result.txt"))]
+                                             (str dest-dir "/result.txt"))]
         (is (result/ok? r))
         (is (pos? (:copied-bytes (:data r))))))))

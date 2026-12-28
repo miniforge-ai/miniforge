@@ -135,15 +135,15 @@
       (let [protected (directory/prepare! (fs/parent path))
             target (fs/path protected (fs/file-name path))
             channel (FileChannel/open target (into-array OpenOption [StandardOpenOption/CREATE
-                                                                       StandardOpenOption/WRITE
-                                                                       LinkOption/NOFOLLOW_LINKS]))]
-            (try+
-              (if-let [held (poll-lock channel deadline)]
-                {:channel channel :lock held}
-                (do (.close channel) (busy workflow-run-id path)))
-              (catch Exception e
-                (.close channel)
-                (lock-failure workflow-run-id path e)))))
+                                                                     StandardOpenOption/WRITE
+                                                                     LinkOption/NOFOLLOW_LINKS]))]
+        (try+
+          (if-let [held (poll-lock channel deadline)]
+            {:channel channel :lock held}
+            (do (.close channel) (busy workflow-run-id path)))
+          (catch Exception e
+            (.close channel)
+            (lock-failure workflow-run-id path e)))))
     (catch Exception e
       (lock-failure workflow-run-id path e))))
 

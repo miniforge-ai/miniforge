@@ -132,6 +132,12 @@ Do NOT:
 5. **Testing Awareness**:
    - Consider testability in your implementation
    - Expose interfaces that are easy to test
+   - When your code reads data that other code in the repository produces,
+     use the exact key, nesting and value shape that code writes. Find it in
+     the 'Existing Files' section, or read it as one of the reads your Turn
+     Budget allows. Build test inputs by calling that code, or copy its
+     shape: an input built to the shape you expected passes even when
+     nothing sends it.
 
 6. **For Clojure Specifically**:
    - Use descriptive names with clear namespacing

@@ -87,7 +87,7 @@
   ;; pack.packSizeLimit could split the pack into several files. A file per object would take minutes for a large replay.
   (let [packs (str (fs/path dir ".git" "replay"))]
     (dag/when-let-ok [{id :data} (piped dir (str "HEAD\n^" base "\n") "-c" "pack.packSizeLimit=0"
-                                      "pack-objects" "-q" "--revs" "--local" packs)]
+                                        "pack-objects" "-q" "--revs" "--local" packs)]
       (piped worktree-path (fs/file (str packs "-" id ".pack")) "index-pack" "--stdin"))))
 
 (defn- ^{:stratum 1} repository!
@@ -117,14 +117,14 @@
   [worktree-path base tip]
   (let [dir (str (fs/create-temp-dir {:prefix "miniforge-rebase-"}))]
     (try+
-     (dag/when-let-ok [_ready (repository! dir worktree-path tip)
-                       {settings :data} (origin-config/checked worktree-path)
-                       _replayed (apply git dir (concat replay-args (checkout-config/signature-args worktree-path settings)
-                                                        ["rebase" "--merge" (commit-of base)]))
-                       {sha :data} (git dir "rev-parse" "--verify" (commit-of "HEAD"))
-                       _kept (keep! worktree-path dir base)]
-       (dag/ok sha))
-     (finally (try+ (fs/delete-tree dir) (catch Exception _ nil))))))
+      (dag/when-let-ok [_ready (repository! dir worktree-path tip)
+                        {settings :data} (origin-config/checked worktree-path)
+                        _replayed (apply git dir (concat replay-args (checkout-config/signature-args worktree-path settings)
+                                                         ["rebase" "--merge" (commit-of base)]))
+                        {sha :data} (git dir "rev-parse" "--verify" (commit-of "HEAD"))
+                        _kept (keep! worktree-path dir base)]
+        (dag/ok sha))
+      (finally (try+ (fs/delete-tree dir) (catch Exception _ nil))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment (commits! "/path/to/worktree" "<base sha>" "<tip sha>"))

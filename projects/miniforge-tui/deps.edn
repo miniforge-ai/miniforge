@@ -96,6 +96,7 @@
         ai.miniforge/reliability {:local/root "../../components/reliability"}
         ai.miniforge/repo-analyzer {:local/root "../../components/repo-analyzer"}
         ai.miniforge/repo-index {:local/root "../../components/repo-index"}
+        ai.miniforge/git-env {:local/root "../../components/git-env"}
         ai.miniforge/semantic-analyzer {:local/root "../../components/semantic-analyzer"}
         ai.miniforge/workflow-resume {:local/root "../../components/workflow-resume"}
         ai.miniforge/lsp-mcp-bridge {:local/root "../../bases/lsp-mcp-bridge"}

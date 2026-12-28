@@ -42,8 +42,8 @@
         request (fixtures/request pinned :candidate expected)]
     (is (= expected (phase/compare-verification-environment request)))
     (is (anomaly/anomaly?
-          (phase/compare-verification-environment
-            (assoc-in request [:comparison/observed :image-digests] {"catalog" "sha256:foreign"}))))))
+         (phase/compare-verification-environment
+          (assoc-in request [:comparison/observed :image-digests] {"catalog" "sha256:foreign"}))))))
 
 (deftest ^{:stratum 0} exact-predeclared-changes-match-but-unrelated-drift-does-not-test
   (let [pinned (phase/pin-verification-environment (fixtures/plan))
@@ -56,7 +56,7 @@
                          [:config-hash "undeclared-config"]]]
       (is (= :environment-drift
              (get-in (phase/compare-verification-environment
-                       (assoc-in request [:comparison/observed key] value))
+                      (assoc-in request [:comparison/observed key] value))
                      [:anomaly/data :comparison/reason]))))))
 
 (deftest ^{:stratum 0} rollback-compares-original-baseline-not-candidate-test
@@ -65,11 +65,11 @@
         baseline (:comparison/baseline plan)
         candidate (merge baseline (:comparison/changes plan))]
     (is (identical? baseline
-                   (phase/compare-verification-environment
+                    (phase/compare-verification-environment
                      (fixtures/request pinned :rollback baseline))))
     (is (= :environment-drift
            (get-in (phase/compare-verification-environment
-                     (fixtures/request pinned :rollback candidate))
+                    (fixtures/request pinned :rollback candidate))
                    [:anomaly/data :comparison/reason])))))
 
 (deftest ^{:stratum 0} independent-pin-rejects-rehashed-contract-and-stale-bindings-test
@@ -80,17 +80,17 @@
         changed (phase/pin-verification-environment (assoc plan :comparison/changes {}))]
     (is (= :contract-mismatch
            (get-in (phase/compare-verification-environment
-                     (assoc request :comparison/pin changed))
+                    (assoc request :comparison/pin changed))
                    [:anomaly/data :comparison/reason])))
     (is (= :contract-mismatch
            (get-in (phase/compare-verification-environment
-                     (assoc-in request [:comparison/pin :comparison/contract
-                                        :comparison/changes :config-hash] "substituted"))
+                    (assoc-in request [:comparison/pin :comparison/contract
+                                       :comparison/changes :config-hash] "substituted"))
                    [:anomaly/data :comparison/reason])))
     (doseq [[key value] (fixtures/stale-bindings)]
       (is (= :binding-mismatch
              (get-in (phase/compare-verification-environment
-                       (assoc-in request [:comparison/binding key] value))
+                      (assoc-in request [:comparison/binding key] value))
                      [:anomaly/data :comparison/reason]))))))
 
 (deftest ^{:stratum 0} malformed-comparison-and-undeclared-fields-fail-closed-test
@@ -113,8 +113,8 @@
         request (fixtures/request pinned :candidate baseline)]
     (is (identical? baseline (phase/compare-verification-environment request)))
     (is (anomaly/anomaly?
-          (phase/compare-verification-environment
-            (assoc-in request [:comparison/observed :config-hash] "undeclared"))))))
+         (phase/compare-verification-environment
+          (assoc-in request [:comparison/observed :config-hash] "undeclared"))))))
 
 (deftest ^{:stratum 0} predeclared-replica-expectations-can-be-pinned-test
   (is (not (anomaly/anomaly? (phase/pin-verification-environment (replicas/plan))))))

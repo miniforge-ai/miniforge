@@ -36,7 +36,7 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} decide! [{:keys [read-run! read-approval! current-access! clock
-                                     identity-verifier approval-verifier]} action session]
+                                      identity-verifier approval-verifier]} action session]
   (let [expected (owner action)
         id (:action/id action)
         run (read-run! (:workflow/id expected))

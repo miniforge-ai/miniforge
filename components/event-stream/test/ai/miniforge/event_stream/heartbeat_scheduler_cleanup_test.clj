@@ -40,11 +40,11 @@
           executor (failing-executor primary cleanup attempted)
           expected (if (= :primary winner) primary cleanup)]
       (try+ (scheduler/schedule-on! executor 1 idle-task)
-        (is false "scheduling must fail")
-        (catch Object _
-          (is (identical? expected (:throwable &throw-context)))
-          (is @attempted))
-        (finally (.shutdown executor))))))
+            (is false "scheduling must fail")
+            (catch Object _
+              (is (identical? expected (:throwable &throw-context)))
+              (is @attempted))
+            (finally (.shutdown executor))))))
 
 (deftest ^{:stratum 1} stop-failures-use-the-same-fatal-and-structured-cleanup-policy
   (doseq [[primary cleanup winner] (failure-cases)]
@@ -54,10 +54,10 @@
           expected (if (= :primary winner) primary cleanup)]
       (try+ (with-redefs [scheduler/cancel-future! (partial throw-failure primary)]
               (scheduler/stop! handle))
-        (is false "stop must fail")
-        (catch Object _
-          (is (identical? expected (:throwable &throw-context)))
-          (is @attempted))
-        (finally (.shutdownNow executor))))))
+            (is false "stop must fail")
+            (catch Object _
+              (is (identical? expected (:throwable &throw-context)))
+              (is @attempted))
+            (finally (.shutdownNow executor))))))
 
 (comment ::jvm-resource-faults)

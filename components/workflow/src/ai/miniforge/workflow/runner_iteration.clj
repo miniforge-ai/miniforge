@@ -26,8 +26,8 @@
   (-> context
       (update :execution/errors conj
               (outcome/make-execution-error :dashboard-stop
-                                    (:anomaly/message stop-anomaly)
-                                    {:data (:anomaly/data stop-anomaly)}))
+                                            (:anomaly/message stop-anomaly)
+                                            {:data (:anomaly/data stop-anomaly)}))
       (ctx/transition-to-cancelled)))
 
 (defn- ^{:stratum 0} stop-recorded?
@@ -45,7 +45,7 @@
    the timeout."
   [pipeline context callbacks control-state]
   (llm/call-with-cancel-signal #(or (boolean (:stopped @control-state))
-                                   (time-limit/deadline-passed? context))
+                                    (time-limit/deadline-passed? context))
                                #(phase-step/execute-phase pipeline context callbacks
                                                           control-state)))
 

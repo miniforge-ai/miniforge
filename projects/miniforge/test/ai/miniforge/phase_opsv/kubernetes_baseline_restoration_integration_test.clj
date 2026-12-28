@@ -128,8 +128,8 @@
 
 (deftest ^{:stratum 1} fresh-provider-preconditions-and-identity-are-required-within-retained-count-bounds-test
   (doseq [[path value] [[[inventory/deployment-path "metadata" "uid"] "foreign-deployment-uid"]
-                       [[inventory/deployment-path "spec" "replicas"] 99]
-                       [[inventory/deployment-path "metadata" "resourceVersion"] ""]]]
+                        [[inventory/deployment-path "spec" "replicas"] 99]
+                        [[inventory/deployment-path "metadata" "resourceVersion"] ""]]]
     (fixtures/with-input (partial check-current-refusal path value))))
 
 (deftest ^{:stratum 1} physical-cluster-identity-change-cannot-be-hidden-by-retaining-target-aliases-test

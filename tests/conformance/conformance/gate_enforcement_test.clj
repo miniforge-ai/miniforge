@@ -63,10 +63,10 @@
     (let [loop-state (inner/create-inner-loop test-task {:max-iterations 1})
           generate-fn (make-generate-fn (invalid-syntax-artifact))
           result (inner/run-inner-loop loop-state
-                                      generate-fn
-                                      (gates/minimal-gates)  ; Includes syntax gate
-                                      (repair/default-strategies)
-                                      {})]
+                                       generate-fn
+                                       (gates/minimal-gates)  ; Includes syntax gate
+                                       (repair/default-strategies)
+                                       {})]
       (is (not (:success result))
           "Inner loop must fail when gate fails")
       (is (seq (:errors result))
@@ -79,10 +79,10 @@
     (let [loop-state (inner/create-inner-loop test-task {:max-iterations 3})
           generate-fn (make-generate-fn (valid-artifact))
           result (inner/run-inner-loop loop-state
-                                      generate-fn
-                                      (gates/minimal-gates)
-                                      (repair/default-strategies)
-                                      {})]
+                                       generate-fn
+                                       (gates/minimal-gates)
+                                       (repair/default-strategies)
+                                       {})]
       (is (:success result)
           "Inner loop must succeed when gates pass")
       (is (= :gates-passed (get-in result [:termination :reason]))
@@ -98,10 +98,10 @@
           loop-state (inner/create-inner-loop test-task {:max-iterations 1})
           generate-fn (make-generate-fn (artifact-with-secret))
           result (inner/run-inner-loop loop-state
-                                      generate-fn
-                                      all-gates
-                                      (repair/default-strategies)
-                                      {})]
+                                       generate-fn
+                                       all-gates
+                                       (repair/default-strategies)
+                                       {})]
       (is (not (:success result))
           "Must fail if any gate fails")
       (is (seq (:errors result))
@@ -119,15 +119,15 @@
                           {:artifact (invalid-syntax-artifact) :tokens 100}
                           {:artifact (valid-artifact) :tokens 100}))
           mock-repair-fn (fn [artifact _errors _ctx]
-                          {:success? true
-                           :artifact artifact
-                           :tokens-used 50})
+                           {:success? true
+                            :artifact artifact
+                            :tokens-used 50})
           loop-state (inner/create-inner-loop test-task {:max-iterations 5})
           result (inner/run-inner-loop loop-state
-                                      generate-fn
-                                      (gates/minimal-gates)
-                                      (repair/default-strategies)
-                                      {:repair-fn mock-repair-fn})]
+                                       generate-fn
+                                       (gates/minimal-gates)
+                                       (repair/default-strategies)
+                                       {:repair-fn mock-repair-fn})]
       (is (>= (:iterations result) 2)
           "Inner loop must iterate when repair is attempted")
       (is (:success result)
@@ -138,10 +138,10 @@
     (let [loop-state (inner/create-inner-loop test-task {:max-iterations 2})
           generate-fn (make-generate-fn (invalid-syntax-artifact))
           result (inner/run-inner-loop loop-state
-                                      generate-fn
-                                      (gates/minimal-gates)
-                                      [(repair/retry-strategy {:delay-ms 0})]
-                                      {})]
+                                       generate-fn
+                                       (gates/minimal-gates)
+                                       [(repair/retry-strategy {:delay-ms 0})]
+                                       {})]
       (is (not (:success result))
           "Inner loop must fail after max iterations")
       (is (= :max-iterations (get-in result [:termination :reason]))
@@ -188,10 +188,10 @@
     (let [loop-state (inner/create-inner-loop test-task {:max-iterations 3})
           generate-fn (make-generate-fn (valid-artifact))
           result (inner/run-inner-loop loop-state
-                                      generate-fn
-                                      (gates/minimal-gates)
-                                      (repair/default-strategies)
-                                      {})]
+                                       generate-fn
+                                       (gates/minimal-gates)
+                                       (repair/default-strategies)
+                                       {})]
       (is (seq (:gate-results result))
           "Gate execution results must be recorded")
 
@@ -206,10 +206,10 @@
     (let [loop-state (inner/create-inner-loop test-task {:max-iterations 1})
           generate-fn (make-generate-fn (invalid-syntax-artifact))
           result (inner/run-inner-loop loop-state
-                                      generate-fn
-                                      (gates/minimal-gates)
-                                      (repair/default-strategies)
-                                      {})]
+                                       generate-fn
+                                       (gates/minimal-gates)
+                                       (repair/default-strategies)
+                                       {})]
       (is (seq (:errors result))
           "Gate violations must be recorded as errors")
 

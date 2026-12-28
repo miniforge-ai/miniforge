@@ -54,7 +54,7 @@
   "Query poly for changed brick names since main. Returns a vector of strings."
   [key]
   (let [{:keys [out]} (p/sh {:out :string :env clean-git-env}
-                             "poly" "ws" (str "get:changes:" key) "since:main")
+                            "poly" "ws" (str "get:changes:" key) "since:main")
         trimmed (str/trim out)]
     (if (or (str/blank? trimmed) (= trimmed "nil") (= trimmed "[]"))
       []
@@ -185,15 +185,15 @@
   [brick-groups]
   (let [brick-names (set (keys brick-groups))]
     (reduce
-      (fn [groups [group-key members]]
-        (let [present (filter brick-names members)]
-          (if (<= (count present) 1)
-            groups
-            (let [merged-nses (vec (mapcat #(get groups %) present))
-                  without (apply dissoc groups present)]
-              (assoc without group-key merged-nses)))))
-      brick-groups
-      affinity-groups)))
+     (fn [groups [group-key members]]
+       (let [present (filter brick-names members)]
+         (if (<= (count present) 1)
+           groups
+           (let [merged-nses (vec (mapcat #(get groups %) present))
+                 without (apply dissoc groups present)]
+             (assoc without group-key merged-nses)))))
+     brick-groups
+     affinity-groups)))
 
 (defn partition-isolated-bricks
   "Split brick-groups into {:isolated ... :parallel ...} by brick name."
@@ -215,7 +215,6 @@
                                          "clojure" "-M:dev:test" "-e" expr))]
     exit))
 
-
 ;; --------------------------------------------------------------------------- Main
 
 (defn -main []
@@ -225,15 +224,15 @@
         ;; Group namespaces by brick so we can parallelize across bricks
         ;; but run sequentially within each brick
         brick-groups (-> (into {}
-                              (concat
-                               (for [c components
-                                     :let [nses (find-test-nses "components" c)]
-                                     :when (seq nses)]
-                                 [c nses])
-                               (for [b bases
-                                     :let [nses (find-test-nses "bases" b)]
-                                     :when (seq nses)]
-                                 [b nses])))
+                               (concat
+                                (for [c components
+                                      :let [nses (find-test-nses "components" c)]
+                                      :when (seq nses)]
+                                  [c nses])
+                                (for [b bases
+                                      :let [nses (find-test-nses "bases" b)]
+                                      :when (seq nses)]
+                                  [b nses])))
                          coalesce-by-affinity)
         {:keys [isolated parallel]} (partition-isolated-bricks brick-groups)
         total-nses (reduce + 0 (map count (vals brick-groups)))]

@@ -52,7 +52,8 @@ prompt still gives a second list; `prompts_test` pins the instruction.
   fallback metadata's body uses `:pr/*-section` keys. That predates this change and covers every heading in both
   renderers.
 - The releaser prompt's output-format example still shows a description with `## Summary`, `## Changes` and
-  `## Testing`, which differs from the sections its guidelines require.
+  `## Testing`, which differs from the sections its guidelines require. Fixed later; see
+  `2026-12-28-claude-gracious-einstein-xk1nba-releaser-example.md`.
 
 ## Testing Plan
 

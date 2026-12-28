@@ -136,7 +136,7 @@
   (let [at (normalize-instant now)
         fields (proposal-fields opts)
         t (cond-> (assoc fields :effect/state :proposed :effect/at (get expected :effect/at at)
-                                :effect/updated-at at :effect/envelope envelope)
+                         :effect/updated-at at :effect/envelope envelope)
             owner-store-id (assoc :effect/owner-store-id owner-store-id))]
     (if (and expected
              (not= [(:effect/id expected) (:effect/class expected) (:effect/state expected) (:effect/owner-store-id expected)]

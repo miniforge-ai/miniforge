@@ -20,7 +20,7 @@
 
 (defn- ^{:stratum 1} promote-one! [knowledge-store errors learning]
   (try+ (knowledge/promote-learning knowledge-store (:zettel/id learning) {})
-    (catch Object _ (record-error! errors {:zettel/id (:zettel/id learning)} (:throwable &throw-context)))))
+        (catch Object _ (record-error! errors {:zettel/id (:zettel/id learning)} (:throwable &throw-context)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

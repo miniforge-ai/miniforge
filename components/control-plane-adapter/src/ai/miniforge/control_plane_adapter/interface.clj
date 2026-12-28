@@ -143,8 +143,8 @@
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
   (normalize-status "requires_action" {"requires_action" :blocked
-                                        "in_progress" :running
-                                        "completed" :completed})
+                                       "in_progress" :running
+                                       "completed" :completed})
   (ms-since (java.util.Date.))
   (heartbeat-interval-for-vendor :claude-code)
   :end)

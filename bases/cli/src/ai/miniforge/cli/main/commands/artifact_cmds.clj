@@ -92,9 +92,9 @@
       (if (seq component-result)
         (doseq [a component-result]
           (println (messages/t :artifact/entry
-                              {:id          (display/style (get a :artifact/id "?") :foreground :bold)
-                               :type        (get a :artifact/type "unknown")
-                               :workflow-id (get a :artifact/workflow-id "—")})))
+                               {:id          (display/style (get a :artifact/id "?") :foreground :bold)
+                                :type        (get a :artifact/type "unknown")
+                                :workflow-id (get a :artifact/workflow-id "—")})))
         (println (messages/t :artifact/none)))
 
       :else
@@ -104,8 +104,8 @@
             (let [rel-path (str/replace (.getAbsolutePath f)
                                         (str (artifacts-dir) "/") "")]
               (println (messages/t :artifact/file-entry
-                                  {:path rel-path
-                                   :size (format-file-size (.length f))}))))
+                                   {:path rel-path
+                                    :size (format-file-size (.length f))}))))
           (println (messages/t :artifact/none))))))
   (println))
 

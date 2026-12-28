@@ -141,7 +141,7 @@
     (let [m (-> (model/init-model)
                 (assoc :view :pr-detail)
                 (assoc-in [:detail :selected-pr] {:pr/id 1 :pr/title "Test PR"
-                                                   :pr/readiness 0.75 :pr/risk :medium}))
+                                                  :pr/readiness 0.75 :pr/risk :medium}))
           buf (view/root-view m [80 24])]
       (is (some? buf))
       (is (= 24 (count buf)))))
@@ -150,7 +150,7 @@
     (let [m (-> (model/init-model)
                 (assoc :view :pr-detail)
                 (assoc-in [:detail :selected-pr] {:pr/id 1 :pr/title "Refactor parser"
-                                                   :pr/readiness 0.95 :pr/risk :low}))
+                                                  :pr/readiness 0.95 :pr/risk :low}))
           buf (view/root-view m [80 24])
           strings (layout/buf->strings buf)]
       (is (some #(str/includes? % "Refactor parser") strings)))))

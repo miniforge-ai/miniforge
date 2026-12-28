@@ -46,8 +46,8 @@
 ;------------------------------------------------------------------------------ Helpers
 (defn ^{:stratum 0} with-temp-dir [f]
   (let [dir (java.nio.file.Files/createTempDirectory
-              "sinks-test-"
-              (into-array java.nio.file.attribute.FileAttribute []))]
+             "sinks-test-"
+             (into-array java.nio.file.attribute.FileAttribute []))]
     (try
       (f (.toFile dir))
       (finally
@@ -368,7 +368,7 @@
               wf-id (random-uuid)
               event (sample-event {:workflow/id wf-id})]
           (with-redefs [file/event-file-path (fn [_ _ _]
-                                              (io/file dir "nested" "workflow" "event.json"))]
+                                               (io/file dir "nested" "workflow" "event.json"))]
             (sink event))
           (let [event-file (io/file dir "nested" "workflow" "event.json")]
             (is (.exists event-file))
@@ -409,7 +409,7 @@
         ;; Note: stderr-sink binds *out* to *err* internally, so we need
         ;; to capture differently. Let's just verify the filter works
         ;; by using a custom sink that tracks calls.
-        ))
+      ))
 
   (testing "default filter passes all events"
     (let [sink (console/stderr-sink)
@@ -731,48 +731,48 @@
 ;; create-sink factory
 (deftest ^{:stratum 2} create-sink-keyword-test
   (with-temp-default-events-dir
-   (fn []
-    (testing ":file produces a function"
-      (is (fn? (factory/create-sink :file))))
+    (fn []
+      (testing ":file produces a function"
+        (is (fn? (factory/create-sink :file))))
 
-    (testing ":stdout produces a function"
-      (is (fn? (factory/create-sink :stdout))))
+      (testing ":stdout produces a function"
+        (is (fn? (factory/create-sink :stdout))))
 
-    (testing ":stderr produces a function"
-      (is (fn? (factory/create-sink :stderr)))))))
+      (testing ":stderr produces a function"
+        (is (fn? (factory/create-sink :stderr)))))))
 
 (deftest ^{:stratum 2} create-sink-map-test
   (with-temp-default-events-dir
-   (fn []
-    (testing "map with :type :file produces file sink"
-      (is (fn? (factory/create-sink {:type :file}))))
+    (fn []
+      (testing "map with :type :file produces file sink"
+        (is (fn? (factory/create-sink {:type :file}))))
 
-    (testing "map with :type :stdout produces stdout sink"
-      (is (fn? (factory/create-sink {:type :stdout}))))
+      (testing "map with :type :stdout produces stdout sink"
+        (is (fn? (factory/create-sink {:type :stdout}))))
 
-    (testing "map with :type :stderr and filter produces stderr sink"
-      (is (fn? (factory/create-sink {:type :stderr :filter (constantly true)}))))
+      (testing "map with :type :stderr and filter produces stderr sink"
+        (is (fn? (factory/create-sink {:type :stderr :filter (constantly true)}))))
 
-    (testing "map with unknown type throws"
-      (is (thrown? Exception (factory/create-sink {:type :unknown})))))))
+      (testing "map with unknown type throws"
+        (is (thrown? Exception (factory/create-sink {:type :unknown})))))))
 
 ;; create-sinks-from-config
 (deftest ^{:stratum 2} create-sinks-from-config-test
   (with-temp-default-events-dir
-   (fn []
-    (testing "defaults to file sink when no config"
-      (let [created-sinks (factory/create-sinks-from-config {})]
-        (is (= 1 (count created-sinks)))
-        (is (fn? (first created-sinks)))))
+    (fn []
+      (testing "defaults to file sink when no config"
+        (let [created-sinks (factory/create-sinks-from-config {})]
+          (is (= 1 (count created-sinks)))
+          (is (fn? (first created-sinks)))))
 
-    (testing "creates sinks from :observability :event-sinks"
-      (let [created-sinks (factory/create-sinks-from-config
-                           {:observability {:event-sinks [:stdout]}})]
-        (is (= 1 (count created-sinks)))
-        (is (fn? (first created-sinks)))))
+      (testing "creates sinks from :observability :event-sinks"
+        (let [created-sinks (factory/create-sinks-from-config
+                             {:observability {:event-sinks [:stdout]}})]
+          (is (= 1 (count created-sinks)))
+          (is (fn? (first created-sinks)))))
 
-    (testing "multiple sinks from config"
-      (let [created-sinks (factory/create-sinks-from-config
-                           {:observability {:event-sinks [:file :stdout]}})]
-        (is (= 2 (count created-sinks)))
-        (is (every? fn? created-sinks)))))))
+      (testing "multiple sinks from config"
+        (let [created-sinks (factory/create-sinks-from-config
+                             {:observability {:event-sinks [:file :stdout]}})]
+          (is (= 2 (count created-sinks)))
+          (is (every? fn? created-sinks)))))))

@@ -40,8 +40,8 @@
   (let [kind (get {"cpu_usage" :cpu "queue_depth" :backlog} (:prometheus/query request))
         result (get measurements kind)]
     (swap! calls conj {:measurement/driver kind
-                      :settings settings
-                      :request request})
+                       :settings settings
+                       :request request})
     (when (instance? InterruptedException result) (.interrupt (Thread/currentThread)))
     (if (instance? Throwable result) (throw result) result)))
 

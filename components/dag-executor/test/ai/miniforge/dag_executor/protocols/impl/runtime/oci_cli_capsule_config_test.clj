@@ -47,6 +47,11 @@
 
 (def ^{:stratum 0} ^:private timeout-ms 5000)
 
+(defn- ^{:stratum 0} version-answer
+  "`version-argv`'s execute! result when git prints STDOUT and exits 0."
+  [stdout]
+  (result/ok {:exit-code 0 :stdout stdout :stderr ""}))
+
 (def ^{:stratum 0} ^:private trusted-path
   "The PATH the listing and a credentialed command run with."
   "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
@@ -153,16 +158,21 @@
 
 (defn- ^{:stratum 1} execute
   "execute! `command` with OPTS in the recorded remote's capsule, whose
-   workspace config listing answers LISTING. Returns the result and each
-   [command opts] the container was given."
-  [listing opts]
-  (let [execs (atom [])]
-    (with-redefs [git-cred/resolve-git-token  (fn [_url _opts] fake-token)
-                  oci-ctr/container-git-count (fn [_ _ _] 0)
-                  oci-ctr/exec-in-container   (fn [_d _id cmd o _started]
-                                                (swap! execs conj [cmd o])
-                                                (if (= cc/listing-argv cmd) listing (result/ok {:exit-code 0})))]
-      [(proto/execute! (recorded-remote-executor) "c1" command opts) @execs])))
+   workspace config listing answers LISTING and `git --version` VERSIONED
+   (git 2.43.0 by default). Returns the result and each [command opts] the
+   container was given."
+  ([listing opts] (execute listing opts (version-answer "git version 2.43.0\n")))
+  ([listing opts versioned]
+   (let [execs (atom [])]
+     (with-redefs [git-cred/resolve-git-token  (fn [_url _opts] fake-token)
+                   oci-ctr/container-git-count (fn [_ _ _] 0)
+                   oci-ctr/exec-in-container   (fn [_d _id cmd o _started]
+                                                 (swap! execs conj [cmd o])
+                                                 (condp = cmd
+                                                   cc/version-argv versioned
+                                                   cc/listing-argv listing
+                                                   (result/ok {:exit-code 0})))]
+       [(proto/execute! (recorded-remote-executor) "c1" command opts) @execs]))))
 
 (deftest ^{:stratum 1} test-the-listing-runs-without-the-commands-env
   (testing "given a command's opts with a credential in :env → the listing keeps its workdir and
@@ -297,7 +307,7 @@
       (let [[r execs] (execute listing {:git-credentials? true})]
         (is (= exit-code (get-in r [:data :exit-code])) label)
         (is (= (:timed-out? listing) (:timed-out? r)) label)
-        (is (= [cc/listing-argv] (map first execs)) label)))))
+        (is (= [cc/version-argv cc/listing-argv] (map first execs)) label)))))
 
 (deftest ^{:stratum 2} test-a-credentialed-command-runs-only-after-a-clean-workspace-config
   (let [hooked (listed (conj cloned ["local" "core.hookspath" planted]))]
@@ -305,11 +315,13 @@
       (doseq [opts [{:git-credentials? true} {:credential-env? true :env {"GH_TOKEN" planted}}]]
         (let [[r execs] (execute hooked opts)]
           (is (= :workspace-config-refused (get-in r [:error :code])) (pr-str opts))
-          (is (= [cc/listing-argv] (map first execs))))))
-    (testing "given a clean config → the listing without the command's env, then the command with the locks"
-      (let [[r [[_ listing-opts] [cmd cmd-opts]]] (execute (listed cloned) {:credential-env? true
-                                                                             :env {"GH_TOKEN" planted}})]
+          (is (= [cc/version-argv cc/listing-argv] (map first execs))))))
+    (testing "given a clean config → the version read and the listing without the command's env, then
+              the command with the locks"
+      (let [[r [[_ version-opts] [_ listing-opts] [cmd cmd-opts]]]
+            (execute (listed cloned) {:credential-env? true :env {"GH_TOKEN" planted}})]
         (is (result/ok? r))
+        (is (= listing-opts version-opts))
         (is (not (contains? (:env listing-opts) "GH_TOKEN")))
         (is (= command cmd))
         (is (= planted (get-in cmd-opts [:env "GH_TOKEN"])))
@@ -318,6 +330,35 @@
       (let [[r execs] (execute hooked {:env {"A" "1"}})]
         (is (result/ok? r))
         (is (= [command] (map first execs)))))))
+
+(deftest ^{:stratum 2} test-a-credentialed-command-runs-only-on-git-2-31-or-newer
+  (testing "given git older than 2.31, with either flag → :git-too-old, and neither the listing nor
+            the command ran"
+    (doseq [opts [{:git-credentials? true} {:credential-env? true :env {"GH_TOKEN" planted}}]]
+      (let [[r execs] (execute (listed cloned) opts (version-answer "git version 2.30.9\n"))]
+        (is (= :git-too-old (get-in r [:error :code])) (pr-str opts))
+        (is (= [cc/version-argv] (map first execs)) (pr-str opts)))))
+  (testing "given a version read that names no version, exits nonzero, or did not run → refused, and
+            only the read ran"
+    (doseq [[label versioned code] [["no version" (version-answer "not git\n") :git-version-unreadable]
+                                    ["a nonzero exit"
+                                     (result/ok {:exit-code failed-exit :stdout "git version 2.43.0\n"})
+                                     :git-version-unreadable]
+                                    ["an error" (result/err :exec-failed "no runtime") :exec-failed]]]
+      (let [[r execs] (execute (listed cloned) {:git-credentials? true} versioned)]
+        (is (= code (get-in r [:error :code])) label)
+        (is (= [cc/version-argv] (map first execs)) label))))
+  (testing "given a version read the deadline stopped → that stop with none of its output, and only
+            the read ran"
+    (let [[r execs] (execute (listed cloned) {:git-credentials? true} timed-out-listing)]
+      (is (= runtime-process/timeout-exit-code (get-in r [:data :exit-code])))
+      (is (true? (:timed-out? r)))
+      (is (not (str/includes? (pr-str r) planted)))
+      (is (= [cc/version-argv] (map first execs)))))
+  (testing "given git 2.31 → the listing, then the command"
+    (let [[r execs] (execute (listed cloned) {:git-credentials? true} (version-answer "git version 2.31.0\n"))]
+      (is (result/ok? r))
+      (is (= [cc/version-argv cc/listing-argv command] (map first execs))))))
 
 (deftest ^{:stratum 2} test-a-selector-env-stops-the-command-before-the-listing
   (testing "given a credentialed command with GIT_DIR in its env → refused, and neither the listing

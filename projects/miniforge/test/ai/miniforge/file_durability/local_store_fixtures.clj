@@ -38,7 +38,7 @@
 
 (defn ^{:stratum 0} observe! [selected root]
   (boundary/call-with-exception-handling :observe-local-store root
-                                        (partial store/observe selected root) identity))
+                                         (partial store/observe selected root) identity))
 
 (defn ^{:stratum 0} observers [observe]
   (update-vals store/observers (constantly observe)))

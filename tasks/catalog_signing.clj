@@ -85,12 +85,12 @@
 
 (defn ^{:stratum 1} batches! [dir diff state?]
   (if-not state? [diff]
-    (loop [[[path sha :as item] & more] diff batch [] size 0 done []]
-      (if-not path (conj done batch)
-        (let [length (if (= deleted sha) 0 (parse-long (git! dir "cat-file" "-s" sha)))]
-          (if (and (seq batch) (or (> (+ size length) batch-bytes) (>= (count batch) batch-files)))
-            (recur more [item] length (conj done batch))
-            (recur more (conj batch item) (+ size length) done)))))))
+          (loop [[[path sha :as item] & more] diff batch [] size 0 done []]
+            (if-not path (conj done batch)
+                    (let [length (if (= deleted sha) 0 (parse-long (git! dir "cat-file" "-s" sha)))]
+                      (if (and (seq batch) (or (> (+ size length) batch-bytes) (>= (count batch) batch-files)))
+                        (recur more [item] length (conj done batch))
+                        (recur more (conj batch item) (+ size length) done)))))))
 
 (defn ^{:stratum 1} published-head! [dir]
   (let [branch (git! dir "branch" "--show-current")

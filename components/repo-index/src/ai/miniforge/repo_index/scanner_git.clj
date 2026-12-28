@@ -18,33 +18,17 @@
 (ns ai.miniforge.repo-index.scanner-git
   "The blob entries of a repository's HEAD tree, from `git ls-tree`, for
    the scanner (`repo-index.scanner`)."
-  (:require [clojure.java.io :as io]
+  (:require [ai.miniforge.git-env.interface :as git-env]
+            [clojure.java.io :as io]
             [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-;; Git commands
-(defn- ^{:stratum 0} run-git-command
-  "Execute a git command in repo-root and return trimmed stdout, or nil on failure.
-
-   Clears git environment overrides (GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE)
-   so the command operates on repo-root rather than any inherited worktree context."
-  [repo-root args]
-  (try
-    (let [pb  (ProcessBuilder. ^java.util.List args)
-          _   (.directory pb (io/file repo-root))
-          env (.environment pb)
-          _   (doto env
-                (.remove "GIT_DIR")
-                (.remove "GIT_WORK_TREE")
-                (.remove "GIT_INDEX_FILE"))
-          proc (.start pb)
-          output (slurp (.getInputStream proc))
-          exit-code (.waitFor proc)]
-      (when (zero? exit-code)
-        (str/trim output)))
-    (catch Exception _
-      nil)))
+(defn ^{:stratum 0} process-env
+  "This process's environment, which the scanner's git starts from. A
+   function so tests can supply one."
+  []
+  (System/getenv))
 
 ;; Parsing
 (defn- ^{:stratum 0} parse-ls-tree-line
@@ -62,20 +46,50 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} blob-entries
-  "The blob entries of HEAD's tree in repo-root, each {:path :blob-sha
-   :size} (`git ls-tree -r -z --long HEAD`), or nil when git fails."
-  [repo-root]
-  (when-let [output (run-git-command repo-root ["git" "ls-tree" "-r" "-z" "--long" "HEAD"])]
+;; Git commands
+(defn- ^{:stratum 1} run-git-command
+  "Execute git with ARGS in repo-root and return trimmed stdout, or nil on
+   failure.
+
+   git starts from `process-env` without `git-env/repository-env-vars`
+   (GIT_DIR, GIT_COMMON_DIR, GIT_REPLACE_REF_BASE and the rest), so it
+   reads repo-root, not a repository an inherited variable names, as a
+   git hook's environment does. `--no-replace-objects` comes before ARGS:
+   git then reads the commits and trees the ids name, not the
+   replacements a refs/replace ref gives them."
+  [repo-root args]
+  (try
+    (let [pb  (ProcessBuilder. ^java.util.List (into ["git" "--no-replace-objects"] args))
+          _   (.directory pb (io/file repo-root))
+          _   (doto (.environment pb)
+                (.clear)
+                (.putAll (git-env/without-repository-env (process-env))))
+          proc (.start pb)
+          output (slurp (.getInputStream proc))
+          exit-code (.waitFor proc)]
+      (when (zero? exit-code)
+        (str/trim output)))
+    (catch Exception _
+      nil)))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} blob-entries
+  "The blob entries of TREE in repo-root, each {:path :blob-sha :size}
+   (`git ls-tree -r -z --long TREE`), or nil when git fails. The scan
+   passes the id `tree-sha` read, so the files it lists come from the
+   tree it records, even when HEAD moves between the two commands."
+  [repo-root tree]
+  (when-let [output (run-git-command repo-root ["ls-tree" "-r" "-z" "--long" tree])]
     (keep parse-ls-tree-line (str/split output #"\u0000"))))
 
-(defn ^{:stratum 1} tree-sha
+(defn ^{:stratum 2} tree-sha
   "Get the tree SHA for HEAD."
   [repo-root]
-  (run-git-command repo-root ["git" "rev-parse" "HEAD^{tree}"]))
+  (run-git-command repo-root ["rev-parse" "HEAD^{tree}"]))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
-  (take 5 (blob-entries "."))
+  (take 5 (blob-entries "." (tree-sha ".")))
   (tree-sha ".")
   :leave-this-here)

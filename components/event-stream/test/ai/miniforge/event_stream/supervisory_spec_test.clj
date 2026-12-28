@@ -42,8 +42,8 @@
     (doseq [invalid [nil false [] :event]]
       (is (not (schema/valid? contract invalid))))
     (doseq [[field value] [[:supervisory/entity-key (random-uuid)]
-                          [:supervisory/entity-key :label] [:workflow/id :label]
-                          [:scope/type :workflow] [:event/type :supervisory/unknown]]]
+                           [:supervisory/entity-key :label] [:workflow/id :label]
+                           [:scope/type :workflow] [:event/type :supervisory/unknown]]]
       (is (not (schema/valid? contract (assoc event field value)))))))
 
 (deftest ^{:stratum 1} intervention-facts-require-current-profile-and-initial-state
@@ -60,7 +60,7 @@
     (doseq [field [:intervention/id :intervention/updated-at]]
       (is (not (schema/valid? spec/InterventionPayload (assoc event field "invalid"))))))
   (doseq [field [:intervention/type :intervention/target-type :intervention/request-source
-                :intervention/requested-at]]
+                 :intervention/requested-at]]
     (is (not (schema/valid? spec/InterventionPayload (assoc (request) field "invalid")))))
   (is (not (schema/valid? spec/InterventionPayload (assoc (request) :intervention/justification nil)))))
 

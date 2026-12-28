@@ -391,55 +391,55 @@
 (deftest dfs-find-in-linear-graph
   (testing "finds target in linear graph"
     (let [result (sut/dfs-find linear-graph "a" deps-fn
-                              (fn [id _ _] (= id "c")))]
+                               (fn [id _ _] (= id "c")))]
       (is (= {:found-id "c" :path ["a" "b" "c"]} result)))))
 
 (deftest dfs-find-not-found
   (testing "returns nil when target not in graph"
     (let [result (sut/dfs-find linear-graph "a" deps-fn
-                              (fn [id _ _] (= id "z")))]
+                               (fn [id _ _] (= id "z")))]
       (is (nil? result)))))
 
 (deftest dfs-find-root-matches
   (testing "finds the root node itself"
     (let [result (sut/dfs-find linear-graph "a" deps-fn
-                              (fn [id _ _] (= id "a")))]
+                               (fn [id _ _] (= id "a")))]
       (is (= {:found-id "a" :path ["a"]} result)))))
 
 (deftest dfs-find-diamond-first-path
   (testing "finds node via first path in diamond graph"
     (let [result (sut/dfs-find diamond-graph "a" deps-fn
-                              (fn [id _ _] (= id "d")))]
+                               (fn [id _ _] (= id "d")))]
       (is (= {:found-id "d" :path ["a" "b" "d"]} result)))))
 
 (deftest dfs-find-with-cycle
   (testing "find works in cyclic graph without hanging"
     (let [result (sut/dfs-find cyclic-graph "a" deps-fn
-                              (fn [id _ _] (= id "c")))]
+                               (fn [id _ _] (= id "c")))]
       (is (= {:found-id "c" :path ["a" "b" "c"]} result)))))
 
 (deftest dfs-find-with-missing-deps
   (testing "find works when graph has missing deps"
     (let [result (sut/dfs-find missing-dep-graph "a" deps-fn
-                              (fn [id _ _] (= id "b")))]
+                               (fn [id _ _] (= id "b")))]
       (is (= {:found-id "b" :path ["a" "b"]} result)))))
 
 (deftest dfs-find-in-empty-graph
   (testing "find in empty graph from nonexistent start returns nil"
     (let [result (sut/dfs-find empty-graph "a" deps-fn
-                              (fn [_ _ _] true))]
+                               (fn [_ _ _] true))]
       (is (nil? result)))))
 
 (deftest dfs-find-in-single-node-graph
   (testing "find single node when it matches"
     (let [result (sut/dfs-find single-node-graph "a" deps-fn
-                              (fn [id _ _] (= id "a")))]
+                               (fn [id _ _] (= id "a")))]
       (is (= {:found-id "a" :path ["a"]} result)))))
 
 (deftest dfs-find-in-single-node-no-match
   (testing "find returns nil when single node doesn't match"
     (let [result (sut/dfs-find single-node-graph "a" deps-fn
-                              (fn [id _ _] (= id "z")))]
+                               (fn [id _ _] (= id "z")))]
       (is (nil? result)))))
 
 (deftest dfs-find-predicate-uses-node-data
@@ -447,14 +447,14 @@
     (let [graph {"a" {:id "a" :deps ["b"] :role :admin}
                  "b" {:id "b" :deps [] :role :user}}
           result (sut/dfs-find graph "a"
-                              (fn [node] (:deps node))
-                              (fn [_id node _path] (= :user (:role node))))]
+                               (fn [node] (:deps node))
+                               (fn [_id node _path] (= :user (:role node))))]
       (is (= {:found-id "b" :path ["a" "b"]} result)))))
 
 (deftest dfs-find-predicate-uses-path
   (testing "predicate can use path for depth-based search"
     (let [result (sut/dfs-find deep-graph "a" deps-fn
-                              (fn [_id _node path] (= 3 (count path))))]
+                               (fn [_id _node path] (= 3 (count path))))]
       ;; path has 3 elements means we're at depth 3: ["a" "b" "c"]
       ;; and we're visiting "d"
       (is (= "d" (:found-id result))))))
@@ -462,13 +462,13 @@
 (deftest dfs-find-cycle-does-not-infinite-loop
   (testing "find with target not reachable in cyclic graph returns nil"
     (let [result (sut/dfs-find cyclic-graph "a" deps-fn
-                              (fn [id _ _] (= id "nonexistent")))]
+                               (fn [id _ _] (= id "nonexistent")))]
       (is (nil? result)))))
 
 (deftest dfs-find-self-loop-graph
   (testing "find works with self-looping nodes"
     (let [result (sut/dfs-find self-loop-with-children-graph "a" deps-fn
-                              (fn [id _ _] (= id "b")))]
+                               (fn [id _ _] (= id "b")))]
       (is (= {:found-id "b" :path ["a" "b"]} result)))))
 
 ;; ---------------------------------------------------------------------------
@@ -490,77 +490,77 @@
 (deftest dfs-validate-acyclic-graph
   (testing "acyclic graph passes validation"
     (let [result (sut/dfs-validate-graph diamond-graph (keys diamond-graph)
-                                        deps-fn cycle-validator)]
+                                         deps-fn cycle-validator)]
       (is (true? (:valid? result))))))
 
 (deftest dfs-validate-cyclic-graph
   (testing "cyclic graph fails validation"
     (let [result (sut/dfs-validate-graph cyclic-graph (keys cyclic-graph)
-                                        deps-fn cycle-validator)]
+                                         deps-fn cycle-validator)]
       (is (false? (:valid? result)))
       (is (= "Cycle detected" (:error result))))))
 
 (deftest dfs-validate-missing-node
   (testing "missing dependency fails validation"
     (let [result (sut/dfs-validate-graph missing-dep-graph ["a"]
-                                        deps-fn missing-validator)]
+                                         deps-fn missing-validator)]
       (is (false? (:valid? result)))
       (is (= "Missing node: ghost" (:error result))))))
 
 (deftest dfs-validate-empty-graph
   (testing "empty graph with no start nodes is valid"
     (let [result (sut/dfs-validate-graph empty-graph []
-                                        deps-fn strict-validator)]
+                                         deps-fn strict-validator)]
       (is (true? (:valid? result))))))
 
 (deftest dfs-validate-self-loop-detected
   (testing "self-loop is caught as cycle"
     (let [result (sut/dfs-validate-graph self-cycle-graph ["a"]
-                                        deps-fn cycle-validator)]
+                                         deps-fn cycle-validator)]
       (is (false? (:valid? result))))))
 
 (deftest dfs-validate-disconnected-valid
   (testing "disconnected acyclic graph is valid"
     (let [result (sut/dfs-validate-graph disconnected-graph ["a" "x"]
-                                        deps-fn strict-validator)]
+                                         deps-fn strict-validator)]
       (is (true? (:valid? result))))))
 
 (deftest dfs-validate-returns-graph-on-valid
   (testing "valid result includes the original graph"
     (let [result (sut/dfs-validate-graph diamond-graph (keys diamond-graph)
-                                        deps-fn strict-validator)]
+                                         deps-fn strict-validator)]
       (is (= diamond-graph (:graph result))))))
 
 (deftest dfs-validate-strict-catches-cycle-and-missing
   (testing "strict validator catches first problem in mixed graph"
     (let [result (sut/dfs-validate-graph mixed-problems-graph ["a"]
-                                        deps-fn strict-validator)]
+                                         deps-fn strict-validator)]
       (is (false? (:valid? result))))))
 
 (deftest dfs-validate-noop-validator-always-valid
   (testing "validator that always returns nil makes any graph valid"
     (let [noop-validator (fn [_ _ _] nil)
           result (sut/dfs-validate-graph cyclic-graph (keys cyclic-graph)
-                                        deps-fn noop-validator)]
+                                         deps-fn noop-validator)]
       (is (true? (:valid? result))))))
 
 (deftest dfs-validate-cycle-path-is-provided
   (testing "cycle validator receives the path to the cycle"
     (let [result (sut/dfs-validate-graph cyclic-graph ["a"]
-                                        deps-fn cycle-validator)]
+                                         deps-fn cycle-validator)]
       (is (vector? (:path result)))
       (is (pos? (count (:path result)))))))
 
 (deftest dfs-validate-single-node-no-deps
   (testing "single node with no deps is valid"
     (let [result (sut/dfs-validate-graph single-node-graph ["a"]
-                                        deps-fn strict-validator)]
+                                         deps-fn strict-validator)]
       (is (true? (:valid? result))))))
 
 (deftest dfs-validate-fan-in-valid
   (testing "fan-in graph (many parents, one child) is valid"
     (let [result (sut/dfs-validate-graph fan-in-graph (keys fan-in-graph)
-                                        deps-fn strict-validator)]
+                                         deps-fn strict-validator)]
       (is (true? (:valid? result))))))
 
 ;; ---------------------------------------------------------------------------
@@ -570,8 +570,8 @@
 (deftest dfs-collect-visit-pre-order
   (testing "collects visited node ids in pre-order"
     (let [result (sut/dfs-collect diamond-graph ["a"] deps-fn
-                                 (fn [id _path _v _vis] id)
-                                 :visit)]
+                                  (fn [id _path _v _vis] id)
+                                  :visit)]
       (is (vector? result))
       ;; "a" is visited first
       (is (= "a" (first result)))
@@ -580,9 +580,9 @@
 (deftest dfs-collect-visit-nil-values-excluded
   (testing "nil return values from collect-fn are not accumulated"
     (let [result (sut/dfs-collect diamond-graph ["a"] deps-fn
-                                 (fn [id _path _v _vis]
-                                   (when (= id "d") "found-d"))
-                                 :visit)]
+                                  (fn [id _path _v _vis]
+                                    (when (= id "d") "found-d"))
+                                  :visit)]
       (is (= ["found-d"] result)))))
 
 ;; ---------------------------------------------------------------------------
@@ -592,24 +592,24 @@
 (deftest dfs-collect-cycle-events
   (testing "collects cycle events when :cycle mode is used"
     (let [result (sut/dfs-collect cyclic-graph ["a"] deps-fn
-                                 (fn [id path _v _vis]
-                                   {:cycle-at id :path path})
-                                 :cycle)]
+                                  (fn [id path _v _vis]
+                                    {:cycle-at id :path path})
+                                  :cycle)]
       (is (= 1 (count result)))
       (is (= "a" (:cycle-at (first result)))))))
 
 (deftest dfs-collect-cycle-on-acyclic-graph
   (testing "no cycle events on acyclic graph"
     (let [result (sut/dfs-collect diamond-graph ["a"] deps-fn
-                                 (fn [id _path _v _vis] id)
-                                 :cycle)]
+                                  (fn [id _path _v _vis] id)
+                                  :cycle)]
       (is (empty? result)))))
 
 (deftest dfs-collect-multi-cycle-graph
   (testing "collects cycle event from graph with multiple cycles"
     (let [result (sut/dfs-collect multi-cycle-graph ["a"] deps-fn
-                                 (fn [id _path _v _vis] id)
-                                 :cycle)]
+                                  (fn [id _path _v _vis] id)
+                                  :cycle)]
       ;; At minimum one cycle should be detected
       (is (pos? (count result))))))
 
@@ -620,22 +620,22 @@
 (deftest dfs-collect-missing-events
   (testing "collects missing node events"
     (let [result (sut/dfs-collect missing-dep-graph ["a"] deps-fn
-                                 (fn [id _path _v _vis] id)
-                                 :missing)]
+                                  (fn [id _path _v _vis] id)
+                                  :missing)]
       (is (= ["ghost"] result)))))
 
 (deftest dfs-collect-no-missing-on-complete-graph
   (testing "no missing events on a complete graph"
     (let [result (sut/dfs-collect diamond-graph ["a"] deps-fn
-                                 (fn [id _path _v _vis] id)
-                                 :missing)]
+                                  (fn [id _path _v _vis] id)
+                                  :missing)]
       (is (empty? result)))))
 
 (deftest dfs-collect-all-missing-deps
   (testing "collects all missing deps when none halt traversal"
     (let [result (sut/dfs-collect all-missing-deps-graph ["a"] deps-fn
-                                 (fn [id _path _v _vis] id)
-                                 :missing)]
+                                  (fn [id _path _v _vis] id)
+                                  :missing)]
       (is (= #{"ghost1" "ghost2"} (set result))))))
 
 ;; ---------------------------------------------------------------------------
@@ -648,8 +648,8 @@
                  "b" {:id "b" :deps ["a"]}  ;; cycle back to a
                  "c" {:id "c" :deps []}}
           result (sut/dfs-collect graph ["a"] deps-fn
-                                 (fn [id _path _v _vis] id)
-                                 :all)]
+                                  (fn [id _path _v _vis] id)
+                                  :all)]
       ;; Should have visits for a, b, c + cycle for a + missing for ghost
       (is (>= (count result) 4))
       ;; "a" appears at least twice (visit + cycle)
@@ -658,8 +658,8 @@
 (deftest dfs-collect-all-on-clean-graph
   (testing ":all on clean acyclic graph only collects visit events"
     (let [result (sut/dfs-collect diamond-graph ["a"] deps-fn
-                                 (fn [id _path _v _vis] id)
-                                 :all)]
+                                  (fn [id _path _v _vis] id)
+                                  :all)]
       (is (= #{"a" "b" "c" "d"} (set result)))
       (is (= 4 (count result))))))
 
@@ -670,37 +670,37 @@
 (deftest dfs-collect-empty-graph
   (testing "collecting from empty graph returns empty vector"
     (let [result (sut/dfs-collect empty-graph [] deps-fn
-                                 (fn [id _ _ _] id)
-                                 :visit)]
+                                  (fn [id _ _ _] id)
+                                  :visit)]
       (is (= [] result)))))
 
 (deftest dfs-collect-single-node
   (testing "collecting from single node graph"
     (let [result (sut/dfs-collect single-node-graph ["a"] deps-fn
-                                 (fn [id _ _ _] id)
-                                 :visit)]
+                                  (fn [id _ _ _] id)
+                                  :visit)]
       (is (= ["a"] result)))))
 
 (deftest dfs-collect-multiple-start-ids
   (testing "collects across multiple disconnected components"
     (let [result (sut/dfs-collect disconnected-graph ["a" "x"] deps-fn
-                                 (fn [id _ _ _] id)
-                                 :visit)]
+                                  (fn [id _ _ _] id)
+                                  :visit)]
       (is (= #{"a" "b" "x" "y"} (set result)))
       (is (= 4 (count result))))))
 
 (deftest dfs-collect-wide-graph
   (testing "collects all children of a wide graph"
     (let [result (sut/dfs-collect wide-graph ["root"] deps-fn
-                                 (fn [id _ _ _] id)
-                                 :visit)]
+                                  (fn [id _ _ _] id)
+                                  :visit)]
       (is (= #{"root" "c1" "c2" "c3" "c4"} (set result))))))
 
 (deftest dfs-collect-disconnected-single-start-only-reachable
   (testing "collect from one component does not include the other"
     (let [result (sut/dfs-collect disconnected-graph ["a"] deps-fn
-                                 (fn [id _ _ _] id)
-                                 :visit)]
+                                  (fn [id _ _ _] id)
+                                  :visit)]
       (is (= ["a" "b"] result))
       (is (not (contains? (set result) "x")))
       (is (not (contains? (set result) "y"))))))
@@ -708,32 +708,32 @@
 (deftest dfs-collect-self-loop-cycle-events
   (testing "self-loop generates exactly one cycle event"
     (let [result (sut/dfs-collect self-cycle-graph ["a"] deps-fn
-                                 (fn [id _path _v _vis]
-                                   {:cycle-node id})
-                                 :cycle)]
+                                  (fn [id _path _v _vis]
+                                    {:cycle-node id})
+                                  :cycle)]
       (is (= 1 (count result)))
       (is (= {:cycle-node "a"} (first result))))))
 
 (deftest dfs-collect-self-loop-visit-still-collects
   (testing "self-loop node is still collected as a visit"
     (let [result (sut/dfs-collect self-cycle-graph ["a"] deps-fn
-                                 (fn [id _ _ _] id)
-                                 :visit)]
+                                  (fn [id _ _ _] id)
+                                  :visit)]
       (is (= ["a"] result)))))
 
 (deftest dfs-collect-multi-self-loop-cycles
   (testing "multiple self-loop nodes each generate cycle events"
     (let [result (sut/dfs-collect multi-self-loop-graph ["a"] deps-fn
-                                 (fn [id _ _ _] id)
-                                 :cycle)]
+                                  (fn [id _ _ _] id)
+                                  :cycle)]
       (is (= #{"a" "b"} (set result)))
       (is (= 2 (count result))))))
 
 (deftest dfs-collect-double-diamond-visit-order
   (testing "double-diamond collects all 7 nodes in visit mode"
     (let [result (sut/dfs-collect double-diamond-graph ["a"] deps-fn
-                                 (fn [id _ _ _] id)
-                                 :visit)]
+                                  (fn [id _ _ _] id)
+                                  :visit)]
       (is (= 7 (count result)))
       (is (= #{"a" "b" "c" "d" "e" "f" "g"} (set result)))
       ;; root is visited first
@@ -743,8 +743,8 @@
   (testing "deep chain collects in order n0, n1, ..., n99"
     (let [graph (make-deep-chain 100)
           result (sut/dfs-collect graph ["n0"] deps-fn
-                                 (fn [id _ _ _] id)
-                                 :visit)]
+                                  (fn [id _ _ _] id)
+                                  :visit)]
       (is (= 100 (count result)))
       (is (= "n0" (first result)))
       (is (= "n99" (last result))))))
@@ -752,16 +752,16 @@
 (deftest dfs-collect-duplicate-start-ids
   (testing "duplicate start IDs don't cause duplicate visits"
     (let [result (sut/dfs-collect single-node-graph ["a" "a" "a"] deps-fn
-                                 (fn [id _ _ _] id)
-                                 :visit)]
+                                  (fn [id _ _ _] id)
+                                  :visit)]
       (is (= ["a"] result)))))
 
 (deftest dfs-collect-collect-fn-receives-path
   (testing "collect-fn receives accurate path information"
     (let [result (sut/dfs-collect linear-graph ["a"] deps-fn
-                                 (fn [id path _v _vis]
-                                   {:id id :depth (count path)})
-                                 :visit)]
+                                  (fn [id path _v _vis]
+                                    {:id id :depth (count path)})
+                                  :visit)]
       (is (= [{:id "a" :depth 0}
               {:id "b" :depth 1}
               {:id "c" :depth 2}]
@@ -774,8 +774,8 @@
 (deftest dfs-collect-pre-mode-collects-matching-nodes
   (testing ":pre collects nodes matching criteria (same as :visit)"
     (let [result (sut/dfs-collect diamond-graph ["a"] deps-fn
-                                 (fn [id _path _v _vis] id)
-                                 :pre)]
+                                  (fn [id _path _v _vis] id)
+                                  :pre)]
       (is (vector? result))
       (is (= "a" (first result)))
       (is (= #{"a" "b" "c" "d"} (set result))))))
@@ -783,41 +783,41 @@
 (deftest dfs-collect-pre-mode-linear-graph-order
   (testing ":pre mode visits nodes in pre-order (parent before children)"
     (let [result (sut/dfs-collect linear-graph ["a"] deps-fn
-                                 (fn [id _path _v _vis] id)
-                                 :pre)]
+                                  (fn [id _path _v _vis] id)
+                                  :pre)]
       (is (= ["a" "b" "c"] result)))))
 
 (deftest dfs-collect-pre-mode-diamond-pre-order
   (testing ":pre mode on diamond graph matches :visit exactly"
     (let [pre-result (sut/dfs-collect diamond-graph ["a"] deps-fn
-                                     (fn [id _path _v _vis] id)
-                                     :pre)
+                                      (fn [id _path _v _vis] id)
+                                      :pre)
           visit-result (sut/dfs-collect diamond-graph ["a"] deps-fn
-                                       (fn [id _path _v _vis] id)
-                                       :visit)]
+                                        (fn [id _path _v _vis] id)
+                                        :visit)]
       (is (= pre-result visit-result)))))
 
 (deftest dfs-collect-pre-mode-nil-values-excluded
   (testing ":pre mode excludes nil return values from collect-fn"
     (let [result (sut/dfs-collect diamond-graph ["a"] deps-fn
-                                 (fn [id _path _v _vis]
-                                   (when (not= id "a") id))
-                                 :pre)]
+                                  (fn [id _path _v _vis]
+                                    (when (not= id "a") id))
+                                  :pre)]
       (is (= #{"b" "c" "d"} (set result)))
       (is (not (contains? (set result) "a"))))))
 
 (deftest dfs-collect-pre-mode-empty-graph
   (testing ":pre mode on empty graph returns empty vector"
     (let [result (sut/dfs-collect empty-graph [] deps-fn
-                                 (fn [id _ _ _] id)
-                                 :pre)]
+                                  (fn [id _ _ _] id)
+                                  :pre)]
       (is (= [] result)))))
 
 (deftest dfs-collect-pre-mode-single-node
   (testing ":pre mode on single node graph"
     (let [result (sut/dfs-collect single-node-graph ["a"] deps-fn
-                                 (fn [id _ _ _] id)
-                                 :pre)]
+                                  (fn [id _ _ _] id)
+                                  :pre)]
       (is (= ["a"] result)))))
 
 ;; ---------------------------------------------------------------------------
@@ -827,15 +827,15 @@
 (deftest dfs-collect-post-mode-linear-graph
   (testing ":post collects leaves before parents in linear graph"
     (let [result (sut/dfs-collect linear-graph ["a"] deps-fn
-                                 (fn [id _path _v _vis] id)
-                                 :post)]
+                                  (fn [id _path _v _vis] id)
+                                  :post)]
       (is (= ["c" "b" "a"] result)))))
 
 (deftest dfs-collect-post-mode-diamond-graph
   (testing ":post collects children before parents in diamond graph"
     (let [result (sut/dfs-collect diamond-graph ["a"] deps-fn
-                                 (fn [id _path _v _vis] id)
-                                 :post)]
+                                  (fn [id _path _v _vis] id)
+                                  :post)]
       ;; d must come before b and c, all must come before a
       (is (= #{"a" "b" "c" "d"} (set result)))
       (is (= "a" (last result)))
@@ -848,46 +848,46 @@
 (deftest dfs-collect-post-mode-single-node
   (testing ":post on single node graph"
     (let [result (sut/dfs-collect single-node-graph ["a"] deps-fn
-                                 (fn [id _ _ _] id)
-                                 :post)]
+                                  (fn [id _ _ _] id)
+                                  :post)]
       (is (= ["a"] result)))))
 
 (deftest dfs-collect-post-mode-empty-graph
   (testing ":post on empty graph returns empty vector"
     (let [result (sut/dfs-collect empty-graph [] deps-fn
-                                 (fn [id _ _ _] id)
-                                 :post)]
+                                  (fn [id _ _ _] id)
+                                  :post)]
       (is (= [] result)))))
 
 (deftest dfs-collect-post-mode-wide-graph
   (testing ":post on wide graph collects all children before root"
     (let [result (sut/dfs-collect wide-graph ["root"] deps-fn
-                                 (fn [id _ _ _] id)
-                                 :post)]
+                                  (fn [id _ _ _] id)
+                                  :post)]
       (is (= "root" (last result)))
       (is (= #{"root" "c1" "c2" "c3" "c4"} (set result))))))
 
 (deftest dfs-collect-post-mode-deep-chain
   (testing ":post on deep chain is reverse of :pre"
     (let [result (sut/dfs-collect deep-graph ["a"] deps-fn
-                                 (fn [id _ _ _] id)
-                                 :post)]
+                                  (fn [id _ _ _] id)
+                                  :post)]
       (is (= ["e" "d" "c" "b" "a"] result)))))
 
 (deftest dfs-collect-post-mode-nil-values-excluded
   (testing ":post mode excludes nil values from collect-fn"
     (let [result (sut/dfs-collect diamond-graph ["a"] deps-fn
-                                 (fn [id _path _v _vis]
-                                   (when (not= id "d") id))
-                                 :post)]
+                                  (fn [id _path _v _vis]
+                                    (when (not= id "d") id))
+                                  :post)]
       (is (not (contains? (set result) "d")))
       (is (= #{"a" "b" "c"} (set result))))))
 
 (deftest dfs-collect-post-mode-skips-cycles
   (testing ":post mode handles cycles without infinite loop"
     (let [result (sut/dfs-collect cyclic-graph ["a"] deps-fn
-                                 (fn [id _ _ _] id)
-                                 :post)]
+                                  (fn [id _ _ _] id)
+                                  :post)]
       ;; All nodes visited, cycle back-edge is simply skipped
       (is (= #{"a" "b" "c"} (set result)))
       ;; Post-order: c before b before a
@@ -896,8 +896,8 @@
 (deftest dfs-collect-post-mode-skips-missing
   (testing ":post mode skips missing nodes"
     (let [result (sut/dfs-collect missing-dep-graph ["a"] deps-fn
-                                 (fn [id _ _ _] id)
-                                 :post)]
+                                  (fn [id _ _ _] id)
+                                  :post)]
       ;; "ghost" is missing so not collected; b and a are collected post-order
       (is (= #{"a" "b"} (set result)))
       (is (not (contains? (set result) "ghost"))))))
@@ -905,26 +905,26 @@
 (deftest dfs-collect-post-mode-disconnected-multiple-starts
   (testing ":post mode works across disconnected components"
     (let [result (sut/dfs-collect disconnected-graph ["a" "x"] deps-fn
-                                 (fn [id _ _ _] id)
-                                 :post)]
+                                  (fn [id _ _ _] id)
+                                  :post)]
       (is (= #{"a" "b" "x" "y"} (set result)))
       (is (= 4 (count result))))))
 
 (deftest dfs-collect-post-vs-pre-different-order
   (testing ":post and :pre produce different orderings"
     (let [pre-result  (sut/dfs-collect linear-graph ["a"] deps-fn
-                                      (fn [id _ _ _] id)
-                                      :pre)
+                                       (fn [id _ _ _] id)
+                                       :pre)
           post-result (sut/dfs-collect linear-graph ["a"] deps-fn
-                                      (fn [id _ _ _] id)
-                                      :post)]
+                                       (fn [id _ _ _] id)
+                                       :post)]
       (is (= (reverse pre-result) post-result)))))
 
 (deftest dfs-collect-post-mode-double-diamond
   (testing ":post on double-diamond respects dependency ordering"
     (let [result (sut/dfs-collect double-diamond-graph ["a"] deps-fn
-                                 (fn [id _ _ _] id)
-                                 :post)]
+                                  (fn [id _ _ _] id)
+                                  :post)]
       (is (= 7 (count result)))
       (is (= "a" (last result)))
       (let [idx (into {} (map-indexed (fn [i v] [v i]) result))]
@@ -941,86 +941,86 @@
 (deftest dfs-collect-custom-reduce-into-set
   (testing "custom reduce with conj into a set"
     (let [result (sut/dfs-collect diamond-graph ["a"] deps-fn
-                                 (fn [id _path _v _vis] id)
-                                 :pre conj #{})]
+                                  (fn [id _path _v _vis] id)
+                                  :pre conj #{})]
       (is (set? result))
       (is (= #{"a" "b" "c" "d"} result)))))
 
 (deftest dfs-collect-custom-reduce-counting
   (testing "custom reduce that counts visited nodes"
     (let [result (sut/dfs-collect diamond-graph ["a"] deps-fn
-                                 (fn [_id _path _v _vis] 1)
-                                 :pre + 0)]
+                                  (fn [_id _path _v _vis] 1)
+                                  :pre + 0)]
       (is (= 4 result)))))
 
 (deftest dfs-collect-custom-reduce-string-concat
   (testing "custom reduce that concatenates node ids"
     (let [result (sut/dfs-collect linear-graph ["a"] deps-fn
-                                 (fn [id _path _v _vis] id)
-                                 :pre str "")]
+                                  (fn [id _path _v _vis] id)
+                                  :pre str "")]
       (is (= "abc" result)))))
 
 (deftest dfs-collect-custom-reduce-max-depth
   (testing "custom reduce to find maximum depth"
     (let [result (sut/dfs-collect deep-graph ["a"] deps-fn
-                                 (fn [_id path _v _vis] (count path))
-                                 :pre max 0)]
+                                  (fn [_id path _v _vis] (count path))
+                                  :pre max 0)]
       ;; a has path len 0, b has 1, c has 2, d has 3, e has 4
       (is (= 4 result)))))
 
 (deftest dfs-collect-custom-reduce-into-map
   (testing "custom reduce that builds a map of node-id to depth"
     (let [result (sut/dfs-collect linear-graph ["a"] deps-fn
-                                 (fn [id path _v _vis] [id (count path)])
-                                 :pre
-                                 (fn [acc [k v]] (assoc acc k v))
-                                 {})]
+                                  (fn [id path _v _vis] [id (count path)])
+                                  :pre
+                                  (fn [acc [k v]] (assoc acc k v))
+                                  {})]
       (is (= {"a" 0 "b" 1 "c" 2} result)))))
 
 (deftest dfs-collect-custom-reduce-empty-graph
   (testing "custom reduce on empty graph returns init value"
     (let [result (sut/dfs-collect empty-graph [] deps-fn
-                                 (fn [id _ _ _] id)
-                                 :pre + 0)]
+                                  (fn [id _ _ _] id)
+                                  :pre + 0)]
       (is (= 0 result)))))
 
 (deftest dfs-collect-custom-reduce-with-post-mode
   (testing "custom reduce works with :post mode"
     (let [result (sut/dfs-collect linear-graph ["a"] deps-fn
-                                 (fn [id _path _v _vis] id)
-                                 :post conj #{})]
+                                  (fn [id _path _v _vis] id)
+                                  :post conj #{})]
       (is (set? result))
       (is (= #{"a" "b" "c"} result)))))
 
 (deftest dfs-collect-custom-reduce-post-mode-counting
   (testing "custom reduce counting with :post mode"
     (let [result (sut/dfs-collect diamond-graph ["a"] deps-fn
-                                 (fn [_id _path _v _vis] 1)
-                                 :post + 0)]
+                                  (fn [_id _path _v _vis] 1)
+                                  :post + 0)]
       (is (= 4 result)))))
 
 (deftest dfs-collect-default-arity-matches-explicit
   (testing "5-arity defaults to conj and [] (same as explicit 7-arity)"
     (let [default-result  (sut/dfs-collect diamond-graph ["a"] deps-fn
-                                          (fn [id _ _ _] id)
-                                          :visit)
+                                           (fn [id _ _ _] id)
+                                           :visit)
           explicit-result (sut/dfs-collect diamond-graph ["a"] deps-fn
-                                          (fn [id _ _ _] id)
-                                          :visit conj [])]
+                                           (fn [id _ _ _] id)
+                                           :visit conj [])]
       (is (= default-result explicit-result)))))
 
 (deftest dfs-collect-custom-reduce-cycle-counting
   (testing "custom reduce counting cycles"
     (let [result (sut/dfs-collect multi-cycle-graph ["a"] deps-fn
-                                 (fn [_id _path _v _vis] 1)
-                                 :cycle + 0)]
+                                  (fn [_id _path _v _vis] 1)
+                                  :cycle + 0)]
       (is (pos? result)))))
 
 (deftest dfs-collect-custom-reduce-post-string-concat
   (testing "post-order string concatenation produces reverse order"
     (let [result (sut/dfs-collect linear-graph ["a"] deps-fn
-                                 (fn [id _path _v _vis] id)
-                                 :post str "")]
+                                  (fn [id _path _v _vis] id)
+                                  :post str "")]
       (is (= "cba" result)))))
 
 ;; ---------------------------------------------------------------------------
@@ -1034,7 +1034,7 @@
                  "c" {:id "c" :deps ["d"]}
                  "d" {:id "d" :deps []}}
           result (sut/dfs-find graph "a" deps-fn
-                              (fn [id _node _path] (= id "d")))]
+                               (fn [id _node _path] (= id "d")))]
       (is (= {:found-id "d" :path ["a" "b" "d"]} result)))))
 
 (deftest rich-comment-validate-example
@@ -1044,9 +1044,9 @@
                  "c" {:id "c" :deps ["d"]}
                  "d" {:id "d" :deps []}}
           result (sut/dfs-validate-graph graph (keys graph) deps-fn
-                                        (fn [_id _node context]
-                                          (when (:cycle? context)
-                                            {:valid? false :error "Cycle detected"})))]
+                                         (fn [_id _node context]
+                                           (when (:cycle? context)
+                                             {:valid? false :error "Cycle detected"})))]
       (is (= {:valid? true :graph graph} result)))))
 
 (deftest rich-comment-collect-visit-example
@@ -1056,8 +1056,8 @@
                  "c" {:id "c" :deps ["d"]}
                  "d" {:id "d" :deps []}}
           result (sut/dfs-collect graph ["a"] deps-fn
-                                 (fn [id _path _v _vis] id)
-                                 :visit)]
+                                  (fn [id _path _v _vis] id)
+                                  :visit)]
       ;; Exact order from comment: ["a" "b" "d" "c"]
       (is (= ["a" "b" "d" "c"] result)))))
 
@@ -1068,8 +1068,8 @@
                  "c" {:id "c" :deps ["d"]}
                  "d" {:id "d" :deps []}}
           result (sut/dfs-collect graph ["a"] deps-fn
-                                 (fn [id _path _v _vis] id)
-                                 :post)]
+                                  (fn [id _path _v _vis] id)
+                                  :post)]
       (is (= ["d" "b" "c" "a"] result)))))
 
 (deftest rich-comment-collect-into-set-example
@@ -1079,8 +1079,8 @@
                  "c" {:id "c" :deps ["d"]}
                  "d" {:id "d" :deps []}}
           result (sut/dfs-collect graph ["a"] deps-fn
-                                 (fn [id _path _v _vis] id)
-                                 :pre conj #{})]
+                                  (fn [id _path _v _vis] id)
+                                  :pre conj #{})]
       (is (= #{"a" "b" "c" "d"} result)))))
 
 ;; ---------------------------------------------------------------------------
@@ -1114,9 +1114,9 @@
              ["double-diamond" double-diamond-graph ["a"]]]]
       (testing label
         (let [pre-result  (sut/dfs-collect graph starts deps-fn
-                                          (fn [id _ _ _] id) :pre)
+                                           (fn [id _ _ _] id) :pre)
               post-result (sut/dfs-collect graph starts deps-fn
-                                          (fn [id _ _ _] id) :post)]
+                                           (fn [id _ _ _] id) :post)]
           (is (= (set pre-result) (set post-result))))))))
 
 (deftest invariant-post-order-children-before-parents
@@ -1128,7 +1128,7 @@
              ["double-diamond" double-diamond-graph ["a"]]]]
       (testing label
         (let [result (sut/dfs-collect graph starts deps-fn
-                                     (fn [id _ _ _] id) :post)
+                                      (fn [id _ _ _] id) :post)
               idx (into {} (map-indexed (fn [i v] [v i]) result))]
           (doseq [[node-id node] graph
                   :when (contains? idx node-id)
@@ -1141,7 +1141,7 @@
   (testing "the path returned by dfs-find represents a valid walk in the graph"
     (let [graph double-diamond-graph
           result (sut/dfs-find graph "a" deps-fn
-                              (fn [id _ _] (= id "g")))]
+                               (fn [id _ _] (= id "g")))]
       (is (some? result))
       ;; Each consecutive pair in path should be parent -> child
       (let [path (:path result)]
@@ -1164,7 +1164,7 @@
                                    (fn [_ _ _ _] nil)
                                    (fn [_ _ _] nil))
               collected (sut/dfs-collect graph starts deps-fn
-                                        (fn [id _ _ _] id) :visit)]
+                                         (fn [id _ _ _] id) :visit)]
           (is (= (count visited) (count collected))))))))
 
 ;; ---------------------------------------------------------------------------

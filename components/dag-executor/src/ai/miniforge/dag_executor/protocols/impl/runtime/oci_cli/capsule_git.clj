@@ -24,7 +24,8 @@
   (:require
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.capsule-config
-    :refer [listing-argv listing-opts locked-env selector-env-failure workspace-config-failure]]
+    :refer [git-version-failure listing-argv listing-opts locked-env selector-env-failure version-argv
+            workspace-config-failure]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.capsule-merge :as capsule-merge]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container
     :refer [chain-container-command container-exec-fn container-git-count exec-in-container]]
@@ -42,14 +43,17 @@
    (fn [cmd opts]) giving an execute! result, once OPTS' env and the
    workspace's git config pass. An env naming another repository or
    system config (`selector-env-failure`) is refused before anything
-   runs. Then `listing-argv` runs with `listing-opts` (OPTS' workdir and
-   deadline, not its env), and a refusal (`workspace-config-failure` for
-   CLONE-URL) is returned in place of the command. The command runs with `locked-env`, after GIT-COUNT (a delay
-   of the container's own entry count) when OPTS' env has no count.
-   execute!'s credentialed commands and persist and restore's network
-   commands (`workspace-exec-fn`) both run through it."
+   runs. Then `version-argv` and `listing-argv` run with `listing-opts`
+   (OPTS' workdir and deadline, not its env): git older than 2.31 or a
+   version that cannot be read (`git-version-failure`), or a refused
+   config (`workspace-config-failure` for CLONE-URL), is returned in
+   place of the command. The command runs with `locked-env`, after
+   GIT-COUNT (a delay of the container's own entry count) when OPTS' env
+   has no count. execute!'s credentialed commands and persist and
+   restore's network commands (`workspace-exec-fn`) both run through it."
   [exec! command opts clone-url git-count]
   (or (selector-env-failure (:env opts))
+      (git-version-failure (exec! version-argv (listing-opts opts)))
       (workspace-config-failure (exec! listing-argv (listing-opts opts)) clone-url)
       (exec! command (update opts :env locked-env clone-url git-count))))
 

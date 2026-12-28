@@ -76,8 +76,8 @@
   (let [dag-state (state/get-dag-state state)
         filter-ast (filters/parse-filter-ast params)
         filtered-tasks (if filter-ast
-                        (filters-new/apply-filters (:tasks dag-state) filter-ast :task-status)
-                        (:tasks dag-state))
+                         (filters-new/apply-filters (:tasks dag-state) filter-ast :task-status)
+                         (:tasks dag-state))
         filtered-state (assoc dag-state :tasks filtered-tasks)]
     (responses/html-response (views/dag-kanban-view filtered-state))))
 

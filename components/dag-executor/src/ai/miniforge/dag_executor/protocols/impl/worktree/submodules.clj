@@ -54,7 +54,7 @@
 
 (defn- ^{:stratum 1} verify! [repo data started timeout-ms]
   (let [status (worktree/run-git {:timeout-ms (remaining-ms started timeout-ms)} "-C" (:worktree-path data)
-                                "submodule" "status" "--recursive" "--" ".")]
+                                 "submodule" "status" "--recursive" "--" ".")]
     (if (ready? status) (result/ok data) (boundary/rollback! repo data status))))
 
 ;------------------------------------------------------------------------------ Layer 2

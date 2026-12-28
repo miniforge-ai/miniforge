@@ -260,9 +260,9 @@
           deadline-ms 50
           r           (with-redefs [future-call (fn [f] (reset! task (java.util.concurrent.FutureTask. ^Callable f)))]
                         (oci-acq/with-acquisition-timeout
-                         deadline-ms
-                         #(deliver ran true)
-                         #(deliver abandoned %)))
+                          deadline-ms
+                          #(deliver ran true)
+                          #(deliver abandoned %)))
           ^java.util.concurrent.FutureTask unstarted @task]
       (.run unstarted)
       (is (= :timeout (get-in r [:error :code])))
@@ -298,13 +298,13 @@
                                     (deref in-cleanup 2000 nil)
                                     (cancel f))]
         (let [r (oci-acq/with-acquisition-timeout
-                 50
-                 (fn [] @go {:ok? true :data {:environment-id "late"}})
-                 (fn [_]
-                   (deliver in-cleanup true)
-                   (deliver finished (try (Thread/sleep 300)
-                                          :finished
-                                          (catch InterruptedException _ :interrupted)))))]
+                  50
+                  (fn [] @go {:ok? true :data {:environment-id "late"}})
+                  (fn [_]
+                    (deliver in-cleanup true)
+                    (deliver finished (try (Thread/sleep 300)
+                                           :finished
+                                           (catch InterruptedException _ :interrupted)))))]
           (is (= :timeout (get-in r [:error :code])))
           (is (= :finished (deref finished 2000 :not-finished))))))))
 
@@ -313,9 +313,9 @@
     (let [descriptor {:runtime/executable "/bin/sleep"}
           started? (promise)
           worker (Thread.
-                   (fn []
-                     (deliver started? true)
-                     (oci-run/run-runtime descriptor "5")))]
+                  (fn []
+                    (deliver started? true)
+                    (oci-run/run-runtime descriptor "5")))]
       (.start worker)
       (is (= true (deref started? 1000 false)))
       (.interrupt worker)
@@ -333,10 +333,10 @@
           started? (promise)
           runtime-result (promise)
           worker (Thread.
-                   (fn []
-                     (deliver started? true)
-                     (deliver runtime-result
-                              (oci-run/run-runtime descriptor "5"))))]
+                  (fn []
+                    (deliver started? true)
+                    (deliver runtime-result
+                             (oci-run/run-runtime descriptor "5"))))]
       (.start worker)
       (is (= true (deref started? 1000 false)))
       (.interrupt worker)
@@ -503,7 +503,7 @@
               (is (= (when (anomaly/anomaly? token) token) (get-in r [:error :data :anomaly]))))))))
     (testing "given a credential whose token is not a string → no credential env"
       (is (= {} ((private-fn 'git-credential-env) "https://github.com/o/r.git"
-                                                 {:user "x-access-token" :token 4242}))))))
+                                                  {:user "x-access-token" :token 4242}))))))
 
 ;; ============================================================================
 ;; executor-type reflects descriptor kind
@@ -872,15 +872,19 @@
 (defn- ^{:stratum 0} listing-call
   "Runs CALL (a fn of the executor) with a token, on an executor with a
    recorded remote whose workspace config listing answers LISTED, an
-   execute! result. Every other command exits 0 with a changed file.
-   Returns the result and every command the container was asked to run."
+   execute! result, and whose git is 2.43.0. Every other command exits 0
+   with a changed file. Returns the result and every command the
+   container was asked to run."
   [listed call]
   (let [calls (atom [])]
     (with-redefs [oci-git/resolve-git-token (fn [_url _opts] fake-token)
                   oci-ctr/container-git-count (fn [_ _ _] 0)
                   oci-ctr/exec-in-container (fn [_d _id cmd _opts _started]
                                               (swap! calls conj cmd)
-                                              (if (= capsule-config/listing-argv cmd)
+                                              (condp = cmd
+                                                capsule-config/version-argv
+                                                (result/ok {:exit-code 0 :stdout "git version 2.43.0\n"})
+                                                capsule-config/listing-argv
                                                 listed
                                                 (result/ok {:exit-code 0 :stdout " M f"})))]
       [(call (recorded-remote-executor)) @calls])))
@@ -1529,12 +1533,12 @@
           abandoned (promise)
           r         (with-redefs [future-cancel (cancel-once-started started)]
                       (oci-acq/with-acquisition-timeout
-                       50
-                       (fn []
-                         (deliver started true)
-                         (try (Thread/sleep 5000) (catch InterruptedException _))
-                         late)
-                       (fn [x] (deliver abandoned [x (.isInterrupted (Thread/currentThread))]))))]
+                        50
+                        (fn []
+                          (deliver started true)
+                          (try (Thread/sleep 5000) (catch InterruptedException _))
+                          late)
+                        (fn [x] (deliver abandoned [x (.isInterrupted (Thread/currentThread))]))))]
       (is (= :timeout (get-in r [:error :code])))
       (is (= [late false] (deref abandoned 2000 :not-abandoned))))
     (let [abandoned (atom [])]

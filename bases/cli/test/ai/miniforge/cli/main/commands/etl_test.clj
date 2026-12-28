@@ -87,12 +87,12 @@
                          {:technologies [:clojure]
                           :git-host "github"
                           :packs [:foundations]})
-                    #'shared/call-optional-provider
-                    (fn [& _]
-                      (throw (ex-info "optional provider should not be used" {})))
-                    #'shared/exit!
-                    (fn [code]
-                      (throw (ex-info "unexpected exit" {:code code})))}
+                       #'shared/call-optional-provider
+                       (fn [& _]
+                         (throw (ex-info "optional provider should not be used" {})))
+                       #'shared/exit!
+                       (fn [code]
+                         (throw (ex-info "unexpected exit" {:code code})))}
         (fn []
           (with-out-str
             (sut/etl-repo-cmd {:url "https://github.com/example/repo"}))

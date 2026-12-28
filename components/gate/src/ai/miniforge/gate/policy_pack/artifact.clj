@@ -65,7 +65,7 @@
     (let [actions (get artifact :code/file-actions [])
           files   (mapv (fn [idx path]
                           (worktree/code-file-entry worktree-path path
-                                           (or (nth actions idx nil) :modify)))
+                                                    (or (nth actions idx nil) :modify)))
                         (range)
                         paths)]
       (assoc artifact :code/files files))))

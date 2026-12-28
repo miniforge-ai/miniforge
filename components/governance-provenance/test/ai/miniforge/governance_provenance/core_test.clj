@@ -106,9 +106,9 @@
 (deftest ^{:stratum 2} builds-complete-read-only-incident-projection
   (let [calls (atom [])
         location (assoc base-location :symbol {:symbol/id "local:clj:example:fn:run"
-                                                :symbol/name "run"
-                                                :symbol/fqname "example/run"
-                                                :symbol/kind :fn})
+                                               :symbol/name "run"
+                                               :symbol/fqname "example/run"
+                                               :symbol/kind :fn})
         result (provenance/build-dossier
                 (merge (assoc (request location) :locations
                               [location (assoc location :start-line 11 :end-line 12)])

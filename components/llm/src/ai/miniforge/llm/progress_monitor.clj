@@ -48,25 +48,25 @@
   30000)
 
 (defn ^{:stratum 0} create-progress-monitor
-   "Create a progress monitor for one LLM run.
+  "Create a progress monitor for one LLM run.
 
    Options:
    - :max-total-ms - Hard limit regardless of progress (default: default-max-total-ms)
    - :min-activity-interval-ms - Minimum time between progress signals (default: default-min-activity-interval-ms)
 
    Returns monitor state atom."
-   [{:keys [max-total-ms min-activity-interval-ms]
-     :or {max-total-ms default-max-total-ms
-          min-activity-interval-ms default-min-activity-interval-ms}}]
-   (atom {:started-at (System/currentTimeMillis)
-          :last-activity-at (System/currentTimeMillis)
-          :last-chunk-content nil
-          :chunk-count 0
-          :unique-chunks #{}
-          :file-writes #{}
-          :max-total-ms max-total-ms
-          :min-activity-interval-ms min-activity-interval-ms
-          :stagnant-cycles 0}))
+  [{:keys [max-total-ms min-activity-interval-ms]
+    :or {max-total-ms default-max-total-ms
+         min-activity-interval-ms default-min-activity-interval-ms}}]
+  (atom {:started-at (System/currentTimeMillis)
+         :last-activity-at (System/currentTimeMillis)
+         :last-chunk-content nil
+         :chunk-count 0
+         :unique-chunks #{}
+         :file-writes #{}
+         :max-total-ms max-total-ms
+         :min-activity-interval-ms min-activity-interval-ms
+         :stagnant-cycles 0}))
 
 (defn ^{:stratum 0} record-file-write!
   "Record a file write as significant progress."
@@ -122,44 +122,44 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} record-chunk!
-   "Record a streaming chunk as activity.
+  "Record a streaming chunk as activity.
 
    Returns true if this represents meaningful progress, false if stagnant."
-   [monitor chunk-content]
-   (let [now (System/currentTimeMillis)
-         state @monitor
-         last-content (:last-chunk-content state)
-         last-activity (:last-activity-at state)
-         min-interval (:min-activity-interval-ms state)
-         is-different? (not= chunk-content last-content)
-         is-not-just-thinking? (and chunk-content
-                                    (not (re-find #"(?i)^(thinking|analyzing|considering)" chunk-content)))
-         is-substantive? (and chunk-content (> (count chunk-content) min-substantive-chunk-length))
-         time-since-activity (- now last-activity)
+  [monitor chunk-content]
+  (let [now (System/currentTimeMillis)
+        state @monitor
+        last-content (:last-chunk-content state)
+        last-activity (:last-activity-at state)
+        min-interval (:min-activity-interval-ms state)
+        is-different? (not= chunk-content last-content)
+        is-not-just-thinking? (and chunk-content
+                                   (not (re-find #"(?i)^(thinking|analyzing|considering)" chunk-content)))
+        is-substantive? (and chunk-content (> (count chunk-content) min-substantive-chunk-length))
+        time-since-activity (- now last-activity)
          ;; First chunk always counts as progress (last-content will be nil)
-         is-first-chunk? (nil? last-content)
-         sufficient-interval? (or is-first-chunk?
-                                  (> time-since-activity min-interval))
+        is-first-chunk? (nil? last-content)
+        sufficient-interval? (or is-first-chunk?
+                                 (> time-since-activity min-interval))
 
-         meaningful-progress? (and is-different?
-                                   is-not-just-thinking?
-                                   is-substantive?
-                                   sufficient-interval?)]
+        meaningful-progress? (and is-different?
+                                  is-not-just-thinking?
+                                  is-substantive?
+                                  sufficient-interval?)]
 
-     (swap! monitor
-            (fn [state]
-              (cond-> (assoc state
-                             :last-chunk-content chunk-content
-                             :chunk-count (inc (:chunk-count state)))
-                meaningful-progress?
-                (assoc :last-activity-at now
-                       :stagnant-cycles 0
-                       :unique-chunks (conj (:unique-chunks state) chunk-content))
+    (swap! monitor
+           (fn [state]
+             (cond-> (assoc state
+                            :last-chunk-content chunk-content
+                            :chunk-count (inc (:chunk-count state)))
+               meaningful-progress?
+               (assoc :last-activity-at now
+                      :stagnant-cycles 0
+                      :unique-chunks (conj (:unique-chunks state) chunk-content))
 
-                (not meaningful-progress?)
-                (update :stagnant-cycles inc))))
+               (not meaningful-progress?)
+               (update :stagnant-cycles inc))))
 
-     meaningful-progress?))
+    meaningful-progress?))
 
 (defn ^{:stratum 1} get-stats
   "Get current statistics from the monitor."

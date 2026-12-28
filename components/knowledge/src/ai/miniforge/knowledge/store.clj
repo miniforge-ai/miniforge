@@ -444,8 +444,8 @@
         dewey-prefixes  (get agent-manifest :dewey-prefixes [])
         query-types     (get agent-manifest :types [])
         manifest-entries (mapv #(compute-manifest-entry
-                                  % agent-role all-tags
-                                  dewey-prefixes query-types)
+                                 % agent-role all-tags
+                                 dewey-prefixes query-types)
                                zettels)
         logger          (:logger store)]
     ;; Structured logging for rule selection observability

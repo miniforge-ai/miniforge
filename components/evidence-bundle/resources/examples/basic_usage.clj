@@ -44,17 +44,17 @@
                      :constraints [{:constraint/type :no-resource-creation}
                                    {:constraint/type :no-resource-destruction}]}
      :workflow/phases {:plan {:agent :planner
-                             :started-at (java.time.Instant/now)
-                             :completed-at (java.time.Instant/now)
-                             :duration-ms 1500
-                             :output {:plan "Import plan"}
-                             :artifacts []}
+                              :started-at (java.time.Instant/now)
+                              :completed-at (java.time.Instant/now)
+                              :duration-ms 1500
+                              :output {:plan "Import plan"}
+                              :artifacts []}
                        :implement {:agent :implementer
-                                  :started-at (java.time.Instant/now)
-                                  :completed-at (java.time.Instant/now)
-                                  :duration-ms 3000
-                                  :output {:implementation "Terraform import"}
-                                  :artifacts []}}
+                                   :started-at (java.time.Instant/now)
+                                   :completed-at (java.time.Instant/now)
+                                   :duration-ms 3000
+                                   :output {:implementation "Terraform import"}
+                                   :artifacts []}}
      :workflow/gate-results []
      :workflow/pr-info {:number 234
                         :url "https://github.com/acme/terraform/pull/234"
@@ -136,8 +136,8 @@
   ;; Create workflow and bundle (as in Example 1)
   (def workflow-id (random-uuid))
   (def workflow-state {:workflow/id workflow-id
-                        :workflow/phase :completed
-                        :workflow/spec {:spec/title "Example workflow"}})
+                       :workflow/phase :completed
+                       :workflow/spec {:spec/title "Example workflow"}})
 
   (evidence/create-bundle evidence-mgr workflow-id {:workflow-state workflow-state})
 

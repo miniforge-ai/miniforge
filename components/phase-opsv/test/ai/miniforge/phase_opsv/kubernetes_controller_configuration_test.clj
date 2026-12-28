@@ -51,10 +51,10 @@
     (doseq [value [nil -1 1.5 (inc (long Integer/MAX_VALUE))]]
       (is (= :invalid-input
              (:anomaly/type (phase/project-kubernetes-controller-configuration
-                              (assoc-in zero [:kubernetes/inventory :kubernetes/deployment "spec" "replicas"] value))))))
+                             (assoc-in zero [:kubernetes/inventory :kubernetes/deployment "spec" "replicas"] value))))))
     (is (= :invalid-input
            (:anomaly/type (phase/project-kubernetes-controller-configuration
-                            (update-in zero [:kubernetes/inventory :kubernetes/deployment "spec"] dissoc "replicas")))))))
+                           (update-in zero [:kubernetes/inventory :kubernetes/deployment "spec"] dissoc "replicas")))))))
 
 (deftest ^{:stratum 0} malformed-bounds-and-foreign-controller-membership-fail-closed-test
   (let [input (fixtures/input)]
@@ -75,7 +75,7 @@
 (deftest ^{:stratum 0} previously-owned-controller-leaving-the-target-remains-visible-on-both-sides-test
   (let [input (fixtures/input)
         changed (assoc-in input [:kubernetes/inventory :kubernetes/replica-set-inventory "items" 0
-                                  "metadata" "ownerReferences" 0 "uid"] "former-deployment")
+                                 "metadata" "ownerReferences" 0 "uid"] "former-deployment")
         baseline (phase/project-kubernetes-controller-configuration input)
         observed (phase/project-kubernetes-controller-configuration changed)
         before (fixtures/outside-capture input)
@@ -124,7 +124,7 @@
                            ["ownerReferences" [reference (assoc reference "name" "other-role")]]
                            ["ownerReferences" [{"uid" "malformed"}]]]
             path [[:kubernetes/inventory :kubernetes/deployment "metadata"]
-                   [:kubernetes/inventory :kubernetes/replica-set-inventory "items" 0 "metadata"]]]
+                  [:kubernetes/inventory :kubernetes/replica-set-inventory "items" 0 "metadata"]]]
       (let [input (fixtures/input)
             values (if (= "ownerReferences" field) (into (get-in input (conj path field) []) value) value)]
         (is (anomaly/anomaly? (phase/project-kubernetes-controller-configuration

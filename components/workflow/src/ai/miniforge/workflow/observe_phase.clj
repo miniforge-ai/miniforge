@@ -120,25 +120,25 @@
             event-bus (get-in ctx [:execution/event-bus])
             monitor-config (config/resolve-monitor-config ctx logger generate-fn event-bus)
             self-author (:self-author monitor-config)]
-       (if (str/blank? self-author)
+        (if (str/blank? self-author)
          ;; Without a self-author, poll-open-prs would shell `gh pr list
          ;; --author <nil>` and the loop would retry forever. Skip with an
          ;; explicit reason instead of spinning — surfaces as data, not a hang.
-         (-> ctx
-             (assoc-in [:phase :name] :observe)
-             (assoc-in [:phase :started-at] start-time)
-             (assoc-in [:phase :status] :completed)
-             (assoc-in [:phase :result]
-                       (response/success
-                        {:observe/status :skipped
-                         :observe/reason "No self-author resolved (gh unauthenticated?) — cannot poll PRs"})))
-         (let [monitor       (pr-lifecycle/create-pr-monitor monitor-config)
+          (-> ctx
+              (assoc-in [:phase :name] :observe)
+              (assoc-in [:phase :started-at] start-time)
+              (assoc-in [:phase :status] :completed)
+              (assoc-in [:phase :result]
+                        (response/success
+                         {:observe/status :skipped
+                          :observe/reason "No self-author resolved (gh unauthenticated?) — cannot poll PRs"})))
+          (let [monitor       (pr-lifecycle/create-pr-monitor monitor-config)
                ;; Persist the worklist before detaching the future so a
                ;; process restart can resume monitoring without re-running
                ;; the full SDLC. Best-effort — failure is logged but the
                ;; in-process monitor continues regardless. try-persist-worklist!
                ;; enforces its own never-throws contract via try+.
-               _             (worklist/try-persist-worklist! monitor-config pr-infos logger)
+                _             (worklist/try-persist-worklist! monitor-config pr-infos logger)
                ;; Run the monitor OFF the workflow thread. The PR-monitor loop
                ;; polls for up to :abandon-after-hours (72h by default), so a
                ;; synchronous call stalls the workflow at :observe for days and
@@ -150,27 +150,27 @@
                ;; await/cancel it; a one-shot run exits and the daemon work
                ;; stops with it. (pr-lifecycle documents this same
                ;; `(future (run-pr-monitor-loop ...))` pattern.)
-               monitor-future (future
-                                (try
-                                  (pr-lifecycle/run-pr-monitor-loop monitor self-author)
-                                  (catch Throwable t
-                                    (when logger
-                                      (log/error logger :observe :observe/monitor-failed
-                                                 {:message (ex-message t)}))
-                                    {:observe/monitor-error (ex-message t)})))
-               result-data {:observe/status :monitoring
-                            :observe/prs-monitored (count pr-infos)
-                            :observe/monitor-detached? true}]
-           (when logger
-             (log/info logger :observe :observe/monitor-detached
-                       {:data {:prs-monitored (count pr-infos)
-                               :self-author self-author}}))
-           (-> ctx
-               (assoc-in [:phase :name] :observe)
-               (assoc-in [:phase :started-at] start-time)
-               (assoc-in [:phase :status] :completed)
-               (assoc-in [:phase :result] (response/success result-data))
-               (assoc :execution/pr-monitor-future monitor-future))))))))
+                monitor-future (future
+                                 (try
+                                   (pr-lifecycle/run-pr-monitor-loop monitor self-author)
+                                   (catch Throwable t
+                                     (when logger
+                                       (log/error logger :observe :observe/monitor-failed
+                                                  {:message (ex-message t)}))
+                                     {:observe/monitor-error (ex-message t)})))
+                result-data {:observe/status :monitoring
+                             :observe/prs-monitored (count pr-infos)
+                             :observe/monitor-detached? true}]
+            (when logger
+              (log/info logger :observe :observe/monitor-detached
+                        {:data {:prs-monitored (count pr-infos)
+                                :self-author self-author}}))
+            (-> ctx
+                (assoc-in [:phase :name] :observe)
+                (assoc-in [:phase :started-at] start-time)
+                (assoc-in [:phase :status] :completed)
+                (assoc-in [:phase :result] (response/success result-data))
+                (assoc :execution/pr-monitor-future monitor-future))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

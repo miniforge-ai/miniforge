@@ -103,7 +103,7 @@
       :else
       (do (binding [*out* *err*]
             (println (format "❌ pr-budget: `git diff` %s...%s exited %d"
-                              base-sha head-sha exit))
+                             base-sha head-sha exit))
             (when-not (str/blank? err)
               (println (str/trim err))))
           (System/exit 1)))))
@@ -145,7 +145,7 @@
           (println (str "  rationale: " rationale))
           (when (> total budget)
             (println (format "  WARNING: %d > %d — budget intentionally bypassed."
-                              total budget)))
+                             total budget)))
           (cb/print-report! annotated total))
 
       (<= total budget)

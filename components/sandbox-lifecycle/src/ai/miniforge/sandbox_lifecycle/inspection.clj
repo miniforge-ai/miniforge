@@ -35,7 +35,7 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} binding-status [{:keys [session principal clock confirm!]}
-                                   {:keys [object holder lease lease-id] :as row}]
+                                    {:keys [object holder lease lease-id] :as row}]
   (if (and (= session (:session row)) (= holder (:principal/id principal))
            (= (:tenant object) (:lease/tenant-id lease)))
     (if (and (fn? clock) (fn? confirm!))

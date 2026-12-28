@@ -43,13 +43,13 @@
 (defn- ^{:stratum 1} valid-base? [ctx]
   (let [base (base-bundle ctx)]
     (and (map? (get-in ctx [:execution/opts :opsv/evidence-base]))
-               (instance? clojure.lang.IAtom (context/stream ctx))
-               (string? (get-in ctx [:execution/opts :opsv/artifact-directory]))
-               (uuid? (:evidence-bundle/id base))
-               (uuid? (context/workflow-id ctx))
-               (= (context/workflow-id ctx) (:evidence-bundle/workflow-id base))
-               (inst? (:evidence-bundle/created-at base))
-               (string? (:evidence-bundle/version base))
+         (instance? clojure.lang.IAtom (context/stream ctx))
+         (string? (get-in ctx [:execution/opts :opsv/artifact-directory]))
+         (uuid? (:evidence-bundle/id base))
+         (uuid? (context/workflow-id ctx))
+         (= (context/workflow-id ctx) (:evidence-bundle/workflow-id base))
+         (inst? (:evidence-bundle/created-at base))
+         (string? (:evidence-bundle/version base))
          (:valid? (evidence/validate-canonical-bundle base))
          (bundle-id-available? ctx))))
 

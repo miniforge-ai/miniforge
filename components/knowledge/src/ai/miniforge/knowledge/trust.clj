@@ -74,8 +74,8 @@
              (not= :trusted (:trust-level target-pack)))
       (schema/invalid
        (messages/t :trust/instruction-not-transitive
-              {:pack-id (:pack-id target-pack)
-               :trust-level (:trust-level target-pack)}))
+                   {:pack-id (:pack-id target-pack)
+                    :trust-level (:trust-level target-pack)}))
       (schema/valid))))
 
 (defn ^{:stratum 0} validate-cross-trust-references
@@ -100,8 +100,8 @@
        (:cycle? context)
        (schema/invalid
         (messages/t :trust/circular-dependency
-               {:path (clojure.string/join (messages/t :trust/path-separator)
-                                           (:path context))}))
+                    {:path (clojure.string/join (messages/t :trust/path-separator)
+                                                (:path context))}))
 
        (:missing? context)
        (schema/invalid (messages/t :trust/missing-dependency {:pack-id pack-id}))
@@ -133,7 +133,7 @@
                         (= :tainted (:trust-level node))))]
         (schema/invalid
          (messages/t :trust/tainted-in-instruction-chain
-                {:pack-id pack-id :found-id (:found-id found)})
+                     {:pack-id pack-id :found-id (:found-id found)})
          {:tainted-path (:path found)})
         (schema/valid)))))
 
@@ -284,7 +284,7 @@
   ;; Example: Tainted isolation
   (def tainted-graph
     {"main" (make-pack-ref "main" :trusted :authority/instruction
-                          :dependencies ["lib"])
+                           :dependencies ["lib"])
      "lib" (make-pack-ref "lib" :tainted :authority/data)})
 
   (validate-tainted-isolation "main" tainted-graph)

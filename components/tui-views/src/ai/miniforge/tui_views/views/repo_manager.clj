@@ -56,10 +56,10 @@
 (defn ^{:stratum 0} render-footer [model [cols rows]]
   (let [source (if (= :browse (:repo-manager-source model)) :browse :fleet)]
     (layout/text [cols rows]
-      (if (= :browse source)
-        (msg/t :repo/footer-browse)
-        (msg/t :repo/footer-fleet))
-      {:fg :default})))
+                 (if (= :browse source)
+                   (msg/t :repo/footer-browse)
+                   (msg/t :repo/footer-fleet))
+                 {:fg :default})))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -79,11 +79,11 @@
     (let [visible-count (max 0 (- rows 2))
           offset (auto-scroll-offset selected visible-count)]
       (layout/table [cols rows]
-        {:columns [{:key :marker :header " " :width 2}
-                   {:key :repo :header (msg/t :fleet/col-repo) :width (max 10 (- cols 8))}]
-         :data (mapv #(format-repo-row % selected-ids) items)
-         :selected-row selected
-         :offset offset}))))
+                    {:columns [{:key :marker :header " " :width 2}
+                               {:key :repo :header (msg/t :fleet/col-repo) :width (max 10 (- cols 8))}]
+                     :data (mapv #(format-repo-row % selected-ids) items)
+                     :selected-row selected
+                     :offset offset}))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -96,8 +96,8 @@
         selected (:selected-idx model)
         selected-ids (:selected-ids model)]
     (layout/split-v [cols rows] (/ 2.0 rows)
-      (fn [size] (render-title-bar model size))
-      (fn [[c r]]
-        (layout/split-v [c r] (/ (- r 2.0) r)
-          (fn [size] (render-table items selected selected-ids size))
-          (fn [size] (render-footer model size)))))))
+                    (fn [size] (render-title-bar model size))
+                    (fn [[c r]]
+                      (layout/split-v [c r] (/ (- r 2.0) r)
+                                      (fn [size] (render-table items selected selected-ids size))
+                                      (fn [size] (render-footer model size)))))))

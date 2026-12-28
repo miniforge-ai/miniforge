@@ -44,7 +44,7 @@
     (with-record! binding
       (fn [record persist!]
         (f (assoc wc :worker/ledger (atom {(session/submission-key binding) (some-> record (dissoc :record/turn-starting?))})
-                     :worker/persist! persist!))))
+                  :worker/persist! persist!))))
     (f wc)))
 
 (defn- ^{:stratum 0} change! [wc k f]
@@ -134,11 +134,11 @@
   [wc session digest]
   (let [k (session/submission-key (:session/binding session))]
     (anomaly/let-ok [[before after] (change! wc k
-                                 (fn [record]
-                                   (let [next (reserved record session digest)]
-                                     (if (and (:worker/persist! wc) (not= record next))
-                                       (assoc next :record/uncertain-turn {:turn/number (inc (:session/turn session)) :turn/text-digest digest})
-                                       next))))]
+                                             (fn [record]
+                                               (let [next (reserved record session digest)]
+                                                 (if (and (:worker/persist! wc) (not= record next))
+                                                   (assoc next :record/uncertain-turn {:turn/number (inc (:session/turn session)) :turn/text-digest digest})
+                                                   next))))]
       (not= (get before k) (get after k)))))
 
 (defn ^{:stratum 1} claim!

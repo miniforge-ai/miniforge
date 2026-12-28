@@ -364,9 +364,9 @@
    Convenience function that creates task classification from phase."
   [phase & {:keys [config constraints]}]
   (let [task-classification {:type (case phase
-                                      (:plan :design :architecture) :thinking-heavy
-                                      (:validate :format :lint) :simple-validation
-                                      :execution-focused)
+                                     (:plan :design :architecture) :thinking-heavy
+                                     (:validate :format :lint) :simple-validation
+                                     :execution-focused)
                              :confidence phase-classification-confidence
                              :reason (format "Phase-based classification for '%s'" phase)}]
     (select-model task-classification config constraints)))

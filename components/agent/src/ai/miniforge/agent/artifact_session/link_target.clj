@@ -22,14 +22,14 @@
    recorded as not there."
   [workdir f]
   (try+
-   (when-let [file ^Path (some-> (link-path/chain-end f) link-path/landing)]
-     (let [root ^Path (fs/real-path workdir)
-           there? (fs/exists? file)
-           absent? (Files/notExists file (make-array LinkOption 0))]
-       (when (and (.startsWith file root) (or absent? (and there? (fs/regular-file? file))))
-         (let [bytes (when there? (fs/read-all-bytes file))]
-           {:root (str root) :file (str file) :bytes bytes}))))
-   (catch java.io.IOException _ nil)))
+    (when-let [file ^Path (some-> (link-path/chain-end f) link-path/landing)]
+      (let [root ^Path (fs/real-path workdir)
+            there? (fs/exists? file)
+            absent? (Files/notExists file (make-array LinkOption 0))]
+        (when (and (.startsWith file root) (or absent? (and there? (fs/regular-file? file))))
+          (let [bytes (when there? (fs/read-all-bytes file))]
+            {:root (str root) :file (str file) :bytes bytes}))))
+    (catch java.io.IOException _ nil)))
 
 ;------------------------------------------------------------------------------ Layer 1
 

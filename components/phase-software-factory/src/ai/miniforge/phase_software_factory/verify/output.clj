@@ -79,7 +79,7 @@
         listed (str/join ", " shown)]
     (if (pos? extra)
       (messages/t :verify/more-failing-tests {:tests listed
-                                            :count extra})
+                                              :count extra})
       listed)))
 
 (defn- ^{:stratum 0} unsummarized-headline
@@ -211,7 +211,7 @@
 (defn- ^{:stratum 1} failure-count-message [results failures errors]
   (let [names (map :test (:failures results))
         counts (messages/t :verify/tests-failed {:fail-count failures
-                                               :error-count errors})]
+                                                 :error-count errors})]
     (cond-> counts
       (seq names) (str " " (messages/t :verify/failing-tests {:tests (failing-test-list names)})))))
 
@@ -251,7 +251,7 @@
 
 (defn ^{:stratum 2} verify-failure-message [results failures errors]
   (cond
-    (some results [:timed-out? :output-limit? :output-unsettled?]) (str (:output results))
+    (some results [:timed-out? :output-limit? :output-unsettled? :deadline-passed?]) (str (:output results))
     (:parse-error? results) (parse-error-message results)
     (and (:uncounted-error? results) (:exit-code results)) (uncounted-exit-message results)
     :else (failure-count-message results failures errors)))
