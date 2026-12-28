@@ -28,4 +28,4 @@
                               :bb-task-classpath/system-messages))
 
 (comment
-  (system :log/extra-paths-remedy {:task 'miniforge :file "bb.edn" :paths "\"components/x/src\""}))
+  (system :log/entry-namespaces-failed {:task 'miniforge :exit 1}))

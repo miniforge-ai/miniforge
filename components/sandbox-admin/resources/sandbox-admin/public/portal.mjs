@@ -5,7 +5,10 @@ const connection = document.querySelector('#connection')
 const announcement = document.querySelector('#announcement')
 const header = (page) => page.querySelector('header')
 const statuses = () => new Map([...document.querySelectorAll('[data-status]')].map((el) => [el.dataset.status, el.dataset.words]))
-const identity = (el) => [el.id, el.getAttribute('href'), el.textContent].join('|')
+const identity = (el) => [el.id, el.getAttribute('href'), el.form?.getAttribute('action'), el.textContent].join('|')
+
+// Set from a form's submission until its answer replaces the page.
+let sending = false
 
 async function reread() {
   const response = await fetch(location.href, {
@@ -13,6 +16,8 @@ async function reread() {
   })
   const fresh = new DOMParser().parseFromString(await response.text(), 'text/html')
   const next = fresh.querySelector('#main')
+  // A fresh form has a new key, so a second click would be a second request.
+  if (sending) return
   // An answer the portal cannot read is no lost connection: waiting will not mend it.
   const lasting = next?.dataset.problem === 'incompatible'
   if (response.status >= 500 && !lasting) throw new Error('unavailable')
@@ -31,8 +36,8 @@ async function reread() {
   if (news.length > 0) announcement.textContent = news.join('. ')
   if (focused === null) return
   // A renamed link still leads to the same place.
-  const links = [...main().querySelectorAll('a')]
-  const same = links.find((el) => identity(el) === focused.is) ?? links.find((el) => el.getAttribute('href') === focused.href)
+  const same = [...main().querySelectorAll('a, button')].find((el) => identity(el) === focused.is) ??
+    [...main().querySelectorAll('a')].find((el) => el.getAttribute('href') === focused.href)
   const target = same ?? main()
   target.focus({ preventScroll: true })
 }
@@ -67,4 +72,14 @@ document.addEventListener('visibilitychange', () => {
   if (!document.hidden && main()?.dataset.refresh) refresh()
 })
 
+// A second click while a request is in flight would only repeat it.
+document.addEventListener('submit', (event) => {
+  sending = true
+  const button = event.submitter
+  if (button) setTimeout(() => { button.disabled = true })
+})
+addEventListener('pageshow', () => {
+  sending = false
+  for (const button of document.querySelectorAll('button:disabled')) button.disabled = false
+})
 schedule()

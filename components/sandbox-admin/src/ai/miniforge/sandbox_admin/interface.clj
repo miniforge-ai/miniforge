@@ -48,19 +48,21 @@
    [:origin [:re browser-origin]]
    [:authenticate fn?]
    [:clock {:optional true} fn?]
+   [:new-key {:optional true} fn?]
    [:settings {:optional true} map?]])
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} handler
   "The portal's Ring handler, or an invalid-input anomaly.
-   `:origin` is the address browsers use; any other Host is refused.
-   `(authenticate request)` returns nil, or this caller's session: a map whose
-   `:request!` sends `{:method :path :headers}` to the v1 API with the caller's
-   own credentials. It returns `{:status :body}`, the body as keyword-keyed
-   data, or an anomaly when there was no reply. Credentials stay behind it.
+   `:origin` is the address browsers use; any other Host or Origin is refused.
+   `(authenticate request)` returns nil, or this caller's session:
+   `:csrf-token`, a secret held only by the session, and `:request!`, which
+   sends `{:method :path :headers :body}` to the v1 API with the caller's own
+   credentials and returns `{:status :body}`, the body as keyword-keyed data,
+   or an anomaly when there was no reply. Credentials stay behind that port.
    `:settings` overrides values of `config/sandbox-admin/portal.edn`."
   [options]
   (if (and (m/validate Options options) (m/validate settings/Settings (settings/resolved (:settings options))))
-    (handler/handler (merge {:clock #(Instant/now)} (update options :settings settings/resolved)))
+    (handler/handler (merge {:clock #(Instant/now) :new-key #(str (random-uuid))} (update options :settings settings/resolved)))
     (anomaly/anomaly :invalid-input (t :problem/invalid) {})))
