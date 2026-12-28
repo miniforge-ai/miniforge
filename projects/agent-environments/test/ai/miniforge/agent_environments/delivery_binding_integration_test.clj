@@ -15,28 +15,33 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-(ns ai.miniforge.sandbox-admission.binding-test
+(ns ai.miniforge.agent-environments.delivery-binding-integration-test
   (:require
+   [ai.miniforge.agent-environments.delivery-fixture :as fx]
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.effect-transaction.interface :as effect]
    [ai.miniforge.execution-grant.interface :as grant]
    [ai.miniforge.ledger-store.interface.protocol :as store]
    [ai.miniforge.runtime-signing.interface :as signing]
-   [ai.miniforge.sandbox-admission.fixtures :as fx]
    [ai.miniforge.sandbox-admission.interface :as admission]
-   [ai.miniforge.sandbox-admission.provision-test :as sample]
    [clojure.test :refer [deftest is]])
   (:import (java.nio.file Files)
            (java.nio.file.attribute FileAttribute)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(defn- ^{:stratum 0} rotate-store! [root]
+  (let [source (.toPath (java.io.File. (str root "/admission")))
+        backup (.toPath (java.io.File. (str root "/original")))]
+    (Files/move source backup (make-array java.nio.file.CopyOption 0))
+    (fx/open-store root)))
+
 (defn- ^{:stratum 0} create! [open directory check!]
-  (let [ports #(assoc (open) :directory directory :clock (constantly sample/epoch))
+  (let [ports #(assoc (open) :directory directory :clock (constantly fx/epoch))
         id (:operation-id (admission/accept-create! (open) fx/context fx/request))
         record (some #(when (= id (get-in % [:ledger/entry :operation-id])) (:ledger/entry %))
                      (store/entries (:ledger (open))))
-        live (sample/live record)
+        live (fx/live fx/context record)
         prepared (admission/prepare-provision! (ports) live)
         lease {:lease/tenant-id fx/tenant :lease/run-id (:environment-run record)
                :lease/task-id (:environment-task record) :lease/environment-uid "cluster/ns" :lease/generation 1}
@@ -57,7 +62,7 @@
         root (.getCanonicalFile (.toFile path))]
     (try
       (with-redefs [signing/runtime-custody (constantly (signing/memory-custody))]
-        (fx/with-store #(create! % (str root) check!)))
+        (create! (fx/open-store root) (str root) check!))
       (finally (doseq [f (reverse (file-seq root))] (Files/delete (.toPath f)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -92,26 +97,20 @@
        (doseq [bad [nil {} (sorted-map "ignored" 0)
                     (assoc live :policy :deny) (assoc live :target (random-uuid))
                     (assoc-in live [:context :session] (random-uuid))
-                    (assoc-in live [:context :snapshot] (fx/snapshot ["create" "plan" "status"]))
+                    (assoc-in live [:context :snapshot] (fx/snapshot [:sandbox/create :sandbox/plan :sandbox/read]))
                     (update-in live [:context :snapshot :revision] inc)
                     (assoc-in live [:request :key] "replacement")
                     (assoc-in live [:environment :environment/run-id] (random-uuid))]]
          (is (anomaly/anomaly? (lookup bad))))
-       (doseq [bad [(assoc (ports) :clock (constantly (:expires-at live))) (fx/unconfirmed (ports))]]
+       (doseq [bad [(assoc (ports) :clock (constantly (:expires-at live)))
+                    (assoc (ports) :gate (java.util.concurrent.Semaphore. 0))]]
          (is (anomaly/anomaly? (admission/delivery-binding! bad live))))
        (with-redefs [effect/confirm-unowned! (fn [_ _] (anomaly/anomaly :unavailable "sync" {}))]
          (is (anomaly/anomaly? (lookup live))))
-       (let [db (ports)
-             pin (atom (:expected db))
-             changed (dissoc (fx/instrument (assoc db :pin pin) store/write-entry! store/confirm-entry!) :pin)
-             confirm! grant/confirmed-issuance!]
-         (with-redefs [grant/confirmed-issuance! (fn [dir id] (reset! pin nil) (confirm! dir id))]
-           (is (anomaly/anomaly? (admission/delivery-binding! changed live))))
-         (is (nil? @pin)))
        (with-redefs [effect/confirm-unowned! (fn [_ tx] (assoc tx :effect/grant-id (random-uuid)))]
          (is (anomaly/anomaly? (lookup live))))
        (is (= grant-id (:grant-id (lookup live))))
-       (is (not (anomaly/anomaly? (grant/revoke-stored! directory grant-id :revocation/operator sample/epoch))))
+       (is (not (anomaly/anomaly? (grant/revoke-stored! directory grant-id :revocation/operator fx/epoch))))
        (is (anomaly/anomaly? (lookup live)))))))
 
 (deftest ^{:stratum 2} test-a-failed-provision-has-no-binding
@@ -120,3 +119,16 @@
      (let [state (commit! :failed)]
        (is (= :failed (:effect/state state)))
        (is (anomaly/anomaly? (admission/delivery-binding! (ports) live)))))))
+
+(deftest ^{:stratum 2} test-withhold-a-binding-after-admission-store-replacement
+  (isolated
+   (fn [ports live commit! _ _ evidence]
+     (let [db (ports)
+           confirm! grant/confirmed-issuance!
+           move! (fn [dir id] (rotate-store! dir) (confirm! dir id))]
+       (is (= :succeeded (:effect/state (commit! evidence))))
+       (with-redefs [grant/confirmed-issuance! move!]
+         (is (anomaly/anomaly? (admission/delivery-binding! db live))))
+       (is (not= (:expected db) (store/store-identity! (:ledger db) false)))))))
+
+(comment (test-require-confirmed-first-acquisition))

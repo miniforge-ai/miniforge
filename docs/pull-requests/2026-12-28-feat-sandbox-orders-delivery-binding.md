@@ -29,6 +29,10 @@ provider call, reconciliation or mutation of the operation occurs here.
 
 ## Testing Plan
 
+Run the delivery binding integration tests under the agent-environments
+project with private file stores. Replace the admission store during grant
+confirmation and verify that the lookup refuses delivery.
+
 Check missing, failed and uncertain acquisitions. Reopen after independent
 reconciliation and compare every ticket field. Test both busy locks, failed
 confirmation, changed permission, a different session, expiry and revocation.
