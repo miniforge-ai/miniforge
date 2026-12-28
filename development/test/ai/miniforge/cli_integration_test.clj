@@ -89,8 +89,8 @@
     (when (harness/cli-available? :claude)
       (let [client (llm/create-client {:backend :claude})
             response (llm/complete client
-                                    {:system "You are a Clojure expert. Return ONLY valid Clojure code, no explanations or markdown."
-                                     :prompt "Write a function named `double-it` that doubles a number."})]
+                                   {:system "You are a Clojure expert. Return ONLY valid Clojure code, no explanations or markdown."
+                                    :prompt "Write a function named `double-it` that doubles a number."})]
         (is (llm/success? response)
             "Request should succeed")
         ;; Try to read the code as Clojure

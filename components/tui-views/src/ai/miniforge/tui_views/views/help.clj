@@ -65,15 +65,15 @@
   "Build flat lines from help sections."
   []
   (into []
-    (mapcat
-      (fn [[section-title bindings]]
-        (concat
-          [(str "  " section-title)]
-          (map (fn [[key desc]]
-                 (str "    " (format "%-18s %s" key desc)))
-               bindings)
-          [""])))
-    (help-sections)))
+        (mapcat
+         (fn [[section-title bindings]]
+           (concat
+            [(str "  " section-title)]
+            (map (fn [[key desc]]
+                   (str "    " (format "%-18s %s" key desc)))
+                 bindings)
+            [""])))
+        (help-sections)))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -86,10 +86,10 @@
         box-w (min (- cols 4) 52)
         box-h (min (- rows 2) (+ (count lines) 2))]
     (layout/box [box-w box-h]
-      {:title (msg/t :help/box-title) :border :single
-       :fg palette/status-info
-       :content-fn
-       (fn [[ic ir]]
-         (layout/text [ic ir]
-           (str/join "\n" (take ir lines))
-           {:fg :default}))})))
+                {:title (msg/t :help/box-title) :border :single
+                 :fg palette/status-info
+                 :content-fn
+                 (fn [[ic ir]]
+                   (layout/text [ic ir]
+                                (str/join "\n" (take ir lines))
+                                {:fg :default}))})))

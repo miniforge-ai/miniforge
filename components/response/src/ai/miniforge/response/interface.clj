@@ -518,9 +518,9 @@
   (def chain
     (-> (create :my-workflow)
         (add-success :plan {:artifacts [{:type :plan}]
-                           :metrics {:tokens 100}})
+                            :metrics {:tokens 100}})
         (add-success :implement {:artifacts [{:type :code}]
-                                :metrics {:tokens 500}})
+                                 :metrics {:tokens 500}})
         (add-failure :verify :anomalies.gate/validation-failed
                      {:errors ["test failed"]})))
 

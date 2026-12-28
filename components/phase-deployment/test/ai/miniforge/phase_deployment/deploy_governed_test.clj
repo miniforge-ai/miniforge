@@ -173,7 +173,7 @@
         (is (= server-dry-run (:deploy/server-dry-run proposal)))
         (is (= rollback-info (:deploy/rollback-info proposal)))
         (is (every? some? ((juxt :effect/id :effect/grant-id
-                                :effect/envelope-id) @durable-at-apply)))
+                                 :effect/envelope-id) @durable-at-apply)))
         (is (= :reconciled (:effect/state record)))
         (is (= {:deployment/ready? true :deployment/pods pod-state}
                (:effect/observed record)))))))

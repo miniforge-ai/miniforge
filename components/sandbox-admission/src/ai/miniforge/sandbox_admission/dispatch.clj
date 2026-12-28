@@ -62,7 +62,7 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} commit-owned! [{:keys [ledger directory clock] :as ports}
-                            {:keys [grant-id operation-id]} inspect! start! observe!]
+                                    {:keys [grant-id operation-id]} inspect! start! observe!]
   (let [effects (str directory "/effects")]
     (anomaly/let-ok [row (registry/confirmed-read! ledger [:sandbox/root operation-id])
                      pin (:ledger/entry row)

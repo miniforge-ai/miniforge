@@ -60,6 +60,6 @@
                            :max-turns max-turns}
                     monitor (assoc :progress-monitor monitor))]
     (artifact-session/with-readonly-session
-     context
-     #(invoke-reviewer-session % llm-client user-prompt on-chunk
-                               base-opts budget-usd max-turns))))
+      context
+      #(invoke-reviewer-session % llm-client user-prompt on-chunk
+                                base-opts budget-usd max-turns))))

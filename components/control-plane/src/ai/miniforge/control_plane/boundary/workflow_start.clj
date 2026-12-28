@@ -61,12 +61,12 @@
           (select-keys controller [:tenant/id :authority/root-id]))
        (fn? (:resolve-inputs controller))
        (every? #(fn? (% host)) [:clock :authorize-start? :consume-start! :directory
-                                 :stop-flag :retain-start! :prepare-launch!])))
+                                :stop-flag :retain-start! :prepare-launch!])))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} prepare! [{:keys [controller retain-start! prepare-launch! authorize-start?] :as host}
-                              signed payload owner]
+                               signed payload owner]
   (let [{:keys [snapshots subject]} (admission controller signed (:workflow/id owner))
         claims (:identity/claims signed)]
     (if (and subject (= (:identity/digest signed) (:workflow/identity-digest owner))
@@ -105,7 +105,7 @@
         (if-let [signed (identity/admit! (assoc controller :resolve-inputs capture) request actor)]
           (anomaly/let-ok [owner (acquire! host signed id)]
             (grant/with-run-attempt! (:root pin) owner (stop-flag id)
-                                     (partial prepare! host signed @payload owner)))
+              (partial prepare! host signed @payload owner)))
           (refused)))
       (refused))
     (catch InterruptedException _

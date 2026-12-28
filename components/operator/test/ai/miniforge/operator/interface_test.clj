@@ -107,7 +107,7 @@
       ;; Create failure signals to trigger pattern detection
       (dotimes [_ 4]
         (op/observe-signal operator {:type :workflow-failed
-                                      :data {:phase :implement}}))
+                                     :data {:phase :implement}}))
 
       (let [result (op/analyze-patterns operator (* 60 60 1000))]
         (is (map? result))
@@ -146,9 +146,9 @@
   (testing "apply-improvement updates proposal status"
     (let [operator (op/create-operator)
           {:keys [proposal-id]} (op/propose-improvement operator
-                                                         {:type :rule-addition
-                                                          :target :test
-                                                          :rationale "Test"})
+                                                        {:type :rule-addition
+                                                         :target :test
+                                                         :rationale "Test"})
           result (op/apply-improvement operator proposal-id)]
       (is (:success? result))
       (is (= :applied (get-in result [:applied :improvement/status]))))))
@@ -157,9 +157,9 @@
   (testing "apply-improvement returns nil when proposal is not in :proposed state"
     (let [operator (op/create-operator)
           {:keys [proposal-id]} (op/propose-improvement operator
-                                                         {:type :rule-addition
-                                                          :target :test
-                                                          :rationale "Test"})]
+                                                        {:type :rule-addition
+                                                         :target :test
+                                                         :rationale "Test"})]
       (testing "first apply succeeds"
         (is (:success? (op/apply-improvement operator proposal-id))))
       (testing "second apply on already-:applied proposal returns nil"
@@ -172,9 +172,9 @@
   (testing "apply-improvement cannot override a human rejection"
     (let [operator (op/create-operator)
           {:keys [proposal-id]} (op/propose-improvement operator
-                                                         {:type :rule-addition
-                                                          :target :test
-                                                          :rationale "Test"})]
+                                                        {:type :rule-addition
+                                                         :target :test
+                                                         :rationale "Test"})]
       (op/reject-improvement operator proposal-id "Not needed")
       (is (nil? (op/apply-improvement operator proposal-id)))
       (let [proposals (op/get-proposals operator {:status :rejected})]
@@ -184,9 +184,9 @@
   (testing "reject-improvement updates proposal with reason"
     (let [operator (op/create-operator)
           {:keys [proposal-id]} (op/propose-improvement operator
-                                                         {:type :rule-addition
-                                                          :target :test
-                                                          :rationale "Test"})
+                                                        {:type :rule-addition
+                                                         :target :test
+                                                         :rationale "Test"})
           rejected (op/reject-improvement operator proposal-id "Not applicable")]
       (is (= :rejected (:improvement/status rejected)))
       (is (= "Not applicable" (:improvement/rejection-reason rejected))))))
@@ -195,9 +195,9 @@
   (testing "reject-improvement returns nil when proposal is already :rejected"
     (let [operator (op/create-operator)
           {:keys [proposal-id]} (op/propose-improvement operator
-                                                         {:type :rule-addition
-                                                          :target :test
-                                                          :rationale "Test"})]
+                                                        {:type :rule-addition
+                                                         :target :test
+                                                         :rationale "Test"})]
       (op/reject-improvement operator proposal-id "First reason")
       (is (nil? (op/reject-improvement operator proposal-id "Second reason")))
       (let [proposals (op/get-proposals operator {:status :rejected})]
@@ -261,9 +261,9 @@
     (let [k-store  (knowledge/create-store)
           operator (op/create-operator {:knowledge-store k-store})
           {:keys [proposal-id]} (op/propose-improvement operator
-                                                         {:type      :rule-addition
-                                                          :target    :knowledge-base
-                                                          :rationale "Prevent syntax errors"})]
+                                                        {:type      :rule-addition
+                                                         :target    :knowledge-base
+                                                         :rationale "Prevent syntax errors"})]
 
       (testing "first apply writes one zettel"
         (is (:success? (op/apply-improvement operator proposal-id)))

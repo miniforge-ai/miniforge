@@ -61,6 +61,7 @@
    :execution/origin-id
    :workflow/evidence-bundle-id
    :execution/acting
+   :execution/create-pr?
    :execution/workflow-id
    :execution/workflow-version
    :execution/input
@@ -122,6 +123,12 @@
 
 (defn ^{:stratum 1} build-machine-snapshot
   "Build the durable machine snapshot for an execution context.
+
+   A run whose options turn PRs off records :execution/create-pr? false;
+   :execution/opts itself is never saved. A resume of the run takes
+   :create-pr? false from that key (`context/restore-context`,
+   `context/create-context`). A snapshot without the key says nothing: an
+   older one, or a run that set no option.
 
    Timestamps are normalized by type on the way out. Writers of
    :execution/started-at / :execution/ended-at disagree today

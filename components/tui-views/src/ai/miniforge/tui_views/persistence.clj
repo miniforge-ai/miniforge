@@ -48,7 +48,7 @@
    :workflow/phase phase})
 
 (defn ^{:stratum 0} phase-completed-event [workflow-id phase outcome artifacts duration-ms
-                             & [{:keys [tokens cost-usd]}]]
+                                           & [{:keys [tokens cost-usd]}]]
   (cond-> {:event/type :workflow/phase-completed
            :workflow/id workflow-id
            :workflow/phase phase
@@ -71,7 +71,7 @@
    :chunk/delta delta})
 
 (defn ^{:stratum 0} workflow-completed-event [workflow-id status duration-ms evidence-bundle-id
-                                & [{:keys [tokens cost-usd]}]]
+                                              & [{:keys [tokens cost-usd]}]]
   (cond-> {:event/type :workflow/completed
            :workflow/id workflow-id
            :workflow/status status
@@ -390,7 +390,7 @@
        :workflow/completed (get terminal :workflow/status :success)
        :workflow/failed    :failed
        (let [active? (contains? #{:workflow/phase-completed :workflow/phase-started
-                                   :agent/chunk :agent/status :workflow/started}
+                                  :agent/chunk :agent/status :workflow/started}
                                 (:event/type last-event))
              stale?  (when (and active? file (.exists ^java.io.File file))
                        (> (- (System/currentTimeMillis) (.lastModified ^java.io.File file))
@@ -431,16 +431,16 @@
                 {:tokens tokens :cost-usd cost-usd})
         (append-artifacts phase artifacts)
         (cond->
-          tokens (update :tokens + tokens)
-          cost-usd (update :cost-usd + cost-usd)))))
+         tokens (update :tokens + tokens)
+         cost-usd (update :cost-usd + cost-usd)))))
 
 (defn- ^{:stratum 3} apply-workflow-completed
   [detail event]
   (-> detail
       (assoc :duration-ms (:workflow/duration-ms event))
       (cond->
-        (:workflow/tokens event) (assoc :tokens (:workflow/tokens event))
-        (:workflow/cost-usd event) (assoc :cost-usd (:workflow/cost-usd event)))
+       (:workflow/tokens event) (assoc :tokens (:workflow/tokens event))
+       (:workflow/cost-usd event) (assoc :cost-usd (:workflow/cost-usd event)))
       (append-artifacts (get detail :current-phase :done) (nested-dag-artifacts event))))
 
 (defn- ^{:stratum 3} apply-workflow-failed
@@ -629,12 +629,12 @@
                                        (not= (.getName ^java.io.File %) "index.edn"))))
             ;; Files newer than the index need re-parsing
             new-files (->> all-edn
-                          (filter #(> (.lastModified ^java.io.File %) idx-mtime))
-                          (filter quick-named-workflow?))
+                           (filter #(> (.lastModified ^java.io.File %) idx-mtime))
+                           (filter quick-named-workflow?))
             ;; Parse only new files
             new-workflows (->> new-files
-                              (pmap event-file->workflow)
-                              (filter some?))
+                               (pmap event-file->workflow)
+                               (filter some?))
             ;; Merge: new workflows override index entries
             merged-index (reduce (fn [idx wf]
                                    (assoc idx (:id wf) (workflow->index-entry wf)))
@@ -642,9 +642,9 @@
                                  new-workflows)
             ;; Build full workflow list from merged index
             all-workflows (->> (vals merged-index)
-                              (sort-by :started-at #(compare %2 %1))
-                              (take limit)
-                              vec)]
+                               (sort-by :started-at #(compare %2 %1))
+                               (take limit)
+                               vec)]
         ;; Write updated index in background
         (future (try (write-index! merged-index opts) (catch Exception _ nil)))
         ;; Return workflow maps (index entries are already the right shape)

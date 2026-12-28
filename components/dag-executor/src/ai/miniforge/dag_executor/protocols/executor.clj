@@ -185,15 +185,15 @@
 ;; Environment Record
 ;; ============================================================================
 (defrecord ^{:stratum 0} ExecutionEnvironment
-  [environment-id
-   executor-type
-   task-id
-   workdir
-   repo-url
-   branch
-   created-at
-   status
-   metadata])
+           [environment-id
+            executor-type
+            task-id
+            workdir
+            repo-url
+            branch
+            created-at
+            status
+            metadata])
 
 (defn ^{:stratum 0} credentialed?
   "True when execute! OPTS run a command with a credential: one the

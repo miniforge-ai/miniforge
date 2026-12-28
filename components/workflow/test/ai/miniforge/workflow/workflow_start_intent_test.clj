@@ -37,7 +37,7 @@
 (deftest ^{:stratum 1} legacy-constructor-exception-retains-warning-only-behavior
   (with-redefs [events/workflow-started constructor-exception]
     (is (nil? (publishers/publish-workflow-started!
-                (events/create-event-stream {:sinks []}) (context {}))))))
+               (events/create-event-stream {:sinks []}) (context {}))))))
 
 (defn- ^{:stratum 1} verify-start [stream options]
   (let [intent {:intent/operation :verify :intent/target :operational-policy}

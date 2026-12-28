@@ -36,13 +36,13 @@
         ;; The read opens and closes a descriptor on the queue file, as
         ;; every GC pass and enqueue does under the lock.
         (is (= "busy" (#'sut/with-queue-lock! queue
-                       (fn []
-                         (#'sut/read-gc-queue queue)
+                                              (fn []
+                                                (#'sut/read-gc-queue queue)
                          ;; A second caller in this process must not open
                          ;; the sidecar: closing it would drop this lock.
-                         (let [other (deref (future (#'sut/with-queue-lock! queue (constantly :entered)))
-                                            5000 ::timed-out)]
-                           (is (= :scratch-gc-queue/locked (get-in other [:error :code]))))
-                         (probe)))))))))
+                                                (let [other (deref (future (#'sut/with-queue-lock! queue (constantly :entered)))
+                                                                   5000 ::timed-out)]
+                                                  (is (= :scratch-gc-queue/locked (get-in other [:error :code]))))
+                                                (probe)))))))))
 
 (comment ::scratch-gc-queue-lock)

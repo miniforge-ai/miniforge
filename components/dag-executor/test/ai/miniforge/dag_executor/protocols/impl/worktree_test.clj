@@ -120,17 +120,17 @@
 (deftest ^{:stratum 0} test-submodule-initialization-failure-is-not-a-ready-worktree
   (let [rolled-back (atom nil)]
     (with-redefs [worktree/run-git (fn [& args]
-                                 (if (= "submodule" (first (git-mock/subcommand args)))
-                                   {:exit 1 :out "" :err "pinned revision unavailable"}
-                                   {:exit 0 :out "" :err ""}))
-                worktree/remove-worktree (fn [path] (reset! rolled-back path) (result/ok {}))
-                worktree-paths/ensure-directory (fn [_] nil)
-                worktree-paths/check-legacy-tmp-worktrees! (fn [] nil)]
-    (let [r (worktree-provision/create-worktree "/tmp/base" "/tmp/repo" "task-abc" "main")]
-      (is (result/err? r))
-      (is (= :worktree-submodule-init-failed (get-in r [:error :code])))
-      (is (= "pinned revision unavailable" (get-in r [:error :message])))
-      (is (= "/tmp/base/task-abc" @rolled-back))))))
+                                     (if (= "submodule" (first (git-mock/subcommand args)))
+                                       {:exit 1 :out "" :err "pinned revision unavailable"}
+                                       {:exit 0 :out "" :err ""}))
+                  worktree/remove-worktree (fn [path] (reset! rolled-back path) (result/ok {}))
+                  worktree-paths/ensure-directory (fn [_] nil)
+                  worktree-paths/check-legacy-tmp-worktrees! (fn [] nil)]
+      (let [r (worktree-provision/create-worktree "/tmp/base" "/tmp/repo" "task-abc" "main")]
+        (is (result/err? r))
+        (is (= :worktree-submodule-init-failed (get-in r [:error :code])))
+        (is (= "pinned revision unavailable" (get-in r [:error :message])))
+        (is (= "/tmp/base/task-abc" @rolled-back))))))
 
 (deftest ^{:stratum 0} create-worktree-resolves-branch-to-sha-before-add-test
   (testing "the parent branch is resolved to its sha before `worktree add -b` so the
@@ -278,9 +278,9 @@
                           :else {:exit 0 :out "" :err ""})))
                     worktree-archive-steps/ensure-archive-dir (fn [d] d)]
         (let [r (worktree-archive/archive-bundle! "/tmp/scratch"
-                                          {:archive-dir "/tmp/test-archive"
-                                           :task-id     "abc"
-                                           :base-ref    "main"})]
+                                                  {:archive-dir "/tmp/test-archive"
+                                                   :task-id     "abc"
+                                                   :base-ref    "main"})]
           (is (result/ok? r))
           ;; Real branch name was created via `checkout -B` (force-reset)
           ;; rather than `-b` (create-only) so reruns with the same task-id
@@ -316,9 +316,9 @@
                           :else {:exit 0 :out "" :err ""})))
                     worktree-archive-steps/ensure-archive-dir (fn [d] d)]
         (worktree-archive/archive-bundle! "/tmp/scratch"
-                                  {:archive-dir "/tmp/test-archive"
-                                   :task-id     "task-already-prefixed"
-                                   :base-ref    "main"})
+                                          {:archive-dir "/tmp/test-archive"
+                                           :task-id     "task-already-prefixed"
+                                           :base-ref    "main"})
         (is (= ["checkout" "-B" "task-already-prefixed"] @checkout-args)
             "task-id already starts with `task-` so the prefix is not added again")))))
 
@@ -588,9 +588,9 @@
 
                         :else {:exit 0 :out "" :err ""})))]
       (let [r (worktree-archive/archive-bundle! "/tmp/scratch"
-                                        {:archive-dir "/tmp/test-archive"
-                                         :task-id     "env-1"
-                                         :base-ref    "main"})]
+                                                {:archive-dir "/tmp/test-archive"
+                                                 :task-id     "env-1"
+                                                 :base-ref    "main"})]
         (is (result/err? r))
         (is (= :archive-status-failed (get-in r [:error :code]))
             "git status failure must bubble up; the previous code silently
@@ -613,9 +613,9 @@
 
                         :else {:exit 0 :out "" :err ""})))]
       (let [r (worktree-archive/archive-bundle! "/tmp/scratch"
-                                        {:archive-dir "/tmp/test-archive"
-                                         :task-id     "env-1"
-                                         :base-ref    "main"})]
+                                                {:archive-dir "/tmp/test-archive"
+                                                 :task-id     "env-1"
+                                                 :base-ref    "main"})]
         (is (result/err? r))
         (is (= :archive-rev-list-failed (get-in r [:error :code]))
             "rev-list failure must bubble up rather than be coerced to 0")))))
@@ -641,9 +641,9 @@
                         :else {:exit 0 :out "" :err ""})))
                   worktree-archive-steps/ensure-archive-dir (fn [d] d)]
       (let [r (worktree-archive/archive-bundle! "/tmp/scratch"
-                                        {:archive-dir "/tmp/test-archive"
-                                         :task-id     "env-1"
-                                         :base-ref    "main"})]
+                                                {:archive-dir "/tmp/test-archive"
+                                                 :task-id     "env-1"
+                                                 :base-ref    "main"})]
         (is (result/err? r))
         (is (= :archive-bundle-failed (get-in r [:error :code])))))))
 

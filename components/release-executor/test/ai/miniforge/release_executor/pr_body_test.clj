@@ -100,9 +100,9 @@
 (deftest ^{:stratum 1} edit-pr-body-returns-failure-on-nonzero-exit-test
   (testing "edit-pr-body! returns failure when executor exits non-zero"
     (let [[exec _cmds] (create-mock-executor
-                         :responses {"gh pr edit" {:exit-code 1
-                                                   :stdout ""
-                                                   :stderr "HTTP 403"}})
+                        :responses {"gh pr edit" {:exit-code 1
+                                                  :stdout ""
+                                                  :stderr "HTTP 403"}})
           result (sandbox/edit-pr-body! exec "env-1" 1 "body")]
       (is (not (:success? result)))
       (is (some? (:error result))))))

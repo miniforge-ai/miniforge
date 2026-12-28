@@ -29,8 +29,8 @@
     (let [sealed (sealed-bundle candidate (java.time.Instant/now))
           report (validation/validate-with-exception-handling sealed)]
       (if (:valid? report) sealed
-        (diagnostics/failure :anomalies/incorrect :finalization/invalid
-                             (:evidence-bundle/id record) (:errors report))))
+          (diagnostics/failure :anomalies/incorrect :finalization/invalid
+                               (:evidence-bundle/id record) (:errors report))))
     (catch InterruptedException interrupted
       (.interrupt (Thread/currentThread))
       (throw interrupted))

@@ -43,7 +43,7 @@
   (let [observed-counts (counts controllers)]
     (when (in-bounds? (:comparison/bounds input) observed-counts)
       (anomaly/let-ok [projected (projection membership controllers)
-                      digest (artifact/content-digest projected)]
+                       digest (artifact/content-digest projected)]
         {:kubernetes/source input
          :kubernetes/membership membership
          :kubernetes/controller-counts observed-counts

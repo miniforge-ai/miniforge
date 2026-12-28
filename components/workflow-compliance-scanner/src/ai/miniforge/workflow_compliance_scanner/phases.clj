@@ -255,7 +255,7 @@
         violations  (get-in ctx [:execution/phase-results :compliance-scan :result :output :violations] [])
         classified  (compliance-scanner/classify violations)]
     (phase/enter-context ctx :compliance-classify nil [] default-classify-config start-time
-                                {:status :success :output {:classified-violations classified}})))
+                         {:status :success :output {:classified-violations classified}})))
 
 ;; :compliance-plan interceptor
 (defn ^{:stratum 1} enter-compliance-plan

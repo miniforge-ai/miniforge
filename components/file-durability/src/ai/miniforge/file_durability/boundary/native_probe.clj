@@ -43,17 +43,17 @@
    (read-output arguments input accepted-exits nil))
   ([arguments input accepted-exits environment]
    (let [start (System/nanoTime)
-        options (cond-> {:in input :out :stream :err :discard}
-                  environment (assoc :env environment))
-        child (process/process arguments options)
-        captured (future (read-utf8 (:out child)))]
-    (try+
-      (let [result (deref child (remaining-ms start) nil)]
-        (when (contains? accepted-exits (:exit result))
-          (deref captured (remaining-ms start) nil)))
-      (finally
-        (future-cancel captured)
-        (stop! child))))))
+         options (cond-> {:in input :out :stream :err :discard}
+                   environment (assoc :env environment))
+         child (process/process arguments options)
+         captured (future (read-utf8 (:out child)))]
+     (try+
+       (let [result (deref child (remaining-ms start) nil)]
+         (when (contains? accepted-exits (:exit result))
+           (deref captured (remaining-ms start) nil)))
+       (finally
+         (future-cancel captured)
+         (stop! child))))))
 
 (comment
   (read-utf8 (java.io.ByteArrayInputStream. (byte-array 0))))

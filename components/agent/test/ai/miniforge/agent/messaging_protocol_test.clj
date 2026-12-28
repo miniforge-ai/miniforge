@@ -136,21 +136,21 @@
           original-msg (:message request-result)]
 
         ;; Planner responds
-        (let [response-result (agent/respond-to-message
-                               planner-msg
-                               original-msg
-                               "Handle X by doing Y")]
-          (is (some? (:message response-result)))
-          (is (= :clarification-response (:message/type (:message response-result))))
-          (is (= (:message/id original-msg)
-                 (:message/parent-id (:message response-result))))
-          (is (= "Handle X by doing Y"
-                 (:message/content (:message response-result)))))
+      (let [response-result (agent/respond-to-message
+                             planner-msg
+                             original-msg
+                             "Handle X by doing Y")]
+        (is (some? (:message response-result)))
+        (is (= :clarification-response (:message/type (:message response-result))))
+        (is (= (:message/id original-msg)
+               (:message/parent-id (:message response-result))))
+        (is (= "Handle X by doing Y"
+               (:message/content (:message response-result)))))
 
         ;; Implementer receives response
-        (let [received (agent/receive-messages implementer-msg)]
-          (is (= 1 (count received)))
-          (is (= :clarification-response (:message/type (first received))))))))
+      (let [received (agent/receive-messages implementer-msg)]
+        (is (= 1 (count received)))
+        (is (= :clarification-response (:message/type (first received))))))))
 
 ;------------------------------------------------------------------------------ Layer 5
 ;; Convenience Function Tests

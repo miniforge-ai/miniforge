@@ -67,8 +67,8 @@
                   display/print-info     (constantly nil)
                   config-interface/user-config-requires-governed? (constantly false)]
       (try (binding [process/*defaults* (assoc process/*defaults*
-                                                 :env (assoc (into {} (System/getenv)) "GIT_DIR" "/else/.git")
-                                                 :extra-env {"GH_HOST" "example.com" "GH_REPO" "else/r" "GIT_WORK_TREE" "/else"})]
+                                               :env (assoc (into {} (System/getenv)) "GIT_DIR" "/else/.git")
+                                               :extra-env {"GH_HOST" "example.com" "GH_REPO" "else/r" "GIT_WORK_TREE" "/else"})]
              (pr/pr-respond-cmd {:url "https://github.com/o/r/pull/7" :execution-mode :local}))
            (catch clojure.lang.ExceptionInfo e
              (when-not (::exit (ex-data e)) (throw e)))))

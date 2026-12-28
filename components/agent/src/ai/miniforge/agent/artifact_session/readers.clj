@@ -95,9 +95,9 @@
           quoted (file-artifacts/shell-quote path)
           dir (file-artifacts/shell-quote (.getParent f))
           result ((:exec! session) (:executor session) (:environment-id session)
-                  (str "cat " quoted " 2>/dev/null || test ! -e " dir
-                       " || { test -x " dir " && test ! -e " quoted "; }")
-                  {:workdir (:workdir session)})]
+                                   (str "cat " quoted " 2>/dev/null || test ! -e " dir
+                                        " || { test -x " dir " && test ! -e " quoted "; }")
+                                   {:workdir (:workdir session)})]
       (if (and (true? (:ok? result)) (= 0 (get-in result [:data :exit-code])))
         (not-empty (get-in result [:data :stdout] ""))
         (do (parsing/emit-system-message! :warn/role-file-unread path
@@ -123,15 +123,15 @@
                   (if-let [link (when (fs/sym-link? (fs/parent f)) (fs/parent f))]
                     [role (link-target/record workdir link f)]
                     (try+
-                     (let [nofollow (into-array LinkOption [LinkOption/NOFOLLOW_LINKS])
-                           ^BasicFileAttributes a (Files/readAttributes (fs/path f) BasicFileAttributes nofollow)]
-                       (cond (.isSymbolicLink a) [role (link-target/record workdir f f)]
-                             (.isRegularFile a) [role (fs/read-all-bytes f)]
-                             :else [role ::unread]))
-                     (catch NoSuchFileException _ nil)
-                     (catch java.io.IOException e
-                       (parsing/emit-system-message! :warn/role-file-unread (str f) (ex-message e))
-                       [role ::unread]))))))
+                      (let [nofollow (into-array LinkOption [LinkOption/NOFOLLOW_LINKS])
+                            ^BasicFileAttributes a (Files/readAttributes (fs/path f) BasicFileAttributes nofollow)]
+                        (cond (.isSymbolicLink a) [role (link-target/record workdir f f)]
+                              (.isRegularFile a) [role (fs/read-all-bytes f)]
+                              :else [role ::unread]))
+                      (catch NoSuchFileException _ nil)
+                      (catch java.io.IOException e
+                        (parsing/emit-system-message! :warn/role-file-unread (str f) (ex-message e))
+                        [role ::unread]))))))
         parsing/worktree-roles))
 
 (defn ^{:stratum 0} linked-entry
@@ -164,10 +164,10 @@
    this is how a directory swapped for a link, or replaced, is seen."
   [dir]
   (try+
-   (let [real (.toRealPath ^Path (fs/path dir) (make-array LinkOption 0))
-         attrs (Files/readAttributes real BasicFileAttributes (make-array LinkOption 0))]
-     {:real (str real) :key (some-> (.fileKey ^BasicFileAttributes attrs) str)})
-   (catch Exception _ nil)))
+    (let [real (.toRealPath ^Path (fs/path dir) (make-array LinkOption 0))
+          attrs (Files/readAttributes real BasicFileAttributes (make-array LinkOption 0))]
+      {:real (str real) :key (some-> (.fileKey ^BasicFileAttributes attrs) str)})
+    (catch Exception _ nil)))
 
 (defn ^{:stratum 0} replace-file!
   "Write `content` (bytes) to `f` through a temp file in its directory,
@@ -183,11 +183,11 @@
                 (Files/getPosixFilePermissions (fs/path f) nofollow))
         tmp       (Files/createTempFile dir ".restore-" ".tmp" (make-array FileAttribute 0))]
     (try+
-     (Files/write tmp ^bytes content (make-array OpenOption 0))
-     (some->> perms (Files/setPosixFilePermissions tmp))
-     (Files/move tmp (fs/path f) (into-array CopyOption [StandardCopyOption/REPLACE_EXISTING
-                                                         StandardCopyOption/ATOMIC_MOVE]))
-     (finally (Files/deleteIfExists tmp)))))
+      (Files/write tmp ^bytes content (make-array OpenOption 0))
+      (some->> perms (Files/setPosixFilePermissions tmp))
+      (Files/move tmp (fs/path f) (into-array CopyOption [StandardCopyOption/REPLACE_EXISTING
+                                                          StandardCopyOption/ATOMIC_MOVE]))
+      (finally (Files/deleteIfExists tmp)))))
 
 (defn ^{:stratum 0} read-capsule-artifact
   "Read artifact EDN from inside the capsule via executor.
@@ -229,9 +229,9 @@
    logic already in place."
   [session workdir]
   (parsing/emit-system-message! :warn/no-artifact-found
-                        (:artifact-path session)
-                        (str (or workdir "<no-workdir>") "/.miniforge/")
-                        (str/join ", " (map name parsing/worktree-roles))))
+                                (:artifact-path session)
+                                (str (or workdir "<no-workdir>") "/.miniforge/")
+                                (str/join ", " (map name parsing/worktree-roles))))
 
 (defn- ^{:stratum 0} parse-edn-file
   "Read and parse an EDN file with a transform, logging failures consistently."
@@ -285,7 +285,7 @@
                           sep
                           "cat " (file-artifacts/shell-quote (:artifact-path session)) " 2>/dev/null")
         result      ((:exec! session) (:executor session) (:environment-id session)
-                     cmd {:workdir (:workdir session)})
+                                      cmd {:workdir (:workdir session)})
         stdout      (get-in result [:data :stdout] "")
         ;; Full-line anchor: the echoed sentinel always stands alone on its
         ;; own line, so a boundary substring embedded mid-line in EDN
@@ -299,18 +299,18 @@
         (parsing/split-answers-segment answers-part)
         codex-answers (when (seq answers-content)
                         (parsing/parse-edn-content answers-content edn/read-string
-                                           :warn/codex-answers-parse answers-path))]
+                                                   :warn/codex-answers-parse answers-path))]
     {:artifact       (when (seq artifact-part)
                        (parsing/parse-edn-content artifact-part
-                                          (comp parsing/parse-uuid-strings edn/read-string)
-                                          :warn/artifact-parse
-                                          (:artifact-path session)))
+                                                  (comp parsing/parse-uuid-strings edn/read-string)
+                                                  :warn/artifact-parse
+                                                  (:artifact-path session)))
      :context-misses (when (seq misses-part)
                        (parsing/parse-edn-content misses-part edn/read-string
-                                          :warn/context-misses-parse misses-path))
+                                                  :warn/context-misses-parse misses-path))
      :context-reads  (when (seq reads-part)
                        (parsing/parse-edn-content reads-part edn/read-string
-                                          :warn/context-reads-parse reads-path))
+                                                  :warn/context-reads-parse reads-path))
      :codex-answers  codex-answers
      ;; §7.7.2 lost-vs-unanswered: no file is a server that recorded no
      ;; answers; a present file that is empty or fails to parse is a
@@ -334,12 +334,12 @@
                      " && echo " parsing/capsule-answers-present-marker
                      "; cat " (file-artifacts/shell-quote path) " 2>/dev/null")
         result  ((:exec! session) (:executor session) (:environment-id session)
-                 cmd {:workdir (:workdir session)})
+                                  cmd {:workdir (:workdir session)})
         {:keys [present? content]}
         (parsing/split-answers-segment (get-in result [:data :stdout] ""))
         answers (when (seq content)
                   (parsing/parse-edn-content content edn/read-string
-                                     :warn/codex-answers-parse path))]
+                                             :warn/codex-answers-parse path))]
     {:answers    answers
      :answer-log (parsing/answer-log-state present? answers)}))
 
@@ -371,21 +371,21 @@
       (str linked)
       (do
         (try+
-         (if-let [{:keys [link target]} (when (map? original) original)]
-           (when-not (and (fs/sym-link? link) (= target (str (fs/read-link link))))
-             (if (fs/directory? link {:nofollow-links true}) (fs/delete-tree link) (fs/delete-if-exists link))
-             (fs/create-dirs (fs/parent link))
-             (fs/create-sym-link link target))
-           (when-not (= ::unread original)
-             (let [nofollow {:nofollow-links true}]
-               (when (fs/directory? f nofollow) (fs/delete-tree f))
-               (when (and (fs/regular-file? f nofollow) (or (nil? original) (not (fs/readable? f))))
-                 (fs/delete f))
-               (when (and original (not (java.util.Arrays/equals ^bytes original
-                                                                 ^bytes (when (fs/regular-file? f nofollow)
-                                                                          (fs/read-all-bytes f)))))
-                 (replace-file! f original)))))
-         (catch Exception _ nil))
+          (if-let [{:keys [link target]} (when (map? original) original)]
+            (when-not (and (fs/sym-link? link) (= target (str (fs/read-link link))))
+              (if (fs/directory? link {:nofollow-links true}) (fs/delete-tree link) (fs/delete-if-exists link))
+              (fs/create-dirs (fs/parent link))
+              (fs/create-sym-link link target))
+            (when-not (= ::unread original)
+              (let [nofollow {:nofollow-links true}]
+                (when (fs/directory? f nofollow) (fs/delete-tree f))
+                (when (and (fs/regular-file? f nofollow) (or (nil? original) (not (fs/readable? f))))
+                  (fs/delete f))
+                (when (and original (not (java.util.Arrays/equals ^bytes original
+                                                                  ^bytes (when (fs/regular-file? f nofollow)
+                                                                           (fs/read-all-bytes f)))))
+                  (replace-file! f original)))))
+          (catch Exception _ nil))
         nil))))
 
 (defn ^{:stratum 1} read-capsule-worktree-artifact

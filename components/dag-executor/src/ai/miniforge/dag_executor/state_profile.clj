@@ -45,7 +45,7 @@
                                     valid-transitions)
            :event-mappings event-mappings
            :failure-terminal-statuses (set/difference terminal-statuses
-                                                     success-terminal-statuses))))
+                                                      success-terminal-statuses))))
 
 (def kernel-registry-resource
   "Classpath resource for the kernel-owned default provider."
@@ -111,8 +111,8 @@
   ([] (default-profile-id (default-provider)))
   ([provider]
    (or (:default-profile (if provider
-                          (build-provider provider)
-                          (default-provider)))
+                           (build-provider provider)
+                           (default-provider)))
        :kernel)))
 
 (defn resolve-profile

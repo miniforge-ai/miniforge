@@ -437,23 +437,23 @@
    (try
     ;; fs/which, not the `which` binary: Windows has none, so shelling out
     ;; to it reported gh missing on every Windows host.
-    (if-not (fs/which "gh")
-      (gh-unavailable "gh CLI not found. Install with: brew install gh")
-      (let [auth-r (shell/run-bounded ["gh" "auth" "status"]
-                                      (gh-shell-opts nil github-token))]
-        (if (zero? (:exit auth-r))
-          (let [output (get auth-r :out "")
-                user-match (re-find #"Logged in to [^\s]+ account (\S+)" output)]
-            (gh-authenticated (or (second user-match) "unknown")))
+     (if-not (fs/which "gh")
+       (gh-unavailable "gh CLI not found. Install with: brew install gh")
+       (let [auth-r (shell/run-bounded ["gh" "auth" "status"]
+                                       (gh-shell-opts nil github-token))]
+         (if (zero? (:exit auth-r))
+           (let [output (get auth-r :out "")
+                 user-match (re-find #"Logged in to [^\s]+ account (\S+)" output)]
+             (gh-authenticated (or (second user-match) "unknown")))
           ;; A timeout or an interrupt is not an auth failure: report its own
           ;; message and carry its flag and :anomaly like the other bounded calls.
-          (merge (gh-available-unauthenticated
-                  (if (some auth-r [:timed-out? :interrupted?])
-                    (get auth-r :err "")
-                    (str "gh not authenticated. Run: gh auth login\n" (get auth-r :err ""))))
-                 (shell/stop-data auth-r)))))
-    (catch Exception e
-      (gh-unavailable (.getMessage e))))))
+           (merge (gh-available-unauthenticated
+                   (if (some auth-r [:timed-out? :interrupted?])
+                     (get auth-r :err "")
+                     (str "gh not authenticated. Run: gh auth login\n" (get auth-r :err ""))))
+                  (shell/stop-data auth-r)))))
+     (catch Exception e
+       (gh-unavailable (.getMessage e))))))
 
 (defn ^{:stratum 1} create-branch!
   "Create a new git branch for the release, branching from HEAD so that
@@ -471,32 +471,32 @@
   (or
    (validate-safe-branch-name branch-name)
    (try
-    (let [dir-opts {:dir (str worktree-path) :out :string :err :string :continue true
-                    :env (shell/local-git-env)}
-          default-branch-r (shell/shell-unless-interrupted dir-opts
-                                                           "git" "symbolic-ref" "refs/remotes/origin/HEAD")
-          default-branch (if (zero? (:exit default-branch-r))
-                           (-> (get default-branch-r :out "")
-                               str/trim
-                               (str/replace #"refs/remotes/origin/" ""))
-                           "main")
+     (let [dir-opts {:dir (str worktree-path) :out :string :err :string :continue true
+                     :env (shell/local-git-env)}
+           default-branch-r (shell/shell-unless-interrupted dir-opts
+                                                            "git" "symbolic-ref" "refs/remotes/origin/HEAD")
+           default-branch (if (zero? (:exit default-branch-r))
+                            (-> (get default-branch-r :out "")
+                                str/trim
+                                (str/replace #"refs/remotes/origin/" ""))
+                            "main")
           ;; Refresh origin/<default> before branching so later
           ;; origin/<base>...HEAD range diffs / commits-ahead resolve
           ;; against current tips (sandbox/create-branch! fetches too).
           ;; Best-effort: a fetch failure (offline worktree) degrades to a
           ;; possibly-stale base rather than aborting the release.
-          fetch-r (shell/run-bounded ["git" "fetch" "origin" default-branch]
-                                     (gh-shell-opts worktree-path nil))
+           fetch-r (shell/run-bounded ["git" "fetch" "origin" default-branch]
+                                      (gh-shell-opts worktree-path nil))
           ;; An interrupt does not degrade: a checkout started on the
           ;; interrupted thread would run on unwatched.
-          checkout-r (when-not (:interrupted? fetch-r)
-                       (shell/shell-unless-interrupted dir-opts "git" "checkout" "-b" branch-name))]
-      (cond
-        (:interrupted? fetch-r)   (result/shell-failure (get fetch-r :err "") (merge {:branch nil} (shell/stop-data fetch-r)))
-        (zero? (:exit checkout-r)) (result/shell-success {:branch branch-name :base-branch default-branch})
-        :else                      (reuse-branch! dir-opts branch-name default-branch (get checkout-r :err ""))))
-    (catch Exception e
-      (result/shell-failure (.getMessage e) {:branch nil})))))
+           checkout-r (when-not (:interrupted? fetch-r)
+                        (shell/shell-unless-interrupted dir-opts "git" "checkout" "-b" branch-name))]
+       (cond
+         (:interrupted? fetch-r)   (result/shell-failure (get fetch-r :err "") (merge {:branch nil} (shell/stop-data fetch-r)))
+         (zero? (:exit checkout-r)) (result/shell-success {:branch branch-name :base-branch default-branch})
+         :else                      (reuse-branch! dir-opts branch-name default-branch (get checkout-r :err ""))))
+     (catch Exception e
+       (result/shell-failure (.getMessage e) {:branch nil})))))
 
 (defn ^{:stratum 1} fetch-branch!
   "Fetch origin/<branch> into the local worktree.
@@ -843,9 +843,9 @@
    (or
     (validate-safe-branch-name branch-name)
     (with-https-token-fallback!
-     worktree-path github-token
-     #(raw-push! worktree-path ["-u" "origin" (branch-refspec branch-name)]
-                 github-token % nil)))))
+      worktree-path github-token
+      #(raw-push! worktree-path ["-u" "origin" (branch-refspec branch-name)]
+                  github-token % nil)))))
 
 (defn ^{:stratum 2} push-commit!
   "Push commit `sha` to origin's branch `branch-name` (`git <git-args>
@@ -892,11 +892,11 @@
      (validate-store store)
      (config-hooks-failure worktree-path push-git-args)
      (with-https-token-fallback!
-      worktree-path github-token
-      #(raw-push! worktree-path ["--no-verify" "--no-signed" "--no-follow-tags"
-                                 "--recurse-submodules=no" (lease-arg branch-name expected)
-                                 "origin" (commit-refspec sha branch-name)]
-                  github-token (merge % pinned-object-env (store-env store)) push-git-args)))))
+       worktree-path github-token
+       #(raw-push! worktree-path ["--no-verify" "--no-signed" "--no-follow-tags"
+                                  "--recurse-submodules=no" (lease-arg branch-name expected)
+                                  "origin" (commit-refspec sha branch-name)]
+                   github-token (merge % pinned-object-env (store-env store)) push-git-args)))))
 
 (defn ^{:stratum 2} force-push!
   "Force-push the current branch with --force-with-lease, injecting
@@ -912,8 +912,8 @@
   (or
    (validate-safe-branch-name branch-name)
    (with-https-token-fallback!
-    worktree-path github-token
-    #(raw-force-push! worktree-path branch-name github-token %))))
+     worktree-path github-token
+     #(raw-force-push! worktree-path branch-name github-token %))))
 
 (defn ^{:stratum 2} create-pr!
   "Create a pull request using gh CLI on the host.

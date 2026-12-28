@@ -124,8 +124,8 @@
         ;; provenance without consulting twice.
         codex-outcome (codex-pin/landings-outcome :release logger)
         pack-addendum (phase/load-and-filter-behaviors
-                        :release {:task     {:task/intent (:intent input)}
-                                  :artifact {:artifact/paths changed-paths}})
+                       :release {:task     {:task/intent (:intent input)}
+                                 :artifact {:artifact/paths changed-paths}})
         behavior-addendum (let [t (:text codex-outcome)]
                             (cond
                               (and pack-addendum t) (str pack-addendum "\n\n" t)
@@ -218,10 +218,10 @@
                 (assoc-in [:phase :last-error]
                           (get-in result [:error :message] (messages/t :release/phase-failed)))))
       (phase/emit-phase-milestone! :release
-        (merge {:outcome     (phase/outcome result (= :completed phase-status))
-                :duration-ms duration-ms
-                :tokens      (:tokens metrics 0)}
-               termination)))))
+                                   (merge {:outcome     (phase/outcome result (= :completed phase-status))
+                                           :duration-ms duration-ms
+                                           :tokens      (:tokens metrics 0)}
+                                          termination)))))
 
 (defn ^{:stratum 1} error-release
   "Handle release phase errors.
@@ -295,86 +295,86 @@
     ;; implement's recorded files carry the release.
     (if (and (vector? probe) (empty? probe))
       (-> (phase/enter-context ctx :release nil gates budget start-time
-                                      (phase/skipped :already-implemented))
+                               (phase/skipped :already-implemented))
           (assoc-in [:phase :status] :completed))
       (let [;; Build workflow state and context
             workflow-state (release-state/build-workflow-state ctx probe)
-        _ (log/debug logger :release :release/workflow-state-built
-                     {:data {:artifact-count (count (:workflow/artifacts workflow-state))
-                             :file-count (count (get-in (first (:workflow/artifacts workflow-state))
-                                                        [:artifact/content :code/files]))}})
-        exec-context (build-executor-context ctx config logger
-                                             (release-file-paths workflow-state))
-        releaser-agent (get config :releaser-agent)
+            _ (log/debug logger :release :release/workflow-state-built
+                         {:data {:artifact-count (count (:workflow/artifacts workflow-state))
+                                 :file-count (count (get-in (first (:workflow/artifacts workflow-state))
+                                                            [:artifact/content :code/files]))}})
+            exec-context (build-executor-context ctx config logger
+                                                 (release-file-paths workflow-state))
+            releaser-agent (get config :releaser-agent)
         ;; Execute the release phase
         ;; Emit agent-started telemetry event for release executor
-        _ (phase/emit-agent-started! ctx :release :releaser)
-        _ (log/info logger :release :release/executor-invoked
-                    {:data {:worktree-path (:worktree-path exec-context)
-                            :executor (some-> (:executor exec-context) type str)
-                            :environment-id (:environment-id exec-context)
-                            :create-pr? (:create-pr? exec-context)
-                            :releaser-agent? (some? releaser-agent)
-                            :artifact-count (count (:workflow/artifacts workflow-state))}})
+            _ (phase/emit-agent-started! ctx :release :releaser)
+            _ (log/info logger :release :release/executor-invoked
+                        {:data {:worktree-path (:worktree-path exec-context)
+                                :executor (some-> (:executor exec-context) type str)
+                                :environment-id (:environment-id exec-context)
+                                :create-pr? (:create-pr? exec-context)
+                                :releaser-agent? (some? releaser-agent)
+                                :artifact-count (count (:workflow/artifacts workflow-state))}})
 
         ;; Prepare only (branch and commit). The push and the PR wait for
         ;; leave-release, which runs after the gates.
-        result (try
-                 (let [exec-result (release-executor/prepare-release
-                                    workflow-state
-                                    exec-context
-                                    {:releaser releaser-agent})
-                       r (if (:success? exec-result)
-                     (let [release-artifact (first (:artifacts exec-result))]
-                       (response/success
-                        {:release/id (get release-artifact :artifact/id (random-uuid))
-                         :release/status :prepared
-                         :release/artifacts (:artifacts exec-result)
-                         :release/prepared (:prepared exec-result)
+            result (try
+                     (let [exec-result (release-executor/prepare-release
+                                        workflow-state
+                                        exec-context
+                                        {:releaser releaser-agent})
+                           r (if (:success? exec-result)
+                               (let [release-artifact (first (:artifacts exec-result))]
+                                 (response/success
+                                  {:release/id (get release-artifact :artifact/id (random-uuid))
+                                   :release/status :prepared
+                                   :release/artifacts (:artifacts exec-result)
+                                   :release/prepared (:prepared exec-result)
                          ;; Read by the :release-ready gate.
-                         :release/readiness (release-state/release-readiness ctx)
-                         :release/metrics (:metrics exec-result)}))
+                                   :release/readiness (release-state/release-readiness ctx)
+                                   :release/metrics (:metrics exec-result)}))
                      ;; Execution failed — surface the executor's :errors
                      ;; so the next dogfood run can diagnose root cause from
                      ;; the event log instead of staring at a generic
                      ;; :anomalies.phase/agent-failed.
-                     (do
-                       (log/error logger :release :release/executor-failed
+                               (do
+                                 (log/error logger :release :release/executor-failed
+                                            {:data {:errors (:errors exec-result)
+                                                    :metrics (:metrics exec-result)}})
+                                 (response/failure
+                                  (messages/t :release/phase-failed)
                                   {:data {:errors (:errors exec-result)
-                                          :metrics (:metrics exec-result)}})
-                       (response/failure
-                        (messages/t :release/phase-failed)
-                        {:data {:errors (:errors exec-result)
-                                :metrics (:metrics exec-result)}})))]
+                                          :metrics (:metrics exec-result)}})))]
                    ;; §7.7.2: the releaser session's recorded peg answers
                    ;; (and the lost-vs-unanswered answer-log marker) ride
                    ;; the executor result — thread them onto the phase
                    ;; result so attach-consultation can hand them to the
                    ;; consultation summary. Success and failure alike.
-                   (cond-> r
-                     (some? (:codex-answers exec-result))
-                     (assoc :codex-answers (:codex-answers exec-result))
-                     (some? (:codex-answer-log exec-result))
-                     (assoc :codex-answer-log (:codex-answer-log exec-result))))
-                 (catch Exception e
+                       (cond-> r
+                         (some? (:codex-answers exec-result))
+                         (assoc :codex-answers (:codex-answers exec-result))
+                         (some? (:codex-answer-log exec-result))
+                         (assoc :codex-answer-log (:codex-answer-log exec-result))))
+                     (catch Exception e
                    ;; The 2026-05-03 dogfood lost the actual exception here —
                    ;; the bare (response/failure e) wraps it but no log line
                    ;; ever fired, leaving the phase-completed event with
                    ;; :phase/duration-ms 0 and no actionable detail.
-                   (log/error logger :release :release/executor-threw
-                              {:message (ex-message e)
-                               :data (cond-> {:exception/class (.getName (class e))}
-                                       (ex-data e) (assoc :exception/data (ex-data e)))})
-                   (response/failure e)))
+                       (log/error logger :release :release/executor-threw
+                                  {:message (ex-message e)
+                                   :data (cond-> {:exception/class (.getName (class e))}
+                                           (ex-data e) (assoc :exception/data (ex-data e)))})
+                       (response/failure e)))
 
         ;; Emit agent-completed telemetry event for release executor
-        _ (phase/emit-agent-completed! ctx :release :releaser result)
+            _ (phase/emit-agent-completed! ctx :release :releaser result)
         ;; SPEC s7.4.3: consultation provenance onto the durable result —
         ;; the gap instrument reads it at leave (same marker implement and
         ;; plan carry). Release has no recorded context-reads channel.
-        result (attach-consultation result (:codex/outcome exec-context))]
+            result (attach-consultation result (:codex/outcome exec-context))]
 
-    (phase/enter-context ctx :release :releaser gates budget start-time result)))))
+        (phase/enter-context ctx :release :releaser gates budget start-time result)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

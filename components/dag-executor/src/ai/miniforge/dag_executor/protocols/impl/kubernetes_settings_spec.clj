@@ -9,7 +9,7 @@
 (def ^{:stratum 0} CapsuleBudget [:map [:resources/timeout-seconds pos-int?]])
 
 (def ^{:stratum 0} ^:private Millis [:int {:min 1
-                           :max Integer/MAX_VALUE}])
+                                           :max Integer/MAX_VALUE}])
 
 ;------------------------------------------------------------------------------ Layer 1
 

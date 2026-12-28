@@ -115,11 +115,11 @@
     :repo       (get pr :pr/repo "")
     :author     (get pr :pr/author "")
     :readiness  (name (resolve-or :unknown
-                        #(get-in pr [:pr/readiness :readiness/state])
-                        #(get-in (project/derive-readiness pr) [:readiness/state])))
+                                  #(get-in pr [:pr/readiness :readiness/state])
+                                  #(get-in (project/derive-readiness pr) [:readiness/state])))
     :risk       (name (resolve-or :unknown
-                        #(get-in pr [:pr/risk :risk/level])
-                        #(get-in (project/derive-risk pr) [:risk/level])))
+                                  #(get-in pr [:pr/risk :risk/level])
+                                  #(get-in (project/derive-risk pr) [:risk/level])))
     :policy     (case (get-in pr [:pr/policy :evaluation/passed?])
                   true "pass"
                   false "fail"
@@ -127,7 +127,7 @@
     (:state :status)
     (name (get pr :pr/status :unknown))
     :recommend  (name (resolve-or :wait
-                        #(:action (project/derive-recommendation pr))))
+                                  #(:action (project/derive-recommendation pr))))
     ""))
 
 (defn ^{:stratum 1} matches-text? [pr text]
@@ -152,9 +152,9 @@
            :field     (update acc (keyword field-or-word) (fnil conj []) value)
            :neg-field (update acc (keyword (str "neg-" field-or-word)) (fnil conj []) value)
            :text      (update acc :text (fn [t]
-                                           (if (str/blank? t)
-                                             field-or-word
-                                             (str t " " field-or-word)))))))
+                                          (if (str/blank? t)
+                                            field-or-word
+                                            (str t " " field-or-word)))))))
      {:text ""}
      tokens)))
 

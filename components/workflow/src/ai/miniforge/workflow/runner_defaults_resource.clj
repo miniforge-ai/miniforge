@@ -40,6 +40,8 @@
    [:max-infra-retries              {:optional true} :int]
    [:max-consecutive-phase-retries  {:optional true} :int]
    [:max-backoff-ms                 {:optional true} :int]
+   [:merge-cleanup-grace-ms         {:optional true} pos-int?]
+   [:merge-git-stop-grace-ms        {:optional true} nat-int?]
    [:backoff-base-ms                {:optional true} :int]
    [:pause-poll-interval-ms         {:optional true} :int]
    [:governed-time-limit-seconds    {:optional true} pos-int?]

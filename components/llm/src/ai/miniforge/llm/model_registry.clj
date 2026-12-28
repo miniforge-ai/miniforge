@@ -42,7 +42,7 @@
   (if-let [resource (io/resource "llm/model-catalog.edn")]
     (edn/read-string (slurp resource))
     (response/throw-anomaly! :anomalies/not-found
-                            "Missing llm/model-catalog.edn resource")))
+                             "Missing llm/model-catalog.edn resource")))
 
 ;------------------------------------------------------------------------------ Layer 1
 

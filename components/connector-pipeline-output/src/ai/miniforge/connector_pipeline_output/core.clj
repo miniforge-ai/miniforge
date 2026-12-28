@@ -28,4 +28,7 @@
   (close      [_ handle]                           (impl/do-close handle))
 
   connector/SinkConnector
-  (publish    [_ handle _schema-name records opts] (impl/do-publish handle records opts)))
+  (publish    [_ handle _schema-name records opts] (impl/do-publish handle records opts))
+
+  connector/WholeOutputSink
+  (whole-output? [_]                               true))

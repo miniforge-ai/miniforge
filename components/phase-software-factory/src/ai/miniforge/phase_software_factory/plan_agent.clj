@@ -100,9 +100,9 @@
                          (into [pin] (or exploration-files []))
                          exploration-files)
         {:keys [formatted manifest]} (kb-helpers/inject-with-manifest
-                                       knowledge-store :planner (get input :tags []))
+                                      knowledge-store :planner (get input :tags []))
         behavior-addendum (phase/load-guidance-addendum
-                            :plan {:task {:task/intent (:intent input)}})
+                           :plan {:task {:task/intent (:intent input)}})
         criteria (task-criteria/from-input input)
         task (cond-> {:task/id (random-uuid)
                       :task/type :plan
@@ -160,10 +160,10 @@
                ;; not `r`: validate-dag-readiness rebuilds its failure
                ;; response and would drop the channel keys.
                (codex-pin/attach-consultation
-                 r (codex-pin/consultation-summary codex-outcome
-                                                   (:context-reads invoked)
-                                                   (:codex-answers invoked)
-                                                   (:codex-answer-log invoked))))
+                r (codex-pin/consultation-summary codex-outcome
+                                                  (:context-reads invoked)
+                                                  (:codex-answers invoked)
+                                                  (:codex-answer-log invoked))))
      :rules-manifest rules-manifest}))
 
 ;------------------------------------------------------------------------------ Rich Comment

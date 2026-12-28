@@ -178,7 +178,7 @@
   (checkpoint/call-with-temp-checkpoint-root
    (fn [root]
      (let [run (run-gated! root :opsv/actuate {:evidence? true :failing-kinds #{:actuation-failure}
-                                                :oversize? true})]
+                                               :oversize? true})]
        (is (false? (get-in (terminal-recovered root run) [:outcome :outcome/success])))))))
 
 (deftest ^{:stratum 2} a-gate-failure-after-a-failed-first-publication-keeps-both-failures
@@ -189,7 +189,7 @@
   (checkpoint/call-with-temp-checkpoint-root
    (fn [root]
      (let [run (run-gated! root :opsv/actuate {:evidence? true :oversize? true
-                                                :failing-kinds #{:actuation :actuation-failure}})
+                                               :failing-kinds #{:actuation :actuation-failure}})
            {:keys [phase outcome]} (terminal-recovered root run)
            failure (get-in phase [:result :output])]
        (is (= :failed (:execution/status (:completed run))))
@@ -208,7 +208,7 @@
   (checkpoint/call-with-temp-checkpoint-root
    (fn [root]
      (let [run (run-gated! root :opsv/actuate {:evidence? true :on-fail :opsv/verify :oversize? true
-                                                :failing-kinds #{:actuation-failure}})
+                                               :failing-kinds #{:actuation-failure}})
            completed (:completed run)]
        (is (= :failed (get-in completed [:execution/phase-results :opsv/verify :status]))
            "verify was re-entered after the redirect, and refused")
@@ -222,7 +222,7 @@
   (checkpoint/call-with-temp-checkpoint-root
    (fn [root]
      (let [run (run-gated! root :opsv/actuate {:evidence? true :oversize? true
-                                                :failing-kinds #{:actuation :actuation-failure}})
+                                               :failing-kinds #{:actuation :actuation-failure}})
            retried (resumed! root run false)
            outcome (recovered-outcome root run)]
        (is (= :failed (get-in retried [:execution/phase-results :opsv/actuate :status])))
@@ -236,7 +236,7 @@
   (checkpoint/call-with-temp-checkpoint-root
    (fn [root]
      (let [run (run-gated! root :opsv/actuate {:evidence? true :oversize? true
-                                                :failing-kinds #{:actuation-failure}})
+                                               :failing-kinds #{:actuation-failure}})
            restored (resumed! root run true)]
        (is (= :failed (get-in restored [:execution/phase-results :opsv/actuate :status])))
        (is (false? (:outcome/success (recovered-outcome root run))))))))

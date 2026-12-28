@@ -669,7 +669,7 @@
     (with-redefs [model/resolve-llm-client-for-role (fn [_role client] client)
                   llm/chat (fn [_client _prompt _opts]
                              (mock-llm-response
-                               "```clojure
+                              "```clojure
 {:review/decision :approved
  :review/issues []
  :review/summary \"LGTM\"}
@@ -678,16 +678,16 @@
                   llm/get-content :content]
       (let [[logger entries] (log/collecting-logger {:min-level :trace})
             failing-gate (loop/custom-gate
-                           :always-fails
-                           :policy
-                           (fn [_artifact _ctx]
-                             (loop/fail-result :always-fails :policy
-                                               [(loop/make-error :failed
-                                                                 "deterministic gate")])))
+                          :always-fails
+                          :policy
+                          (fn [_artifact _ctx]
+                            (loop/fail-result :always-fails :policy
+                                              [(loop/make-error :failed
+                                                                "deterministic gate")])))
             reviewer (reviewer/create-reviewer
-                       {:llm-backend ::mock-backend
-                        :gates [failing-gate]
-                        :logger logger})
+                      {:llm-backend ::mock-backend
+                       :gates [failing-gate]
+                       :logger logger})
             result (core/invoke reviewer {} sample-artifact)
             complete-entry (some #(when (= :reviewer/review-complete (:log/event %)) %)
                                  @entries)
@@ -714,7 +714,7 @@
     (with-redefs [model/resolve-llm-client-for-role (fn [_role client] client)
                   llm/chat (fn [_client _prompt _opts]
                              (mock-llm-response
-                               "```clojure
+                              "```clojure
 {:review/decision :approved
  :review/issues []
  :review/summary \"LGTM\"}
@@ -723,9 +723,9 @@
                   llm/get-content :content]
       (let [[logger entries] (log/collecting-logger {:min-level :trace})
             reviewer (reviewer/create-reviewer
-                       {:llm-backend ::mock-backend
-                        :gates []
-                        :logger logger})
+                      {:llm-backend ::mock-backend
+                       :gates []
+                       :logger logger})
             _result (core/invoke reviewer {} sample-artifact)
             complete-entry (some #(when (= :reviewer/review-complete (:log/event %)) %)
                                  @entries)
@@ -781,8 +781,8 @@
 (deftest ^{:stratum 1} test-reviewer-with-gate-exception
   (testing "Review handles gate exceptions gracefully"
     (let [error-gate (loop/custom-gate :error-gate :test
-                                        (fn [_artifact _context]
-                                          (throw (Exception. "Gate crashed"))))
+                                       (fn [_artifact _context]
+                                         (throw (Exception. "Gate crashed"))))
           reviewer (reviewer/create-reviewer {:gates [error-gate]})
           result (core/invoke reviewer {} sample-artifact)]
 

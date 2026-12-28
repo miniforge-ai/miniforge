@@ -22,12 +22,12 @@
 
 (def ^{:stratum 1} Request
   (mu/merge verification/Identity
-    [:map {:closed true}
-     [:candidate/hash opsv/PolicyHash]
-     [:experiment-pack/hash opsv/PolicyHash]
-     [:candidate/policy opsv/OperationalPolicy]
-     [:experiment-pack opsv/ExperimentPack]
-     [:runtime/target target/Target]
-     [:comparison/pin Pin]]))
+            [:map {:closed true}
+             [:candidate/hash opsv/PolicyHash]
+             [:experiment-pack/hash opsv/PolicyHash]
+             [:candidate/policy opsv/OperationalPolicy]
+             [:experiment-pack opsv/ExperimentPack]
+             [:runtime/target target/Target]
+             [:comparison/pin Pin]]))
 
 (comment ::native-preparation-requires-explicit-recovery-and-candidate-membership)

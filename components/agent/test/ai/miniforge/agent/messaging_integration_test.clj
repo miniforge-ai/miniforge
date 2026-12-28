@@ -39,8 +39,8 @@
     (let [stream      (event-stream/create-event-stream {:sinks []})
           workflow-id (random-uuid)
           result      (msg-impl/emit-inter-agent-event!
-                        stream workflow-id :implementer :planner :clarification-request
-                        event-stream/inter-agent-message-sent)]
+                       stream workflow-id :implementer :planner :clarification-request
+                       event-stream/inter-agent-message-sent)]
       (is (some? result))
       (is (= :agent/message-sent (:event/type result)))
       (is (= :implementer (:from-agent/id result)))
@@ -53,8 +53,8 @@
 (deftest test-emit-inter-agent-event-nil-stream
   (testing "emit-inter-agent-event! with nil stream is a safe no-op"
     (let [result (msg-impl/emit-inter-agent-event!
-                   nil (random-uuid) :a :b :concern
-                   event-stream/inter-agent-message-sent)]
+                  nil (random-uuid) :a :b :concern
+                  event-stream/inter-agent-message-sent)]
       (is (nil? result)))))
 
 (deftest test-send-message-emits-events-with-stream
@@ -62,7 +62,7 @@
     (let [stream  (event-stream/create-event-stream {:sinks []})
           router  (agent/create-message-router)
           messaging (agent/create-agent-messaging
-                      :implementer test-implementer-id test-workflow-id router stream)
+                     :implementer test-implementer-id test-workflow-id router stream)
           result  (agent/send-message messaging
                                       {:type :clarification-request
                                        :to-agent :planner
@@ -88,11 +88,11 @@
           implementer (agent/create-agent-messaging
                        :implementer (random-uuid) workflow-id router)
           planner (agent/create-agent-messaging
-                  :planner (random-uuid) workflow-id router)
+                   :planner (random-uuid) workflow-id router)
           reviewer (agent/create-agent-messaging
-                   :reviewer (random-uuid) workflow-id router)
+                    :reviewer (random-uuid) workflow-id router)
           tester (agent/create-agent-messaging
-                 :tester (random-uuid) workflow-id router)]
+                  :tester (random-uuid) workflow-id router)]
 
       ;; 1. Implementer asks planner for clarification
       (agent/send-clarification-request

@@ -124,25 +124,25 @@
    host file, which need not exist in the capsule."
   [{:keys [executor env-id workdir execute!] :as capsule}]
   (with-meta
-   (fn capsule-exec
-     ([cmd] (capsule-exec cmd {}))
-     ([cmd {:keys [env stdin]}]
-      (let [path (prompt-path stdin)]
-        (or (env-refusal env)
-            (copy-prompt! capsule stdin path)
-            (let [result (execute! executor env-id (capsule-command workdir path cmd)
-                                   {:timeout-ms (completion/default-exec-timeout-ms)})
-                  exit (get-in result [:data :exit-code])]
-              (cond
-                (not (:ok? result))
-                (failure :capsule/exec-failed {:reason (get-in result [:error :message] (pr-str result))})
+    (fn capsule-exec
+      ([cmd] (capsule-exec cmd {}))
+      ([cmd {:keys [env stdin]}]
+       (let [path (prompt-path stdin)]
+         (or (env-refusal env)
+             (copy-prompt! capsule stdin path)
+             (let [result (execute! executor env-id (capsule-command workdir path cmd)
+                                    {:timeout-ms (completion/default-exec-timeout-ms)})
+                   exit (get-in result [:data :exit-code])]
+               (cond
+                 (not (:ok? result))
+                 (failure :capsule/exec-failed {:reason (get-in result [:error :message] (pr-str result))})
 
-                (not (int? exit))
-                (failure :capsule/exec-result-malformed {:result (pr-str result)})
+                 (not (int? exit))
+                 (failure :capsule/exec-result-malformed {:result (pr-str result)})
 
-                :else
-                {:out (get-in result [:data :stdout] "") :err (get-in result [:data :stderr] "") :exit exit}))))))
-   capsule-meta))
+                 :else
+                 {:out (get-in result [:data :stdout] "") :err (get-in result [:data :stderr] "") :exit exit}))))))
+    capsule-meta))
 
 (defn ^{:stratum 2} capsule-stream-exec-fn
   "A stream exec function that runs each streaming CLI call in the
@@ -156,26 +156,26 @@
    `capsule-exec-fn` is."
   [{:keys [executor env-id workdir exec-argv] :as capsule}]
   (with-meta
-   (fn capsule-stream
-     ([cmd on-line] (capsule-stream cmd on-line {}))
-     ([cmd on-line {:keys [env stdin progress-monitor] :as opts}]
-      (let [path     (prompt-path stdin)
-            deadline (stream-deadline-ms progress-monitor)
-            argv     (when-not (seq env)
-                       (exec-argv executor env-id (capsule-command workdir path cmd) {:timeout-ms deadline}))]
-        (or (env-refusal env)
-            (when-not (:ok? argv)
-              (failure :capsule/exec-argv-failed {:reason (get-in argv [:error :message] (pr-str argv))}))
-            (copy-prompt! capsule stdin path)
-            (let [argv (get-in argv [:data :argv])]
+    (fn capsule-stream
+      ([cmd on-line] (capsule-stream cmd on-line {}))
+      ([cmd on-line {:keys [env stdin progress-monitor] :as opts}]
+       (let [path     (prompt-path stdin)
+             deadline (stream-deadline-ms progress-monitor)
+             argv     (when-not (seq env)
+                        (exec-argv executor env-id (capsule-command workdir path cmd) {:timeout-ms deadline}))]
+         (or (env-refusal env)
+             (when-not (:ok? argv)
+               (failure :capsule/exec-argv-failed {:reason (get-in argv [:error :message] (pr-str argv))}))
+             (copy-prompt! capsule stdin path)
+             (let [argv (get-in argv [:data :argv])]
               ;; Only a missing or non-positive limit changes; the start
               ;; time and progress stay.
-              (some-> progress-monitor (swap! assoc :max-total-ms deadline))
-              (stream-exec/stream-exec-fn argv on-line
-                                          (-> opts
-                                              (dissoc :workdir :stdin :env :backend-key :network-monitor-opts)
-                                              (assoc :runtime-exec (first argv)))))))))
-   capsule-meta))
+               (some-> progress-monitor (swap! assoc :max-total-ms deadline))
+               (stream-exec/stream-exec-fn argv on-line
+                                           (-> opts
+                                               (dissoc :workdir :stdin :env :backend-key :network-monitor-opts)
+                                               (assoc :runtime-exec (first argv)))))))))
+    capsule-meta))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

@@ -48,8 +48,8 @@
    names the runs, and none of the addresses or roles the suites saw."
   [found check]
   (let [seen (for [run found
-                     :when (some #{check} (get cluster-checks/suites (:run/suite run)))]
-                 (outcome check run))
+                   :when (some #{check} (get cluster-checks/suites (:run/suite run)))]
+               (outcome check run))
         outcomes (into #{} (map :check/outcome) seen)]
     {:check/id check
      :check/outcome (cond

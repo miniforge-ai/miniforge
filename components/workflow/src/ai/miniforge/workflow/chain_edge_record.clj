@@ -22,7 +22,7 @@
 
 (defn- ^{:stratum 0} sourced-binding [source record]
   (assoc record :binding/source-workflow-id source
-                :binding/source-output-path (pr-str (:binding/expression record))))
+         :binding/source-output-path (pr-str (:binding/expression record))))
 
 (defn ^{:stratum 0} failed [edge reason timestamp]
   (assoc edge :edge/status :failed :edge/completed-at timestamp :edge/failure-reason reason))
@@ -31,7 +31,7 @@
 
 (defn ^{:stratum 1} with-binding-records [edge records]
   (assoc edge :edge/bindings (mapv (partial sourced-binding (:edge/from-workflow-id edge))
-                                  (filter predecessor-binding? records))))
+                                   (filter predecessor-binding? records))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

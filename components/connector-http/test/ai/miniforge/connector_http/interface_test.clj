@@ -40,7 +40,7 @@
   (testing "Connect and close lifecycle"
     (let [hc (http-conn/create-http-connector)
           result (conn/connect hc {:http/base-url "https://api.example.com"
-                                    :http/endpoint "/data"} {})]
+                                   :http/endpoint "/data"} {})]
       (is (= :connected (:connector/status result)))
       (is (string? (:connection/handle result)))
       (let [close-result (conn/close hc (:connection/handle result))]
@@ -102,8 +102,8 @@
                       (let [offset (get params "from" 0)]
                         {:success? true
                          :body {:hits {:hits (if (< offset 4)
-                                              [{:id (+ offset 1)} {:id (+ offset 2)}]
-                                              [])
+                                               [{:id (+ offset 1)} {:id (+ offset 2)}]
+                                               [])
                                        :total 4}}}))]
         (let [hc (http-conn/create-http-connector)
               handle (:connection/handle
@@ -197,21 +197,21 @@
   (testing "Extract with :batch/param-sets fetches all param sets in parallel"
     (let [calls (atom [])]
       (with-redefs [impl/do-request
-                  (fn [_url _headers params]
-                    (swap! calls conj params)
-                    {:success? true
-                     :body {:observations [{:date "2026-01-01" :value "1.23"}
-                                           {:date "2026-01-02" :value "4.56"}]}})]
+                    (fn [_url _headers params]
+                      (swap! calls conj params)
+                      {:success? true
+                       :body {:observations [{:date "2026-01-01" :value "1.23"}
+                                             {:date "2026-01-02" :value "4.56"}]}})]
         (let [hc (http-conn/create-http-connector)
               handle (:connection/handle
                       (conn/connect hc {:http/base-url "https://api.example.com"
-                                         :http/endpoint "/series/observations"
-                                         :http/query-params {:api_key "test-key"
-                                                             :file_type "json"}
-                                         :http/response-path [:observations]
-                                         :batch/param-sets [{:series_id "DGS2"}
-                                                            {:series_id "DGS10"}
-                                                            {:series_id "DGS30"}]} {}))
+                                        :http/endpoint "/series/observations"
+                                        :http/query-params {:api_key "test-key"
+                                                            :file_type "json"}
+                                        :http/response-path [:observations]
+                                        :batch/param-sets [{:series_id "DGS2"}
+                                                           {:series_id "DGS10"}
+                                                           {:series_id "DGS30"}]} {}))
               result (conn/extract hc handle "observations" {})]
           ;; 3 param-sets × 2 records each = 6 total
           (is (= 6 (:extract/row-count result)))
@@ -231,10 +231,10 @@
       (let [hc (http-conn/create-http-connector)
             handle (:connection/handle
                     (conn/connect hc {:http/base-url "https://api.example.com"
-                                       :http/endpoint "/data"
-                                       :http/response-path [:data]
-                                       :batch/param-sets [{:series_id "AAA"}
-                                                          {:series_id "BBB"}]} {}))
+                                      :http/endpoint "/data"
+                                      :http/response-path [:data]
+                                      :batch/param-sets [{:series_id "AAA"}
+                                                         {:series_id "BBB"}]} {}))
             result (conn/extract hc handle "data" {})
             records (:records result)]
         (is (= 2 (count records)))
@@ -254,10 +254,10 @@
       (let [hc (http-conn/create-http-connector)
             handle (:connection/handle
                     (conn/connect hc {:http/base-url "https://api.example.com"
-                                       :http/endpoint "/data"
-                                       :http/response-path [:data]
-                                       :batch/param-sets [{:series_id "GOOD"}
-                                                          {:series_id "BAD"}]} {}))]
+                                      :http/endpoint "/data"
+                                      :http/response-path [:data]
+                                      :batch/param-sets [{:series_id "GOOD"}
+                                                         {:series_id "BAD"}]} {}))]
         (let [result (conn/extract hc handle "data" {})]
           (is (= :anomalies/unavailable (:anomaly/category result)))
           (is (= :permanent (:error-type result))))
@@ -276,8 +276,8 @@
             handle (:connection/handle
                     (conn/connect hc {:http/base-url "https://api.example.com"
                                       :http/endpoint "/data"}
-                                 {:auth/method :api-key
-                                  :auth/credential-id "my-api-key"}))]
+                                  {:auth/method :api-key
+                                   :auth/credential-id "my-api-key"}))]
         (conn/extract hc handle "data" {})
         (conn/close hc handle)))))
 
@@ -291,8 +291,8 @@
             handle (:connection/handle
                     (conn/connect hc {:http/base-url "https://api.example.com"
                                       :http/endpoint "/data"}
-                                 {:auth/method :basic
-                                  :auth/credential-id "dXNlcjpwYXNz"}))]
+                                  {:auth/method :basic
+                                   :auth/credential-id "dXNlcjpwYXNz"}))]
         (conn/extract hc handle "data" {})
         (conn/close hc handle)))))
 

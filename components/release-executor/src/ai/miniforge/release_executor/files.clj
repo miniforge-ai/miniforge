@@ -124,7 +124,7 @@
     (catch Exception e
       (when logger
         (log/error logger :release-executor :file-create-failed
-                  {:message (.getMessage e) :data {:path path}}))
+                   {:message (.getMessage e) :data {:path path}}))
       {:success? false :action :create :path path :error (.getMessage e)})))
 
 (defmethod ^{:stratum 3} process-file-action :modify
@@ -141,7 +141,7 @@
     (catch Exception e
       (when logger
         (log/error logger :release-executor :file-modify-failed
-                  {:message (.getMessage e) :data {:path path}}))
+                   {:message (.getMessage e) :data {:path path}}))
       {:success? false :action :modify :path path :error (.getMessage e)})))
 
 (defmethod ^{:stratum 3} process-file-action :delete
@@ -158,7 +158,7 @@
     (catch Exception e
       (when logger
         (log/error logger :release-executor :file-delete-failed
-                  {:message (.getMessage e) :data {:path path}}))
+                   {:message (.getMessage e) :data {:path path}}))
       {:success? false :action :delete :path path :error (.getMessage e)})))
 
 (defmethod ^{:stratum 3} process-file-action :default
