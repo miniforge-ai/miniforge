@@ -45,7 +45,7 @@
       :else
       (let [target (get-in request [:read :path])
             command (cond-> request
-                      (and response-limit target (.endsWith ^String target "/events"))
+                      (and response-limit target (re-matches #"/v1/(?:environments|operations)/[^/]+/events" target))
                       (assoc-in [:read :response-limit] response-limit))
             reply (response/render request (perform! command))]
         (if (and response-limit (> (alength ^bytes (:body reply)) response-limit))
