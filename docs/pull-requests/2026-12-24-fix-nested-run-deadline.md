@@ -155,12 +155,14 @@ fix is its own PR off main, `fix/llm-http-cancel`:
    ends the wait. `unless-run-ended`, formerly `unless-run-stopped`,
    runs no tests past the deadline and cuts the test timeout to the time
    left as the tests start (`bounded-test-timeout`).
-   `:verify/deadline-passed` and `:verify/deadline-passed-waiting` are
-   new catalog text. The component now lists `clock` in its deps.
+   `:verify/deadline-passed`, `:verify/deadline-passed-waiting` and
+   `:verify/deadline-passed-running` are new catalog text. The component now lists `clock` in its deps.
    `run-tests!` takes `:deadline-ms`, the run's deadline, from verify:
    `drains-settled?` gives the output readers one settle window between
    them, and `wait-before-deadline-ms` ends that window, the wait for
-   the tests, and the wait for a timed-out process, by the deadline.
+   the tests, and the wait for a timed-out process, by the deadline. A
+   wait for the tests that the deadline cut below the timeout, and that
+   ended, gives a `:deadline-passed?` result, not `:timed-out?`.
 
 Its review of b8184f098f found one more, fixed here. `run-git` gave git
 the whole time left, and `run-bounded` then waited up to its 2 s grace
@@ -211,7 +213,10 @@ Its review of 6bac3ee1fc found one more, fixed here (thread
 the tests start, before the command is inferred and the process
 started, so time spent there could carry the wait past the deadline.
 That wait now ends by the deadline too (`wait-before-deadline-ms`), as
-the later ones do.
+the later ones do. When the deadline is what stops the tests, the result
+is a `:deadline-passed?` one (`:verify/deadline-passed-running`), as
+verify's other deadline paths give, not a timeout of a `:timeout-ms` the
+tests never ran for.
 8. `workflow/dag_merge_git.clj`: `*deadline-ms*`, bound by
    `dag-sub-workflow/merge-parents` from the run's time limit. With it
    bound, `run-git` runs git through `subprocess/run-bounded`, and not at
@@ -417,18 +422,24 @@ After the review of 6bac3ee1fc:
 1. In `projects/miniforge`, `verify-settle-deadline-integration-test`'s
    new `test-a-run-whose-setup-took-time-waits-no-later-than-its-deadline`
    gives `run-tests!` a 5 s timeout with 300 ms left before the deadline,
-   and checks that it returns the timeout within 2.5 s. It takes 305 ms
-   warm, best of three. The namespace passes 3 runs of 3.
-2. The mutant with the uncapped wait for the tests was caught, 1
-   failure. Restored, 0 failures.
+   and checks that it returns within 2.5 s with a `:deadline-passed?`
+   result, no `:timed-out?`, and the `:verify/deadline-passed-running`
+   text. `test-a-timed-out-run-waits-no-later-than-its-deadline` now
+   puts the deadline 500 ms after its 300 ms timeout, so the timeout, not
+   the deadline, ends its wait for the tests. Warm, best of three, they take 304 ms and 811 ms. The
+   namespace passes 3 runs of 3.
+2. Each mutant was caught: a deadline that stops the tests reported as
+   a timeout, 2 failures; the wait for the tests not cut to the
+   deadline, 3; the wait after a timeout not cut,
+   1. With each restored, 0 failures.
 3. clj-kondo: 0 errors, 0 warnings. `bb lint:stratum-files` passes and
    changes no file.
 
 ### Size
 
-This PR is 1002 reportable lines against main, over the 600-line
-budget. It was 990 before the review of 6bac3ee1fc, whose fix and its
-test add 12. It was 912 before the review of c723e4ebaa, whose four fixes
+This PR is 1021 reportable lines against main, over the 600-line
+budget. It was 990 before the review of 6bac3ee1fc, whose fix, its
+deadline result and their tests add 31. It was 912 before the review of c723e4ebaa, whose four fixes
 and their tests add 78. It was 834 before the review of b8184f098f,
 whose fix and its tests added 78. It was 698 before the review of 0d3103b8bf, whose two
 fixes and their tests added 136. It was 554 before the review of c273d40ab3, whose

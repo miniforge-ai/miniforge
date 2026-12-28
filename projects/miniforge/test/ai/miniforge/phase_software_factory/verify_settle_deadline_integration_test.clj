@@ -22,6 +22,7 @@
    than in the component's tests because each run takes 100 ms or more."
   (:require
    [ai.miniforge.clock.interface :as clock]
+   [ai.miniforge.phase-software-factory.messages :as messages]
    [ai.miniforge.phase-software-factory.verify :as verify]
    [ai.miniforge.subprocess.interface :as subprocess]
    [clojure.test :refer [deftest is testing]])
@@ -62,15 +63,15 @@
         (bounded-drain in opts)))))
 
 (deftest ^{:stratum 1} test-a-timed-out-run-waits-no-later-than-its-deadline
-  (testing "given a command that outlives its timeout and the process tree stop, at the
-            run's deadline → run-tests! returns the timeout then, not after a 5 s wait
-            for the process"
+  (testing "given a command that outlives its timeout and the process tree stop, with the
+            run's deadline 500 ms after the timeout → run-tests! returns the timeout by the
+            deadline, not after a 5 s wait for the process"
     (let [left (atom [])]
       (try
         (with-redefs-fn {#'verify/destroy-process-tree! (fn [proc] (swap! left conj proc))}
           (fn []
             (let [[result took] (took-ms #(verify/run-tests! "/tmp" :test-cmd "sleep 10" :timeout-ms 300
-                                                             :deadline-ms (+ (clock/now-ms) 300)))]
+                                                             :deadline-ms (+ (clock/now-ms) 800)))]
               (is (true? (:timed-out? result)))
               (is (< took 2500) (str "returned after " took " ms")))))
         (finally
@@ -79,11 +80,12 @@
 
 (deftest ^{:stratum 1} test-a-run-whose-setup-took-time-waits-no-later-than-its-deadline
   (testing "given a 5 s timeout computed before a setup that left only 300 ms before the
-            run's deadline → run-tests! stops the tests and returns the timeout by about
-            then, not after the 5 s"
+            run's deadline → run-tests! stops the tests by about then, not after the 5 s,
+            and reports the deadline, not a timeout"
     (let [[result took] (took-ms #(verify/run-tests! "/tmp" :test-cmd "sleep 10" :timeout-ms 5000
                                                      :deadline-ms (+ (clock/now-ms) 300)))]
-      (is (true? (:timed-out? result)))
+      (is (= [true nil] [(:deadline-passed? result) (:timed-out? result)]))
+      (is (= (messages/t :verify/deadline-passed-running {:test-cmd "sleep 10"}) (:output result)))
       (is (< took 2500) (str "returned after " took " ms")))))
 
 ;------------------------------------------------------------------------------ Layer 2
