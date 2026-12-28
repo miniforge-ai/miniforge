@@ -301,9 +301,9 @@
 
   ;; Record attempts
   (def b2 (-> b
-               (record-fix-attempt 456)
-               (record-fix-attempt 456)
-               (record-fix-attempt 789)))
+              (record-fix-attempt 456)
+              (record-fix-attempt 456)
+              (record-fix-attempt 789)))
 
   ;; Check limits
   (comment-attempts-remaining b2 456) ; => 1

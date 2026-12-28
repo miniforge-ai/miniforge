@@ -12,7 +12,7 @@
 
 (defn ^{:stratum 0} prepare! [current-context! runtime id expected record]
   (anomaly/let-ok [ctx (current-context! runtime)
-                  current (grant/current (:authority-directory runtime) id)]
+                   current (grant/current (:authority-directory runtime) id)]
     (or (when (and (= (admission/snapshot ctx) (admission/snapshot expected))
                    current (= id (:grant/id current) (:effect/grant-id record)))
           (window/prepare-permit! runtime current record))
@@ -24,11 +24,11 @@
   [runtime expected grant-permit! start!]
   (let [snapshot (admission/snapshot expected)]
     (grant-permit!
-      (fn [live?]
-        ((:current-context runtime)
-         (fn [current]
-           (when (and (= snapshot (admission/snapshot current)) (live?))
-             (start!))))))))
+     (fn [live?]
+       ((:current-context runtime)
+        (fn [current]
+          (when (and (= snapshot (admission/snapshot current)) (live?))
+            (start!))))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

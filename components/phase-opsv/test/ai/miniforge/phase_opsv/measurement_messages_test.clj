@@ -9,11 +9,11 @@
 
 (deftest ^{:stratum 0} measurement-errors-have-packaged-catalog-copy
   (let [catalog (messages/load-catalog "config/phase-opsv/messages/system.edn"
-                                        :phase-opsv/system)
+                                       :phase-opsv/system)
         entries (messages/all catalog)]
     (doseq [key [:measurement/invalid-request :measurement/invalid-response
-                :prometheus/invalid-settings :prometheus/unavailable
-                :prometheus/timeout :prometheus/http-status]]
+                 :prometheus/invalid-settings :prometheus/unavailable
+                 :prometheus/timeout :prometheus/http-status]]
       (is (string? (get entries key)))
       (is (not= (str key) (messages/t catalog key))))))
 

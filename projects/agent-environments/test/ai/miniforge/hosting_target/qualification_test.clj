@@ -89,7 +89,7 @@
 (deftest ^{:stratum 0} no-shared-fallback-for-hosted-egress-test
   (let [settings (-> (:cluster/settings config)
                      (assoc :kubernetes/worker-egress {:gateway [{:ip "192.0.2.4" :port 443}]
-                                                      :dns [{:ip "192.0.2.53" :port 53}]})
+                                                       :dns [{:ip "192.0.2.53" :port 53}]})
                      (update :kubernetes/runtimes dissoc :isolation/dedicated-kernel))]
     (with-redefs [environment/run-egress-conformance default-egress]
       (let [probe (cluster/probe settings endpoint-runner config cluster/worker-scope)]
@@ -196,7 +196,7 @@
       (is (= ["config" "view" "--minify"] (take 3 (second (first @calls)))))))
   (with-redefs [kubernetes/kubectl-run (fn [& _] (throw (AssertionError. "Unexpected network call")))]
     (is (= :status/fail (status (sut/scenario (assoc-in config [:cluster/settings :kubernetes/kubeconfig] 9))
-                              :target/configured)))))
+                                :target/configured)))))
 
 (deftest ^{:stratum 2} missing-or-unrecognised-results-are-not-a-pass-test
   (let [unrun (constantly [{:check/id :check/egress-confined :check/outcome :check/unrun :check/detail {}}])

@@ -26,7 +26,7 @@
 
 (defn ^{:stratum 0} assembly [{:keys [ctx]}]
   (evidence/get-opsv-assembly (:opsv/evidence-assembly-store ctx)
-                             (get-in ctx [:execution/input :opsv/evidence-bundle-id])))
+                              (get-in ctx [:execution/input :opsv/evidence-bundle-id])))
 
 (defn ^{:stratum 0} current [{:keys [host/runtime]}]
   ((:current-context runtime)))
@@ -37,7 +37,7 @@
 
 (defn ^{:stratum 0} deny-policy! [fixture]
   ((:host/update-context! fixture) assoc-in
-         [:execution/opts :opsv/governance :policy/context :opsv/allowed-environments] #{}))
+                                   [:execution/opts :opsv/governance :policy/context :opsv/allowed-environments] #{}))
 
 (defn ^{:stratum 0} on-claim! [change! armed {:keys [host/runtime request] :as fixture} _calls _options]
   (let [record (effect/read-record (:effects-directory runtime) (:effect/id request))]
@@ -79,7 +79,7 @@
         runtime (host-runtime directory authority-directory registered time current)]
     (is (some? (:control registered)))
     (f (assoc fixture :host/runtime runtime :host/update-context! (:update-context! current)
-                      :host/clock time :host/supervisor supervisor))))
+              :host/clock time :host/supervisor supervisor))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -88,7 +88,7 @@
         attempt {:workflow/attempt-id (random-uuid) :authority/fence-generation 1}
         owner (assoc attempt :workflow/id id :workflow/identity-digest authority/identity-digest)
         record (atom (assoc (authority/active id) :workflow/identity-digest authority/identity-digest
-                                                :authority/attempt attempt))]
+                            :authority/attempt attempt))]
     (with-redefs [durability/with-current-record! (partial guarded-read! record)]
       (registered-runtime authority/root owner f (assoc fixture :host/record record)))))
 

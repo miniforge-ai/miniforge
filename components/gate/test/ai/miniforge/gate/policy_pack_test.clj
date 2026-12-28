@@ -234,7 +234,7 @@
                           (reset! seen request)
                           {:content "[{:line 1 :message \"semantic issue\"}]"})
           ctx           (assoc (ctx-with [(pack (semantic-rule :phases #{:verify}
-                                                              :action :hard-halt))])
+                                                               :action :hard-halt))])
                                :llm-backend ::client
                                :complete-fn fake-complete)
           result        (sut/check-policy-verify dirty-code-artifact ctx)]
@@ -353,7 +353,7 @@
             :passed — the judge was skipped, so evidence must not imply it ran"
     (let [r-guid     (semantic-rule :id :r/guid :phases #{:verify} :action :warn)
           classified (checks/classify-rules [(pack r-guid)] :verify
-                                           dirty-code-artifact {} [])
+                                            dirty-code-artifact {} [])
           by-id      (into {} (map (juxt :rule-id :status)) classified)]
       (is (= :guidance (by-id :r/guid))))))
 

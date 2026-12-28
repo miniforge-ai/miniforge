@@ -15,12 +15,12 @@
   {:workflow/started {:workflow/spec {:workflow/id :fixture}
                       :workflow/intent {:intent/description "fixture intent"}}
    :workflow/phase-started {:workflow/phase :implement
-                           :phase/expected-agent :implementer
-                           :phase/context {}}
+                            :phase/expected-agent :implementer
+                            :phase/context {}}
    :workflow/phase-completed {:workflow/phase :implement
-                             :phase/duration-ms 1
-                             :phase/outcome :success
-                             :phase/artifacts []}
+                              :phase/duration-ms 1
+                              :phase/outcome :success
+                              :phase/artifacts []}
    :workflow/completed {:workflow/duration-ms 2
                         :workflow/evidence-bundle-id (random-uuid)}
    :workflow/failed {:workflow/failure-reason "fixture failure"
@@ -34,7 +34,7 @@
     (is (not (anomaly/anomaly? stream)) (pr-str stream))
     (when-not (anomaly/anomaly? stream)
       (try+ (operation stream options)
-        (finally (events/close-current-event-stream! stream))))))
+            (finally (events/close-current-event-stream! stream))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

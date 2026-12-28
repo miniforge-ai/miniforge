@@ -58,6 +58,6 @@
    [:map {:closed true}
     [:now nat-int?] [:revision pos-int?]
     [:sources [:map-of Source [:map {:closed true} [:watermark pos-int?] [:confirmed-at nat-int?]
-                                   [:assertion-sha256 [:and :string [:re #"\A[0-9a-f]{64}\z"]]]
-                                   [:confirmed-for {:optional true} :uuid]]]]]
+                               [:assertion-sha256 [:and :string [:re #"\A[0-9a-f]{64}\z"]]]
+                               [:confirmed-for {:optional true} :uuid]]]]]
    [:vector {:min 1} [:and [:fn plain?] Assertion]]])

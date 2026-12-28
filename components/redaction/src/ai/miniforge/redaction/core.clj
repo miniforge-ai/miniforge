@@ -106,8 +106,8 @@
           (map? x)
           (first
            (reduce-kv
-           (fn [[m suffixes] k v]
-             (let [;; A collection can be a key too, and match/redact-key
+            (fn [[m suffixes] k v]
+              (let [;; A collection can be a key too, and match/redact-key
                    ;; knows only scalars — it cannot recurse without
                    ;; depending on this namespace. Dispatch here, where
                    ;; the recursion already lives.
@@ -116,19 +116,19 @@
                    ;; Only a symbol can carry any — keywords and strings
                    ;; are not IObj — but a symbol key's metadata is as
                    ;; reachable as a value's.
-                   k* (if (or (coll? k) (= java.util.Date (class k)))
-                        (redact k)
-                        (let [rk (match/redact-key k)]
-                          (if-let [km (meta k)]
-                            (if (instance? clojure.lang.IObj rk)
-                              (with-meta rk (redact km))
-                              rk)
-                            rk)))
-                   v* (if (and (match/secret-key? k)
-                             (match/redactable-value? v))
-                        (policy/marker)
-                        (redact v))
-                   m (assoc m k v*)]
+                    k* (if (or (coll? k) (= java.util.Date (class k)))
+                         (redact k)
+                         (let [rk (match/redact-key k)]
+                           (if-let [km (meta k)]
+                             (if (instance? clojure.lang.IObj rk)
+                               (with-meta rk (redact km))
+                               rk)
+                             rk)))
+                    v* (if (and (match/secret-key? k)
+                                (match/redactable-value? v))
+                         (policy/marker)
+                         (redact v))
+                    m (assoc m k v*)]
                  ;; Only touch the key when it actually changed —
                  ;; dissoc/assoc would otherwise reorder an array-map
                  ;; and re-sort a sorted-map for nothing.
@@ -139,15 +139,15 @@
                  ;; redacted form and the original stayed in the map.
                  ;; redact-key returns k itself when nothing changed, so
                  ;; a scalar key still costs nothing.
-                 (if (identical? k k*)
-                   [m suffixes]
-                   (let [m (dissoc m k)
-                         cursor-key (if (map? k*) (dissoc k* ::disambiguator) k*)
-                         [key next-suffix] (free-key m k* (get suffixes cursor-key 2))]
-                     [(assoc m key v*) (assoc suffixes cursor-key next-suffix)]))))
+                (if (identical? k k*)
+                  [m suffixes]
+                  (let [m (dissoc m k)
+                        cursor-key (if (map? k*) (dissoc k* ::disambiguator) k*)
+                        [key next-suffix] (free-key m k* (get suffixes cursor-key 2))]
+                    [(assoc m key v*) (assoc suffixes cursor-key next-suffix)]))))
            ;; Each redacted key resumes its search, avoiding quadratic collision work.
-           [(map-target x) {}]
-           x))
+            [(map-target x) {}]
+            x))
 
           (= java.util.Date (class x)) (java.util.Date. (.getTime ^java.util.Date x))
           (vector? x) (mapv redact x)

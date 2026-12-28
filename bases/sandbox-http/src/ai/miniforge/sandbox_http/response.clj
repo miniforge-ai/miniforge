@@ -29,10 +29,11 @@
    :headers {"Content-Type" "application/json" "Cache-Control" "no-store"}
    :body (.getBytes ^String (json/generate-string value) "UTF-8")})
 
-(defn- ^{:stratum 0} expired-operation [request oldest]
-  (let [path (get-in request [:read :path])]
-    (when (and path (pos-int? oldest) (<= 2 oldest 9007199254740991))
-      (second (re-matches #"(/v1/operations/[0-9a-f-]{36})/events" path)))))
+(defn ^{:stratum 0} expired-body [path oldest]
+  (when (string? path)
+    (when (and (pos-int? oldest) (<= 2 oldest 9007199254740991))
+      (when-let [[_ url] (re-matches #"(/v1/operations/[0-9a-f-]{36})/events" path)]
+        {"operationUrl" url "oldestAvailable" oldest}))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -53,9 +54,9 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} render [request result]
-  (let [{:keys [status operation-id projection oldest]} (when (plain? result) result)
+  (let [{:keys [status operation-id projection]} (when (plain? result) result)
         mutation (:mutation request)
-        path (expired-operation request oldest)]
+        path (get-in request [:read :path])]
     (cond
       (and (= 200 status) (or (:read request) (= "/v1/plans" (:path mutation)))
            (= 2 (count result)) (plain? projection) (json-value? projection))
@@ -64,8 +65,9 @@
       (and mutation (#{202 422 503} status) (= 2 (count result)) (uuid? operation-id))
       (json-response status {"operationId" (str operation-id) "operationUrl" (str "/v1/operations/" operation-id)})
 
-      (and (= 410 status) (= 2 (count result)) path)
-      (json-response 410 {"operationUrl" path "oldestAvailable" oldest})
+      (and (= 410 status) (= 2 (count result)) (plain? projection)
+           (= projection (expired-body path (get projection "oldestAvailable"))))
+      (json-response 410 projection)
 
       (and (#{400 401 403 404 406 409 422 503} status) (= 1 (count result))) (empty-reply status)
       :else (empty-reply 503))))

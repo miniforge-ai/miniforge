@@ -84,7 +84,7 @@
               :on-chunk         on-chunk
               :effective-system effective-system-prompt
               :retry-prompt     (impl-prompt/submission-retry-prompt (impl-prompt/task->text input)
-                                                         (:content normalized))
+                                                                     (:content normalized))
               :mcp-opts-fn      (fn [session]
                                   (let [budget-usd      (budget/resolve-cost-budget-usd
                                                          :implementer config context)
@@ -122,7 +122,7 @@
         (log/warn logger :implementer :implementer/llm-max-turns-exceeded
                   {:data {:num-turns       (:num-turns recovery-response)
                           :tool-call-count (get recovery-response :tool-call-count
-                                               (count (get recovery-response :tools-called [])))
+                                                (count (get recovery-response :tools-called [])))
                           :tools-called    (get recovery-response :tools-called [])
                           :partial-file-count (count partial-files)
                           :partial-files   partial-files
@@ -177,7 +177,7 @@
                 pre-session-snapshot session-mode]}
         (artifact-session/with-session context
           #(impl-session/invoke-implementer-session % llm-client user-prompt effective-system-prompt
-                                       config context on-chunk existing-files working-dir))
+                                                    config context on-chunk existing-files working-dir))
         response llm-result
         ;; Checked once, before any git command reads what the session
         ;; wrote; a stopped turn collects nothing and runs no recovery
@@ -517,10 +517,10 @@
   (def impl (create-implementer))
 
   (specialized/invoke impl
-               {:language "clojure"
-                :suggested-path "src/ai/miniforge/auth/login.clj"}
-               {:task/description "Implement user login with email verification"
-                :task/type :implement})
+                      {:language "clojure"
+                       :suggested-path "src/ai/miniforge/auth/login.clj"}
+                      {:task/description "Implement user login with email verification"
+                       :task/type :implement})
 
   (impl-code/validate-code-artifact
    {:code/id (random-uuid)
@@ -529,8 +529,8 @@
                   :action :create}]})
 
   (impl-code/code-summary {:code/id (random-uuid)
-                 :code/files [{:path "a.clj" :content "" :action :create}
-                              {:path "b.clj" :content "" :action :modify}]
-                 :code/language "clojure"})
+                           :code/files [{:path "a.clj" :content "" :action :create}
+                                        {:path "b.clj" :content "" :action :modify}]
+                           :code/language "clojure"})
 
   :leave-this-here)

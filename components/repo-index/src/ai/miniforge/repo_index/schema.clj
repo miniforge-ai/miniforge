@@ -84,12 +84,12 @@
   (require '[malli.core :as m])
 
   (m/validate FileRecord
-    {:path "src/core.clj"
-     :blob-sha "abc1234"
-     :size 1024
-     :lines 42
-     :language "clojure"
-     :generated? false})
+              {:path "src/core.clj"
+               :blob-sha "abc1234"
+               :size 1024
+               :lines 42
+               :language "clojure"
+               :generated? false})
   ;; => true
 
   :leave-this-here)

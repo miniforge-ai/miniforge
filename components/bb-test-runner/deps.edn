@@ -2,6 +2,7 @@
  :deps  {babashka/fs {:mvn/version "0.5.34"}
          metosin/malli {:mvn/version "0.16.4"}
          ai.miniforge/anomaly {:local/root "../anomaly"}
+         ai.miniforge/git-env {:local/root "../git-env"}
          ai.miniforge/messages {:local/root "../messages"}}
  :aliases
  {:test {:extra-paths ["test"]

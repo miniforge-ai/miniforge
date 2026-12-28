@@ -95,7 +95,7 @@
 
 (deftest ^{:stratum 1} identity-failure-remains-an-anomaly-in-both-profiles
   (doseq [failure [(anomaly/anomaly :unavailable "fixture generation failure" {})
-                  (response/make-anomaly :anomalies/unavailable "fixture generation failure" {})]
+                   (response/make-anomaly :anomalies/unavailable "fixture generation failure" {})]
           stream [(current-stream) (events/create-event-stream {:sinks []})]]
     (swap! stream assoc :snowflake-generator failure)
     (let [decision (envelope [])

@@ -200,7 +200,7 @@
             (let [{:keys [llm-result artifact worktree-artifacts context-misses]}
                   (artifact-session/with-session context
                     #(invoke-tester-session % llm-client user-prompt config context
-                                           on-chunk code-artifact))
+                                            on-chunk code-artifact))
                   response llm-result
                   normalized (result-boundary/normalize-llm-result
                               {:role :verify
@@ -223,7 +223,7 @@
                     (response/success tests-with-meta
                                       {:tokens (:tokens normalized)
                                        :metrics (tester-artifact/test-artifact-metrics tests-with-meta
-                                                                                        normalized)}))
+                                                                                       normalized)}))
                   (response/error "LLM response could not be parsed as test artifact"
                                   {:metrics (usage/with-spend {} (usage/total [normalized]))}))
                 (result-boundary/error-response normalized "LLM call failed")))
@@ -241,13 +241,13 @@
 
   ;; Invoke with a code artifact
   (specialized/invoke tester
-               {:test-framework "clojure.test"}
-               {:code {:code/id (random-uuid)
-                       :code/files [{:path "src/auth/login.clj"
-                                     :content "(ns auth.login)\n(defn login [user] ...)"
-                                     :action :create}]}
-                :spec {:acceptance-criteria ["User can log in"
-                                             "Invalid credentials show error"]}})
+                      {:test-framework "clojure.test"}
+                      {:code {:code/id (random-uuid)
+                              :code/files [{:path "src/auth/login.clj"
+                                            :content "(ns auth.login)\n(defn login [user] ...)"
+                                            :action :create}]}
+                       :spec {:acceptance-criteria ["User can log in"
+                                                    "Invalid credentials show error"]}})
   ;; => {:status :success, :output {:test/id ..., :test/files [...], ...}}
 
   :leave-this-here)

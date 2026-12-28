@@ -59,14 +59,36 @@
        (is (= [401 {}] (send! (update raw :headers conj ["IDEMPOTENCY-KEY" "other"]))))
        (is (= [401 {}] (send! (assoc raw :target "/v1/plans"))))
        (is (= [400 {}] (send! (sign (assoc request :body (.getBytes "{}" "UTF-8"))))))
+       (doseq [invalid [nil false 0 -1 "32" Integer/MAX_VALUE]]
+         (is (= [503 {}] (invoke! (assoc settings :response-limit invalid) raw #(swap! calls conj %)))))
        (is (empty? @calls))
        (is (= [202 {"operationId" (str id) "operationUrl" (str "/v1/operations/" id)}] (send! raw)))
-       (is (= [(view/receive request)] @calls))
+       (is (= [(fixture/enrolled-view request)] @calls))
        (let [in (ByteArrayInputStream. (byte-array 2048))
              reply (handler/handle (assoc settings :perform! #(swap! calls conj %)) (assoc raw :body in))]
          (is (= 413 (:status reply)))
          (is (= 1023 (.available in)))
          (is (= 1 (count @calls))))))))
+
+(deftest ^{:stratum 1} forward-response-limit-only-to-event-reads
+  (enrolled
+   (fn [settings sign]
+     (let [path (str "/v1/operations/" (random-uuid))
+           events (view/get-view (str path "/events?cursor=old"))
+           snapshot (view/get-view path)
+           environment (view/get-view "/v1/environments/events")
+           history (view/get-view "/v1/environments/events/events")
+           mutation (view/create-view)
+           calls (atom [])
+           capture! (fn [cmd] (swap! calls conj cmd) {:status 404})]
+       (doseq [request [events snapshot environment history mutation]]
+         (is (= [404 {}] (invoke! (assoc settings :response-limit 2371) (sign request) capture!))))
+       (is (= [(assoc-in (fixture/enrolled-view events) [:read :response-limit] 2371)
+               (fixture/enrolled-view snapshot)
+               (fixture/enrolled-view environment)
+               (assoc-in (fixture/enrolled-view history) [:read :response-limit] 2371)
+               (fixture/enrolled-view mutation)]
+              @calls))))))
 
 (deftest ^{:stratum 1} only-project-authorized-results
   (enrolled
@@ -78,7 +100,9 @@
            mutation (sign (view/create-view))
            answer #(invoke! settings %1 (constantly %2))]
        (is (= [200 {"position" 42}] (answer status {:status 200 :projection {:position 42}})))
-       (is (= [410 {"operationUrl" path "oldestAvailable" 7}] (answer stream {:status 410 :oldest 7})))
+       (is (= [410 {"operationUrl" path "oldestAvailable" 7}] (answer stream {:status 410 :projection {"operationUrl" path "oldestAvailable" 7}})))
+       (is (= [503 {}] (invoke! (assoc settings :response-limit 32) stream
+                                (constantly {:status 410 :projection {"operationUrl" path "oldestAvailable" 7}}))))
        (is (= [406 {}] (answer (update status :headers pop) {:status 200 :projection {}})))
        (doseq [code [401 403 404 409 422 503]]
          (is (= [code {}] (answer mutation {:status code}))))
@@ -97,7 +121,10 @@
        (doseq [code [401 403 404 409]]
          (is (= [503 {}] (answer mutation {:status code :operation-id id}))))
        (is (= [503 {}] (answer mutation {:status 202})))
-       (is (= [503 {}] (answer stream {:status 410 :oldest 1})))
+       (doseq [invalid [{"operationUrl" path "oldestAvailable" 1}
+                        {"operationUrl" "/elsewhere" "oldestAvailable" 7}
+                        {"operationUrl" path "oldestAvailable" 7 "secret" true}]]
+         (is (= [503 {}] (answer stream {:status 410 :projection invalid}))))
        (let [calls (atom 0)]
          (is (= [503 {}] (invoke! settings mutation (fn [_] (swap! calls inc) (throw (IOException. "private"))))))
          (is (= 1 @calls)))))))

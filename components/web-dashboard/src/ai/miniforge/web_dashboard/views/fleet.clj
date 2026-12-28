@@ -196,7 +196,7 @@
       [:div.empty-actions
        [:a.btn.btn-primary.btn-md {:href "/workflows"} (messages/t :fleet/btn-run-workflow)]
        (c/button (messages/t :fleet/btn-discover-sync) {:variant :secondary
-                                    :data-action (fleet-data-action :discover-sync)})]]
+                                                        :data-action (fleet-data-action :discover-sync)})]]
      [:div.train-table
       [:table.fleet-table
        [:thead
@@ -238,7 +238,7 @@
              [:td.train-progress
               (c/progress-bar
                (int (* 100 (/ (count (filter #(= :merged (:pr/status %)) (:train/prs train)))
-                             (max 1 (count (:train/prs train))))))
+                              (max 1 (count (:train/prs train))))))
                {:variant (if (seq (:train/blocking-prs train)) :error :success)})]]))]]])))
 
 ;; Train detail view
@@ -251,60 +251,60 @@
   (if (:error train)
     (layout :fleet (messages/t :status/error) [:div.train-detail [:div.error (:error train)]])
     (layout :fleet (messages/t :fleet/train-detail-title {:name (:train/name train)})
-     [:div.train-detail {:hx-get     (str "/train/" (:train/id train))
-                         :hx-trigger "refresh from:body"
-                         :hx-select  ".train-detail"
-                         :hx-swap    "outerHTML"}
-      [:div.train-detail-header
-       [:div.train-info
-        [:h2 (:train/name train)]
-        [:p.train-description (:train/description train)]]
-       [:div.train-actions
-        (c/button (messages/t :cp/btn-pause)
-                  {:variant :ghost
-                   :data-action "train-action"
-                   :data-train-id (str (:train/id train))
-                   :data-train-action "pause"})
-        (merge-next-control train)]]
+            [:div.train-detail {:hx-get     (str "/train/" (:train/id train))
+                                :hx-trigger "refresh from:body"
+                                :hx-select  ".train-detail"
+                                :hx-swap    "outerHTML"}
+             [:div.train-detail-header
+              [:div.train-info
+               [:h2 (:train/name train)]
+               [:p.train-description (:train/description train)]]
+              [:div.train-actions
+               (c/button (messages/t :cp/btn-pause)
+                         {:variant :ghost
+                          :data-action "train-action"
+                          :data-train-id (str (:train/id train))
+                          :data-train-action "pause"})
+               (merge-next-control train)]]
 
-      [:div.train-detail-grid
+             [:div.train-detail-grid
        ;; PR list
-       [:section.prs-section
-        [:h3 (messages/t :fleet/prs-heading)]
-        [:div.pr-list
-         (for [pr (sort-by :pr/merge-order (:train/prs train))]
-           [:div.pr-card {:class (name (:pr/status pr))}
-            [:div.pr-header
-             [:span.pr-number (str "#" (:pr/number pr))]
-             [:span.pr-repo (:pr/repo pr)]
-             (c/badge (name (:pr/status pr)))]
-            [:div.pr-title (:pr/title pr)]
-            [:div.pr-details
-             [:span.pr-ci (messages/t :fleet/pr-ci {:status (name (:pr/ci-status pr))})]
-             (when-let [readiness (:pr/readiness pr)]
-               [:span.pr-readiness
-                (messages/t :fleet/pr-readiness
-                            {:label (readiness-state-label (:readiness/state readiness))
-                             :score (format "%.2f" (double (:readiness/score readiness)))})])
-             (when (seq (:pr/depends-on pr))
-               [:span.pr-deps
-                (messages/t :fleet/pr-depends
-                            {:deps (str/join ", " (:pr/depends-on pr))})])
-             (when (seq (:pr/blocking-reasons pr))
-               [:span.pr-blockers
-                (messages/t :fleet/pr-blockers
-                            {:reasons (str/join " | " (:pr/blocking-reasons pr))})])]])]]
+              [:section.prs-section
+               [:h3 (messages/t :fleet/prs-heading)]
+               [:div.pr-list
+                (for [pr (sort-by :pr/merge-order (:train/prs train))]
+                  [:div.pr-card {:class (name (:pr/status pr))}
+                   [:div.pr-header
+                    [:span.pr-number (str "#" (:pr/number pr))]
+                    [:span.pr-repo (:pr/repo pr)]
+                    (c/badge (name (:pr/status pr)))]
+                   [:div.pr-title (:pr/title pr)]
+                   [:div.pr-details
+                    [:span.pr-ci (messages/t :fleet/pr-ci {:status (name (:pr/ci-status pr))})]
+                    (when-let [readiness (:pr/readiness pr)]
+                      [:span.pr-readiness
+                       (messages/t :fleet/pr-readiness
+                                   {:label (readiness-state-label (:readiness/state readiness))
+                                    :score (format "%.2f" (double (:readiness/score readiness)))})])
+                    (when (seq (:pr/depends-on pr))
+                      [:span.pr-deps
+                       (messages/t :fleet/pr-depends
+                                   {:deps (str/join ", " (:pr/depends-on pr))})])
+                    (when (seq (:pr/blocking-reasons pr))
+                      [:span.pr-blockers
+                       (messages/t :fleet/pr-blockers
+                                   {:reasons (str/join " | " (:pr/blocking-reasons pr))})])]])]]
 
        ;; Merge graph
-       [:section.graph-section
-        [:h3 (messages/t :fleet/merge-order-heading)]
-        [:div.merge-graph
-         (for [[idx pr] (map-indexed vector (sort-by :pr/merge-order (:train/prs train)))]
-           [:div.graph-node
-            [:div.node-order (str (inc idx))]
-            [:div.node-content
-             [:span.node-number (str "#" (:pr/number pr))]
-             [:span.node-status (c/status-dot (:pr/status pr))]]])]]]])))
+              [:section.graph-section
+               [:h3 (messages/t :fleet/merge-order-heading)]
+               [:div.merge-graph
+                (for [[idx pr] (map-indexed vector (sort-by :pr/merge-order (:train/prs train)))]
+                  [:div.graph-node
+                   [:div.node-order (str (inc idx))]
+                   [:div.node-content
+                    [:span.node-number (str "#" (:pr/number pr))]
+                    [:span.node-status (c/status-dot (:pr/status pr))]]])]]]])))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -313,54 +313,54 @@
   "Fleet management view showing all PR trains."
   [layout fleet-state]
   (layout :fleet (messages/t :layout/nav-pr-fleet)
-   [:div.fleet-view
-    [:div.fleet-header.aggregate-header
-     [:div.fleet-title-row
-      [:div.fleet-summary
-       [:span.train-count
-        (messages/t :fleet/summary-trains
-                    {:count (get-in fleet-state [:summary :active-trains] 0)})]
-       [:span.summary-divider "•"]
-       [:span.pr-count
-        (messages/t :pr/count
-                    {:count (get-in fleet-state [:summary :total-prs] 0)})]
-       [:span.summary-divider "•"]
-       [:span.repo-count
-        (messages/t :fleet/summary-repos-with-prs
-                    {:count (get-in fleet-state [:summary :repos] 0)})]
-       [:span.summary-divider "•"]
-       [:span.repo-count
-        (messages/t :fleet/summary-configured
-                    {:count (get-in fleet-state [:summary :configured-repos] 0)})]]
-      [:div.fleet-actions
-       [:a.btn.btn-primary.btn-md {:href "/workflows"
-                                   :title (messages/t :fleet/btn-run-workflow-title)}
-        (messages/t :fleet/btn-run-workflow)]
-       (c/button (messages/t :fleet/btn-add-repo)
-                 {:variant :secondary
-                  :data-action (fleet-data-action :add-repo)
-                  :title (messages/t :fleet/btn-add-repo-title)})
-       (c/button (messages/t :fleet/btn-discover-repos)
-                 {:variant :secondary
-                  :data-action (fleet-data-action :discover-repos)
-                  :title (messages/t :fleet/btn-discover-repos-title)})
-       (c/button (messages/t :fleet/btn-sync-prs)
-                 {:variant :secondary
-                  :data-action (fleet-data-action :sync-prs)
-                  :title (messages/t :fleet/btn-sync-prs-title)})]]
-     (sync-status-fragment (:last-sync fleet-state))
-     [:div.pane-filter-toolbar
-      [:div#filter-chips.filter-chips]
-      [:div.filter-actions
-       [:button.btn.btn-sm.btn-ghost.filter-add
-        {:hx-get "/api/filter-fields?scope=local&pane=fleet"
-         :hx-target "#filter-modal-container"
-         :hx-swap "innerHTML"
-         :title (messages/t :filter/add-pane-title)}
-        (messages/t :action/filter)]]]]
-    [:div#trains-section
-     {:hx-get "/api/trains"
-      :hx-trigger "refresh from:body, every 5s"
-      :hx-swap "innerHTML"
-      :data-filter-refresh "true"}
-     (train-list-fragment (:trains fleet-state))]]))
+          [:div.fleet-view
+           [:div.fleet-header.aggregate-header
+            [:div.fleet-title-row
+             [:div.fleet-summary
+              [:span.train-count
+               (messages/t :fleet/summary-trains
+                           {:count (get-in fleet-state [:summary :active-trains] 0)})]
+              [:span.summary-divider "•"]
+              [:span.pr-count
+               (messages/t :pr/count
+                           {:count (get-in fleet-state [:summary :total-prs] 0)})]
+              [:span.summary-divider "•"]
+              [:span.repo-count
+               (messages/t :fleet/summary-repos-with-prs
+                           {:count (get-in fleet-state [:summary :repos] 0)})]
+              [:span.summary-divider "•"]
+              [:span.repo-count
+               (messages/t :fleet/summary-configured
+                           {:count (get-in fleet-state [:summary :configured-repos] 0)})]]
+             [:div.fleet-actions
+              [:a.btn.btn-primary.btn-md {:href "/workflows"
+                                          :title (messages/t :fleet/btn-run-workflow-title)}
+               (messages/t :fleet/btn-run-workflow)]
+              (c/button (messages/t :fleet/btn-add-repo)
+                        {:variant :secondary
+                         :data-action (fleet-data-action :add-repo)
+                         :title (messages/t :fleet/btn-add-repo-title)})
+              (c/button (messages/t :fleet/btn-discover-repos)
+                        {:variant :secondary
+                         :data-action (fleet-data-action :discover-repos)
+                         :title (messages/t :fleet/btn-discover-repos-title)})
+              (c/button (messages/t :fleet/btn-sync-prs)
+                        {:variant :secondary
+                         :data-action (fleet-data-action :sync-prs)
+                         :title (messages/t :fleet/btn-sync-prs-title)})]]
+            (sync-status-fragment (:last-sync fleet-state))
+            [:div.pane-filter-toolbar
+             [:div#filter-chips.filter-chips]
+             [:div.filter-actions
+              [:button.btn.btn-sm.btn-ghost.filter-add
+               {:hx-get "/api/filter-fields?scope=local&pane=fleet"
+                :hx-target "#filter-modal-container"
+                :hx-swap "innerHTML"
+                :title (messages/t :filter/add-pane-title)}
+               (messages/t :action/filter)]]]]
+           [:div#trains-section
+            {:hx-get "/api/trains"
+             :hx-trigger "refresh from:body, every 5s"
+             :hx-swap "innerHTML"
+             :data-filter-refresh "true"}
+            (train-list-fragment (:trains fleet-state))]]))

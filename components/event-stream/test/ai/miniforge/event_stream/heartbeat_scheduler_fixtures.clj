@@ -8,6 +8,6 @@
 
 (defn ^{:stratum 0} structured-failure []
   (try+ (throw+ {:fixture/failure :structured})
-    (catch Object _ (:throwable &throw-context))))
+        (catch Object _ (:throwable &throw-context))))
 
 (comment ::structured-executor-failure)

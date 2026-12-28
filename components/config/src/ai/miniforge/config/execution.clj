@@ -48,12 +48,12 @@
   [path]
   (when (.exists (io/file (str path)))
     (try+
-     (let [eof (Object.)]
-       (with-open [rdr (java.io.PushbackReader. (io/reader (str path)))]
-         (loop [forms []]
-           (let [form (edn/read {:eof eof} rdr)]
-             (if (identical? eof form) forms (recur (conj forms form)))))))
-     (catch Object _ ::unreadable))))
+      (let [eof (Object.)]
+        (with-open [rdr (java.io.PushbackReader. (io/reader (str path)))]
+          (loop [forms []]
+            (let [form (edn/read {:eof eof} rdr)]
+              (if (identical? eof form) forms (recur (conj forms form)))))))
+      (catch Object _ ::unreadable))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

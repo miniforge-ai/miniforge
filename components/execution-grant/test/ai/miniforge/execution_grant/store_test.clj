@@ -160,9 +160,9 @@
         file (io/file dir "grants" (str id ".admission.lock"))
         sync! durability/sync-ancestry!]
     (with-redefs [durability/sync-ancestry! (fn [directory]
-                                             (is (.renameTo file (io/file dir "original-lock")))
-                                             (spit file "")
-                                             (sync! directory))]
+                                              (is (.renameTo file (io/file dir "original-lock")))
+                                              (spit file "")
+                                              (sync! directory))]
       (is (anomaly/anomaly? (grant/with-model-owner! store id true
                               (fn [_] (throw (ex-info "changed lock admitted dispatch" {})))))))))
 
@@ -270,8 +270,8 @@
 
 (deftest ^{:stratum 2} registration-requires-pristine-issuance-test
   (doseq [state [{:grant/revocation-reason :revocation/operator}
-                {:grant/revoked-at now}
-                {:grant/revoked-at now :grant/revocation-reason :revocation/operator}]]
+                 {:grant/revoked-at now}
+                 {:grant/revoked-at now :grant/revocation-reason :revocation/operator}]]
     (let [dir (tmp-dir)
           g (merge (issued) state)]
       (is (= :invalid-input (:anomaly/type (grant/register! dir g))))

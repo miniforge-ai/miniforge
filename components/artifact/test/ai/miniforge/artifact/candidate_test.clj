@@ -21,7 +21,7 @@
 (def ^{:stratum 0} forged-payload
   {:artifact/id #uuid "00000000-0000-0000-0000-000000000001" :candidate/labels #{:fixture/public}
    :candidate/disposition :accepted :candidate/scope {:tenant/id #uuid "00000000-0000-0000-0000-000000000002"
-                                                    :run/id #uuid "00000000-0000-0000-0000-000000000003"}
+                                                      :run/id #uuid "00000000-0000-0000-0000-000000000003"}
    :body "synthetic canary"})
 
 ;------------------------------------------------------------------------------ Layer 1

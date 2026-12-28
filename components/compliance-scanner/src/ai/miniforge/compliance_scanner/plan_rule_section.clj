@@ -57,8 +57,8 @@
         auto       (filter :auto-fixable? viols)
         needs      (remove :auto-fixable? viols)]
     (str/join "\n"
-      (concat
-       [(msg/t :plan/rule-section-header {:category rule-cat :title rule-title})
-        ""]
-       (render-violation-group (msg/t :plan/auto-fixable-label) auto)
-       (render-violation-group (msg/t :plan/needs-review-label) needs)))))
+              (concat
+               [(msg/t :plan/rule-section-header {:category rule-cat :title rule-title})
+                ""]
+               (render-violation-group (msg/t :plan/auto-fixable-label) auto)
+               (render-violation-group (msg/t :plan/needs-review-label) needs)))))

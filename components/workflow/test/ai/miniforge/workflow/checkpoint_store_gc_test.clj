@@ -74,21 +74,21 @@
 
 (deftest ^{:stratum 1} resume-checks-the-physical-root-and-run-directory
   (fixture/call-with-posix-checkpoint-root
-    (fn [base]
-      (let [id (random-uuid)
-            root (fs/create-dirs (fs/path base "physical"))
-            alias (fs/create-sym-link (fs/path base "default") root)
-            target (fs/create-dirs (fs/path base "original"))
-            run-dir (fs/create-sym-link (fs/path root (str id)) target)
-            events (fs/file base "events")
-            location (es/checkpoint-location (str root) (str target))]
-        (spit (fs/file target "manifest.edn") "{}")
-        (archive-event! events id (plan-written location id (str (fs/path target "phases" "plan.edn"))))
-        (with-redefs [paths/default-checkpoint-root (constantly (str alias))]
-          (is (= (str root) (gc/resume-checkpoint-root (str id) events)))
-          (fs/delete run-dir)
-          (fs/create-sym-link run-dir (fs/create-dirs (fs/path base "different")))
-          (is (= :unavailable (:anomaly/type (gc/resume-checkpoint-root (str id) events)))))))))
+   (fn [base]
+     (let [id (random-uuid)
+           root (fs/create-dirs (fs/path base "physical"))
+           alias (fs/create-sym-link (fs/path base "default") root)
+           target (fs/create-dirs (fs/path base "original"))
+           run-dir (fs/create-sym-link (fs/path root (str id)) target)
+           events (fs/file base "events")
+           location (es/checkpoint-location (str root) (str target))]
+       (spit (fs/file target "manifest.edn") "{}")
+       (archive-event! events id (plan-written location id (str (fs/path target "phases" "plan.edn"))))
+       (with-redefs [paths/default-checkpoint-root (constantly (str alias))]
+         (is (= (str root) (gc/resume-checkpoint-root (str id) events)))
+         (fs/delete run-dir)
+         (fs/create-sym-link run-dir (fs/create-dirs (fs/path base "different")))
+         (is (= :unavailable (:anomaly/type (gc/resume-checkpoint-root (str id) events)))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -103,7 +103,7 @@
              live (checkpointed-run! root 90 "{:workflow/id 1}")
              _ (fs/create-dirs (es/workflow-dir (fs/file events-dir) live))
              other (doto (io/file root "not-a-run") (.mkdirs)
-                     (.setLastModified (- (System/currentTimeMillis) (* 90 day-ms))))
+                         (.setLastModified (- (System/currentTimeMillis) (* 90 day-ms))))
              result (workflow/gc-checkpoints! {:checkpoint/root root
                                                :events-dir (fs/file events-dir)})]
          (testing "an unpinned run unchanged past the retention goes"
@@ -183,17 +183,17 @@
 
 (deftest ^{:stratum 2} resume-refuses-a-stale-default-root
   (fixture/call-with-temp-checkpoint-root
-    (fn [root]
-      (fs/with-temp-dir [alternate {:prefix "alternate-root-"}]
-        (fs/with-temp-dir [events-dir {:prefix "root-events-"}]
-          (let [id (checkpointed-run! root 1 "{}")
-                manifest (io/file (str alternate) (str id) "manifest.edn")
-                events (fs/file events-dir)]
-            (io/make-parents manifest)
-            (spit manifest "{:record/binding {}}")
-            (is (= root (gc/resume-checkpoint-root (str id) events)))
-            (archive-event! events id (plan-written (str alternate) id
-                                                     (str (fs/path alternate (str id) "phases" "plan.edn"))))
-            (is (= :unavailable (:anomaly/type (gc/resume-checkpoint-root (str id) events))))))))))
+   (fn [root]
+     (fs/with-temp-dir [alternate {:prefix "alternate-root-"}]
+       (fs/with-temp-dir [events-dir {:prefix "root-events-"}]
+         (let [id (checkpointed-run! root 1 "{}")
+               manifest (io/file (str alternate) (str id) "manifest.edn")
+               events (fs/file events-dir)]
+           (io/make-parents manifest)
+           (spit manifest "{:record/binding {}}")
+           (is (= root (gc/resume-checkpoint-root (str id) events)))
+           (archive-event! events id (plan-written (str alternate) id
+                                                   (str (fs/path alternate (str id) "phases" "plan.edn"))))
+           (is (= :unavailable (:anomaly/type (gc/resume-checkpoint-root (str id) events))))))))))
 
 (comment ::checkpoint-store-gc)

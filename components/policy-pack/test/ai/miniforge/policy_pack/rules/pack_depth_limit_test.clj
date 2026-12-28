@@ -133,7 +133,7 @@
       (is (not (:valid? result)))
       (is (seq (:warnings result)))
       (let [depth-warning (first (filter #(= :depth-limit (:type %))
-                                        (:warnings result)))]
+                                         (:warnings result)))]
         (is depth-warning)
         (is (= "depth-6" (:pack-id depth-warning)))
         (is (= 6 (:depth depth-warning)))))))

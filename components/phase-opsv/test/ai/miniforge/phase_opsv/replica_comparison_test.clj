@@ -20,7 +20,7 @@
                  ["replacement-a" "replacement-b" "replacement-c"]]]
       (let [request (fixtures/request plan :candidate ids)]
         (is (identical? (:comparison/observed request)
-                       (phase/compare-verification-environment request)))))))
+                        (phase/compare-verification-environment request)))))))
 
 (deftest ^{:stratum 0} expectations-cannot-expand-the-bound-target-or-invariant-state-test
   (let [plan (contract/plan)]
@@ -31,8 +31,8 @@
                           [[:replicas/min-count] (inc contract/maximum-candidate-replicas)]]]
       (is (= :invalid-input
              (:anomaly/type
-               (phase/pin-verification-environment
-                 (assoc-in plan (into [:comparison/replica-contract stage] path) value))))))))
+              (phase/pin-verification-environment
+               (assoc-in plan (into [:comparison/replica-contract stage] path) value))))))))
 
 (deftest ^{:stratum 0} population-observations-without-declared-rules-are-not-ignored-test
   (let [plan (dissoc (contract/plan) :comparison/replica-contract)
@@ -85,14 +85,14 @@
         request (fixtures/request plan :candidate ["replacement"])]
     (is (= :invalid-input
            (:anomaly/type (phase/compare-verification-environment
-                            (dissoc request :comparison/replica-observations)))))
+                           (dissoc request :comparison/replica-observations)))))
     (is (= :contract-mismatch
            (reason (assoc-in request [:comparison/pin :comparison/contract
                                       :comparison/replica-contract :candidate :replicas/max-count]
                              (inc contract/maximum-candidate-replicas)))))
     (is (anomaly/anomaly?
-          (phase/pin-verification-environment
-            (assoc-in plan [:comparison/replica-contract :candidate :replicas/max-count] -1))))))
+         (phase/pin-verification-environment
+          (assoc-in plan [:comparison/replica-contract :candidate :replicas/max-count] -1))))))
 
 (deftest ^{:stratum 1} zero-replicas-require-an-explicit-zero-bound-test
   (let [plan (-> (contract/plan)

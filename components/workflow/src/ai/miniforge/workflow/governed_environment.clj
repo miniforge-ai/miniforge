@@ -24,7 +24,7 @@
   (let [registry ((:create-registry ports) {:worktree {}})
         worktree-executor ((:select-exec ports) registry :preferred :worktree)]
     (when-let [worktree (when worktree-executor
-                         (records/build worktree-executor workflow-id mode config ports))]
+                          (records/build worktree-executor workflow-id mode config ports))]
       (ownership/transfer! worktree-executor (:environment-id worktree)
                            (partial attach-capsule worktree executor workflow-id mode config ports)))))
 

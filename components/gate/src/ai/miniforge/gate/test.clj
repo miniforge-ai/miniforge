@@ -214,8 +214,8 @@
 (comment
   (check-tests-pass {:metadata {:test-results {:passed? true :test-count 10}}} {})
   (check-tests-pass nil {:phase {:result {:status :error
-                                           :metrics {:pass-count 3 :fail-count 1
-                                                     :failures [{:test "t" :location "a.clj:1"}]}}}})
+                                          :metrics {:pass-count 3 :fail-count 1
+                                                    :failures [{:test "t" :location "a.clj:1"}]}}}})
   (check-coverage {:metadata {:coverage 85}} {})
   (check-coverage {:metadata {:coverage 70}} {})
   :leave-this-here)

@@ -38,7 +38,7 @@
                    :reconcile! (fn [id] (effect/reconcile-owned! owner id (fn [_] (swap! probes inc) @observed) f/now))}
             _ (env/release! environment acting source)
             destination (:environment/lease (env/acquire! environment acting provision
-                                                         (assoc request :environment/placement-id (hash/content-hash :destination))))
+                                                          (assoc request :environment/placement-id (hash/content-hash :destination))))
             fresh (f/submission f destination 2 "Continue from accepted fixture")
             prepare (partial checkpoint/prepare-continuation! ports acting candidate fresh)]
         (is (= :unknown-outcome (:effect/state tx)))
@@ -55,7 +55,7 @@
         (is (= :unknown-outcome (:effect/state (effect/read-record dir (:effect/id tx)))))
         (let [inventory (atom [[tx] []])
               dropped (assoc ports :read-effects! (fn [_] (let [read (first @inventory)] (swap! inventory rest) read))
-                                   :reconcile! (constantly (assoc tx :effect/state :reconciled)))]
+                             :reconcile! (constantly (assoc tx :effect/state :reconciled)))]
           (is (= :anomalies.worker-model/checkpoint-effects-unsettled
                  (anomaly/subtype (checkpoint/prepare-continuation! dropped acting candidate fresh)))
               "A missing effect on reread cannot count as settled"))
@@ -66,7 +66,7 @@
                 refusal (anomaly/anomaly :unavailable "fixture confirmation failed" {})
                 before @probes]
             (with-redefs [durability/confirm! (fn [file]
-                                               (if (= effect-file (.getName (io/file file))) refusal (real-confirm! file)))]
+                                                (if (= effect-file (.getName (io/file file))) refusal (real-confirm! file)))]
               (is (= refusal (prepare)))
               (is (= :reconciled (:effect/state (effect/read-record dir (:effect/id tx)))))
               (is (= refusal (prepare)))
@@ -106,7 +106,7 @@
   (let [{:keys [acting environment source] :as f} (f/fixture)
         candidate (f/source-candidate! f)
         unattached (assoc source :lease/environment-uid "unattached-destination"
-                                 :lease/generation (inc (:lease/generation source)))
+                          :lease/generation (inc (:lease/generation source)))
         fresh (f/submission f unattached 2 "Continue")
         calls (atom [])
         ports {:environment environment :read-accepted! (constantly (f/acceptance-proof candidate))

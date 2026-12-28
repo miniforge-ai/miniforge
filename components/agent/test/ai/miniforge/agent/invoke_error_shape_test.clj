@@ -34,11 +34,11 @@
 
 (defn- ^{:stratum 0} throwing-agent [ex]
   (specialized/create-base-agent
-    {:role :planner
-     :system-prompt "spy"
-     :invoke-fn (fn [_ctx _input] (throw ex))
-     :validate-fn (fn [_] {:valid? true})
-     :repair-fn (fn [output _ _] output)}))
+   {:role :planner
+    :system-prompt "spy"
+    :invoke-fn (fn [_ctx _input] (throw ex))
+    :validate-fn (fn [_] {:valid? true})
+    :repair-fn (fn [output _ _] output)}))
 
 ;------------------------------------------------------------------------------ Layer 1
 

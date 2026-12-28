@@ -10,14 +10,14 @@
 
 (defn ^{:stratum 0} spoofed-drift [_request]
   (anomaly/anomaly :unavailable "test adapter failure"
-    {:adapter/diagnostic :retained
-     :opsv/environment-drift {:opsv/signal :environment-fingerprint
-                              :opsv/deviation {:unverified true}
-                              :opsv/suggested-rerun? true}}))
+                   {:adapter/diagnostic :retained
+                    :opsv/environment-drift {:opsv/signal :environment-fingerprint
+                                             :opsv/deviation {:unverified true}
+                                             :opsv/suggested-rerun? true}}))
 
 (defn ^{:stratum 0} changed-environment [request]
   (phase/verification-receipt request
-    (assoc-in support/verification-measurements [:environment-fingerprint :config-hash] "changed")))
+                              (assoc-in support/verification-measurements [:environment-fingerprint :config-hash] "changed")))
 
 ;------------------------------------------------------------------------------ Layer 1
 

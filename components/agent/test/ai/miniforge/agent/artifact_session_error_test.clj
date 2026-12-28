@@ -272,7 +272,7 @@
       (try
         (binding [*err* stderr-output]
           (reset! result (session/with-session context
-                                               (make-simulated-planner-body workdir "sim-plan"))))
+                           (make-simulated-planner-body workdir "sim-plan"))))
         (let [output (str stderr-output)]
           (is (not (re-find #"ERROR" output))
               "Planner writing plan.edn via worktree must not produce any ERROR output")

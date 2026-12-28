@@ -20,8 +20,8 @@
 
 (defn- ^{:stratum 0} definition-key [record]
   (anomaly/let-ok [digest (artifact/content-digest
-                          [:miniforge.chain/definition-v1
-                           (:chain/definition-id record) (:chain/definition-version record)])]
+                           [:miniforge.chain/definition-v1
+                            (:chain/definition-id record) (:chain/definition-version record)])]
     (UUID/nameUUIDFromBytes (.getBytes ^String digest StandardCharsets/UTF_8))))
 
 ;------------------------------------------------------------------------------ Layer 1

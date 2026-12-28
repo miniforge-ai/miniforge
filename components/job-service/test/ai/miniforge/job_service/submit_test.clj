@@ -68,14 +68,14 @@
   (let [store (job-store/memory-store)
         job (:job-service/job (job-service/submit! (f/service-on store) (f/as "alice") "key-1" (f/body "a")))
         read-only (job-service/service (f/ports {:store (f/failing store false)
-                                                :store-write-ready? (constantly false)}))]
+                                                 :store-write-ready? (constantly false)}))]
     (testing "a store that takes no write refuses the submit as not write-ready, and persisted runs still read"
       (is (= :anomalies.job-service/not-write-ready
              (anomaly/subtype (job-service/submit! read-only (f/as "alice") "key-2" (f/body "b")))))
       (is (= job (job-service/inspect read-only (f/as "alice") (:run-id job)))))
     (testing "readiness requires current evidence the store can write"
       (is (= [true false] (map (comp :readiness/write? job-service/readiness)
-                              [(f/service-on store) read-only]))))))
+                               [(f/service-on store) read-only]))))))
 
 (deftest ^{:stratum 0} workflows-test
   (let [svc (f/service-on (job-store/memory-store))]
@@ -123,7 +123,7 @@
       (let [run-id (get-in (job-service/submit! (on f/adapter) (f/as "alice") "key-2" (f/body "a"))
                            [:job-service/job :run-id])]
         (is (= run-id (:job-service/run-id (job-service/submit! (on (f/denying :run/read)) (f/as "alice") "key-2"
-                                                                 (f/body "a")))))
+                                                                (f/body "a")))))
         (is (= [[:run/submit (f/id "carol")]] (logged-as)))
         (testing "then bob's inspect and events of alice's run → one :run/read record each"
           (job-service/inspect (on f/adapter) (f/as "bob") run-id)
@@ -294,7 +294,7 @@
         launches (atom [])
         options {:store store :input-shapes {workflow [:map {:closed true} ["task" [:string {:min 2}]]]}
                  :runner (f/recording-runner (fn [request] (swap! launches conj request)
-                                             {:job-runner/run-id (:launch/run-id request)}))}
+                                               {:job-runner/run-id (:launch/run-id request)}))}
         svc (job-service/service (f/ports options))
         owner (f/as "alice")
         doc (:input-schema (first (job-service/workflows svc owner)))]
@@ -320,7 +320,7 @@
         run-id (get-in job [:job-service/job :run-id])
         creates-throw (job-service/service (f/ports {:store (f/raising store :create-run!)}))
         reads-throw (job-service/service (f/ports {:store (f/raising store :read-run)
-                                                  :store-write-ready? f/throwing}))]
+                                                   :store-write-ready? f/throwing}))]
     (testing "a store whose create throws is a fault from submit!, not a throw"
       (is (= [:fault :anomalies.job-service/port-failed]
              (failure (job-service/submit! creates-throw (f/as "alice") "key-2" (f/body "a"))))))
@@ -402,8 +402,8 @@
   (let [ledger (job-store/memory-store)
         launch (atom nil)
         limits-runner (f/recording-runner (fn [request]
-                                           (reset! launch request)
-                                           {:job-runner/run-id (:launch/run-id request)}) true)
+                                            (reset! launch request)
+                                            {:job-runner/run-id (:launch/run-id request)}) true)
         svc (job-service/service (f/ports {:store ledger :runner limits-runner}))
         ordinary (f/service-on ledger)
         body (f/body "a" (f/asking f/ceilings))]

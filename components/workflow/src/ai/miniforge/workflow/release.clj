@@ -76,11 +76,11 @@
   [worktree-path file-path]
   (try
     (let [root     (.toRealPath
-                     (java.nio.file.Paths/get (str worktree-path) (into-array String []))
-                     (into-array java.nio.file.LinkOption []))
+                    (java.nio.file.Paths/get (str worktree-path) (into-array String []))
+                    (into-array java.nio.file.LinkOption []))
           root-str (str root)
           nio-abs  (.toAbsolutePath
-                     (java.nio.file.Paths/get (str file-path) (into-array String [])))
+                    (java.nio.file.Paths/get (str file-path) (into-array String [])))
           within?  #(let [s (str %)]
                       (or (= s root-str)
                           (.startsWith s (str root-str java.io.File/separator))))]
@@ -231,15 +231,15 @@
           (write-file! (:path guarded) content)
           (when logger
             (log/debug logger :workflow :release/file-created
-                      {:data {:path path}}))
+                       {:data {:path path}}))
           {:success? true
            :action :create
            :path path})))
     (catch Exception e
       (when logger
         (log/error logger :workflow :release/file-create-failed
-                  {:message (.getMessage e)
-                   :data {:path path}}))
+                   {:message (.getMessage e)
+                    :data {:path path}}))
       {:success? false
        :action :create
        :path path
@@ -261,15 +261,15 @@
           (write-file! (:path guarded) content)
           (when logger
             (log/debug logger :workflow :release/file-modified
-                      {:data {:path path}}))
+                       {:data {:path path}}))
           {:success? true
            :action :modify
            :path path})))
     (catch Exception e
       (when logger
         (log/error logger :workflow :release/file-modify-failed
-                  {:message (.getMessage e)
-                   :data {:path path}}))
+                   {:message (.getMessage e)
+                    :data {:path path}}))
       {:success? false
        :action :modify
        :path path
@@ -290,7 +290,7 @@
         (let [deleted? (delete-file! (:path guarded))]
           (when logger
             (log/debug logger :workflow :release/file-deleted
-                      {:data {:path path :existed? deleted?}}))
+                       {:data {:path path :existed? deleted?}}))
           {:success? true
            :action :delete
            :path path
@@ -298,8 +298,8 @@
     (catch Exception e
       (when logger
         (log/error logger :workflow :release/file-delete-failed
-                  {:message (.getMessage e)
-                   :data {:path path}}))
+                   {:message (.getMessage e)
+                    :data {:path path}}))
       {:success? false
        :action :delete
        :path path
@@ -309,7 +309,7 @@
   [_worktree-path {:keys [path action]} logger]
   (when logger
     (log/warn logger :workflow :release/unknown-action
-             {:data {:path path :action action}}))
+              {:data {:path path :action action}}))
   {:success? false
    :action action
    :path path
@@ -325,37 +325,37 @@
     (let [logger (:logger context)
           worktree-path (:worktree-path context)
           artifact-store (:artifact-store context)]
-      
+
       (when logger
         (log/info logger :workflow :release/phase-started
-                 {:data {:worktree-path worktree-path}}))
-      
+                  {:data {:worktree-path worktree-path}}))
+
       ;; Validate worktree-path is present
       (if-not worktree-path
         (do
           (when logger
             (log/error logger :workflow :release/missing-worktree-path
-                      {:message "Context must include :worktree-path"}))
+                       {:message "Context must include :worktree-path"}))
           {:success? false
            :artifacts []
            :errors [{:type :missing-worktree-path
                      :message "Context must include :worktree-path for release phase"}]
            :metrics {}})
-        
+
         ;; Extract code artifacts
         (let [code-artifacts (extract-code-artifacts (:workflow/artifacts workflow-state))]
-          
+
           (if (empty? code-artifacts)
             (do
               (when logger
                 (log/warn logger :workflow :release/no-code-artifacts
-                         {:message "No code artifacts found to release"}))
+                          {:message "No code artifacts found to release"}))
               {:success? false
                :artifacts []
                :errors [{:type :no-code-artifacts
                          :message "No code artifacts found in workflow state"}]
                :metrics {}})
-            
+
             ;; Process all files from all code artifacts.
             ;; In the new environment model, files are discovered via git diff in
             ;; the worktree and stored under :release/files (the internal bridge key).
@@ -363,7 +363,7 @@
             (let [results (atom {:created 0 :modified 0 :deleted 0 :errors []})
                   all-files (mapcat (fn [a] (or (:release/files a) (:code/files a)))
                                     code-artifacts)]
-              
+
               ;; Process each file
               (doseq [file-spec all-files]
                 (let [result (process-file-action worktree-path file-spec logger)]
@@ -378,10 +378,10 @@
                             :message (:error result)
                             :file (:path result)
                             :action (:action result)}))))
-              
+
               (let [{:keys [created modified deleted errors]} @results
                     total-operations (+ created modified deleted)]
-                
+
                 ;; Stage files with git if no errors
                 (if (empty? errors)
                   (let [stage-result (stage-files! worktree-path :all)]
@@ -389,8 +389,8 @@
                       (do
                         (when logger
                           (log/info logger :workflow :release/git-staged
-                                   {:data {:files-staged total-operations}}))
-                        
+                                    {:data {:files-staged total-operations}}))
+
                         ;; Build release artifact
                         (let [release-content {:files-written created
                                                :files-modified modified
@@ -399,54 +399,54 @@
                                                :git-staged? true
                                                :worktree-path (str worktree-path)}
                               release-artifact (artifact/build-artifact
-                                               {:id (random-uuid)
-                                                :type :release
-                                                :version "1.0.0"
-                                                :content release-content
-                                                :metadata {:phase :release
-                                                          :code-artifacts-count (count code-artifacts)}})]
-                          
+                                                {:id (random-uuid)
+                                                 :type :release
+                                                 :version "1.0.0"
+                                                 :content release-content
+                                                 :metadata {:phase :release
+                                                            :code-artifacts-count (count code-artifacts)}})]
+
                           ;; Persist artifact if store available
                           (when artifact-store
                             (try
                               (artifact/save! artifact-store release-artifact)
                               (catch Exception _e nil)))
-                          
+
                           (when logger
                             (log/info logger :workflow :release/phase-completed
-                                     {:data release-content}))
-                          
+                                      {:data release-content}))
+
                           {:success? true
                            :artifacts [release-artifact]
                            :errors []
                            :metrics {:files-written created
-                                    :files-modified modified
-                                    :files-deleted deleted}}))
-                      
+                                     :files-modified modified
+                                     :files-deleted deleted}}))
+
                       ;; Git staging failed
                       (do
                         (when logger
                           (log/error logger :workflow :release/git-stage-failed
-                                    {:message (:error stage-result)}))
+                                     {:message (:error stage-result)}))
                         {:success? false
                          :artifacts []
                          :errors [{:type :git-stage-failed
                                    :message (:error stage-result)}]
                          :metrics {:files-written created
-                                  :files-modified modified
-                                  :files-deleted deleted}})))
-                  
+                                   :files-modified modified
+                                   :files-deleted deleted}})))
+
                   ;; File operation errors occurred
                   (do
                     (when logger
                       (log/error logger :workflow :release/file-operations-failed
-                                {:data {:error-count (count errors)}}))
+                                 {:data {:error-count (count errors)}}))
                     {:success? false
                      :artifacts []
                      :errors errors
                      :metrics {:files-written created
-                              :files-modified modified
-                              :files-deleted deleted}})))))))))
+                               :files-modified modified
+                               :files-deleted deleted}})))))))))
 
   (can-execute? [_this phase]
     (= phase :release))
@@ -458,25 +458,25 @@
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
   #_(require '[ai.miniforge.logging.interface :as log])
-  
+
   ;; Create executor
   (def executor (->ReleasePhaseExecutor))
-  
+
   ;; Mock workflow state with code artifact
   (def workflow-state
     {:workflow/id (random-uuid)
      :workflow/phase :release
      :workflow/artifacts [{:artifact/type :code
-                          :artifact/content {:code/id (random-uuid)
-                                            :code/files [{:path "src/example.clj"
-                                                         :content "(ns example)\n(defn hello [] \"world\")"
-                                                         :action :create}]}}]})
-  
+                           :artifact/content {:code/id (random-uuid)
+                                              :code/files [{:path "src/example.clj"
+                                                            :content "(ns example)\n(defn hello [] \"world\")"
+                                                            :action :create}]}}]})
+
   ;; Mock context with worktree
   (def context
     {:worktree-path "/tmp/test-worktree"
      :logger (log/create-logger {:min-level :debug :output :human})})
-  
+
   ;; Execute phase
   (p/execute-phase executor workflow-state context)
 
@@ -487,5 +487,5 @@
   ;; Get requirements
   (p/get-phase-requirements executor :release)
   ; => {:required-artifacts [:code], :optional-artifacts []}
-  
+
   :end)

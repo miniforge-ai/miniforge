@@ -80,12 +80,12 @@
      :steps (mapv (fn [index group]
                     (let [selector (stable-derived/format-project-selector group)]
                       {:label (str (name effective-mode)
-                                 " project subset "
-                                 (inc index) "/"
-                                 total-groups
-                                 " ("
-                                 (count group)
-                                 " projects)")
+                                   " project subset "
+                                   (inc index) "/"
+                                   total-groups
+                                   " ("
+                                   (count group)
+                                   " projects)")
                        :argv (cond-> ["clojure" "-M:poly" "test"]
                                selector (conj selector))}))
                   (range)

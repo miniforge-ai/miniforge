@@ -52,8 +52,8 @@
 (deftest ^{:stratum 1} unconfirmed-invocation-is-not-reported-as-retained
   (let [calls (atom []) value (run-record)]
     (with-redefs [artifact/publish! (fn [_directory artifact]
-                                     (swap! calls conj artifact)
-                                     (when (= 1 (count @calls)) artifact))]
+                                      (swap! calls conj artifact)
+                                      (when (= 1 (count @calls)) artifact))]
       (is (= :unavailable (:anomaly/type (workflow/persist-chain-run! "/controlled" value))))
       (is (= 2 (count @calls))))))
 

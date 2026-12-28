@@ -139,8 +139,8 @@
         ;; UI refresh request
         (= :refresh (maybe-keyword (:action msg)))
         (http/send! ch (json/generate-string
-                       {:type "state"
-                        :data (state/get-dashboard-state state)}))
+                        {:type "state"
+                         :data (state/get-dashboard-state state)}))
 
         ;; Control plane command - forward to workflows
         (:command msg)
