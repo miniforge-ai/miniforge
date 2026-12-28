@@ -22,8 +22,9 @@
   (:require
    [ai.miniforge.effect-transaction.interface :as fx]
    [ai.miniforge.execution-grant.interface :as grant]
-   [ai.miniforge.publish-effect.fixtures :refer [in-own-directory new-directory now payload write]]
+   [ai.miniforge.publish-effect.fixtures :refer [in-own-directory new-directory now payload target write]]
    [ai.miniforge.publish-effect.interface :as publish-effect]
+   [ai.miniforge.publish-effect.messages :as msg]
    [ai.miniforge.publish-effect.service-fixtures :refer [documents effects records service silent status unreachable]]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing use-fixtures]]))
@@ -31,6 +32,18 @@
 (use-fixtures :each in-own-directory)
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} ^:private target-moved
+  "What a delivery says once a late write has moved the target on from revision 7, which its own write expects."
+  (msg/t :write/target-moved {:target target :found 8 :expected 7}))
+
+(def ^{:stratum 0} ^:private grant-inactive
+  "The outcome a revoked grant has when it is checked again, as the refusal names it."
+  (name :inactive))
+
+(def ^{:stratum 0} ^:private nothing-attempted
+  "How effect-transaction, whose wording this is, ends its refusal when no grant can be read."
+  "no effect was attempted")
 
 (defn- ^{:stratum 0} before
   "`service`, which first does `f` when it is asked for what is under `k`."
@@ -76,17 +89,18 @@
           deliver #(publish-effect/deliver! known (service docs) (write))
           busy    (fx/with-record-lock (:directory known) (:operation/key (write)) deliver)]
       (is (= :unknown (:operation/status busy)))
-      (is (str/includes? (:operation/error busy) "another delivery of it is under way"))
+      (is (str/includes? (:operation/error busy) (msg/t :operation/busy)))
       (is (= 0 (:requests @docs)))
       (is (= :applied (status known (service docs) (write)))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} test-an-interrupted-write-leaves-the-interrupt
-  (let [ended (status (effects) (assoc (service (documents)) :write! interrupted!) (write))
-        flag  (Thread/interrupted)]
-    (is (= :unknown ended))
-    (is (true? flag))))
+  (testing "the service's write is interrupted → unknown, and the thread's interrupt flag is still set"
+    (let [ended (status (effects) (assoc (service (documents)) :write! interrupted!) (write))
+          flag  (Thread/interrupted)]
+      (is (= :unknown ended))
+      (is (true? flag)))))
 
 (defn- ^{:stratum 1} revoking
   "`effects`, whose grants are in the directory `grants`, and `service`, when
@@ -138,9 +152,9 @@
   (doseq [[whose late asked expected] [["ours" (write) identity :applied]
                                        ["ours, and the service no longer says" (write) silent :unknown]
                                        ["another's" (write payload {:stage-id (random-uuid)}) identity :refused]]
-          [why stop left said]        [["the target moves" unchanged :failed "revision 8"]
-                                       ["the grant is revoked" revoking :failed "inactive"]
-                                       ["the grant is gone" without-grant :proposed "no effect was attempted"]]]
+          [why stop left said]        [["the target moves" unchanged :failed target-moved]
+                                       ["the grant is revoked" revoking :failed grant-inactive]
+                                       ["the grant is gone" without-grant :proposed nothing-attempted]]]
     (testing (str "the service had no such write, then one arrives that is " whose ", and " why " → " expected)
       (let [docs   (documents)
             grants (new-directory)
