@@ -149,8 +149,8 @@
           probes (atom 0)
           original-contains? contains?
           output (with-redefs [clojure.core/contains? (fn [coll key]
-                                                      (swap! probes inc)
-                                                      (original-contains? coll key))]
+                                                        (swap! probes inc)
+                                                        (original-contains? coll key))]
                    (sut/redact input))]
       (is (= size (count output)))
       (is (= (frequencies (map sut/redact (vals input))) (frequencies (vals output))))

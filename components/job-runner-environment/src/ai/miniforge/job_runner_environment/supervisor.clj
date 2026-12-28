@@ -47,16 +47,16 @@
 (defn- ^{:stratum 0} cleanup-retained! [{:keys [environment authority]} cleanup! handoff]
   (let [{:placement/keys [lease request acting]} handoff]
     (anomaly/let-ok [_ (when (and (nil? lease) request)
-                        (anomaly/let-ok [pinned (cleanup/pinned-controller environment authority)
-                                         abandoned (env/abandon-expired-placement! pinned acting request)]
-                          (when-not (true? abandoned)
-                            (env/reconcile-expired-placement! pinned acting request))))]
+                         (anomaly/let-ok [pinned (cleanup/pinned-controller environment authority)
+                                          abandoned (env/abandon-expired-placement! pinned acting request)]
+                           (when-not (true? abandoned)
+                             (env/reconcile-expired-placement! pinned acting request))))]
       (cleanup! handoff))))
 
 (defn- ^{:stratum 0} confirm-plan! [{:keys [authority model-profile gateway-url]}
-                                   {:keys [acting request attempt config spend-grant prompt]}]
+                                    {:keys [acting request attempt config spend-grant prompt]}]
   ((:begin-supervised-placement! authority) acting request attempt config (:grant/id spend-grant)
-   {:prompt prompt :profile model-profile :gateway-url gateway-url}))
+                                            {:prompt prompt :profile model-profile :gateway-url gateway-url}))
 
 (defn- ^{:stratum 0} original-plan [{:keys [recover-plan!] :as runtime} workflow run-id inputs resources attempt]
   (let [plan (recover-plan! workflow run-id inputs resources attempt nil)]
@@ -67,7 +67,7 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} reconcile! [{:keys [environment authority recover-plan!] :as runtime}
-                                  resume! cleanup! load! run-id inputs resources attempt handoff]
+                                 resume! cleanup! load! run-id inputs resources attempt handoff]
   (let [{:placement/keys [id state lease closing? unresolved]} handoff
         outcome (if (contains? unresolved :outcome)
                   ((:reconcile-placement-outcome! authority) id)

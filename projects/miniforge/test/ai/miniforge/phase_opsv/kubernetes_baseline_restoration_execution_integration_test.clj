@@ -127,7 +127,7 @@
     (is (= (count operations) (count (set identities))))
     (is (= identities (mapv (partial phase/recovery-effect-id digest) operations)))
     (doseq [[hash operation] [[nil :restore-baseline] [{} :restore-baseline]
-                             [digest :trial-apply] [digest :start-load] [digest nil]]]
+                              [digest :trial-apply] [digest :start-load] [digest nil]]]
       (is (anomaly/anomaly? (phase/recovery-effect-id hash operation))))))
 
 (defn- ^{:stratum 0} check-forward-in-flight [{:keys [host/runtime] :as fixture}]

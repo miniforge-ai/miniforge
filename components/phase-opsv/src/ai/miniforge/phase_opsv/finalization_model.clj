@@ -13,8 +13,8 @@
   (let [receipts (get output :opsv/phase-produced-artifact-refs [])
         acknowledged (vec (distinct (conj receipts id)))]
     (assoc output :opsv/evidence-bundle bundle
-                  :opsv/evidence-artifact-id id
-                  :opsv/phase-produced-artifact-refs acknowledged)))
+           :opsv/evidence-artifact-id id
+           :opsv/phase-produced-artifact-refs acknowledged)))
 
 (defn ^{:stratum 0} failure [output reason]
   (anomaly/anomaly :fault (msg/t :evidence/finalization-failed)
@@ -51,18 +51,18 @@
         iterations (get-in output [:opsv/convergence-result :iterations])
         proposals [(policy-proposal output)]]
     (merge (reference-vectors assembly)
-         {:opsv/experiment-pack-hash (:opsv/experiment-pack-hash output)
-          :opsv/experiment-pack-id experiment-id
-          :opsv/experiment-pack-artifact-id experiment-artifact
-          :opsv/environment-fingerprint (:opsv/environment-fingerprint output)
-          :opsv/risk-score (:opsv/risk-result output)
-          :opsv/convergence-iterations iterations
-          :opsv/policy-proposals proposals
-          :opsv/verification (:opsv/verification-result output)
-          :opsv/actuation (:opsv/actuation-record output)
-          :opsv/metric-query-artifact-refs []
-          :opsv/metric-snapshot-artifact-refs (:opsv/metric-snapshot-artifact-refs output)
-          :opsv/diff-artifact-refs []})))
+           {:opsv/experiment-pack-hash (:opsv/experiment-pack-hash output)
+            :opsv/experiment-pack-id experiment-id
+            :opsv/experiment-pack-artifact-id experiment-artifact
+            :opsv/environment-fingerprint (:opsv/environment-fingerprint output)
+            :opsv/risk-score (:opsv/risk-result output)
+            :opsv/convergence-iterations iterations
+            :opsv/policy-proposals proposals
+            :opsv/verification (:opsv/verification-result output)
+            :opsv/actuation (:opsv/actuation-record output)
+            :opsv/metric-query-artifact-refs []
+            :opsv/metric-snapshot-artifact-refs (:opsv/metric-snapshot-artifact-refs output)
+            :opsv/diff-artifact-refs []})))
 
 (comment
   (policy-proposal {}))

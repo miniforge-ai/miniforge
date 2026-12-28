@@ -208,8 +208,8 @@
 
 (deftest ^{:stratum 1} changed-original-count-and-foreign-physical-roots-refuse-before-authority-test
   (doseq [[path value] [[[inventory/deployment-path "spec" "replicas"] replicas/trial-count]
-                       [[target/cluster-path "metadata" "uid"] "foreign-cluster"]
-                       [[inventory/namespace-path "metadata" "uid"] "foreign-namespace"]]]
+                        [[target/cluster-path "metadata" "uid"] "foreign-cluster"]
+                        [[inventory/namespace-path "metadata" "uid"] "foreign-namespace"]]]
     (fixtures/with-executable (partial check-refused #(assoc-in % (into [:host/routes] path) value) true))))
 
 (deftest ^{:stratum 1} replay-requires-reconciliation-without-another-native-patch-test
@@ -232,8 +232,8 @@
 
 (deftest ^{:stratum 2} drift-after-preparation-is-reobserved-at-claimed-commit-before-any-patch-test
   (doseq [[path value] [[[inventory/deployment-path "spec" "replicas"] replicas/trial-count]
-                       [[inventory/deployment-path "metadata" "uid"] "foreign-workload"]
-                       [[inventory/namespace-path "metadata" "uid"] "foreign-namespace"]]]
+                        [[inventory/deployment-path "metadata" "uid"] "foreign-workload"]
+                        [[inventory/namespace-path "metadata" "uid"] "foreign-namespace"]]]
     (fixtures/with-executable (partial check-commit-drift path value))))
 
 (deftest ^{:stratum 2} readiness-publication-refusal-preserves-the-real-protected-native-observation-without-patching-test
@@ -253,8 +253,8 @@
 
 (deftest ^{:stratum 2} initial-count-environment-and-unprojectable-native-drift-retain-linked-protected-comparison-test
   (doseq [[path value] [[[inventory/deployment-path "spec" "replicas"] replicas/trial-count]
-                       [[capture/config-path "data" "workers"] "8"]
-                       [[inventory/pods-path "items" 0 "status" "containerStatuses" 0 "imageID"] (fingerprint/other-image)]]]
+                        [[capture/config-path "data" "workers"] "8"]
+                        [[inventory/pods-path "items" 0 "status" "containerStatuses" 0 "imageID"] (fingerprint/other-image)]]]
     (fixtures/with-executable (partial check-initial-drift path value))))
 
 (deftest ^{:stratum 2} commit-time-drift-retains-linked-observations-before-returning-the-failed-transaction-test

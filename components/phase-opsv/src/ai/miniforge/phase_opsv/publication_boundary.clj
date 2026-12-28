@@ -11,9 +11,9 @@
 
 (defn ^{:stratum 0} call-with-exception-handling [output operation]
   (try+ (operation)
-       (catch anomaly/any-anomaly? failure
-         (assoc-in failure [:anomaly/data :opsv/phase-output] output))
-       (catch InterruptedException _
-         (let [result (model/failure output :interrupted)] (.interrupt (Thread/currentThread)) result))
-       (catch Error _ (assoc (model/failure output :fatal-publication-error) :anomaly/type :fatal))
-       (catch Object _ (model/failure output :publication-exception))))
+        (catch anomaly/any-anomaly? failure
+          (assoc-in failure [:anomaly/data :opsv/phase-output] output))
+        (catch InterruptedException _
+          (let [result (model/failure output :interrupted)] (.interrupt (Thread/currentThread)) result))
+        (catch Error _ (assoc (model/failure output :fatal-publication-error) :anomaly/type :fatal))
+        (catch Object _ (model/failure output :publication-exception))))

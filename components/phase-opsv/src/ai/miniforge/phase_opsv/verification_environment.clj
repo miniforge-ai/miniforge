@@ -37,13 +37,13 @@
     (if (not= target (:runtime/target observed))
       (failure/mismatch :target-mismatch target (:runtime/target observed))
       (comparison/compare-observation
-        (cond-> {:comparison/pin pin
-                 :comparison/expected-hash expected-hash
-                 :comparison/binding binding
-                 :comparison/stage stage
-                 :comparison/observed (:environment-fingerprint observed)}
-          (contains? observed :comparison/replica-observations)
-          (assoc :comparison/replica-observations (:comparison/replica-observations observed)))))))
+       (cond-> {:comparison/pin pin
+                :comparison/expected-hash expected-hash
+                :comparison/binding binding
+                :comparison/stage stage
+                :comparison/observed (:environment-fingerprint observed)}
+         (contains? observed :comparison/replica-observations)
+         (assoc :comparison/replica-observations (:comparison/replica-observations observed)))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

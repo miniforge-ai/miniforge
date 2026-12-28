@@ -37,6 +37,10 @@
       (is (= :anomalies/incorrect (:anomaly/category result)))
       (is (some? (:errors result))))))
 
+(deftest ^{:stratum 0} connector-says-it-writes-a-whole-output
+  (testing "a recovery asks this before it leaves records out of a publish"
+    (is (true? (connector/whole-output? (iface/create-pipeline-output-connector))))))
+
 (deftest ^{:stratum 0} publish-missing-handle-returns-anomaly
   (testing "publish returns anomaly data when the output handle is unknown"
     (let [result (impl/do-publish "missing-output-handle" [{:id 1}] {})]

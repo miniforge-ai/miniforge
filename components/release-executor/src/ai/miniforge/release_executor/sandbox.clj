@@ -37,6 +37,7 @@
    [ai.miniforge.release-executor.pr-lookup :as pr-lookup]
    [ai.miniforge.release-executor.result :as result]
    [ai.miniforge.release-executor.sandbox.commands :as commands]
+   [ai.miniforge.release-executor.timeouts-config :as timeouts-config]
    [ai.miniforge.redaction.interface :as redaction]
    [clojure.string :as str]))
 
@@ -99,17 +100,6 @@
               (result/shell-success {:sha (dag/ls-remote-sha (str/trim (:output r "")) branch)})
               r))))))
 
-(defn ^{:stratum 0} find-pr!
-  "Look up the PR `branch` already has, in any state, via gh in the sandbox
-   (see pr-lookup). Optional exec-opts supports :env for GH_TOKEN. Returns
-   {:success? true :pr pr-or-nil}, or the failed command's result."
-  [executor env-id branch exec-opts]
-  (or (commands/validate-safe-branch-name branch)
-      (let [r (commands/exec! executor env-id (pr-lookup/lookup-argv branch) exec-opts)]
-        (if (result/succeeded? r)
-          (result/shell-success {:pr (pr-lookup/parse-lookup (:output r))})
-          r))))
-
 (defn ^{:stratum 0} stage-files!
   "Stage files in the sandbox container. Returns a shell failure result if
    any path is unsafe (see validate-safe-container-path) — an unvalidated
@@ -153,25 +143,25 @@
     guard
     (let [checkout-r (commands/exec! executor env-id
                                      (str "git checkout -b " branch-name))]
-    (if (result/succeeded? checkout-r)
-      (result/shell-success {:branch branch-name :base-branch base-branch})
-      (let [exists?  (result/succeeded?
-                      (commands/exec! executor env-id ["git" "rev-parse" "--verify" "--quiet"
-                                                       (str "refs/heads/" branch-name)]))
-            holds?   (and exists?
-                          (result/succeeded?
-                           (commands/exec! executor env-id ["git" "merge-base" "--is-ancestor"
-                                                            "HEAD" branch-name])))
-            checkout (when holds? (commands/exec! executor env-id ["git" "checkout" branch-name]))]
-        (cond
-          (not exists?) (result/shell-failure (str "Failed to create branch: " (:error checkout-r))
-                                              {:branch nil})
-          (not holds?)  (result/shell-failure (msg/t :branch/diverged {:branch branch-name})
-                                              {:branch nil})
-          (result/succeeded? checkout)
-          (result/shell-success {:branch branch-name :base-branch base-branch :reused? true})
-          :else (result/shell-failure (str "Failed to check out branch: " (:error checkout))
-                                      {:branch nil})))))))
+      (if (result/succeeded? checkout-r)
+        (result/shell-success {:branch branch-name :base-branch base-branch})
+        (let [exists?  (result/succeeded?
+                        (commands/exec! executor env-id ["git" "rev-parse" "--verify" "--quiet"
+                                                         (str "refs/heads/" branch-name)]))
+              holds?   (and exists?
+                            (result/succeeded?
+                             (commands/exec! executor env-id ["git" "merge-base" "--is-ancestor"
+                                                              "HEAD" branch-name])))
+              checkout (when holds? (commands/exec! executor env-id ["git" "checkout" branch-name]))]
+          (cond
+            (not exists?) (result/shell-failure (str "Failed to create branch: " (:error checkout-r))
+                                                {:branch nil})
+            (not holds?)  (result/shell-failure (msg/t :branch/diverged {:branch branch-name})
+                                                {:branch nil})
+            (result/succeeded? checkout)
+            (result/shell-success {:branch branch-name :base-branch base-branch :reused? true})
+            :else (result/shell-failure (str "Failed to check out branch: " (:error checkout))
+                                        {:branch nil})))))))
 
 (defn ^{:stratum 0} fetch-branch!
   "Fetch origin/<branch> into the sandbox. `create-branch!` fetches only the
@@ -199,9 +189,9 @@
     (let [r (commands/exec! executor env-id
                             (str "git rev-list --count --right-only origin/" base-branch "...HEAD"))]
       (when (result/succeeded? r)
-      (try
-        (Long/parseLong (str/trim (:output r "0")))
-        (catch NumberFormatException _ nil))))))
+        (try
+          (Long/parseLong (str/trim (:output r "0")))
+          (catch NumberFormatException _ nil))))))
 
 (defn ^{:stratum 0} write-file!
   "Write content to a file inside the sandbox container.
@@ -229,23 +219,29 @@
          ;; A push stopped mid-way may have reached origin: retrying it over
          ;; HTTPS would hide that unknown outcome behind the retry's.
          (if (or (result/succeeded? result) (:timed-out? result) (:interrupted? result))
-       result
-       (if-let [token (get-in opts [:env "GH_TOKEN"])]
-         (let [url-r (commands/exec! executor env-id "git remote get-url origin" opts)
-               remote-url (when (result/succeeded? url-r) (str/trim (get url-r :output "")))]
-           (if-let [auth-env (commands/token-auth-env remote-url token)]
-             (commands/exec! executor env-id (str "git push -u origin " branch-name)
-                             (update opts :env merge auth-env))
-             result))
-         result))))))
+           result
+           (if-let [token (get-in opts [:env "GH_TOKEN"])]
+             (let [url-r (commands/exec! executor env-id "git remote get-url origin" opts)
+                   remote-url (when (result/succeeded? url-r) (str/trim (get url-r :output "")))]
+               (if-let [auth-env (commands/token-auth-env remote-url token)]
+                 (commands/exec! executor env-id (str "git push -u origin " branch-name)
+                                 (update opts :env merge auth-env))
+                 result))
+             result))))))
 
 (defn- ^{:stratum 0} look-up-head
-  "pr-lookup/head-from-lookups for the branch checked out in the sandbox.
-   The git reads take `exec-opts` without its :env, so they run where gh
-   will run and without the token."
-  [executor env-id exec-opts]
-  (let [opts (dissoc exec-opts :env)]
-    (pr-lookup/head-from-lookups (commands/exec! executor env-id pr-lookup/branch-argv opts)
+  "pr-lookup/head-from-lookups for `head-branch`, else for the branch
+   checked out in the sandbox. The git reads take `exec-opts` without its
+   :env, so they run where gh will run and without the token. Each reads
+   config, which a FIFO can hold with no end, so it stops at the deadline
+   for a config listing, or at a shorter :timeout-ms the caller sets."
+  [executor env-id head-branch exec-opts]
+  (let [limit (get timeouts-config/timeouts :release-executor/config-list-timeout-ms)
+        opts  (-> (dissoc exec-opts :env)
+                  (update :timeout-ms #(if (and % (pos? %)) (min % limit) limit)))]
+    (pr-lookup/head-from-lookups (if head-branch
+                                   (result/shell-success {:output head-branch})
+                                   (commands/exec! executor env-id pr-lookup/branch-argv opts))
                                  (commands/exec! executor env-id pr-lookup/push-url-argv opts))))
 
 (defn ^{:stratum 0} diff-stats-range
@@ -280,6 +276,22 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} find-pr!
+  "Look up the PR `branch` already has, in any state, via gh in the sandbox
+   (see pr-lookup). Only a PR from the repository origin pushes to counts
+   (`look-up-head`): another fork's PR from a branch of the same name is
+   not this release's. Optional exec-opts supports :env for GH_TOKEN.
+   Returns {:success? true :pr pr-or-nil}, or the failed command's result.
+   A stopped lookup of the head is that result, and gh does not run."
+  [executor env-id branch exec-opts]
+  (or (commands/validate-safe-branch-name branch)
+      (let [{:keys [stopped repository]} (look-up-head executor env-id branch exec-opts)]
+        (or stopped
+            (let [r (commands/exec! executor env-id (pr-lookup/lookup-argv branch) exec-opts)]
+              (if (result/succeeded? r)
+                (result/shell-success {:pr (pr-lookup/parse-lookup repository (:output r))})
+                r))))))
+
 (defn ^{:stratum 1} create-pr!
   "Create a pull request using gh CLI inside the sandbox container.
    Optional exec-opts supports :env for GH_TOKEN injection.
@@ -305,7 +317,7 @@
   ([executor env-id {:keys [title body base-branch]} exec-opts]
    (let [base (or base-branch "main")]
      (or (commands/validate-safe-branch-name base)
-         (let [{:keys [stopped branch head]} (look-up-head executor env-id exec-opts)]
+         (let [{:keys [stopped branch head]} (look-up-head executor env-id nil exec-opts)]
            (or stopped
                (some-> branch commands/validate-safe-branch-name)
                (let [escaped-title (str/replace (redaction/redact title) "'" "'\\''")

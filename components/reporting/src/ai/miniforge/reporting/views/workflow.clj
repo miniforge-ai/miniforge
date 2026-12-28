@@ -79,7 +79,7 @@
           header-section (str/join "\n"
                                    [(str "ID:      " (:id header))
                                     (str "Status:  " (fmt/ansi (fmt/status-color (:status header))
-                                                                (name (:status header))))
+                                                               (name (:status header))))
                                     (str "Phase:   " (name (:phase header)))
                                     (str "Created: " (:created-at header))
                                     (str "Updated: " (:updated-at header))])
@@ -102,7 +102,7 @@
                                  [(str "Description: " (:description current-task "N/A"))
                                   (str "Agent:       " (:agent current-task "N/A"))
                                   (str "Status:      " (fmt/ansi (fmt/status-color (:status current-task))
-                                                                  (name (:status current-task :unknown))))])
+                                                                 (name (:status current-task :unknown))))])
 
           ;; Artifacts section
           artifacts-section (if (empty? artifacts)
@@ -138,19 +138,19 @@
   ;; Test workflow detail rendering
   (println (render-workflow-detail
             {:header {:id #uuid "12345678-1234-1234-1234-123456789012"
-                     :status :running
-                     :phase :implement
-                     :created-at 1234567890000
-                     :updated-at 1234567890000}
+                      :status :running
+                      :phase :implement
+                      :created-at 1234567890000
+                      :updated-at 1234567890000}
              :timeline [{:phase :spec :status :completed :started-at 100 :completed-at 200}
-                       {:phase :plan :status :completed :started-at 200 :completed-at 300}
-                       {:phase :implement :status :running :started-at 300 :completed-at nil}]
+                        {:phase :plan :status :completed :started-at 200 :completed-at 300}
+                        {:phase :implement :status :running :started-at 300 :completed-at nil}]
              :current-task {:description "Implement feature"
-                           :agent :implementer
-                           :status :running}
+                            :agent :implementer
+                            :status :running}
              :artifacts [{:id #uuid "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
-                         :type :code
-                         :created-at 1234567890000}]
+                          :type :code
+                          :created-at 1234567890000}]
              :logs []}))
 
   (println (render-workflow-detail nil))

@@ -101,7 +101,7 @@
 
     :train-view
     (let [prs (vec (sort-by :pr/merge-order
-                     (get-in model [:detail :selected-train :train/prs] [])))]
+                            (get-in model [:detail :selected-train :train/prs] [])))]
       (pr-id (item-at model prs idx)))
 
     :repo-manager

@@ -130,8 +130,8 @@
   (io/make-parents (io/file log-file))
   (io/make-parents (io/file pid-file))
   (let [builder (doto (ProcessBuilder. ^java.util.List
-                                       (into ["/bin/sh" "-c" spawn-script "sh" (str log-file) (str pid-file)]
-                                             argv))
+                       (into ["/bin/sh" "-c" spawn-script "sh" (str log-file) (str pid-file)]
+                             argv))
                   (.directory (io/file dir)))
         process (.start builder)
         out (slurp (.getInputStream process))]
@@ -154,7 +154,7 @@
     (cond
       (= (str (:resume/intervention-id plan)) (:resume/intervention-id prior)) prior
       (records/launch-running? prior timeout-ms) (records/failure :conflict :resume-in-flight
-                                                       {:resume/pid (:resume/pid prior)})
+                                                                  {:resume/pid (:resume/pid prior)})
       (and latest (not= latest workflow-id)) (records/failure :conflict :resume-superseded
                                                               {:resume/latest-attempt latest})
       (some records/target-live? (cons root (:resume/attempts prior)))

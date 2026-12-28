@@ -208,8 +208,8 @@
   (testing "fetch-pr-diff invokes `gh pr diff <number> --repo <repo>`"
     (let [captured (atom nil)]
       (with-redefs [process/shell (fn [_opts & args]
-                                 (reset! captured (vec args))
-                                 (mock-sh-success "patch"))]
+                                    (reset! captured (vec args))
+                                    (mock-sh-success "patch"))]
         (github/fetch-pr-diff "owner/repo" 42)
         (is (= ["gh" "pr" "diff" "42" "--repo" "owner/repo"] @captured))))))
 
@@ -217,8 +217,8 @@
   (testing "fetch-pr-detail invokes `gh pr view <number> --repo <repo> --json title,body,labels,files`"
     (let [captured (atom nil)]
       (with-redefs [process/shell (fn [_opts & args]
-                                 (reset! captured (vec args))
-                                 (mock-sh-success sample-detail-json))]
+                                    (reset! captured (vec args))
+                                    (mock-sh-success sample-detail-json))]
         (github/fetch-pr-detail "owner/repo" 42)
         (let [args @captured]
           (is (= "gh" (nth args 0)))

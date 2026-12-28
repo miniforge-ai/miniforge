@@ -78,7 +78,7 @@
                      :test-type (:test/type tests)
                      :assertions (:test/assertions-count tests)
                      :cases (:test/cases-count tests)}
-                    (usage/total [normalized])))
+    (usage/total [normalized])))
 
 (defn ^{:stratum 0} test-summary
   [artifact]

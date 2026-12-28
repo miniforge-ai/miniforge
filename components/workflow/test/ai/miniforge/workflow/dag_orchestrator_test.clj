@@ -659,7 +659,7 @@
     (let [deps           [id-a id-b]
           task-def       (make-task-def id-c "Downstream task" deps)
           release-result {:result {:output {:workflow/pr-info {:pr-number 42
-                                                                :branch "task-c"}}}}
+                                                               :branch "task-c"}}}}
           result         {:execution/phase-results {:release release-result}}
           pr-info        (dag-orch/extract-pr-info-from-result result task-def)]
       (is (= deps (:deps pr-info))

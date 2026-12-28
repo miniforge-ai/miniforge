@@ -65,7 +65,7 @@
       (with-redefs [pr-cache/persist-policy-result!
                     (fn [pr-id result prs] (reset! persisted {:pr-id pr-id :result result :prs prs}))]
         (let [result (iface/handle-cache-policy-result
-                       {:pr-id ["r" 1] :result {:passed? true} :prs [{:pr/repo "r"}]})]
+                      {:pr-id ["r" 1] :result {:passed? true} :prs [{:pr/repo "r"}]})]
           (is (nil? result))
           (is (= ["r" 1] (:pr-id @persisted)))
           (is (= {:passed? true} (:result @persisted))))))))
@@ -77,7 +77,7 @@
       (with-redefs [pr-cache/persist-risk-triage!
                     (fn [risk-map prs] (reset! persisted {:risk-map risk-map :prs prs}))]
         (let [result (iface/handle-cache-risk-triage
-                       {:risk-map {["r" 1] {:level :high}} :prs [{:pr/repo "r"}]})]
+                      {:risk-map {["r" 1] {:level :high}} :prs [{:pr/repo "r"}]})]
           (is (nil? result))
           (is (= {["r" 1] {:level :high}} (:risk-map @persisted))))))))
 
@@ -211,16 +211,16 @@
   (testing ":cache-policy-result routes correctly and returns nil"
     (with-redefs [pr-cache/persist-policy-result! (fn [_ _ _] nil)]
       (is (nil? (iface/dispatch-effect nil {:type :cache-policy-result
-                                             :pr-id ["r" 1]
-                                             :result {:passed? true}
-                                             :prs []}))))))
+                                            :pr-id ["r" 1]
+                                            :result {:passed? true}
+                                            :prs []}))))))
 
 (deftest ^{:stratum 0} dispatch-effect-routes-cache-risk-triage-test
   (testing ":cache-risk-triage routes correctly and returns nil"
     (with-redefs [pr-cache/persist-risk-triage! (fn [_ _] nil)]
       (is (nil? (iface/dispatch-effect nil {:type :cache-risk-triage
-                                             :risk-map {}
-                                             :prs []}))))))
+                                            :risk-map {}
+                                            :prs []}))))))
 
 (deftest ^{:stratum 0} dispatch-effect-unknown-returns-nil-test
   (testing "unknown effect type returns nil"
@@ -377,8 +377,8 @@
                     llm/get-content (fn [_] llm-response)
                     iface/fleet-triage-system-prompt (fn [] "system prompt")]
         (let [m (iface/handle-fleet-risk-triage
-                  {:pr-summaries [{:id ["acme/app" 42] :summary "s1"}
-                                  {:id ["other/lib" 7] :summary "s2"}]})]
+                 {:pr-summaries [{:id ["acme/app" 42] :summary "s1"}
+                                 {:id ["other/lib" 7] :summary "s2"}]})]
           (is (= :msg/fleet-risk-triaged (msg-type m)))
           (let [assessments (:assessments (msg-payload m))]
             (is (= 2 (count assessments)))
@@ -412,8 +412,8 @@
                   iface/fleet-triage-system-prompt (fn [] "prompt")]
       (let [_ids [["a/b" 1] ["c/d" 2]]
             m (iface/handle-fleet-risk-triage
-                {:pr-summaries [{:id ["a/b" 1] :summary "s1"}
-                                {:id ["c/d" 2] :summary "s2"}]})]
+               {:pr-summaries [{:id ["a/b" 1] :summary "s1"}
+                               {:id ["c/d" 2] :summary "s2"}]})]
         (is (= :msg/fleet-risk-triaged (msg-type m)))
         (let [assessments (:assessments (msg-payload m))]
           (is (= 2 (count assessments)))
@@ -450,7 +450,7 @@
   (testing ":browse-repos routes correctly"
     (with-redefs [persistence-pr/browse-repos (fn [_opts] {:repos []})]
       (let [m (iface/dispatch-effect nil {:type :browse-repos :owner "acme"
-                                           :provider :github :limit 10 :source :browse})]
+                                          :provider :github :limit 10 :source :browse})]
         (is (= :msg/repos-browsed (msg-type m)))))))
 
 (deftest ^{:stratum 1} dispatch-effect-routes-evaluate-policy-test
@@ -458,8 +458,8 @@
     (with-redefs [persistence-pr/load-policy-packs (fn [] [])
                   policy-pack/evaluate-external-pr (fn [_ _] {:evaluation/passed? true})]
       (let [m (iface/dispatch-effect nil {:type :evaluate-policy
-                                           :pr (make-pr "r" 1)
-                                           :pr-id ["r" 1]})]
+                                          :pr (make-pr "r" 1)
+                                          :pr-id ["r" 1]})]
         (is (= :msg/policy-evaluated (msg-type m)))))))
 
 (deftest ^{:stratum 1} dispatch-effect-routes-batch-evaluate-policy-test
@@ -467,7 +467,7 @@
     (with-redefs [persistence-pr/load-policy-packs (fn [] [])
                   policy-pack/evaluate-external-pr (fn [_ _] {:evaluation/passed? true})]
       (let [m (iface/dispatch-effect nil {:type :batch-evaluate-policy
-                                           :prs [(make-pr "r" 1)]})]
+                                          :prs [(make-pr "r" 1)]})]
         (is (= :msg/review-completed (msg-type m)))))))
 
 (deftest ^{:stratum 1} dispatch-effect-routes-review-prs-test

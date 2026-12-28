@@ -65,8 +65,8 @@
   [stream workflow-id]
   (->> dependency-event-types
        (mapcat #(collectors/collect-event-stream-events stream
-                                             {:workflow-id workflow-id
-                                              :event-type %}))
+                                                        {:workflow-id workflow-id
+                                                         :event-type %}))
        (reduce (fn [projection event]
                  (if-let [entry (canonical-dependency-entry (:dependency/id event) event)]
                    (assoc projection (:dependency/id entry) entry)

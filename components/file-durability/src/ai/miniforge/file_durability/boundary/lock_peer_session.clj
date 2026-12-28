@@ -35,13 +35,13 @@
 (defn ^{:stratum 2} completed? [expected-runtime location limits]
   (try+
     (and (= expected-runtime (name (protocol/runtime-kind)))
-      (let [until (deadline/after-ms (:lock/timeout-ms limits))
-            root (fs/path location)
-            _protected (directory/existing! (io/file location))]
-        (and (published? root)
-             (deadline/live? until)
-             (exercise-locks! root until (:lock/poll-interval-ms limits))
-             (published? root))))
+         (let [until (deadline/after-ms (:lock/timeout-ms limits))
+               root (fs/path location)
+               _protected (directory/existing! (io/file location))]
+           (and (published? root)
+                (deadline/live? until)
+                (exercise-locks! root until (:lock/poll-interval-ms limits))
+                (published? root))))
     (catch InterruptedException _ (.interrupt (Thread/currentThread)) false)
     (catch Object _ false)))
 

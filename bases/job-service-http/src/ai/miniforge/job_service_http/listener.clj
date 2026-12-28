@@ -28,12 +28,12 @@
 
 (defn- ^{:stratum 0} start-server [handler {:keys [host port max-body-bytes max-header-line-bytes]}]
   (try+
-   (http/run-server handler {:ip host :port port :max-body max-body-bytes :max-line max-header-line-bytes
-                             :server-header nil :legacy-return-value? false})
-   (catch Error _ (throw+))
-   (catch InterruptedException _ (.interrupt (Thread/currentThread)) (throw+))
-   (catch Object _
-     (config/fault :anomalies.job-service-http/listen-failed :config/listen-failed))))
+    (http/run-server handler {:ip host :port port :max-body max-body-bytes :max-line max-header-line-bytes
+                              :server-header nil :legacy-return-value? false})
+    (catch Error _ (throw+))
+    (catch InterruptedException _ (.interrupt (Thread/currentThread)) (throw+))
+    (catch Object _
+      (config/fault :anomalies.job-service-http/listen-failed :config/listen-failed))))
 
 (defn- ^{:stratum 0} stop-fn [server shutdown-wait-ms]
   (let [stopping (delay (http/server-stop! server {:timeout shutdown-wait-ms}))]

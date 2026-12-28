@@ -208,17 +208,17 @@
           (let [interval (min (* 2 interval) max-slow-lookup-polls)]
             (swap! runs assoc-in [:ignored wf-id] {:next-poll (+ poll interval) :interval interval}))))
       (doseq [[wf-id {:keys [tries events] :or {tries 0}}] (:waiting @runs)]
-      (if-let [row (start-row events-dir wf-id)]
-        (release! dispatch-fn runs wf-id row)
-        (cond
-          (< (inc tries) max-bootstrap-attempts)
-          (swap! runs assoc-in [:waiting wf-id :tries] (inc tries))
-          (some (comp lifecycle-types :event/type) events)
-          (release! dispatch-fn runs wf-id (msg/workflow-added wf-id nil nil))
-          :else
-          (swap! runs #(-> % (update :waiting dissoc wf-id)
-                           (assoc-in [:ignored wf-id] {:next-poll (+ poll slow-lookup-polls)
-                                                       :interval  slow-lookup-polls}))))))
+        (if-let [row (start-row events-dir wf-id)]
+          (release! dispatch-fn runs wf-id row)
+          (cond
+            (< (inc tries) max-bootstrap-attempts)
+            (swap! runs assoc-in [:waiting wf-id :tries] (inc tries))
+            (some (comp lifecycle-types :event/type) events)
+            (release! dispatch-fn runs wf-id (msg/workflow-added wf-id nil nil))
+            :else
+            (swap! runs #(-> % (update :waiting dissoc wf-id)
+                             (assoc-in [:ignored wf-id] {:next-poll (+ poll slow-lookup-polls)
+                                                         :interval  slow-lookup-polls}))))))
       (doseq [[wf-id tries] (:refresh @runs)]
         (if-let [row (start-row events-dir wf-id)]
           (do (dispatch-fn (msg/workflow-named wf-id (:name (second row))))

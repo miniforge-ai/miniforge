@@ -23,7 +23,7 @@
     (if-not (valid-arguments? [ctx input])
       (anomaly/anomaly :invalid-input (msg/ts :load/invalid-cleanup-request) {})
       (anomaly/let-ok [admitted (retained/read! ctx (:recovery/input input) (:recovery/artifact-ref input))
-                      owned (quiescence/read! (:ownership/runtime input) (:recovery/plan admitted))]
+                       owned (quiescence/read! (:ownership/runtime input) (:recovery/plan admitted))]
         (model/prepare ctx input (:recovery/plan admitted) owned)))))
 
 (comment ::reuse-the-closed-recovery-reference-runtime-and-new-effect-id-input-contract)

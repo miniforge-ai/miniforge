@@ -50,13 +50,13 @@
   "The validated settings in a single EDN value, or a startup fault."
   [source]
   (try+
-   (let [value (read-settings source)]
-     (if (m/validate Settings value)
-       value
-       (refusal/refusal :fault :anomalies.job-runner/invalid-settings {})))
-   (catch Object _
-     (refusal/on-throw &throw-context
-                       (constantly (refusal/refusal :fault :anomalies.job-runner/unreadable-settings {}))))))
+    (let [value (read-settings source)]
+      (if (m/validate Settings value)
+        value
+        (refusal/refusal :fault :anomalies.job-runner/invalid-settings {})))
+    (catch Object _
+      (refusal/on-throw &throw-context
+                        (constantly (refusal/refusal :fault :anomalies.job-runner/unreadable-settings {}))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

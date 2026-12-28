@@ -202,7 +202,7 @@
     (let [review-feedback [{:type :blocking :message "Missing error handling for nil input"}]
           ctx {:execution/input {:description "test task" :title "test"}
                :execution/phase-results {:review {:result {:output {:review/decision :changes-requested
-                                                                     :review/feedback review-feedback}}}}
+                                                                    :review/feedback review-feedback}}}}
                :execution/errors []
                :execution/response-chain {:operation :test :succeeded? true}
                :execution/artifacts []
@@ -221,7 +221,7 @@
   (testing "review feedback from :review/issues path also works"
     (let [issues [{:severity :warning :message "Consider using protocols"}]
           ctx {:execution/phase-results {:review {:result {:output {:review/decision :changes-requested
-                                                                     :review/issues issues}}}}}
+                                                                    :review/issues issues}}}}}
           feedback (or (get-in ctx [:execution/phase-results :review :result :output :review/feedback])
                        (get-in ctx [:execution/phase-results :review :result :output :review/issues]))]
       (is (= issues feedback)

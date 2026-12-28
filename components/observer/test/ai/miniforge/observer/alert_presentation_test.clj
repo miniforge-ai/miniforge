@@ -25,7 +25,7 @@
 
 (deftest ^{:stratum 1} caller-template-keeps-original-data-vocabulary
   (let [custom (assoc (rule :phase-gap) :alert/severity :critical
-                     :alert/message-template "{{gap-ms}}/{{missing}}")
+                      :alert/message-template "{{gap-ms}}/{{missing}}")
         result (presentation/alert custom {:gap-ms 12})]
     (is (= "12/" (:alert/message result)))
     (is (= :critical (:alert/severity result)))))

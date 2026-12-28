@@ -29,13 +29,18 @@
    the model's."
   "API rate limit exceeded")
 
+(def ^{:stratum 0} killed-exit
+  "The exit code of a run SIGKILL ended, as an out-of-memory kill does: 128 plus 9."
+  137)
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} error-for
-  "The gate error for a linter whose run ended with OUTCOME."
-  [outcome]
-  (sut/run-error {:id :x :command ["x"]} ["a.clj"]
-                 {:outcome outcome :exit 1 :out printed :err "" :timeout-ms 1000}))
+  "The gate error for a linter whose run ended with OUTCOME, exiting EXIT."
+  ([outcome] (error-for outcome 1))
+  ([outcome exit]
+   (sut/run-error sut/lint-kind {:id :x :command ["x"]} ["a.clj"]
+                  {:outcome outcome :exit exit :out printed :err "" :timeout-ms 1000})))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -48,6 +53,15 @@
         (is (str/includes? unfinished said))
         (is (not (str/includes? unfinished printed)))
         (is (str/includes? message printed) "the message still shows the output")))))
+
+(deftest ^{:stratum 2} test-a-linter-a-signal-ended-is-marked
+  (testing "given an exit a signal ended → marked, with the exit and not the output"
+    (let [{:keys [message] :check/keys [unfinished]} (error-for :exited killed-exit)]
+      (is (str/includes? unfinished (str killed-exit)))
+      (is (not (str/includes? unfinished printed)))
+      (is (str/includes? message printed) "the message still shows the output")))
+  (testing "given the exit just below a signal's → its findings are the code's"
+    (is (nil? (:check/unfinished (error-for :exited (dec sut/first-signal-exit)))))))
 
 (deftest ^{:stratum 2} test-a-linter-that-reported-is-not-marked
   (doseq [outcome [:exited :overflowed]]

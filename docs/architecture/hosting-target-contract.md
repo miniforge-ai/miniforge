@@ -303,16 +303,31 @@ Where miniforge sends the events it must keep outside its own process.
    criterion per check. A check is `:status/pass`, `:status/fail` or
    `:status/unrun`. Only a pass counts. A need without an adapter, and a
    check that did not run, are unrun and keep the gate from passing.
-6. A need whose fixture the suite does not run yet has one unrun criterion,
-   so no target passes before the suite covers every need. Today it runs
-   the fixtures for the ledger store, publication storage, key custody and
-   the audit sink. The cluster, the image registry and the artifact store
-   are still to join.
+6. The suite runs the fixture of every need. The local target names no
+   adapter for two of them, so they are unrun there. The image registry's
+   `registry-gateway` needs a registry to stand in front of, and the
+   cluster needs a cluster.
 7. Each result names its adapter, and records whether that is a miniforge
    local adapter or the target owner's. A run against local adapters
    qualifies the local target only.
 8. A target missing a required grant, or granting a forbidden one, fails
    with that need and that check named: `:key-custody/key-export-refused`.
+
+### The cluster in a target file
+
+The adapter `ai.miniforge.hosting-target.local/cluster` is miniforge's Kubernetes provider.
+Its settings name a cluster with the `:cluster/*` keys that the next section describes.
+The fixture runs three suites as the provider's account:
+
+1. The provider contract, at each isolation level the settings offer.
+2. The refusal checks.
+3. The egress checks, at each isolation level, and on hosted worker
+   placements when the settings have worker egress.
+
+A check passes when it passed in every run of every suite that has it. Its
+detail names those runs, and no address or role. When the settings are not
+valid, or the kubeconfig does not name `:cluster/server`, nothing runs and
+every check fails with that reason.
 
 ### Owner-run cluster confinement and egress
 

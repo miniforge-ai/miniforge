@@ -84,7 +84,7 @@
               :on-chunk         on-chunk
               :effective-system effective-system-prompt
               :retry-prompt     (impl-prompt/submission-retry-prompt (impl-prompt/task->text input)
-                                                         (:content normalized))
+                                                                     (:content normalized))
               :mcp-opts-fn      (fn [session]
                                   (let [budget-usd      (budget/resolve-cost-budget-usd
                                                          :implementer config context)
@@ -122,7 +122,7 @@
         (log/warn logger :implementer :implementer/llm-max-turns-exceeded
                   {:data {:num-turns       (:num-turns recovery-response)
                           :tool-call-count (get recovery-response :tool-call-count
-                                               (count (get recovery-response :tools-called [])))
+                                                (count (get recovery-response :tools-called [])))
                           :tools-called    (get recovery-response :tools-called [])
                           :partial-file-count (count partial-files)
                           :partial-files   partial-files
@@ -149,7 +149,7 @@
         ;; A refused recovery session stays a refusal: the caller builds the
         ;; turn's error from it, so the refusal's type reaches the curator.
         (if (or (:structured-artifact recovered)
-                (artifact-session/allowlist-refused? recovery-response)
+                (artifact-session/session-refused? recovery-response)
                 (:parsed-content recovered)
                 (:derived-artifact recovered))
           (assoc recovered
@@ -177,7 +177,7 @@
                 pre-session-snapshot session-mode]}
         (artifact-session/with-session context
           #(impl-session/invoke-implementer-session % llm-client user-prompt effective-system-prompt
-                                       config context on-chunk existing-files working-dir))
+                                                    config context on-chunk existing-files working-dir))
         response llm-result
         ;; Checked once, before any git command reads what the session
         ;; wrote; a stopped turn collects nothing and runs no recovery
@@ -198,9 +198,9 @@
         ;; guard the container-promotion precedence below would promote
         ;; the partial files on disk.
         cut-by-max-turns? (llm/max-turns-cut? response)
-        ;; A Cursor allowlist refusal is terminal: Cursor never ran, so
+        ;; A session refusal is terminal: the agent CLI never ran, so
         ;; nothing in the working tree is this turn's work to fall back on.
-        refused? (artifact-session/allowlist-refused? response)
+        refused? (artifact-session/session-refused? response)
         file-artifact (when-not refused?
                         (impl-collect/collect-session-artifact context
                                                                session-mode
@@ -517,10 +517,10 @@
   (def impl (create-implementer))
 
   (specialized/invoke impl
-               {:language "clojure"
-                :suggested-path "src/ai/miniforge/auth/login.clj"}
-               {:task/description "Implement user login with email verification"
-                :task/type :implement})
+                      {:language "clojure"
+                       :suggested-path "src/ai/miniforge/auth/login.clj"}
+                      {:task/description "Implement user login with email verification"
+                       :task/type :implement})
 
   (impl-code/validate-code-artifact
    {:code/id (random-uuid)
@@ -529,8 +529,8 @@
                   :action :create}]})
 
   (impl-code/code-summary {:code/id (random-uuid)
-                 :code/files [{:path "a.clj" :content "" :action :create}
-                              {:path "b.clj" :content "" :action :modify}]
-                 :code/language "clojure"})
+                           :code/files [{:path "a.clj" :content "" :action :create}
+                                        {:path "b.clj" :content "" :action :modify}]
+                           :code/language "clojure"})
 
   :leave-this-here)

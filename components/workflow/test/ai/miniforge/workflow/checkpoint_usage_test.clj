@@ -36,7 +36,7 @@
     (run-dir! root 40)
     (run-dir! root 90)
     (doto (io/file (str root) "not-a-run") (.mkdirs)
-      (.setLastModified (- (System/currentTimeMillis) (* 400 day-ms))))
+          (.setLastModified (- (System/currentTimeMillis) (* 400 day-ms))))
     (let [usage (workflow/checkpoint-usage {:checkpoint/root (str root)})]
       (is (= {:runs 3 :older 2 :oldest-days 90 :max-age-days 30}
              (dissoc usage :checkpoint/root)))

@@ -98,7 +98,7 @@
       (testing "payload"
         (is (= :scanning          (:etl/failure-stage event)))
         (is (= "Prompt injection detected in source file"
-                                  (:etl/failure-reason event)))
+               (:etl/failure-reason event)))
         (is (= error-details      (:etl/error-details event)))))))
 
 (deftest etl-failed-event-supports-all-failure-stages

@@ -85,7 +85,7 @@
       (spit (io/file dir "corrupt.edn") body :encoding "UTF-8")
       (is (anomaly/anomaly? (grant/breach-history dir)))
       (is (false? (grant/eligible? dir "agent:x" :effect/spend
-                                  {:constraint/max-cost-usd 1.0}))))))
+                                   {:constraint/max-cost-usd 1.0}))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -142,7 +142,7 @@
                                   (breach-observation) later)))
     (is (anomaly/anomaly? (grant/breach-history blocking-file)))
     (is (false? (grant/eligible? blocking-file "agent:x" :effect/spend
-                                {:constraint/max-cost-usd 1.0})))
+                                 {:constraint/max-cost-usd 1.0})))
     (is (grant/active? g later))))
 
 (deftest ^{:stratum 2} revoke-for-cause-ends-the-grant-and-remembers-test

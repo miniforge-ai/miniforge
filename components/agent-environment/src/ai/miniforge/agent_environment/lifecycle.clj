@@ -221,13 +221,13 @@
         decision (when-not (or refused (seq failures)) (controller/claim! c request grant-id))]
     (cond
       (anomaly/anomaly? refused) (assoc-in (controller/refuse-anomaly! c subject :environment/acquire refused)
-                                          [:anomaly/data :environment/pre-reservation?] true)
+                                           [:anomaly/data :environment/pre-reservation?] true)
       refused (assoc-in (controller/refuse! c subject :environment/acquire refused [])
                         [:anomaly/data :environment/pre-reservation?] true)
       (seq failures) (assoc-in (controller/refuse! c subject :environment/acquire
                                                    :anomalies.agent-environment/preflight-failed
                                                    (mapv support/failure-step failures))
-                                [:anomaly/data :environment/pre-reservation?] true)
+                               [:anomaly/data :environment/pre-reservation?] true)
       :else (acquisition c acting subject request grant-id decision))))
 
 (defn ^{:stratum 2} readiness
@@ -243,11 +243,11 @@
         run! (fn [backend target entry admitted]
                (let [deadline (lease/->instant (get-in entry [:entry/request :environment/expires-at]))]
                  (anomaly/let-ok [ready (observed c lease target deadline)]
-                 (if (get-in ready [:call/value :readiness/ready?])
-                   (let [id (:entry/grant-id entry)]
-                     (dispatch! id (partial model-deadline c acting lease target id (:admission/id admitted))
-                                backend (partial grant/model-owner-current? store effect-id backend)))
-                   (refusal/reason-anomaly :anomalies.agent-environment/environment-not-ready {})))))
+                   (if (get-in ready [:call/value :readiness/ready?])
+                     (let [id (:entry/grant-id entry)]
+                       (dispatch! id (partial model-deadline c acting lease target id (:admission/id admitted))
+                                  backend (partial grant/model-owner-current? store effect-id backend)))
+                     (refusal/reason-anomaly :anomalies.agent-environment/environment-not-ready {})))))
         admission {:admission/model-effect-id effect-id :admission/model-store-id (:store/id store)}]
     (grant/with-model-owner! store effect-id true
       (fn [backend]
@@ -290,17 +290,18 @@
   (leased c :environment/cancel acting lease (fn [_] (cancellation/stop! c lease false))))
 
 (defn ^{:stratum 2} release!
-  [c acting lease]
-  (let [entry (when (:controller/model-authority c) (controller/entry c (lease/lease-key lease)))
-        prior (:entry/cleanup entry)
-        operation :environment/release]
-    (if (or (lease/released-placement? entry acting lease)
-            (and (= :state/released (:entry/state entry))
-                 (= lease (lease/current-lease entry))
-                 (nil? (admission/tenant-refusal acting (:lease/tenant-id lease)))
-                 (nil? (admission/principal-refusal acting (:entry/request entry)))
-                 (:cleanup/applied? prior) (:cleanup/verified? prior)))
-      (let [result {:call/outcome :outcome/applied}]
-        (controller/finish! c (receipt/lease-subject acting lease) operation
-                            {:call/value result :call/steps [(receipt/step :step/verified :outcome/applied)]}))
-      (leased c operation acting lease #(cleanup/released! c lease %)))))
+  ([c acting lease] (release! c acting lease (constantly true)))
+  ([c acting lease permitted?]
+   (let [entry (when (:controller/model-authority c) (controller/entry c (lease/lease-key lease)))
+         prior (:entry/cleanup entry)
+         operation :environment/release]
+     (if (or (lease/released-placement? entry acting lease)
+             (and (= :state/released (:entry/state entry))
+                  (= lease (lease/current-lease entry))
+                  (nil? (admission/tenant-refusal acting (:lease/tenant-id lease)))
+                  (nil? (admission/principal-refusal acting (:entry/request entry)))
+                  (:cleanup/applied? prior) (:cleanup/verified? prior)))
+       (let [result {:call/outcome :outcome/applied}]
+         (controller/finish! c (receipt/lease-subject acting lease) operation
+                             {:call/value result :call/steps [(receipt/step :step/verified :outcome/applied)]}))
+       (leased c operation acting lease #(cleanup/released! c lease % permitted?))))))

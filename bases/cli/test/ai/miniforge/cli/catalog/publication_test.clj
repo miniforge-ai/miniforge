@@ -46,7 +46,7 @@
                       (when mutate? "(spit \"feature.txt\" \"unreviewed\") (require '[babashka.process :as p]) (p/shell \"git\" \"add\" \"feature.txt\")\n")))
       (.setExecutable (java.io.File. hook) true)
       {:root root :baseline baseline :prepared {:commit-sha (state/execute! root "git" "rev-parse" "HEAD")
-                                               :release-meta {:release/commit-message "Publish reviewed change"}}})))
+                                                :release-meta {:release/commit-message "Publish reviewed change"}}})))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -69,9 +69,9 @@
         foreign-head (state/execute! (:root foreign) "git" "rev-parse" "HEAD")]
     (try
       (binding [process/*defaults* (update process/*defaults* :extra-env merge
-                                          {"GIT_DIR" (str (fs/path (:root foreign) ".git"))
-                                           "GIT_WORK_TREE" (:root foreign)
-                                           "GIT_INDEX_FILE" (str (fs/path (:root foreign) ".git/index"))})]
+                                           {"GIT_DIR" (str (fs/path (:root foreign) ".git"))
+                                            "GIT_WORK_TREE" (:root foreign)
+                                            "GIT_INDEX_FILE" (str (fs/path (:root foreign) ".git/index"))})]
         (is (= (str (fs/canonicalize (:root own))) (state/execute! (:root own) "git" "rev-parse" "--show-toplevel")))
         (state/execute! (:root own) "git" "reset" "--soft" (:baseline own))
         (is (= foreign-head (state/execute! (:root foreign) "git" "rev-parse" "HEAD")))
@@ -85,8 +85,8 @@
         (let [prepared (assoc-in prepared [:release-meta :release/commit-message] "Publish catalog-fixture-secret")
               committed (with-redefs [redaction/redact #(str/replace % "catalog-fixture-secret" "[REDACTED]")]
                           (binding [process/*defaults* (update process/*defaults* :extra-env merge
-                                                              {"GH_TOKEN" "fixture-token" "OPENROUTER_API_KEY" "fixture-key"
-                                                               "GITHUB_OUTPUT" "fixture-output"})]
+                                                               {"GH_TOKEN" "fixture-token" "OPENROUTER_API_KEY" "fixture-key"
+                                                                "GITHUB_OUTPUT" "fixture-output"})]
                             (publication/commit-reviewed-tree! root baseline prepared)))]
           (is (fs/exists? (fs/path root "hook-ran")))
           (is (= "{}" (slurp (str (fs/path root "hook-env")))))

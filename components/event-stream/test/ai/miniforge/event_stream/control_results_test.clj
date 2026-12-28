@@ -61,7 +61,7 @@
 
 (deftest ^{:stratum 1} exceptions-fail-and-fatal-errors-propagate
   (doseq [exception [(ex-info failure-message {:operation :pause})
-                    (Exception. failure-message)]]
+                     (Exception. failure-message)]]
     (let [{:keys [result recorded]} (execute (action) (fn [_] (throw exception)))]
       (is (response/error? result))
       (is (= failure-message (get-in result [:error :message])))

@@ -1,12 +1,17 @@
-;; The :lint gate's two linters (.miniforge/config.edn), without the
+;; The :lint gate's linters (.miniforge/config.edn), without the
 ;; workspace's dependencies. Babashka caches a resolved :local/root
 ;; dependency by its full path, so with the workspace's bb.edn each fresh
-;; checkout would start Java to resolve it, inside the linter's time limit.
-{:paths [".." "../../components/messages/src" "../../components/messages/resources"]
+;; checkout would resolve it again, inside the linter's time limit; before
+;; Babashka 1.13.221 that started Java.
+{:paths [".." "../../components/messages/src" "../../components/messages/resources"
+         "../../components/bb-task-classpath/src" "../../components/bb-task-classpath/resources"]
  :tasks
  {lint:kondo-files {:doc "`bb lint:kondo-files` of the workspace"
                     :requires ([lint])
                     :task (System/exit (lint/kondo-files *command-line-args*))}
   lint:stratum-files {:doc "`bb lint:stratum-files` of the workspace"
                       :requires ([stratum])
-                      :task (stratum/lint-files! *command-line-args*)}}}
+                      :task (stratum/lint-files! *command-line-args*)}
+  lint:bb-classpaths {:doc "`bb check:bb-classpaths` of the workspace, listing only the tasks that fail; ignores its file arguments"
+                      :requires ([ai.miniforge.bb-task-classpath.interface :as task-classpath])
+                      :task (System/exit (task-classpath/check-all! {:report :findings}))}}}

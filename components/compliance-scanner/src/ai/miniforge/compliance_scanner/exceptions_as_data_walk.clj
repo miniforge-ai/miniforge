@@ -65,41 +65,41 @@
   ([acc! file-path boundary? form]
    (visit-form acc! file-path boundary? {} form))
   ([acc! file-path boundary? context form]
-  (cond
-    boundary?
-    acc!
+   (cond
+     boundary?
+     acc!
 
-    (seq? form)
-    (let [head (first form)
-          kind (classify/throw-shaped-form? head)]
-      (cond
-        (and (symbol? head) (contains? classify/skip-walk-heads head))
-        acc!
+     (seq? form)
+     (let [head (first form)
+           kind (classify/throw-shaped-form? head)]
+       (cond
+         (and (symbol? head) (contains? classify/skip-walk-heads head))
+         acc!
 
-        kind
-        (conj! acc! (reader/->violation-record file-path form
-                                               (classify/classify-throw-site form context)
-                                               kind))
+         kind
+         (conj! acc! (reader/->violation-record file-path form
+                                                (classify/classify-throw-site form context)
+                                                kind))
 
-        :else
-        (let [child-context (form-context context form)]
-          (reduce (fn [a child]
-                    (visit-form a file-path boundary? child-context child))
-                  acc!
-                  form))))
+         :else
+         (let [child-context (form-context context form)]
+           (reduce (fn [a child]
+                     (visit-form a file-path boundary? child-context child))
+                   acc!
+                   form))))
 
-    (or (vector? form) (set? form))
-    (reduce (fn [a child] (visit-form a file-path boundary? context child))
-            acc!
-            form)
+     (or (vector? form) (set? form))
+     (reduce (fn [a child] (visit-form a file-path boundary? context child))
+             acc!
+             form)
 
-    (map? form)
-    (reduce (fn [a [k v]]
-              (-> a
-                  (visit-form file-path boundary? context k)
-                  (visit-form file-path boundary? context v)))
-            acc!
-            form)
+     (map? form)
+     (reduce (fn [a [k v]]
+               (-> a
+                   (visit-form file-path boundary? context k)
+                   (visit-form file-path boundary? context v)))
+             acc!
+             form)
 
-    :else
-    acc!)))
+     :else
+     acc!)))

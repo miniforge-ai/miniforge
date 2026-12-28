@@ -35,10 +35,10 @@
 
 (defn ^{:stratum 0} record [ctx output [kind type content-key]]
   (anomaly/let-ok [prepared (reporting/prepare (get output content-key))
-                  prepared (if (and (contains? #{:verification :verification-measurements} kind)
-                                    (contains? (:opsv/verification-protection output) content-key))
-                             (protection/restore prepared (get-in output [:opsv/verification-protection content-key]))
-                             prepared)]
+                   prepared (if (and (contains? #{:verification :verification-measurements} kind)
+                                     (contains? (:opsv/verification-protection output) content-key))
+                              (protection/restore prepared (get-in output [:opsv/verification-protection content-key]))
+                              prepared)]
     (protected/record ctx kind type (:artifact/content prepared) (:artifact/metadata prepared))))
 
 (def ^{:stratum 0} snapshot-kinds [:metric-snapshot :verification-measurements])
@@ -62,12 +62,12 @@
 
 (defn ^{:stratum 1} materials [phase-key output]
   (cond-> (get phase-materials phase-key [])
-                    (and (= :opsv/verify phase-key) (contains? output :opsv/verification-environment))
-                    (conj verification-environment-material)
-                    (and (= :opsv/actuate phase-key) (contains? output :opsv/effect-transactions))
-                    (conj [:effect-transactions :review :opsv/effect-transactions])
-                    (and (= :opsv/actuate phase-key) (contains? output :opsv/phase-failure))
-                    (conj [:actuation-failure :review :opsv/phase-failure])))
+    (and (= :opsv/verify phase-key) (contains? output :opsv/verification-environment))
+    (conj verification-environment-material)
+    (and (= :opsv/actuate phase-key) (contains? output :opsv/effect-transactions))
+    (conj [:effect-transactions :review :opsv/effect-transactions])
+    (and (= :opsv/actuate phase-key) (contains? output :opsv/phase-failure))
+    (conj [:actuation-failure :review :opsv/phase-failure])))
 
 ;------------------------------------------------------------------------------ Layer 2
 

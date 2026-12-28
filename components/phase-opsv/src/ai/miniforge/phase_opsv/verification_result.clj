@@ -41,18 +41,18 @@
     (if (anomaly/anomaly? validated)
       validated
       (protection/attach
-        (assoc synthesized
-               :opsv/operational-policy validated
-               :opsv/policy-hash (content-hash/content-hash validated)
-               :opsv/metric-snapshot-artifact-refs (:metric-snapshot-artifact-refs run))
-        {:opsv/verification-run prepared :opsv/verification-result verification}))))
+       (assoc synthesized
+              :opsv/operational-policy validated
+              :opsv/policy-hash (content-hash/content-hash validated)
+              :opsv/metric-snapshot-artifact-refs (:metric-snapshot-artifact-refs run))
+       {:opsv/verification-run prepared :opsv/verification-result verification}))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} output [synthesized run]
   (let [original-run (dissoc run :verification/output)]
     (anomaly/let-ok [report (reporting/protect (get run :verification/output synthesized))
-                    reported-run (protection/prepare original-run)]
+                     reported-run (protection/prepare original-run)]
       (let [verification (prepare-verification (criteria/evaluate (:opsv/experiment-pack synthesized) original-run))]
         (flow/continue verification (partial attach-verification reported-run report))))))
 

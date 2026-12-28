@@ -201,7 +201,7 @@
     :local  [...local filter specs...]}"
   [pane]
   (let [applicable (filter #(contains? (:filter/applicable-to %) pane)
-                          filter-specs)]
+                           filter-specs)]
     {:global (filter #(= :global (:filter/scope %)) applicable)
      :local (filter #(= :local (:filter/scope %)) applicable)}))
 
@@ -219,7 +219,7 @@
       :in (contains? (set value) item-value)
       :contains (and (string? item-value)
                      (str/includes? (str/lower-case item-value)
-                                   (str/lower-case value)))
+                                    (str/lower-case value)))
       :< (and (number? item-value) (< item-value value))
       :> (and (number? item-value) (> item-value value))
       :<= (and (number? item-value) (<= item-value value))
@@ -228,8 +228,8 @@
                     (>= item-value (:min value))
                     (<= item-value (:max value)))
       :text-search (some #(and (string? %)
-                              (str/includes? (str/lower-case %)
-                                           (str/lower-case value)))
+                               (str/includes? (str/lower-case %)
+                                              (str/lower-case value)))
                          item-value)
       true)))
 
@@ -279,7 +279,7 @@
    Returns: Map of filter-id -> {value count}"
   [items pane]
   (let [applicable-specs (filter #(contains? (:filter/applicable-to %) pane)
-                                filter-specs)]
+                                 filter-specs)]
     (into {}
           (map (fn [spec]
                  [(:filter/id spec)
@@ -306,8 +306,8 @@
           clauses (:clauses ast)
           specs-by-id (into {} (map (juxt :filter/id identity) filter-specs))
           applicable-clauses (filter (fn [clause]
-                                      (let [spec (get specs-by-id (:filter/id clause))]
-                                        (contains? (:filter/applicable-to spec) pane)))
-                                    clauses)
+                                       (let [spec (get specs-by-id (:filter/id clause))]
+                                         (contains? (:filter/applicable-to spec) pane)))
+                                     clauses)
           ast' (assoc ast :clauses applicable-clauses)]
       (filter #(eval-filter-ast % ast') items))))

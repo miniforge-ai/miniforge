@@ -22,7 +22,7 @@
   ([operation] (request operation {}))
   ([operation overrides]
    (merge (cond-> {:record/id id
-                  :record/operation operation}
+                   :record/operation operation}
             (not= :read operation) (assoc :record/content (content original))
             (= :compare-and-write operation) (assoc :record/expected :absent))
           overrides)))
