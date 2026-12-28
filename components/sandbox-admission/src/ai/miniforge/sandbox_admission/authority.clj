@@ -33,6 +33,9 @@
                                           (neg? (.indexOf ^String % (int 0))))]]]
     [:clock fn?]]])
 
+(def ^{:stratum 0} Locator
+  [:and [:fn intent/plain?] [:map {:closed true} [:tenant :uuid] [:operation-id :uuid] [:target :uuid]]])
+
 (def ^{:stratum 0} Prepared
   [:and [:fn intent/plain?] [:map {:closed true} [:grant-id :uuid] [:operation-id :uuid]]])
 
