@@ -68,7 +68,8 @@
          (= (select-keys original binding) (select-keys ticket binding))
          (= {:ledger/revision 1
              :ledger/entry {:action :seed :expected-revision 0 :ticket original :fingerprint (:fingerprint scope)}}
-            seed (store/confirm-entry! db seed-key seed)))))
+            seed)
+         (= seed (store/confirm-entry! db seed-key seed)))))
 
 (defn- ^{:stratum 1} confirmed? [{:keys [db claim] :as job}]
   (and (= claim (store/read-entry db seed-key))

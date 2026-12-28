@@ -26,9 +26,11 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:private true :stratum 0} request?
-  (m/validator [:and [:fn #(and (map? %) (not (record? %)) (not (sorted? %)))]
-                [:map {:closed true}
-                 [:ticket :map] [:confirm [:= true]] [:revision [:int {:min 1 :max 9007199254740990}]]]]))
+  ;; The application increments the revision within the N3 safe JSON integer range.
+  (let [max-json-integer 9007199254740991]
+    (m/validator [:and [:fn #(and (map? %) (not (record? %)) (not (sorted? %)))]
+                  [:map {:closed true}
+                   [:ticket :map] [:confirm [:= true]] [:revision [:int {:min 1 :max (dec max-json-integer)}]]]])))
 
 ;------------------------------------------------------------------------------ Layer 1
 

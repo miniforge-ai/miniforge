@@ -51,7 +51,8 @@
 
 (defn- ^{:stratum 1} confirmed? [{:keys [db claim claim-keys] :as job}]
   (and (seeding/original? job)
-       (every? #(= claim (store/read-entry db %) (store/confirm-entry! db % claim)) claim-keys)
+       (every? #(and (= claim (store/read-entry db %))
+                     (= claim (store/confirm-entry! db % claim))) claim-keys)
        (permitted? job)))
 
 (defn- ^{:stratum 1} advance! [{:keys [db scope baseline request] :as job} next-revision]

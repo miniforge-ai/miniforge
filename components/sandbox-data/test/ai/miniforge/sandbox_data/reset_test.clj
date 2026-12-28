@@ -111,3 +111,76 @@
          (is (false? @active))
          (is (= {:revision 2 :orders []} (current))))
        (is (= 3 (:ledger/revision (reset/reconcile! (open) request sample/plan read!))))))))
+
+(deftest ^{:stratum 2} require-both-permissions-through-recovery
+  (paid!
+   (fn [open request read! current]
+     (let [active (atom true)
+           check (fn [action claim] (and @active (= action :reset) (= claim request)))
+           ports (assoc (open) :authorized? check)
+           never (fn [_] (is false))]
+       (is (anomaly/anomaly? (reset/submit! ports request sample/plan
+                                           (fn [_] (reset! active false) {:revision 3}))))
+       (is (false? @active))
+       (reset! active true)
+       (is (anomaly/anomaly? (reset/submit! (open) request sample/plan never)))
+       (doseq [allowed [:reset :read]]
+         (let [allow? (fn [action req] (and (= action allowed) (= req request)))]
+           (is (anomaly/anomaly? (reset/reconcile! (assoc (open) :authorized? allow?) request sample/plan never)))))
+       (is (= {:revision 2 :orders []} (current)))
+       (is (= 3 (:ledger/revision (reset/reconcile! (open) request sample/plan read!))))))))
+
+(deftest ^{:stratum 2} withhold-recovery-if-the-reference-changes-during-observation
+  (paid!
+   (fn [open request read! current]
+     (let [ticket (:ticket request)
+           scope (assoc (select-keys ticket [:tenant :environment]) :fingerprint (:fingerprint sample/scope))
+           advance! (fn [challenge]
+                      (is (= 3 (:ledger/revision (data/reset-orders! (:ledger (open)) scope sample/plan 2))))
+                      (read! challenge))]
+       (is (= {:revision 3} (reset/submit! (open) request sample/plan (constantly {:revision 3}))))
+       (is (anomaly/anomaly? (reset/reconcile! (open) request sample/plan advance!)))
+       (is (= {:revision 3 :orders sample/joined} (current)))
+       (is (= 3 (:ledger/revision (reset/reconcile! (open) request sample/plan read!))))
+       (is (= 4 (:ledger/revision (data/pay-order! (:ledger (open)) scope 4281 3))))
+       (is (anomaly/anomaly? (reset/reconcile! (open) request sample/plan (fn [_] (is false)))))))))
+
+(deftest ^{:stratum 2} require-the-pinned-store-and-plan-and-preserve-interrupts
+  (paid!
+   (fn [open request read! current]
+     (let [never (fn [_] (is false))
+           fail! (fn [cause]
+                   (reset/reconcile! (open) request sample/plan
+                                     (fn [_] (throw (java.io.IOException. "private" cause)))))]
+       (doseq [bad [nil {} (sorted-map "x" 1) (assoc request :revision 2.0)
+                    (assoc request :revision 9007199254740991) (assoc-in request [:ticket :extra] true)]]
+         (is (anomaly/anomaly? (reset/submit! (open) bad sample/plan never))))
+       (is (anomaly/anomaly? (reset/submit! (assoc (open) :expected {}) request sample/plan never)))
+       (is (anomaly/anomaly? (reset/submit! (open) request (assoc sample/plan :pins {}) never)))
+       (is (anomaly/anomaly? (reset/submit! (open) request sample/plan (constantly {:revision 3 :extra 1}))))
+       (is (anomaly/anomaly? (fail! (ex-info "private" {}))))
+       (is (thrown? AssertionError (fail! (AssertionError. "fatal"))))
+       (let [[answer flag] (try
+                             [(fail! (InterruptedException.)) (.isInterrupted (Thread/currentThread))]
+                             (finally (Thread/interrupted)))]
+         (is flag)
+         (is (anomaly/anomaly? answer)))
+       (is (= {:revision 2 :orders []} (current)))
+       (is (= 3 (:ledger/revision (reset/reconcile! (open) request sample/plan read!))))))))
+
+(deftest ^{:stratum 2} partial-reservation-cannot-authorize-recovery
+  (paid!
+   (fn [open request read! current]
+     (let [db (:ledger (open))
+           key [:example/reset-operation (get-in request [:ticket :operation])]
+           allow? (fn [_ _] (= store/absent (store/read-entry db key)))
+           never (fn [_] (is false))]
+       (is (anomaly/anomaly? (reset/submit! (assoc (open) :authorized? allow?) request sample/plan never)))
+       (is (= 1 (:ledger/revision (store/read-entry db key))))
+       (is (anomaly/anomaly? (reset/submit! (open) request sample/plan never)))
+       (is (anomaly/anomaly? (reset/reconcile! (open) request sample/plan never)))
+       (is (= {:revision 2 :orders []} (current)))
+       (let [other (assoc-in request [:ticket :operation] (random-uuid))]
+         (is (= {:revision 3} (reset/submit! (open) other sample/plan (constantly {:revision 3}))))
+         (is (anomaly/anomaly? (reset/reconcile! (open) request sample/plan never)))
+         (is (= 3 (:ledger/revision (reset/reconcile! (open) other sample/plan read!)))))))))
