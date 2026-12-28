@@ -40,13 +40,12 @@
    Confirm only the initial completed create.
    This result grants no access and says nothing about current health."
   [tenant operation limit snapshot-data page-data]
-  (boolean
-   (when (and (uuid? tenant) (uuid? operation) (pos-int? limit))
-     (let [scope {"tenantId" (str tenant) "operationId" (str operation) "version" "1.0"}
-           snapshot (polling/decode limit snapshot-data)]
-       (when (and snapshot (polling/snapshot? operation snapshot))
-         (when-let [history (confirmation/history scope limit page-data)]
-           (confirmation/confirmed? scope snapshot history)))))))
+  (let [snapshot (polling/decode limit snapshot-data)]
+    (boolean
+     (and (uuid? tenant) (uuid? operation) snapshot (polling/snapshot? operation snapshot)
+          (let [scope {"tenantId" (str tenant) "operationId" (str operation) "version" "1.0"}]
+            (when-let [history (confirmation/history scope limit page-data)]
+              (confirmation/confirmed? scope snapshot history)))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
