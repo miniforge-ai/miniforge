@@ -64,9 +64,9 @@ from the workspace's remotes.
 |------|--------|
 | `sandbox/temp_dir.clj` | New: `run-in-fresh-dir`, which makes, uses and removes one command's directory. |
 | `sandbox/gh.clj` | New: `run-in-temp-dir`, `run-against-repository`, `repository-name`, `with-repository`. |
-| `sandbox/commands.clj` | `check-gh-auth!`, `reuse-existing-pr!` and `edit-pr-body!` run through `sandbox.gh`; reuse takes `{:head-branch :head :base}`. |
-| `sandbox.clj` | `find-pr!` and `create-pr!` run through `sandbox.gh`; `create-pr!` takes `:head-branch`. |
-| `pr_lookup.clj` | `open-pr-lookup`, moved from `git.clj` and made public. |
+| `sandbox/commands.clj` | `check-gh-auth!`, `reuse-existing-pr!` and `edit-pr-body!` run through `sandbox.gh`; reuse takes `{:head-branch :head :repository :base}`. |
+| `sandbox.clj` | `find-pr!` and `create-pr!` run through `sandbox.gh`; `create-pr!` takes `:head-branch` and gives the reuse lookup the repository origin pushes to; outside the workspace `look-up-head` reads nothing. |
+| `pr_lookup.clj` | `open-pr-lookup`, moved from `git.clj` and made public. It picks the open PR whose head is in `:repository`. |
 | `git.clj` | Uses `pr-lookup/open-pr-lookup`. |
 | `core.clj` | New `gh-opts`; `release-state` takes the gh keys from the context; the gh auth check and the merged-PR lookup use `gh-opts`. |
 | `pipeline.clj` | `step-create-pr` and `step-update-pr-body` use `gh-opts`; sandbox `create-pr!` gets `:head-branch`. |
@@ -95,7 +95,9 @@ Run with a temporary `MINIFORGE_HOME` and a CI-like git config
       workspace reads; refused without a head branch; an existing PR
       found with `gh pr list` against the repository.
    5. `create-pr!` in the workspace with a head branch: no read of the
-      checked-out branch, `--head` named with the push URL's owner.
+      checked-out branch, `--head` named with the push URL's owner; an
+      existing PR reused from the repository origin pushes to, not the
+      base repository's PR from a branch of that name.
    6. `find-pr!`, `edit-pr-body!` and `check-gh-auth!` each run in their
       own directory, removed after.
    7. `gh-opts`, `release-state`, and `step-create-pr` passing
@@ -141,6 +143,42 @@ Run with a temporary `MINIFORGE_HOME` and a CI-like git config
    and `capsule-path-integration-test` 1, ran 413 tests and 1772
    assertions, with 0 failures and 0 errors. The 21 mutants of item 2
    were each caught again, and no test container was left.
+5. After merging main 20dee4998b through the stack: the namespaces of
+   item 4 and `environment-deadline-integration-test` ran 448 tests and
+   1877 assertions, with 0 failures and 0 errors. With main's tests and
+   the new reuse test, `core-pipeline-test` has 71, `sandbox-test` 49,
+   `git-test` 32, `release-retry-test` 11, `runner-preparation-test` 10,
+   `sandbox-gh-test` 9 and `pr-lookup-test` 6. 25 mutants were each
+   caught and restored: the 21 of item 2, with the `find-pr!` and
+   `runner_preparation.clj` ones rewritten for main's layout of that
+   code, and four for the merge: the reuse lookup given no
+   `:repository`, `open-pr-lookup` picking the base repository's PR,
+   `find-pr!` taking any repository's PR, and `look-up-head`'s reads not
+   bounded.
+   `capsule-config-integration-test` and `capsule-path-integration-test`
+   need a task image, which is not present here, and skipped.
+
+### Merge with main
+
+The merge with D1 brought in main's change to `open-pr-lookup`, which
+picks the open PR by the repository origin pushes to, and to the
+sandbox's `look-up-head` and `find-pr!`. This PR had moved
+`open-pr-lookup` to `pr_lookup.clj`, so the moved copy takes the
+`:repository` picker. `look-up-head` keeps main's argument order and
+deadline and this PR's outside-workspace case. `find-pr!` keeps main's
+repository filter and runs through `sandbox.gh`. `create-pr!` passes the
+repository to the reuse lookup, and a new test checks it.
+
+### Size
+
+`bb pr-budget` counts 607 reportable lines against PR #3496's head, over
+its 600 line limit. The PR counted 578 before the merge with main. The
+merge adds 15: 14 in `sandbox.clj`, where this PR's sandbox gh path
+takes main's choice of PR by origin's push repository, and 1 in
+`git.clj`, whose `open-pr-lookup`, which this PR removes, has one more
+docstring line on main. The test of that reuse adds 14.
+
+MINIFORGE_PR_BUDGET_OVERRIDE: 29 lines adapt this change to main's choice of PR by origin's push repository, with a test.
 
 ## Deployment Plan
 
