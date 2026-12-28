@@ -26,29 +26,42 @@ it into them.
    never-pull lookups and the pin checks read every entry but `:default`
    (`images/buildable-images`), and the task image list
    (`images/task-runner-images`, which the executor's `:image-type`
-   must name) leaves the helper out.
+   must name) leaves the helper out. `ensure-task-image!`, which an OCI
+   acquire runs on its task image, refuses the helper's image by any tag
+   or digest (`:sidecar-image`).
 2. It runs as uid and gid 10001, the image's `git-helper` account, not
    the capsule's 1000, on a network of its own
    (`network/create-network!`), with no mount and no namespace of
-   another container. It has no ipc namespace or /dev/shm
+   another container. On Podman, an empty read-only tmpfs covers
+   /run/secrets, where the default line of Podman's mounts.conf mounts a
+   host directory (the registry's `:default-mounts-mask`). It has no ipc namespace or /dev/shm
    (`--ipc=none`), a pid namespace of its own (`--pid=private` on
    Podman, whose `containers.conf` can default it to the host's), and a
    read-only root with no tmpfs the runtime adds (`--read-only-tmpfs=false`
    on Podman), so a `noexec` /tmp is its only writable path. It runs
-   with `--cap-drop=ALL` and no-new-privileges, and its memory, CPU and
-   process limits are its own.
-3. It carries the capsule's launch-attempt label, and `remove!`
-   removes the containers with that label, then its network.
+   with `--cap-drop=ALL` and no-new-privileges, each proxy variable set
+   empty, and memory, CPU and process limits of its own.
+3. It carries the capsule's launch-attempt label and its own,
+   `container/helper-attempt-label`, with the same attempt. `remove!`
+   removes the containers with its own label, never the capsule, then
+   its network.
 4. Its git must be 2.56 or later (`git-version/floors` :bundle-fsck),
    the git its image pins, or `launch!` removes the helper and fails
    (`:git-helper/git-too-old`).
 5. `start!` removes what it made once, out of reach of an interrupt,
    unless every step passed with no interrupt pending. A failure is
-   returned, a throw rethrown, and an interrupt thrown as
-   `InterruptedException`. A removal that does not finish is reported:
-   in the failure's data as `:git-helper/removal`, naming the container,
-   network and attempt, or suppressed on the launch's own exception.
-6. Its settings are `config/dag-executor/runtime/git-helper.edn` over
+   returned, a throw rethrown, and an interrupt, one that came during
+   the removal included, thrown as `InterruptedException`. A removal
+   that does not finish is reported: in the failure's data as
+   `:git-helper/removal`, naming the container, network and attempt, or
+   suppressed on the launch's own exception (`cleanup/after-failure!`,
+   which throws an Error or interrupt first). An Error the removal
+   throws after a returned failure ends the launch.
+6. Before the helper starts, `launch!` builds its image when it is
+   missing and resolves its digest within `:prepare-timeout-ms`, 120 s
+   (`prepare-image!`), and throws `InterruptedException` when an
+   interrupt is pending after the runtime check or that preparation.
+7. Its settings are `config/dag-executor/runtime/git-helper.edn` over
    `git-helper-settings/default-settings`, checked against a malli
    schema. A setting that does not match fails `launch!` naming its
    key, and a uid equal to the capsule's is refused.
@@ -67,23 +80,25 @@ version, so a helper running an older git is refused.
 
 | File | Change |
 |------|--------|
-| `oci_cli/git_helper.clj` (new) | `helper-for`, `run-argv` (the runtime's `:no-pull` flag is one argument), `version-refusal`, `gate-refusal`, `remove!`, `removal-problem`, `start!`, `launch!`. |
+| `oci_cli/git_helper.clj` (new) | `helper-for`, `run-argv` (the runtime's `:no-pull` flag is one argument), `interrupted`, `not-error?`, `version-refusal`, `gate-refusal`, `remove!`, `removal-problem`, `prepare-image!`, `start!`, `launch!`. |
 | `oci_cli/git_helper_settings.clj` (new) | `default-settings`, `Settings`, `settings`, `tmpfs-options`. |
-| `config/dag-executor/runtime/git-helper.edn` (new) | The packaged settings. |
+| `config/dag-executor/runtime/git-helper.edn` (new) | The packaged settings, `:prepare-timeout-ms` among them. |
 | `executor/docker/Dockerfile.git-helper` (new) | The helper image: Alpine 3.25 by index digest; git, openssh-client-default and ca-certificates at pinned versions; gh 2.107.0 from a build stage that installs curl 8.24.0-r0 and checks the tarball's sha256. |
 | `runtime/images.edn` | The `:git-helper` entry, marked `:sidecar? true`. |
 | `runtime/images.clj` | `buildable-images`, every entry but `:default`; `task-runner-images` leaves out the sidecars. Stratum metadata, and the lookups read the catalog directly. |
-| `oci_cli/image.clj`, `oci_cli.clj` | The catalog of images built here is `buildable-images`, renamed from `task-runner-images`; the build, the never-pull lookups and `ensure-all-images!` read it. |
-| `executor.clj` | `task-runner-images` is `images/task-runner-images`. Behavior change: `prepare-docker-executor!` refuses an `:image-type` outside that list as `:unknown-image-key`, also with a custom `:image` or `:ensure-image? false`, where it used to return an executor; the default `:minimal` is in the list. |
-| `runtime/registry.edn` | Podman's `:private-pid` (`--pid=private`) and `:no-implicit-tmpfs` (`--read-only-tmpfs=false`) run options. |
+| `oci_cli/image.clj`, `oci_cli.clj` | The catalog of images built here is `buildable-images`, renamed from `task-runner-images`; the build, the never-pull lookups and `ensure-all-images!` read it. New `sidecar-repository-image`; `ensure-task-image!` refuses a sidecar's image as `:sidecar-image`. `ensure-image!`'s `:unknown-image-key` carries a catalog message, with the key and the catalog's keys as data. |
+| `oci_cli/container.clj` | New `helper-attempt-label`; `remove-attempt-containers` takes a label, `attempt-label` by default. |
+| `executor.clj` | `task-runner-images` is `images/task-runner-images`. Behavior change: `prepare-docker-executor!` refuses an `:image-type` outside that list as `:unknown-image-key`, also with a custom `:image` or `:ensure-image? false`, where it used to return an executor; the default `:minimal` is in the list. Its message is a catalog message naming the key and the task images. |
+| `runtime/registry.edn` | Podman's `:private-pid` (`--pid=private`), `:no-implicit-tmpfs` (`--read-only-tmpfs=false`) and `:default-mounts-mask` (`--tmpfs /run/secrets:ro,nosuid,nodev,noexec,size=1k`) run options. |
 | `oci_cli/git_version.clj` | The `:bundle-fsck` floor, 2.56, the image's git; `version` and `at-least?`; `below?` reads `version`. |
 | `oci_cli/launch.clj` | `keep-alive-command` is public: the helper stops by the capsule's time limit. |
-| `runtime/messages/en-US.edn` | Seven messages: the helper's refusals, an interrupted launch, and a removal that does not finish. |
+| `runtime/messages/en-US.edn` | Ten messages: the helper's refusals, an interrupted launch, a removal that does not finish, the image preparation's timeout, an unknown image key, and a sidecar's image used as a task's. |
 | `oci_cli_git_helper_test.clj` (new) | The helper's unit tests. |
 | `git_helper_runtime_version_test.clj` (new, project) | The runtime qualification check against a stand-in CLI, which starts a process per call. |
-| `git_helper_image_integration_test.clj` (new, project) | On Podman, the helper launched from the built image: its confinement, its packages, and its git refusing crafted bundles. |
+| `git_helper_image_integration_test.clj` (new, project) | On Podman, the helper launched from the built image: its confinement, its mount table, its packages, its git refusing crafted bundles, and its removal. |
 | `executor_image_type_test.clj` (new) | A sidecar's image is refused as a task's `:image-type`. |
-| `images_test.clj`, `dockerfile_pins_test.clj`, `dockerfile_home_test.clj`, `oci_cli_image_test.clj`, `oci_cli_security_gate_test.clj` | The `:git-helper` entry, its Dockerfile, and the two catalogs. |
+| `images_test.clj`, `dockerfile_pins_test.clj`, `dockerfile_home_test.clj`, `oci_cli_image_test.clj`, `oci_cli_security_gate_test.clj` | The `:git-helper` entry, its Dockerfile, and the two catalogs; a sidecar's image refused as a task's; the unknown key's message. |
+| `oci_cli_test.clj` | `remove-attempt-containers` with a label. |
 
 ### Known limits
 
@@ -105,25 +120,27 @@ version, so a helper running an older git is refused.
 
 ### Size
 
-The PR has 963 reportable lines, over the 600 budget:
+The PR has 1230 reportable lines against main 752119ad97, over the 600
+budget. It had 963 before the second review, which added 267: 121 in
+source and 146 in tests.
 
-1. Source, 404: `git_helper.clj` 205, `git_helper_settings.clj` 61,
-   `git_version.clj` 39, `image.clj` 39 (mostly the catalog rename),
-   `images.clj` 33, `executor.clj` 16, `oci_cli.clj` 9 and
-   `launch.clj` 2.
-2. Tests, 505: `oci_cli_git_helper_test.clj` 260,
-   `git_helper_image_integration_test.clj` 102,
+1. Source, 525: `git_helper.clj` 264, `git_helper_settings.clj` 63,
+   `image.clj` 59 (the catalog rename and the sidecar refusal),
+   `git_version.clj` 39, `container.clj` 37, `images.clj` 33,
+   `executor.clj` 19, `oci_cli.clj` 9 and `launch.clj` 2.
+2. Tests, 651: `oci_cli_git_helper_test.clj` 346,
+   `git_helper_image_integration_test.clj` 131,
    `git_helper_runtime_version_test.clj` 55, `oci_cli_image_test.clj`
-   35, `executor_image_type_test.clj` 31, `images_test.clj` 12,
-   `dockerfile_pins_test.clj` 4, `oci_cli_security_gate_test.clj` 4 and
-   `dockerfile_home_test.clj` 2.
+   54, `executor_image_type_test.clj` 36, `images_test.clj` 12,
+   `oci_cli_test.clj` 7, `dockerfile_pins_test.clj` 4,
+   `oci_cli_security_gate_test.clj` 4 and `dockerfile_home_test.clj` 2.
 3. `Dockerfile.git-helper`, 54.
 
 The helper's launch and its image are one change: the integration test
 launches the built image through `launch!` and removes it through
 `remove!`, so neither is checked without the other.
 
-MINIFORGE_PR_BUDGET_OVERRIDE: the helper and its image are one change; 505 of the 963 lines are tests.
+MINIFORGE_PR_BUDGET_OVERRIDE: the helper and its image are one change; 651 of the 1230 lines are tests.
 
 ### First review
 
@@ -145,6 +162,34 @@ MINIFORGE_PR_BUDGET_OVERRIDE: the helper and its image are one change; 505 of th
 7. `start!` removes what it made once, outside its catch, and reports a
    removal that does not finish; the launch's own exception is kept.
 
+### Second review
+
+1. On Podman the helper runs with an empty read-only tmpfs on
+   /run/secrets, where the default line of Podman's mounts.conf mounts
+   a host directory that `podman inspect`'s `.Mounts` does not list. The
+   live test reads the helper's /proc/self/mountinfo.
+2. The helper carries `container/helper-attempt-label`, and `remove!`
+   removes by it, so a helper rollback leaves the capsule alone.
+3. Each proxy variable is set empty in the helper's run argv.
+4. `ensure-task-image!` refuses a sidecar's image, by any tag or digest.
+5. `start!` throws `InterruptedException` for an interrupt that came
+   during the removal of a failed launch.
+6. A removal that throws goes through `cleanup/after-failure!`, and an
+   Error it throws after a returned failure ends the launch.
+7. The image's preparation is bounded by `:prepare-timeout-ms`.
+8. An interrupt pending after the runtime check or the image's
+   preparation is thrown as `InterruptedException`.
+9. The live test asserts that `remove!` returns `:released? true`.
+10. `:unknown-image-key` carries a catalog message in its message slot,
+    in `ensure-image!` and `prepare-docker-executor!`.
+
+### Merge with main
+
+The merge of main 752119ad97 took in #3576, which lists a launch attempt's
+containers by full id (`--no-trunc`). `remove-attempt-containers` keeps
+its label arity and lists by full id with either label;
+`oci-cli-test`'s label case expects that listing.
+
 ## Testing Plan
 
 Run with a temporary `MINIFORGE_HOME` and a CI-like git config
@@ -159,8 +204,15 @@ Run with a temporary `MINIFORGE_HOME` and a CI-like git config
    no mount; the git floor; the gate refuses an image not pinned by
    digest; a launch starts the helper and checks its git; a failed
    launch removes what it made, and so does a start stopped by a throw,
-   which is rethrown; an interrupt during the launch, or one pending
-   after it, removes the helper once and throws `InterruptedException`;
+   which is rethrown; the argv carries both labels, each proxy variable
+   empty, and on Podman the /run/secrets mask; `remove!` removes by the
+   helper's label; an interrupt during the removal of a failed launch,
+   or after the runtime check or the image's preparation, is thrown; an
+   Error the removal throws ends the launch, with a launch's throw
+   suppressed on it; a preparation past `:prepare-timeout-ms` fails as
+   `:timeout` naming the image and is interrupted; an interrupt during
+   the launch, or one pending after it, removes the helper once and
+   throws `InterruptedException`;
    a removal that errs, leaves the container or throws is reported with
    the launch's failure, or suppressed on its exception; a Podman fact
    the registry does not qualify is refused naming the fact, before any
@@ -172,8 +224,10 @@ Run with a temporary `MINIFORGE_HOME` and a CI-like git config
    network or container; the qualified facts pass the check; Docker
    reads no facts.
 3. `executor-image-type-test` (new): `prepare-docker-executor!` refuses
-   `:image-type :git-helper` and ensures no image; a task image's key is
-   ensured.
+   `:image-type :git-helper` with a message naming the key and ensures
+   no image; a task image's key is ensured. In `oci-cli-image-test`:
+   `ensure-task-image!` refuses the helper's image by its tag, another
+   tag and a digest, present or not, with no runtime call.
 4. The dag-executor namespaces this touches and their neighbours:
    `oci-cli-test`, `oci-cli-security-gate-test`, `interface-test`,
    `executor-test`, `oci-cli-image-test`, `registry-test`,
@@ -189,47 +243,62 @@ Run with a temporary `MINIFORGE_HOME` and a CI-like git config
    /var/tmp, /dev and /dev/shm; its account is `git-helper` and
    `ssh -G -F /dev/null` runs; its git is 2.56.1 and gh runs; git,
    openssh-client-default and ca-certificates are installed and curl is
-   not (`apk info`); and its git, with `transfer.fsckObjects`, refuses
-   a bundle with a tree entry named `.git` and one with a commit whose
-   author has no email, fetching nothing, and fetches a plain one.
+   not (`apk info`); its git, with `transfer.fsckObjects`, refuses a
+   bundle with a tree entry named `.git` and one with a commit whose
+   author has no email, fetching nothing, and fetches a plain one; its
+   mount table (/proc/self/mountinfo) holds, outside /proc, /sys and
+   /dev, exactly /, /etc/hostname, /etc/hosts, /etc/resolv.conf,
+   /run/.containerenv, an empty /run/secrets and /tmp, and every other
+   mount point is under /proc, /sys or /dev. Those three are checked
+   only that far because the points the runtime mounts and masks there
+   vary by host (an SELinux host has /sys/fs/selinux). Last, `remove!`
+   returns `:released? true`.
 6. Mutants, each run and restored in one JVM.
 7. clj-kondo reports nothing on the changed files, and
    `bb lint:stratum-files` passes on them.
 
 ### Results
 
-On this head:
+On this head, b2e643e179 (the merge with main 752119ad97):
 
-1. Items 1 to 5: 241 tests over 15 namespaces, 1335 assertions, 0
+1. Items 1 to 5: 246 tests over 15 namespaces, 1423 assertions, 0
    failures, 0 errors: `oci-cli-test` 80, `oci-cli-security-gate-test`
-   37, `interface-test` 33, `executor-test` 26, `oci-cli-image-test` 21,
-   `oci-cli-git-helper-test` 14, `registry-test` 12, `images-test` 6,
+   37, `interface-test` 33, `executor-test` 26, `oci-cli-image-test` 22,
+   `oci-cli-git-helper-test` 18, `registry-test` 12, `images-test` 6,
    `dockerfile-pins-test` 5, `dockerfile-home-test` 2, and one each in
    `executor-image-type-test`, `governed-default-image-test`,
    `git-helper-runtime-version-test`, `git-helper-image-integration-test`
    and `task-image-healthcheck-integration-test`.
-2. Item 5 skipped: no helper image was local on the test host, and the
-   test never builds or pulls it.
-3. `git-helper-runtime-version-test` takes 1.2 s; each new unit test
-   takes 1 ms or less.
-4. Fifteen mutants, each caught and restored: the helper kept in the
-   task image list; the helper dropped from the images built here; any
-   `:image-type` accepted; the Dockerfile's uid not the settings'; the
-   Podman pid option dropped; `--ipc=private` back; the Podman tmpfs
-   option dropped; the qualification check skipped; a pending interrupt
-   not checked; a removal that does not finish never reported, or a
-   finished one always reported; the removal's throw rethrown in place
-   of the launch's; the removal's failure not suppressed; the failure's
-   removal data dropped; the removal run twice.
+2. Item 5 ran on Podman 5.8.3, linux/arm64, against the image built from
+   this Dockerfile with `podman build --pull=never`,
+   `sha256:91efba677a6c3e5a6ec34f4afd9d9dd54df3f131808ac088b04849d000bcd740`,
+   67,155,322 bytes. It passed in 15.1 s, and no `mf-helper-it-`
+   container or network was left.
+3. `git-helper-runtime-version-test` takes 1.1 s. Of the new unit tests,
+   the preparation bound's takes 60 ms, with a 50 ms bound; the others
+   take 1 ms or less.
+4. 34 mutants, each caught and restored. The 15 of the first review:
+   the helper kept in the task image list; the helper dropped from the
+   images built here; any `:image-type` accepted; the Dockerfile's uid
+   not the settings'; the Podman pid option dropped; `--ipc=private`
+   back; the Podman tmpfs option dropped; the qualification check
+   skipped; a pending interrupt not checked; a removal that does not
+   finish never reported, or a finished one always reported; the
+   removal's throw rethrown in place of the launch's; the removal's
+   failure not suppressed; the failure's removal data dropped; the
+   removal run twice. The 17 of the second review: the helper's label
+   dropped; `remove!` removing by the attempt label; the label arity
+   ignoring its label; the proxy blanks dropped; the /run/secrets mask
+   dropped from the argv, or from the registry; the interrupt during a
+   failed launch's removal not checked; an Error the removal throws
+   caught, or swallowed after a throw; the runtime check's or the
+   preparation's pending interrupt not thrown; the preparation unbounded;
+   its timeout's message not naming the image; a sidecar's image
+   accepted as a task's; the sidecar check comparing whole references;
+   the executor's or `ensure-image!`'s `:unknown-image-key` message a
+   map. Two against item 5 on the built image: the mask dropped from
+   the argv, and `remove!` reporting `:released? false`.
 5. clj-kondo: 0 errors, 0 warnings. stratum-lint passes.
-
-Not verified on this head, since they need the image rebuilt from this
-Dockerfile and item 5 run on it:
-
-1. Podman accepting `--pid=private`, `--read-only-tmpfs=false` and
-   `--ipc=none`, and Docker accepting `--ipc=none`.
-2. ssh running as uid 10001 in the image.
-3. The write refusals in /, /etc, /run, /var/tmp, /dev and /dev/shm.
 
 On the first pushed head, a8fc8ffb72, the image was built with
 `podman build --pull=never` on Podman 5.8.3, linux/arm64. Its ID was
