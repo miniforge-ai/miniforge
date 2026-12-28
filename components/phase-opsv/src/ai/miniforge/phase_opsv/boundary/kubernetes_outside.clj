@@ -49,8 +49,8 @@
 
 (defn ^{:stratum 2} project [input]
   (anomaly/let-ok [input (admitted input)
-                  selected (membership input)
-                  all (resources input)
-                  all (admitted-runtime all selected)
-                  all (admitted-metadata all selected)]
+                   selected (membership input)
+                   all (resources input)
+                   all (admitted-runtime all selected)
+                   all (admitted-metadata all selected)]
     (projection/project input selected all)))

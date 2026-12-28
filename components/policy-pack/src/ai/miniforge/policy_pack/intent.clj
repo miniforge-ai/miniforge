@@ -113,11 +113,11 @@
     {:creates 0 :updates 0 :destroys 0}
     (let [lines     (str/split-lines diff-output)
           additions (count (filter #(and (str/starts-with? % "+ ")
-                                        (not (str/starts-with? % "+++"))
-                                        (not (str/starts-with? % "+++ "))) lines))
+                                         (not (str/starts-with? % "+++"))
+                                         (not (str/starts-with? % "+++ "))) lines))
           deletions (count (filter #(and (str/starts-with? % "- ")
-                                        (not (str/starts-with? % "---"))
-                                        (not (str/starts-with? % "--- "))) lines))]
+                                         (not (str/starts-with? % "---"))
+                                         (not (str/starts-with? % "--- "))) lines))]
       ;; Heuristic: pure additions = creates, pure deletions = destroys,
       ;; mixed = updates
       (cond

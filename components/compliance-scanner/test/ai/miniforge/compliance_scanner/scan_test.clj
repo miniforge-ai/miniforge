@@ -162,10 +162,10 @@
                 "commit" "--allow-empty" "-m" "init")
 
           (write-temp-file! tmp-dir
-            "components/foo/src/ai/miniforge/foo/core.clj"
-            (str "(ns ai.miniforge.foo.core)\n"
-                 "(defn timeout [m] (or (:timeout m) 5000))\n"
-                 "(defn label [m] (or (:label m) \"default\"))\n"))
+                            "components/foo/src/ai/miniforge/foo/core.clj"
+                            (str "(ns ai.miniforge.foo.core)\n"
+                                 "(defn timeout [m] (or (:timeout m) 5000))\n"
+                                 "(defn label [m] (or (:label m) \"default\"))\n"))
 
           ;; Commit the src file so git ls-tree sees it
           (run! "git" "add" ".")
@@ -174,8 +174,8 @@
 
         ;; Write a file that should NOT be scanned — not under src/, not committed
         (write-temp-file! tmp-dir
-          "components/foo/test/core_test.clj"
-          "(ns core-test)\n(or (:k m) nil)\n")
+                          "components/foo/test/core_test.clj"
+                          "(ns core-test)\n(or (:k m) nil)\n")
 
         ;; Pass pre-compiled pack via opts — detection config lives in
         ;; resources/test-fixtures/clojure-210-pack.edn
@@ -231,17 +231,17 @@
           (run! "git" "-c" "user.email=test@test.com" "-c" "user.name=Test"
                 "commit" "--allow-empty" "-m" "init")
           (write-temp-file! tmp-dir
-            "components/foo/src/ai/miniforge/foo/core.clj"
-            (str "(ns ai.miniforge.foo.core)\n"
-                 "(defn cleanup-site []\n"
-                 "  (throw (ex-info \"GET failed\" {})))\n"
-                 "(defn fatal-site []\n"
-                 "  (throw (ex-info \"Unknown kind\" {})))\n"
-                 "(defn boundary-site!\n"
-                 "  \"Boundary wrapper around `boundary-site`. Calls the canonical\n"
-                 "   anomaly-returning fn and throws only for legacy callers.\"\n"
-                 "  []\n"
-                 "  (throw (ex-info \"legacy boundary\" {})))\n"))
+                            "components/foo/src/ai/miniforge/foo/core.clj"
+                            (str "(ns ai.miniforge.foo.core)\n"
+                                 "(defn cleanup-site []\n"
+                                 "  (throw (ex-info \"GET failed\" {})))\n"
+                                 "(defn fatal-site []\n"
+                                 "  (throw (ex-info \"Unknown kind\" {})))\n"
+                                 "(defn boundary-site!\n"
+                                 "  \"Boundary wrapper around `boundary-site`. Calls the canonical\n"
+                                 "   anomaly-returning fn and throws only for legacy callers.\"\n"
+                                 "  []\n"
+                                 "  (throw (ex-info \"legacy boundary\" {})))\n"))
           (run! "git" "add" ".")
           (run! "git" "-c" "user.email=test@test.com" "-c" "user.name=Test"
                 "commit" "-m" "add exceptions"))

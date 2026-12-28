@@ -174,7 +174,7 @@
         implement-phase-result (get-in ctx [:execution/phase-results :implement])
         verify-phase-result (get-in ctx [:execution/phase-results :verify])
         {:keys [formatted manifest]} (kb-helpers/inject-with-manifest
-                                       (:knowledge-store ctx) :reviewer (get input :tags []))
+                                      (:knowledge-store ctx) :reviewer (get input :tags []))
         artifact (resolve-implement-artifact implement-phase-result ctx)
         ;; Thesium Codex push delivery for the reviewer (SPEC §7.3): rendered
         ;; landings as a prompt section — the quality-signals board, because a
@@ -185,8 +185,8 @@
         diff (task-base/base-diff artifact ctx changed-paths)
         criteria (task-criteria/from-input input)
         behavior-addendum (phase/load-and-filter-behaviors
-                            :review {:task     {:task/intent (:intent input)}
-                                     :artifact {:artifact/paths changed-paths}})
+                           :review {:task     {:task/intent (:intent input)}
+                                    :artifact {:artifact/paths changed-paths}})
         task (cond-> {:task/id (random-uuid)
                       :task/type :review
                       :task/description (:description input)

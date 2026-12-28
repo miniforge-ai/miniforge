@@ -63,7 +63,7 @@
   "Use Kubernetes name/value entries, stringifying values as the old executor did."
   [env-map]
   (mapv (fn [[key value]] {:name (name key)
-                          :value (str value)}) env-map))
+                           :value (str value)}) env-map))
 
 (defn- ^{:stratum 0} project-resource [{:keys [memory cpu]}]
   (cond-> {}

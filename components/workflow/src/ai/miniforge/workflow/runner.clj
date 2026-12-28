@@ -121,25 +121,25 @@
          opts (cond-> (assoc opts :checkpoint/root root :execution/checkpoint-root root)
                 restored? (assoc-in [:resume-machine-snapshot :execution/checkpoint-root] root))]
      (owner/with-run-owner
-      root
-      run-id
-      (fn []
+       root
+       run-id
+       (fn []
         ;; Held, and nothing acquired yet: what a caller may publish only
         ;; as the run's owner (a resume's event) is published here, so a
         ;; refused start publishes nothing.
-        (try+
-          (when-let [on-run-owned (:on-run-owned opts)]
-            (on-run-owned run-id))
-          (let [[acquired-env opts] (acquire-environment workflow input (assoc opts :workflow-id run-id))
-                owned (session/create (wrap-phase-callbacks (:event-stream opts) opts)
-                                      build-pipeline extract-output)
-                execute (partial session/execute! workflow input opts owned run-pipeline)
-                release (partial lifetime/release! opts workflow acquired-env owned)]
-            (lifetime/protect! owned execute release))
-          (catch Object thrown
-            (when-let [on-run-thrown (:on-run-thrown opts)]
-              (on-run-thrown run-id root thrown (:throwable &throw-context)))
-            (throw+))))))))
+         (try+
+           (when-let [on-run-owned (:on-run-owned opts)]
+             (on-run-owned run-id))
+           (let [[acquired-env opts] (acquire-environment workflow input (assoc opts :workflow-id run-id))
+                 owned (session/create (wrap-phase-callbacks (:event-stream opts) opts)
+                                       build-pipeline extract-output)
+                 execute (partial session/execute! workflow input opts owned run-pipeline)
+                 release (partial lifetime/release! opts workflow acquired-env owned)]
+             (lifetime/protect! owned execute release))
+           (catch Object thrown
+             (when-let [on-run-thrown (:on-run-thrown opts)]
+               (on-run-thrown run-id root thrown (:throwable &throw-context)))
+             (throw+))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

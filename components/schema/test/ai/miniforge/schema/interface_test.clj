@@ -235,7 +235,7 @@
 
   (testing "invalid data returns error map"
     (let [errors (schema/explain schema/Agent {:agent/id "not-uuid"
-                                                :agent/role :invalid})]
+                                               :agent/role :invalid})]
       (is (map? errors))
       (is (contains? errors :agent/id))
       (is (contains? errors :agent/role)))))

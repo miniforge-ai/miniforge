@@ -35,7 +35,7 @@
                         [[:limits :environment/class] :production]
                         [[:pod/name] "caller-owned-resource"]]]
     (is (= :invalid-input (:anomaly/type (phase/prepare-governed-kubernetes-load-proposal!
-                                         ctx (assoc-in input path value)))))))
+                                          ctx (assoc-in input path value)))))))
 
 (defn- ^{:stratum 0} check-targets [{:keys [ctx input]}]
   (doseq [[path value] [[[:declaration :workflow/id] (random-uuid)]

@@ -142,7 +142,7 @@
                           "automated validation completed successfully"]
           results (map #(validation/validate-schema domain/pack-promotion-schema
                                                     (make-test-promotion %))
-                           justifications)]
+                       justifications)]
       (is (every? :valid? results))
       (is (every? #(empty? (:errors %)) results)))))
 

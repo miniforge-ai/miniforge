@@ -110,8 +110,8 @@
 
 (defn- ^{:stratum 1} assert-unknown-outcome [ready directory calls]
   (let [completed (f/run-last-phase
-                    (assoc-in ready [:execution/opts :opsv/pr-execution :provider :run-command]
-                               (partial terminal/unsuccessful-command calls)))
+                   (assoc-in ready [:execution/opts :opsv/pr-execution :provider :run-command]
+                             (partial terminal/unsuccessful-command calls)))
         output (terminal-output completed)
         bundle (:opsv/evidence-bundle output)
         records (mapv #(artifact/read-published directory %) (:opsv/artifact-refs output))]
@@ -155,8 +155,8 @@
     (is (anomaly/anomaly? (get-in completed [:phase :result :output :anomaly/data :opsv/evidence-failure])))
     (is (= :assembling
            (:opsv.assembly/status
-             (evidence/get-opsv-assembly (:opsv/evidence-assembly-store completed)
-               (get-in completed [:execution/input :opsv/evidence-bundle-id])))))
+            (evidence/get-opsv-assembly (:opsv/evidence-assembly-store completed)
+                                        (get-in completed [:execution/input :opsv/evidence-bundle-id])))))
     (is (= :error (get-in recovered [:phase :result :status])))
     (is (false? (get-in (terminal-output recovered) [:opsv/evidence-bundle :evidence/outcome :outcome/success])))
     (is (= :finalized (get-in recovered [:execution/input :opsv/evidence-assembly :opsv.assembly/status])))
@@ -176,7 +176,7 @@
     (is (map? (opsv/recover-actuation-evidence! (assoc saved :execution/opts nil))))
     (doseq [opts [42 :invalid [] "invalid"]]
       (is (= :invalid-input (:anomaly/type (opsv/recover-actuation-evidence!
-                                           (assoc saved :execution/opts opts))))))
+                                            (assoc saved :execution/opts opts))))))
     (is (= :error (get-in recovered [:phase :result :status])))
     (is (= :failed (get-in recovered [:phase :status])))
     (doseq [key [:status :ended-at :duration-ms :metrics]]

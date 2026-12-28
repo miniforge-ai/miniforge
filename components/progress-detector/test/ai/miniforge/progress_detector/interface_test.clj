@@ -168,8 +168,8 @@
 
   (testing "resolve-config handles disable then enable"
     (let [cfg (pd/resolve-config [{:config/params {}}
-                                   {:config/directive :disable}
-                                   {:config/directive :enable}])]
+                                  {:config/directive :disable}
+                                  {:config/directive :enable}])]
       (is (true? (pd/config-enabled? cfg)))))
 
   (testing "config-overlay is shorthand for [parent child]"

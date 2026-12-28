@@ -69,7 +69,7 @@
       :in (contains? (set value) item-value)
       :contains (and (string? item-value)
                      (str/includes? (str/lower-case item-value)
-                                   (str/lower-case value)))
+                                    (str/lower-case value)))
       :< (and (number? item-value) (< item-value value))
       :> (and (number? item-value) (> item-value value))
       :<= (and (number? item-value) (<= item-value value))
@@ -78,8 +78,8 @@
                     (>= item-value (:min value))
                     (<= item-value (:max value)))
       :text-search (some #(and (string? %)
-                              (str/includes? (str/lower-case %)
-                                           (str/lower-case value)))
+                               (str/includes? (str/lower-case %)
+                                              (str/lower-case value)))
                          item-value)
       true)))
 
@@ -120,9 +120,9 @@
     (let [;; Filter to only applicable clauses for this pane
           clauses (:clauses ast)
           applicable-clauses (filter (fn [clause]
-                                      (let [spec (specs/get-filter-spec-by-id (:filter/id clause))]
-                                        (and spec
-                                             (contains? (:filter/applicable-to spec) pane))))
-                                    clauses)
+                                       (let [spec (specs/get-filter-spec-by-id (:filter/id clause))]
+                                         (and spec
+                                              (contains? (:filter/applicable-to spec) pane))))
+                                     clauses)
           ast' (assoc ast :clauses applicable-clauses)]
       (filter #(eval-filter-ast % ast') items))))

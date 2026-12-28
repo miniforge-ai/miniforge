@@ -79,7 +79,7 @@
          (if (:timestamp activity)
            ;; date-format pattern is a machine spec, not translatable prose
            (str (.format (java.text.SimpleDateFormat. "HH:mm:ss")
-                        (:timestamp activity)))
+                         (:timestamp activity)))
            (msg/t :time/none))]
         [:span.activity-message (:message activity)]
         [:a.activity-link {:href (str "/train/" (:train-id activity))} "→"]])]]))
@@ -128,43 +128,43 @@
   "Main dashboard view with high information density."
   [layout state]
   (layout :dashboard (msg/t :layout/nav-dashboard)
-   [:div.dashboard-grid
+          [:div.dashboard-grid
     ;; Stats section
-    [:section#stats-section.section
-     {:hx-get "/api/stats"
-      :hx-trigger "refresh from:body, every 10s"
-      :hx-swap "innerHTML"
-      :data-filter-refresh "true"}
-     (stats-fragment (:stats state))]
+           [:section#stats-section.section
+            {:hx-get "/api/stats"
+             :hx-trigger "refresh from:body, every 10s"
+             :hx-swap "innerHTML"
+             :data-filter-refresh "true"}
+            (stats-fragment (:stats state))]
 
     ;; Workflow summary
-    [:section#workflows-summary-section.section
-     {:hx-get "/api/dashboard/workflows"
-      :hx-trigger "refresh from:body, every 10s"
-      :hx-swap "innerHTML"
-      :data-filter-refresh "true"}
-     (workflow-summary-fragment (:workflows state))]
+           [:section#workflows-summary-section.section
+            {:hx-get "/api/dashboard/workflows"
+             :hx-trigger "refresh from:body, every 10s"
+             :hx-swap "innerHTML"
+             :data-filter-refresh "true"}
+            (workflow-summary-fragment (:workflows state))]
 
     ;; Risk analysis section
-    [:section#risk-section.section
-     {:hx-get "/api/risk"
-      :hx-trigger "refresh from:body, every 30s"
-      :hx-swap "innerHTML"
-      :data-filter-refresh "true"}
-     (risk-analysis-fragment (:risk state))]
+           [:section#risk-section.section
+            {:hx-get "/api/risk"
+             :hx-trigger "refresh from:body, every 30s"
+             :hx-swap "innerHTML"
+             :data-filter-refresh "true"}
+            (risk-analysis-fragment (:risk state))]
 
     ;; Fleet overview
-    [:section#fleet-section.section
-     {:hx-get "/api/fleet/grid"
-      :hx-trigger "refresh from:body, every 15s"
-      :hx-swap "innerHTML"
-      :data-filter-refresh "true"}
-     (fleet-grid-fragment (:fleet state))]
+           [:section#fleet-section.section
+            {:hx-get "/api/fleet/grid"
+             :hx-trigger "refresh from:body, every 15s"
+             :hx-swap "innerHTML"
+             :data-filter-refresh "true"}
+            (fleet-grid-fragment (:fleet state))]
 
     ;; Recent activity
-    [:section#activity-section.section
-     {:hx-get "/api/activity"
-      :hx-trigger "refresh from:body, every 10s"
-      :hx-swap "innerHTML"
-      :data-filter-refresh "true"}
-     (activity-fragment (:activity state))]]))
+           [:section#activity-section.section
+            {:hx-get "/api/activity"
+             :hx-trigger "refresh from:body, every 10s"
+             :hx-swap "innerHTML"
+             :data-filter-refresh "true"}
+            (activity-fragment (:activity state))]]))

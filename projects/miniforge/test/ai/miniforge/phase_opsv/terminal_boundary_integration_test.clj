@@ -46,7 +46,7 @@
     (f/assert-blocked-transform completed)
     (is (= :error (get-in recovered [:phase :result :status])))
     (is (false? (get-in recovered [:phase :result :output :anomaly/data :opsv/phase-output
-                                  :opsv/evidence-bundle :evidence/outcome :outcome/success])))
+                                   :opsv/evidence-bundle :evidence/outcome :outcome/success])))
     (is (= 2 (count @calls)))))
 
 (defn- ^{:stratum 1} assert-untrusted-batch [ready _directory calls]
@@ -57,7 +57,7 @@
     (is (= :error (get-in completed [:phase :result :status])))
     (is (seq (:opsv/actuation-events output)))
     (is (= 1 (count (filter #(= :opsv.actuation/emitted (:event/type %))
-                           (stream/get-events (:event-stream completed))))))
+                            (stream/get-events (:event-stream completed))))))
     (is (= 2 (count @calls)))))
 
 (deftest ^{:stratum 1} preflight-rejection-does-not-create-a-terminal-actuation

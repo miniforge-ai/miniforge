@@ -299,7 +299,8 @@
    the client's backend declares (`system-prompt/call-with-system-prompt`).
    A client whose exec-fn runs the CLI in a task capsule
    (`completion/capsule-exec?`) keeps the prompt in argv: a file this
-   process writes need not exist in the capsule's filesystem."
+   process writes need not exist in the capsule's filesystem, and the
+   capsule's OS, not this host's, sets the limit on one argument."
   [client request f]
   (if (completion/capsule-exec? (:exec-fn client))
     (f request)
@@ -458,13 +459,13 @@
           ;; and records the usage it reported, before rethrowing.
           result (try+
                    (stream-fn
-                     full-cmd
-                     (stream-with-parser observed-parser on-chunk progress-monitor
-                                         accumulated-content accumulated-usage
-                                         accumulated-cost accumulated-tools
-                                         accumulated-session-id
-                                         accumulated-stop-reason accumulated-turns)
-                     stream-opts)
+                    full-cmd
+                    (stream-with-parser observed-parser on-chunk progress-monitor
+                                        accumulated-content accumulated-usage
+                                        accumulated-cost accumulated-tools
+                                        accumulated-session-id
+                                        accumulated-stop-reason accumulated-turns)
+                    stream-opts)
                    (catch Object _
                      (cli-output/log-parse-anomalies! logger backend @parse-anomalies)
                      (record-own! (interrupted-stream-response @accumulated-usage @final-usage

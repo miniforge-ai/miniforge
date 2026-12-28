@@ -47,8 +47,8 @@
   {:execution/id            (random-uuid)
    :execution/worktree-path "/tmp/test-repo"
    :execution/input         {:repo-path      "/tmp/test-repo"
-                              :standards-path ".standards"
-                              :rules          :always-apply}
+                             :standards-path ".standards"
+                             :rules          :always-apply}
    :execution/metrics       {:duration-ms 0}
    :execution/phase-results {}})
 

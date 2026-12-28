@@ -55,8 +55,8 @@
       (let [failures (cleanup-failures (:throwable &throw-context))]
         (result/fence! runtime input)
         (anomaly/exception-anomaly :unavailable (msg/ts :experiment/native-start-unconfirmed)
-          {:effect/id ((:effect-id kind) input)
-           :grant/cleanup-failures failures} (:throwable &throw-context))))))
+                                   {:effect/id ((:effect-id kind) input)
+                                    :grant/cleanup-failures failures} (:throwable &throw-context))))))
 
 (comment
   (execute-forward! {} {} {}))

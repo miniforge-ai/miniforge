@@ -15,6 +15,7 @@
   ;; Context tool responses
   :context/read-error          "Error reading {path}: file not found or unreadable"
   :context/no-grep-matches     "No matches found."
+  :context/grep-matches-capped "Showing the first {shown} of {total} matching lines. Narrow the pattern, or pass a path or glob."
   :context/no-glob-matches     "No files matched the pattern."
   :context/write-ok            "Wrote {path} ({bytes} bytes)"
   :context/write-error         "context_write requires a non-blank path and string content (path: {path})"

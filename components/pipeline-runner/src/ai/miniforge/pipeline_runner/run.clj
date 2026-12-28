@@ -107,7 +107,7 @@
         stage-map    (into {} (map (juxt :stage/id identity)) stages)
         task-defs    (map stage->task-def stages)
         run-atom     (dag/create-run-atom
-                       (dag/create-dag-from-tasks (random-uuid) task-defs))
+                      (dag/create-dag-from-tasks (random-uuid) task-defs))
         record-id    (:pipeline/record-id pipeline-def)
         policy       (publication/policy pipeline-def)
         dag-context  (assoc context :pipeline/record-id record-id :pipeline/publication policy)

@@ -156,8 +156,8 @@
               holds, with no overflow"
       (is (= Long/MAX_VALUE
              (get-in (time-limit/with-run-time-limit {:workflow/id :test}
-                                                     {:execution-mode :governed :max-time-seconds longest}
-                                                     (+ start-ms 5000))
+                       {:execution-mode :governed :max-time-seconds longest}
+                       (+ start-ms 5000))
                      [:run-time-limit :deadline-ms]))))))
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -166,18 +166,18 @@
   (testing "given a governed run whose workflow sets :max-total-time-seconds → that limit"
     (is (= {:time-limit-ms configured-limit-ms :deadline-ms (+ start-ms configured-limit-ms)}
            (:run-time-limit (time-limit/with-run-time-limit
-                             configured-workflow {:execution-mode :governed} start-ms)))))
+                              configured-workflow {:execution-mode :governed} start-ms)))))
   (testing "given a governed run whose workflow sets none → the runner default, 6 hours"
     (is (= (* 6 60 60) (defaults/governed-time-limit-seconds)))
     (is (= (* 1000 (defaults/governed-time-limit-seconds))
            (get-in (time-limit/with-run-time-limit
-                    {:workflow/id :test} {:execution-mode :governed} start-ms)
+                     {:workflow/id :test} {:execution-mode :governed} start-ms)
                    [:run-time-limit :time-limit-ms]))))
   (testing "given an earlier deadline already in opts, such as the CLI's → it is kept"
     (is (= run-limit
            (:run-time-limit (time-limit/with-run-time-limit
-                             configured-workflow {:execution-mode :governed :run-time-limit run-limit}
-                             start-ms)))))
+                              configured-workflow {:execution-mode :governed :run-time-limit run-limit}
+                              start-ms)))))
   (testing "given a local run → no limit, whatever its workflow sets"
     (is (= {:execution-mode :local}
            (time-limit/with-run-time-limit configured-workflow {:execution-mode :local} start-ms)))
@@ -187,19 +187,19 @@
   (testing "given :max-time-seconds (mf run --max-time) and a workflow limit → the flag's"
     (is (= {:time-limit-ms 5400000 :deadline-ms (+ start-ms 5400000)}
            (:run-time-limit (time-limit/with-run-time-limit
-                             configured-workflow {:execution-mode :governed :max-time-seconds 5400} start-ms)))))
+                              configured-workflow {:execution-mode :governed :max-time-seconds 5400} start-ms)))))
   (testing "given a 12-hour flag, its limit computed again a second later as the runner does →
             still 12 hours from the first, not the 6-hour default, and still 12 hours long"
     (let [twelve-hours (* 12 60 60)
           first-limit  (time-limit/with-run-time-limit {:workflow/id :test}
-                                                       {:execution-mode :governed :max-time-seconds twelve-hours}
-                                                       start-ms)]
+                         {:execution-mode :governed :max-time-seconds twelve-hours}
+                         start-ms)]
       (is (= {:time-limit-ms (* 1000 twelve-hours) :deadline-ms (+ start-ms (* 1000 twelve-hours))}
              (:run-time-limit (time-limit/with-run-time-limit {:workflow/id :test} first-limit
-                                                              (+ start-ms 1000)))))))
+                                (+ start-ms 1000)))))))
   (testing "given a local run → the flag sets no limit"
     (is (not (contains? (time-limit/with-run-time-limit
-                         configured-workflow {:execution-mode :local :max-time-seconds 5400} start-ms)
+                          configured-workflow {:execution-mode :local :max-time-seconds 5400} start-ms)
                         :run-time-limit)))))
 
 (deftest ^{:stratum 2} test-a-run-limit-expires-at-its-deadline

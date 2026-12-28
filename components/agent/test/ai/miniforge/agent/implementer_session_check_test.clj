@@ -77,7 +77,7 @@
                   file-artifacts/collect-written-files (step :collect-written)
                   submission-recovery/run-recovery-session (fn [& _] (swap! steps conj :recovery) recovery)]
       [(@#'implementer/invoke-with-llm nil "prompt" "system" {}
-         {:execution/session-check-fn check} nil logger [] {})
+                                       {:execution/session-check-fn check} nil logger [] {})
        @steps])))
 
 (deftest ^{:stratum 1} the-check-is-called-after-the-session-test
@@ -102,8 +102,8 @@
                                file-artifacts/collect-written-files (step :collect-written)
                                submission-recovery/run-recovery-session (step :recovery)]
                    (@#'implementer/invoke-with-llm nil "prompt" "system" {}
-                     {:execution/session-check-fn #(when @ran? {:changed ["core.fsmonitor"]})}
-                     nil logger [] {}))]
+                                                   {:execution/session-check-fn #(when @ran? {:changed ["core.fsmonitor"]})}
+                                                   nil logger [] {}))]
       (is (true? @ran?))
       (is (= [] @steps))
       (is (= {:changed ["core.fsmonitor"]} (get-in result [:error :data :session-check]))))))

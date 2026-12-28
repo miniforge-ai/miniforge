@@ -24,8 +24,8 @@
     (is (schema/valid? schema/SpecProjection (assoc record :spec/origin :miniforge)))
     (is (not (schema/valid? schema/SpecProjection (assoc record :spec/origin nil))))
     (doseq [[key value] [[:spec/id :label] [:spec/title ""] [:spec/status :unknown]
-                        [:spec/created-at "2026-10-04"] [:spec/updated-at nil]
-                        [:spec/intent "intent"] [:spec/tags [0]]]]
+                         [:spec/created-at "2026-10-04"] [:spec/updated-at nil]
+                         [:spec/intent "intent"] [:spec/tags [0]]]]
       (is (not (schema/valid? schema/SpecProjection (assoc record key value)))))))
 
 (deftest ^{:stratum 0} intervention-projection-is-not-an-admission-validator
@@ -35,8 +35,8 @@
     (doseq [state schema/intervention-states]
       (is (schema/valid? schema/InterventionProjection (assoc record :intervention/state state))))
     (doseq [[key value] [[:intervention/id :label] [:intervention/requested-by ""]
-                        [:intervention/state :unknown] [:intervention/requested-at nil]
-                        [:intervention/justification :reason] [:intervention/details []]]]
+                         [:intervention/state :unknown] [:intervention/requested-at nil]
+                         [:intervention/justification :reason] [:intervention/details []]]]
       (is (not (schema/valid? schema/InterventionProjection (assoc record key value)))))))
 
 (comment

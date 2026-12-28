@@ -121,8 +121,8 @@
 (deftest ^{:stratum 0} independent-receipt-artifacts-are-extracted-into-separate-directories
   (let [workflow (yaml/parse-string (slurp ".github/workflows/oss-improvement.yml"))
         downloads (into {} (keep (fn [step]
-                                  (when (str/starts-with? (get step :uses "") "actions/download-artifact@")
-                                    [(get-in step [:with :name]) (get-in step [:with :path])])))
+                                   (when (str/starts-with? (get step :uses "") "actions/download-artifact@")
+                                     [(get-in step [:with :name]) (get-in step [:with :path])])))
                         (get-in workflow [:jobs :publish :steps]))]
     (is (= "receipts/baseline" (get downloads "catalog-experiment-baseline")))
     (is (= "receipts/candidate" (get downloads "catalog-experiment-candidate")))))

@@ -32,11 +32,11 @@
 
 (defn- ^{:stratum 0} invoke [port f adapter args]
   (try+
-   (apply f adapter args)
-   (catch Object _
-     (refusal/on-throw &throw-context
-                       #(refusal/refusal :fault :anomalies.job-runner/adapter-failed
-                                         {:port port :message (ex-message %)})))))
+    (apply f adapter args)
+    (catch Object _
+      (refusal/on-throw &throw-context
+                        #(refusal/refusal :fault :anomalies.job-runner/adapter-failed
+                                          {:port port :message (ex-message %)})))))
 
 (defn- ^{:stratum 0} queued?
   "An answer naming the run the launch asked for."

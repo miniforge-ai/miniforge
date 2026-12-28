@@ -37,6 +37,11 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} attempt-ids
+  "The id of every attempt the effect `basis` names may have, first to last."
+  [basis]
+  (map (partial attempt-id basis) (range max-attempts)))
+
 (defn ^{:stratum 1} free-attempt-id
   "The id of the first attempt at `basis` with no record in `dir`. Ids
    repeat across processes, so two that race for the same attempt collide

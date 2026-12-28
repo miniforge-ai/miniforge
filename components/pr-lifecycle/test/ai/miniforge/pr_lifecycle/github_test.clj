@@ -207,7 +207,7 @@
                 [(review-thread-node "target" 10 false)] false nil)]]
     (with-redefs [github/run-gh-command
                   (fn [args _]
-                  (if (= "git" (first args))
+                    (if (= "git" (first args))
                       github-origin-result
                       (dag/ok {:output (json/generate-string
                                         {:id 99 :in_reply_to_id 10})})))

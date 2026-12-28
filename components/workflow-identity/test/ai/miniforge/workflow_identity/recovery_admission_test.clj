@@ -86,8 +86,8 @@
                     {:destination/id id} {:execution/mode :local}
                     {:workflow/identity-digest different} {:checkpoint/digest different}]]
       (is (nil? (recover (assoc target :recovery-permit (constantly (merge permit change))
-                               :authorize? (constantly true) :safe-recovery? (constantly true)
-                               :consume-recovery! (fn [& _] (reset! used true)))))))
+                                :authorize? (constantly true) :safe-recovery? (constantly true)
+                                :consume-recovery! (fn [& _] (reset! used true)))))))
     (is (nil? (recover (assoc target :safe-recovery? (constantly {:unavailable true})))))
     (is (nil? (recover (assoc target :authorize? (constantly false)))))
     (is (false? @used))

@@ -23,7 +23,7 @@
     (is (not (anomaly/anomaly? stream)))
     (when-not (anomaly/anomaly? stream)
       (try+ (is (= receipts (events/get-events stream {:scope scope})))
-        (finally (events/close-current-event-stream! stream))))))
+            (finally (events/close-current-event-stream! stream))))))
 
 (defn- ^{:stratum 0} verify-allocation-refusal [stream _options]
   (let [failure (anomaly/anomaly :unavailable "Identity allocation unavailable" {})]

@@ -150,13 +150,13 @@
 
           ;; Second batch of 2 using cursor
           r2 (conn/extract fc handle "test" {:extract/batch-size 2
-                                              :extract/cursor (:extract/cursor r1)})
+                                             :extract/cursor (:extract/cursor r1)})
           _ (is (= 2 (:extract/row-count r2)))
           _ (is (true? (:extract/has-more r2)))
 
           ;; Third batch — remainder
           r3 (conn/extract fc handle "test" {:extract/batch-size 2
-                                              :extract/cursor (:extract/cursor r2)})]
+                                             :extract/cursor (:extract/cursor r2)})]
       (is (= 1 (:extract/row-count r3)))
       (is (false? (:extract/has-more r3)))
       (conn/close fc handle))))

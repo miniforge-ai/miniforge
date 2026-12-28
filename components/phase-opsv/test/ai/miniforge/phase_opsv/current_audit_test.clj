@@ -22,7 +22,7 @@
       (is (not (anomaly/anomaly? stream)) (pr-str stream))
       (when-not (anomaly/anomaly? stream)
         (try+ (operation (assoc ctx :event-stream stream) calls stream)
-          (finally (events/close-current-event-stream! stream)))))))
+              (finally (events/close-current-event-stream! stream)))))))
 
 (defn- ^{:stratum 0} invalid-receipt [mode _ draft]
   (case mode
@@ -111,7 +111,7 @@
 
 (deftest ^{:stratum 1} either-identity-failure-format-blocks-phase-mutation
   (doseq [failure [(anomaly/anomaly :unavailable "fixture identity unavailable" {})
-                  (response/make-anomaly :anomalies/unavailable "fixture legacy identity unavailable" {})]]
+                   (response/make-anomaly :anomalies/unavailable "fixture legacy identity unavailable" {})]]
     (with-current-audit
       (fn [ctx calls stream]
         (swap! stream assoc :snowflake-generator failure)

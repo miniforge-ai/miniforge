@@ -228,9 +228,9 @@
   ;; Config file location
   (println (messages/t :config/section-config-files))
   (println (str (messages/t :config/user-config {:path config-path})
-               (if (fs/exists? config-path)
-                 (style (messages/t :config/user-config-exists) :green)
-                 (style (messages/t :config/user-config-not-created) :yellow))))
+                (if (fs/exists? config-path)
+                  (style (messages/t :config/user-config-exists) :green)
+                  (style (messages/t :config/user-config-not-created) :yellow))))
   (println (messages/t :config/defaults-embedded))
   (println)
 

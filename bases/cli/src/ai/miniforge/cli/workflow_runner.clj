@@ -309,19 +309,19 @@
           _ (context/refuse-network-access-when-governed! mode llm-client)
           callbacks (setup/create-phase-callbacks quiet)
           base-context (let [ctx (context/create-workflow-context
-                             {:callbacks callbacks
-                              :artifact-store artifact-store
-                              :event-stream event-stream
-                              :workflow-id workflow-id
-                              :workflow-type workflow-type
-                              :workflow-version workflow-version
-                              :llm-client llm-client
-                              :quiet quiet
-                              :spec-title (:spec/title spec)
-                              :control-state control-state
-                              :skip-lifecycle-events true
-                              :execution-opts (:execution-opts opts)
-                              :source-dir (:spec/source-dir spec)})]
+                                  {:callbacks callbacks
+                                   :artifact-store artifact-store
+                                   :event-stream event-stream
+                                   :workflow-id workflow-id
+                                   :workflow-type workflow-type
+                                   :workflow-version workflow-version
+                                   :llm-client llm-client
+                                   :quiet quiet
+                                   :spec-title (:spec/title spec)
+                                   :control-state control-state
+                                   :skip-lifecycle-events true
+                                   :execution-opts (:execution-opts opts)
+                                   :source-dir (:spec/source-dir spec)})]
                         ;; Assoc repo-url, branch, and (optionally) execution-mode
                         ;; so runner.clj can clone into a container or create a
                         ;; worktree. runtime-config carries MINIFORGE_RUNTIME to
@@ -337,15 +337,15 @@
                         ;; so that capsule stops at the limit too (N11 §2.2).
                         ;; :max-time-seconds stays in the context, so the
                         ;; runner's own computation of the limit keeps it.
-                        (workflow/with-run-time-limit
-                         workflow
-                         (cond-> (assoc ctx
-                                        :repo-url repo-url
-                                        :branch branch
-                                        :repo-path (:source-root ctx)
-                                        :execution-mode mode
-                                        :runtime-config (runtime-env/selection-config))
-                           max-time-seconds (assoc :max-time-seconds max-time-seconds))))
+                         (workflow/with-run-time-limit
+                           workflow
+                           (cond-> (assoc ctx
+                                          :repo-url repo-url
+                                          :branch branch
+                                          :repo-path (:source-root ctx)
+                                          :execution-mode mode
+                                          :runtime-config (runtime-env/selection-config))
+                             max-time-seconds (assoc :max-time-seconds max-time-seconds))))
           [context sandbox-cleanup] (sandbox/setup-sandbox-context base-context sandbox? spec enriched-spec quiet)
           progress-cleanup (display/start-progress! event-stream quiet)]
       (try
@@ -363,7 +363,7 @@
         (provenance/print-runtime-provenance! quiet context)
         (preflight/run-backend-preflight! quiet llm-client context)
         (let [[provenance run-input] (spec-kanban/start-spec! workflow-input
-                                                               (:spec/provenance enriched-spec))
+                                                              (:spec/provenance enriched-spec))
               ;; What the run recorded: that it threw as its owner (the
               ;; :on-run-thrown callback, called under the owner lock), or
               ;; the result it returned.
@@ -425,16 +425,16 @@
                      (catch Exception e
                        (when-not quiet
                          (println (display/colorize :red
-                                   (messages/t :workflow-runner/resume-state-failed {:error (ex-message e)}))))
+                                                    (messages/t :workflow-runner/resume-state-failed {:error (ex-message e)}))))
                        nil))]
     (when-not quiet
       (println (display/colorize :cyan
-                (messages/t :workflow-runner/resuming {:workflow-id workflow-id-str})))
+                                 (messages/t :workflow-runner/resuming {:workflow-id workflow-id-str})))
       (println (display/colorize :cyan
-                (messages/t :workflow-runner/previously-completed {:count (count (:pre-completed-ids resume-ctx))})))
+                                 (messages/t :workflow-runner/previously-completed {:count (count (:pre-completed-ids resume-ctx))})))
       (when (seq (:pre-completed-artifacts resume-ctx))
         (println (display/colorize :cyan
-                  (messages/t :workflow-runner/recovered-artifacts {:count (count (:pre-completed-artifacts resume-ctx))})))))
+                                   (messages/t :workflow-runner/recovered-artifacts {:count (count (:pre-completed-artifacts resume-ctx))})))))
     (if (and resume-ctx (seq (:pre-completed-ids resume-ctx)))
       ;; Re-run with pre-completed task IDs injected
       (let [execution-opts (-> (get opts :execution-opts {})
@@ -447,5 +447,5 @@
       (do
         (when-not quiet
           (println (display/colorize :yellow
-                    (messages/t :workflow-runner/no-completed-tasks))))
+                                     (messages/t :workflow-runner/no-completed-tasks))))
         (run-workflow-from-spec! spec opts)))))

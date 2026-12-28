@@ -111,9 +111,9 @@
   (let [reg (cp/create-registry)]
     (testing "Register an agent"
       (let [agent (cp/register-agent! reg {:agent/vendor :claude-code
-                                            :agent/external-id "session-123"
-                                            :agent/name "Test Agent"
-                                            :agent/capabilities #{:code-review}})]
+                                           :agent/external-id "session-123"
+                                           :agent/name "Test Agent"
+                                           :agent/capabilities #{:code-review}})]
         (is (uuid? (:agent/id agent)))
         (is (= :claude-code (:agent/vendor agent)))
         (is (= :unknown (:agent/status agent)))
@@ -149,7 +149,7 @@
 (deftest ^{:stratum 0} heartbeat-test
   (let [reg (cp/create-registry)
         agent (cp/register-agent! reg {:agent/vendor :claude-code
-                                        :agent/name "Test"})
+                                       :agent/name "Test"})
         agent-id (:agent/id agent)]
     (testing "Record heartbeat with status change"
       (let [updated (cp/record-heartbeat! reg agent-id
@@ -344,8 +344,8 @@
 (deftest ^{:stratum 0} stale-agent-detection-test
   (let [reg (cp/create-registry)
         agent (cp/register-agent! reg {:agent/vendor :test
-                                        :agent/name "Stale"
-                                        :agent/heartbeat-interval-ms 1000})
+                                       :agent/name "Stale"
+                                       :agent/heartbeat-interval-ms 1000})
         agent-id (:agent/id agent)]
     ;; Transition to running first.
     (cp/transition-agent! reg agent-id :running)

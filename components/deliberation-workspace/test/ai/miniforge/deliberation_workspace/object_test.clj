@@ -50,10 +50,10 @@
   (testing "a new object takes its type's initial status"
     (is (= :open (:object/status (claim))))
     (is (= :proposed (:object/status (object/new-object
-                                     {:id "experiment-1" :type :experiment
-                                      :statement "stress the invariant"
-                                      :role :verifier :activation "act-1"
-                                      :version 1})))))
+                                      {:id "experiment-1" :type :experiment
+                                       :statement "stress the invariant"
+                                       :role :verifier :activation "act-1"
+                                       :version 1})))))
   (testing "creation version seeds the staleness clock"
     (let [c (claim)]
       (is (= 3 (:object/version c)))
