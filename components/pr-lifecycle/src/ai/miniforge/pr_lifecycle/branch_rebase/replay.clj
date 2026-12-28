@@ -25,9 +25,9 @@
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.pr-lifecycle.bounded-git :as bounded-git]
-   [ai.miniforge.pr-lifecycle.branch-rebase.checkout-config :as checkout-config]
-   [ai.miniforge.pr-lifecycle.branch-rebase.origin-config :as origin-config]
+   [ai.miniforge.pr-lifecycle.checkout-config :as checkout-config]
    [ai.miniforge.pr-lifecycle.fix-stage :as fix-stage]
+   [ai.miniforge.pr-lifecycle.origin-config :as origin-config]
    [ai.miniforge.redaction.interface :as redaction]
    [ai.miniforge.release-executor.interface :as release]
    [babashka.fs :as fs]
@@ -57,17 +57,6 @@
     (if (zero? exit)
       (dag/ok (str/trim out))
       (dag/err :git-failed (redaction/redact (str/trim (str err)))))))
-
-(defn ^{:stratum 0} commit-of
-  "Names commit `sha` and nothing else: git takes a bare id for a branch
-   when one has that name."
-  [sha]
-  (str sha "^{commit}"))
-
-(defn ^{:stratum 0} branch-ref
-  "The full name of `branch`, which git reads as no option and no path."
-  [branch]
-  (str "refs/heads/" branch))
 
 (defn ^{:stratum 0} checkout-git
   "`fix-stage/git-result` of `args` in the checkout `worktree-path`, once
@@ -105,7 +94,7 @@
         (spit (str (fs/path git-dir "info" "sparse-checkout")) "")
         (when (fs/exists? shallow)
           (fs/copy shallow (fs/path git-dir "shallow")))
-        (apply git dir (concat replay-args ["checkout" "--quiet" "--detach" (commit-of tip)]))))))
+        (apply git dir (concat replay-args ["checkout" "--quiet" "--detach" (fix-stage/commit-of tip)]))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -120,8 +109,8 @@
      (dag/when-let-ok [_ready (repository! dir worktree-path tip)
                        {settings :data} (origin-config/checked worktree-path)
                        _replayed (apply git dir (concat replay-args (checkout-config/signature-args worktree-path settings)
-                                                        ["rebase" "--merge" (commit-of base)]))
-                       {sha :data} (git dir "rev-parse" "--verify" (commit-of "HEAD"))
+                                                        ["rebase" "--merge" (fix-stage/commit-of base)]))
+                       {sha :data} (git dir "rev-parse" "--verify" (fix-stage/commit-of "HEAD"))
                        _kept (keep! worktree-path dir base)]
        (dag/ok sha))
      (finally (try+ (fs/delete-tree dir) (catch Exception _ nil))))))

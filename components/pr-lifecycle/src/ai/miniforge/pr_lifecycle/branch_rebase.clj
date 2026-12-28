@@ -24,16 +24,17 @@
    operator, and the rebase is refused. Git runs as the fix path runs it:
    no hook, objects read by the id they are stored under, and a deadline.
    It runs no program that the repository's own config names
-   (`branch-rebase.checkout-config`) or picks by a remote's address
-   (`branch-rebase.origin-config`), a hook of a local origin included."
+   (`checkout-config`) or picks by a remote's address
+   (`origin-config`), a hook of a local origin included."
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
-   [ai.miniforge.pr-lifecycle.branch-rebase.checkout-config :as checkout-config]
-   [ai.miniforge.pr-lifecycle.branch-rebase.origin-config :as origin-config]
    [ai.miniforge.pr-lifecycle.branch-rebase.replay :as replay]
+   [ai.miniforge.pr-lifecycle.checkout-config :as checkout-config]
    [ai.miniforge.pr-lifecycle.fix-head :as fix-head]
    [ai.miniforge.pr-lifecycle.fix-stage :as fix-stage]
    [ai.miniforge.pr-lifecycle.messages :as messages]
+   [ai.miniforge.pr-lifecycle.origin-config :as origin-config]
+   [ai.miniforge.pr-lifecycle.origin-tip :as origin-tip]
    [ai.miniforge.pr-lifecycle.policy-eval.git-dir :as git-dir]
    [ai.miniforge.release-executor.interface :as release]
    [ai.miniforge.schema.interface :as schema]
@@ -41,35 +42,13 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} fetch!
-  "Fetch `ref` from origin under a network call's deadline. No ref moves."
-  [worktree-path ref]
-  (let [{:keys [exit err]} (release/run-bounded
-                            (into ["git"] (concat fix-stage/fix-git-args
-                                                  ["fetch" "--no-tags" "--no-recurse-submodules" "--refmap=" "origin" ref]))
-                            {:dir (str worktree-path)
-                             :env (fix-stage/git-env (release/local-git-env) nil)})]
-    (if (zero? exit)
-      (dag/ok ref)
-      (dag/err :fetch-failed (str err)))))
-
-(defn- ^{:stratum 0} remote-tip
-  "dag/ok of the commit `branch` names on origin, or dag/err."
-  [worktree-path branch]
-  (dag/when-let-ok [_checked (origin-config/checked worktree-path)]
-    (let [{:keys [sha error]} (fix-head/remote-tip worktree-path branch)]
-      (if sha
-        (dag/ok sha)
-        (dag/err :remote-tip-unavailable
-                 (messages/system-t :rebase/tip-unreadable {:branch branch :path worktree-path :error error}))))))
-
 (defn- ^{:stratum 0} at-origin
   "dag/ok while the worktree has `branch` checked out at commit `sha`,
    which origin has there, else a dag/err. A worktree on another branch is
    refused too: it is not the pull request's."
   [worktree-path branch sha]
   (let [{:keys [head ref]} (fix-head/state worktree-path (checkout-config/own-objects-env) branch)]
-    (if (= [sha (replay/branch-ref branch)] [head ref])
+    (if (= [sha (fix-stage/branch-ref branch)] [head ref])
       (dag/ok sha)
       (dag/err :branch-not-at-origin
                (messages/system-t :rebase/not-at-origin
@@ -83,7 +62,7 @@
   ;; Without the refresh, a file with a new date reads as a changed one.
   (replay/checkout-git worktree-path "update-index" "-q" "--refresh")
   (apply replay/checkout-git worktree-path
-         (concat ["read-tree" "-m" "-u" "--no-recurse-submodules"] options [(replay/commit-of tip) (replay/commit-of sha)])))
+         (concat ["read-tree" "-m" "-u" "--no-recurse-submodules"] options [(fix-stage/commit-of tip) (fix-stage/commit-of sha)])))
 
 (defn- ^{:stratum 0} pushed
   "Push commit `sha` in place of `tip`, which origin's `branch` must still
@@ -102,15 +81,6 @@
                 {:new-sha sha :outcome-unknown? (boolean (some push [:timed-out? :interrupted?]))})))))
 
 ;------------------------------------------------------------------------------ Layer 1
-
-(defn- ^{:stratum 1} base-tip
-  "dag/ok of the commit origin says `base-branch` names, fetched. It is
-   not read from FETCH_HEAD, which any process in the worktree can write."
-  [worktree-path base-branch]
-  (dag/when-let-ok [{sha :data} (remote-tip worktree-path base-branch)
-                    _checked (origin-config/checked worktree-path)
-                    _fetched (fetch! worktree-path (replay/branch-ref base-branch))]
-    (replay/git worktree-path "rev-parse" "--verify" (replay/commit-of sha))))
 
 (defn- ^{:stratum 1} replayed
   "dag/ok of the commit that replaying `tip`'s commits on `base` ends in
@@ -132,7 +102,7 @@
   [worktree-path branch tip sha]
   (let [moved (try+
                (dag/when-let-ok [_branch (replay/checkout-git worktree-path "update-ref" "--no-deref"
-                                                              (replay/branch-ref branch) sha tip)
+                                                              (fix-stage/branch-ref branch) sha tip)
                                  _still (at-origin worktree-path branch sha)]
                  (move-files! worktree-path tip sha))
                (catch Exception e (dag/err :git-failed (fix-stage/error-text e))))]
@@ -157,9 +127,9 @@
    too when :outcome-unknown? is true: origin may have it."
   [worktree-path branch base-branch]
   (try+
-   (dag/when-let-ok [{tip :data} (remote-tip worktree-path branch)
+   (dag/when-let-ok [{tip :data} (origin-tip/named worktree-path branch)
                      _checked-out (at-origin worktree-path branch tip)
-                     {base :data} (base-tip worktree-path base-branch)
+                     {base :data} (origin-tip/fetched worktree-path base-branch)
                      {sha :data} (replayed worktree-path base tip)
                      _pushed (pushed worktree-path branch sha tip)]
      (caught-up worktree-path branch tip sha))

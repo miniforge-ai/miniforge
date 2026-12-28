@@ -21,8 +21,10 @@
    Project tests: they build repositories and run git against them."
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
-   [ai.miniforge.git-repo-fixtures :refer [branch commit-text! git! marker-script! pushed-repo!]]
+   [ai.miniforge.git-repo-fixtures :refer [branch commit-text! git! marker-script! pushed-repo! with-global-config]]
    [ai.miniforge.pr-lifecycle.conflict-resolution :as conflict-resolution]
+   [ai.miniforge.pr-lifecycle.fix-head :as fix-head]
+   [ai.miniforge.pr-lifecycle.fix-loop :as fix-loop]
    [ai.miniforge.pr-lifecycle.fix-objects-fixtures :refer [fake-credential]]
    [babashka.fs :as fs]
    [babashka.process :as process]
@@ -70,6 +72,12 @@
     :pr            pr
     :resolve-fn    (fn [_] (dag/ok {:commit-sha (resolver worktree) :iterations 1}))}))
 
+(defn- ^{:stratum 0} rewritten-twice
+  "Settings that rewrite origin's address to `remote`, and `remote`, when
+   git is given it, to one that needs the transport helper probe."
+  [remote _program]
+  {"remote.origin.url" "once:" (str "url." remote ".insteadOf") "once:" "url.probe::.insteadOf" remote})
+
 (defn- ^{:stratum 0} refusal
   "The error code of failed `result`, once its message names `sha`."
   [result sha]
@@ -89,8 +97,9 @@
   "Call `f` with a `pushed-repo!` whose worktree is in the middle of a
    merge of the base branch into the PR branch, with a conflict in a.txt
    and b.txt, holding `base-text`, taken from the base, and :pr, the PR
-   as `conflict-resolution/resolve-pr-conflicts!` takes it. The
-   repositories are deleted afterwards."
+   as `conflict-resolution/resolve-pr-conflicts!` takes it. The global
+   config allows a push to a repository on this machine, as origin is.
+   The repositories are deleted afterwards."
   [base-text f]
   (let [{:keys [base worktree] :as repo} (pushed-repo! "resolution-push-")]
     (try
@@ -103,8 +112,9 @@
           (git! worktree "push" "-q" "origin" branch)
           (process/shell {:dir worktree :continue true :out :string :err :string}
                          "git" "merge" "--no-edit" base-sha)
-          (f (assoc repo :pr {:pr/id 1 :pr/branch branch :pr/base base-branch
-                              :pr/head-sha head-sha :pr/base-sha base-sha}))))
+          (with-global-config repo {"protocol.file.allow" "always"}
+            #(f (assoc repo :pr {:pr/id 1 :pr/branch branch :pr/base base-branch
+                                 :pr/head-sha head-sha :pr/base-sha base-sha})))))
       (finally (fs/delete-tree base)))))
 
 (defn- ^{:stratum 1} resolution!
@@ -185,6 +195,39 @@
           (is (= :push-failed (refusal result (git! worktree "rev-parse" "HEAD"))))
           (is (not (fs/exists? marker)))
           (is (= (:pr/head-sha pr) (on-origin repo))))))))
+
+(deftest ^{:stratum 2} only-the-operator-picks-what-the-push-runs-test
+  (doseq [[since step] [["the resolution's commit" :commit] ["the gates started" :gates] ["the push's store was made" :store]]
+          [given global config expected]
+          [["names the program that takes a push" {} (fn [_ program] {"remote.origin.receivepack" program}) [:git-program-refused false]]
+           ["has a push need a transport helper" {} (fn [remote _] {"url.probe::.pushInsteadOf" remote}) [:git-program-refused false]]
+           ["says never to push to a repository on this machine" {} (constantly {"protocol.file.allow" "never"}) [:git-program-refused false]]
+           ["has origin's address, rewritten twice, need one" {} rewritten-twice [:git-program-refused false]]
+           ["does so, with a helper the global config allows" {"protocol.probe.allow" "always"} rewritten-twice [nil true]]]]
+    (testing (str "given a repository config that since " since " " given " → it runs only if the operator allows it")
+      (with-conflict base-file
+        (fn [{:keys [base worktree remote] :as repo}]
+          (let [marker       (str (fs/path base "program-ran"))
+                program      (str (fs/path base "git-remote-probe"))
+                change-at!   #(when (= step %) (doseq [[k v] (config remote program)] (git! worktree "config" k v)))
+                resolver     #(let [sha (resolution! %)] (change-at! :commit) sha)
+                check-fix    fix-loop/check-fix
+                write-store! fix-head/write-store!]
+            (marker-script! program marker)
+            (with-redefs [fix-loop/check-fix (fn [& args] (change-at! :gates) (apply check-fix args))
+                          fix-head/write-store! (fn [& args] (let [store (apply write-store! args)] (change-at! :store) store))]
+              (let [result (with-global-config repo global #(resolve! repo resolver))]
+                (is (= expected [(get-in result [:error :code]) (fs/exists? marker)]))))))))))
+
+(deftest ^{:stratum 2} the-push-makes-no-refs-from-a-bundle-test
+  (testing "given a config that has a fetch read a bundle first → the resolution is pushed, and no ref comes from the bundle"
+    (with-conflict base-file
+      (fn [{:keys [base worktree] :as repo}]
+        (let [bundle (str (fs/path base "bundle"))]
+          (git! worktree "bundle" "create" "-q" bundle branch)
+          (git! worktree "config" "fetch.bundleURI" bundle)
+          (is (dag/ok? (resolve! repo resolution!)))
+          (is (= "" (git! worktree "for-each-ref" "refs/bundles"))))))))
 
 (deftest ^{:stratum 2} no-hook-runs-for-the-push-test
   (testing "given a pre-push and a reference-transaction hook in the checkout → neither runs"

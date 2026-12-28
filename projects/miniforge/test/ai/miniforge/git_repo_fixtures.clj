@@ -21,6 +21,7 @@
    bare remote, and a script that leaves a marker when it runs."
   (:require
    [ai.miniforge.release-executor.interface :as release]
+   [ai.miniforge.release-executor.shell :as shell]
    [babashka.fs :as fs]
    [babashka.process :as process]
    [clojure.string :as str]))
@@ -64,7 +65,20 @@
   (spit (str path) (str "#!/bin/sh\ntouch '" marker "'\nexit 1\n"))
   (fs/set-posix-file-permissions path "rwx------"))
 
+(defn ^{:stratum 0} lose-object!
+  "Delete the object `sha`, which is in no pack, from `worktree`'s repository."
+  [worktree sha]
+  (fs/delete-if-exists (fs/path worktree ".git" "objects" (subs sha 0 2) (subs sha 2))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} legacy-remote!
+  "Give the remote `named` its `address` in `worktree` where git kept
+   remotes before its config had them, and only there."
+  [worktree named address]
+  (git! worktree "remote" "remove" named)
+  (fs/create-dirs (fs/path worktree ".git" "remotes"))
+  (spit (str (fs/path worktree ".git" "remotes" named)) (str "URL: " address "\n")))
 
 (defn ^{:stratum 1} repo!
   "A repository at `dir` in `object-format` (`sha1-format` unless given)
@@ -84,12 +98,31 @@
    (git! dir "commit" "-q" "-m" "init")
    (str dir)))
 
+(defn ^{:stratum 1} lose-commit!
+  "Delete commit `sha`, a loose object, from the repository of `worktree`,
+   and name a promisor there to ask for it: `remote`, reached by running
+   `program`."
+  [worktree sha remote program]
+  (lose-object! worktree sha)
+  (doseq [[k v] {"url" remote "uploadpack" program "promisor" "true"}]
+    (git! worktree "config" (str "remote.mirror." k) v)))
+
 (defn ^{:stratum 1} commit-text!
   "Write `text` to a.txt in `worktree`, commit it, and return the commit."
   [worktree text]
   (spit (str (fs/path worktree "a.txt")) text)
   (git! worktree "commit" "-q" "-am" text)
   (git! worktree "rev-parse" "HEAD"))
+
+(defn ^{:stratum 1} with-global-config
+  "The answer of `f` while `settings` are all that git reads outside `repo`,
+   and git finds programs in the folder of the repositories too."
+  [{:keys [base]} settings f]
+  (let [file (str (fs/path base "global-config"))
+        env  (shell/parent-env)]
+    (doseq [[k v] settings] (git! base "config" "--file" file k v))
+    (with-redefs [shell/parent-env (constantly (assoc env "GIT_CONFIG_NOSYSTEM" "1" "GIT_CONFIG_GLOBAL" file "PATH" (str base ":" (get env "PATH"))))]
+      (f))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

@@ -75,6 +75,17 @@
   [^Throwable t]
   (or (ex-message t) (str t)))
 
+(defn ^{:stratum 0} commit-of
+  "Names commit `sha` and nothing else: git takes a bare id for a branch
+   when one has that name."
+  [sha]
+  (str sha "^{commit}"))
+
+(defn ^{:stratum 0} branch-ref
+  "The full name of `branch`, which git reads as no option and no path."
+  [branch]
+  (str "refs/heads/" branch))
+
 (def ^{:stratum 0} fix-git-args
   "Global git options for every call here: objects pinned as the push
    reads them, the fix path's hooks-disabled options, and no bundle that

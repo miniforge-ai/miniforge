@@ -15,7 +15,7 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-(ns ai.miniforge.pr-lifecycle.branch-rebase.remote-address
+(ns ai.miniforge.pr-lifecycle.remote-address
   "What git runs to reach a remote's address."
   (:require
    [babashka.fs :as fs]))
