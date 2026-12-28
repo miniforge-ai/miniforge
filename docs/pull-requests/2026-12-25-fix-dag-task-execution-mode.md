@@ -49,10 +49,9 @@ executor and runtime config, rather than the run's. With a config that requires 
 4. The deadline. Since #3328, a governed run's registry slot carries `:deadline-ms`, the run's deadline
    (`runner-environment/with-probe-deadline`), and its capsule stops by then. A governed task's sub-workflow is a
    governed run, so it computes its own deadline when it acquires: the workflow's `:max-total-time-seconds`, else
-   the runner default, `governed-time-limit-seconds`, 21600 s on main. `task-sub-opts` passes no time limit, so
-   that deadline counts from the task's start, not the parent run's deadline. #3338 passes the run's
-   `:execution/time-limit` as `:run-time-limit`, and `with-run-time-limit` keeps the earlier of the two. #3338
-   merges before this PR.
+   the runner default, `governed-time-limit-seconds`, 21600 s on main. `task-sub-opts` passes the run's
+   `:execution/time-limit` as `:run-time-limit` (#3338), and `with-run-time-limit` keeps the earlier of the two, so
+   a governed task's capsule stops by the parent run's deadline when that comes first.
 
 ## Testing Plan
 
@@ -92,13 +91,18 @@ executor and runtime config, rather than the run's. With a config that requires 
    `dag_task_environment_test`, `runner_environment_governed_required_test`, `runner_environment_codex_network_test`
    and the 23 DAG namespaces in `components/workflow` and `projects/miniforge`: 238 tests, 803 assertions, 0
    failures. `poly check`: no error; warning 207 is main's. stratum-lint and clj-kondo: no finding.
+6. After Copilot's review of e4c7d62415, on the tree merged with main e8e47e4695:
+   `test-a-governed-task-keeps-the-parents-earlier-deadline` gives a governed run a deadline 60 s away and checks
+   that its task's registry gets that deadline, not the later one of its own. The mutant that drops the
+   `:run-time-limit` forwarding from `task-sub-opts` fails it, 1 failure. Warm, best of three, the test takes
+   0.1 ms, so it stays in the component. `dag_task_environment_test`'s 4 tests pass over three runs.
 
 ## Deployment Plan
 
 No configuration change. A DAG task of a governed run now acquires a governed environment of its own, with the
 run's executor and runtime config, so a governed DAG run holds one capsule for each running task as well as its
-own, and needs the container runtime for each. Each task's capsule stops at its own deadline, 21600 s after the
-task acquires it by default; with #3338 it stops by the parent run's deadline when that comes first. A task of a
+own, and needs the container runtime for each. Each task's capsule stops at the earlier of its own deadline,
+21600 s after the task acquires it by default, and the parent run's deadline. A task of a
 local run is unchanged. With `[:execution :require-governed?]`
 set, the tasks of a governed run now run instead of being refused.
 
@@ -115,9 +119,9 @@ branch into its capsule.
 
 ## Related Issues/PRs
 
-1. #3338 passes the run's time limit in `task-sub-opts`, so a governed task's capsule stops by the parent run's
-   deadline. It merges first. This PR then merges main and adds the governed-task case where the parent's earlier
-   deadline wins, with a mutant.
+1. #3338 (merged) passes the run's time limit in `task-sub-opts`, so a governed task's capsule stops by the parent
+   run's deadline. `test-a-governed-task-keeps-the-parents-earlier-deadline` checks that for a governed task's
+   registry.
 2. #3340 (merged) warns about a governed capsule's open egress in `acquire-execution-environment!`, which each task
    of a governed run now goes through. A test that each task's environment warns follows this PR.
 3. #3365 builds a governed implement's context pack only from a host worktree at the capsule's commit, a mismatch
@@ -132,5 +136,6 @@ branch into its capsule.
 - [x] A local run's DAG task is unchanged
 - [x] With governed execution required, a governed run's DAG tasks are not refused
 - [x] Each of the four keys has a mutant that the tests catch
+- [x] A governed run's DAG task keeps the parent run's earlier deadline
 - [ ] A test that each task's environment warns about open egress, after this PR merges
 - [ ] Every Copilot finding fixed or answered

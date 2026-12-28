@@ -62,9 +62,11 @@
    :repo-url :refused}: the task's opts, the config its executor registry
    was built from (nil when none was built), the repository URL its
    acquisition was given, and the anomaly category of a refusal. The run's
-   input is `run-input`, empty when not given."
-  [run-opts governed-required? & [run-input]]
-  (let [sub-opts (sut/task-sub-opts {:execution/opts run-opts :execution/input (or run-input {})})
+   input is `run-input`, empty when not given, and its time limit
+   `run-time-limit`, none when not given."
+  [run-opts governed-required? & [run-input run-time-limit]]
+  (let [sub-opts (sut/task-sub-opts (cond-> {:execution/opts run-opts :execution/input (or run-input {})}
+                                      run-time-limit (assoc :execution/time-limit run-time-limit)))
         seen     (atom nil)
         given    (atom nil)
         acquire! env/acquire-execution-environment!
@@ -108,6 +110,17 @@
             in-both  (acquire-task-environment governed-run-opts false {:repo-url url})]
         (is (= url (:repo-url in-input)))
         (is (= (:repo-url governed-run-opts) (:repo-url in-both)))))))
+
+(deftest ^{:stratum 2} test-a-governed-task-keeps-the-parents-earlier-deadline
+  (testing "given a governed run whose deadline is 60 s away → its task's
+            capsule gets that deadline, not the later one of its own"
+    (let [parent-deadline (+ now 60000)
+          {:keys [registry refused]} (acquire-task-environment
+                                      governed-run-opts false {}
+                                      {:time-limit-ms 60000 :deadline-ms parent-deadline})]
+      (is (nil? refused))
+      (is (= parent-deadline (get-in registry [:docker :deadline-ms])))
+      (is (< parent-deadline (own-deadline))))))
 
 (deftest ^{:stratum 2} test-a-local-run-s-task-stays-local
   (testing "given a run that is not governed → its task gets a host worktree registry"
