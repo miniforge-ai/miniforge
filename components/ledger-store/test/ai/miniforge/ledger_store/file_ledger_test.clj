@@ -206,7 +206,7 @@
     (is (= unavailable (reason (store/write-entry! s k 1 entry))))
     (is (= unavailable (reason (store/entries s))))))
 
-(deftest ^{:stratum 2} distinguish-record-io-from-decoding
+(deftest ^{:stratum 2} test-distinguish-record-io-from-decoding
   (let [dir (temp-dir)
         ledger (env/file-ledger dir)
         identity (store/store-identity! ledger true)
