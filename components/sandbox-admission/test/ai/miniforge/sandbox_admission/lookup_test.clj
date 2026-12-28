@@ -114,6 +114,8 @@
             visible? #(admission/readable-create? % context id)]
         (is (true? (visible? db)))
         (is (false? (visible? replacement)))
+        (is (= :not-found (:anomaly/type (admission/provision-input! db context (random-uuid)))))
+        (is (= id (:operation-id (admission/provision-input! db context id))))
         (doseq [domain [:sandbox/standalone :sandbox/create-lookup]]
           (let [confirm (fn [backing k row]
                           (if (= domain (first k))
@@ -121,6 +123,9 @@
                             (store/confirm-entry! backing k row)))
                 broken (fx/instrument db store/write-entry! confirm)]
             (is (false? (visible? broken)))
+            (let [failure (admission/provision-input! broken context id)]
+              (is (= :unavailable (:anomaly/type failure)))
+              (is (not (re-find #"private" (pr-str failure)))))
             (is (anomaly/anomaly? (admission/create-facts! broken context request id)))
             (is (= :unavailable (:anomaly/type (admission/accept-create! broken context request))))))
         (is (= result (admission/accept-create! db context request)))))))
