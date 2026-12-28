@@ -21,7 +21,7 @@
    [ai.miniforge.identity-federation.interface :as federation]
    [ai.miniforge.identity-federation.schema :as schema]
    [ai.miniforge.identity-federation.source :refer [assertion confirmed custody evaluation facts issuer
-                                                   observation secondary subject tenant]]
+                                                    observation secondary subject tenant]]
    [ai.miniforge.relation-checker.interface :as checker]
    [ai.miniforge.runtime-signing.interface :as signing]
    [ai.miniforge.runtime-signing.interface.protocol :as protocol]
@@ -252,8 +252,8 @@
         withdrawn (assertion custody (assoc facts :groups #{}))]
     (is (anomaly/anomaly? (federation/qualify evaluation optional observation [elevated])))
     (is (anomaly/anomaly? (federation/qualify evaluation optional
-                                               (update-in cached [:sources source] dissoc :assertion-sha256)
-                                               [(assertion custody facts)])))
+                                              (update-in cached [:sources source] dissoc :assertion-sha256)
+                                              [(assertion custody facts)])))
     (is (anomaly/anomaly? (federation/qualify evaluation optional cached [withdrawn])))
     (is (anomaly/anomaly? (federation/qualify evaluation enrollment observation [withdrawn])))))
 
@@ -273,7 +273,7 @@
         ordering (fn [a b] (compare (key (find facts a)) (key (find facts b))))
         offline (fn [result] (verifier (fn [_ _] (result))))]
     (is (= :unauthorized (:anomaly/type (federation/qualify evaluation enrollment observation
-                                                          [(update proof :claims #(into (sorted-map-by ordering) %))]))))
+                                                            [(update proof :claims #(into (sorted-map-by ordering) %))]))))
     (doseq [result [#(anomaly/anomaly :unavailable "offline" {}) #(throw (java.io.IOException. "offline"))]]
       (let [config (assoc-in enrollment [:sources [issuer subject] :verification-keys (protocol/key-id custody)]
                              (offline result))]
@@ -284,8 +284,8 @@
         source [secondary subject]
         trust (assoc (get-in enrollment [:sources [issuer subject]]) :require-current? false)
         config (assoc enrollment :sources {[issuer subject] trust
-                                            source (assoc trust :verification-keys {(protocol/key-id other) other}
-                                                          :allowed #{"blocked"})})
+                                           source (assoc trust :verification-keys {(protocol/key-id other) other}
+                                                         :allowed #{"blocked"})})
         deny (assoc facts :issuer secondary :groups #{"blocked"})
         live (assoc-in observation [:sources source] {:watermark 7 :confirmed-at 110 :confirmed-for evaluation})
         cached (assoc-in live [:sources source :confirmed-for] (random-uuid))

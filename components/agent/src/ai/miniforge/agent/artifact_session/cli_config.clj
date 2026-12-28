@@ -141,8 +141,8 @@
     (str/join " " (concat (map word words)
                           ["hook-eval"]
                           (when role ["--role" (word (if (keyword? role)
-                                                        (subs (str role) 1)
-                                                        (str role)))])
+                                                       (subs (str role) 1)
+                                                       (str role)))])
                           (when root ["--root" (word (str root))])
                           ["||" "exit" "2"]))))
 
@@ -281,21 +281,21 @@
                     ;; codex launch the server via this same command).
                     workdir     (into ["--workdir" workdir]))
          bb-root  (own-checkout/find-root)]
-    (cond
-      (System/getenv "MINIFORGE_MCP_CMD")
-      {:command (System/getenv "MINIFORGE_MCP_CMD") :args mcp-args}
+     (cond
+       (System/getenv "MINIFORGE_MCP_CMD")
+       {:command (System/getenv "MINIFORGE_MCP_CMD") :args mcp-args}
 
-      bb-root
-      {:command "bb"
-       :args (into ["--config" (str bb-root "/" own-checkout/context-server-config)
-                    "mcp-context-server"]
-                   mcp-args)}
+       bb-root
+       {:command "bb"
+        :args (into ["--config" (str bb-root "/" own-checkout/context-server-config)
+                     "mcp-context-server"]
+                    mcp-args)}
 
-      (command-on-path? "mf")
-      {:command "mf" :args (into ["context-server"] mcp-args)}
+       (command-on-path? "mf")
+       {:command "mf" :args (into ["context-server"] mcp-args)}
 
-      :else
-      {:command "miniforge" :args (into ["context-server"] mcp-args)}))))
+       :else
+       {:command "miniforge" :args (into ["context-server"] mcp-args)}))))
 
 (defn ^{:stratum 1} restore-config!
   "Put a project config file the session wrote back as it was before the
@@ -308,14 +308,14 @@
    (also when the restore failed)."
   [path {:keys [original written]}]
   (try+
-   (let [current (file-bytes path)]
-     (if (and written current (java.util.Arrays/equals ^bytes written ^bytes current))
-       (do (if original
-             (readers/replace-file! path original)
-             (fs/delete-if-exists path))
-           true)
-       false))
-   (catch Exception _ false)))
+    (let [current (file-bytes path)]
+      (if (and written current (java.util.Arrays/equals ^bytes written ^bytes current))
+        (do (if original
+              (readers/replace-file! path original)
+              (fs/delete-if-exists path))
+            true)
+        false))
+    (catch Exception _ false)))
 
 ;------------------------------------------------------------------------------ Layer 2
 

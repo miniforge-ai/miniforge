@@ -127,9 +127,9 @@
                           :event/parent-id (random-uuid) :auth/context {}}]
     (is (some? (view (merge event cross-references))))
     (doseq [[field value] [[:agent/id service] [:workflow/phase 42]
-                          [:pr/id service] [:chain/run-id :chain/fake] [:repo/id false]
-                          [:event/parent-id true] [:auth/context []] [:org/id service]
-                          [:timestamp (:event/timestamp event)]]]
+                           [:pr/id service] [:chain/run-id :chain/fake] [:repo/id false]
+                           [:event/parent-id true] [:auth/context []] [:org/id service]
+                           [:timestamp (:event/timestamp event)]]]
       (is (nil? (view (assoc event field value))) (pr-str field)))))
 
 (deftest ^{:stratum 2} test-a-distinct-earlier-pack-does-not-supply-the-final-targets

@@ -35,7 +35,7 @@
 (deftest ^{:stratum 2} unrelated-handler-diagnostics-and-explicit-causes-are-preserved
   (let [explicit (response/make-anomaly :anomalies/forbidden "Distinct handler failure")]
     (doseq [override [{:phase :validate} {:message "Different error"}
-                     {:data {:code :different}} {:anomaly explicit}]]
+                      {:data {:code :different}} {:anomaly explicit}]]
       (let [candidate (summary override)
             {:keys [before after]} (exercise candidate)]
         (is (= before (subvec after 0 (count before))))

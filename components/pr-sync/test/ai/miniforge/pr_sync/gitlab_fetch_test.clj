@@ -136,7 +136,7 @@
                       ;; GraphQL diff stats for open MR
                       (some #(and (string? %) (.contains ^String % "graphql")) args)
                       {:exit 0 :out (json/generate-string {:data {:project {}}}) :err ""}
-                      :else {:exit 1 :out "" :err ""}))] 
+                      :else {:exit 1 :out "" :err ""}))]
       (let [result (core/fetch-gitlab-mrs-by-state "gitlab:grp/proj" :all)]
         (is (true? (:success? result)))
         ;; :all returns everything, no post-filtering

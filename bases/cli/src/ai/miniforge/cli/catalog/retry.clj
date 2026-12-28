@@ -89,12 +89,12 @@
         matches (filter #(= (:fresh-after-id opts) (:id %)) (:attempts ledger))
         record (first matches)]
     (state/checked [:= true] (and (str/blank? (:retry-id opts)) (= 1 (count matches))
-                                (= "failed" (:status record)) (= "implementation_job_failed" (:reason record))
-                                (= (:target-repo config) (:target_repo record))
-                                (= (:source-branch config) (:base_branch record))
-                                (nil? (:pr_number record)) (nil? (:pr_url record)) (nil? (:head_commit record))
-                                (runtime/expired? config record)
-                                (cycle/daily-budget-available? config ledger ((:now effects)))))
+                                  (= "failed" (:status record)) (= "implementation_job_failed" (:reason record))
+                                  (= (:target-repo config) (:target_repo record))
+                                  (= (:source-branch config) (:base_branch record))
+                                  (nil? (:pr_number record)) (nil? (:pr_url record)) (nil? (:head_commit record))
+                                  (runtime/expired? config record)
+                                  (cycle/daily-budget-available? config ledger ((:now effects)))))
     (let [candidate (state/checked [:map [:card :map] [:assessment :map]]
                                    (fresh-candidate (:policy config) snapshot record))]
       (request-run-id config record)
@@ -109,8 +109,8 @@
   (let [ledger (:ledger snapshot)
         record (first (filter #(= (:retry-id opts) (:id %)) (:attempts ledger)))]
     (state/checked [:= true] (and (= "failed" (:status record)) (nil? (attempt/active-attempt ledger))
-                                (= (:target-repo config) (:target_repo record))
-                                (nil? (:pr_number record)) (nil? (:head_commit record))))
+                                  (= (:target-repo config) (:target_repo record))
+                                  (nil? (:pr_number record)) (nil? (:head_commit record))))
     (state/checked [:= true] (not (runtime/expired? config record)))
     (state/checked [:= true] (true? (runtime/previous-run-completed? (:source opts) config record)))
     (request-run-id config {:run_url (:run-url opts)})

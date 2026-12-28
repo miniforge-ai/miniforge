@@ -14,7 +14,7 @@
                                      :heartbeat/activation-id])
         skipped? (= :unsupported-version (:progress/reason value))]
     (swap! state merge (cond-> {:heartbeat/progress value :heartbeat/position position}
-                        skipped? (assoc :heartbeat/last-skipped position)))
+                         skipped? (assoc :heartbeat/last-skipped position)))
     (not skipped?)))
 
 (comment ::version-skip-observation)

@@ -25,9 +25,10 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (deftest ^{:stratum 0} test-the-key-file-is-checked-against-its-schema
-  (testing "given the shipped file → its regexes load; given no list, an empty one, an empty or whitespace-only regex or another key → each throws"
+  (testing "given the shipped file → its regexes load; given no list, an empty one, an empty or whitespace-only regex, a regex Java cannot compile or another key → each throws"
     (is (some #{"alias\\..*"} sut/key-patterns))
     (doseq [bad ["{}" "{:command-config/keys []}" "{:command-config/keys [\"\"]}" "{:command-config/keys [\" \"]}"
+                 "{:command-config/keys [\"alias\\\\..*\" \"[\"]}" "{:command-config/keys [\"core\\\\.(pager\"]}"
                  "{:command-config/keys [\"a\"] :command-config/other 1}"]]
       (is (thrown? Exception (sut/checked-keys bad)) bad))))
 

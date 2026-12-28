@@ -20,10 +20,10 @@
 
 (def ^{:stratum 1} Receipt
   (mu/merge Identity
-    [:map {:closed true}
-     [:environment-fingerprint [:and [:map-of :keyword :any] [:fn seq]]]
-     [:observations [:map-of :string :any]]
-     [:confidence [:and number? [:fn #(<= 0 % 1)]]]
-     [:metric-snapshot-artifact-refs [:vector {:min 1} :uuid]]]))
+            [:map {:closed true}
+             [:environment-fingerprint [:and [:map-of :keyword :any] [:fn seq]]]
+             [:observations [:map-of :string :any]]
+             [:confidence [:and number? [:fn #(<= 0 % 1)]]]
+             [:metric-snapshot-artifact-refs [:vector {:min 1} :uuid]]]))
 
 (comment ::shared-verification-identity-and-measurement-schema)

@@ -46,7 +46,7 @@
 
 (defn ^{:stratum 0} create
   [{:keys [provider clock sleep! emit! spans! persist! ledger current-grant claim-ttl-ms judge
-            model-grant-directory model-authority-pin verify-model-owner-gone!]
+           model-grant-directory model-authority-pin verify-model-owner-gone!]
     :or {sleep! pause claim-ttl-ms lease/default-claim-ttl-ms}}]
   (anomaly/let-ok [opened (when model-grant-directory (grant/open-admission-store! model-grant-directory))]
     (if (and opened (not= model-authority-pin (select-keys opened [:store/id :store/backend :store/lock-domain])))

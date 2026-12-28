@@ -41,8 +41,8 @@
    file system, in the case on disk; nil when it does not exist."
   [f]
   (try+
-   (str (.toRealPath (.toPath (io/file f)) (make-array LinkOption 0)))
-   (catch Exception _ nil)))
+    (str (.toRealPath (.toPath (io/file f)) (make-array LinkOption 0)))
+    (catch Exception _ nil)))
 
 (defn ^{:stratum 0} under?
   "True when real path `p` is one of `roots` or below one."
@@ -81,10 +81,10 @@
    permissions. False when `f` cannot be read."
   [f]
   (try+
-   (contains? (Files/getPosixFilePermissions (.toPath (io/file f)) (make-array LinkOption 0))
-              PosixFilePermission/OWNER_EXECUTE)
-   (catch UnsupportedOperationException _ (.canExecute (io/file f)))
-   (catch Exception _ false)))
+    (contains? (Files/getPosixFilePermissions (.toPath (io/file f)) (make-array LinkOption 0))
+               PosixFilePermission/OWNER_EXECUTE)
+    (catch UnsupportedOperationException _ (.canExecute (io/file f)))
+    (catch Exception _ false)))
 
 (defn ^{:stratum 0} path-candidates
   "Every entry named `n` in directories `dirs`, in their order, that
@@ -155,6 +155,6 @@
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
   (program-path (context (real-path ".") [(real-path ".git")] {"PATH" (System/getenv "PATH")}
-                         "/usr/libexec/git-core" 40)
+                  "/usr/libexec/git-core" 40)
                 "git")
   :leave-this-here)

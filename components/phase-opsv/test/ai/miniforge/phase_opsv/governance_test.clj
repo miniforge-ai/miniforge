@@ -41,10 +41,10 @@
 
 (deftest ^{:stratum 0} malformed-runtime-policy-is-rejected-test
   (doseq [policy [false {} (dissoc fixture/policy :policy/revision)
-                   (assoc fixture/policy :policy/revision " ")
-                   (assoc fixture/policy :policy/context nil)
-                   (assoc fixture/policy :policy/event-watermark nil)
-                   (assoc fixture/policy :policy/event-watermark -1)]]
+                  (assoc fixture/policy :policy/revision " ")
+                  (assoc fixture/policy :policy/context nil)
+                  (assoc fixture/policy :policy/event-watermark nil)
+                  (assoc fixture/policy :policy/event-watermark -1)]]
     (is (= :invalid-input
            (:anomaly/type (phase/actuate
                            (assoc-in (fixture/context) [:execution/opts :opsv/governance] policy)))))))
@@ -61,15 +61,15 @@
 (deftest ^{:stratum 0} each-required-gate-denies-independently-test
   (doseq [[id path value]
           [[:instrumentation [:execution/opts :opsv/governance :policy/context
-                               :opsv/instrumentation-status :cpu :reliable?] false]
+                              :opsv/instrumentation-status :cpu :reliable?] false]
            [:environment [:execution/opts :opsv/governance :policy/context
-                           :opsv/allowed-environments] #{}]
+                          :opsv/allowed-environments] #{}]
            [:blast-radius [:execution/opts :opsv/governance :policy/context
-                            :opsv/blast-radius-limits :max-node-delta] 0]
+                           :opsv/blast-radius-limits :max-node-delta] 0]
            [:abort [:execution/input :opsv/experiment-pack :experiment-pack/guardrails
-                     :abort-thresholds :tail-latency] nil]
+                    :abort-thresholds :tail-latency] nil]
            [:actuation [:execution/opts :opsv/governance :policy/context
-                         :opsv/apply-enabled?] false]
+                        :opsv/apply-enabled?] false]
            [:evidence-completeness (conj fixture/output-path :opsv/environment-fingerprint) {}]]]
     (let [ctx (-> (fixture/context)
                   (assoc-in [:execution/input :opsv/experiment-pack

@@ -27,8 +27,8 @@
                 cleanup/post-workflow-cleanup! (constantly nil)
                 publishers/start-phase-heartbeat! (constantly nil)]
     (runner/run-pipeline definition {} {:event-stream stream
-                                       :skip-lifecycle-events true
-                                       :checkpoint/root root})))
+                                        :skip-lifecycle-events true
+                                        :checkpoint/root root})))
 
 (defn ^{:stratum 0} with-stream [verify]
   (fs/with-temp-dir [directory {:prefix "phase-event-"}]
@@ -36,12 +36,12 @@
           stream (events/create-current-event-stream options)]
       (is (events/current-event-stream? stream))
       (try+ (verify stream options)
-        (finally (events/close-current-event-stream! stream))))))
+            (finally (events/close-current-event-stream! stream))))))
 
 (defn ^{:stratum 0} reopened-events [options]
   (let [stream (events/create-current-event-stream options)]
     (try+ (events/get-events stream)
-      (finally (events/close-current-event-stream! stream)))))
+          (finally (events/close-current-event-stream! stream)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

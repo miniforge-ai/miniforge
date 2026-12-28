@@ -49,7 +49,7 @@
              :execution/cancellation {:cancel/requested-by " " :cancel/source :tui}
              :execution/metrics {:duration-ms 1}})
     (is (= [["unknown" :api]] (mapv (juxt :cancel/requested-by :cancel/source)
-                                     (es/get-events stream)))
+                                    (es/get-events stream)))
         "the cancel is still reported; the record N3 refuses is not")))
 
 (deftest ^{:stratum 0} a-cancelled-event-the-stream-refuses-is-not-lost

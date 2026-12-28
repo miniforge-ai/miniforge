@@ -66,8 +66,8 @@
         skip? (:skip-lifecycle-events opts)
         started (start/admit! stream ctx skip? (:resume-from opts))
         final (execution/execute-with-exception-handling
-                pipeline started (:session/callbacks session) control
-                max-phases (:session/exception session))
+               pipeline started (:session/callbacks session) control
+               max-phases (:session/exception session))
         output (complete-output session final)]
     (terminal/finalize! stream output skip? (:session/output session))))
 

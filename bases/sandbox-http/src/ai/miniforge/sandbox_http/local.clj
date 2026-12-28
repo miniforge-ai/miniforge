@@ -71,8 +71,11 @@
    internal request or an HTTP refusal status. Recheck current scope and
    session before delivery or dispatch. Never use this as a login grant."
   [owner path limit input]
-  (receive (fn [proof]
-             (let [who (identity/authenticate-local owner path proof)]
-               (when-not (anomaly/anomaly? who)
-                 {:principal (get-in who [:identity/principal :principal/id])})))
-           limit input))
+  (let [verify (fn [proof]
+                 (let [who (identity/authenticate-local owner path proof)]
+                   (when (and (not (anomaly/anomaly? who)) (= owner who))
+                     {:principal (get-in who [:identity/principal :principal/id])})))
+        result (receive verify limit input)]
+    (if (map? result)
+      (assoc result :caller (:identity/caller owner) :tenant (get-in owner [:identity/tenant :tenant/id]))
+      result)))

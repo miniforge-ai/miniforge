@@ -28,8 +28,8 @@
 
 (defn- ^{:stratum 0} safely [operation]
   (try+ (operation)
-    (catch map? error (outcome/failure error))
-    (catch Exception error (outcome/failure {:message (.getMessage error)}))))
+        (catch map? error (outcome/failure error))
+        (catch Exception error (outcome/failure {:message (.getMessage error)}))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

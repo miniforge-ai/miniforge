@@ -37,10 +37,13 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} checked-keys
-  "The key regexes in EDN `text`, checked against `KeyPatterns`: a file
-   that does not fit it throws."
+  "The key regexes in EDN `text`, checked against `KeyPatterns` and each
+   compiled as a Java regex: a file that does not fit, or an entry Java
+   cannot compile, throws."
   [text]
-  (get (m/coerce KeyPatterns (edn/read-string text)) :command-config/keys))
+  (let [ks (get (m/coerce KeyPatterns (edn/read-string text)) :command-config/keys)]
+    (run! re-pattern ks)
+    ks))
 
 ;------------------------------------------------------------------------------ Layer 2
 

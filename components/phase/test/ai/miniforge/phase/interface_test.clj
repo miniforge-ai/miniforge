@@ -160,4 +160,4 @@
                         :result {:status :error
                                  :error {:message "planner exploded"}}}]
       (is (phase/retrying? phase-result))
-      (is (not (phase/failed? phase-result))))))      
+      (is (not (phase/failed? phase-result))))))

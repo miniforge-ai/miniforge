@@ -17,7 +17,7 @@
 
 (defn- ^{:stratum 0} acknowledge! [ctx id]
   (evidence/accumulate-opsv-evidence! (:opsv/evidence-assembly-store ctx)
-    (get-in ctx [:execution/input :opsv/evidence-bundle-id]) {:opsv/artifact-refs [id]}))
+                                      (get-in ctx [:execution/input :opsv/evidence-bundle-id]) {:opsv/artifact-refs [id]}))
 
 ;------------------------------------------------------------------------------ Layer 1
 

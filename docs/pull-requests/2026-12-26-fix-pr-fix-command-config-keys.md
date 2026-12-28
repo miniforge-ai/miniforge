@@ -23,31 +23,40 @@ directory's hook does, so the guard reports a change to one.
 1. `config/dag-executor/command-config-keys.edn`: the guard's regexes, unchanged, plus `hook\.(.*\.)?command`. Each
    is a regex over the whole key, lowercase, in the syntax POSIX extended regexes and Java share.
 2. `command-config` (new, Layers 0 to 2): `KeyPatterns`, the schema (a closed map with a non-empty vector of
-   non-empty regexes without whitespace); `checked-keys`, which reads EDN text and throws when it does not fit; and
-   `key-patterns`, the shipped file's regexes, read once.
+   non-empty regexes without whitespace); `checked-keys`, which reads EDN text, compiles each regex as Java does, and
+   throws when the text does not fit or an entry does not compile; and `key-patterns`, the shipped file's regexes,
+   read once.
 3. `host-git-guard/command-config-pattern` joins `command-config/key-patterns` into one anchored regex. Its docstring
    names configured hooks.
+4. A regex Java compiles can still be one git refuses. On git 2.54.0, `git config --get-regexp` exits 6 ("invalid key
+   pattern") for `(?i)`, a lazy `*?`, a `(?:...)` group and an empty group, all of which Java compiles. The file keeps
+   to the syntax POSIX extended regexes and Java share, and the guard's tests that run git hand the shipped list to
+   `git config --get-regexp`, so a shipped entry git refuses fails them.
 
 ## Testing Plan
 
 1. `command-config-test`, `test-the-key-file-is-checked-against-its-schema`: the shipped file loads; no list, an
-   empty list, an empty or whitespace-only regex, and another key each throw.
+   empty list, an empty or whitespace-only regex, a regex Java cannot compile (`[` after a valid entry, and
+   `core\.(pager`), and another key each throw.
 2. `host-git-guard-test`, `command-config-pattern-selects-keys-that-run-programs-test`: `hook.lint.command` and
    `hook.command` are watched. A new case searches for keys as `git config --get-regexp` does, unanchored, and finds
    none of `include.pathx`, `x.alias.st`, `core.pagerx` and `my.credential.helper.y`: the joined regex is anchored.
-3. Under babashka, `command-config-test` and `host-git-guard-test`: 19 tests, 119 assertions passed.
-4. Under babashka, 7 mutants, all killed, with the restored namespaces' 19 tests and 119 assertions passing: an empty
+3. Under babashka, `command-config-test` and `host-git-guard-test`: 19 tests, 121 assertions passed.
+4. Under babashka, 9 mutants, all killed, with the restored namespaces' 19 tests and 121 assertions passing: an empty
    list (K1), an empty regex (K2), a regex with whitespace (K3) or another key (K4) accepted; the configured hook's
-   command (K5) or aliases (K7) left out of the file; the joined regex not anchored (K6).
+   command (K5) or aliases (K7) left out of the file; the joined regex not anchored (K6); a regex Java cannot compile
+   accepted (K8); a `(?:x)` entry, which Java compiles and git refuses, added to the shipped file, which
+   `host-git-guard-test/hooks-path-set-inside-a-linked-worktree-is-drift-test` fails on (K9).
 5. On the JVM, `command-config-test` with `host-git-guard-test`, `*warn-on-reflection*` on and no warning in
-   `command-config` or `host-git-guard`: 19 tests, 119 assertions, 0 failures, 0 errors. Six passes in one JVM, each
-   even pass in reverse order: 114 tests, 714 assertions. The tests this PR adds or changes had a best warm pass of 0 ms
-   (`test-the-key-file-is-checked-against-its-schema`, first pass 15 ms) and 0 ms
-   (`command-config-pattern-selects-keys-that-run-programs-test`, first pass 2 ms).
+   `command-config` or `host-git-guard`: 19 tests, 121 assertions, 0 failures, 0 errors. Six passes in one JVM, each
+   even pass in reverse order: 114 tests, 726 assertions. The tests this PR adds or changes had a best warm pass of 0 ms
+   (`test-the-key-file-is-checked-against-its-schema`, first pass 135 ms) and 0 ms
+   (`command-config-pattern-selects-keys-that-run-programs-test`, first pass 1 ms).
 
 ## Size
 
-93 reportable lines, under the 600-line budget, in one commit: 68 source with the EDN file, 25 test.
+97 reportable lines, under the 600-line budget: 71 source with the EDN file, 26 test. Two commits, of 93 and 12
+lines, and a merge of main that adds none.
 
 ## Deployment Plan
 

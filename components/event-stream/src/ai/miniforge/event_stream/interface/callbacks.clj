@@ -152,18 +152,18 @@
           (when stream-atom
             ;; ── Legacy event — keeps existing consumers working ──────────
             (stream/publish!
-              stream-atom
-              (events/agent-tool-call stream-atom workflow-id agent-id
-                                      {:tool-name tool-name
-                                       :tool-names tool-names
-                                       :tool-call-id (qualified-call-id @current-invocation tool-call-id)
-                                       :tool-args-preview tool-args-preview}))
+             stream-atom
+             (events/agent-tool-call stream-atom workflow-id agent-id
+                                     {:tool-name tool-name
+                                      :tool-names tool-names
+                                      :tool-call-id (qualified-call-id @current-invocation tool-call-id)
+                                      :tool-args-preview tool-args-preview}))
 
             ;; ── New paired started event — replaces :agent/status :tool-calling
             (stream/publish!
-              stream-atom
-              (events/agent-tool-call-started
-                stream-atom workflow-id agent-id
+             stream-atom
+             (events/agent-tool-call-started
+              stream-atom workflow-id agent-id
                 ;; cond-> keeps nil keys out of the map explicitly,
                 ;; independent of constructor nil-stripping behaviour.
                 ;; :tool/names mirrors the legacy :agent/tool-call field so
@@ -173,22 +173,22 @@
                 ;; preview (tool invoked with no args) still produces a
                 ;; consistent digest map rather than silently dropping
                 ;; the field.
-                (cond-> {:tool/name    tool-name
-                         :tool/call-id (qualified-call-id @current-invocation tool-call-id)}
-                  (seq tool-names) (assoc :tool/names (vec tool-names))
-                  (some? tool-args-preview)
-                  (assoc :tool/args-digest
-                         (digest/digest-content tool-args-preview)))))
+              (cond-> {:tool/name    tool-name
+                       :tool/call-id (qualified-call-id @current-invocation tool-call-id)}
+                (seq tool-names) (assoc :tool/names (vec tool-names))
+                (some? tool-args-preview)
+                (assoc :tool/args-digest
+                       (digest/digest-content tool-args-preview)))))
 
             ;; ── A call reported only once finished closes at once, so
             ;; observers do not keep it outstanding.
             (when tool-completed
               (stream/publish!
-                stream-atom
-                (events/tool-call-completed
-                  stream-atom workflow-id
-                  (cond-> {:tool/call-id (qualified-call-id @current-invocation tool-call-id)}
-                    (some? tool-error?) (assoc :tool/success? (not tool-error?))))))))
+               stream-atom
+               (events/tool-call-completed
+                stream-atom workflow-id
+                (cond-> {:tool/call-id (qualified-call-id @current-invocation tool-call-id)}
+                  (some? tool-error?) (assoc :tool/success? (not tool-error?))))))))
 
         ;; Tool-result closes the latency span opened by tool-use.
         ;; Emit :tool/call-completed with duration and digested result.
@@ -207,15 +207,15 @@
                                            (- (System/nanoTime) start-ns)))
                 result-digest (maybe-digest tool-result-content)]
             (stream/publish!
-              stream-atom
-              (events/tool-call-completed
-                stream-atom workflow-id
+             stream-atom
+             (events/tool-call-completed
+              stream-atom workflow-id
                 ;; cond-> excludes optional keys explicitly when nil,
                 ;; decoupled from constructor nil-filtering behaviour.
-                (cond-> {:tool/call-id  (qualified-call-id @current-invocation correlated-id)
-                         :tool/success? (not (true? tool-result-is-error))}
-                  result-digest (assoc :tool/result-digest result-digest)
-                  duration-ms   (assoc :tool/duration-ms duration-ms))))))
+              (cond-> {:tool/call-id  (qualified-call-id @current-invocation correlated-id)
+                       :tool/success? (not (true? tool-result-is-error))}
+                result-digest (assoc :tool/result-digest result-digest)
+                duration-ms   (assoc :tool/duration-ms duration-ms))))))
 
         heartbeat
         nil

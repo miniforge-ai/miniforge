@@ -56,7 +56,7 @@
         event (event-stream/actuation-disposition stream workflow-id evidence-id disposition-payload)]
     (is (not (m/validate opsv/ActuationDisposition (assoc event :opsv/effect-state :invented))))
     (is (not (m/validate opsv/ActuationDisposition
-                        (assoc-in event [:opsv/governed-effect :evidence/envelope-id] (random-uuid)))))))
+                         (assoc-in event [:opsv/governed-effect :evidence/envelope-id] (random-uuid)))))))
 
 (deftest ^{:stratum 1} disposition-requires-a-derived-allow-at-both-public-boundaries-test
   (let [stream (event-stream/create-event-stream {:sinks []})
@@ -66,11 +66,11 @@
     (doseq [invalid [(assoc envelope :envelope/decision :deny)
                      (assoc envelope :envelope/decision :allow-with-obligations)
                      (assoc envelope :envelope/reasons [{:reason/code :reason/gate-check-failed
-                                                        :reason/detail "denied"}])
+                                                         :reason/detail "denied"}])
                      (assoc envelope :envelope/obligations [{:obligation/type :obligation/audit-recorded}])]]
       (doseq [constructor [event-stream/actuation-disposition opsv/actuation-disposition]]
         (is (anomaly/anomaly? (constructor stream workflow-id evidence-id
-                                          (assoc disposition-payload :opsv/decision-envelope invalid))))))
+                                           (assoc disposition-payload :opsv/decision-envelope invalid))))))
     (doseq [state effect/states]
       (is (m/validate opsv/ActuationDisposition
                       (event-stream/actuation-disposition stream workflow-id evidence-id

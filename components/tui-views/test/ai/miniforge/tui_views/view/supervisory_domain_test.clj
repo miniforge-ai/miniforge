@@ -302,8 +302,8 @@
                      :attention/source-type :manual
                      :attention/source-id nil}
           result (sut/attention {:workflows      [crit-wf]
-                                  :pr-items       [warn-pr]
-                                  :attention-items [info-item]})]
+                                 :pr-items       [warn-pr]
+                                 :attention-items [info-item]})]
       (is (= 3 (count result)))
       (is (= :critical (:attention/severity (first result))))
       (is (= :warning  (:attention/severity (second result))))

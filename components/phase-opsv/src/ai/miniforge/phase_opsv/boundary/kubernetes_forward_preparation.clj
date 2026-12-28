@@ -16,8 +16,8 @@
 
 (defn- ^{:stratum 0} current-intent! [operation runtime input]
   (anomaly/let-ok [before ((:readiness operation) runtime input)
-                  intent ((:prepare operation) before input)
-                  current ((:readiness operation) runtime input)]
+                   intent ((:prepare operation) before input)
+                   current ((:readiness operation) runtime input)]
     (if (= (admission/snapshot (:context before)) (admission/snapshot (:context current)))
       ((:admit operation) (assoc current :proposal intent))
       (admission/refused))))

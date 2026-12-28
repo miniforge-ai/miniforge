@@ -42,7 +42,7 @@
                   :pack/description "Test"
                   :pack/author "test"
                   :pack/extends [{:pack-id "shared-dep"
-                                 :version-constraint ">=2026.01.20"}]
+                                  :version-constraint ">=2026.01.20"}]
                   :pack/categories []
                   :pack/rules []
                   :pack/created-at (java.time.Instant/now)
@@ -69,7 +69,7 @@
                   :pack/description "Test"
                   :pack/author "test"
                   :pack/extends [{:pack-id "shared-dep"
-                                 :version-constraint ">=2026.01.01"}]
+                                  :version-constraint ">=2026.01.01"}]
                   :pack/categories []
                   :pack/rules []
                   :pack/created-at (java.time.Instant/now)
@@ -80,7 +80,7 @@
                   :pack/description "Test"
                   :pack/author "test"
                   :pack/extends [{:pack-id "shared-dep"
-                                 :version-constraint "<2026.01.20"}]
+                                  :version-constraint "<2026.01.20"}]
                   :pack/categories []
                   :pack/rules []
                   :pack/created-at (java.time.Instant/now)
@@ -90,7 +90,7 @@
       (is (not (:valid? result)))
       (is (seq (:violations result)))
       (let [version-violation (first (filter #(= :version-conflict (:type %))
-                                            (:violations result)))]
+                                             (:violations result)))]
         (is version-violation)
         (is (= "shared-dep" (:dependency version-violation)))
         (is (= "2026.01.25" (:actual-version version-violation)))))))
@@ -112,7 +112,7 @@
                 :pack/description "Test"
                 :pack/author "test"
                 :pack/extends [{:pack-id "dep"
-                               :version-constraint "2026.01.*"}]
+                                :version-constraint "2026.01.*"}]
                 :pack/categories []
                 :pack/rules []
                 :pack/created-at (java.time.Instant/now)

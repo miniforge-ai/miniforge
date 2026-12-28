@@ -124,11 +124,11 @@
         out   (with-out-str
                 (binding [*err* *out*]
                   (with-redefs [shell/sh                    (fn [& args]
-                                                                (case (first args)
-                                                                  "git" (apply sh (concat args [:env env]))
-                                                                  "gh"  (do (swap! prs inc)
-                                                                            {:exit 0 :out "https://example.invalid/pull/1\n" :err ""})
-                                                                  (apply sh args)))
+                                                              (case (first args)
+                                                                "git" (apply sh (concat args [:env env]))
+                                                                "gh"  (do (swap! prs inc)
+                                                                          {:exit 0 :out "https://example.invalid/pull/1\n" :err ""})
+                                                                (apply sh args)))
                                 compliance-scanner/scan     (fn [& _] {:violations [found] :files-scanned 1 :scan-duration-ms 0})
                                 compliance-scanner/execute! execute
                                 linter/run-all              (fn [& _] {:linter-results [] :violations []})

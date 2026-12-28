@@ -34,7 +34,7 @@
 
 (defn- ^{:stratum 0} check-current-approval [fixture]
   (let [changed (assoc-in fixture [:recovery/runtime :context :execution/opts
-                                  :opsv/recovery-plan-admission :recovery/approved-plan-hashes] #{})
+                                   :opsv/recovery-plan-admission :recovery/approved-plan-hashes] #{})
         [result calls] (fixtures/execute changed)]
     (is (not= :succeeded (:effect/state result)))
     (is (empty? calls))))

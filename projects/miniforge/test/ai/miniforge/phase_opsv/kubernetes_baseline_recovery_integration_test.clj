@@ -36,7 +36,7 @@
 (defn- ^{:stratum 0} check-retained [{:keys [ctx]} output]
   (let [id (get-in output [:opsv/phase-artifact-ids :baseline-recovery])
         assembly (evidence/get-opsv-assembly (:opsv/evidence-assembly-store ctx)
-                                            (get-in ctx [:execution/input :opsv/evidence-bundle-id]))
+                                             (get-in ctx [:execution/input :opsv/evidence-bundle-id]))
         value (artifact/read-published (get-in ctx [:execution/opts :opsv/artifact-directory]) id)]
     (is (uuid? id))
     (is (contains? (:opsv/artifact-refs assembly) id))
@@ -89,8 +89,8 @@
 
 (defn- ^{:stratum 1} check-unprojectable [fixture]
   (let [routes (assoc-in (get-in fixture [:native :routes])
-                        [inventory/pods-path "items" 0 "status" "containerStatuses" 0 "imageID"]
-                        (fingerprint/other-image))
+                         [inventory/pods-path "items" 0 "status" "containerStatuses" 0 "imageID"]
+                         (fingerprint/other-image))
         [output calls] (fixtures/verify fixture routes)
         report (:opsv/baseline-recovery output)
         observed (:comparison/observed report)
@@ -112,7 +112,7 @@
         observed (fixtures/drift-events fixture)
         event (first observed)
         assembly (evidence/get-opsv-assembly (:opsv/evidence-assembly-store ctx)
-                                            (get-in ctx [:execution/input :opsv/evidence-bundle-id]))]
+                                             (get-in ctx [:execution/input :opsv/evidence-bundle-id]))]
     (is (false? (get-in output [:opsv/baseline-recovery :verification/passed?])))
     (is (= 1 (count observed)))
     (is (= (:execution/id ctx) (:workflow/id event)))
@@ -155,7 +155,7 @@
 (defn- ^{:stratum 1} check-missing-drift-stream [fixture]
   (let [changed (update fixture :ctx dissoc :event-stream)
         routes (assoc-in (get-in fixture [:native :routes])
-                        [inventory/deployment-path "spec" "replicas"] replicas/trial-count)
+                         [inventory/deployment-path "spec" "replicas"] replicas/trial-count)
         [output _] (fixtures/verify changed routes)
         report (:opsv/baseline-recovery output)]
     (is (false? (:verification/passed? report)))
@@ -183,10 +183,10 @@
 
 (deftest ^{:stratum 2} rollback-environment-drift-is-correlated-and-linked-to-the-evidence-assembly-test
   (doseq [[path value] [[[inventory/deployment-path "spec" "template" "spec" "containers" 0 "image"] foreign-template-image]
-                       [[inventory/namespace-path "metadata" "uid"] "foreign-namespace-uid"]
-                       [[inventory/deployment-path "metadata" "uid"] "foreign-deployment-uid"]
-                       [[inventory/pods-path "items"] []]
-                       [[inventory/pods-path "items" 0 "status" "containerStatuses" 0 "imageID"] (fingerprint/other-image)]]]
+                        [[inventory/namespace-path "metadata" "uid"] "foreign-namespace-uid"]
+                        [[inventory/deployment-path "metadata" "uid"] "foreign-deployment-uid"]
+                        [[inventory/pods-path "items"] []]
+                        [[inventory/pods-path "items" 0 "status" "containerStatuses" 0 "imageID"] (fingerprint/other-image)]]]
     (fixtures/with-input (partial check-drift-event path value))))
 
 (deftest ^{:stratum 2} out-of-bounds-native-controller-count-emits-linked-drift-instead-of-only-a-failed-report-test
@@ -219,10 +219,10 @@
 
 (deftest ^{:stratum 2} candidate-configuration-and-foreign-physical-identities-cannot-be-adopted-as-recovery-baseline-test
   (doseq [[path value] [[[inventory/deployment-path "spec" "replicas"] replicas/trial-count]
-                       [[inventory/deployment-path "spec" "template" "spec" "containers" 0 "image"] foreign-template-image]
-                       [[native/cluster-path "metadata" "uid"] "foreign-cluster-uid"]
-                       [[inventory/namespace-path "metadata" "uid"] "foreign-namespace-uid"]
-                       [[inventory/deployment-path] nil]]]
+                        [[inventory/deployment-path "spec" "template" "spec" "containers" 0 "image"] foreign-template-image]
+                        [[native/cluster-path "metadata" "uid"] "foreign-cluster-uid"]
+                        [[inventory/namespace-path "metadata" "uid"] "foreign-namespace-uid"]
+                        [[inventory/deployment-path] nil]]]
     (fixtures/with-input (partial check-drift path value))))
 
 (deftest ^{:stratum 2} original-replica-identities-may-expire-within-predeclared-recovery-membership-test

@@ -175,10 +175,10 @@
 (deftest ^{:stratum 0} parse-claude-stream-result-event-test
   (testing "result event extracts usage tokens"
     (let [line (json/generate-string
-                 {:type "result"
-                  :result "final text"
-                  :usage {:input_tokens 1234
-                          :output_tokens 567}})
+                {:type "result"
+                 :result "final text"
+                 :usage {:input_tokens 1234
+                         :output_tokens 567}})
           parsed (impl/parse-claude-stream-line line)]
       (is (= "" (:delta parsed)))
       (is (true? (:done? parsed)))
@@ -194,19 +194,19 @@
 
   (testing "result event with usage map present but nil token fields omits :usage"
     (let [line (json/generate-string
-                 {:type "result"
-                  :usage {:input_tokens nil
-                          :output_tokens nil}})
+                {:type "result"
+                 :usage {:input_tokens nil
+                         :output_tokens nil}})
           parsed (impl/parse-claude-stream-line line)]
       (is (true? (:done? parsed)))
       (is (nil? (:usage parsed)))))
 
   (testing "result event captures num_turns and top-level stop_reason"
     (let [line (json/generate-string
-                 {:type "result"
-                  :num_turns 42
-                  :stop_reason "max_turns"
-                  :result {:usage {:input_tokens 1 :output_tokens 2}}})
+                {:type "result"
+                 :num_turns 42
+                 :stop_reason "max_turns"
+                 :result {:usage {:input_tokens 1 :output_tokens 2}}})
           parsed (impl/parse-claude-stream-line line)]
       (is (= 42 (:num-turns parsed)))
       (is (= "max_turns" (:stop-reason parsed)))))
@@ -239,8 +239,8 @@
     ;; (the only thing the CLI emits while Opus thinks on a heavy first
     ;; turn) recorded no activity.
     (let [line (json/generate-string
-                 {:type "rate_limit_event"
-                  :rate_limit_info {:status "allowed"}})
+                {:type "rate_limit_event"
+                 :rate_limit_info {:status "allowed"}})
           parsed (impl/parse-claude-stream-line line)]
       (is (some? parsed)
           "rate_limit_event must not parse to nil")
@@ -291,18 +291,18 @@
 (deftest ^{:stratum 0} parse-claude-stream-assistant-stop-reason-test
   (testing "assistant message with text carries stop_reason"
     (let [line (json/generate-string
-                 {:type "assistant"
-                  :message {:content [{:type "text" :text "hello"}]
-                            :stop_reason "end_turn"}})
+                {:type "assistant"
+                 :message {:content [{:type "text" :text "hello"}]
+                           :stop_reason "end_turn"}})
           parsed (impl/parse-claude-stream-line line)]
       (is (= "hello" (:delta parsed)))
       (is (= "end_turn" (:stop-reason parsed)))))
 
   (testing "assistant message with tool_use carries stop_reason"
     (let [line (json/generate-string
-                 {:type "assistant"
-                  :message {:content [{:type "tool_use" :name "Read"}]
-                            :stop_reason "tool_use"}})
+                {:type "assistant"
+                 :message {:content [{:type "tool_use" :name "Read"}]
+                           :stop_reason "tool_use"}})
           parsed (impl/parse-claude-stream-line line)]
       (is (true? (:tool-use parsed)))
       (is (= ["Read"] (:tool-names parsed)))
@@ -310,16 +310,16 @@
 
   (testing "assistant message with empty text + no tools + stop_reason still surfaces"
     (let [line (json/generate-string
-                 {:type "assistant"
-                  :message {:content [] :stop_reason "max_tokens"}})
+                {:type "assistant"
+                 :message {:content [] :stop_reason "max_tokens"}})
           parsed (impl/parse-claude-stream-line line)]
       (is (= "" (:delta parsed)))
       (is (= "max_tokens" (:stop-reason parsed)))))
 
   (testing "assistant message without stop_reason has no :stop-reason key"
     (let [line (json/generate-string
-                 {:type "assistant"
-                  :message {:content [{:type "text" :text "partial"}]}})
+                {:type "assistant"
+                 :message {:content [{:type "text" :text "partial"}]}})
           parsed (impl/parse-claude-stream-line line)]
       (is (= "partial" (:delta parsed)))
       (is (nil? (:stop-reason parsed))))))
@@ -327,18 +327,18 @@
 (deftest ^{:stratum 0} parse-codex-stream-line-test
   (testing "agent_message item extracts text delta"
     (let [line (json/generate-string
-                 {:type "item.completed"
-                  :item {:id "item_1" :type "agent_message"
-                         :text "Hello world"}})
+                {:type "item.completed"
+                 :item {:id "item_1" :type "agent_message"
+                        :text "Hello world"}})
           parsed (impl/parse-codex-stream-line line)]
       (is (= "Hello world\n" (:delta parsed)))
       (is (false? (:done? parsed)))))
 
   (testing "turn.completed extracts usage and signals done"
     (let [line (json/generate-string
-                 {:type "turn.completed"
-                  :usage {:input_tokens 9971
-                          :output_tokens 206}})
+                {:type "turn.completed"
+                 :usage {:input_tokens 9971
+                         :output_tokens 206}})
           parsed (impl/parse-codex-stream-line line)]
       (is (true? (:done? parsed)))
       (is (= 9971 (get-in parsed [:usage :input-tokens])))
@@ -347,11 +347,11 @@
   (testing "turn.completed keeps Codex's cached-input and reasoning counts,
             and adds neither key when Codex does not report them"
     (let [line (json/generate-string
-                 {:type "turn.completed"
-                  :usage {:input_tokens 14153
-                          :cached_input_tokens 8960
-                          :output_tokens 5
-                          :reasoning_output_tokens 0}})
+                {:type "turn.completed"
+                 :usage {:input_tokens 14153
+                         :cached_input_tokens 8960
+                         :output_tokens 5
+                         :reasoning_output_tokens 0}})
           parsed (impl/parse-codex-stream-line line)]
       (is (= {:input-tokens 14153
               :output-tokens 5
@@ -359,17 +359,17 @@
               :reasoning-output-tokens 0}
              (:usage parsed))))
     (let [line (json/generate-string
-                 {:type "turn.completed"
-                  :usage {:input_tokens 10 :output_tokens 5}})
+                {:type "turn.completed"
+                 :usage {:input_tokens 10 :output_tokens 5}})
           parsed (impl/parse-codex-stream-line line)]
       (is (= {:input-tokens 10 :output-tokens 5} (:usage parsed)))))
 
   (testing "mcp_tool_call item returns empty delta"
     (let [line (json/generate-string
-                 {:type "item.completed"
-                  :item {:id "item_2" :type "mcp_tool_call"
-                         :server "context" :tool "context_read"
-                         :status "completed"}})
+                {:type "item.completed"
+                 :item {:id "item_2" :type "mcp_tool_call"
+                        :server "context" :tool "context_read"
+                        :status "completed"}})
           parsed (impl/parse-codex-stream-line line)]
       (is (= "" (:delta parsed)))
       (is (= "context_read" (:tool-name parsed)))
@@ -377,16 +377,16 @@
 
   (testing "reasoning item is ignored"
     (let [line (json/generate-string
-                 {:type "item.completed"
-                  :item {:id "item_0" :type "reasoning"
-                         :text "Thinking..."}})
+                {:type "item.completed"
+                 :item {:id "item_0" :type "reasoning"
+                        :text "Thinking..."}})
           parsed (impl/parse-codex-stream-line line)]
       (is (nil? parsed))))
 
   (testing "turn.failed returns error and done"
     (let [line (json/generate-string
-                 {:type "turn.failed"
-                  :error {:message "Rate limited"}})
+                {:type "turn.failed"
+                 :error {:message "Rate limited"}})
           parsed (impl/parse-codex-stream-line line)]
       (is (true? (:done? parsed)))
       (is (= (msg/t :cli-output.system/codex-stream-error {:message "Rate limited"}) (:delta parsed)))))
@@ -509,29 +509,29 @@
           stop-reason (atom nil)
           turns (atom nil)
           handler (impl/stream-with-parser
-                    #'impl/parse-claude-stream-line
-                    (fn [chunk] (swap! chunks conj chunk))
-                    monitor
-                    content
-                    usage
-                    cost
-                    tools
-                    session-id
-                    stop-reason
-                    turns)]
+                   #'impl/parse-claude-stream-line
+                   (fn [chunk] (swap! chunks conj chunk))
+                   monitor
+                   content
+                   usage
+                   cost
+                   tools
+                   session-id
+                   stop-reason
+                   turns)]
       ;; Feed an assistant event
       (handler (json/generate-string
-                 {:type "assistant"
-                  :message {:content [{:type "text" :text "Hello"}]}}))
+                {:type "assistant"
+                 :message {:content [{:type "text" :text "Hello"}]}}))
       (is (= "Hello" @content))
       (is (nil? @usage))
       ;; Feed a result event with usage (top-level format from Claude CLI)
       (handler (json/generate-string
-                 {:type "result"
-                  :result "Hello"
-                  :usage {:input_tokens 100
-                          :output_tokens 50}
-                  :total_cost_usd 0.0045}))
+                {:type "result"
+                 :result "Hello"
+                 :usage {:input_tokens 100
+                         :output_tokens 50}
+                 :total_cost_usd 0.0045}))
       (is (= {:input-tokens 100 :output-tokens 50} @usage))
       (is (= 0.0045 @cost)))))
 
@@ -573,28 +573,28 @@
           stop-reason (atom nil)
           turns (atom nil)
           handler (impl/stream-with-parser
-                    #'impl/parse-claude-stream-line
-                    (fn [chunk] (swap! chunks conj chunk))
-                    monitor
-                    content usage cost tools session-id stop-reason turns)]
+                   #'impl/parse-claude-stream-line
+                   (fn [chunk] (swap! chunks conj chunk))
+                   monitor
+                   content usage cost tools session-id stop-reason turns)]
       ;; First assistant message with tool_use (not the final stop)
       (handler (json/generate-string
-                 {:type "assistant"
-                  :message {:content [{:type "tool_use" :name "Grep"}]
-                            :stop_reason "tool_use"}}))
+                {:type "assistant"
+                 :message {:content [{:type "tool_use" :name "Grep"}]
+                           :stop_reason "tool_use"}}))
       (is (= "tool_use" @stop-reason))
       ;; Final assistant message — end_turn should overwrite tool_use
       (handler (json/generate-string
-                 {:type "assistant"
-                  :message {:content [{:type "text" :text "done"}]
-                            :stop_reason "end_turn"}}))
+                {:type "assistant"
+                 :message {:content [{:type "text" :text "done"}]
+                           :stop_reason "end_turn"}}))
       (is (= "end_turn" @stop-reason))
       ;; Result event — top-level stop_reason + num_turns take precedence
       (handler (json/generate-string
-                 {:type "result"
-                  :num_turns 7
-                  :stop_reason "end_turn"
-                  :usage {:input_tokens 100 :output_tokens 50}}))
+                {:type "result"
+                 :num_turns 7
+                 :stop_reason "end_turn"
+                 :usage {:input_tokens 100 :output_tokens 50}}))
       (is (= "end_turn" @stop-reason))
       (is (= 7 @turns)))))
 
@@ -610,19 +610,19 @@
           stop-reason (atom nil)
           turns (atom nil)
           handler (impl/stream-with-parser
-                    #'impl/parse-codex-stream-line
-                    (fn [chunk] (swap! chunks conj chunk))
-                    monitor
-                    content usage cost tools session-id stop-reason turns)]
+                   #'impl/parse-codex-stream-line
+                   (fn [chunk] (swap! chunks conj chunk))
+                   monitor
+                   content usage cost tools session-id stop-reason turns)]
       ;; First turn.completed — turns goes from nil to 1
       (handler (json/generate-string
-                 {:type "turn.completed"
-                  :usage {:input_tokens 100 :output_tokens 20}}))
+                {:type "turn.completed"
+                 :usage {:input_tokens 100 :output_tokens 20}}))
       (is (= 1 @turns))
       ;; Second turn.completed — turns increments to 2
       (handler (json/generate-string
-                 {:type "turn.completed"
-                  :usage {:input_tokens 200 :output_tokens 40}}))
+                {:type "turn.completed"
+                 :usage {:input_tokens 200 :output_tokens 40}}))
       (is (= 2 @turns))))
 
   (testing "turn.completed with finish_reason sets stop-reason accumulator"
@@ -636,14 +636,14 @@
           stop-reason (atom nil)
           turns (atom nil)
           handler (impl/stream-with-parser
-                    #'impl/parse-codex-stream-line
-                    (fn [chunk] (swap! chunks conj chunk))
-                    monitor
-                    content usage cost tools session-id stop-reason turns)]
+                   #'impl/parse-codex-stream-line
+                   (fn [chunk] (swap! chunks conj chunk))
+                   monitor
+                   content usage cost tools session-id stop-reason turns)]
       (handler (json/generate-string
-                 {:type "turn.completed"
-                  :finish_reason "stop"
-                  :usage {:input_tokens 50 :output_tokens 10}}))
+                {:type "turn.completed"
+                 :finish_reason "stop"
+                 :usage {:input_tokens 50 :output_tokens 10}}))
       (is (= "end_turn" @stop-reason))
       (is (= 1 @turns)))))
 
@@ -682,7 +682,7 @@
 (deftest ^{:stratum 0} rate-limited-success-response-test
   (testing "rate limit content in success-response returns error"
     (let [resp (impl/success-response
-                 "You've hit your limit · resets 7pm (America/Los_Angeles)" 0)]
+                "You've hit your limit · resets 7pm (America/Los_Angeles)" 0)]
       (is (not (:success resp)))
       (is (some? (:error resp)))
       (is (re-find #"rate limited" (:message (:error resp))))))
@@ -704,7 +704,7 @@
 (deftest ^{:stratum 0} rate-limited-streaming-success-response-test
   (testing "rate limit content in streaming-success-response returns error"
     (let [resp (impl/streaming-success-response
-                 "You've hit your limit · resets 7pm (America/Los_Angeles)" 0 nil nil nil nil nil nil nil)]
+                "You've hit your limit · resets 7pm (America/Los_Angeles)" 0 nil nil nil nil nil nil nil)]
       (is (not (:success resp)))
       (is (some? (:error resp)))))
 
@@ -714,7 +714,7 @@
 
   (testing "stop-reason and num-turns flow through to success response"
     (let [resp (impl/streaming-success-response "ok" 0 {:input-tokens 1 :output-tokens 2}
-                                                 nil "max_turns" 80 nil nil nil)]
+                                                nil "max_turns" 80 nil nil nil)]
       (is (:success resp))
       (is (= "max_turns" (:stop-reason resp)))
       (is (= 80 (:num-turns resp))))))
@@ -743,8 +743,8 @@
 
   (testing "all diagnostic fields coexist with existing fields"
     (let [resp (impl/streaming-success-response
-                 "done" 0 {:input-tokens 10 :output-tokens 5}
-                 0.002 "end_turn" 3 7 "preview text" "diagnostic stderr")]
+                "done" 0 {:input-tokens 10 :output-tokens 5}
+                0.002 "end_turn" 3 7 "preview text" "diagnostic stderr")]
       (is (:success resp))
       (is (= "done" (:content resp)))
       (is (= "end_turn" (:stop-reason resp)))
@@ -923,8 +923,8 @@
             before (:last-activity-at @monitor)]
         (Thread/sleep 5)
         (on-line (json/generate-string
-                   {:type "rate_limit_event"
-                    :rate_limit_info {:status "allowed"}}))
+                  {:type "rate_limit_event"
+                   :rate_limit_info {:status "allowed"}}))
         (is (< before (:last-activity-at @monitor))
             "rate_limit_event must count as progress-monitor activity")))
 
@@ -1258,12 +1258,12 @@
 (deftest ^{:stratum 0} parse-claude-stream-tool-use-enriched-test
   (testing "tool_use block with id and input yields :tool-call-id and :tool-input"
     (let [line   (json/generate-string
-                   {:type "assistant"
-                    :message {:content [{:type  "tool_use"
-                                         :id    "toolu_01abc"
-                                         :name  "Read"
-                                         :input {:path "/tmp/foo.txt"}}]
-                              :stop_reason "tool_use"}})
+                  {:type "assistant"
+                   :message {:content [{:type  "tool_use"
+                                        :id    "toolu_01abc"
+                                        :name  "Read"
+                                        :input {:path "/tmp/foo.txt"}}]
+                             :stop_reason "tool_use"}})
           parsed (impl/parse-claude-stream-line line)]
       (is (true? (:tool-use parsed)))
       (is (= ["Read"] (vec (:tool-names parsed))))
@@ -1273,27 +1273,27 @@
 
   (testing "tool_use block without :id does not add :tool-call-id key"
     (let [line   (json/generate-string
-                   {:type "assistant"
-                    :message {:content [{:type "tool_use" :name "Read"}]}})
+                  {:type "assistant"
+                   :message {:content [{:type "tool_use" :name "Read"}]}})
           parsed (impl/parse-claude-stream-line line)]
       (is (true? (:tool-use parsed)))
       (is (nil? (:tool-call-id parsed)))))
 
   (testing "tool_use block without :input does not add :tool-input key"
     (let [line   (json/generate-string
-                   {:type "assistant"
-                    :message {:content [{:type "tool_use" :id "toolu_01abc" :name "Read"}]}})
+                  {:type "assistant"
+                   :message {:content [{:type "tool_use" :id "toolu_01abc" :name "Read"}]}})
           parsed (impl/parse-claude-stream-line line)]
       (is (= "toolu_01abc" (:tool-call-id parsed)))
       (is (nil? (:tool-input parsed)))))
 
   (testing "existing :tool-names and :tool-use keys are unchanged"
     (let [line   (json/generate-string
-                   {:type "assistant"
-                    :message {:content [{:type "tool_use" :id "t1" :name "Grep"
-                                         :input {:pattern "foo"}}
-                                        {:type "tool_use" :id "t2" :name "Read"
-                                         :input {:path "/bar"}}]}})
+                  {:type "assistant"
+                   :message {:content [{:type "tool_use" :id "t1" :name "Grep"
+                                        :input {:pattern "foo"}}
+                                       {:type "tool_use" :id "t2" :name "Read"
+                                        :input {:path "/bar"}}]}})
           parsed (impl/parse-claude-stream-line line)]
       (is (true? (:tool-use parsed)))
       (is (= #{"Grep" "Read"} (set (:tool-names parsed))))
@@ -1304,12 +1304,12 @@
 (deftest ^{:stratum 0} parse-claude-stream-tool-result-test
   (testing "user message with tool_result block emits :tool-result chunk"
     (let [line   (json/generate-string
-                   {:type "user"
-                    :message {:role    "user"
-                              :content [{:type        "tool_result"
-                                         :tool_use_id "toolu_01abc"
-                                         :content     "file contents here"
-                                         :is_error    false}]}})
+                  {:type "user"
+                   :message {:role    "user"
+                             :content [{:type        "tool_result"
+                                        :tool_use_id "toolu_01abc"
+                                        :content     "file contents here"
+                                        :is_error    false}]}})
           parsed (impl/parse-claude-stream-line line)]
       (is (true? (:tool-result parsed)))
       (is (= "" (:delta parsed)))
@@ -1320,11 +1320,11 @@
 
   (testing "tool_result with is_error true sets :tool-error? true"
     (let [line   (json/generate-string
-                   {:type "user"
-                    :message {:content [{:type        "tool_result"
-                                         :tool_use_id "toolu_err"
-                                         :content     "No such file"
-                                         :is_error    true}]}})
+                  {:type "user"
+                   :message {:content [{:type        "tool_result"
+                                        :tool_use_id "toolu_err"
+                                        :content     "No such file"
+                                        :is_error    true}]}})
           parsed (impl/parse-claude-stream-line line)]
       (is (true? (:tool-result parsed)))
       (is (true? (:tool-error? parsed)))
@@ -1333,26 +1333,26 @@
 
   (testing "tool_result with vector content joins text blocks"
     (let [line   (json/generate-string
-                   {:type "user"
-                    :message {:content [{:type    "tool_result"
-                                         :tool_use_id "toolu_vec"
-                                         :content [{:type "text" :text "line one"}
-                                                   {:type "text" :text "line two"}]}]}})
+                  {:type "user"
+                   :message {:content [{:type    "tool_result"
+                                        :tool_use_id "toolu_vec"
+                                        :content [{:type "text" :text "line one"}
+                                                  {:type "text" :text "line two"}]}]}})
           parsed (impl/parse-claude-stream-line line)]
       (is (true? (:tool-result parsed)))
       (is (= "line one\nline two" (:tool-output parsed)))))
 
   (testing "user message without tool_result blocks falls through to heartbeat"
     (let [line   (json/generate-string
-                   {:type "user"
-                    :message {:content [{:type "text" :text "hello"}]}})
+                  {:type "user"
+                   :message {:content [{:type "text" :text "hello"}]}})
           parsed (impl/parse-claude-stream-line line)]
       (is (true? (:heartbeat parsed)))
       (is (nil? (:tool-result parsed)))))
 
   (testing "user message with empty content falls through to heartbeat"
     (let [line   (json/generate-string
-                   {:type "user" :message {:content []}})
+                  {:type "user" :message {:content []}})
           parsed (impl/parse-claude-stream-line line)]
       (is (true? (:heartbeat parsed)))
       (is (nil? (:tool-result parsed))))))
@@ -1360,11 +1360,11 @@
 (deftest ^{:stratum 0} parse-codex-stream-tool-result-test
   (testing "mcp_tool_result item emits :tool-result chunk"
     (let [line   (json/generate-string
-                   {:type "item.completed"
-                    :item {:type         "mcp_tool_result"
-                           :tool_call_id "call_abc"
-                           :output       "tool output text"
-                           :is_error     false}})
+                  {:type "item.completed"
+                   :item {:type         "mcp_tool_result"
+                          :tool_call_id "call_abc"
+                          :output       "tool output text"
+                          :is_error     false}})
           parsed (impl/parse-codex-stream-line line)]
       (is (true? (:tool-result parsed)))
       (is (= "" (:delta parsed)))
@@ -1375,21 +1375,21 @@
 
   (testing "mcp_tool_result with is_error true sets :tool-error? true"
     (let [line   (json/generate-string
-                   {:type "item.completed"
-                    :item {:type         "mcp_tool_result"
-                           :tool_call_id "call_err"
-                           :output       "Error: not found"
-                           :is_error     true}})
+                  {:type "item.completed"
+                   :item {:type         "mcp_tool_result"
+                          :tool_call_id "call_err"
+                          :output       "Error: not found"
+                          :is_error     true}})
           parsed (impl/parse-codex-stream-line line)]
       (is (true? (:tool-result parsed)))
       (is (true? (:tool-error? parsed)))))
 
   (testing "mcp_tool_result falls back to :id when :tool_call_id absent"
     (let [line   (json/generate-string
-                   {:type "item.completed"
-                    :item {:type   "mcp_tool_result"
-                           :id     "item_xyz"
-                           :output "output text"}})
+                  {:type "item.completed"
+                   :item {:type   "mcp_tool_result"
+                          :id     "item_xyz"
+                          :output "output text"}})
           parsed (impl/parse-codex-stream-line line)]
       (is (true? (:tool-result parsed)))
       (is (= "item_xyz" (:tool-call-id parsed)))
@@ -1397,10 +1397,10 @@
 
   (testing "native tool_result item emits :tool-result chunk"
     (let [line   (json/generate-string
-                   {:type "item.completed"
-                    :item {:type   "tool_result"
-                           :id     "native_call"
-                           :output "native output"}})
+                  {:type "item.completed"
+                   :item {:type   "tool_result"
+                          :id     "native_call"
+                          :output "native output"}})
           parsed (impl/parse-codex-stream-line line)]
       (is (true? (:tool-result parsed)))
       (is (= "native_call" (:tool-call-id parsed)))
@@ -1412,22 +1412,22 @@
           chunks  (atom [])
           content (atom "")
           handler (impl/stream-with-parser
-                    #'impl/parse-claude-stream-line
-                    (fn [chunk] (swap! chunks conj chunk))
-                    monitor
-                    content
-                    (atom nil) (atom nil) (atom []) (atom nil) (atom nil) (atom nil))]
+                   #'impl/parse-claude-stream-line
+                   (fn [chunk] (swap! chunks conj chunk))
+                   monitor
+                   content
+                   (atom nil) (atom nil) (atom []) (atom nil) (atom nil) (atom nil))]
       ;; Text delta so accumulated-content is non-blank
       (handler (json/generate-string
-                 {:type "assistant"
-                  :message {:content [{:type "text" :text "Analyzing..."}]}}))
+                {:type "assistant"
+                 :message {:content [{:type "text" :text "Analyzing..."}]}}))
       ;; Tool-result event (user message with tool_result block)
       (handler (json/generate-string
-                 {:type "user"
-                  :message {:content [{:type        "tool_result"
-                                       :tool_use_id "toolu_01abc"
-                                       :content     "file line 1\nfile line 2"
-                                       :is_error    false}]}}))
+                {:type "user"
+                 :message {:content [{:type        "tool_result"
+                                      :tool_use_id "toolu_01abc"
+                                      :content     "file line 1\nfile line 2"
+                                      :is_error    false}]}}))
       ;; accumulated-content must not change on tool-result events
       (is (= "Analyzing..." @content)
           "accumulated content must not change on :tool-result events")
@@ -1446,19 +1446,19 @@
                    {:max-total-ms             1000
                     :min-activity-interval-ms 1})
           handler (impl/stream-with-parser
-                    #'impl/parse-claude-stream-line
-                    (fn [_] nil)
-                    monitor
-                    (atom "")
-                    (atom nil) (atom nil) (atom []) (atom nil) (atom nil) (atom nil))
+                   #'impl/parse-claude-stream-line
+                   (fn [_] nil)
+                   monitor
+                   (atom "")
+                   (atom nil) (atom nil) (atom []) (atom nil) (atom nil) (atom nil))
           before  (:last-activity-at @monitor)]
       (Thread/sleep 5)
       (handler (json/generate-string
-                 {:type "user"
-                  :message {:content [{:type        "tool_result"
-                                       :tool_use_id "toolu_ping"
-                                       :content     "pong"
-                                       :is_error    false}]}}))
+                {:type "user"
+                 :message {:content [{:type        "tool_result"
+                                      :tool_use_id "toolu_ping"
+                                      :content     "pong"
+                                      :is_error    false}]}}))
       (is (< before (:last-activity-at @monitor))
           ":tool-result must advance :last-activity-at"))))
 
@@ -1869,14 +1869,14 @@
             monitor (pm/create-progress-monitor {:min-activity-interval-ms 1
                                                  :max-total-ms             120000})
             result  (impl/stream-exec-fn
-                      ["unused-because-stubbed"]
-                      handler
-                      {:progress-monitor monitor
-                       :backend-key      :claude
-                       :network-monitor-opts
-                       {:probe-interval-ms 10
-                        :failure-threshold 3
-                        :probe-fn          (constantly false)}})
+                     ["unused-because-stubbed"]
+                     handler
+                     {:progress-monitor monitor
+                      :backend-key      :claude
+                      :network-monitor-opts
+                      {:probe-interval-ms 10
+                       :failure-threshold 3
+                       :probe-fn          (constantly false)}})
             timeout (:timeout result)]
         (is (some? timeout)
             "result must carry a :timeout envelope when the monitor fires")
@@ -1896,17 +1896,17 @@
             handler (fn [_line] nil)
             monitor (pm/create-progress-monitor {:min-activity-interval-ms 1})
             result  (impl/stream-exec-fn
-                      ["unused-because-stubbed"]
-                      handler
-                      {:progress-monitor monitor
+                     ["unused-because-stubbed"]
+                     handler
+                     {:progress-monitor monitor
                        ;; No :backend-key. Even if the test caller
                        ;; mistakenly supplies network-monitor-opts (e.g.
                        ;; via a stale fixture), the monitor must not
                        ;; start.
-                       :network-monitor-opts
-                       {:probe-fn (fn [_probe-url]
-                                    (swap! probe-calls inc)
-                                    false)}})]
+                      :network-monitor-opts
+                      {:probe-fn (fn [_probe-url]
+                                   (swap! probe-calls inc)
+                                   false)}})]
         (is (zero? @probe-calls)
             "probe-fn must not be called when :backend-key is absent")
         (is (nil? (:timeout result))

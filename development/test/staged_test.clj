@@ -123,6 +123,14 @@
         "bb" "--config" (.getAbsolutePath (io/file "bb.edn"))
         "-e" "(require 'fmt) (fmt/md-staged)"))
 
+(defn ^{:stratum 1} ^:private task-at
+  "EXPR, a bb program, run in DIR in its own bb process on this
+   repository's bb.edn, so the tasks/ namespaces resolve from here.
+   Returns the process result."
+  [dir empty-config expr]
+  (p/sh {:dir dir :out :string :err :string :env (hermetic-git-env empty-config)}
+        "bb" "--config" (.getAbsolutePath (io/file "bb.edn")) "-e" expr))
+
 (defn ^{:stratum 1} ^:private restage-at
   "`stratum/restage!` of FILES run in DIR, in its own bb process on this
    repository's bb.edn. Returns the process result."
@@ -347,6 +355,37 @@
         (.delete (io/file repo ".git" "index.lock"))
         (is (= "# Whole\n\nstaged\n" (:out (git! repo cfg "show" ":whole.md"))))
         (is (= ["--fix -- whole.md"] (str/split-lines (slurp log))))
+        (finally (delete-tree! tmp))))))
+
+(deftest ^{:stratum 2} test-a-staged-clojure-file-named-like-an-option-is-linted
+  (testing "given a staged Clojure file named --bad.clj with an unresolved symbol → the hook's lint step fails on it"
+    (let [tmp  (.toFile (java.nio.file.Files/createTempDirectory
+                         "staged-kondo" (into-array java.nio.file.attribute.FileAttribute [])))
+          cfg  (io/file tmp "gitconfig")
+          repo (io/file tmp "repo")]
+      (try
+        (spit cfg "")
+        (.mkdirs repo)
+        (git! repo cfg "init" "-q" "-b" "main" ".")
+        (spit (io/file repo "--bad.clj") "(undefined-thing)\n")
+        (git! repo cfg "add" "--" "--bad.clj")
+        (let [{:keys [exit out]} (task-at repo cfg "(require 'lint) (lint/clj-staged)")]
+          (is (= 3 exit))
+          (is (str/includes? out "./--bad.clj")))
+        (finally (delete-tree! tmp))))))
+
+(deftest ^{:stratum 2} test-the-lint-gate-lints-a-file-named-like-an-option
+  (testing "given --bad.clj with an unresolved symbol beside a clean file → the :lint gate's clj-kondo step fails on it"
+    (let [tmp (.toFile (java.nio.file.Files/createTempDirectory
+                        "kondo-files" (into-array java.nio.file.attribute.FileAttribute [])))
+          cfg (io/file tmp "gitconfig")]
+      (try
+        (spit cfg "")
+        (spit (io/file tmp "ok.clj") "(ns ok)\n")
+        (spit (io/file tmp "--bad.clj") "(undefined-thing)\n")
+        (let [{:keys [exit out]} (task-at tmp cfg "(require 'lint) (System/exit (lint/kondo-files [\"ok.clj\" \"--bad.clj\"]))")]
+          (is (= 3 exit))
+          (is (str/includes? out "./--bad.clj")))
         (finally (delete-tree! tmp))))))
 
 ;------------------------------------------------------------------------------ Rich Comment

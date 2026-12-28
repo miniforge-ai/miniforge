@@ -141,8 +141,8 @@
     (let [newest (state-archive/get-archived-workflow-events
                   (atom {:archived-workflows (atom @found)}) wf-id)]
       (is (= [:workflow/completed "203" "202"] [(:event/type (first newest))
-                                                 (:chunk/delta (second newest))
-                                                 (:chunk/delta (nth newest 2))])
+                                                (:chunk/delta (second newest))
+                                                (:chunk/delta (nth newest 2))])
           "the archive endpoint's newest 200, newest first")
       (is (= 200 (count newest))))
     (with-redefs [sources/events-dir-path (str events-dir)

@@ -48,7 +48,7 @@
   (let [record (get state bundle-id)]
     (if (= :assembling (:opsv.assembly/status record))
       (assoc state bundle-id (-> (reduce-kv merge-field record (normalized-material material))
-                                (retain-sequences material)))
+                                 (retain-sequences material)))
       state)))
 
 (comment

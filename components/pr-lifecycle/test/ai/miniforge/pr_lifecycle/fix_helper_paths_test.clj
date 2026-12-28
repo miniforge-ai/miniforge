@@ -57,7 +57,7 @@
    limit of 40."
   [base worktree & dirs]
   (sut/context (str base "/" worktree) [(str base "/repo/.git") (str base "/gitdir")]
-               {"PATH" (str/join ":" (map #(str base "/" %) dirs))} (str base "/exec") 40))
+    {"PATH" (str/join ":" (map #(str base "/" %) dirs))} (str base "/exec") 40))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -185,7 +185,7 @@
           (is (and (:unsafe-path? c) (:unsafe-exec-path? c)) (pr-str dirs))
           (is (nil? (sut/program-path c "tool")) (pr-str dirs)))
         (is (:unsafe-path? (sut/context (at "wt-link") git-dirs {"PATH" (str (at "repo/scripts") ":" (at "bin"))}
-                                        (at "exec") 40)))
+                             (at "exec") 40)))
         (let [c (of {"PATH" (at "bin")} (at "exec"))]
           (is (not (or (:unsafe-path? c) (:unsafe-exec-path? c))))
           (is (some? (sut/program-path c "tool"))))

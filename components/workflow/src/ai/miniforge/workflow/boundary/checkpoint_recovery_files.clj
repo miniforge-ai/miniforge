@@ -54,7 +54,7 @@
 
 (defn- ^{:stratum 1} read-record [path]
   (with-open [stream (Files/newInputStream path
-                       (into-array OpenOption [StandardOpenOption/READ LinkOption/NOFOLLOW_LINKS]))]
+                                           (into-array OpenOption [StandardOpenOption/READ LinkOption/NOFOLLOW_LINKS]))]
     (let [bytes (.readNBytes stream (inc max-record-bytes))]
       (when (<= (alength bytes) max-record-bytes)
         (str (.decode (.newDecoder StandardCharsets/UTF_8) (ByteBuffer/wrap bytes)))))))

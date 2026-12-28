@@ -26,7 +26,7 @@
       (is (not (anomaly/anomaly? stream)) (pr-str stream))
       (when-not (anomaly/anomaly? stream)
         (try+ (operation stream options)
-          (finally (events/close-current-event-stream! stream)))))))
+              (finally (events/close-current-event-stream! stream)))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -48,7 +48,7 @@
         (events/close-current-event-stream! stream)
         (let [reopened (events/create-current-event-stream options)]
           (try+ (is (= receipts (events/get-events reopened {:scope [:workflow workflow-id]})))
-            (finally (events/close-current-event-stream! reopened))))))))
+                (finally (events/close-current-event-stream! reopened))))))))
 
 (deftest ^{:stratum 1} malformed-opsv-drafts-are-refused-without-publication
   (with-stream
@@ -58,7 +58,7 @@
           (doseq [key (keys payload)]
             (is (anomaly/anomaly? (events/publish! stream (dissoc event key)))))
           (doseq [changed [{:event/version "2.0.0"} {:scope/type :chain}
-                          {:event/sequence-number 0} {:opsv/evidence-bundle-id nil} {:workflow/id nil}]]
+                           {:event/sequence-number 0} {:opsv/evidence-bundle-id nil} {:workflow/id nil}]]
             (is (anomaly/anomaly? (events/publish! stream (merge event changed)))))))
       (is (empty? (events/get-events stream))))))
 
@@ -67,9 +67,9 @@
     (fn [stream _]
       (let [event (draft stream (random-uuid) :opsv.actuation/disposition fixtures/disposition-payload)]
         (is (anomaly/anomaly? (events/publish! stream
-                                             (assoc-in event [:opsv/governed-effect :evidence/envelope-id] (random-uuid)))))
+                                               (assoc-in event [:opsv/governed-effect :evidence/envelope-id] (random-uuid)))))
         (is (anomaly/anomaly? (events/publish! stream
-                                             (assoc event :opsv/effect-state :proposed :opsv/effect-observed {:unexpected true}))))
+                                               (assoc event :opsv/effect-state :proposed :opsv/effect-observed {:unexpected true}))))
         (is (empty? (events/get-events stream)))))))
 
 (deftest ^{:stratum 1} provenance-cannot-be-redacted-into-a-different-valid-event
@@ -83,7 +83,7 @@
                              :opsv.policy/proposed [[:opsv/policy-hash]]
                              :opsv.actuation/emitted [[:opsv/pr-refs 0] [:opsv/apply-refs 0]]
                              :opsv.actuation/disposition [[:opsv/decision-envelope :envelope/pins :pins/pack-revision]
-                                                         [:opsv/effect-observed :pr/url]]}]
+                                                          [:opsv/effect-observed :pr/url]]}]
         (doseq [[_ schema type payload] cases/constructors
                 path (get protected-paths type)]
           (let [event (assoc-in (draft stream (random-uuid) type payload) path secret)

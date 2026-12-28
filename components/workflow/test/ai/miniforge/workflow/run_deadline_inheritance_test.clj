@@ -93,23 +93,23 @@
     (testing "given a governed child → it gets the parent's deadline and the time left"
       (is (= {:time-limit-ms time-left :deadline-ms (:deadline-ms parent-limit)}
              (:run-time-limit (time-limit/with-run-time-limit
-                               child-workflow {:execution-mode :governed :run-time-limit parent-limit}
-                               child-start-ms)))))
+                                child-workflow {:execution-mode :governed :run-time-limit parent-limit}
+                                child-start-ms)))))
     (testing "given a local child → it inherits the deadline too"
       (is (= {:time-limit-ms time-left :deadline-ms (:deadline-ms parent-limit)}
              (:run-time-limit (time-limit/with-run-time-limit
-                               child-workflow {:run-time-limit parent-limit} child-start-ms)))))
+                                child-workflow {:run-time-limit parent-limit} child-start-ms)))))
     (testing "given a child limit that ends first → the child's own limit wins"
       (is (= {:time-limit-ms child-own-limit-ms :deadline-ms (+ child-start-ms child-own-limit-ms)}
              (:run-time-limit (time-limit/with-run-time-limit
-                               child-own-workflow
-                               {:execution-mode :governed :run-time-limit parent-limit}
-                               child-start-ms)))))
+                                child-own-workflow
+                                {:execution-mode :governed :run-time-limit parent-limit}
+                                child-start-ms)))))
     (testing "given a child started after the deadline → it has no time left"
       (is (= (- late-start-ms) (get-in (time-limit/with-run-time-limit
                                          child-workflow {:run-time-limit parent-limit}
                                          (+ (:deadline-ms parent-limit) late-start-ms))
-                                        [:run-time-limit :time-limit-ms]))))))
+                                       [:run-time-limit :time-limit-ms]))))))
 
 (deftest ^{:stratum 1} test-a-dag-task-run-inherits-the-limit
   (is (= parent-limit (:run-time-limit (sub-workflow/task-sub-opts {:execution/time-limit parent-limit}))))

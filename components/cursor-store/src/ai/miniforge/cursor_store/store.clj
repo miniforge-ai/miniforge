@@ -198,7 +198,7 @@
               (when logger
                 (log/info logger :cursor-store :cursor-store/saved
                           {:message (msg/t :store/saved {:count     (count normalized)
-                                                          :persisted (count persisted)})
+                                                         :persisted (count persisted)})
                            :data {:count     (count normalized)
                                   :persisted (count persisted)
                                   :path      (str file)}}))

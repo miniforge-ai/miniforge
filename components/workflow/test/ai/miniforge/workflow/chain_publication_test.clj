@@ -69,7 +69,7 @@
 (deftest ^{:stratum 1} redacted-failure-receipts-remain-valid
   (let [stream (events/create-event-stream {:sinks []}) calls (atom [])
         failing (comp #(assoc % :execution/error "Bearer abcdefghijklmnopqrstuvwxyz0123456789")
-                       (partial execute calls :failed))]
+                      (partial execute calls :failed))]
     (with-redefs [loader/load-workflow support/loaded-workflow runner/run-pipeline failing]
       (is (= :failed (:chain/status (workflow/run-chain (support/definition) {} {:event-stream stream}))))
       (is (= 1 (count @calls))))))
@@ -132,8 +132,8 @@
 
 (deftest ^{:stratum 2} failed-step-publications-return-the-preallocated-child-identity
   (doseq [[type status] [[:chain/step-started :completed]
-                        [:chain/step-completed :completed]
-                        [:chain/step-failed :failed]]
+                         [:chain/step-completed :completed]
+                         [:chain/step-failed :failed]]
           failure [(anomaly/anomaly :unavailable "Publication failed" {:original true})
                    {:anomaly/category :anomalies/unavailable :original true}
                    {:rejected? true :reason :workflow-quiesced}]]
@@ -151,8 +151,8 @@
   (let [original (anomaly/anomaly :unavailable "Step completion unavailable" {})
         fallback (anomaly/anomaly :fault "Failure path unavailable" {})
         {:keys [result calls attempts]} (observed {:chain/step-completed original
-                                                  :chain/step-failed fallback
-                                                  :chain/failed fallback} :completed)
+                                                   :chain/step-failed fallback
+                                                   :chain/failed fallback} :completed)
         id (first calls)
         step-events (filter :step/index attempts)]
     (is (= (assoc-in original [:anomaly/data :workflow/id] id) result))

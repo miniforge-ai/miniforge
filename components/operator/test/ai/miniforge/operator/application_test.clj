@@ -492,22 +492,22 @@
     ;; machinery itself reads — that is what `verified` asserts.
     (stage-two-phase-run! events-dir resumed-id)
     (with-checkpoint workflow-id {:explore {:status :success} :plan {:status :success}}
-     #(with-resume-launcher
-      (assoc (recording-launcher captured resumed-id) :events-dir events-dir)
-      (fn []
-        (let [stream (memory-stream)
-              interv (assoc (approved :retry-from-phase (str workflow-id))
-                            :intervention/details {"phase" "plan"})
-              result (application/apply-intervention! stream interv)]
-          (is (= :verified (:intervention/state result)))
-          (is (= [:dispatched :applied :verified] (state-trail stream)))
-          (is (= :plan (:resume/from-phase @captured))
-              "the wire's string-keyed `phase` detail resolves to a phase keyword")
-          (is (= [:explore] (:resume/completed-phases @captured))
-              "rewinding to :plan re-runs :plan and everything after it")
-          (is (nil? (:resume/machine-snapshot @captured))
-              "a rewind must not restore an FSM snapshot parked past the target")
-          (is (= :canonical-sdlc (:resume/workflow-type @captured)))))))))
+      #(with-resume-launcher
+         (assoc (recording-launcher captured resumed-id) :events-dir events-dir)
+         (fn []
+           (let [stream (memory-stream)
+                 interv (assoc (approved :retry-from-phase (str workflow-id))
+                               :intervention/details {"phase" "plan"})
+                 result (application/apply-intervention! stream interv)]
+             (is (= :verified (:intervention/state result)))
+             (is (= [:dispatched :applied :verified] (state-trail stream)))
+             (is (= :plan (:resume/from-phase @captured))
+                 "the wire's string-keyed `phase` detail resolves to a phase keyword")
+             (is (= [:explore] (:resume/completed-phases @captured))
+                 "rewinding to :plan re-runs :plan and everything after it")
+             (is (nil? (:resume/machine-snapshot @captured))
+                 "a rewind must not restore an FSM snapshot parked past the target")
+             (is (= :canonical-sdlc (:resume/workflow-type @captured)))))))))
 
 (deftest ^{:stratum 2} injected-safe-mode-file-uses-the-process-degradation-manager
   (let [events-dir (temp-events-dir)
@@ -672,17 +672,17 @@
                         {:workflow/phase :implement :phase/outcome :failure})])
       (stage-two-phase-run! events-dir resumed-id)
       (with-checkpoint golden-pause-target-id {:explore {:status :success} :implement {:status :failure}}
-       #(with-resume-launcher
-        (assoc (recording-launcher captured resumed-id) :events-dir events-dir)
-        (fn []
-          (is (= {:routed 1 :skipped 0 :anomalies 0}
-                 (consumer/consume-pass! {:events-dir events-dir
-                                          :stream stream
-                                          :apply! application/apply-intervention!})))
-          (is (= :implement (:resume/from-phase @captured))
-              "the fixture's `phase` detail survives the wire round-trip")
-          (is (= [:approved :dispatched :applied :verified]
-                 (state-trail stream)))))))))
+        #(with-resume-launcher
+           (assoc (recording-launcher captured resumed-id) :events-dir events-dir)
+           (fn []
+             (is (= {:routed 1 :skipped 0 :anomalies 0}
+                    (consumer/consume-pass! {:events-dir events-dir
+                                             :stream stream
+                                             :apply! application/apply-intervention!})))
+             (is (= :implement (:resume/from-phase @captured))
+                 "the fixture's `phase` detail survives the wire round-trip")
+             (is (= [:approved :dispatched :applied :verified]
+                    (state-trail stream)))))))))
 
 (deftest ^{:stratum 2} retry-passes-the-production-ownership-gate
   ;; Regression: the runner wires `:accept? live-intervention-target?`,
@@ -707,18 +707,18 @@
                         {:workflow/phase :implement :phase/outcome :failure})])
       (stage-two-phase-run! events-dir resumed-id)
       (with-checkpoint golden-pause-target-id {:explore {:status :success} :implement {:status :failure}}
-       #(with-resume-launcher
-        (assoc (recording-launcher captured resumed-id) :events-dir events-dir)
-        (fn []
-          (is (= {:routed 1 :skipped 0 :anomalies 0}
-                 (consumer/consume-pass!
-                  {:events-dir events-dir
-                   :stream stream
-                   :apply! application/apply-intervention!
-                   :accept? application/live-intervention-target?}))
-              "the ownership gate must claim the retry, not defer it")
-          (is (= [:approved :dispatched :applied :verified]
-                 (state-trail stream))))))))
+        #(with-resume-launcher
+           (assoc (recording-launcher captured resumed-id) :events-dir events-dir)
+           (fn []
+             (is (= {:routed 1 :skipped 0 :anomalies 0}
+                    (consumer/consume-pass!
+                     {:events-dir events-dir
+                      :stream stream
+                      :apply! application/apply-intervention!
+                      :accept? application/live-intervention-target?}))
+                 "the ownership gate must claim the retry, not defer it")
+             (is (= [:approved :dispatched :applied :verified]
+                    (state-trail stream))))))))
   (testing "with no launcher the retry is still claimed and fails typed, never parks"
     (let [events-dir (temp-events-dir)
           stream (memory-stream)]
@@ -968,7 +968,7 @@
       (reset! (var-get #'core/verification-pool)
               (doto ^java.util.concurrent.ExecutorService (#'core/new-verification-pool) .shutdown))
       (let [stream (awaited-retry! events-dir workflow-id {:launch! (fn [_] {:resume/run-id resumed-id})
-                                               :await-start! identity})]
+                                                           :await-start! identity})]
         (application/stop-verifications!)
         (is (= [:dispatched :applied :verified] (state-trail stream)))))))
 

@@ -159,10 +159,10 @@
                      (let [result (installer/ensure-installed registry tool-id [binary])]
                        (if (response/anomaly-map? result)
                          (do (println (str "\r  \u2717 " (name tool-id) " failed: "
-                                          (:anomaly/message result)))
+                                           (:anomaly/message result)))
                              :failed)
                          (do (println (str "\r  \u2713 " (name tool-id) " installed ("
-                                          (first (:command result)) ")"))
+                                           (first (:command result)) ")"))
                              :installed))))))))]
       (println)
       (let [freqs (frequencies results)]
