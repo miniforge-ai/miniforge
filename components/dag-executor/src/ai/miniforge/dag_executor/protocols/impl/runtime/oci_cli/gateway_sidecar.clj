@@ -75,13 +75,14 @@
   (let [r (run-runtime-timed timeout-ms descriptor "logs" container)]
     (when (zero? (:exit r)) (:out r))))
 
-(defn ^{:stratum 0} stopped?
-  "True when the runtime reports the container named `sidecar` not
-   running, within `timeout-ms`. A failed `inspect`, an interrupted or
-   timed-out one included, is not taken as stopped."
+(defn ^{:stratum 0} sidecar-state
+  "`:running` or `:stopped`, as the runtime reports the container named
+   `sidecar` within `timeout-ms`, else nil: a failed `inspect`, an
+   interrupted or timed-out one included, reports neither."
   [descriptor sidecar timeout-ms]
   (let [r (run-runtime-timed timeout-ms descriptor "inspect" "--format" "{{.State.Running}}" sidecar)]
-    (and (zero? (:exit r)) (= "false" (str/trim (str (:out r)))))))
+    (when (zero? (:exit r))
+      (get {"true" :running "false" :stopped} (str/trim (str (:out r)))))))
 
 (defn ^{:stratum 0} program-dir-prefix
   "The name prefix of `attempt`'s program directory, which records its
@@ -223,25 +224,29 @@
    :clock/pause! system-pause!})
 
 (defn ^{:stratum 1} await-ready!
-  "Ok once the sidecar's stdout holds the gateway's ready line, else
-   `:egress/gateway-start-failed` at once when the sidecar has exited, or
-   once `timeout-ms` has passed on `clock` (`system-clock`'s keys). Each
-   read of the logs or the state is bounded by the time left, so the wait
-   ends within `timeout-ms` and counts no ready line read after it."
+  "Ok once the sidecar's stdout holds the gateway's ready line and the
+   runtime, asked after that read, reports the sidecar running, else
+   `:egress/gateway-start-failed` at once when it reports the sidecar
+   stopped, ready line or not, or once `timeout-ms` has passed on `clock`
+   (`system-clock`'s keys). A failed state read accepts nothing and the
+   wait goes on. Each read of the logs or the state is bounded by the time
+   left, so the wait ends within `timeout-ms` and counts no read that
+   ended after it."
   [descriptor sidecar timeout-ms {:clock/keys [now-ns pause!]}]
   (let [deadline (+ (now-ns) (* timeout-ms 1000000))
-        left     #(quot (- deadline (now-ns)) 1000000)]
+        left     #(quot (- deadline (now-ns)) 1000000)
+        within   (fn [read] (let [ms (left)] (when (pos? ms) (read descriptor sidecar ms))))]
     (loop []
-      (let [ms  (left)
-            out (when (pos? ms) (sidecar-out descriptor sidecar ms))]
+      (let [out   (within sidecar-out)
+            state (within sidecar-state)]
         (cond
           (not (pos? (left)))
           (failed :egress/gateway-start-failed :gateway/not-ready {:sidecar sidecar :ms timeout-ms})
 
-          (gateway/ready? out) (result/ok {})
-
-          (stopped? descriptor sidecar (max 1 (left)))
+          (= :stopped state)
           (failed :egress/gateway-start-failed :gateway/exited {:sidecar sidecar})
+
+          (and (= :running state) (gateway/ready? out)) (result/ok {})
 
           :else
           (do (pause! (max 1 (min ready-poll-ms (left)))) (recur)))))))

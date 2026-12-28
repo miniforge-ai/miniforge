@@ -94,9 +94,9 @@
 (defn- ^{:stratum 1} fake-runtime
   "A runtime CLI that keeps the networks and the sidecar it creates, with
    their labels, and answers as Podman does. `fail` is a set of the steps
-   that exit 1: :create, :run, :deliver or :network-rm. The gateway reports
-   ready once its secret arrives, unless `never-ready?`; `inspect` reports
-   it stopped when `exits?`. `interrupt` names where the thread is
+   that exit 1: :create, :run, :deliver, :inspect or :network-rm. The
+   gateway reports ready once its secret arrives, unless `never-ready?`;
+   `inspect` reports it stopped when `exits?`. `interrupt` names where the thread is
    interrupted: :run ends that command as the real helpers do (exit 130,
    the flag left set) and :logs sets the flag during a read of the logs.
    `throws` names the step that throws an IOException: :deliver. While
@@ -147,7 +147,9 @@
                                            "")})
 
                        (= "inspect" a)
-                       {:exit 0 :out (if exits? "false\n" "true\n")}
+                       (if (fail :inspect)
+                         {:exit 1 :err "FAKE inspect error"}
+                         {:exit 0 :out (if exits? "false\n" "true\n")})
 
                        (= "ps" a)
                        {:exit 0 :out (apply str (for [[n l] @sidecars
@@ -257,6 +259,21 @@
         (testing "given the same wait → each read is bounded by the time left"
           (is (= [ready-wait-ms] @limits)))))))
 
+(deftest ^{:stratum 1} test-a-ready-line-counts-only-with-a-state-read-that-reports-running
+  (testing "given a ready line and a state read that fails each time → readiness is not accepted and the wait runs out"
+    (let [now   (atom 0)
+          reads (atom [])
+          clock {:clock/now-ns (partial deref now)
+                 :clock/pause! (fn [ms] (swap! now + (* ms nanos-per-ms)))}
+          r     (with-redefs [process/run-runtime-timed (fn [_ms _d & args]
+                                                          (swap! reads conj (first args))
+                                                          (if (= "logs" (first args))
+                                                            {:exit 0 :out "{:model-gateway/ready true}\n" :err ""}
+                                                            {:exit 1 :out "" :err "FAKE inspect error"}))]
+                  (sidecar/await-ready! podman (gateway/sidecar-name-for capsule) ready-wait-ms clock))]
+      (is (str/includes? (get-in r [:error :message]) "did not report ready within 20 ms"))
+      (is (= ["logs" "inspect"] @reads) "the state is read after the logs, and once the wait is over nothing is read"))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-start-creates-the-network-then-the-sidecar-delivers-on-stdin-and-waits-for-ready
@@ -269,12 +286,13 @@
       (is (result/ok? r))
       (is (= {:attempt attempt :sidecar side :networks [net] :capsule-attach [net]}
              (dissoc record :program-dir)))
-      (let [[create run deliver logs & more] @(:calls rt)]
+      (let [[create run deliver logs state & more] @(:calls rt)]
         (is (= ["network" "create" "--opt" "isolate=strict" "--opt" "metric=200"] (take 6 create)))
         (is (= ["--label" (str "ai.miniforge.launch-attempt=" attempt) net] (take-last 3 create)))
         (is (= (gateway/sidecar-run-args podman image-id side [net] attempt program-dir) run))
         (is (= (gateway/deliver-args side) deliver))
         (is (= ["logs" side] logs))
+        (is (= ["inspect" "--format" "{{.State.Running}}" side] state) "the state is read after the ready line")
         (is (empty? more) "ready at the first read"))
       (is (= [(String. ^bytes (gateway/secret-bytes resolved token) "UTF-8")] @(:stdin rt))
           "the secret goes to stdin, once")
@@ -345,10 +363,36 @@
 (deftest ^{:stratum 2} test-a-sidecar-that-exits-fails-without-waiting
   (let [rt (fake-runtime {:never-ready? true :exits? true})
         r  (with-runtime rt #(sidecar/start! podman (launch)))]
-    (is (str/includes? (get-in r [:error :message]) "exited before it reported ready"))
+    (is (str/includes? (get-in r [:error :message]) "exited during its start"))
     (is (= 1 (count (filter #(= "inspect" (first %)) @(:calls rt)))) "one state check, no waiting")
     (is (empty? @(:sidecars rt)))
     (is (empty? @(:networks rt)))))
+
+(deftest ^{:stratum 2} test-a-sidecar-that-prints-ready-then-exits-is-not-started
+  (testing "given a ready line in the logs and a sidecar the runtime then reports stopped → the start fails and removes it"
+    (let [rt (fake-runtime {:exits? true})
+          r  (with-runtime rt #(sidecar/start! podman (launch)))]
+      (is (= :egress/gateway-start-failed (get-in r [:error :code])))
+      (is (str/includes? (get-in r [:error :message]) "exited during its start"))
+      (is (empty? @(:sidecars rt)))
+      (is (empty? @(:networks rt)))
+      (is (not (.exists (io/file (staged-dir rt))))))))
+
+(deftest ^{:stratum 2} test-a-start-whose-state-reads-all-fail-ends-at-the-deadline-and-removes-the-sidecar
+  (testing "given a ready line and an inspect that fails on every read → the start fails at the deadline, not past it, and leaves nothing"
+    (let [rt    (fake-runtime {:fail #{:inspect}})
+          now   (atom 0)
+          clock {:clock/now-ns (partial deref now)
+                 :clock/pause! (fn [ms] (swap! now + (* ms nanos-per-ms)))}
+          r     (with-redefs [sidecar/ready-timeout-ms ready-wait-ms
+                              sidecar/system-clock     clock]
+                  (with-runtime rt #(sidecar/start! podman (launch))))]
+      (is (str/includes? (get-in r [:error :message]) "did not report ready within 20 ms"))
+      (is (= (* ready-wait-ms nanos-per-ms) @now) "the wait ends at the deadline")
+      (is (= 1 (count (filter #(= "inspect" (first %)) @(:calls rt)))) "no state read after the deadline")
+      (is (empty? @(:sidecars rt)))
+      (is (empty? @(:networks rt)))
+      (is (not (.exists (io/file (staged-dir rt))))))))
 
 (deftest ^{:stratum 2} test-a-refused-image-or-gate-creates-nothing
   (let [rt (fake-runtime {})]

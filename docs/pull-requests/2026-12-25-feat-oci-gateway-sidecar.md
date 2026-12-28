@@ -85,8 +85,10 @@ same name from another acquisition stays.
       credential. An interrupt pending before it, or arriving during it, is set again afterwards. #3359
       specifies the evidence marker.
    4. A failed `run`, delivery or ready wait is `:egress/gateway-start-failed`, with the runtime's stderr. The
-      argv holds no secret, so neither does the stderr. The ready wait fails at once when `inspect` reports the
-      sidecar stopped; its output is not put in the message, which must hold no part of the credential. Each read
+      argv holds no secret, so neither does the stderr. The ready line counts only when an `inspect` made after
+      that read reports the sidecar running; a failed `inspect` accepts nothing and the wait goes on. The ready
+      wait fails at once when `inspect` reports the sidecar stopped, ready line or not; its output is not put in
+      the message, which must hold no part of the credential. Each read
       of the logs or the state in the wait is bounded by the time left, and a ready line read after the deadline does
       not count. The wait reads the time and pauses through the clock it is given; `start!` gives it `system-clock`,
       the JVM's.
@@ -111,7 +113,10 @@ same name from another acquisition stays.
       `sidecar-run-args` gives, delivers the secret on stdin once, and reads the ready line. No argv holds the
       token or the value. `release!` returns the evidence lines and leaves no sidecar, network or directory.
    3. A failed network create, `run` or delivery, and a gateway that never reports ready, each leave no sidecar
-      and no network. A sidecar that stops fails after one state check.
+      and no network. A sidecar that stops fails after one state check. A sidecar that prints the ready line and
+      then stops fails the start and leaves no sidecar, network or directory. With a state read that fails, a
+      ready line is not accepted and the wait runs out. A start whose every state read fails ends at the
+      deadline, with no state read after it, and leaves no sidecar, network or directory.
    4. An interrupt while `start!` waits for ready, and a step that throws, leave no sidecar, network or
       directory, and the throw propagates, the interrupt flag with it. A `run` an interrupt ended (exit 130, the
       flag left set, as the real helpers do) is still removed, since the fake ends every command while the flag
@@ -147,8 +152,8 @@ same name from another acquisition stays.
    with the caller's bindings, an unbounded log read, a late ready line accepted, no release record, an empty
    evidence list for unreadable logs or for no sidecar, the runtime's stderr copied into the reason, a gate refusal's
    deletion unguarded, its failed removal dropped or a release in its place, a release dropping a directory failure,
-   the ready wait on the JVM's clock, `ps` without `--no-trunc`, and the program directory's modes set from the
-   root down.
+   the ready wait on the JVM's clock, `ps` without `--no-trunc`, the program directory's modes set from the
+   root down, a ready line accepted without the state read after it, and one accepted on a failed state read.
 3. By hand on Podman 5.8.3, with the program files of #3330 and the declaration of #3311, a fake key, and the
    upstream set by the §5.2 override to a local TLS stub. The stub ran in a container on the gateway network,
    from the gateway image's JDK, with a test certificate the sidecar's bb was told to trust. For this run only,

@@ -163,7 +163,7 @@
   :gateway/not-ready
   "The model gateway sidecar {sidecar} did not report ready within {ms} ms, so the governed launch stopped."
   :gateway/exited
-  "The model gateway sidecar {sidecar} exited before it reported ready, so the governed launch stopped. Its output is not copied here: no message may hold any part of the credential the sidecar was given."
+  "The model gateway sidecar {sidecar} exited during its start, so the governed launch stopped. Its output is not copied here: no message may hold any part of the credential the sidecar was given."
   :gateway/sidecar-remove-failed
   "Could not remove the model gateway sidecar {sidecar}."
   :gateway/program-dir-remove-failed

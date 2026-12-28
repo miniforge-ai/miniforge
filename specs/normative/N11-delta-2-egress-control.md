@@ -783,7 +783,8 @@ A `Basic` envelope is never built, because the gateway sends the value in its ow
    `run` argv (§5.8.4). Nothing exists yet, so a failure here removes nothing.
 2. Create the profile's networks, each labeled with the ownership id.
 3. Create and start the sidecar on them, labeled with the ownership id. Deliver the value (§5.8.4). Wait until
-   the gateway reports ready on stdout.
+   the gateway reports ready on stdout and the runtime, asked after that read, reports the sidecar running. A
+   sidecar the runtime reports stopped fails the start, ready line or not.
 4. Create the capsule on its network, with §5.8.3's env and the ownership label.
 5. Bootstrap the workspace (N11 §4.2).
 
@@ -1653,6 +1654,9 @@ sender's, apart from the controls' own. Source NAT can hide that sender's addres
     the gateway's own tests, a request whose line is not written within `:drain-ms` leaves no drained line.
 50. In a release traced through the runtime CLI, the capsule's removal precedes the sidecar's `stop`, and the
     sidecar's `stop` precedes its `logs` and its removal.
+51. A sidecar that prints its ready line and then stops fails the start and is removed with its networks. With
+    a state read that fails, a ready line is not accepted, and a start whose every state read fails ends at the
+    deadline, with no read after it, and is removed with its networks.
 
 ---
 
@@ -1727,7 +1731,8 @@ PR. Paths are under `components/dag-executor/src/ai/miniforge/dag_executor/` unl
   alone with `--iidfile` and keeps the id the build wrote, per runtime kind, executable and Dockerfile sha256, reusing
   it only while `image inspect` finds that id. `start!` (`oci_cli/gateway_sidecar.clj`) calls it and runs the image as
   a sidecar (§5.8.9 steps 1 to 3): it stages the program directory, gates the `run` argv, creates the networks, runs
-  the sidecar with the acquisition's ownership label, delivers the secret on its stdin and waits for the ready line.
+  the sidecar with the acquisition's ownership label, delivers the secret on its stdin and waits for the ready line,
+  then for the runtime to report the sidecar running.
   `release!` reads the sidecar's evidence lines, then removes it, the networks that carry the label and the program
   directory. Nothing but tests calls either. No code implements the drain of §5.8.9 and §5.8.10 either: no gateway
   program handles the stop signal or writes the drained line, and `release!` reads the sidecar's output while it runs,
