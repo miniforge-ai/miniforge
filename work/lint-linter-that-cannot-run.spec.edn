@@ -1,0 +1,92 @@
+{:spec/title "A declared linter that cannot run is reported as unable to run, not as findings to fix"
+
+ :spec/description
+ "The :lint gate runs each linter a repository declares
+  (`ai.miniforge.gate.lint.check/linter-entries`, through
+  `command/run-linter`) and hands a failed run to `lint-base/outcome`.
+  That function runs the linter again over the base commit's copies of
+  the files only when the failed run reports a finding on one of them. A
+  run that exits non-zero and names none of its files gets no base run:
+  it becomes a plain `:lint-failed` error (`finding/run-error`), worded
+  by `:lint/failed`, which tells the implementer to fix every finding in
+  the output.
+
+  That is the wrong reading when the linter cannot run on this machine at
+  all. Dogfood run da5b640c (2026-12-27) ran on a host with no clj-kondo
+  on PATH and no git credentials for the stratum-lint git dependency. The
+  first implement turn cost 1,302,192 tokens. The :lint gate then denied
+  with both linters' errors: clj-kondo's bb task could not start the
+  program, and stratum-lint's could not build its classpath. The phase
+  failed and implement started again, with a prompt asking the agent to
+  fix those two 'findings'. No edit to the task's files can install a
+  program or supply a credential.
+
+  N4 §3.5.1 says a check that cannot run is a rule failure whose message
+  names the execution failure rather than a finding, and that it is not
+  auto-repairable. The gate already has the means: an error that carries
+  `:check/unfinished` is one no phase asks the implementer to fix
+  (`ai.miniforge.phase.interface.gate/unfinished-reason`), and implement
+  ends on it with `:implement/check-unfinished` instead of another turn.
+  A linter that timed out or never started is marked that way today. One
+  whose wrapper started, then exited non-zero because the tool behind it
+  is missing, is not.
+
+  This task makes `lint-base/outcome` tell the two apart with a base run:
+
+  A failed run of a file-scoped linter that ended on its own and whose
+  output names none of the files it was given is compared with the base
+  too. The linter runs over the base's copies of those files, in the
+  base tree, as it does for findings. When that base run also ends on
+  its own, exits non-zero and names none of its files, the failure does
+  not come from the change: the linter cannot run here. The entry is one
+  error that carries `:check/unfinished`. Its message and its reason come
+  from a new gate message, which says the check fails on the base commit
+  as well, without naming a file. The message holds the linter's output;
+  the reason does not, as for the other unfinished endings.
+
+  'Names none of its files' means no line of the run's output contains
+  one of the paths the linter was given, in either form `printed-paths`
+  returns. A linter that echoes a path in its failure keeps today's
+  result.
+
+  Every other case keeps today's result: a base run that passes (the
+  change broke the linter), a base that holds none of the files, a base
+  tree that could not be exported, and a base run that did not end on
+  its own."
+
+ :spec/intent
+ {:type :bugfix
+  :scope ["components/gate/src/ai/miniforge/gate/lint/base.clj"
+          "components/gate/src/ai/miniforge/gate/lint/finding.clj"
+          "components/gate/resources/config/gate/messages/en-US.edn"
+          "components/gate/test/ai/miniforge/gate/lint/base_test.clj"
+          "components/gate/test/ai/miniforge/gate/lint/check_test.clj"]}
+
+ :spec/constraints
+ ["The gate still denies: a linter that cannot run is never a pass or a warning (N4 §3.5.1)"
+  "No change to a run that names one of its files, or to `repository-outcome`, the path of a linter declared `:scope :repository`"
+  "The base run for this case happens only after a failed head run that names none of its files; a passing linter costs no extra run"
+  "The new wording is a gate message in config/gate/messages/en-US.edn, read through ai.miniforge.gate.messages/t; no prose literal in code"
+  "Tests run no real linter and reach no network: they use the shell-script linter fixtures check_test.clj already has, or stub `command/run-linter`"
+  "The ns docstrings of lint.base and lint.finding and the docstring of `outcome` say what a failure the base shares means"]
+
+ :spec/acceptance-criteria
+ ["A lint test: a file-scoped linter that exits non-zero and names none of its files, at the head and at the base, denies with one error that carries :check/unfinished"
+  "A lint test: the same head run with a base run that exits 0 denies with one error that carries no :check/unfinished"
+  "A lint test: the same head run when the base holds none of the files denies with one error that carries no :check/unfinished"
+  "A lint test: the error for a linter that cannot run holds the linter's output in :message and not in :check/unfinished"
+  "A lint test: with one linter that cannot run and one that reports a finding on a changed file, the denial holds both errors and only the first carries :check/unfinished"]
+
+ :spec/priority
+ {:tier :high
+  :axes #{:correctness :token-conservation :dogfood-enabler}
+  :theme :dogfood-resilience
+  :rationale "A host that lacks a declared linter spends a full implement turn, then starts another that asks the agent to repair what no edit can fix."
+  :blocks []
+  :blocked-by []}
+
+ :normative-refs
+ {:primary "specs/normative/N4-policy-packs.md §3.5.1"
+  :secondary ["specs/normative/N4-policy-packs.md §3.1.1"]}
+
+ :spec/workflow-type :canonical-sdlc}
