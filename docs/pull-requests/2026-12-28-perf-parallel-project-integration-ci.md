@@ -1,3 +1,9 @@
+<!--
+  Title: Miniforge.ai
+  Author: Christopher Lester (christopher@miniforge.ai)
+  Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+-->
+
 # Run project integration tests alongside Polylith
 
 ## Overview
@@ -29,7 +35,10 @@ Polylith selected four projects. Its selection never limits the project integrat
 
 - [x] Compare the workflow matrix with full discovery by project and namespace, including duplicate and missing coverage.
 - [x] Check launcher behavior, cache isolation, invalid selections, formatting, strata and clj-kondo.
-- [ ] Measure the hosted jobs and confirm the required checks on the PR head.
+- [x] [The first parallel run](https://github.com/miniforge-ai/miniforge/actions/runs/52400146014)
+  finished in 28:33. Its three integration steps took 22:08, 24:38 and 14:21.
+  Their logs matched all 298 expected namespaces in order (1,527 tests).
+  Polylith selected no projects on this tooling change; product PR timings will differ.
 
 ## Deployment Plan
 
