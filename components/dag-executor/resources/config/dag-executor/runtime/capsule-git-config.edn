@@ -51,4 +51,8 @@
  :env               {"PATH"              "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
                      "GIT_CONFIG_GLOBAL" "/dev/null"
                      "GIT_SSH_COMMAND"   "ssh -F /dev/null"
-                     "GH_CONFIG_DIR"     "/proc/nonexistent/gh"}}
+                     "GH_CONFIG_DIR"     "/proc/nonexistent/gh"}
+ ;; An acquire's workdir and each caller mount's container path must be
+ ;; one of these, or the capsule's HOME, or under one, compared by
+ ;; segment (`oci-cli.path-roots`).
+ :path-roots        ["/workspace" "/tmp" "/mnt"]}
