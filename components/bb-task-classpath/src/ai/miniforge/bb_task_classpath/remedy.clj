@@ -29,9 +29,8 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} missing-namespace-pattern
-  "Babashka's error for a require no classpath entry satisfies. It names
-   the .bb file first (`Could not locate a/b_c/d.bb, a/b_c/d.clj or
-   ...`), so the group is the classpath path without an extension."
+  "Babashka's error for a require no classpath entry satisfies. It names the
+   .bb file first (`Could not locate a/b_c/d.bb, ...`): group 1 is a/b_c/d."
   #"Could not locate (\S+?)\.bb,")
 
 (def ^{:stratum 0} brick-kinds
@@ -60,9 +59,8 @@
   (some->> output (re-find missing-namespace-pattern) second))
 
 (defn ^{:stratum 1} extra-paths-for
-  "The src directory, relative to REPO-ROOT, of each brick holding
-   RESOURCE as a source file. A brick's resources directory is left out,
-   so whether the brick has one does not change what a failure names."
+  "The src directory, relative to REPO-ROOT, of each brick holding RESOURCE as
+   a source file, not its resources directory, which some bricks lack."
   [repo-root resource]
   (vec (for [kind  brick-kinds
              brick (sort (.list (io/file repo-root kind)))

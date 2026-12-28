@@ -44,10 +44,9 @@
   "NO_SOURCE_PATH")
 
 (defn ^{:stratum 0} without-position
-  "MESSAGE without the reader's position, as in `to match ( at [2,1]` or
-   `[2 8]`, of the opening delimiter an unclosed or unmatched one was to
-   match: an edit above it moves that position. Only a position after one
-   of the reader's delimiters `\"`, `(`, `[` and `{` is taken out."
+  "MESSAGE without the position, as in `to match ( at [2,1]` or `[2 8]`, of
+   the opening delimiter an unclosed or unmatched one was to match, which an
+   edit above it moves. Only a position after `\"`, `(`, `[` or `{` is cut."
   [message]
   (str/replace message #"(to match [\"(\[{]) at \[\d+[, ]\d+\]" "$1"))
 
@@ -61,10 +60,9 @@
 
 (defn ^{:stratum 1} cause-line
   "One exception of a failure chain as one line: the EDN vector of its
-   message and, when its data names one other than `no-source-file`, its
-   file, both without REPO-ROOT's path and the message `without-position`;
-   nil when it has neither. EDN escapes a line break, and a file moved to
-   another exception changes the lines."
+   message and its data's file other than `no-source-file`, both without
+   REPO-ROOT's path and the message `without-position`; nil with neither.
+   EDN escapes a line break; a file moved to another exception changes it."
   [repo-root {:keys [message file]}]
   (let [text  (some->> message (remedy/without-root repo-root) without-position)
         place (when-not (= no-source-file file)

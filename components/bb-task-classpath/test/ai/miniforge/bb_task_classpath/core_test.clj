@@ -139,9 +139,8 @@
   {:ns 'a.broken :path "a/broken.clj" :source "(ns a.broken)\n(defn f [] (let [x 1] x)\n"})
 
 (def ^{:stratum 0} object-file
-  "A source file whose load throws an exception whose data holds the file
-   it names as a java.io.File, not a string: its namespace, its path under
-   check-src, the message and file name it throws, and its content."
+  "A source whose load throws with a java.io.File, not a string, as its data's
+   file: its namespace, path under check-src, message, file name and content."
   (let [message   "thrown on load"
         file-name "named-by-data.clj"
         source    (str "(ns a.thrown)\n(throw (ex-info " (pr-str message)
@@ -153,9 +152,8 @@
      :source    source}))
 
 (def ^{:stratum 0} divided-file
-  "A source file whose load prints to stderr with no line end, then throws
-   an exception with no data, so the exception names no file of its own:
-   its namespace, its path under check-src, the message, and its content."
+  "A source whose load prints to stderr with no line end, then throws with no
+   data or file: its namespace, path under check-src, message and content."
   {:ns 'a.divided :path "a/divided.clj" :message "Divide by zero"
    :source "(ns a.divided)\n(binding [*out* *err*] (print \"no line end\") (flush))\n(/ 1 0)\n"})
 
@@ -296,7 +294,10 @@
         findings-of  #(findings-for % nil)
         changes?     #(not= (findings-of %1) (findings-of %2))
         after-other  (str unnamed-failure "\n" missing-namespace-error)
-        cause-line   (pr-str [missing-namespace-message])]
+        logged-other (str missing-namespace-message "\n"
+                          (failure-output [{:message unnamed-failure :file nil}]))
+        cause-line   (pr-str [missing-namespace-message])
+        other-line   (pr-str [unnamed-failure])]
     (testing "names the :extra-paths entry that holds the missing namespace"
       (is (= [failed-header cause-line remedy-line]
              (sut/failure-lines :full root bb-edn-file
@@ -326,6 +327,11 @@
                                 {:task failed-task :exit 1 :out "" :err missing-namespace-error})
              (sut/failure-lines :findings no-brick bb-edn-file
                                 {:task failed-task :exit 1 :out "" :err missing-namespace-error}))))
+    (testing "a namespace logged before a failure line that names none gets no remedy or hint"
+      (is (= [failed-header (task-cause other-line)] (findings-of logged-other)))
+      (is (= [failed-header missing-namespace-message other-line]
+             (sut/failure-lines :full root bb-edn-file
+                                {:task failed-task :exit 1 :out "" :err logged-other}))))
     (testing "the full report drops the remedy line once the task lists the src directory"
       (is (= [failed-header cause-line]
              (sut/failure-lines :full root bb-edn-file

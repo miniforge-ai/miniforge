@@ -56,6 +56,11 @@ On the round where the doctor command still required the component directly,
    add.** A new `remedy` namespace reads the classpath path Babashka could not
    locate and finds the brick under `components/` or `bases/` whose `src`
    holds it.
+   - The path is read from the causes in the child's failure map, and from
+     the whole output only when the child printed no map. Load code can log
+     a handled `Could not locate` error and go on. If the whole output were
+     read, that line would add a hint to a failure the base already has. The
+     gate would then deny the change for the hint alone.
    - In `bb check:bb-classpaths`, `failure-lines` adds the catalog's
      `:log/extra-paths-remedy` line. It names `"<brick>/src"`, the entry the
      missing namespace needs, and says to add the brick's `resources`
@@ -130,7 +135,7 @@ remedy line of item 3.
 
 - Component tests under Babashka
   (`bb -cp <component src, resources, test; messages src, resources>`):
-  10 tests in two namespaces, 58 assertions, 0 failures.
+  10 tests in two namespaces, 60 assertions, 0 failures.
 - The new tests cover these cases:
   - the missing-namespace pattern
   - the brick search: a component's `src` without its `resources`, any
@@ -146,6 +151,8 @@ remedy line of item 3.
   - a read error's message and the file its data names
   - the failure map among other output, printed twice, or after output a
     require left without a line end, and output with no failure map
+  - a logged `Could not locate` error before a failure map that names no
+    namespace, which adds no remedy or hint line
   - a message that spans lines or spells out a `\n` on one line
   - message lines that read like a report section rule or a `Data:` or
     `Location:` field, with a change after or inside them
@@ -168,6 +175,8 @@ remedy line of item 3.
   - the failure map ignored
   - the line break before the failure map removed
   - the gate's report naming the brick's `src` again
+  - the missing namespace read from the whole output when the child printed
+    a failure map
 - The failing round's tree with this change applied: `lint:bb-classpaths`
   exits 1. It prints the `miniforge` task's header, two cause lines and the
   hint line. `bb check:bb-classpaths` names
@@ -183,7 +192,7 @@ remedy line of item 3.
   cause lines, with no remedy line.
 - A fresh copy of this branch's tree: `lint:bb-classpaths` exits 0 in 5.0 s.
 - After the merge of main, the component tests, the `failure` tests and
-  `lint_gate_commands_test` pass under the JVM: 11 tests, 64 assertions.
+  `lint_gate_commands_test` pass under the JVM: 11 tests, 66 assertions.
 - `bb check:bb-classpaths` in the workspace exits 0.
 - stratum-lint and clj-kondo report nothing on the changed files.
 - The pre-commit hook's test run.
