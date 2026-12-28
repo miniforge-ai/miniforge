@@ -112,6 +112,12 @@
    :env :extra-env :in :out :timeout-ms :no-trace?."
   shell/run-bounded)
 
+(def ^{:stratum 0} drain-grace-ms
+  "How long `run-bounded` waits for a stopped process's output readers,
+   after :timeout-ms, before it cancels them
+   (`ai.miniforge.release-executor.shell/drain-grace-ms`)."
+  shell/drain-grace-ms)
+
 (def ^{:stratum 0} interrupted-exit-code
   "`run-bounded`'s :exit for a call an interrupt ended or kept from
    starting."

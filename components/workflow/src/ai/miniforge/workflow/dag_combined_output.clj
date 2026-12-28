@@ -183,8 +183,11 @@
    the paths it changed are put back (`dag-landing-snapshot`). Returns
    `{:combined/files paths}`, with `:combined/one-task? true` when
    `one-task/verified-tree?` holds, or an anomaly: `partial-landing`'s
-   when a path could not be put back. Its git steps end by
-   `merge-git/*deadline-ms*` when bound."
+   when a path could not be put back. Its git steps, the one-task probes
+   too, end by `merge-git/*deadline-ms*` when bound. It assumes nothing
+   but miniforge writes WORKTREE while it lands: no capsule has a
+   writable mount of it, and a local run's task already has the user's
+   permissions."
   [worktree combined]
   (let [sha  (:commit-sha combined)
         base (merge-git/run-git worktree "merge-base" "HEAD" sha)]

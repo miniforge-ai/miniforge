@@ -80,6 +80,31 @@ restore (threads 5067955468, 5067955500, 5068326765 and 5068326801):
 A write that finds something at its path by then fails and writes over
 nothing, and the restore names that path.
 
+Its review of 92b1666438 found two more (threads 5071499739 and
+5071499780):
+
+1. An interrupted apply returns with the thread's interrupt flag set
+   (`subprocess/run-bounded`), and the channel `write-new-file!` writes
+   through closes on an interrupted thread. So the restore made each
+   missing file and then failed to write it, and named it. `restore!`
+   now runs with the flag clear and sets it again after, only when it
+   was set (`dag-landing-state/uninterrupted`).
+2. The one-task probes in `land!` ran with their own 60 s timeout, not
+   the run's deadline, so a landing could run past it by a probe's
+   timeout. Each probe's timeout is now cut to the time left before
+   `merge-git/*deadline-ms*`, less `run-bounded`'s wait for git's output
+   after a stop. With no time left, the probe does not start, and the
+   landing is not counted as one task's.
+
+The same review asked whether a writer could swap a directory above a
+recorded path for a link between the restore's check and its write.
+Nothing but miniforge writes the run's checkout while it lands. A
+capsule has no writable mount of it: the plans miniforge builds carry
+only the read-only session mount, and a Kubernetes task pod only
+`emptyDir` volumes. A local run's task already runs with the user's
+permissions, so a swap gains it nothing. `land!`'s docstring states
+that assumption.
+
 ## Motivation
 
 A git step that hangs, in the combined merge or its landing, held the
@@ -164,6 +189,15 @@ finishes, outside that binding.
     (`rwx------`). On Windows, which has no POSIX permissions, neither
     gets an attribute. `dag-landing-snapshot/clear!` skips a path whose
     recorded kind is `:unreadable`.
+11. `dag-landing-state/uninterrupted` calls a function with the thread's
+    interrupt flag clear, and sets it again after when it was set.
+    `restore!` runs in it.
+12. `dag-one-task/probe-timeout-ms` gives each probe
+    `:dag/one-task-git-timeout-ms`, cut under `merge-git/*deadline-ms*`
+    to the time left less `release-executor/drain-grace-ms`, newly on
+    the release-executor interface. `git-output` starts no git when that
+    leaves no time. `git-output` moves to Layer 1 and `verified-tree?` to
+    Layer 2.
 
 ### Known limit
 
@@ -339,10 +373,38 @@ For the restore's fourth review:
 3. clj-kondo: 0 errors, 0 warnings. `bb lint:stratum-files` passes and
    changes no file.
 
+For the review of 92b1666438:
+
+1. `dag-landing-snapshot-test`'s new
+   `test-a-landing-stopped-by-an-interrupt-is-put-back` interrupts the
+   thread, then restores a rewritten, a deleted and an added file. Each
+   comes back, the restore names none, and the thread is still
+   interrupted. `test-a-restore-leaves-a-thread-that-was-not-interrupted-so`
+   checks that a restore leaves a clean thread clean.
+2. `dag-one-task-test`'s new
+   `test-a-probe-gets-only-the-time-left-before-the-runs-deadline` fixes
+   the clock and checks each probe's timeout: with 10 s left, 10 s less
+   the drain wait; with no more than the drain wait left, no probe
+   starts and the landing is not one task's; with a deadline further
+   off, the configured timeout. Each new test takes under 5 ms warm.
+   The interrupt tests read each flag outside `is`, which clears a
+   pending interrupt.
+3. Each mutant was caught: the interrupt flag not cleared, 2 failures;
+   the flag set again on every thread, 1; the flag not set again, 1;
+   `restore!` not run with the flag clear, 2; the probe ignoring the
+   deadline, 2; no time kept for the drain wait, 2; a probe given 1 ms
+   past the deadline, 1; a probe started with no time left, 1. With
+   each restored, 0 failures. `snapshot` has no such wrapper: on JDK 21
+   `Files/readAllBytes` reads through a channel an interrupt does not
+   close, and with one there, removing it changed no test result.
+4. clj-kondo: 0 errors, 0 warnings.
+
 ### Size
 
-This PR is 891 reportable lines against #3338, over the 600-line
-budget. It was 757 before the reviews of aa323c07d2 and 7b2c2cc3af,
+This PR is 1020 reportable lines against #3338, over the 600-line
+budget. It was 891 before the review of 92b1666438. Its restore fix for
+an interrupted apply adds 48, and the probes' deadline 81, each with its
+tests. It was 757 before the reviews of aa323c07d2 and 7b2c2cc3af,
 whose four restore fixes and their tests add 134. It was 724 before the
 review of #3338's c723e4ebaa. A paused
 run's wait that ends at the deadline adds 17, and a verify that names
@@ -354,7 +416,7 @@ the review of fb81b1443e, whose fixes added 101: the directories above
 each path, no read or write through a link, and their tests. They fix
 the restore this PR adds, so they stay with it.
 
-MINIFORGE_PR_BUDGET_OVERRIDE: review fixes to the restore this PR adds, and their tests
+MINIFORGE_PR_BUDGET_OVERRIDE: review fixes to the restore and the landing's deadline this PR adds, and their tests
 
 ## Deployment Plan
 
