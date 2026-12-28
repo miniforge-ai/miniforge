@@ -74,7 +74,18 @@
   [^Process process]
   {:pid (.pid process) :start (start-of (.toHandle process))})
 
-(defn ^{:stratum 1} stop-recorded!
+(defn- ^{:stratum 1} stop-live!
+  "Stop the process of `handle` with all it started; an interrupt stays set."
+  [handle grace-ms]
+  (let [interrupted (volatile! (Thread/interrupted))]
+    (try
+      {:stopped? (handles/stop! (tree handle) grace-ms interrupted)}
+      (finally
+        (when @interrupted (.interrupt (Thread/currentThread)))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} stop-recorded!
   "Stop the process that `recorded` names, if it still runs, with every
    process it started; see the interface."
   [{:keys [pid start] :as recorded} grace-ms]
@@ -82,17 +93,11 @@
         handle  (when-not refused (live-handle pid))
         now     (some-> handle start-of)]
     (cond
-      refused                                {:stopped? false :refused refused}
-      (nil? handle)                          {:stopped? true}
-      (nil? now)                             {:stopped? false :refused :start-unknown}
-      (not (same-start? start now))          {:stopped? true}
-      :else
-      (let [interrupted (volatile! (Thread/interrupted))]
-        (try
-          {:stopped? (handles/stop! (tree handle) grace-ms interrupted)}
-          (finally
-            (when @interrupted
-              (.interrupt (Thread/currentThread)))))))))
+      refused                       {:stopped? false :refused refused}
+      (nil? handle)                 {:stopped? true}
+      (nil? now)                    {:stopped? false :refused :start-unknown}
+      (not (same-start? start now)) {:stopped? true}
+      :else                         (stop-live! handle grace-ms))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
