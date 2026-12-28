@@ -43,8 +43,12 @@ redirects after 99.8 minutes and at least 4.0 million tokens.
    left.
 
 Undoing pass 1's extraction would have cleared the first finding. No later pass could
-know that. The accessor could not be cleared at all: one gate refuses it and the other
-requires it.
+know that.
+
+Inside the task's three files the accessor could not be cleared: one gate refuses it and
+the other requires it. The same expression is already in `pr-info->worklist-entry`, a
+private function in `observe_phase/worklist.clj`. That file is outside the spec's scope,
+and no gate pointed to it.
 
 ## What exists
 
@@ -110,7 +114,8 @@ requires it.
 The implementer may answer a blocking finding with a **park request**. It says that the
 task, as specified, cannot clear the finding. It names the finding by what the gate
 wrote: the rule, the file and the quoted code. It gives a ground, a reason of a sentence
-or two, and a proposed spec. It still fixes everything it can.
+or two, and a proposal: a new spec, or a change to the task's own. It still fixes
+everything it can.
 
 | Ground | The implementer says | In run `5f5ea923` |
 |---|---|---|
@@ -134,9 +139,9 @@ the spec, the finding as the gate wrote it, and the request. It gives one of two
 1. **Fix it in the task**, and how. The request is refused. The answer goes back to the
    implementer with the finding. That finding cannot be parked again.
 2. **Park.** The run stops in a state of its own, not as failed. The spec returns to
-   `work/` with the proposed spec in its `:blocked-by`. The CLI writes the proposed spec
-   to `work/proposed/` in the launching checkout, where it already moves specs
-   (`spec_kanban.clj`). The task's worktree and branch are kept.
+   `work/`. The CLI writes the proposal to `work/proposed/` in the launching checkout,
+   where it already moves specs (`spec_kanban.clj`). A proposed new spec goes in the
+   parked spec's `:blocked-by`. The task's worktree and branch are kept.
 
 With an operator attached, the same request can go to the decision queue
 (`control-plane/decision_queue.clj`) in place of the planner.
@@ -146,8 +151,10 @@ stalled spec and a proposed spec to throw away. A wrong "fix it" costs what the 
 today.
 
 In run `5f5ea923` the accessor finding came in the first verify. A park request then
-would have ended the run after one verify, with a proposed spec to normalize PR infos
-where they enter. That is the fix the judge asked for.
+would have ended the run after one verify. Its proposal could be either of two. One
+widens the task's scope by `worklist.clj`, so that it reads numbers through the function
+that file has. The other is a new spec to normalize PR infos where they enter, which is
+the fix the judge asked for.
 
 ### Limits and open points
 
