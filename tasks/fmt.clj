@@ -157,9 +157,10 @@
 (defn ^{:stratum 1} cljfmt
   "Run cljfmt's MODE, :check or :fix, over PATHS, reading .cljfmt.edn at
    the repository root, and return the highest exit. :check exits 1 when a
-   file is not formatted, after printing the change :fix would make."
+   file is not formatted, after printing the change :fix would make. `--`
+   ends the options, so a path that begins with `-` is read as a path."
   [mode paths]
-  (run-batched (conj cljfmt-command (name mode) "--parallel") batch-files paths))
+  (run-batched (conj cljfmt-command (name mode) "--parallel" "--") batch-files paths))
 
 (defn ^{:stratum 1} restage
   "Stage PATHS again. Each is a path, not a pattern: without

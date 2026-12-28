@@ -190,6 +190,15 @@
         (is (= 0 (fmt/cljfmt :fix [broken])))
         (is (= formatted-source (slurp broken)))))))
 
+(deftest ^{:stratum 1} test-a-path-that-begins-with-a-dash-is-formatted-as-a-file
+  (testing "given a repository path that begins with - → cljfmt checks and fixes it, not reads it as an option"
+    (fs/with-temp-dir [dir {:dir "." :prefix "-fmt-test-"}]
+      (let [broken (str (fs/file-name dir) "/broken.clj")]
+        (spit broken (unindented formatted-source))
+        (is (= 1 (fmt/cljfmt :check [broken])))
+        (is (= 0 (fmt/cljfmt :fix [broken])))
+        (is (= formatted-source (slurp broken)))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-clj-staged-fixes-whole-files-and-checks-partly-staged-ones

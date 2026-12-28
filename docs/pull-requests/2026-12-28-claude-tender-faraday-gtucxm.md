@@ -65,7 +65,8 @@ to the line before, and come back as 166 lines.
   outside `.clj-kondo/imports/`, which holds the clj-kondo configs libraries ship.
 - `fmt/cljfmt` runs the release pinned in `tasks/fmt/cljfmt.edn` (cljfmt 0.16.6), started with that file in place of
   the workspace's `bb.edn` and with `--deps-root /`, the way stratum-lint's pinned tool starts. cljfmt needs nothing
-  of the workspace and, once resolved, starts without Java.
+  of the workspace and, once resolved, starts without Java. `--` ends its options before the paths, so cljfmt
+  reads a path that begins with `-`, such as `--draft.clj`, as a file and not as an option.
 - `fmt/run-batched` passes paths 200 at a time, which keeps every command line under Windows' limit.
 - Its messages are in the bb-task catalog (`tasks/config/bb-tasks/messages/system.edn`, `:fmt/*`).
 - `.cljfmt.edn` keeps cljfmt's defaults and adds `:extra-indents` for `try+`, `let-ok`, `when-let-ok` and the test
@@ -74,7 +75,8 @@ to the line before, and come back as 166 lines.
 - `development/test/fmt_test.clj` pins the file selection, the NUL-separated tracked listing, that a failed git
   listing throws, that re-staging `a[1].clj` leaves `a1.clj` unstaged, the batching, the fix-or-check split, that
   the index copy holds the staged content and not the working tree's (in a temporary repository), the failing exit,
-  and that the pinned cljfmt reads `.cljfmt.edn` (a `try+`/`let-ok` sample passes the check only with it).
+  that the pinned cljfmt reads `.cljfmt.edn` (a `try+`/`let-ok` sample passes the check only with it), and that it
+  checks and fixes a path that begins with `-`.
 
 How the configuration was chosen. These measurements were taken on `main` at `303de88`.
 
@@ -139,7 +141,7 @@ Behavior: commit 3 is whitespace only, checked file by file against its parent i
 
 The new code:
 
-- `fmt-test` (10 tests), `staged-test`, `lint-test` and `task-messages-test` pass, including the run of the real
+- `fmt-test` (11 tests), `staged-test`, `lint-test` and `task-messages-test` pass, including the run of the real
   pinned cljfmt.
 - `bb test:dev` ran 190 tests. Three failed in this session's container for reasons outside this PR: two because the
   JVM's locale was not UTF-8, so paths with non-ASCII names could not be made, and one because
