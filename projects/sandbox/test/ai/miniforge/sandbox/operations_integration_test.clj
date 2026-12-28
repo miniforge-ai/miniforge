@@ -47,7 +47,7 @@
             journal {:directory directory :gate (Semaphore. Integer/MAX_VALUE)
                      :expected (store/store-identity! (ledger/file-ledger directory) true)
                      :custody (signing/memory-custody)}
-            settings {:db db :epoch "installation" :context context :allow? (constantly true)
+            settings {:db db :epoch "installation" :policy-revision 1 :context context :allow? (constantly true)
                       :clock (constantly (Instant/parse "2026-01-01T00:00:00Z")) :journal journal
                       :owner {:identity/caller "operator" :identity/principal principal
                               :identity/tenant {:tenant/id tenant}}}]
@@ -187,6 +187,48 @@
              (is (= [503 {}] (send! [:events id])))
              (reset! current false)
              (is (= 401 (first (send! [:status id])))))))))))
+
+(deftest ^{:stratum 1} policy-unavailable-before-lookup
+  (exercise!
+   (fn [call! settings records]
+     (let [id (:operation-id (call! settings command))
+           status (assoc (dissoc command :mutation) :read {:path (str "/v1/operations/" id) :version "1.0"})
+           events (update-in status [:read :path] str "/events")
+           fresh (assoc-in command [:mutation :key] "new")]
+       (doseq [offline [(assoc settings :policy-revision 2) (dissoc settings :policy-revision)
+                        (assoc-in settings [:context :snapshot :mapping-revision] 2)]
+               request [command fresh status events (assoc-in status [:read :path] (str "/v1/operations/" (random-uuid)))]]
+         (is (= {:status 503}
+                (with-redefs [ledger/pin-store (fn [& _] (throw (AssertionError. "lookup before policy")))]
+                  (call! offline request)))))
+       (doseq [request [command fresh status events]]
+         (is (= {:status 503} (call! (assoc-in settings [:context :checker] (constantly :indeterminate)) request)))
+         (is (= {:status 404} (call! (assoc-in settings [:context :checker] (constantly :deny)) request))))
+       (is (= 2 (count (records))))))))
+
+(deftest ^{:stratum 1} replay-before-first-observation
+  (exercise!
+   (fn [call! settings records]
+     (is (= {:status 503} (call! (assoc-in settings [:journal :gate] (Semaphore. 0)) command)))
+     (let [id (some #(get-in % [:ledger/entry :operation-id]) (records))
+           later (assoc settings :clock (constantly (Instant/parse "2026-01-01T00:01:00Z")))
+           status (assoc (dissoc command :mutation) :read {:path (str "/v1/operations/" id) :version "1.0"})
+           events (update-in status [:read :path] str "/events")
+           snapshot (:projection (call! later status))
+           page (:projection (call! later events))
+           resume (assoc-in events [:read :cursor] (:nextCursor page))]
+       (is (uuid? id))
+       (is (= [0 1 "admitted" "create" "2026-01-01T00:00:00Z" false]
+              ((juxt :position :operationRevision :state :action :requestedAt :cancellable) snapshot)))
+       (is (= [] (:events page)))
+       (is (string? (:nextCursor page)))
+       (is (= (:cursor snapshot) (:nextCursor page)))
+       (is (= 400 (:status (call! later (assoc-in events [:read :cursor] "bad")))))
+       (is (= 404 (:status (call! (assoc later :allow? #(not (contains? % :cursor))) status))))
+       (is (= 404 (:status (call! later (assoc-in status [:read :path] (str "/v1/operations/" (random-uuid)))))))
+       (is (= {:status 202 :operation-id id} (call! later command)))
+       (is (= (:requestedAt snapshot) (get-in (call! later status) [:projection :requestedAt])))
+       (is (= [1] (mapv #(get % "position") (get-in (call! later resume) [:projection :events]))))))))
 
 (deftest ^{:stratum 1} bounded-provisioning-pages
   (exercise!

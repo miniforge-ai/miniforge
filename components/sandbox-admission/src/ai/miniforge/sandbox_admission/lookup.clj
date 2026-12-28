@@ -85,9 +85,10 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} visible? [db context id]
+(defn ^{:stratum 2} view! [db context id]
   (when-let [record (indexed! db context id)]
-    (access/inspectable? context id record)))
+    (when (access/inspectable? context id record)
+      (select-keys record [:operation-id :requested-at]))))
 
 (defn ^{:stratum 2} provision-input! [db context id]
   (let [r (indexed! db context id)]

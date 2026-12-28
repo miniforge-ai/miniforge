@@ -78,17 +78,17 @@
     (with-store! db #(lookup/provision-input! % context id))
     (registry/refusal :invalid-input :invalid)))
 
-(defn ^{:stratum 1} create-access!
-  "Only :readable authorizes a read. Keep missing and denied indistinguishable.
-   An unavailable store or failed pin is a retryable service failure."
+(defn ^{:stratum 1} create-view!
+  "Confirm current read access and return the original admission time when
+   available. Missing and denied operations share a refusal."
   [db context id]
   (if (and (uuid? id) (context? context))
     (let [result (with-store! db
                    (fn [pinned]
-                     (let [visible? (lookup/visible? pinned context id)]
+                     (let [view (lookup/view! pinned context id)]
                        (when (= (:expected db) (store/store-identity! pinned false))
-                         (if (true? visible?) :readable :not-found)))))]
-      (if (#{:readable :not-found} result) result :unavailable))
+                         (or view :not-found)))))]
+      (if (or (= :not-found result) (= id (:operation-id result))) result :unavailable))
     :not-found))
 
 (defn ^{:stratum 1} check-execution!
@@ -169,11 +169,17 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
+(defn ^{:stratum 2} create-access!
+  "Only :readable authorizes a read. An unavailable store or failed pin is retryable."
+  [db context id]
+  (let [view (create-view! db context id)]
+    (if (map? view) :readable view)))
+
 (defn ^{:stratum 2} readable-create?
   "Recheck operation read access for the current authenticated principal.
    Hold the scope fence through delivery. Authorize event contents separately."
   [db context id]
-  (= :readable (create-access! db context id)))
+  (map? (create-view! db context id)))
 
 (defn ^{:stratum 2} reserve!
   "Charge an authenticated allocation against the immutable root. No result authorizes dispatch."

@@ -22,6 +22,9 @@ Check the principal, tenant and caller against the current service context.
 Confirm admission and the first journal entry before returning an operation ID.
 Authorize reads again and bind cursors to the login and policy revisions.
 Check access to each item and the whole response. Report expired history to authorized readers.
+Persist the original request time with admission. Until the first observation arrives,
+return an authorized snapshot at position zero with a cursor that resumes at one.
+Size each page with its encoded cursor and return 503 if the next event cannot fit.
 
 ## Testing Plan
 
@@ -33,6 +36,9 @@ Run project integration tests, discovery, focused checks and the stable suite.
 ## Deployment Plan
 
 Keep the service opt-in. Supply the current enrollment, policy epoch, object checks and clock.
+Pin the activated checker's revision in `:policy-revision` under the same lock.
+An unavailable policy returns 503 before any operation lookup.
+Existing admissions without a timestamp need a journal observation before a snapshot is available.
 Serialize changes to authority through response delivery. Protect the ledgers and cursor keys.
 The handler queues work. Provider dispatch requires a separate grant and fresh checks.
 On rollback, stop accepting requests and keep both ledgers for reconciliation.
