@@ -32,7 +32,7 @@
  {:handler :context-grep
   :tool-def
   {:name "context_grep"
-   :description "Search file contents for a regex pattern. Searches the pre-loaded context cache first (instant). Falls back to ripgrep on cache miss. Use this instead of the Grep tool."
+   :description "Search file contents for a regex pattern: the pre-loaded context cache, and with ripgrep the other files under the source root that are not hidden or git-ignored. Use this instead of the Grep tool."
    :inputSchema
    {:type "object"
     :required ["pattern"]

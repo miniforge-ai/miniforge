@@ -1,0 +1,70 @@
+{:spec/title "mf doctor names a git without --no-lazy-fetch and a missing ripgrep"
+
+ :spec/description
+ "`mf doctor` runs a command for each tool a run needs
+  (`commands.doctor.checks/command-check-specs`): `git --version`, the two
+  git identity keys, `gh --version`, `gh auth status` and the backend's
+  CLI. Two things a run uses are not among them, and a host that lacks
+  either fails no check for it.
+
+  The PR fix loop pushes a fix, and `pr-lifecycle.branch-rebase` pushes a
+  rebased branch, with `release-executor.git/push-commit!`. That push
+  gives git the global option `--no-lazy-fetch` (`store-args`). Git has
+  the option from 2.45. An older git refuses to run with it:
+  `git --no-lazy-fetch version` exits 129 and prints 'unknown option:
+  --no-lazy-fetch'. On such a host neither is pushed. The release phase's
+  own push (`push-branch!`) does not use the option.
+
+  The MCP context server searches the files its cache lacks with ripgrep
+  (`shell-grep` in `mcp-context-server.context-cache.search`). With no
+  `rg` on PATH, `context_grep` answers 'No matches found.' for them.
+
+  Dogfood runs 3e390a29 and 4bca7708 (2026-12-28) ran on a host with git
+  2.43, the first with no `rg` on PATH as well. `mf doctor` has no check
+  that fails for either. Both verify phases failed on miniforge's own
+  tests of the fix loop's push, and the first on its tests of
+  `context_grep` too. That run then spent a repair turn of 1.5 million
+  tokens on those failures.
+
+  This task adds two checks to `command-check-specs`, after the ones it
+  has. One runs `git --no-lazy-fetch version`. The other runs
+  `rg --version`. Both are optional: a run that opens no PR pushes no fix,
+  and a search of cached files needs no ripgrep. So `mf doctor` still
+  exits 0 when only they fail. A failed one shows what `command-outcome`
+  gives for it today, the program not found or its exit code and first
+  line of output, and one more line that says what does not work without
+  it: for git, that a PR fix and a rebased branch cannot be pushed, and
+  that git 2.45 or later has the option; for ripgrep, that `context_grep`
+  finds nothing in files the agent has not read.
+
+  `command-spec` builds a required check. The two new specs are built
+  with `:check/required?` false."
+
+ :spec/intent
+ {:type :feature
+  :scope ["bases/cli/src/ai/miniforge/cli/main/commands/doctor/checks.clj"
+          "bases/cli/resources/config/cli/messages/en-US.edn"
+          "bases/cli/test/ai/miniforge/cli/main/commands/doctor/host_tools_check_test.clj"]}
+
+ :spec/constraints
+ ["The labels and the two lines that say what does not work are messages in config/cli/messages/en-US.edn, read through the CLI's `messages/t`; no prose literal in code"
+  "No change to the six checks `command-check-specs` has now, to their order, or to `runtime-check`, `checkpoints-check` and `config-check`"
+  "`mf doctor` exits 0 when only an optional check fails, as it does today for the container runtime in the default mode"
+  "The new tests go in a new file, host_tools_check_test.clj, and stub `run-command`: they pass on a host with an old git and no ripgrep"
+  "checks.clj keeps at most three layers (rule 210): a new spec function sits beside `gh-auth-spec`"]
+
+ :spec/acceptance-criteria
+ ["A doctor test: `command-check-specs` ends with a check whose argv is `git --no-lazy-fetch version` and a check whose argv is `rg --version`, and both have `:check/required?` false"
+  "A doctor test: when git exits 129 printing 'unknown option: --no-lazy-fetch', the git-option check fails, its detail holds the exit code and that line, and its details hold the line about the PR fix and the rebased branch"
+  "A doctor test: when `rg` is not on PATH, the ripgrep check fails with the not-found detail, and its details hold the line about `context_grep`"
+  "A doctor test: when both commands exit 0, both checks pass and have no details"]
+
+ :spec/priority
+ {:tier :medium
+  :axes #{:observation :dogfood-enabler :token-conservation}
+  :theme :dogfood-resilience
+  :rationale "Two dogfood runs failed in verify on a host that mf doctor passed; the operator had no way to see why before the run."
+  :blocks []
+  :blocked-by []}
+
+ :spec/workflow-type :canonical-sdlc}

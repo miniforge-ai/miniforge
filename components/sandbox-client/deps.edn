@@ -5,4 +5,5 @@
         ai.miniforge/runtime-signing {:local/root "../runtime-signing"}
         ai.miniforge/sandbox-lifecycle {:local/root "../sandbox-lifecycle"}
         metosin/malli {:mvn/version "0.16.4"}}
- :aliases {:test {:extra-paths ["test"]}}}
+ :aliases {:test {:extra-paths ["test"]
+                  :extra-deps {cheshire/cheshire {:mvn/version "5.13.0"}}}}}
