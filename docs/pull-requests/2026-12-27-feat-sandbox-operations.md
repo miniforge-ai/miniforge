@@ -24,8 +24,9 @@ Authorize reads again and bind cursors to the login and policy revisions.
 Check access to each item and the whole response. Report expired history to authorized readers.
 Persist the original request time with admission. Until the first observation arrives,
 return an authorized snapshot at position zero with a cursor that resumes at one.
-Stop at the first denied event before counting bytes. Never advance the cursor past it.
-If the first event is denied, withhold the whole page. Check the complete reply before delivery.
+Confirm the request time and event facts together from the same admission row.
+Select up to one position per KiB of response budget, with at least one for a nonempty page.
+Refuse the whole page if any selected event is restricted. Check the encoded reply and cursor before delivery.
 Return a small 503 for oversized snapshots, expiry notices and other replies.
 
 ## Testing Plan

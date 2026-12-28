@@ -49,12 +49,9 @@
       (if (= :indeterminate decision) (throw+ {:type ::unavailable}) decision))))
 
 (defn- ^{:stratum 0} observe! [{:keys [db context journal clock]} request id]
-  (let [facts (admission/create-facts! db context request id)
-        view (when (= id (:operation facts)) (admission/create-view! db context id))
-        ;; The admission is the durable source of the request time, including on retry.
-        recorded (when (= id (:operation-id view))
-                   (operation/start-create! journal facts
-                                            (if-let [at (:requested-at view)] (Instant/parse at) (clock))))]
+  (let [{:keys [facts requested-at]} (admission/create-observation! db context request id)
+        recorded (when (= id (:operation facts))
+                   (operation/start-create! journal facts (if requested-at (Instant/parse requested-at) (clock))))]
     (if (pos-int? (:ledger/revision recorded))
       {:status 202 :operation-id id}
       {:status 503})))

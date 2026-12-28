@@ -26,10 +26,6 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:private true :stratum 0} max-events
-  "The v1 reader accepts up to 100 events per page, subject to the transport byte limit."
-  100)
-
 (defn- ^{:stratum 0} visible? [context state allowed?]
   (and (cursor/binding? context) (= (:stream context) (:scope state)) (true? (allowed? (:scope state)))))
 
@@ -40,31 +36,19 @@
       :unavailable)
     page))
 
-(defn- ^{:stratum 0} prefix [page allowed?]
-  ;; Stop before the first withheld event. Its size must not influence the reply.
-  (if (seq (:events page))
-    (let [visible (vec (take-while #(true? (allowed? %)) (:events page)))]
-      (if (seq visible) {:events visible :through (get (peek visible) "position")} :forbidden))
-    page))
-
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} bounded [custody context position page limit]
-  ;; A cursor is part of the encoded body. Never advance past a withheld
-  ;; event or return an empty page when the first event cannot fit.
-  (if (and limit (:through page))
-    (let [items (:events page)]
-      (loop [lo (min 1 (count items)) hi (count items) best :unavailable]
-        (if (> lo hi)
-          best
-          (let [n (quot (+ lo hi) 2)
-                reply (result custody context {:events (subvec items 0 n) :through (+ position n)})]
-            (cond
-              (not (map? reply)) :unavailable
-              (<= (alength (.getBytes ^String (json/generate-string reply) "UTF-8")) limit)
-              (recur (inc n) hi reply)
-              :else (recur lo (dec n) best))))))
-    (result custody context page)))
+(defn- ^{:stratum 1} authorized-page [custody context state position allowed? limit]
+  ;; Start with the v1 page cap and reserve one minimum transport budget per event.
+  ;; Select positions before checking access. Refuse the entire selection on any denial.
+  (let [max-events 100 bytes-per-event 1024]
+    (loop [n (if limit (min max-events (max 1 (quot limit bytes-per-event))) max-events)]
+      (let [page (window/page state position n allowed?)
+            reply (result custody context page)]
+        (if (and limit (:through page) (map? reply)
+                 (> (alength (.getBytes ^String (json/generate-string reply) "UTF-8")) limit))
+          (if (> n 1) (recur (quot n 2)) :unavailable)
+          reply)))))
 
 (defn ^{:stratum 1} snapshot [custody context state projection allowed?]
   (if (and (visible? context state allowed?) (true? (allowed? projection)))
@@ -88,9 +72,7 @@
   ([custody context state token allowed? limit]
    (if (visible? context state allowed?)
      (if-let [position (if (nil? token) 0 (cursor/verify custody context token))]
-       (let [items (window/page state position max-events (if limit (constantly true) allowed?))
-             candidate (if limit (prefix items allowed?) items)
-             response (bounded custody context position candidate limit)]
+       (let [response (authorized-page custody context state position allowed? limit)]
          (if (and (or (not (map? response)) (true? (allowed? response)))
                   (visible? context state allowed?))
            response

@@ -112,10 +112,10 @@
     (with-store! db #(reservation/change! % basis request finish?))
     (registry/refusal :invalid-input :invalid)))
 
-(defn ^{:stratum 1} create-facts!
-  "For the trusted audit writer only. Confirm the exact accepted request
-   under the current read fence. Return the immutable facts for position
-   one or an anomaly. Neither result permits launch."
+(defn ^{:stratum 1} create-observation!
+  "For the trusted audit writer. Confirm the exact request and return its
+   immutable :facts and separate :requested-at under one current read fence.
+   An older record may lack a timestamp. No result permits launch."
   [db context request id]
   (if (and (uuid? id) (valid-create? context request))
     (with-store! db #(lookup/facts! % context request id))
@@ -168,6 +168,11 @@
     (registry/refusal :invalid-input :invalid)))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} create-facts!
+  "Return just the confirmed facts for position one or an anomaly."
+  [db context request id]
+  (anomaly/let-ok [view (create-observation! db context request id)] (:facts view)))
 
 (defn ^{:stratum 2} readable-create?
   "Recheck operation read access for the current authenticated principal.

@@ -259,15 +259,17 @@
        (let [full (:projection (read-page 4096 events))
              first-page (:projection (read-page 1024 events))
              resume (assoc-in events [:read :cursor] (:nextCursor first-page))
-             second-page (:projection (read-page 1024 resume))]
+             second-page (:projection (read-page 1024 resume))
+             third-page (:projection (read-page 1024 (assoc-in events [:read :cursor] (:nextCursor second-page))))]
          (is (< 1024 (size full)))
          (is (<= (size first-page) 1024))
          (is (<= (size second-page) 1024))
-         (is (= [1 2 3] (mapv #(get % "position") (concat (:events first-page) (:events second-page)))))
+         (is (= [1 2 3] (mapv #(get % "position") (mapcat :events [first-page second-page third-page]))))
          (let [hide #(assoc settings :allow? (fn [item] (not= % (get item "position"))))
                limited (assoc-in events [:read :response-limit] 1024)]
            (is (= first-page (:projection (call! (hide 2) limited))))
-           (is (= first-page (:projection (call! (hide 2) (assoc-in events [:read :response-limit] 4096)))))
+           (is (= {:status 404} (call! (hide 2) (assoc-in events [:read :response-limit] 4096))))
+           (is (= {:status 404} (call! (hide 3) (assoc-in events [:read :response-limit] 4096))))
            (is (= {:status 404} (call! (hide 2) (assoc-in resume [:read :response-limit] 1024))))
            (is (= {:status 404} (call! (hide 1) (assoc-in events [:read :response-limit] 10)))))
          (is (= first-page (:projection (read-page (size first-page) events))))

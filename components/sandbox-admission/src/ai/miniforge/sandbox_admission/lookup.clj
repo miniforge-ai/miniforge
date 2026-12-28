@@ -78,9 +78,10 @@
       (let [tenant (get-in record [:actor :tenant])
             ;; One name per admitted first position, independent of the retrying session.
             event-name (str "sandbox/1.0/" tenant "/" id "/1")]
-        {:operation id :tenant tenant :event (java.util.UUID/nameUUIDFromBytes (.getBytes event-name "UTF-8"))
-         :request (:task-id record) :digest (:digest record) :producer "controller"
-         :policy (str "policy-" (:mapping-revision record) "-relations-" (:revision record))})
+        {:requested-at (:requested-at record)
+         :facts {:operation id :tenant tenant :event (java.util.UUID/nameUUIDFromBytes (.getBytes event-name "UTF-8"))
+                 :request (:task-id record) :digest (:digest record) :producer "controller"
+                 :policy (str "policy-" (:mapping-revision record) "-relations-" (:revision record))}})
       (registry/refusal :unavailable :unavailable))))
 
 ;------------------------------------------------------------------------------ Layer 2
