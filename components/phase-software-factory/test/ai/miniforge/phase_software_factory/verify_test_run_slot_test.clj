@@ -248,6 +248,26 @@
       (is (false? @ran))
       (is (= 0 (.availablePermits slots))))))
 
+(deftest ^{:stratum 2} test-a-deadline-that-passes-while-the-command-is-inferred-runs-no-tests
+  (testing "given a minute left and a command inference that takes two → verify runs no
+            tests and reports the deadline; with no deadline the inferred command runs"
+    (let [now      (atom (clock/now-ms))
+          ran      (atom false)
+          seen-cmd (atom nil)
+          verify!  (fn [ctx]
+                     (with-redefs [clock/now-ms               (fn [] @now)
+                                   verify/infer-test-command (fn [_] (swap! now + 120000) "inferred-cmd")
+                                   verify/run-tests!         (fn [_ & {:keys [test-cmd]}]
+                                                               (reset! seen-cmd test-cmd)
+                                                               ((flag-setting-run ran)))]
+                       (get-in (verify/enter-verify ctx) [:phase :result])))
+          result   (verify! (assoc (verify-ctx nil)
+                                   :execution/time-limit {:deadline-ms (+ @now 60000)}))]
+      (is (= (messages/t :verify/deadline-passed) (get-in result [:error :message])))
+      (is (false? @ran))
+      (verify! (verify-ctx nil))
+      (is (= [true "inferred-cmd"] [@ran @seen-cmd])))))
+
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
   (clojure.test/run-tests 'ai.miniforge.phase-software-factory.verify-test-run-slot-test)
