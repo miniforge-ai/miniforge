@@ -27,9 +27,16 @@
        (filter not-empty)
        first))
 
-(defn- ^{:stratum 0} verify-judged-otherwise? [phase-name error]
-  (and (= :verify phase-name)
-       (or (false? (:rate-limited? error)) (true? (:timeout? error)))))
+(defn- ^{:stratum 0} judged-otherwise?
+  "True when phase PHASE-NAME, from its phase map, knows its error is no rate
+   limit: implement ended on a check that never finished, or verify judged the
+   error not one (`:rate-limited?` false) or a timeout (`:timeout? true`),
+   which its verdict puts first. Implement's `:rate-limited? false` is not
+   taken: its matcher misses wordings the runner's and the DAG's matchers read."
+  [phase-name {:keys [error verdict]}]
+  (or (= :implement/check-unfinished verdict)
+      (and (= :verify phase-name)
+           (or (false? (:rate-limited? error)) (true? (:timeout? error))))))
 
 (defn- ^{:stratum 0} matching-summary? [summary diagnostic]
   (and (map? summary) (map? diagnostic) (string? (:message summary))
@@ -54,27 +61,22 @@
 
 (defn ^{:stratum 1} rate-limit-message
   "The error message of phase PHASE-NAME (its phase map PHASE) when it may be
-   read as a rate limit, or nil. Verify's is not when verify judged it not one
-   (`:rate-limited?` false), as for its summary of failing tests, or judged it
-   a timeout (`:timeout? true`), which its verdict puts first. Implement's
-   `false` is not taken: its matcher misses wordings the runner's and the
-   DAG's matchers read."
+   read as a rate limit, or nil. It is not when the phase knows better
+   (`judged-otherwise?`), as for verify's summary of failing tests or the name
+   of a linter that never finished."
   [phase-name phase]
-  (let [error (:error phase)]
-    (when-not (verify-judged-otherwise? phase-name error)
-      (not-empty (str (:message error))))))
+  (when-not (judged-otherwise? phase-name phase)
+    (not-empty (str (get-in phase [:error :message])))))
 
-(defn ^{:stratum 1} verify-judged-no-rate-limit?
+(defn ^{:stratum 1} judged-no-rate-limit?
   "True when MESSAGE is the error message of a phase in PHASE-RESULTS (phase
    name to phase map) whose own judgement keeps it out of the rate-limit
-   candidates (`rate-limit-message`): verify's, when verify judged it not a
-   rate limit or judged it a timeout. The DAG reads a failed task's message
-   for a rate limit again; this carries verify's judgement to it."
+   candidates (`rate-limit-message`). The DAG reads a failed task's message
+   for a rate limit again; this carries the phase's judgement to it."
   [phase-results message]
   (boolean (some (fn [[phase-name phase]]
-                   (let [error (:error phase)]
-                     (and (= message (:message error))
-                          (verify-judged-otherwise? phase-name error))))
+                   (and (= message (get-in phase [:error :message]))
+                        (judged-otherwise? phase-name phase)))
                  phase-results)))
 
 (defn- ^{:stratum 1} phase-error [phase]

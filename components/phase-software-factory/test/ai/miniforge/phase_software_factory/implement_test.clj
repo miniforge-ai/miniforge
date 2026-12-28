@@ -110,7 +110,7 @@
 (deftest ^{:stratum 0} default-config-test
   (testing "implement phase has correct default configuration"
     (is (= :implementer (:agent implement/default-config)))
-    (is (= [:syntax :format :lint :no-secrets :codex-consultation :stale-references] (:gates implement/default-config)))
+    (is (= [:syntax :load :format :lint :no-secrets :codex-consultation :stale-references] (:gates implement/default-config)))
     (is (map? (:budget implement/default-config)))
     (is (= 30000 (get-in implement/default-config [:budget :tokens])))
     (is (= 3 (get-in implement/default-config [:budget :iterations])))
@@ -126,24 +126,12 @@
     (is (= ["restored-head"]
            (#'impl-context/task-base-refs {:execution/environment-metadata {:base-sha "restored-head"}})))))
 
-(deftest ^{:stratum 0} capsule-file-reads-use-the-capsule-checkout-test
-  (testing "scope files are read from the capsule's checkout, not the host worktree path"
-    (let [seen (atom [])
-          ctx  {:execution/execute-fn (fn [_executor _env-id _cmd opts]
-                                        (swap! seen conj (:workdir opts))
-                                        {:data {:stdout "x" :exit-code 0}})
-                :execution/executor ::capsule
-                :execution/environment-id "env-1"
-                :execution/capsule-workdir "/workspace"}]
-      (#'impl-context/resolve-existing-files ctx {} "/host/worktrees/task-1" ["src/a.clj"])
-      (is (= ["/workspace"] (distinct @seen))))))
-
 (deftest ^{:stratum 0} phase-defaults-registration-test
   (testing "implement phase defaults are registered"
     (let [defaults (phase/phase-defaults :implement)]
       (is (some? defaults))
       (is (= :implementer (:agent defaults)))
-      (is (= [:syntax :format :lint :no-secrets :codex-consultation :stale-references] (:gates defaults))))))
+      (is (= [:syntax :load :format :lint :no-secrets :codex-consultation :stale-references] (:gates defaults))))))
 
 (deftest ^{:stratum 0} base-ref-candidates-include-resume-merge-base-ranges-test
   (testing "resumed workspaces diff from the original spec base to restored HEAD"
@@ -185,71 +173,6 @@
   [_]
   (response/error "No files written to environment"
                   {:data {:code :curator/no-files-written}}))
-
-;; Capsule File Loading
-(deftest ^{:stratum 0} load-files-from-capsule-reads-via-execute-fn-test
-  (testing "load-files-from-capsule reads files via execute-fn"
-    (let [execute-fn (fn [_executor _env-id cmd _opts]
-                       (cond
-                         (= cmd "cat '/workspace/src/core.clj'")
-                         {:data {:stdout "(ns core)" :exit-code 0}}
-
-                         (= cmd "cat '/workspace/src/util.clj'")
-                         {:data {:stdout "(ns util)" :exit-code 0}}
-
-                         :else
-                         {:data {:stdout "" :exit-code 1}}))
-          result (#'impl-context/load-files-from-capsule
-                  execute-fn :mock-executor :mock-env-id "/workspace"
-                  ["src/core.clj" "src/util.clj"])]
-      (is (= 2 (count result)))
-      (is (= "src/core.clj" (:path (first result))))
-      (is (= "(ns core)" (:content (first result))))
-      (is (= "(ns util)" (:content (second result)))))))
-
-(deftest ^{:stratum 0} load-files-from-capsule-skips-missing-files-test
-  (testing "load-files-from-capsule skips files that don't exist in capsule"
-    (let [execute-fn (fn [_executor _env-id cmd _opts]
-                       (if (= cmd "cat '/workspace/src/exists.clj'")
-                         {:data {:stdout "(ns exists)" :exit-code 0}}
-                         {:data {:stdout "" :exit-code 1}}))
-          result (#'impl-context/load-files-from-capsule
-                  execute-fn :mock-executor :mock-env-id "/workspace"
-                  ["src/exists.clj" "src/missing.clj"])]
-      (is (= 1 (count result)))
-      (is (= "src/exists.clj" (:path (first result)))))))
-
-(deftest ^{:stratum 0} load-files-from-capsule-returns-nil-for-empty-scope-test
-  (testing "load-files-from-capsule returns nil when no files in scope"
-    (is (nil? (#'impl-context/load-files-from-capsule
-               (fn [& _] nil) :x :y "/w" [])))))
-
-(deftest ^{:stratum 0} load-files-from-capsule-shell-metacharacters-test
-  (testing "load-files-from-capsule shell-quotes paths with spaces, $, and embedded single quotes"
-    (let [captured-cmds (atom [])
-          execute-fn (fn [_executor _env-id cmd _opts]
-                       (swap! captured-cmds conj cmd)
-                       {:data {:stdout "content" :exit-code 0}})
-          _ (#'impl-context/load-files-from-capsule
-             execute-fn :mock-executor :mock-env-id "/w"
-             ["src/my file.clj" "src/$var.clj" "src/it's.clj"])]
-      (is (= "cat '/w/src/my file.clj'" (nth @captured-cmds 0)))
-      (is (= "cat '/w/src/$var.clj'" (nth @captured-cmds 1)))
-      (is (= "cat '/w/src/it'\"'\"'s.clj'" (nth @captured-cmds 2))))))
-
-(deftest ^{:stratum 0} resolve-existing-files-uses-capsule-in-governed-mode-test
-  (testing "resolve-existing-files prefers capsule path when execute-fn is on context"
-    (let [capsule-called (atom false)
-          execute-fn (fn [_executor _env-id _cmd _opts]
-                       (reset! capsule-called true)
-                       {:data {:stdout "(ns capsule)" :exit-code 0}})
-          ctx {:execution/execute-fn execute-fn
-               :execution/executor :mock
-               :execution/environment-id :mock-env}
-          result (#'impl-context/resolve-existing-files
-                  ctx nil "/workspace" ["src/a.clj"])]
-      (is @capsule-called "Should have called execute-fn")
-      (is (= 1 (count result))))))
 
 ;------------------------------------------------------------------------------ Rate-limit classifier (2026-04-17 widening)
 ;; Tests for `implement-result/rate-limit-in-result?`.
@@ -296,7 +219,7 @@
                      :intent "testing"}
    :execution/metrics {:tokens 0 :duration-ms 0}
    :execution/phase-results {:plan {:result {:status :success
-                                            :output mock-plan-result}}}})
+                                             :output mock-plan-result}}}})
 
 (deftest ^{:stratum 1} retry-instruction-names-no-submit-tool-test
   (testing "given a retry → the instruction asks for files, not a submit call"
@@ -354,15 +277,15 @@
   ;; network-drop, so it's the primary classifier target.
   (testing "[:error :data :timeout :type] = :network-drop → true"
     (is (network-drop?
-          {:status :error
-           :error {:message "Adaptive timeout: Network drop: 3 consecutive probes failed for claude (type: network-drop, elapsed: 30000ms)"
-                   :data {:type "adaptive_timeout"
-                          :stderr ""
-                          :stdout ""
-                          :timeout {:type :network-drop
-                                    :backend-key :claude
-                                    :elapsed-ms 30000
-                                    :message "Network drop: 3 consecutive probes failed for claude"}}}}))))
+         {:status :error
+          :error {:message "Adaptive timeout: Network drop: 3 consecutive probes failed for claude (type: network-drop, elapsed: 30000ms)"
+                  :data {:type "adaptive_timeout"
+                         :stderr ""
+                         :stdout ""
+                         :timeout {:type :network-drop
+                                   :backend-key :claude
+                                   :elapsed-ms 30000
+                                   :message "Network drop: 3 consecutive probes failed for claude"}}}}))))
 
 (deftest ^{:stratum 1} network-drop-classifier-matches-raw-timeout-shape-test
   ;; Back-compat for raw stream-exec-fn results that haven't been
@@ -379,7 +302,7 @@
     ;; format-timeout-error produces:
     ;;   "Adaptive timeout: <message> (type: <type-keyword>, elapsed: <n>ms)"
     (is (network-drop?
-          {:error {:message "Adaptive timeout: Network drop: 3 consecutive probes failed for claude (type: network-drop, elapsed: 30000ms)"}})))
+         {:error {:message "Adaptive timeout: Network drop: 3 consecutive probes failed for claude (type: network-drop, elapsed: 30000ms)"}})))
 
   (testing "case-insensitive match on the explicit `type:` marker"
     ;; Anchored on the documented format-timeout-error fragment so a
@@ -387,7 +310,7 @@
     ;; in prose does NOT trip the classifier.
     (is (network-drop? {:error {:message "TYPE: NETWORK-DROP at provider"}}))
     (is (network-drop?
-          {:error {:message "...adaptive timeout (type:network-drop, elapsed:...)"}}))))
+         {:error {:message "...adaptive timeout (type:network-drop, elapsed:...)"}}))))
 
 (deftest ^{:stratum 1} network-drop-classifier-ignores-unrelated-results-test
   (testing "successful or non-network errors must NOT classify as network-drop"
@@ -398,7 +321,7 @@
         "hard-limit timeout is a distinct envelope — different recovery strategy")
     (is (not (network-drop? {:timeout {:type :stream-idle :elapsed-ms 120000}})))
     (is (not (network-drop?
-               {:error {:data {:timeout {:type :hard-limit :elapsed-ms 600000}}}}))
+              {:error {:data {:timeout {:type :hard-limit :elapsed-ms 600000}}}}))
         "nested hard-limit envelope is also distinct"))
 
   (testing "prose mentions of 'network drop' without the type marker do NOT match"
@@ -406,9 +329,9 @@
     ;; `type: network-drop` marker emitted by format-timeout-error
     ;; should trip the classifier, not the bare phrase.
     (is (not (network-drop?
-               {:error {:message "Network Drop detected on upstream connection"}})))
+              {:error {:message "Network Drop detected on upstream connection"}})))
     (is (not (network-drop?
-               {:error {:message "Network drop: please retry shortly"}}))))
+              {:error {:message "Network drop: please retry shortly"}}))))
 
   (testing "empty / missing structures classify cleanly as false"
     (is (not (network-drop? {:error {:message nil}})))
@@ -442,18 +365,18 @@
   ;; phase equivalent.
   (testing "[:error :data :timeout :type] = :stream-idle → true"
     (is (backend-timeout?
-          {:status :error
-           :error {:message "Adaptive timeout: No stream output for 360000ms (type: stream-idle, elapsed: 360087ms)"
-                   :data {:type "adaptive_timeout"
-                          :timeout {:type :stream-idle
-                                    :elapsed-ms 360087}}}}))))
+         {:status :error
+          :error {:message "Adaptive timeout: No stream output for 360000ms (type: stream-idle, elapsed: 360087ms)"
+                  :data {:type "adaptive_timeout"
+                         :timeout {:type :stream-idle
+                                   :elapsed-ms 360087}}}}))))
 
 (deftest ^{:stratum 1} backend-timeout-classifier-matches-hard-limit-canonical-shape-test
   (testing "[:error :data :timeout :type] = :hard-limit → true"
     (is (backend-timeout?
-          {:status :error
-           :error {:data {:timeout {:type :hard-limit
-                                    :elapsed-ms 600000}}}}))))
+         {:status :error
+          :error {:data {:timeout {:type :hard-limit
+                                   :elapsed-ms 600000}}}}))))
 
 (deftest ^{:stratum 1} backend-timeout-classifier-matches-raw-timeout-shape-test
   (testing "raw top-level [:timeout :type] for back-compat / test harnesses"
@@ -463,9 +386,9 @@
 (deftest ^{:stratum 1} backend-timeout-classifier-matches-formatted-error-message-test
   (testing "[:error :message] carrying the explicit `type:` marker"
     (is (backend-timeout?
-          {:error {:message "Adaptive timeout: No stream output for 360000ms (type: stream-idle, elapsed: 360087ms)"}}))
+         {:error {:message "Adaptive timeout: No stream output for 360000ms (type: stream-idle, elapsed: 360087ms)"}}))
     (is (backend-timeout?
-          {:error {:message "Adaptive timeout: hard-limit hit (type: hard-limit, elapsed: 600000ms)"}})))
+         {:error {:message "Adaptive timeout: hard-limit hit (type: hard-limit, elapsed: 600000ms)"}})))
 
   (testing "case-insensitive match on the type marker"
     (is (backend-timeout? {:error {:message "TYPE: STREAM-IDLE at provider"}}))
@@ -486,9 +409,9 @@
     ;; timeout branch (or vice versa).
     (is (not (backend-timeout? {:timeout {:type :network-drop :elapsed-ms 30000}})))
     (is (not (backend-timeout?
-               {:error {:data {:timeout {:type :network-drop :elapsed-ms 30000}}}})))
+              {:error {:data {:timeout {:type :network-drop :elapsed-ms 30000}}}})))
     (is (not (backend-timeout?
-               {:error {:message "Adaptive timeout: (type: network-drop, elapsed: 30000ms)"}}))))
+              {:error {:message "Adaptive timeout: (type: network-drop, elapsed: 30000ms)"}}))))
 
   (testing "prose mentions without the type marker do NOT match"
     (is (not (backend-timeout? {:error {:message "Stream idle on UI subscription"}})))
@@ -542,6 +465,25 @@
                :error {:message "x" :data {:code :curator/no-files-written}}
                :metrics {:duration-ms 0}})))))
 
+(deftest ^{:stratum 1} test-a-dag-task-s-files-are-the-files-loaded
+  (let [files (:files-in-scope dag-task-input)
+        scope ["docs/architecture/"]]
+    (testing "given a DAG task's input → its files"
+      (is (= files (impl-context/resolve-files-in-scope dag-task-input))))
+    (testing "given a spec run's reference files under :context as well →
+              those, as before"
+      (is (= ["README.md"] (impl-context/resolve-files-in-scope
+                            (assoc dag-task-input :context {:files-in-scope ["README.md"]})))))
+    (testing "given the task's files and an intent scope → the task's files"
+      (is (= files (impl-context/resolve-files-in-scope
+                    (assoc dag-task-input :intent {:scope scope})))))
+    (testing "given no task files, empty ones or a hand-written plan's scalar,
+              with an intent scope → the intent scope"
+      (doseq [task-files [nil [] :all "src/a.clj"]]
+        (is (= scope (impl-context/resolve-files-in-scope
+                      {:files-in-scope task-files :intent {:scope scope}}))
+            (pr-str task-files))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 ;; Interceptor Enter Tests
@@ -549,7 +491,7 @@
   (testing "implement phase sets correct phase metadata"
     (with-redefs [agent/create-implementer (fn [_] {:type :mock-implementer})
                   agent/invoke (fn [_ _ _]
-                                (response/success nil {:tokens 1000 :duration-ms 2000}))]
+                                 (response/success nil {:tokens 1000 :duration-ms 2000}))]
       (let [ctx (create-base-context)
             ctx-with-config (assoc ctx :phase-config {:phase :implement})
             interceptor (phase/get-phase-interceptor {:phase :implement})
@@ -563,7 +505,7 @@
   (testing "leave-implement stores environment-id in result, not serialized :code/files"
     (with-redefs [agent/create-implementer (fn [_] {:type :mock-implementer})
                   agent/invoke (fn [_ _ _]
-                                (response/success nil {:tokens 800 :duration-ms 1500}))
+                                 (response/success nil {:tokens 800 :duration-ms 1500}))
                   agent/curate-implement-output mock-curator-success]
       (let [env-id (random-uuid)
             ctx (-> (create-base-context)
@@ -590,7 +532,7 @@
             (every successful DAG-task implement looked undelivered)"
     (with-redefs [agent/create-implementer (fn [_] {:type :mock-implementer})
                   agent/invoke (fn [_ _ _]
-                                (response/success nil {:tokens 800 :duration-ms 1500}))
+                                 (response/success nil {:tokens 800 :duration-ms 1500}))
                   agent/curate-implement-output mock-curator-success]
       (let [consultation {:pinned? true :status :delivered
                           :situation "changing-one-side-of-a-boundary"}
@@ -615,7 +557,7 @@
             path) does not NPE in leave — tokens coerce to 0, verdict survives"
     (with-redefs [agent/create-implementer (fn [_] {:type :mock-implementer})
                   agent/invoke (fn [_ _ _]
-                                (response/success nil {:tokens nil :duration-ms 1200}))
+                                 (response/success nil {:tokens nil :duration-ms 1200}))
                   agent/curate-implement-output mock-curator-success]
       (let [ctx (-> (create-base-context)
                     (assoc :execution/environment-id (random-uuid)))
@@ -637,7 +579,7 @@
             the key only as a number"
     (with-redefs [agent/create-implementer (fn [_] {:type :mock-implementer})
                   agent/invoke (fn [_ _ _]
-                                (response/success nil {:tokens 10 :duration-ms 100}))
+                                 (response/success nil {:tokens 10 :duration-ms 100}))
                   agent/curate-implement-output mock-curator-success]
       (let [ctx (assoc (create-base-context) :execution/environment-id (random-uuid))
             interceptor (phase/get-phase-interceptor {:phase :implement})
@@ -653,7 +595,7 @@
             caught at the phase-input boundary and coerced, not NPE'd"
     (with-redefs [agent/create-implementer (fn [_] {:type :mock-implementer})
                   agent/invoke (fn [_ _ _]
-                                (response/success nil {:tokens 10 :duration-ms 100}))
+                                 (response/success nil {:tokens 10 :duration-ms 100}))
                   agent/curate-implement-output mock-curator-success]
       (let [ctx (-> (create-base-context)
                     (assoc :execution/environment-id (random-uuid)))
@@ -670,7 +612,7 @@
   (testing "a non-map :metrics (wrong shape entirely) is coerced, not thrown"
     (with-redefs [agent/create-implementer (fn [_] {:type :mock-implementer})
                   agent/invoke (fn [_ _ _]
-                                (response/success nil {:tokens 10 :duration-ms 100}))
+                                 (response/success nil {:tokens 10 :duration-ms 100}))
                   agent/curate-implement-output mock-curator-success]
       (let [ctx (assoc (create-base-context) :execution/environment-id (random-uuid))
             interceptor (phase/get-phase-interceptor {:phase :implement})
@@ -686,14 +628,14 @@
       (with-redefs [agent/create-implementer (fn [_] {:type :mock-implementer})
                     agent/invoke (fn [_agent task _ctx]
                                   ;; Capture what plan was passed to agent
-                                  (reset! plan-read-atom (:task/plan task))
-                                  (response/success mock-code-artifact
-                                                  {:tokens 500 :duration-ms 1000}))]
+                                   (reset! plan-read-atom (:task/plan task))
+                                   (response/success mock-code-artifact
+                                                     {:tokens 500 :duration-ms 1000}))]
         (let [ctx (create-base-context)
               ctx-with-config (assoc ctx :phase-config {:phase :implement})
               interceptor (phase/get-phase-interceptor {:phase :implement})
               _result ((:enter interceptor) ctx-with-config)]
-          
+
           ;; Verify plan was read from context and passed to agent
           (is (some? @plan-read-atom)
               "Agent should receive plan from context")
@@ -704,7 +646,7 @@
   (testing "implement phase treats nil agent output as success — code is in the environment"
     (with-redefs [agent/create-implementer (fn [_] {:type :mock-implementer})
                   agent/invoke (fn [_ _ _]
-                                (response/success nil {:tokens 200 :duration-ms 500}))
+                                 (response/success nil {:tokens 200 :duration-ms 500}))
                   agent/curate-implement-output mock-curator-success]
       (let [ctx (create-base-context)
             ctx-with-config (assoc ctx :phase-config {:phase :implement})
@@ -916,14 +858,14 @@
   (testing "implement phase handles agent exceptions gracefully"
     (with-redefs [agent/create-implementer (fn [_] {:type :mock-implementer})
                   agent/invoke (fn [_ _ _]
-                                (throw (ex-info "Implementation failed"
-                                               {:reason :llm-timeout})))
+                                 (throw (ex-info "Implementation failed"
+                                                 {:reason :llm-timeout})))
                   agent/curate-implement-output mock-curator-error]
       (let [ctx (create-base-context)
             ctx-with-config (assoc ctx :phase-config {:phase :implement})
             interceptor (phase/get-phase-interceptor {:phase :implement})
             result ((:enter interceptor) ctx-with-config)]
-        
+
         ;; impl-result wins because curator's mock doesn't set :curator/no-files-written
         ;; terminal code, so the cond falls through to (not (succeeded? impl-result)).
         (is (= false (get-in result [:phase :result :success]))
@@ -958,21 +900,21 @@
   (testing "leave-implement records duration and token metrics"
     (with-redefs [agent/create-implementer (fn [_] {:type :mock-implementer})
                   agent/invoke (fn [_ _ _]
-                                (response/success mock-code-artifact
-                                                {:tokens 1500 :duration-ms 3000}))
+                                 (response/success mock-code-artifact
+                                                   {:tokens 1500 :duration-ms 3000}))
                   agent/curate-implement-output mock-curator-success]
       (let [ctx (create-base-context)
             ctx-with-config (assoc ctx :phase-config {:phase :implement})
             interceptor (phase/get-phase-interceptor {:phase :implement})
             enter-result ((:enter interceptor) ctx-with-config)
             final-result ((:leave interceptor) enter-result)]
-        
+
         (is (= :completed (get-in final-result [:phase :status]))
             "Phase status should be completed")
-        
+
         (is (number? (get-in final-result [:phase :duration-ms]))
             "Duration should be recorded")
-        
+
         (is (= 1500 (get-in final-result [:phase :metrics :tokens]))
             "Token metrics should be recorded")
 
@@ -1237,6 +1179,11 @@
                       (assoc dag-task-input :task/acceptance-criteria criterion))
           {:keys [task]} (implement/build-implement-task ctx)]
       (is (str/includes? (agent/implementer-task->text task) (str "- " criterion)))))
+  (testing "given a run with no DAG tasks → the prompt shows the spec's criteria"
+    (let [ctx (assoc-in (create-base-context) [:execution/input :acceptance-criteria]
+                        ["The spec's criterion"])
+          {:keys [task]} (implement/build-implement-task ctx)]
+      (is (str/includes? (agent/implementer-task->text task) "- The spec's criterion"))))
   (testing "given an input with neither, empty ones (a DAG task's default
             criteria are []), or a hand-written plan's scalars → neither
             key, and no throw"

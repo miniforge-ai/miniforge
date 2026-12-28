@@ -87,7 +87,7 @@
 (defn ^{:stratum 0} path-candidates
   "The forms of path input `v` to check: as given, and trimmed. Some
    handlers trim (consider_situation's codex_path), others open the path
-   as given (context_write), so both must pass."
+   as given (context_write, context_edit), so both must pass."
   [v]
   (distinct [(str v) (str/trim (str v))]))
 
@@ -134,9 +134,9 @@
 (def ^{:stratum 0} ^:private codex-withheld-context-tools
   "Context-server tools no Codex session gets. The server writes outside
    Codex's sandbox, and no hook checks the paths a Codex call names, so
-   `context_write` could reach `.git` or a protected path. Codex writes by
-   patch, inside its sandbox, instead."
-  #{"context_write"})
+   `context_write` or `context_edit` could reach `.git` or a protected path.
+   Codex writes by patch, inside its sandbox, instead."
+  #{"context_write" "context_edit"})
 
 (defn ^{:stratum 0} follow-links
   "`rel` (`/`-separated) under `root`, with each symlink on it replaced by

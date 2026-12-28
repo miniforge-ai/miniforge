@@ -8,6 +8,7 @@
             [ai.miniforge.logging.interface :as log]
             [ai.miniforge.workflow.boundary.environment :as boundary]
             [ai.miniforge.workflow.environment-notifications :as notifications]
+            [ai.miniforge.workflow.environment-test-fixtures :as env-fixtures]
             [ai.miniforge.workflow.messages :as messages]
             [ai.miniforge.workflow.runner-environment :as environment]
             [ai.miniforge.workflow.runner-preparation :as preparation]
@@ -83,9 +84,8 @@
   [mode metadata]
   (let [sink (atom []) published (atom []) run-id (random-uuid)]
     (with-redefs [environment/env-logger (log/create-logger {:min-level :debug :output (partial capture! sink)})
-                  dag/executor-type identity
                   events/publish! (fn [_stream event] (swap! published conj event))]
-      (let [opts (cond-> {:execution-mode mode :executor :pre-acquired :environment-id "capsule"
+      (let [opts (cond-> {:execution-mode mode :executor (env-fixtures/task-executor :docker) :environment-id "capsule"
                           :event-stream (events/create-event-stream) :workflow-id run-id}
                    metadata (assoc :environment-metadata metadata))]
         {:run-id run-id
@@ -194,9 +194,9 @@
   ;; `mf run --sandbox` acquires its capsule before the run, so the run's
   ;; own acquisition, which warns, never runs.
   (doseq [[metadata log-event message status] [[{:egress/open? true} :workflow/capsule-open-egress
-                                                 :env/open-egress :open]
-                                                [nil :workflow/capsule-egress-unconfirmed
-                                                 :env/egress-unconfirmed :unconfirmed]]]
+                                                :env/open-egress :open]
+                                               [nil :workflow/capsule-egress-unconfirmed
+                                                :env/egress-unconfirmed :unconfirmed]]]
     (let [{:keys [run-id acquired logs events]} (pre-acquired-notices :governed metadata)]
       (is (nil? acquired) "nothing more is acquired")
       (is (= [[log-event (messages/t message {:capsule "capsule"})]] (mapv (juxt :log/event :log/message) logs))

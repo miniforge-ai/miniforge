@@ -66,7 +66,7 @@
   (cleaned! pinned authority target))
 
 (defn ^{:stratum 1} settled? [{:keys [environment authority supervised-outcome-fencing? successor-fencing?] :as options} identity
-                               {:placement/keys [id acting lease stop-fence] :as target}]
+                              {:placement/keys [id acting lease stop-fence] :as target}]
   (anomaly/let-ok [handoff (placement-evidence/read-attachment environment id)
                    fenced (when stop-fence
                             (let [observed (fenced-target! options identity)]

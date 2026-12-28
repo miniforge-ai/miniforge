@@ -91,8 +91,8 @@
              :resources {:tokens-used 5000 :cost-usd 0.25}
              :meta-loop {:status :active :pending-improvements 3}
              :alerts [{:type :failed-workflows
-                      :severity :error
-                      :message "1 failed workflow(s)"}]}))
+                       :severity :error
+                       :message "1 failed workflow(s)"}]}))
 
   (println (render-system-overview
             {:workflows {} :resources {} :meta-loop {} :alerts []}))

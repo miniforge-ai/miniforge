@@ -140,7 +140,7 @@
   (let [lines     (str/split-lines yaml-str)
         entries   (mapv edn-vector-entry lines)
         yaml-text (str/join "\n" (map (fn [line [k]] (if k (str k ": []") line))
-                                       lines entries))
+                                      lines entries))
         ;; Plain try: this component has no slingshot dep (rule 211 exemption 1).
         parsed    (try (yaml/parse-string yaml-text)
                        (catch Exception _ ::invalid))]

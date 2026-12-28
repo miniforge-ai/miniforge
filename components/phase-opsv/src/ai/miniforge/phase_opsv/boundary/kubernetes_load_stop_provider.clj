@@ -25,9 +25,9 @@
 
 (defn ^{:stratum 1} patch! [runtime record dispatch]
   (anomaly/let-ok [configured (admission/admit runtime record dispatch valid-arguments? :load/invalid-stop-provider)
-                  _canonical (admission/reconstruct! runtime record stop/prepare! :load/stop-request-refused)]
+                   _canonical (admission/reconstruct! runtime record stop/prepare! :load/stop-request-refused)]
     (effect/call-with-provider-dispatch! dispatch
-      (partial http/send! configured record #{transport/success-status} outcome/report outcome/refused) (diagnostics))))
+                                         (partial http/send! configured record #{transport/success-status} outcome/report outcome/refused) (diagnostics))))
 
 (comment
   (patch! {} {} identity))

@@ -26,6 +26,7 @@
    [ai.miniforge.agent-environment-kubernetes.boundary.kubectl :as kubectl]
    [ai.miniforge.agent-environment-kubernetes.cluster :as cluster]
    [ai.miniforge.agent-environment-kubernetes.egress :as egress]
+   [ai.miniforge.agent-environment-kubernetes.handle :as handle]
    [ai.miniforge.agent-environment-kubernetes.provider :as provider]
    [ai.miniforge.agent-environment-kubernetes.refusal-checks :as refusal-checks]
    [ai.miniforge.agent-environment-kubernetes.settings :as settings]
@@ -75,6 +76,17 @@
   ([settings] (create-provider settings kubectl/run))
   ([settings runner]
    (or (settings/failure settings) (provider/->KubernetesProvider settings runner provider/system-now))))
+
+(defn ^{:stratum 0} expected-profile
+  "Return the namespace profile hash this trusted provider would write at
+   the given isolation level. Return nil for a different provider, invalid
+   settings or an unmapped level. Makes no cluster calls. The caller must
+   independently observe the actual placement and resource limits."
+  [runtime isolation]
+  (when (and (keyword? isolation)
+             (instance? ai.miniforge.agent_environment_kubernetes.provider.KubernetesProvider runtime)
+             (nil? (settings/failure (:settings runtime))))
+    (handle/profile-hash (:settings runtime) isolation)))
 
 (defn ^{:stratum 0} api-server
   "The `:receivers-in` of `agent-environment`'s `run-egress-conformance`
@@ -133,6 +145,11 @@
    without scheduling of its own. Where an isolation level has no class
    but its own to try, `:check/runtime-class-refused` is unrun without it.
    Without a configured isolation level, every check is unrun.
+   `:other-principals` maps a name to a runner that calls as a principal
+   the target's owner does not trust. `:check/other-principals-refused`
+   asks as each of them, and is unrun without one. It also tries what each
+   one's grants name single objects for, and is unrun when those grants
+   cannot all be listed, unless an answer was already wrong.
    Returns a result for each check, as the conformance component does,
    its detail naming each answer that was wrong; or the `invalid-settings`,
    `server-unresolved`, `cluster-read-failed` or `refusal-namespace-unconfirmed`
@@ -143,4 +160,5 @@
        (let [endpoint (cluster/endpoint (partial runner settings))]
          (if (anomaly/anomaly? endpoint)
            endpoint
-           (refusal-checks/run-checks settings (partial runner (merge settings endpoint)) opts))))))
+           (let [as #(partial % (merge settings endpoint))]
+             (refusal-checks/run-checks settings (as runner) (update opts :other-principals update-vals as))))))))

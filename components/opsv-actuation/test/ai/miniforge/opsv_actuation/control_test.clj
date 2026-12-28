@@ -36,10 +36,10 @@
 
 (deftest ^{:stratum 0} callback-failure-does-not-leak-admission-test
   (doseq [failure [(ex-info "test failure" {}) (AssertionError. "test assertion")]]
-   (let [fence (actuation/create-mutation-fence)]
-    (is (anomaly/anomaly?
-         (actuation/at-mutation-boundary! fence #(throw failure))))
-    (is (= {:stopped? false :in-flight 0} (actuation/mutation-status fence))))))
+    (let [fence (actuation/create-mutation-fence)]
+      (is (anomaly/anomaly?
+           (actuation/at-mutation-boundary! fence #(throw failure))))
+      (is (= {:stopped? false :in-flight 0} (actuation/mutation-status fence))))))
 
 (deftest ^{:stratum 0} invalid-runtime-handles-do-not-invoke-the-operation-test
   (let [calls (atom 0)]
@@ -74,7 +74,7 @@
           calls (atom 0)
           run #(future (.countDown ready) (deref start 5000 nil) (%))
           workers (mapv (fn [_] (run #(actuation/at-mutation-boundary! fence
-                                       (fn [] (swap! calls inc) :admitted)))) (range 8))
+                                                                       (fn [] (swap! calls inc) :admitted)))) (range 8))
           stopper (run #(actuation/stop-mutations! fence))]
       (try
         (is (.await ready 5 TimeUnit/SECONDS))

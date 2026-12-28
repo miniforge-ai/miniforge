@@ -55,9 +55,9 @@
   ;; Check the retained owner, but keep recovery outside the stopped forward grant bag.
   (if (recovery? prepared)
     (delivery/receive! (:control runtime) now
-      (fn [receipt]
-        (let [issue! (partial issue-current! runtime prepared now receipt)]
-          (attempt/recovery! (:control runtime) (partial prepare! recovery/current! runtime prepared issue!)))))
+                       (fn [receipt]
+                         (let [issue! (partial issue-current! runtime prepared now receipt)]
+                           (attempt/recovery! (:control runtime) (partial prepare! recovery/current! runtime prepared issue!)))))
     (admission/refused)))
 
 (comment

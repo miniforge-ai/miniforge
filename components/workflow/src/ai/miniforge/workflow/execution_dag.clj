@@ -31,6 +31,7 @@
             [ai.miniforge.workflow.context :as context]
             [ai.miniforge.workflow.dag-combined-output :as dag-combined]
             [ai.miniforge.workflow.dag-finalize :as dag-finalize]
+            [ai.miniforge.workflow.dag-merge-git :as merge-git]
             [ai.miniforge.workflow.dag-orchestrator :as dag-orch]
             [ai.miniforge.workflow.execution-events :as exec-events]
             [ai.miniforge.workflow.execution-lifecycle :as lifecycle]
@@ -244,15 +245,21 @@
    the pipeline's next phase, a synthesized :implement result is recorded
    and that phase is skipped (plan → verify → review → release). Any other
    next phase runs as usual, and no :implement result is recorded for a
-   pipeline that has no such phase there."
+   pipeline that has no such phase there.
+
+   When the landing says one task's branch holds all of it
+   (`:combined/one-task?`), the context has `:execution/dag-one-task? true`,
+   and a pipeline entry with `:skip-after-dag? :one-task` can be skipped."
   [ctx dag-result pipeline transition-to-completed-fn transition-to-failed-fn]
   (let [artifacts    (:artifacts dag-result)
         task-count   (count artifacts)
         ;; The phases after the DAG check the run's checkout, so the
-        ;; tasks' combined changes go there first.
+        ;; tasks' combined changes go there first, by the run's deadline
+        ;; when it has one.
         parent-wt    (or (get ctx :execution/worktree-path)
                          (System/getProperty "user.dir"))
-        landed       (dag-combined/land-combined! parent-wt (:combined-output dag-result))
+        landed       (binding [merge-git/*deadline-ms* (get-in ctx [:execution/time-limit :deadline-ms])]
+                       (dag-combined/land-combined! parent-wt (:combined-output dag-result)))
         ;; The DAG finished, so its artifacts, its spend and the pull
         ;; requests its tasks opened are kept whether or not the landing
         ;; below succeeds: that work happened and the run summary must show
@@ -280,6 +287,8 @@
             ctx-ready (cond-> ctx-with-dag
                         (= :unavailable (:combined/status landed))
                         (record-combined-unavailable landed)
+                        (:combined/one-task? landed)
+                        (assoc :execution/dag-one-task? true)
                         implement-next?
                         (assoc-in [:execution/phase-results :implement]
                                   synthesized-implement-result))

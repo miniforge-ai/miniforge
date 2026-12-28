@@ -15,8 +15,17 @@
   ;; Context tool responses
   :context/read-error          "Error reading {path}: file not found or unreadable"
   :context/no-grep-matches     "No matches found."
+  :context/grep-matches-capped "Showing the first {shown} of {total} matching lines. Narrow the pattern, or pass a path or glob."
   :context/no-glob-matches     "No files matched the pattern."
   :context/write-ok            "Wrote {path} ({bytes} bytes)"
   :context/write-error         "context_write requires a non-blank path and string content (path: {path})"
   :context/write-unsafe        "Refusing to write {path}: path must be relative to the working directory (no absolute paths or '..' escapes)"
-  :context/write-failed        "Error writing {path}: {error}"}}
+  :context/write-protected     "Refusing to write {path}: it is, or leads to, git metadata, agent or session config that miniforge manages, or a place outside the worktree, or that could not be ruled out, because git did not answer or a directory could not be read. Nothing was written."
+  :context/write-hard-linked   "Refusing to write {path}: the file has other hard links, and a write would change it under those names too. Nothing was written."
+  :context/write-failed        "Error writing {path}: {error}"
+  :context/edit-ok             "Edited {path}"
+  :context/edit-error          "context_edit requires a non-blank path, a non-empty old_string and a new_string that differs from it (path: {path})"
+  :context/edit-missing        "Cannot edit {path}: no such file. Create it with context_write."
+  :context/edit-not-utf-8      "Cannot edit {path}: it is not UTF-8 text. Nothing was written."
+  :context/edit-no-match       "old_string does not occur in {path}. Nothing was written. Read the file again and copy the text exactly, indentation included."
+  :context/edit-ambiguous      "old_string occurs {count} times in {path}. Nothing was written. Include more of the text around it, so that it occurs once."}}

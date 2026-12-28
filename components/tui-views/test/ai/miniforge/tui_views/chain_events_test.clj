@@ -101,7 +101,7 @@
   (testing "chain-started sets active-chain in model"
     (let [model (model/init-model)
           result (events/handle-chain-started model
-                   {:chain-id :plan-then-implement :step-count 3})]
+                                              {:chain-id :plan-then-implement :step-count 3})]
       (is (= :plan-then-implement (get-in result [:active-chain :chain-id])))
       (is (= 3 (get-in result [:active-chain :step-count])))
       (is (= :running (get-in result [:active-chain :status])))
@@ -112,12 +112,12 @@
   (testing "chain-step-started updates current step"
     (let [model (-> (model/init-model)
                     (assoc :active-chain {:chain-id :my-chain
-                                         :step-count 2
-                                         :current-step nil
-                                         :status :running}))
+                                          :step-count 2
+                                          :current-step nil
+                                          :status :running}))
           result (events/handle-chain-step-started model
-                   {:chain-id :my-chain :step-id :plan
-                    :step-index 0 :workflow-id :planning-v1})]
+                                                   {:chain-id :my-chain :step-id :plan
+                                                    :step-index 0 :workflow-id :planning-v1})]
       (is (= :plan (get-in result [:active-chain :current-step :step-id])))
       (is (= 0 (get-in result [:active-chain :current-step :step-index])))
       (is (= :planning-v1 (get-in result [:active-chain :current-step :workflow-id]))))))
@@ -126,11 +126,11 @@
   (testing "chain-step-failed marks chain as failed"
     (let [model (-> (model/init-model)
                     (assoc :active-chain {:chain-id :my-chain
-                                         :step-count 2
-                                         :current-step {:step-id :plan :step-index 0}
-                                         :status :running}))
+                                          :step-count 2
+                                          :current-step {:step-id :plan :step-index 0}
+                                          :status :running}))
           result (events/handle-chain-step-failed model
-                   {:chain-id :my-chain :step-index 0 :error "boom"})]
+                                                  {:chain-id :my-chain :step-index 0 :error "boom"})]
       (is (= :failed (get-in result [:active-chain :status])))
       (is (str/includes? (:flash-message result) "FAILED")))))
 
@@ -138,10 +138,10 @@
   (testing "chain-completed clears active-chain"
     (let [model (-> (model/init-model)
                     (assoc :active-chain {:chain-id :my-chain
-                                         :step-count 2
-                                         :status :running}))
+                                          :step-count 2
+                                          :status :running}))
           result (events/handle-chain-completed model
-                   {:chain-id :my-chain :duration-ms 5000 :step-count 2})]
+                                                {:chain-id :my-chain :duration-ms 5000 :step-count 2})]
       (is (nil? (:active-chain result)))
       (is (str/includes? (:flash-message result) "completed")))))
 
@@ -149,11 +149,11 @@
   (testing "chain-failed marks chain as failed with error"
     (let [model (-> (model/init-model)
                     (assoc :active-chain {:chain-id :my-chain
-                                         :step-count 2
-                                         :status :running}))
+                                          :step-count 2
+                                          :status :running}))
           result (events/handle-chain-failed model
-                   {:chain-id :my-chain :failed-step :implement
-                    :error "LLM timeout"})]
+                                             {:chain-id :my-chain :failed-step :implement
+                                              :error "LLM timeout"})]
       (is (= :failed (get-in result [:active-chain :status])))
       (is (str/includes? (:flash-message result) "FAILED"))
       (is (str/includes? (:flash-message result) "LLM timeout")))))
@@ -171,13 +171,13 @@
     (let [wf-id (random-uuid)
           model (-> (model/init-model)
                     (assoc :active-chain {:chain-id :my-chain
-                                         :step-count 2
-                                         :current-step {:step-id :plan
-                                                        :step-index 0
-                                                        :workflow-id :planning-v1}
-                                         :status :running}))
+                                          :step-count 2
+                                          :current-step {:step-id :plan
+                                                         :step-index 0
+                                                         :workflow-id :planning-v1}
+                                          :status :running}))
           result (events/handle-workflow-added model
-                   {:workflow-id wf-id :name "plan-wf" :spec nil})]
+                                               {:workflow-id wf-id :name "plan-wf" :spec nil})]
       (is (= wf-id (get-in result [:active-chain :current-step :instance-id])))
       (is (= 1 (count (:workflows result)))))))
 
@@ -186,7 +186,7 @@
     (let [wf-id (random-uuid)
           model (model/init-model)
           result (events/handle-workflow-added model
-                   {:workflow-id wf-id :name "solo-wf" :spec nil})]
+                                               {:workflow-id wf-id :name "solo-wf" :spec nil})]
       (is (nil? (:active-chain result)))
       (is (= 1 (count (:workflows result)))))))
 
@@ -196,13 +196,13 @@
           wf-id-2 (random-uuid)
           model (-> (model/init-model)
                     (assoc :active-chain {:chain-id :my-chain
-                                         :step-count 2
-                                         :current-step {:step-id :plan
-                                                        :step-index 0
-                                                        :workflow-id :planning-v1
-                                                        :instance-id wf-id-1}
-                                         :status :running}))
+                                          :step-count 2
+                                          :current-step {:step-id :plan
+                                                         :step-index 0
+                                                         :workflow-id :planning-v1
+                                                         :instance-id wf-id-1}
+                                          :status :running}))
           result (events/handle-workflow-added model
-                   {:workflow-id wf-id-2 :name "other-wf" :spec nil})]
+                                               {:workflow-id wf-id-2 :name "other-wf" :spec nil})]
       (is (= wf-id-1 (get-in result [:active-chain :current-step :instance-id]))
           "instance-id should not be overwritten"))))

@@ -28,7 +28,7 @@
 
 (defn- ^{:stratum 0} capture-exit [operation]
   (try+ (operation)
-    (catch Object _ (:throwable &throw-context))))
+        (catch Object _ (:throwable &throw-context))))
 
 (defn- ^{:stratum 0} prepare-dispatch! [kind runtime prepared input record]
   (try+

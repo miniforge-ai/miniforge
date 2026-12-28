@@ -20,7 +20,7 @@
 
    Generates code artifacts from plans.
    Agent: :implementer
-  Default gates: [:syntax :lint]"
+  Default gates: :implement :gates in config/phase/defaults.edn"
   (:require
    [ai.miniforge.phase.interface :as phase]
    [ai.miniforge.phase.interface.gate :as phase-gate]
@@ -32,8 +32,8 @@
    [ai.miniforge.phase-software-factory.implement-context :as impl-context]
    [ai.miniforge.phase-software-factory.implement-result :as implement-result]
    [ai.miniforge.phase-software-factory.run-control :as run-control]
+   [ai.miniforge.phase-software-factory.task-criteria :as task-criteria]
    [ai.miniforge.agent.interface :as agent]
-   [ai.miniforge.context-pack.interface :as context-pack]
    [ai.miniforge.knowledge.interface :as knowledge]
    [ai.miniforge.logging.interface :as log]
    [ai.miniforge.response.interface :as response]
@@ -64,22 +64,18 @@
         verify-failure (get-in ctx [:execution/phase-results :verify])
         worktree-path (impl-context/resolve-worktree-path ctx)
         files-in-scope (impl-context/resolve-files-in-scope input)
-        pack-ctx (or (get-in ctx [:execution/pack-context])
-                     (impl-context/build-context-pack worktree-path files-in-scope))
-        existing-files (impl-context/resolve-existing-files ctx pack-ctx worktree-path files-in-scope)
+        ;; Read on every round: a retry and a redirect from verify or review
+        ;; get the files as the previous round left them.
+        pack-ctx (impl-context/build-context-pack worktree-path files-in-scope)
+        existing-files (vec (impl-context/resolve-existing-files ctx pack-ctx worktree-path files-in-scope))
         ;; Thesium Codex blackboard pin (SPEC §7.4): pinned FIRST so the
-        ;; worries render before the content they apply to. Retry iterations
-        ;; reuse :execution/cached-files which already contains the previous
-        ;; pin — drop it so the fresh consultation replaces it instead of
-        ;; rendering twice.
+        ;; worries render before the content they apply to.
         codex-outcome (codex-pin/pin-outcome :implement (get-in ctx [:execution/logger]))
-        existing-files (vec (remove #(= codex-pin/pin-path (:path %))
-                                    (or existing-files [])))
         existing-files (if-let [pin (:entry codex-outcome)]
                          (into [pin] existing-files)
                          existing-files)
         behavior-addendum (phase/load-guidance-addendum
-                            :implement {:task {:task/intent (:intent input)}})
+                           :implement {:task {:task/intent (:intent input)}})
         review-feedback (impl-context/resolve-review-feedback ctx)
         phase-handoff (impl-context/resolve-phase-handoff ctx)
         ;; A prior implement attempt DENIED by gates: its structured gate
@@ -91,35 +87,33 @@
         earlier-gate-failures (impl-context/earlier-gate-failures ctx gate-failures)
         gate-warnings (impl-context/prior-gate-warnings ctx)
         {:keys [formatted manifest]} (kb-helpers/inject-with-manifest
-                                       (:knowledge-store ctx) :implementer (get input :tags []))
+                                      (:knowledge-store ctx) :implementer (get input :tags []))
         base-task (impl-context/assoc-optional-task-fields
-                    {:task/id (random-uuid)
-                     :task/type :implement
-                     :task/description (:description input)
-                     :task/title (:title input)
-                     :task/intent (:intent input)
-                     :task/constraints (:constraints input)
-                     :task/plan plan-result
-                     :task/existing-files existing-files
-                     :task/behavior-addendum behavior-addendum}
-                    pack-ctx formatted)
+                   {:task/id (random-uuid)
+                    :task/type :implement
+                    :task/description (:description input)
+                    :task/title (:title input)
+                    :task/intent (:intent input)
+                    :task/constraints (:constraints input)
+                    :task/plan plan-result
+                    :task/existing-files existing-files
+                    :task/behavior-addendum behavior-addendum}
+                   pack-ctx formatted)
         ;; 1-based; above 1 only on a retry (see with-prior-retry-state).
         iteration (get-in ctx [:phase :iterations] 1)
         last-error (get-in ctx [:phase :last-error])
         task-paths (:files-in-scope input)
-        criteria (:task/acceptance-criteria input)
+        criteria (task-criteria/from-input input)
         task (cond-> base-task
                ;; A DAG sub-workflow's input carries its plan task's files
-               ;; (its spec's scope when the task lists none) and acceptance
-               ;; criteria (`dag-sub-workflow/task-sub-input`); review scopes
-               ;; to the same files. A non-empty collection
-               ;; (or, for criteria, a lone string) is passed as given: the
-               ;; implementer prompt cleans both before rendering them. A
-               ;; hand-written plan's scalar, such as a keyword, is not
-               ;; passed on; `seq` would throw on it.
+               ;; (its spec's scope when the task lists none); review scopes
+               ;; to the same files. A non-empty collection is passed as
+               ;; given: the implementer prompt cleans it. A hand-written
+               ;; plan's scalar, such as a keyword, is not passed on; `seq`
+               ;; would throw on it.
                (and (coll? task-paths) (seq task-paths))
                (assoc :task/files-in-scope task-paths)
-               (and (or (string? criteria) (coll? criteria)) (seq criteria))
+               criteria
                (assoc :task/acceptance-criteria criteria)
                verify-failure
                (assoc :task/verify-failures (impl-context/build-verify-failures verify-failure))
@@ -178,6 +172,10 @@
         backend-timeout? (and (= :error agent-status)
                               (implement-result/backend-timeout-in-result? result))
         gate-failed? (phase-gate/gate-failed? (:phase ctx))
+        ;; The agent's work is in and no gate found fault with it; a check
+        ;; never finished. Another agent turn cannot change that.
+        unfinished-reason (when-not (= :error agent-status)
+                            (phase-gate/unfinished-reason (:phase ctx)))
         ;; A turn cut before the agent finished (--max-turns, the
         ;; :max-total ceiling, or an exception). enter-implement did not
         ;; curate it, so nothing was promoted; the turn is retried like a
@@ -209,17 +207,17 @@
                        ;; normal status determination so the phase retries on
                        ;; the next iteration rather than terminating.
                        stalled? (phase/determine-phase-status
-                                  effective-status iterations max-iterations)
+                                 effective-status iterations max-iterations)
                        ;; Cut turn — retriable, as a stall is. Gates run on
                        ;; error results too, and a gate that denies the cut
                        ;; turn's partial work must not end the phase: that
                        ;; work was never curated or promoted.
                        turn-cut? (phase/determine-phase-status
-                                   effective-status iterations max-iterations)
+                                  effective-status iterations max-iterations)
                        ;; Network drop or backend timeout: uncurated and retried, as a cut turn.
                        (and (or network-dropped? backend-timeout?) (not rate-limited?))
                        (phase/determine-phase-status
-                         effective-status iterations max-iterations)
+                        effective-status iterations max-iterations)
                        gate-failed? :failed
                        invalid-already-implemented? :failed
                        (= :already-implemented agent-status) :already-implemented
@@ -228,10 +226,10 @@
                        ;; Curator said no files — terminal, no retry.
                        curator-empty-diff? :failed
                        :else (phase/determine-phase-status
-                               effective-status iterations max-iterations))
+                              effective-status iterations max-iterations))
         metrics (implement-result/ensure-valid-metrics
-                  (get result :metrics {:tokens 0 :duration-ms duration-ms})
-                  logger)
+                 (get result :metrics {:tokens 0 :duration-ms duration-ms})
+                 logger)
         ;; The agent's cost, or nil when it is unknown (an unpriced
         ;; model). No flat-rate guess: an unknown cost stays off the
         ;; phase metrics, and the workflow marks its total
@@ -289,13 +287,16 @@
                   invalid-already-implemented?
                   :implement/already-implemented-invalid
 
+                  unfinished-reason
+                  :implement/check-unfinished
+
                   (some? on-fail)
                   :repair-requested
 
                   :else
                   :exhausted)
         termination (phase-terminal/derive-termination-reason
-                      result (merge watchdog-state {:rate-limited? rate-limited?}))
+                     result (merge watchdog-state {:rate-limited? rate-limited?}))
         updated-ctx (cond-> ctx
                       true
                       (-> (assoc-in [:phase :ended-at] end-time)
@@ -344,17 +345,18 @@
             (assoc-in [:phase :error]
                       (if invalid-already-implemented?
                         (implement-result/build-unverified-already-implemented-error ctx result iterations)
-                        (implement-result/build-phase-error result agent-status rate-limited? iterations)))
+                        (cond-> (implement-result/build-phase-error result agent-status rate-limited? iterations)
+                          unfinished-reason (assoc :message unfinished-reason))))
 
             (and (= :already-implemented agent-status)
                  (not invalid-already-implemented?))
             (assoc-in [:phase :skipped-reason] :already-implemented))]
       (phase/emit-phase-milestone! final-ctx :implement
-        (merge {:outcome     (phase/outcome result
-                                            (contains? #{:completed :already-implemented} phase-status))
-                :duration-ms duration-ms
-                :tokens      (get metrics :tokens 0)}
-               termination))
+                                   (merge {:outcome     (phase/outcome result
+                                                                       (contains? #{:completed :already-implemented} phase-status))
+                                           :duration-ms duration-ms
+                                           :tokens      (get metrics :tokens 0)}
+                                          termination))
       final-ctx)))
 
 (defn ^{:stratum 1} enter-implement
@@ -372,20 +374,12 @@
         ;; Restores the count the workflow clears per attempt, so :budget :iterations binds.
         ctx (impl-context/with-prior-retry-state ctx)
         {:keys [task rules-manifest codex-outcome]} (build-implement-task ctx)
-        ;; Cache loaded files and context pack for subsequent retries
+        ;; Resolved once and carried: the artifact collector, the
+        ;; :no-secrets gate and every later persistence boundary
+        ;; measure the change from the same resume-aware base.
         ctx (cond-> ctx
-              ;; Resolved once and carried: the artifact collector, the
-              ;; :no-secrets gate and every later persistence boundary
-              ;; measure the change from the same resume-aware base.
               (not (get ctx :execution/task-base-refs))
-              (assoc :execution/task-base-refs (impl-context/task-base-refs ctx))
-              (not (get-in ctx [:execution/cached-files]))
-              (assoc-in [:execution/cached-files] (:task/existing-files task))
-              (and (:task/context-pack task) (not (get-in ctx [:execution/pack-context])))
-              (assoc-in [:execution/pack-context]
-                        (context-pack/->pack-context
-                          (:task/repo-index task)
-                          (:task/context-pack task))))
+              (assoc :execution/task-base-refs (impl-context/task-base-refs ctx)))
         on-chunk (impl-context/create-streaming-callback ctx)
         peer-advice (impl-context/collect-peer-advice ctx)
         task (cond-> task
@@ -588,16 +582,16 @@
         ;; implement that consulted must not be ledgered as one that never
         ;; did — the gap instrument's :undelivered bucket depends on it.
         result (codex-pin/attach-consultation
-                 result
-                 (codex-pin/consultation-summary
-                   codex-outcome
-                   (:context-reads impl-result)
+                result
+                (codex-pin/consultation-summary
+                 codex-outcome
+                 (:context-reads impl-result)
                    ;; §7.7.2 explicit answers: same off-impl-result read as
                    ;; context-reads — curator-result branches drop the key.
-                   (:codex-answers impl-result)
+                 (:codex-answers impl-result)
                    ;; §7.7.2 lost-vs-unanswered: the session's answer-log
                    ;; marker (:absent|:recorded|:unreadable).
-                   (:codex-answer-log impl-result)))
+                 (:codex-answer-log impl-result)))
         ;; The refs the artifact collector diffs against travel with the
         ;; artifact, so the :no-secrets gate measures the change from the
         ;; same task base rather than from HEAD.
@@ -632,8 +626,8 @@
 
   ;; Get with overrides
   (phase/get-phase-interceptor {:phase :implement
-                                   :budget {:tokens 50000}
-                                   :gates [:syntax :lint :no-secrets]})
+                                :budget {:tokens 50000}
+                                :gates [:syntax :lint :no-secrets]})
 
   ;; Check defaults
   (phase/phase-defaults :implement)

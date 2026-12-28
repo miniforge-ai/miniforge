@@ -168,13 +168,13 @@
   (let [ws (workspace [(claim-object "claim-1")])]
     (testing "a reason and a resolution together back the challenge"
       (is (nil? (validate ws :skeptic {:op :challenge :targets #{"claim-1"}
-                                        :reason "ordering assumed"
-                                        :resolution "check the transport contract"}))))
+                                       :reason "ordering assumed"
+                                       :resolution "check the transport contract"}))))
     (testing "a reason alone is still a bare objection"
       (is (= :anomalies.deliberation/bare-challenge
              (subtype-of (validate ws :skeptic {:op :challenge :targets #{"claim-1"}
-                                                 :reason "ordering assumed"
-                                                 :resolution " "})))))))
+                                                :reason "ordering assumed"
+                                                :resolution " "})))))))
 
 (deftest ^{:stratum 2} idempotency-compares-the-whole-payload-per-participant
   (let [committed {:op :refine-claim :targets #{"claim-1"} :statement "first"}

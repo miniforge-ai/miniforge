@@ -74,8 +74,8 @@
 (defn ^{:stratum 2} write!
   ([target data] (write! target data {}))
   ([target data {:keys [prepare-directory! prefix]
-                :or {prepare-directory! directory/prepare!
-                     prefix temporary-prefix}}]
+                 :or {prepare-directory! directory/prepare!
+                      prefix temporary-prefix}}]
    (let [temporary (create-temporary! target prepare-directory! prefix)
          published (fs/path (fs/parent temporary) (fs/file-name target))]
      (cleanup/finish! (partial publish! temporary published data)

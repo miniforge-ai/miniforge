@@ -12,7 +12,7 @@
 (def ^{:stratum 0} StopOptions [:map {:closed true} [:may-interrupt? {:optional true} :boolean]])
 
 (def ^{:stratum 0} Handle [:map [:heartbeat/current? [:= true]]
-             [:heartbeat/state [:fn #(instance? clojure.lang.Atom %)]]])
+                           [:heartbeat/state [:fn #(instance? clojure.lang.Atom %)]]])
 
 (def ^{:stratum 0} State [:map [:closed? :boolean] [:dropped [:and int? [:>= 0]]] [:progress :map]])
 

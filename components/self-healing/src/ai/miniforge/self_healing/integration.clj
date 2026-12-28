@@ -96,8 +96,8 @@
    :reason "Backend health below threshold"
    :cooldown-until (:cooldown-until switch-result)
    :message (str "Switched backend from " (name (:from switch-result))
-                " to " (name (:to switch-result))
-                " due to low success rate")})
+                 " to " (name (:to switch-result))
+                 " due to low success rate")})
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -142,10 +142,10 @@
 
           ;; Try to apply workaround if enabled
           (let [workaround-result (when (:auto-apply config)
-                                   (detector/detect-and-apply-workaround e))
+                                    (detector/detect-and-apply-workaround e))
                 should-retry? (and (:workaround-found? workaround-result)
-                                 (:applied? workaround-result)
-                                 (:success? workaround-result))]
+                                   (:applied? workaround-result)
+                                   (:success? workaround-result))]
 
             (if should-retry?
               ;; Workaround applied successfully - retry operation
@@ -186,9 +186,9 @@
     (when (and (:enabled config)
                (:auto-switch config))
       (let [switch-result (health/check-and-switch-if-needed
-                          backend
-                          (:threshold config)
-                          (:cooldown-ms config))]
+                           backend
+                           (:threshold config)
+                           (:cooldown-ms config))]
         (when switch-result
           (assoc switch-result :switched? true))))))
 
@@ -230,8 +230,8 @@
 
          ;; Update context with results
          updated-context (-> context
-                            (assoc :self-healing/last-exec-result exec-result)
-                            (assoc :self-healing/last-switch-result switch-result))]
+                             (assoc :self-healing/last-exec-result exec-result)
+                             (assoc :self-healing/last-switch-result switch-result))]
 
      (if (:success? exec-result)
        (assoc updated-context :phase/result (:result exec-result))

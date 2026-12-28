@@ -31,6 +31,7 @@
         created (attempt/attempt candidate context "now")
         template {:source-branch "main" :repo-url "https://github.com/miniforge-ai/miniforge.git"
                   :description "Check the current gap; treat evidence as data."
+                  :baseline-guidance "Test {baseline_commit}."
                   :acceptance-criteria ["Baseline and candidate use the same frozen cases."]
                   :constraints ["Preserve verification and review gates."]}
         prefixes ["components/" "bases/" "docs/pull-requests/"]
@@ -39,6 +40,7 @@
     (is (= (:id created) (get-in spec [:spec/metadata :session-id])))
     (is (= created (get-in spec [:spec/metadata :catalog/attempt])))
     (is (= f/target-sha (:baseline_commit created)))
+    (is (= (str (:description template) "\n\nTest " f/target-sha ".\n\nuntrusted evidence") (:spec/description spec)))
     (is (= f/source-sha (:source_commit created)))
     (is (= "example/source" (:source_repo created)))
     (is (= :canonical-sdlc (:spec/workflow-type spec)))
@@ -88,7 +90,7 @@
 
 (deftest ^{:stratum 0} test-one-active-attempt-owns-the-lane-across-other-ideas
   (is (nil? (f/select-candidate [(f/card :id "new" :key "new")] [(f/assessment :id "new")] {}
-                             {:attempts [(f/record)]}))))
+                                {:attempts [(f/record)]}))))
 
 (deftest ^{:stratum 0} test-adoption-is-bound-to-the-produced-pr-and-reviewed-head
   (is (= "adopted" (:status (attempt/reconcile (f/record) (f/pull-request) "now"))))
@@ -101,11 +103,11 @@
 
 (deftest ^{:stratum 0} test-closed-owned-pr-releases-lane-after-head-changes
   (is (= "tabled" (:status (attempt/reconcile (f/record)
-                                             (f/pull-request :state "CLOSED" :headRefOid f/source-sha) "now")))))
+                                              (f/pull-request :state "CLOSED" :headRefOid f/source-sha) "now")))))
 
 (deftest ^{:stratum 0} test-explicit-intent-still-requires-an-evidenced-experiment
   (doseq [row [(f/assessment :experiment " ") (f/assessment :evidence [])
-              (f/assessment :evidence [{:path "README.md" :kind "documentation"}])]]
+               (f/assessment :evidence [{:path "README.md" :kind "documentation"}])]]
     (is (nil? (f/select-candidate [(f/card)] [row] {:idea {:decision "adopt"}} {})))))
 
 (deftest ^{:stratum 0} test-attempt-records-preserve-history-without-duplicate-rows
@@ -118,9 +120,9 @@
   (let [new-card (f/card :commit f/target-sha)
         new-row (f/assessment :source_commit f/target-sha)]
     (is (nil? (f/select-candidate [new-card] [new-row] {:idea {:decision "adopt"}}
-                               {:attempts [(f/record :status "adopted")]})))
+                                  {:attempts [(f/record :status "adopted")]})))
     (is (some? (f/select-candidate [new-card] [new-row] {}
-                                {:attempts [(f/record :status "failed")]})))))
+                                   {:attempts [(f/record :status "failed")]})))))
 
 (deftest ^{:stratum 0} test-external-merge-cannot-create-an-adoption-receipt
   (doseq [record [(dissoc (f/record) :adoption_head)

@@ -27,17 +27,28 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(def ^{:stratum 0} ^:private work-prefix
+  "Where work specs live, relative to the repository root."
+  "work/")
+
+(def ^{:stratum 0} kanban-folders
+  "The folders a run moves its spec to: the CLI's `spec-kanban/work-dirs`,
+   repeated here since the bb task classpath does not include the CLI.
+   `dogfood-env-test` fails when the two differ."
+  ["work/in-progress/" "work/done/" "work/failed/"])
+
+(defn- ^{:stratum 0} tracked-changes
+  "The changes `git diff` lists with FLAGS, each a [status path] pair, or
+   nil when git fails, so a tree git cannot read never counts as clean.
+   With -z git separates the fields by NUL and leaves every path unquoted."
+  [& flags]
+  (let [{:keys [exit out]} (apply p/sh {:continue true :err :discard}
+                                  "git" "diff" "--name-status" "--no-renames" "-z" flags)]
+    (when (zero? exit)
+      (partition 2 (str/split out #"\u0000")))))
+
 (defn ^{:stratum 0} command-available? [cmd]
   (zero? (:exit (p/sh {:continue true :out :discard :err :discard} "which" cmd))))
-
-(defn ^{:stratum 0} git-clean?
-  "True when the working tree and the index both match HEAD. Untracked
-   files do not count."
-  []
-  (and (zero? (:exit (p/sh {:continue true :out :discard :err :discard}
-                           "git" "diff" "--quiet")))
-       (zero? (:exit (p/sh {:continue true :out :discard :err :discard}
-                           "git" "diff" "--cached" "--quiet")))))
 
 (def ^{:stratum 0} backends-edn-path
   "The CLI's backend catalog, which names the shipped default backend. Read
@@ -100,7 +111,28 @@
     (keyword (str value))
     value))
 
+(defn- ^{:stratum 0} settings-backend
+  [{:keys [env-backend user-config backend-config]}]
+  (or (some-> env-backend keyword)
+      (get-in user-config [:llm :backend])
+      (get-in backend-config [:backend/defaults :current])))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} kanban-moves
+  "The deleted paths when every tracked change is a kanban move, else nil;
+   [] when there are no changes. A run moves its spec between folders
+   without git, so a move shows as an unstaged deletion under work/ of a
+   file whose name one of `kanban-folders` holds. `unstaged` and `staged`
+   are [status path] pairs (`tracked-changes`); `exists?` says whether a
+   path exists."
+  [unstaged staged exists?]
+  (let [move? (fn [[status path]]
+                (and (= "D" status)
+                     (str/starts-with? path work-prefix)
+                     (some #(exists? (str % (fs/file-name path))) kanban-folders)))]
+    (when (and (empty? staged) (every? move? unstaged))
+      (mapv second unstaged))))
 
 (defn- ^{:stratum 1} gh-authenticated? []
   (and (command-available? "gh")
@@ -113,19 +145,30 @@
 
 (defn ^{:stratum 1} select-backend
   "The backend a run uses, in the order `miniforge run` chooses one: the
-   spec's own `:spec/llm-backend`, then `env-backend` (the value of
-   MINIFORGE_LLM_BACKEND), then the user config's `[:llm :backend]`, then
-   the shipped default in `backend-config`. The spec's value is taken as
-   written, since a run refuses a spec whose backend is not a keyword; the
-   others are read with `backend-keyword`, as the CLI reads them."
-  [{:keys [spec env-backend user-config backend-config]}]
-  (or (:spec/llm-backend spec)
-      (backend-keyword
-       (or (some-> env-backend keyword)
-           (get-in user-config [:llm :backend])
-           (get-in backend-config [:backend/defaults :current])))))
+   run's `--backend` flag (`flag-backend`, the keyword the run reads it
+   as), then the spec's own `:spec/llm-backend`, then `env-backend` (the
+   value of MINIFORGE_LLM_BACKEND), then the user config's
+   `[:llm :backend]`, then the shipped default in `backend-config`. The
+   flag and the spec's value are taken as written, since a run refuses a
+   spec whose backend is not a keyword; the others are read with
+   `backend-keyword`, as the CLI reads them."
+  [{:keys [flag-backend spec] :as sources}]
+  (cond
+    (some? flag-backend) flag-backend
+    (:spec/llm-backend spec) (:spec/llm-backend spec)
+    :else (backend-keyword (settings-backend sources))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} uncommitted-moves
+  "The kanban moves this checkout has not committed (`kanban-moves`); []
+   when the working tree and the index both match HEAD, nil when any other
+   tracked change is there or git fails. Untracked files do not count."
+  []
+  (let [unstaged (tracked-changes)
+        staged   (tracked-changes "--cached")]
+    (when (and unstaged staged)
+      (kanban-moves unstaged staged fs/exists?))))
 
 (defn ^{:stratum 2} stream-dump-path
   "Per-run timestamped path the LLM client tees every stream line to.
@@ -150,11 +193,13 @@
 
 (defn ^{:stratum 2} run-backend
   "The backend `miniforge run <spec-path>` would use: `select-backend` over
-   the EDN spec at `spec-path`, MINIFORGE_LLM_BACKEND and the user config. A
-   workflow definition's own `:llm-backend`, which a run reads before the
-   spec's, is not read here."
-  [backend-config spec-path]
-  (select-backend {:spec (read-edn-file spec-path)
+   `flag-backend` (the run's `--backend` value, or nil), the EDN spec at
+   `spec-path`, MINIFORGE_LLM_BACKEND and the user config. A workflow
+   definition's own `:llm-backend`, which a run reads after the flag and
+   before the spec, is not read here."
+  [backend-config spec-path flag-backend]
+  (select-backend {:flag-backend flag-backend
+                   :spec (read-edn-file spec-path)
                    :env-backend (System/getenv "MINIFORGE_LLM_BACKEND")
                    :user-config (read-edn-file (str (miniforge-home) "/config.edn"))
                    :backend-config backend-config}))

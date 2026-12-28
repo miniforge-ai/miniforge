@@ -12,15 +12,15 @@
 
 (def ^{:stratum 0} Declaration
   (mu/merge
-    (mu/dissoc (mu/dissoc comparison/Binding :workflow/id) :verification/id)
-    [:map {:closed true}
-     [:comparison/changes comparison/Changes]
-     [:comparison/replica-contract {:optional true} replicas/Contract]]))
+   (mu/dissoc (mu/dissoc comparison/Binding :workflow/id) :verification/id)
+   [:map {:closed true}
+    [:comparison/changes comparison/Changes]
+    [:comparison/replica-contract {:optional true} replicas/Contract]]))
 
 (def ^{:stratum 0} Observation
   (mu/merge preparation/Observation
-    [:map {:closed true}
-     [:environment/raw-observations preparation/RawObservations]]))
+            [:map {:closed true}
+             [:environment/raw-observations preparation/RawObservations]]))
 
 ;------------------------------------------------------------------------------ Layer 1
 

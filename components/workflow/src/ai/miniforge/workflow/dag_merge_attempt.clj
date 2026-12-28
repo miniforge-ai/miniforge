@@ -32,6 +32,7 @@
    [ai.miniforge.workflow.dag-merge-git :as merge-git]
    [ai.miniforge.workflow.merge-resolution :as merge-resolution]
    [ai.miniforge.workflow.messages :as messages]
+   [ai.miniforge.workflow.runner-defaults :as runner-defaults]
    [ai.miniforge.workflow.stop-signal :as stop-signal]
    [babashka.fs :as fs]
    [clojure.string :as str]))
@@ -54,12 +55,17 @@
   "Best-effort cleanup of the merge temp worktree. Errors here are
    intentionally swallowed: by the time we're cleaning up, the merge
    has already completed (success or anomaly) and a cleanup failure
-   shouldn't mask that result."
+   shouldn't mask that result. Its git steps run past a passed deadline
+   for at most `runner-defaults/merge-cleanup-grace-ms`, so a merge
+   stopped at the deadline leaves no worktree registered."
   [host-repo worktree-path]
-  (try (merge-git/run-git host-repo "worktree" "remove" "--force" worktree-path)
-       (catch Throwable _ nil))
-  (try (fs/delete-tree worktree-path) (catch Throwable _ nil))
-  (merge-git/run-git host-repo "worktree" "prune"))
+  (binding [merge-git/*deadline-ms* (merge-git/cleanup-deadline-ms
+                                     merge-git/*deadline-ms*
+                                     (runner-defaults/merge-cleanup-grace-ms))]
+    (try (merge-git/run-git host-repo "worktree" "remove" "--force" worktree-path)
+         (catch Throwable _ nil))
+    (try (fs/delete-tree worktree-path) (catch Throwable _ nil))
+    (merge-git/run-git host-repo "worktree" "prune")))
 
 (defn ^{:stratum 0} existing-merge-ref-sha
   "If the namespaced merge ref already exists from a prior replay,
@@ -156,10 +162,9 @@
   (= :anomalies/dag-multi-parent-conflict (:anomaly/category outcome)))
 
 (defn- ^{:stratum 0} resolve-in-worktree!
-  [host-repo task-id worktree conflict-anomaly resolution-overrides]
+  [task-id worktree conflict-anomaly resolution-overrides]
   (merge-resolution/resolve-conflict!
    (merge {:conflict-input conflict-anomaly
-           :host-repo host-repo
            :worktree-path worktree
            :task-id task-id}
           resolution-overrides)))
@@ -246,7 +251,7 @@
          iterations 0]
     ;; A failed resolution is the unresolvable anomaly itself; when-let-ok
     ;; passes it through.
-    (dag/when-let-ok [outcome (resolve-in-worktree! host-repo task-id worktree conflict
+    (dag/when-let-ok [outcome (resolve-in-worktree! task-id worktree conflict
                                                     resolution-overrides)]
       (let [resolution (dag/unwrap outcome)
             resolved-iterations (+ iterations (:iterations resolution))

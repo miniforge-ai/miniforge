@@ -191,17 +191,17 @@
 
   ;; Default runtime — mechanical anomaly terminates
   (def rt (make-runtime
-            {:detectors [(tl/make-tool-loop-detector reg)
-                         (rl/make-repair-loop-detector)]
-             :config    {:config/params {:threshold-n 3}}}))
+           {:detectors [(tl/make-tool-loop-detector reg)
+                        (rl/make-repair-loop-detector)]
+            :config    {:config/params {:threshold-n 3}}}))
 
   ;; Runtime with on-anomaly: tool-loop → :continue (suppressed)
   ;; but stagnation → :terminate (default policy)
   (def rt2 (make-runtime
-             {:detectors [(tl/make-tool-loop-detector reg)
-                          (rl/make-repair-loop-detector)]
-              :config    {:config/params {:threshold-n 3}}
-              :on-anomaly {:anomalies.agent/tool-loop :continue}}))
+            {:detectors [(tl/make-tool-loop-detector reg)
+                         (rl/make-repair-loop-detector)]
+             :config    {:config/params {:threshold-n 3}}
+             :on-anomaly {:anomalies.agent/tool-loop :continue}}))
 
   ;; Hammer Read with the same args 3× — should fire mechanical
   (let [obs {:tool/id   :tool/Read

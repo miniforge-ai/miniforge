@@ -147,10 +147,10 @@
                     sched/remove-pr-worktree!
                     (fn [_ _] (swap! calls conj :remove) (dag/ok {:removed "x"}))]
         (let [r (sched/with-pr-worktree
-                 "/some/repo" 42 sha-a
-                 (fn [{:keys [worktree-path sha]}]
-                   (swap! calls conj [:f worktree-path sha])
-                   :review-result))]
+                  "/some/repo" 42 sha-a
+                  (fn [{:keys [worktree-path sha]}]
+                    (swap! calls conj [:f worktree-path sha])
+                    :review-result))]
           (is (dag/ok? r))
           (is (= :review-result (get-in r [:data :result])))
           (is (= sha-a (get-in r [:data :sha])))
@@ -176,8 +176,8 @@
                     (fn [_ _] (swap! calls conj :remove) (dag/ok {}))]
         (is (thrown? RuntimeException
                      (sched/with-pr-worktree
-                      "/some/repo" 42 sha-a
-                      (fn [_] (throw (RuntimeException. "f boom"))))))
+                       "/some/repo" 42 sha-a
+                       (fn [_] (throw (RuntimeException. "f boom"))))))
         (is (= [:add :remove] @calls)
             "remove ran in the finally even though f threw")))))
 

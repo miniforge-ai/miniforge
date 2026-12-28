@@ -77,9 +77,9 @@
       (doseq [[key value] {"user.name" "Fixture" "user.email" "fixture@miniforge.ai" "commit.gpgsign" "false"}]
         (git "config" key value))
       (write! root "deps.edn" (pr-str {:paths ["components/example/src"]
-                                      :deps {'org.clojure/clojure {:mvn/version "1.12.0"}}
-                                      :aliases {:test {:extra-paths ["components/example/test"]}
-                                                :dev {:extra-paths ["components/example/test-resources"]}}}))
+                                       :deps {'org.clojure/clojure {:mvn/version "1.12.0"}}
+                                       :aliases {:test {:extra-paths ["components/example/test"]}
+                                                 :dev {:extra-paths ["components/example/test-resources"]}}}))
       (write! root source "(ns example.core)\n(defn value [] 0)\n")
       (write! root test "(ns example.core-test)\n")
       (write! root resource ":baseline")
@@ -98,7 +98,10 @@
                                (let [path (str (fs/path root (str variant ".json")))
                                      opts (assoc identity :variant variant :source (str (fs/cwd))
                                                  :checkout root :output path)]
-                                 (experiment/run-experiment! (mapcat (fn [[key value]] [(str "--" (name key)) value]) opts))
+                                 ;; The baseline's failure is expected. Printed, verify would count it as
+                                 ;; this suite's own.
+                                 (with-out-str
+                                   (experiment/run-experiment! (mapcat (fn [[key value]] [(str "--" (name key)) value]) opts)))
                                  (json/parse-string (slurp path) true))) ["baseline" "candidate"])
               [before after] receipts]
           (doseq [receipt receipts]

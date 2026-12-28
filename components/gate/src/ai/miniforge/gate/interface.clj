@@ -34,6 +34,7 @@
    ;; Require implementations for side effects
    [ai.miniforge.gate.syntax]
    [ai.miniforge.gate.lint]
+   [ai.miniforge.gate.load]
    [ai.miniforge.gate.format]
    [ai.miniforge.gate.test]
    [ai.miniforge.gate.policy]
@@ -96,6 +97,30 @@
    against the base every gate measures the change from, for files that
    base already had, read where the checkout is. Nil when there is none."
   git-change/base-diff)
+
+(def ^{:stratum 0} capsule-file-head
+  "(capsule-file-head ctx path max-bytes): at most MAX-BYTES plus one byte
+   of PATH in a governed CTX's capsule checkout, so a cut is detectable, or
+   nil when it is not a regular file that resolves inside the checkout or
+   cannot be read there (`git-change/capsule-file-head`)."
+  git-change/capsule-file-head)
+
+(def ^{:stratum 0} capsule-file-bytes
+  "(capsule-file-bytes ctx path max-bytes): the same read as
+   `capsule-file-head`, as the bytes PATH holds rather than their decoded
+   text, so a caller counts what was read (`git-change/capsule-file-bytes`)."
+  git-change/capsule-file-bytes)
+
+(def ^{:stratum 0} base64-head
+  "A POSIX sh read of at most $2 bytes of the file given as its last
+   argument, written in base64; it exits 0 only when head and base64 both
+   do (`git-change/base64-head`)."
+  git-change/base64-head)
+
+(def ^{:stratum 0} decode-base64
+  "(decode-base64 out): the bytes `base64-head`'s output encodes, or nil
+   when it does not decode (`git-change/decode-base64`)."
+  git-change/decode-base64)
 
 ;;------------------------------------------------------------------------------ Layer 0.5
 ;; Gate result predicates
@@ -251,8 +276,8 @@
             (if (passed? result)
               result
               (response/throw-anomaly! :anomalies.gate/validation-failed
-                                      (messages/system-t :gate/validation-failed)
-                                      {:errors (:errors result)})))))))
+                                       (messages/system-t :gate/validation-failed)
+                                       {:errors (:errors result)})))))))
    (response/create :gates)
    gate-kws))
 

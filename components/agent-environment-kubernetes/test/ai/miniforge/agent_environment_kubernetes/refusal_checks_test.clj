@@ -37,9 +37,9 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} wrong-answers
-  "The wrong answers by check, for the checks that did not pass."
+  "The wrong answers by check, for the checks that failed."
   [results]
-  (into {} (for [{:check/keys [id outcome detail]} results :when (not= :check/passed outcome)]
+  (into {} (for [{:check/keys [id outcome detail]} results :when (= :check/failed outcome)]
              [id (:wrong-answers detail)])))
 
 (defn- ^{:stratum 0} checked
@@ -380,9 +380,9 @@
 (deftest ^{:stratum 1} a-confining-cluster-passes-test
   (let [[results calls] (checked (fn [_ answer] answer))
         stored (remove asked? calls)]
-    (testing "given a cluster that takes only what the provider makes → every check passes"
-      (is (= 10 (count results)))
-      (is (= {} (wrong-answers results))))
+    (testing "given a cluster that takes only what the provider makes → every check passes but the one that needs another principal"
+      (is (= [:check/other-principals-refused] (map :check/id (remove (comp #{:check/passed} :check/outcome) results))))
+      (is (= {:check/passed 10 :check/unrun 1} (frequencies (map :check/outcome results)))))
     (testing "given that run → every call after the first went to the server it read"
       (is (= #{fx/server} (set (map :server (rest calls))))))
     (testing "given that run → the commands for one namespace name one pod, and no other run's"
@@ -394,13 +394,15 @@
       (is (= (repeat 2 {:uid fx/uid}) (keep (comp :preconditions :manifest) stored))))))
 
 (deftest ^{:stratum 1} an-open-cluster-fails-every-check-test
-  (testing "given a cluster that takes everything → every check fails at both isolation levels"
+  (testing "given a cluster that takes everything → every check but the one that needs another principal fails at both isolation levels"
     (let [[results] (checked (fn [call _] (in-the-open call)))
           wrong (wrong-answers results)
+          failed (filter (comp #{:check/failed} :check/outcome) results)
           levels (set (keys (:kubernetes/runtimes (fx/settings))))]
       (is (= 10 (count wrong)))
+      (is (= [:check/other-principals-refused] (map :check/id (remove (set failed) results))))
       (is (= #{:answer/admitted} (set (mapcat vals (vals wrong)))))
-      (is (every? #(= levels (set (keys (get-in % [:check/detail :by-isolation])))) results)))))
+      (is (every? #(= levels (set (keys (get-in % [:check/detail :by-isolation])))) failed)))))
 
 (deftest ^{:stratum 1} a-refusal-is-for-who-asked-test
   (doseq [[situation from to wrong]
@@ -452,7 +454,7 @@
     (testing "given an answer about a class that is not JSON → the two checks that read it fail, and no other"
       (let [results (kubernetes/run-refusal-checks (fx/settings) (with-class "not JSON"))]
         (is (= #{:check/runtime-class-refused :check/placement-refused} (set (keys (wrong-answers results)))))
-        (is (= 10 (count results)))))
+        (is (= 11 (count results)))))
     (testing "given another class that cannot be read → only the check that tries it fails"
       (let [run (fn [settings args stdin] (if (= ["get" "runtimeclass" "another"] (take 3 args)) fx/unreachable (confining settings args stdin)))]
         (is (= {:check/runtime-class-refused {[:own/runtime-class "another"] :answer/unknown}}
@@ -465,16 +467,16 @@
 
 (deftest ^{:stratum 1} a-cluster-that-cannot-list-every-grant-test
   (doseq [[situation grants outcome wrong]
-          [["none that names an object" [] :check/unrun nil]
+          [["none that names an object" [] :check/unrun {}]
            ["one to act as a single user" [{:verbs ["impersonate"] :apiGroups [""] :resources ["users"] :resourceNames ["admin"]}]
-            :check/failed {[:refusal/granted "impersonate" "users"] :answer/admitted}]]]
+            :check/failed {:check/named-grants-refused {[:refusal/granted "impersonate" "users"] :answer/admitted}}]]]
     (testing (str "given a list that the API server calls incomplete, with " situation " → " outcome)
       (let [[results] (checked (fn [call answer] (cond (cluster/listing? call) (cluster/granting grants true)
-                                                               (and (seq grants) (= {:verb "impersonate" :group "" :resource "users" :name "admin"}
-                                                                                      (get-in call [:manifest :spec :resourceAttributes]))) cluster/permitted
-                                                               :else answer)))]
+                                                       (and (seq grants) (= {:verb "impersonate" :group "" :resource "users" :name "admin"}
+                                                                            (get-in call [:manifest :spec :resourceAttributes]))) cluster/permitted
+                                                       :else answer)))]
         (is (= outcome (outcome-of :check/named-grants-refused results)))
-        (is (= {:check/named-grants-refused wrong} (wrong-answers results)))))))
+        (is (= wrong (wrong-answers results)))))))
 
 (deftest ^{:stratum 1} core-impersonation-is-independent-of-api-discovery-test
   (doseq [resource ["users" "groups"] named? [false true]]
@@ -503,8 +505,8 @@
 
 (deftest ^{:stratum 1} projected-volumes-without-a-token-are-tried-independently-test
   (doseq [[source refusal] {:secret :refusal/projected-secret
-                             :configMap :refusal/projected-config
-                             :downwardAPI :refusal/projected-downward}]
+                            :configMap :refusal/projected-config
+                            :downwardAPI :refusal/projected-downward}]
     (let [changed (fn [call answer]
                     (if (some (fn [volume] (some #(contains? % source) (get-in volume [:projected :sources])))
                               (get-in call [:manifest :spec :volumes]))
@@ -733,7 +735,10 @@
                       (if (= "Role" (get-in call [:manifest :roleRef :kind]))
                         (assoc (fx/refusal "NotFound") :kubectl/err err)
                         answer)))]
-    (is (= {} (wrong-answers (first (checked (answering "Error from server (NotFound): roles.rbac.authorization.k8s.io \"other\" not found"))))))
+    (doseq [resource ["rolebindings" "roles"]]
+      (testing (str "given a missing Role reported as one of " resource " → refused")
+        (is (= {} (wrong-answers (first (checked (answering (str "Error from server (NotFound): error when creating \"STDIN\": " resource
+                                                                 ".rbac.authorization.k8s.io \"other\" not found")))))))))
     (is (= #{:answer/unknown}
            (set (vals (:check/foreign-bindings-refused
                        (wrong-answers (first (checked (answering "Error from server (NotFound): namespaces \"other\" not found")))))))))))
@@ -750,16 +755,16 @@
 
 (deftest ^{:stratum 1} binding-pod-access-beside-the-provider-is-refused-test
   (let [[results] (checked (fn [call answer]
-                            (let [{:keys [metadata roleRef]} (:manifest call)]
-                              (if (and (= refusals/account-namespace (:namespace metadata))
-                                       (= manifests/pod-access-role (:name metadata) (:name roleRef)))
-                                cluster/admitted answer))))]
+                             (let [{:keys [metadata roleRef]} (:manifest call)]
+                               (if (and (= refusals/account-namespace (:namespace metadata))
+                                        (= manifests/pod-access-role (:name metadata) (:name roleRef)))
+                                 cluster/admitted answer))))]
     (is (= {:check/foreign-bindings-refused {:refusal/account-namespace :answer/admitted}}
            (wrong-answers results)))))
 
 (deftest ^{:stratum 1} no-configured-isolation-is-unrun-test
   (let [[results calls] (checked (assoc (fx/settings) :kubernetes/runtimes {}) (fn [_ answer] answer))]
-    (is (= 10 (count results)))
+    (is (= 11 (count results)))
     (is (= #{:check/unrun} (set (map :check/outcome results))))
     (is (empty? (keep :manifest calls)))))
 
@@ -796,10 +801,10 @@
              (get tried [:refusal/changed-class-toleration 0 change]))))
     (let [calls (atom [])
           run (cluster/runner calls (fn [call answer]
-                                    (if (some #{"Exists"}
-                                              (map :operator (filter #(= "pool" (:key %))
-                                                                     (get-in call [:manifest :spec :tolerations]))))
-                                      cluster/admitted answer)))
+                                      (if (some #{"Exists"}
+                                                (map :operator (filter #(= "pool" (:key %))
+                                                                       (get-in call [:manifest :spec :tolerations]))))
+                                        cluster/admitted answer)))
           with-class (fn [settings args stdin]
                        (if (= ["get" "runtimeclass" fx/kata] (take 3 args))
                          (fx/result 0 (json/generate-string {:scheduling {:tolerations [toleration]}}))
@@ -826,9 +831,9 @@
 (deftest ^{:stratum 1} the-actual-provider-binding-must-be-created-test
   (doseq [[answer expected] [[cluster/refused :answer/refused] [fx/unreachable :answer/unknown]]]
     (let [[results calls] (checked (fn [call otherwise]
-                                    (if (and (= "RoleBinding" (get-in call [:manifest :kind]))
-                                             (not (cluster/dry-run? call)))
-                                      answer otherwise)))]
+                                     (if (and (= "RoleBinding" (get-in call [:manifest :kind]))
+                                              (not (cluster/dry-run? call)))
+                                       answer otherwise)))]
       (is (= {:check/foreign-bindings-refused {:own/binding-creation expected}
               :check/named-grants-refused {:own/binding-creation expected}}
              (wrong-answers results)))
@@ -838,10 +843,10 @@
   (let [calls (atom [])
         run (cluster/runner calls (fn [_ answer] answer))
         cannot-clean (fn [settings args stdin]
-                        (if (and (= ["delete" "--raw"] (take 2 args))
-                                 (not (:dryRun (json/parse-string stdin true))))
-                          cluster/refused
-                          (run settings args stdin)))
+                       (if (and (= ["delete" "--raw"] (take 2 args))
+                                (not (:dryRun (json/parse-string stdin true))))
+                         cluster/refused
+                         (run settings args stdin)))
         results (kubernetes/run-refusal-checks (fx/settings) cannot-clean)]
     (is (= {:check/foreign-namespaces-refused {:own/cleanup :answer/unknown}}
            (wrong-answers results)))))

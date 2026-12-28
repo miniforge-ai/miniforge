@@ -163,10 +163,10 @@
   (testing "Monitor respects custom options"
     (let [bus (atom {})
           monitor (ci/create-ci-monitor
-                    (random-uuid) (random-uuid) (random-uuid) 1 "/tmp"
-                    :poll-interval-ms 5000
-                    :timeout-ms 60000
-                    :event-bus bus)]
+                   (random-uuid) (random-uuid) (random-uuid) 1 "/tmp"
+                   :poll-interval-ms 5000
+                   :timeout-ms 60000
+                   :event-bus bus)]
       (is (= 5000 (:poll-interval-ms @monitor)))
       (is (= 60000 (:timeout-ms @monitor)))
       (is (= bus (:event-bus @monitor))))))
@@ -174,7 +174,7 @@
 (deftest ^{:stratum 0} create-ci-monitor-defaults-test
   (testing "Monitor uses sensible defaults"
     (let [monitor (ci/create-ci-monitor
-                    (random-uuid) (random-uuid) (random-uuid) 1 "/tmp")]
+                   (random-uuid) (random-uuid) (random-uuid) 1 "/tmp")]
       (is (= 30000 (:poll-interval-ms @monitor)))
       (is (= 3600000 (:timeout-ms @monitor)))
       (is (nil? (:event-bus @monitor))))))
@@ -183,7 +183,7 @@
 (deftest ^{:stratum 0} stop-ci-monitor-test
   (testing "stop-ci-monitor sets running? to false"
     (let [monitor (ci/create-ci-monitor
-                    (random-uuid) (random-uuid) (random-uuid) 1 "/tmp")]
+                   (random-uuid) (random-uuid) (random-uuid) 1 "/tmp")]
       (swap! monitor assoc :running? true)
       (is (true? (:running? @monitor)))
       (ci/stop-ci-monitor monitor)
@@ -227,15 +227,19 @@
         (is (dag/ok? result))
         (is (vector? (:checks (:data result))))))))
 
-(deftest ^{:stratum 0} get-pr-checks-unparseable-output-test
-  (testing "get-pr-checks reports unparseable output as an error, not as no checks"
+(deftest ^{:stratum 0} test-unparseable-checks-output-is-an-error-not-no-checks
+  (testing "given gh checks output that is not JSON → an unparseable-output error
+            with only its size and the parser's position, not an empty list"
     (with-redefs [checks/run-gh-command
                   (fn [_args _path]
                     (dag/ok {:output "not valid json at all {{{"}))]
       (let [result (checks/get-pr-checks "/tmp/repo" 42)]
         (is (dag/err? result))
         (is (= :gh-output-unparseable (get-in result [:error :code])))
-        (is (some? (get-in result [:error :data :raw])))))))
+        (is (= {:bytes 25 :line 1} (dissoc (get-in result [:error :data]) :column)))
+        ;; Jackson releases differ: some give where the bad token `not`
+        ;; starts, others where they stopped reading it.
+        (is (contains? #{1 4} (get-in result [:error :data :column])))))))
 
 (deftest ^{:stratum 0} get-pr-checks-failure-propagates-test
   (testing "get-pr-checks propagates error when gh command fails"
@@ -264,8 +268,8 @@
                     (dag/ok {:checks [{:name "tests" :state "SUCCESS" :bucket "pass"}
                                       {:name "lint" :state "SUCCESS" :bucket "pass"}]}))]
       (let [monitor (ci/create-ci-monitor
-                      (random-uuid) (random-uuid) (random-uuid)
-                      42 "/tmp/repo")
+                     (random-uuid) (random-uuid) (random-uuid)
+                     42 "/tmp/repo")
             result (ci/poll-ci-status monitor nil)]
         (is (response/success? result))
         (is (= 2 (count (:passed (:checks result)))))
@@ -278,8 +282,8 @@
                     (dag/ok {:checks [{:name "tests" :state "FAILURE" :bucket "fail"}
                                       {:name "lint" :state "SUCCESS" :bucket "pass"}]}))]
       (let [monitor (ci/create-ci-monitor
-                      (random-uuid) (random-uuid) (random-uuid)
-                      42 "/tmp/repo")
+                     (random-uuid) (random-uuid) (random-uuid)
+                     42 "/tmp/repo")
             result (ci/poll-ci-status monitor nil)]
         (is (= :failure (:status result)))
         (is (= 1 (count (:failed (:checks result)))))))))
@@ -291,8 +295,8 @@
                     (dag/ok {:checks [{:name "tests" :state "QUEUED" :bucket "pending"}
                                       {:name "lint" :state "SUCCESS" :bucket "pass"}]}))]
       (let [monitor (ci/create-ci-monitor
-                      (random-uuid) (random-uuid) (random-uuid)
-                      42 "/tmp/repo")
+                     (random-uuid) (random-uuid) (random-uuid)
+                     42 "/tmp/repo")
             result (ci/poll-ci-status monitor nil)]
         (is (= :pending (:status result)))
         (is (nil? (:event result))
@@ -304,8 +308,8 @@
                   (fn [_path _pr]
                     (dag/ok {:checks []}))]
       (let [monitor (ci/create-ci-monitor
-                      (random-uuid) (random-uuid) (random-uuid)
-                      42 "/tmp/repo")
+                     (random-uuid) (random-uuid) (random-uuid)
+                     42 "/tmp/repo")
             result (ci/poll-ci-status monitor nil)]
         (is (= :unknown (:status result)))
         (is (nil? (:event result))
@@ -317,8 +321,8 @@
                   (fn [_path _pr]
                     (dag/err :gh-command-failed "connection refused"))]
       (let [monitor (ci/create-ci-monitor
-                      (random-uuid) (random-uuid) (random-uuid)
-                      42 "/tmp/repo")
+                     (random-uuid) (random-uuid) (random-uuid)
+                     42 "/tmp/repo")
             result (ci/poll-ci-status monitor nil)]
         (is (= :unknown (:status result)))
         (is (some? (:error result)))))))
@@ -329,8 +333,8 @@
                   (fn [_path _pr]
                     (dag/ok {:checks [{:name "tests" :state "QUEUED" :bucket "pending"}]}))]
       (let [monitor (ci/create-ci-monitor
-                      (random-uuid) (random-uuid) (random-uuid)
-                      42 "/tmp/repo")]
+                     (random-uuid) (random-uuid) (random-uuid)
+                     42 "/tmp/repo")]
         (ci/poll-ci-status monitor nil)
         (ci/poll-ci-status monitor nil)
         (ci/poll-ci-status monitor nil)
@@ -342,8 +346,8 @@
                   (fn [_path _pr]
                     (dag/ok {:checks [{:name "tests" :state "QUEUED" :bucket "pending"}]}))]
       (let [monitor (ci/create-ci-monitor
-                      (random-uuid) (random-uuid) (random-uuid)
-                      42 "/tmp/repo")]
+                     (random-uuid) (random-uuid) (random-uuid)
+                     42 "/tmp/repo")]
         (is (nil? (:last-poll @monitor)))
         (ci/poll-ci-status monitor nil)
         (is (inst? (:last-poll @monitor)))))))
@@ -354,8 +358,8 @@
                   (fn [_path _pr]
                     (dag/ok {:checks [{:name "tests" :state "SUCCESS" :bucket "pass"}]}))]
       (let [monitor (ci/create-ci-monitor
-                      (random-uuid) (random-uuid) (random-uuid)
-                      42 "/tmp/repo")]
+                     (random-uuid) (random-uuid) (random-uuid)
+                     42 "/tmp/repo")]
         (is (= :pending (:status @monitor)))
         (ci/poll-ci-status monitor nil)
         (is (response/success? @monitor))))))
@@ -368,8 +372,8 @@
                     (dag/ok {:checks [{:name "tests" :state "SUCCESS" :bucket "pass"}
                                       {:name "build" :state "SUCCESS" :bucket "pass"}]}))]
       (let [monitor (ci/create-ci-monitor
-                      (random-uuid) (random-uuid) (random-uuid)
-                      42 "/tmp/repo")
+                     (random-uuid) (random-uuid) (random-uuid)
+                     42 "/tmp/repo")
             result (ci/poll-ci-status monitor nil)]
         (is (some? (:event result))
             "Event should be generated for terminal status")
@@ -383,8 +387,8 @@
                     (dag/ok {:checks [{:name "tests" :state "FAILURE" :bucket "fail"}
                                       {:name "lint" :state "SUCCESS" :bucket "pass"}]}))]
       (let [monitor (ci/create-ci-monitor
-                      (random-uuid) (random-uuid) (random-uuid)
-                      42 "/tmp/repo")
+                     (random-uuid) (random-uuid) (random-uuid)
+                     42 "/tmp/repo")
             result (ci/poll-ci-status monitor nil)]
         (is (some? (:event result)))
         (is (= :pr/ci-failed (:event/type (:event result))))
@@ -398,8 +402,8 @@
                   (fn [_path _pr]
                     (dag/ok {:checks [{:name "tests" :state "QUEUED" :bucket "pending"}]}))]
       (let [monitor (ci/create-ci-monitor
-                      (random-uuid) (random-uuid) (random-uuid)
-                      42 "/tmp/repo")]
+                     (random-uuid) (random-uuid) (random-uuid)
+                     42 "/tmp/repo")]
         ;; First poll: pending -> pending
         (let [r1 (ci/poll-ci-status monitor nil)]
           (is (= :pending (:status r1)))
@@ -415,8 +419,8 @@
                   (fn [_path _pr]
                     (dag/err :gh-command-failed "timeout"))]
       (let [monitor (ci/create-ci-monitor
-                      (random-uuid) (random-uuid) (random-uuid)
-                      42 "/tmp/repo")
+                     (random-uuid) (random-uuid) (random-uuid)
+                     42 "/tmp/repo")
             result (ci/poll-ci-status monitor nil)]
         (is (= :unknown (:status result)))
         (is (nil? (:event result))
@@ -428,8 +432,8 @@
                   (fn [_path _pr]
                     (dag/ok {:checks [{:name "optional" :state "NEUTRAL" :bucket "skipping"}]}))]
       (let [monitor (ci/create-ci-monitor
-                      (random-uuid) (random-uuid) (random-uuid)
-                      42 "/tmp/repo")
+                     (random-uuid) (random-uuid) (random-uuid)
+                     42 "/tmp/repo")
             result (ci/poll-ci-status monitor nil)]
         ;; :neutral is terminal, so an event is generated
         ;; Since it's not :success, it maps to ci-failed
@@ -444,8 +448,8 @@
                                       {:name "integration" :state "FAILURE" :bucket "fail"}
                                       {:name "lint" :state "SUCCESS" :bucket "pass"}]}))]
       (let [monitor (ci/create-ci-monitor
-                      (random-uuid) (random-uuid) (random-uuid)
-                      42 "/tmp/repo")
+                     (random-uuid) (random-uuid) (random-uuid)
+                     42 "/tmp/repo")
             result (ci/poll-ci-status monitor nil)
             logs (:ci/logs (:event result))]
         (is (string? logs))
@@ -464,9 +468,9 @@
   (testing "Monitor retries after transient failures and eventually succeeds"
     (let [call-count (atom 0)
           monitor (ci/create-ci-monitor
-                    (random-uuid) (random-uuid) (random-uuid) 42 "/tmp/repo"
-                    :poll-interval-ms 1
-                    :timeout-ms 5000)]
+                   (random-uuid) (random-uuid) (random-uuid) 42 "/tmp/repo"
+                   :poll-interval-ms 1
+                   :timeout-ms 5000)]
       (with-redefs [checks/get-pr-checks
                     (fn [_path _pr]
                       (let [n (swap! call-count inc)]
@@ -485,9 +489,9 @@
   (testing "Monitor retries transient errors but stops at genuine CI failure"
     (let [call-count (atom 0)
           monitor (ci/create-ci-monitor
-                    (random-uuid) (random-uuid) (random-uuid) 42 "/tmp/repo"
-                    :poll-interval-ms 1
-                    :timeout-ms 5000)]
+                   (random-uuid) (random-uuid) (random-uuid) 42 "/tmp/repo"
+                   :poll-interval-ms 1
+                   :timeout-ms 5000)]
       (with-redefs [checks/get-pr-checks
                     (fn [_path _pr]
                       (let [n (swap! call-count inc)]
@@ -505,9 +509,9 @@
 (deftest ^{:stratum 0} run-ci-monitor-timeout-with-pending-checks-test
   (testing "Monitor times out when checks stay pending indefinitely"
     (let [monitor (ci/create-ci-monitor
-                    (random-uuid) (random-uuid) (random-uuid) 42 "/tmp/repo"
-                    :poll-interval-ms 1
-                    :timeout-ms 50)]
+                   (random-uuid) (random-uuid) (random-uuid) 42 "/tmp/repo"
+                   :poll-interval-ms 1
+                   :timeout-ms 50)]
       (with-redefs [checks/get-pr-checks
                     (fn [_path _pr]
                       (dag/ok {:checks [{:name "tests" :state "QUEUED" :bucket "pending"}]}))]
@@ -520,9 +524,9 @@
 (deftest ^{:stratum 0} run-ci-monitor-timeout-with-persistent-errors-test
   (testing "Monitor times out when gh command keeps failing"
     (let [monitor (ci/create-ci-monitor
-                    (random-uuid) (random-uuid) (random-uuid) 42 "/tmp/repo"
-                    :poll-interval-ms 1
-                    :timeout-ms 50)]
+                   (random-uuid) (random-uuid) (random-uuid) 42 "/tmp/repo"
+                   :poll-interval-ms 1
+                   :timeout-ms 50)]
       (with-redefs [checks/get-pr-checks
                     (fn [_path _pr]
                       (dag/err :gh-command-failed "network unreachable"))]
@@ -533,9 +537,9 @@
 (deftest ^{:stratum 0} run-ci-monitor-timeout-sets-monitor-status-test
   (testing "Timeout sets monitor atom status to :timed-out"
     (let [monitor (ci/create-ci-monitor
-                    (random-uuid) (random-uuid) (random-uuid) 42 "/tmp/repo"
-                    :poll-interval-ms 1
-                    :timeout-ms 30)]
+                   (random-uuid) (random-uuid) (random-uuid) 42 "/tmp/repo"
+                   :poll-interval-ms 1
+                   :timeout-ms 30)]
       (with-redefs [checks/get-pr-checks
                     (fn [_path _pr]
                       (dag/ok {:checks [{:name "tests" :state "QUEUED" :bucket "pending"}]}))]
@@ -546,9 +550,9 @@
 (deftest ^{:stratum 0} run-ci-monitor-success-completes-immediately-test
   (testing "Monitor completes immediately when first poll shows success"
     (let [monitor (ci/create-ci-monitor
-                    (random-uuid) (random-uuid) (random-uuid) 42 "/tmp/repo"
-                    :poll-interval-ms 1
-                    :timeout-ms 5000)]
+                   (random-uuid) (random-uuid) (random-uuid) 42 "/tmp/repo"
+                   :poll-interval-ms 1
+                   :timeout-ms 5000)]
       (with-redefs [checks/get-pr-checks
                     (fn [_path _pr]
                       (dag/ok {:checks [{:name "tests" :state "SUCCESS" :bucket "pass"}]}))]
@@ -559,9 +563,9 @@
 (deftest ^{:stratum 0} run-ci-monitor-failure-completes-immediately-test
   (testing "Monitor completes immediately when first poll shows failure"
     (let [monitor (ci/create-ci-monitor
-                    (random-uuid) (random-uuid) (random-uuid) 42 "/tmp/repo"
-                    :poll-interval-ms 1
-                    :timeout-ms 5000)]
+                   (random-uuid) (random-uuid) (random-uuid) 42 "/tmp/repo"
+                   :poll-interval-ms 1
+                   :timeout-ms 5000)]
       (with-redefs [checks/get-pr-checks
                     (fn [_path _pr]
                       (dag/ok {:checks [{:name "tests" :state "FAILURE" :bucket "fail"}]}))]
@@ -575,9 +579,9 @@
     (let [poll-results (atom [])
           call-count (atom 0)
           monitor (ci/create-ci-monitor
-                    (random-uuid) (random-uuid) (random-uuid) 42 "/tmp/repo"
-                    :poll-interval-ms 1
-                    :timeout-ms 5000)]
+                   (random-uuid) (random-uuid) (random-uuid) 42 "/tmp/repo"
+                   :poll-interval-ms 1
+                   :timeout-ms 5000)]
       (with-redefs [checks/get-pr-checks
                     (fn [_path _pr]
                       (let [n (swap! call-count inc)]
@@ -585,7 +589,7 @@
                           (dag/ok {:checks [{:name "tests" :state "QUEUED" :bucket "pending"}]})
                           (dag/ok {:checks [{:name "tests" :state "SUCCESS" :bucket "pass"}]}))))]
         (ci/run-ci-monitor monitor nil
-                          :on-poll (fn [r] (swap! poll-results conj r)))
+                           :on-poll (fn [r] (swap! poll-results conj r)))
         (is (>= (count @poll-results) 3)
             "on-poll should be called for each poll cycle")
         (is (response/success? (last @poll-results))
@@ -595,14 +599,14 @@
   (testing "on-complete callback is invoked with final result"
     (let [complete-result (atom nil)
           monitor (ci/create-ci-monitor
-                    (random-uuid) (random-uuid) (random-uuid) 42 "/tmp/repo"
-                    :poll-interval-ms 1
-                    :timeout-ms 5000)]
+                   (random-uuid) (random-uuid) (random-uuid) 42 "/tmp/repo"
+                   :poll-interval-ms 1
+                   :timeout-ms 5000)]
       (with-redefs [checks/get-pr-checks
                     (fn [_path _pr]
                       (dag/ok {:checks [{:name "tests" :state "SUCCESS" :bucket "pass"}]}))]
         (ci/run-ci-monitor monitor nil
-                          :on-complete (fn [r] (reset! complete-result r)))
+                           :on-complete (fn [r] (reset! complete-result r)))
         (is (some? @complete-result))
         (is (response/success? @complete-result))))))
 
@@ -611,10 +615,10 @@
   (testing "Terminal status event is published to the event bus"
     (let [bus (events/create-event-bus)
           monitor (ci/create-ci-monitor
-                    (random-uuid) (random-uuid) (random-uuid) 42 "/tmp/repo"
-                    :poll-interval-ms 1
-                    :timeout-ms 5000
-                    :event-bus bus)]
+                   (random-uuid) (random-uuid) (random-uuid) 42 "/tmp/repo"
+                   :poll-interval-ms 1
+                   :timeout-ms 5000
+                   :event-bus bus)]
       (with-redefs [checks/get-pr-checks
                     (fn [_path _pr]
                       (dag/ok {:checks [{:name "tests" :state "SUCCESS" :bucket "pass"}]}))]
@@ -626,10 +630,10 @@
   (testing "CI failure event is published to the event bus"
     (let [bus (events/create-event-bus)
           monitor (ci/create-ci-monitor
-                    (random-uuid) (random-uuid) (random-uuid) 42 "/tmp/repo"
-                    :poll-interval-ms 1
-                    :timeout-ms 5000
-                    :event-bus bus)]
+                   (random-uuid) (random-uuid) (random-uuid) 42 "/tmp/repo"
+                   :poll-interval-ms 1
+                   :timeout-ms 5000
+                   :event-bus bus)]
       (with-redefs [checks/get-pr-checks
                     (fn [_path _pr]
                       (dag/ok {:checks [{:name "tests" :state "FAILURE" :bucket "fail"}]}))]
@@ -641,10 +645,10 @@
   (testing "No terminal event is published when monitor times out"
     (let [bus (events/create-event-bus)
           monitor (ci/create-ci-monitor
-                    (random-uuid) (random-uuid) (random-uuid) 42 "/tmp/repo"
-                    :poll-interval-ms 1
-                    :timeout-ms 50
-                    :event-bus bus)]
+                   (random-uuid) (random-uuid) (random-uuid) 42 "/tmp/repo"
+                   :poll-interval-ms 1
+                   :timeout-ms 50
+                   :event-bus bus)]
       (with-redefs [checks/get-pr-checks
                     (fn [_path _pr]
                       (dag/ok {:checks [{:name "tests" :state "QUEUED" :bucket "pending"}]}))]
@@ -656,9 +660,9 @@
 (deftest ^{:stratum 0} run-ci-monitor-sets-started-at-test
   (testing "run-ci-monitor sets :started-at timestamp"
     (let [monitor (ci/create-ci-monitor
-                    (random-uuid) (random-uuid) (random-uuid) 42 "/tmp/repo"
-                    :poll-interval-ms 1
-                    :timeout-ms 5000)]
+                   (random-uuid) (random-uuid) (random-uuid) 42 "/tmp/repo"
+                   :poll-interval-ms 1
+                   :timeout-ms 5000)]
       (is (nil? (:started-at @monitor)))
       (with-redefs [checks/get-pr-checks
                     (fn [_path _pr]
@@ -669,9 +673,9 @@
 (deftest ^{:stratum 0} run-ci-monitor-running-false-after-completion-test
   (testing "Monitor is not running after completion"
     (let [monitor (ci/create-ci-monitor
-                    (random-uuid) (random-uuid) (random-uuid) 42 "/tmp/repo"
-                    :poll-interval-ms 1
-                    :timeout-ms 5000)]
+                   (random-uuid) (random-uuid) (random-uuid) 42 "/tmp/repo"
+                   :poll-interval-ms 1
+                   :timeout-ms 5000)]
       (with-redefs [checks/get-pr-checks
                     (fn [_path _pr]
                       (dag/ok {:checks [{:name "tests" :state "SUCCESS" :bucket "pass"}]}))]
@@ -688,25 +692,6 @@
                                               {:name "deploy" :bucket "fail"
                                                :link "https://dash.cloudflare.com/x/builds/y"}])))
         (is (zero? @calls))))))
-
-;------------------------------------------------------------------------------ get-pr-status
-(deftest ^{:stratum 0} get-pr-status-success-test
-  (testing "get-pr-status returns raw output on success"
-    (let [json-output "{\"state\":\"OPEN\",\"mergeable\":\"MERGEABLE\"}"]
-      (with-redefs [checks/run-gh-command
-                    (fn [_args _path]
-                      (dag/ok {:output json-output}))]
-        (let [result (checks/get-pr-status "/tmp/repo" 42)]
-          (is (dag/ok? result))
-          (is (= json-output (:raw (:data result)))))))))
-
-(deftest ^{:stratum 0} get-pr-status-failure-test
-  (testing "get-pr-status propagates error on failure"
-    (with-redefs [checks/run-gh-command
-                  (fn [_args _path]
-                    (dag/err :gh-command-failed "not found"))]
-      (let [result (checks/get-pr-status "/tmp/repo" 999)]
-        (is (dag/err? result))))))
 
 ;------------------------------------------------------------------------------ Failure while other checks run
 (deftest ^{:stratum 0} failure-waits-for-logs-while-checks-run-test

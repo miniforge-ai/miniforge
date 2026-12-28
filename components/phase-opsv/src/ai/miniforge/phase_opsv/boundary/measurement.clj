@@ -36,7 +36,7 @@
     (not (within-size? request response)) (window/invalid-response)
     (not (m/validate schema/RangeResponse response)) (window/invalid-response)
     :else (try+ (window/decode request response)
-            (catch Exception _ (window/invalid-response)))))
+                (catch Exception _ (window/invalid-response)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

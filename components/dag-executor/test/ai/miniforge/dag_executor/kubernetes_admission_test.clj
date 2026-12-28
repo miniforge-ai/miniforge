@@ -45,12 +45,13 @@
   {:pod-owner-unconfirmed [[["metadata" "ownerReferences" 0 "uid"] "replacement-job"]
                            [["metadata" "namespace"] "another-namespace"]
                            [["metadata" "uid"] ::missing]]
-   :pod-token-unconfirmed [[["spec" "automountServiceAccountToken"] ::missing]
-                           [["spec" "automountServiceAccountToken"] nil]
-                           [["spec" "automountServiceAccountToken"] true]
-                           [["spec" "automountServiceAccountToken"] "false"]
-                           [["spec" "volumes"] [(pods/token-volume)]]
-                           [["spec" "volumes"] [{"projected" {"sources" nil}}]]]})
+   :pod-token-unconfirmed (into [[["spec" "automountServiceAccountToken"] ::missing]
+                                 [["spec" "automountServiceAccountToken"] nil]
+                                 [["spec" "automountServiceAccountToken"] true]
+                                 [["spec" "automountServiceAccountToken"] "false"]
+                                 [["spec" "volumes"] [(pods/token-volume)]]
+                                 [["spec" "volumes"] [{"projected" {"sources" nil}}]]]
+                                (for [[key items] pods/secret-placements] [["spec" key] items]))})
 
 (defn- ^{:stratum 0} altered [pod [path value]]
   (if (= ::missing value)

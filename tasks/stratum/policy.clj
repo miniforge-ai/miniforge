@@ -34,6 +34,17 @@
   "The offline tasks must run without resolving the workspace dependency graph."
   "tasks/stratum/bb.edn")
 
+(def ^{:stratum 0} tool-file
+  "The pinned tool starts without the workspace's dependencies."
+  "tasks/stratum/tool.edn")
+
+(def ^{:stratum 0} tool-root
+  "Babashka caches resolved dependencies by their root. One root for all
+   checkouts lets them share the pinned tool's entry, so a fresh checkout
+   does not start Java to resolve it again. The tool has no relative
+   dependency, so the root's content does not matter."
+  "/")
+
 (def ^{:stratum 0} entry
   "The pinned tool exports its CLI through this Polylith interface."
   ["-m" "stratum-lint.interface"])
@@ -74,7 +85,7 @@
         spec {:deps {'io.github.miniforge-ai/stratum-lint dep}}]
     (if (some? socket)
       ["bb" "--config" task-file "check" socket]
-      (into ["bb" "-Sdeps" (pr-str spec)] entry))))
+      (into ["bb" "--config" tool-file "--deps-root" tool-root "-Sdeps" (pr-str spec)] entry))))
 
 (defn ^{:stratum 1} checked-result [socket {:keys [exit out] :as process}]
   ;; Babashka itself exits 1 if it cannot load the client task.

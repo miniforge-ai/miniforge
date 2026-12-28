@@ -151,7 +151,7 @@
       (is (not (:valid? result)))
       (is (seq (:violations result)))
       (let [missing-violation (first (filter #(= :missing-dependency (:type %))
-                                            (:violations result)))]
+                                             (:violations result)))]
         (is missing-violation)
         (is (= "pack-x" (:pack-id missing-violation)))
         (is (= "nonexistent-pack" (:missing-dep missing-violation)))))))
@@ -164,15 +164,15 @@
                 :pack/description "Test"
                 :pack/author "test"
                 :pack/extends [{:pack-id "missing-1"}
-                              {:pack-id "missing-2"}
-                              {:pack-id "missing-3"}]
+                               {:pack-id "missing-2"}
+                               {:pack-id "missing-3"}]
                 :pack/categories []
                 :pack/rules []
                 :pack/created-at (java.time.Instant/now)
                 :pack/updated-at (java.time.Instant/now)}
           result (sut/validate-pack-dependencies [pack])
           missing-violations (filter #(= :missing-dependency (:type %))
-                                    (:violations result))]
+                                     (:violations result))]
 
       (is (not (:valid? result)))
       (is (= 3 (count missing-violations)))

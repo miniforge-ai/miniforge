@@ -10,4 +10,5 @@
   :checkpoint-branch/move-failed "git branch -f {branch} {sha} failed"
   :anomaly/max-redirects-exceeded "Redirect cycle limit exceeded ({max-redirects} redirects)"
   :trigger/defaults-invalid "{resource} :trigger/defaults fails its schema: {errors}"
-  :trigger/defaults-unreadable "{resource} is not a readable EDN map holding :trigger/defaults: {reason}"}}
+  :trigger/defaults-unreadable "{resource} is not a readable EDN map holding :trigger/defaults: {reason}"
+  :runner/defaults-invalid "{resource} :runner/defaults fails its schema: {errors}"}}

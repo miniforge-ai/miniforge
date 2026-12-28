@@ -270,7 +270,8 @@
 
 (deftest ^{:stratum 2} reviewer-has-no-write-path-test
   (testing "the reviewer inspects only: native and MCP writes and Bash are refused"
-    (doseq [tool ["Write" "Edit" "MultiEdit" "Bash" "mcp__context__context_write"]]
+    (doseq [tool ["Write" "Edit" "MultiEdit" "Bash" "mcp__context__context_write"
+                  "mcp__context__context_edit"]]
       (is (= "deny" (decision :reviewer tool {})) tool))
     (is (= "allow" (decision :reviewer "mcp__context__context_read" {:path "x.clj"})))))
 
@@ -296,6 +297,7 @@
     (doseq [[role tool input] [[:releaser "Read" {:file_path "/work/repo/src/a.clj"}]
                                [:implementer "Write" {:file_path "/work/repo/src/b.clj"}]
                                [:implementer "mcp__context__context_write" {:path "src/c.clj"}]
+                               [:implementer "mcp__context__context_edit" {:path "src/c.clj"}]
                                [:releaser "Grep" {:path "/work/repo" :glob "*.clj"}]
                                [:implementer "Write" {:file_path "/work/repo/.miniforge/implement.edn"}]]]
       (is (= "allow" (decision role tool input)) (str tool " " input))))
@@ -305,6 +307,8 @@
                                [:releaser "Read" {:file_path "/work/repo/../other/x"}]
                                [:implementer "Write" {:file_path "/work/repo/.git/hooks/pre-commit"}]
                                [:implementer "mcp__context__context_write" {:path "../escape.clj"}]
+                               [:implementer "mcp__context__context_edit" {:path "../escape.clj"}]
+                               [:implementer "mcp__context__context_edit" {:path ".mcp.json"}]
                                [:implementer "Write" {:file_path "/work/repo/.claude/settings.local.json"}]
                                [:implementer "Edit" {:file_path "/work/repo/.mcp.json"}]
                                [:releaser "Glob" {:pattern "/etc/**"}]

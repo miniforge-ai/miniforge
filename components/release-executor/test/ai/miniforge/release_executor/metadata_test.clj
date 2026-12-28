@@ -18,6 +18,7 @@
 (ns ai.miniforge.release-executor.metadata-test
   (:require
    [ai.miniforge.release-executor.metadata :as metadata]
+   [ai.miniforge.release-executor.review-fixtures :as fixtures]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]))
 
@@ -74,31 +75,54 @@
       (is (str/includes? body "✅ tests"))
       (is (str/includes? body "✅ security")))))
 
-(deftest ^{:stratum 0} format-known-issues-renders-structured-warnings-test
+(deftest ^{:stratum 0} format-review-findings-renders-structured-warnings-test
   (testing "structured warning maps render as `file:line` — description"
-    (let [out (metadata/format-known-issues
-               [{:severity :warning :file "src/a.clj" :line 12 :description "magic number"}
-                {:severity :nit :description "missing docstring"}])]
+    (let [out (metadata/format-review-findings
+               {:review/warnings
+                [{:severity :warning :file "src/a.clj" :line 12 :description "magic number"}
+                 {:severity :nit :description "missing docstring"}]})]
       (is (str/includes? out "Known issues"))
       (is (str/includes? out "2 unresolved non-blocking issue"))
       (is (str/includes? out "`src/a.clj:12` — magic number"))
       (is (str/includes? out "missing docstring")))))
 
-(deftest ^{:stratum 0} format-known-issues-renders-legacy-string-warnings-test
+(deftest ^{:stratum 0} format-review-findings-renders-legacy-string-warnings-test
   (testing "legacy string warnings (the production :review/warnings shape) render
             verbatim — they must NOT collapse to empty bullets"
-    (let [out (metadata/format-known-issues
-               ["prefer a named constant" "extract this into a helper"])]
+    (let [out (metadata/format-review-findings
+               {:review/warnings ["prefer a named constant" "extract this into a helper"]})]
       (is (str/includes? out "2 unresolved non-blocking issue"))
       (is (str/includes? out "- prefer a named constant"))
       (is (str/includes? out "- extract this into a helper"))
       ;; regression guard: no empty bullet items
       (is (not (re-find #"(?m)^-\s*$" out))))))
 
-(deftest ^{:stratum 0} format-known-issues-empty-test
-  (testing "nil/empty warnings → nil (no section)"
-    (is (nil? (metadata/format-known-issues [])))
-    (is (nil? (metadata/format-known-issues nil)))))
+(deftest ^{:stratum 0} format-review-findings-empty-test
+  (testing "a review with no findings → nil (no section)"
+    (is (nil? (metadata/format-review-findings {:review/warnings []
+                                                :review/out-of-scope-observations []})))
+    (is (nil? (metadata/format-review-findings {})))
+    (is (nil? (metadata/format-review-findings nil)))))
+
+(deftest ^{:stratum 0} format-review-findings-renders-out-of-scope-findings-test
+  (testing "given known issues and a blocking finding on an unchanged file → its
+            own list, after the known issues"
+    (let [out (metadata/format-review-findings
+               {:review/warnings ["prefer a named constant"]
+                :review/out-of-scope-observations
+                [(fixtures/blocking-finding "src/caller.clj" 3 "calls the old arity")]})]
+      (is (str/includes? out "### Blocking findings in unchanged files"))
+      (is (str/includes? out "1 blocking issue(s) in files this change does not touch"))
+      (is (str/includes? out "- `src/caller.clj:3` — calls the old arity"))
+      (is (< (str/index-of out "Known issues")
+             (str/index-of out "Blocking findings in unchanged files")))))
+  (testing "given only blocking findings on unchanged files → that list alone"
+    (let [out (metadata/format-review-findings
+               {:review/warnings []
+                :review/out-of-scope-observations
+                [(fixtures/blocking-finding "src/caller.clj" 3 "calls the old arity")]})]
+      (is (str/starts-with? out "### Blocking findings in unchanged files"))
+      (is (not (str/includes? out "Known issues"))))))
 
 (deftest ^{:stratum 0} fallback-release-metadata-with-structured-warnings-test
   (testing "structured warnings surface as known-issues in the PR body, with file:line"
@@ -126,6 +150,19 @@
           body (:release/pr-body result)]
       (is (str/includes? body "Known issues"))
       (is (str/includes? body "- prefer a named constant")))))
+
+(deftest ^{:stratum 0} fallback-release-metadata-with-out-of-scope-findings-only-test
+  (testing "given a review artifact with only out-of-scope findings and no
+            summary → the body still has its review section"
+    (let [review-artifact {:review/out-of-scope-observations
+                           [(fixtures/blocking-finding "src/caller.clj" 3 "calls the old arity")]}
+          result (metadata/fallback-release-metadata
+                  "Add feature"
+                  [{:code/files [{:path "src/a.clj" :action :modify}]}]
+                  {:review-artifacts [review-artifact]})
+          body (:release/pr-body result)]
+      (is (str/includes? body "## Review"))
+      (is (str/includes? body "- `src/caller.clj:3` — calls the old arity")))))
 
 (deftest ^{:stratum 0} fallback-release-metadata-with-failed-gates
   (testing "fallback metadata shows failed gate status correctly"

@@ -156,12 +156,15 @@
     (is (nil? (runner/publish-event! {} {:event/type :test})))))
 
 ;; ---------------------------------------------------------------------------- terminal-state?
-(deftest ^{:stratum 0} terminal-state-test
-  (testing "completed and failed are terminal"
+(deftest ^{:stratum 0} test-a-run-that-has-ended-is-terminal
+  (testing "given a completed or a failed run → terminal"
     (is (true? (runner/terminal-state? {:execution/status :completed})))
     (is (true? (runner/terminal-state? {:execution/status :failed}))))
 
-  (testing "running is not terminal"
+  (testing "given a run completed with warnings → terminal: the run has ended"
+    (is (true? (runner/terminal-state? {:execution/status :completed-with-warnings}))))
+
+  (testing "given a running run → not terminal"
     (is (false? (runner/terminal-state? {:execution/status :running})))))
 
 ;; ---------------------------------------------------------------------------- handle-empty-pipeline
@@ -233,8 +236,8 @@
 (deftest ^{:stratum 1} extract-output-falls-back-to-pipeline-phase-order-test
   (testing "extract-output chooses the last recorded phase using workflow pipeline order"
     (let [ctx {:execution/workflow {:workflow/pipeline [{:phase runner-test-plan}
-                                                       {:phase runner-test-implement}
-                                                       {:phase runner-test-done}]}
+                                                        {:phase runner-test-implement}
+                                                        {:phase runner-test-done}]}
                :execution/artifacts []
                :execution/phase-results {runner-test-done {:phase/status :succeeded}
                                          runner-test-plan {:phase/status :succeeded}}
@@ -268,7 +271,7 @@
               :workflow/version "1.0.0"
               :workflow/pipeline [{:phase runner-test-done}]}
           result (runner/run-pipeline wf {:task "Test"}
-                   {:skip-lifecycle-events true})]
+                                      {:skip-lifecycle-events true})]
       (is (= :completed (:execution/status result))))))
 
 (deftest ^{:stratum 1} run-pipeline-custom-control-state-test
@@ -278,7 +281,7 @@
               :workflow/pipeline [{:phase runner-test-done}]}
           cs (atom {:paused false :stopped false :adjustments {}})
           result (runner/run-pipeline wf {:task "Test"}
-                   {:control-state cs})]
+                                      {:control-state cs})]
       (is (= :completed (:execution/status result))))))
 
 (deftest ^{:stratum 1} run-pipeline-completed-with-warnings-test
@@ -313,11 +316,11 @@
           dag-result {:artifacts []
                       :metrics {:tokens 0 :cost-usd 0.0}}
           result #_{:clj-kondo/ignore [:invalid-arity]}
-                 (execution-dag/apply-dag-success context
-                                                  dag-result
-                                                  pipeline
-                                                  ctx/transition-to-completed
-                                                  ctx/transition-to-failed)]
+          (execution-dag/apply-dag-success context
+                                           dag-result
+                                           pipeline
+                                           ctx/transition-to-completed
+                                           ctx/transition-to-failed)]
       (is (= :running (:execution/status result)))
       ;; The fast path skips the next phase only when it is :implement
       ;; (dag-success-next-phase-test); this pipeline's next phase runs.
@@ -541,9 +544,9 @@
           dag-result {:artifacts []
                       :metrics dag-success-fixture-metrics}
           result #_{:clj-kondo/ignore [:invalid-arity]}
-                 (execution-dag/apply-dag-success context dag-result nil
-                                                  ctx/transition-to-completed
-                                                  ctx/transition-to-failed)]
+          (execution-dag/apply-dag-success context dag-result nil
+                                           ctx/transition-to-completed
+                                           ctx/transition-to-failed)]
       (is (= (:tokens dag-success-fixture-metrics)
              (get-in result [:execution/metrics :tokens])))
       (is (= (:cost-usd dag-success-fixture-metrics)

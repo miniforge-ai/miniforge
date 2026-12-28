@@ -40,9 +40,9 @@
           server (Object.)
           stopped (doto (promise) (deliver true))]
       (with-redefs [http/run-server (fn [handler transport]
-                                     (reset! options transport)
-                                     (is (= 204 (:status (handler {:request-method :get :uri "/v1/health/live"}))))
-                                     server)
+                                      (reset! options transport)
+                                      (is (= 204 (:status (handler {:request-method :get :uri "/v1/health/live"}))))
+                                      server)
                     http/server-port (constantly 45678)
                     http/server-stop! (fn [instance opts] (swap! stops conj [instance opts]) stopped)]
         (let [bound (listener/start! {} (source settings))]

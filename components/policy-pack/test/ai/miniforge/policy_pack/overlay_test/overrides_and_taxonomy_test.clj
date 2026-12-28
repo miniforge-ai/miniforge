@@ -29,8 +29,8 @@
 (deftest ^{:stratum 0} overlay-overrides-severity-test
   (testing "override changes rule severity"
     (let [overlay (fixtures/make-pack "overlay" []
-                             :extends [{:pack-id "base"}]
-                             :overrides [{:rule/id :test/rule-a :rule/severity :critical}])
+                                      :extends [{:pack-id "base"}]
+                                      :overrides [{:rule/id :test/rule-a :rule/severity :critical}])
           result  (loader/resolve-overlay overlay {"base" fixtures/base-pack})]
       (is (true? (:success? result)))
       (let [rule-a (first (filter #(= :test/rule-a (:rule/id %))
@@ -40,8 +40,8 @@
 (deftest ^{:stratum 0} overlay-overrides-enabled-test
   (testing "override disables a rule"
     (let [overlay (fixtures/make-pack "overlay" []
-                             :extends [{:pack-id "base"}]
-                             :overrides [{:rule/id :test/rule-b :rule/enabled? false}])
+                                      :extends [{:pack-id "base"}]
+                                      :overrides [{:rule/id :test/rule-b :rule/enabled? false}])
           result  (loader/resolve-overlay overlay {"base" fixtures/base-pack})]
       (is (true? (:success? result)))
       (let [rule-b (first (filter #(= :test/rule-b (:rule/id %))
@@ -51,7 +51,7 @@
 (deftest ^{:stratum 0} overlay-inherits-taxonomy-ref-test
   (testing "overlay inherits taxonomy-ref from base pack"
     (let [overlay (fixtures/make-pack "overlay" []
-                             :extends [{:pack-id "base"}])
+                                      :extends [{:pack-id "base"}])
           result  (loader/resolve-overlay overlay {"base" fixtures/base-pack})]
       (is (true? (:success? result)))
       (is (= :miniforge/dewey
@@ -60,10 +60,10 @@
 (deftest ^{:stratum 0} overlay-conflicting-taxonomy-ref-fails-test
   (testing "overlay fails when taxonomy refs conflict"
     (let [other-pack (fixtures/make-pack "other" []
-                                :taxonomy-ref {:taxonomy/id :acme/taxonomy
-                                               :taxonomy/min-version "1.0.0"})
+                                         :taxonomy-ref {:taxonomy/id :acme/taxonomy
+                                                        :taxonomy/min-version "1.0.0"})
           overlay    (fixtures/make-pack "overlay" []
-                                :extends [{:pack-id "base"} {:pack-id "other"}])
+                                         :extends [{:pack-id "base"} {:pack-id "other"}])
           result     (loader/resolve-overlay overlay {"base" fixtures/base-pack "other" other-pack})]
       (is (false? (:success? result)))
       (is (some #(re-find #"[Cc]onflicting" %) (:errors result))))))

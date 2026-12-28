@@ -37,7 +37,7 @@
           waits (atom [])
           limits (assoc fixtures/limits :lock/timeout-ms handshake-budget-ms)
           overrides (assoc (denial/overrides mode observed)
-                            #'protocol/await? (partial denial/record-wait! waits protocol/await?))]
+                           #'protocol/await? (partial denial/record-wait! waits protocol/await?))]
       (try+
         (is (false? (with-redefs-fn overrides
                       #(lock/check! (fs/real-path root) (fixtures/require-peer!) limits))))
@@ -53,7 +53,7 @@
 (defn- ^{:stratum 1} verify-interrupted-wait! [root]
   (let [observed (volatile! nil)
         overrides (assoc (denial/overrides :timeout observed)
-                          (ns-resolve 'ai.miniforge.file-durability.boundary.lock-protocol 'pause!) interrupted-native-wait!)]
+                         (ns-resolve 'ai.miniforge.file-durability.boundary.lock-protocol 'pause!) interrupted-native-wait!)]
     (try+
       (let [reply (with-redefs-fn overrides
                     #(lock/check! (fs/real-path root) (fixtures/require-peer!) fixtures/limits))

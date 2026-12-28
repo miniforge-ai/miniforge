@@ -196,8 +196,8 @@
       :count     int
       :learnings [zettel-summary...]}"
   [knowledge-store & [{:keys [min-occurrences exclude-tags]
-                        :or {min-occurrences 3
-                             exclude-tags #{:inner-loop :repair}}}]]
+                       :or {min-occurrences 3
+                            exclude-tags #{:inner-loop :repair}}}]]
   (let [learnings (store/query knowledge-store {:include-types [:learning]})
         ;; Build tag -> learnings index
         tag-groups (reduce

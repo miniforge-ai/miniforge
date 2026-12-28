@@ -307,8 +307,8 @@
 (comment
   (def reg (create-registry))
   (def agent (register-agent! reg {:agent/vendor :claude-code
-                                    :agent/external-id "session-123"
-                                    :agent/name "Test Agent"}))
+                                   :agent/external-id "session-123"
+                                   :agent/name "Test Agent"}))
   (:agent/id agent)
   (get-agent reg (:agent/id agent))
   (list-agents reg)

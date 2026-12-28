@@ -16,256 +16,54 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.workflow.dag-combined-output-test
-  "Which tasks are a DAG's leaves, how their branches merge, and how the
-   merge lands in the run's checkout. Each test runs real git in a temp
-   repo that is both the host repo and the run's checkout."
+  "How `land!` reads its diff, makes its patch file, and reports a landing
+   it could not put back: the pure parts, without git."
   (:require
-   [ai.miniforge.dag-executor.interface :as dag]
-   [ai.miniforge.response.interface :as response]
-   [ai.miniforge.workflow.context :as ctx]
-   [ai.miniforge.workflow.dag-combined-output :as combined]
-   [ai.miniforge.workflow.execution-dag :as execution-dag]
-   [ai.miniforge.workflow.merge-parent-fixtures :refer [run-git! commit-file!]]
-   [ai.miniforge.workflow.phase-test-support :as phase-test-support]
+   [ai.miniforge.workflow.dag-combined-output :as sut]
    [babashka.fs :as fs]
    [clojure.string :as str]
-   [clojure.test :refer [deftest is testing use-fixtures]]))
+   [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:stratum 0} ^:dynamic *repo* nil)
+(def ^{:stratum 0} raw-z-output
+  "`git diff --raw -z` of a change to a.txt and a new file whose name holds
+   a tab and a quote: each record and its path end in NUL."
+  (str ":100644 100644 1111111 2222222 M\u0000a.txt\u0000"
+       ":000000 100755 0000000 3333333 A\u0000tab\there \"q\".sh\u0000"))
 
-(def ^{:stratum 0} tasks
-  "Three tasks: :b builds on :a, :c stands alone. :b and :c are the leaves."
-  {:a {:task/id :a}
-   :b {:task/id :b :task/deps #{:a}}
-   :c {:task/id :c}})
+(def ^{:stratum 0} stopped
+  "The anomaly of an apply a test stopped part-way."
+  {:anomaly/type :fault :anomaly/message "stopped" :anomaly/data {:git/exit -1}})
 
-(def ^{:stratum 0} upcasing-textconv
-  "A text conversion that upper-cases what it reads. A patch made through it
-   carries different bytes from the commits, so landing must not use it."
-  "tr a-z A-Z <")
-
-(def ^{:stratum 0} workflow
-  {:workflow/id       :test
-   :workflow/version  "1.0.0"
-   :workflow/pipeline [{:phase phase-test-support/runner-test-plan}
-                       {:phase phase-test-support/runner-test-done}]})
-
-(defn ^{:stratum 0} repo-fixture
-  "Run F with *repo* bound to a fresh repo on main holding README.md and
-   old.txt."
-  [f]
-  (let [repo (str (fs/create-temp-dir {:prefix "dag-combined-"}))]
-    (try
-      (run-git! repo "init" "-q" "-b" "main")
-      (run-git! repo "config" "user.email" "test@miniforge.ai")
-      (run-git! repo "config" "user.name" "miniforge-test")
-      (run-git! repo "config" "commit.gpgsign" "false")
-      (commit-file! repo "README.md" "initial\n" "init")
-      (commit-file! repo "old.txt" "old\n" "old")
-      (binding [*repo* repo] (f))
-      (finally (fs/delete-tree repo)))))
-
-(deftest ^{:stratum 0} land-combined-passes-through-what-it-cannot-land-test
-  (let [merge-failure {:anomaly/category :anomalies/dag-multi-parent-conflict
-                       :anomaly/message  "conflict"}
-        unavailable   {:combined/status :unavailable :combined/missing [:b]}]
-    (is (nil? (combined/land-combined! "/unused" nil)))
-    (is (= merge-failure (combined/land-combined! "/unused" merge-failure)))
-    (is (= unavailable (combined/land-combined! "/unused" unavailable)))))
+(deftest ^{:stratum 0} test-a-patch-file-failure-is-the-landings-anomaly
+  (testing "given a temp directory where no file can be made → the landing's anomaly, and F does not run"
+    (let [ran?   (atom false)
+          result (with-redefs [fs/create-temp-file (fn [_] (throw (java.io.IOException. "No space left on device")))]
+                   (sut/with-patch-file (fn [_] (reset! ran? true))))]
+      (is (= :fault (:anomaly/type result)))
+      (is (str/includes? (:anomaly/message result) "No space left on device"))
+      (is (false? @ran?))))
+  (testing "given a patch file that cannot be deleted → F's result stands"
+    (is (= :landed (with-redefs [fs/delete-if-exists (fn [_] (throw (java.io.IOException. "busy")))]
+                     (sut/with-patch-file (fn [_] :landed)))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} task-branch!
-  "Branch BRANCH off FROM in *repo*, commit EDITS (path → content, nil to
-   delete the path), and return to main."
-  [branch from edits]
-  (run-git! *repo* "checkout" "-q" "-b" branch from)
-  (doseq [[path content] edits]
-    (if content
-      (commit-file! *repo* path content (str branch " writes " path))
-      (do (run-git! *repo* "rm" "-q" path)
-          (run-git! *repo* "commit" "-q" "-m" (str branch " removes " path)))))
-  (run-git! *repo* "checkout" "-q" "main"))
+(deftest ^{:stratum 1} test-raw-entries-read-paths-as-git-wrote-them
+  (testing "given -z output with a path holding a tab and a quote → each path is the file's own name"
+    (is (= [{:path "a.txt" :modes #{"100644"}}
+            {:path "tab\there \"q\".sh" :modes #{"000000" "100755"}}]
+           (sut/raw-entries raw-z-output)))))
 
-(defn ^{:stratum 1} run-context
-  "A DAG context over *repo* whose registry maps task ids to BRANCHES."
-  [branches]
-  {:execution/repo-path     *repo*
-   :execution/worktree-path *repo*
-   :workflow-id             (str (random-uuid))
-   :dag/branch-registry     (atom (reduce-kv (fn [registry id branch]
-                                               (dag/register-branch registry id {:branch branch}))
-                                             (dag/create-branch-registry)
-                                             branches))})
+(deftest ^{:stratum 1} test-a-landing-that-could-not-be-put-back-names-its-paths
+  (testing "given every path put back → the apply's own anomaly"
+    (is (= stopped (sut/partial-landing stopped []))))
+  (testing "given paths that could not be put back → an anomaly naming them, with the apply's data"
+    (let [result (sut/partial-landing stopped ["a.txt" "b/c.txt"])]
+      (is (= :fault (:anomaly/type result)))
+      (is (str/includes? (:anomaly/message result) "a.txt, b/c.txt"))
+      (is (str/includes? (:anomaly/message result) "stopped"))
+      (is (= {:git/exit -1 :combined/partial-paths ["a.txt" "b/c.txt"]} (:anomaly/data result))))))
 
-(defn ^{:stratum 1} repo-file
-  "PATH's content in *repo*'s checkout, or nil when it does not exist."
-  [path]
-  (let [f (fs/file *repo* path)]
-    (when (fs/exists? f) (slurp f))))
-
-(defn ^{:stratum 1} succeed-dag
-  "apply-dag-success on a run whose checkout is *repo*."
-  [dag-result]
-  (execution-dag/apply-dag-success
-   (assoc (ctx/create-context workflow {:task "Test"} {}) :execution/worktree-path *repo*)
-   (merge {:success? true :artifacts []} dag-result)
-   nil
-   ctx/transition-to-completed
-   ctx/transition-to-failed))
-
-(deftest ^{:stratum 1} leaf-task-ids-test
-  (testing "completed tasks no other task depends on, in a stable order"
-    (is (= [:b :c] (combined/leaf-task-ids tasks #{:c :a :b}))))
-  (testing "an id the plan does not have is left out"
-    (is (= [:b :c] (combined/leaf-task-ids tasks #{:a :b :c :gone})))))
-
-(deftest ^{:stratum 1} with-combined-output-test
-  (let [landing {:dag/combine-output? true}]
-    (testing "a failed DAG gets no combined output"
-      (is (= {:success? false}
-             (combined/with-combined-output {:success? false} landing tasks #{:a :b :c}))))
-    (testing "a DAG with no completed task gets none"
-      (is (= {:success? true} (combined/with-combined-output {:success? true} landing tasks #{}))))
-    (testing "a caller that does not land the output gets none, and no merge runs"
-      (is (= {:success? true}
-             (combined/with-combined-output {:success? true} {:pre-completed-ids #{:a}}
-                                            tasks #{:a :b :c}))))))
-
-;------------------------------------------------------------------------------ Layer 2
-
-(deftest ^{:stratum 2} combined-output-lands-uncommitted-in-the-checkout-test
-  (testing "the leaves' branches merge and every kind of change lands in the run's checkout"
-    (task-branch! "task-a" "main" {"src/a.txt" "a\n"})
-    (task-branch! "task-b" "task-a" {"README.md" "b\n"})
-    (task-branch! "task-c" "main" {"old.txt" nil "src/c.txt" "c\n"})
-    (let [head     (:out (run-git! *repo* "rev-parse" "HEAD"))
-          output   (combined/combine! (run-context {:a "task-a" :b "task-b" :c "task-c"})
-                                      tasks #{:a :b :c})
-          landed   (combined/land! *repo* output)]
-      (is (= :ready (:combined/status output)))
-      (is (= [:b :c] (:combined/leaves output)))
-      (is (= ["README.md" "old.txt" "src/a.txt" "src/c.txt"] (:combined/files landed)))
-      (is (= "b\n" (repo-file "README.md")) "a leaf's own change")
-      (is (= "a\n" (repo-file "src/a.txt")) "a dependency's change, through the leaf built on it")
-      (is (= "c\n" (repo-file "src/c.txt")))
-      (is (nil? (repo-file "old.txt")) "a deletion")
-      (is (= head (:out (run-git! *repo* "rev-parse" "HEAD"))) "nothing is committed"))))
-
-(deftest ^{:stratum 2} changes-that-do-not-apply-leave-the-checkout-as-it-was-test
-  (testing "a checkout whose own edit clashes with the tasks' changes gets none of them"
-    (task-branch! "task-c" "main" {"README.md" "task\n" "src/c.txt" "c\n"})
-    (spit (fs/file *repo* "README.md") "local edit\n")
-    (let [output (combined/combine! (run-context {:c "task-c"}) {:c {:task/id :c}} #{:c})
-          landed (combined/land! *repo* output)]
-      (is (= :ready (:combined/status output)))
-      (is (= :conflict (:anomaly/type landed)))
-      (is (= "local edit\n" (repo-file "README.md")))
-      (is (nil? (repo-file "src/c.txt"))))))
-
-(deftest ^{:stratum 2} earlier-attempt-tasks-make-the-output-unavailable-test
-  (testing "tasks that finished in an earlier attempt, so this run has no branch for them, are named"
-    (task-branch! "task-c" "main" {"src/c.txt" "c\n"})
-    (is (= {:combined/status :unavailable :combined/missing [:a :b]}
-           (combined/combine! (assoc (run-context {:c "task-c"}) :pre-completed-ids #{:a :b})
-                              tasks #{:a :b :c}))))
-  (testing "a leaf that ran in this attempt started without its earlier-attempt dependency's work"
-    (task-branch! "task-b" "main" {"README.md" "b\n"})
-    (is (= {:combined/status :unavailable :combined/missing [:a]}
-           (combined/combine! (assoc (run-context {:b "task-b" :c "task-c"}) :pre-completed-ids #{:a})
-                              tasks #{:a :b :c})))))
-
-(deftest ^{:stratum 2} conflicting-leaves-fail-without-a-resolution-test
-  (testing "leaves that conflict give the merge's anomaly, and no resolution edit is made"
-    (task-branch! "task-b" "main" {"README.md" "b\n"})
-    (task-branch! "task-c" "main" {"README.md" "c\n"})
-    (let [edits  (atom 0)
-          output (combined/combine! (assoc (run-context {:b "task-b" :c "task-c"})
-                                           :dag/resolution-overrides
-                                           {:agent-edit-fn (fn [& _] (swap! edits inc))})
-                                    {:b {:task/id :b} :c {:task/id :c}} #{:b :c})]
-      (is (= :anomalies/dag-multi-parent-unresolvable (:anomaly/category output)))
-      (is (zero? @edits)))))
-
-(deftest ^{:stratum 2} a-file-changed-and-deleted-fails-without-a-commit-test
-  (testing "leaves that conflict without conflict markers give the merge's anomaly, not a commit"
-    (task-branch! "task-b" "main" {"old.txt" "b\n"})
-    (task-branch! "task-c" "main" {"old.txt" nil})
-    (let [output (combined/combine! (run-context {:b "task-b" :c "task-c"})
-                                    {:b {:task/id :b} :c {:task/id :c}} #{:b :c})]
-      (is (= :anomalies/dag-multi-parent-unresolvable (:anomaly/category output))))))
-
-(deftest ^{:stratum 2} a-submodule-revision-change-leaves-the-checkout-as-it-was-test
-  (testing "combined changes that move a submodule's revision do not land, so none of them do, even with config that hides submodule changes from diff"
-    (run-git! *repo* "config" "diff.ignoreSubmodules" "all")
-    (run-git! *repo* "checkout" "-q" "-b" "task-c" "main")
-    (commit-file! *repo* "src/c.txt" "c\n" "task-c writes src/c.txt")
-    (run-git! *repo* "update-index" "--add" "--cacheinfo"
-              (str "160000," (str/trim (:out (run-git! *repo* "rev-parse" "HEAD"))) ",vendor/lib"))
-    (run-git! *repo* "commit" "-q" "-m" "task-c adds a submodule")
-    (run-git! *repo* "checkout" "-q" "main")
-    (let [output (combined/combine! (run-context {:c "task-c"}) {:c {:task/id :c}} #{:c})
-          landed (combined/land! *repo* output)]
-      (is (= :ready (:combined/status output)))
-      (is (= :unsupported (:anomaly/type landed)))
-      (is (= ["vendor/lib"] (get-in landed [:anomaly/data :combined/submodules])))
-      (is (nil? (repo-file "src/c.txt"))))))
-
-(deftest ^{:stratum 2} a-configured-text-conversion-does-not-change-what-lands-test
-  (testing "with a textconv driver on the changed files, the checkout gets the committed bytes"
-    (commit-file! *repo* ".gitattributes" "*.txt diff=upper\n" "attributes")
-    (run-git! *repo* "config" "diff.upper.textconv" upcasing-textconv)
-    (task-branch! "task-c" "main" {"old.txt" "old\nmore\n" "src/new.txt" "new\n"})
-    (let [output (combined/combine! (run-context {:c "task-c"}) {:c {:task/id :c}} #{:c})
-          landed (combined/land! *repo* output)]
-      (is (= ["old.txt" "src/new.txt"] (:combined/files landed)))
-      (is (= "old\nmore\n" (repo-file "old.txt")) "a changed file")
-      (is (= "new\n" (repo-file "src/new.txt")) "an added file"))))
-
-(deftest ^{:stratum 2} leaves-run-without-a-worktree-have-nothing-to-merge-test
-  (testing "a leaf that ran in this attempt with no branch is left out of the merge"
-    (task-branch! "task-c" "main" {"src/c.txt" "c\n"})
-    (let [output (combined/combine! (run-context {:c "task-c"}) tasks #{:a :b :c})]
-      (is (= :ready (:combined/status output)))
-      (is (= [:c] (:combined/leaves output)))))
-  (testing "with no leaf branched there is nothing to land"
-    (is (nil? (combined/combine! (run-context {}) tasks #{:a :b :c})))))
-
-(deftest ^{:stratum 2} apply-dag-success-lands-the-combined-output-test
-  (testing "the phase after the DAG starts with the tasks' work in the run's checkout"
-    (task-branch! "task-c" "main" {"src/c.txt" "c\n"})
-    (let [output (combined/combine! (run-context {:c "task-c"}) {:c {:task/id :c}} #{:c})
-          result (succeed-dag {:combined-output output})]
-      (is (not= :failed (:execution/status result)))
-      (is (= "c\n" (repo-file "src/c.txt"))))))
-
-(deftest ^{:stratum 2} apply-dag-success-fails-when-the-output-does-not-land-test
-  (testing "the run fails and keeps the DAG's spend and artifacts"
-    (task-branch! "task-c" "main" {"README.md" "task\n"})
-    (spit (fs/file *repo* "README.md") "local edit\n")
-    (let [output (combined/combine! (run-context {:c "task-c"}) {:c {:task/id :c}} #{:c})
-          result (succeed-dag {:combined-output output
-                               :artifacts       [{:artifact/id :task-artifact}]
-                               :metrics         {:tokens 7}})
-          error  (first (filter #(= :dag-combined-output-failed (:type %))
-                                (:execution/errors result)))]
-      (is (= :failed (:execution/status result)))
-      (is (str/includes? (:message error) "do not apply"))
-      (is (= :anomalies.workflow/dag-combined-output-failed
-             (response/last-anomaly (:execution/response-chain result))))
-      (is (= 7 (get-in result [:execution/metrics :tokens])))
-      (is (some #{{:artifact/id :task-artifact}} (:execution/artifacts result))))))
-
-(deftest ^{:stratum 2} apply-dag-success-warns-when-the-output-is-unavailable-test
-  (testing "a run whose checkout lacks a resumed task's work cannot complete clean"
-    (let [result (succeed-dag {:combined-output {:combined/status  :unavailable
-                                                 :combined/missing [:b]}})]
-      (is (not= :failed (:execution/status result)))
-      (is (true? (:execution/completed-with-warnings? result)))
-      (is (some #(= :dag-combined-output-unavailable (:type %)) (:execution/errors result))))))
-
-(use-fixtures :each
-  phase-test-support/with-workflow-phase-test-support
-  repo-fixture)
+(comment ::dag-combined-output-test)

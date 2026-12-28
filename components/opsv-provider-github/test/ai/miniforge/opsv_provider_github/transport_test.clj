@@ -10,14 +10,14 @@
 
 (deftest ^{:stratum 0} command-port-captures-output-without-a-shell-test
   (let [result (provider/run-command! {:out :string :err :string}
-                                     ["bb" "-e" "(println :provider-ok)"])]
+                                      ["bb" "-e" "(println :provider-ok)"])]
     (is (= 0 (:exit result)))
     (is (= ":provider-ok\n" (:out result)))))
 
 (deftest ^{:stratum 0} command-port-terminates-on-deadline-test
   (with-redefs [transport/request-timeout-ms 10]
     (let [result (provider/run-command! {:out :string :err :string}
-                                       ["bb" "-e" "(Thread/sleep 60000)"])]
+                                        ["bb" "-e" "(Thread/sleep 60000)"])]
       (is (= -1 (:exit result))))))
 
 (comment

@@ -35,9 +35,9 @@
 (deftest ^{:stratum 0} test-load-save-roundtrip
   (testing "Load and save backend health data"
     (let [test-data {:backends {:anthropic {:total-calls 100
-                                             :successful-calls 95
-                                             :success-rate 0.95
-                                             :last-failure nil}}
+                                            :successful-calls 95
+                                            :success-rate 0.95
+                                            :last-failure nil}}
                      :switch-cooldowns {}
                      :default-backend :anthropic
                      :fallback-order [:anthropic :openai]}]
@@ -245,9 +245,9 @@
     ;; Manually write health data with an old last-failure timestamp
     (let [old-instant (.minus (java.time.Instant/now) 10 java.time.temporal.ChronoUnit/MINUTES)
           stale-data {:backends {:anthropic {:total-calls 100
-                                              :successful-calls 75
-                                              :success-rate 0.75
-                                              :last-failure (str old-instant)}}
+                                             :successful-calls 75
+                                             :success-rate 0.75
+                                             :last-failure (str old-instant)}}
                       :switch-cooldowns {}
                       :default-backend :anthropic
                       :fallback-order [:anthropic :openai :codex :ollama :google]}]

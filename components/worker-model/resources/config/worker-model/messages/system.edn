@@ -2,6 +2,7 @@
  {:anomalies.worker-model/invalid-request "Invalid native worker model request"
   :anomalies.worker-model/model-refused "The native worker model request was refused"
   :anomalies.worker-model/authority-unavailable "The native worker model authority is unavailable"
+  :anomalies.worker-model/readiness-settings-invalid "The readiness probe's shipped settings are invalid"
   :anomalies.worker-model/checkpoint-unaccepted "The portable checkpoint has no matching independent acceptance"
   :anomalies.worker-model/checkpoint-source-live "The source worker's environment deletion is unverified"
   :anomalies.worker-model/checkpoint-destination-stale "The continuation environment lease is unavailable or stale"

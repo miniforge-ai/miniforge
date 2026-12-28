@@ -1,0 +1,70 @@
+{:spec/title "The observe phase's PR monitor acts only on the PRs its run opened"
+
+ :spec/description
+ "After release, the canonical SDLC's observe phase
+  (`ai.miniforge.workflow.observe-phase/enter-observe`) starts the PR
+  monitor loop on a detached future: `pr-lifecycle/run-pr-monitor-loop`
+  with the run's `self-author`. The monitor config it builds
+  (`resolve-monitor-config`) names no PRs, so the loop
+  (`monitor-loop/step-monitor-loop!`) polls every open PR by that author
+  (`pr-poller/poll-open-prs`) and runs `run-cycle` on each, which
+  classifies new review comments and routes the actionable ones to fixes
+  (`handlers/route-comment`).
+
+  `self-author` defaults to the authenticated gh login, which is the
+  operator's own account. So the monitor of one run acts on every open PR
+  that account authored: PRs other runs, other agent sessions or the
+  operator opened by hand. Dogfood run 8 (2026-12-24) logged new comments
+  on its own PR #3293 and on #3288, a PR another session owns, before its
+  process exited. A process that stays alive would route those comments to
+  fixes and push to branches the run never opened.
+
+  The monitor already takes the list a run needs. With a set of PR numbers
+  under `:pr-numbers` in its config, `step-monitor-loop!` polls with
+  `pr-poller/poll-prs`, which returns the ones still open, and the loop
+  stops when none is. The observe phase already knows its run's PRs
+  (`resolve-pr-infos`, the same list `try-persist-worklist!` writes). This
+  task passes them on:
+
+  `enter-observe` sets `:pr-numbers` in the monitor config to the numbers
+  of the run's PR infos, read with the same key shapes
+  `pr-info->worklist-entry` accepts (`:pr/number`, `:pr-number`,
+  `:pr/id`). A PR info with no number adds nothing; when none has one, the
+  phase skips as it does when there are no PRs, rather than watching every
+  PR by the author.
+
+  Out of scope: the monitor shells gh in the run's task worktree, which the
+  run removes when it ends, so its later polls fail. That is a separate
+  task."
+
+ :spec/intent
+ {:type :bugfix
+  :scope ["components/workflow/src/ai/miniforge/workflow/observe_phase.clj"
+          "components/workflow/resources/config/workflow/messages/en-US.edn"
+          "components/workflow/test/ai/miniforge/workflow/observe_phase_pr_numbers_test.clj"]}
+
+ :spec/constraints
+ ["No change in components/pr-lifecycle: `poll-prs` and the monitor loop's handling of :pr-numbers are used as they are"
+  "ObserveMonitorConfig (ai.miniforge.workflow.observe-phase.config) stays as it is: it is an open map, so a config with :pr-numbers already satisfies it"
+  "The skip reasons enter-observe returns come from the workflow message catalog (config/workflow/messages/en-US.edn, through ai.miniforge.workflow.messages/t), the two it has now as well as the new one"
+  "Nothing in the tests shells gh or reaches the network"
+  "The observe-phase tests this adds go in a new file, observe_phase_pr_numbers_test.clj; observe_phase_test.clj is left alone"
+  "The docstring of enter-observe says which PRs are watched"]
+
+ :spec/acceptance-criteria
+ ["An observe-phase test: the monitor config enter-observe builds holds :pr-numbers equal to the run's PR numbers, from both the release and the DAG key shapes"
+  "An observe-phase test: PR infos with no number make the phase skip without starting the monitor"]
+
+ :spec/priority
+ {:tier :high
+  :axes #{:correctness :safety}
+  :theme :dogfood-resilience
+  :rationale "A run's monitor can fix and push to PRs it never opened, including other sessions' PRs under the same account."
+  :blocks []
+  :blocked-by []}
+
+ :normative-refs
+ {:primary "specs/normative/N5-delta-4-automation-edge-correlator.md §4.2.1"
+  :secondary ["specs/normative/N2-workflows.md §3.2.7"]}
+
+ :spec/workflow-type :canonical-sdlc}

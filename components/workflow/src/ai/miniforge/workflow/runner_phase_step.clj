@@ -12,6 +12,7 @@
             [ai.miniforge.workflow.runner-events :as events]
             [ai.miniforge.workflow.runner-failure-source :as failure-source]
             [ai.miniforge.workflow.runner-outcome :as outcome]
+            [ai.miniforge.workflow.runner-time-limit :as time-limit]
             [ai.miniforge.workflow.stop-signal :as stop-signal]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -73,14 +74,17 @@
 
 (defn- ^{:stratum 1} apply-backoff-if-retrying!
   "Sleep with exponential backoff when a phase is being retried. A cancel
-   before or during the backoff ends it at once (`stop-signal/sleep!`)."
+   before or during the backoff ends it at once (`stop-signal/sleep!`),
+   and it ends by the run's deadline (`time-limit/bound-wait-ms`), after
+   which the run fails with its timeout."
   [phase-ctx control-state]
   (let [current-phase (:execution/current-phase phase-ctx)
         retrying? (phase/retrying?
                    (get-in phase-ctx [:execution/phase-results current-phase]))
         retry-count (get-in phase-ctx [:phase :iterations] 1)]
     (when (and retrying? (> retry-count 1))
-      (stop-signal/sleep! control-state (backoff-ms retry-count)))))
+      (stop-signal/sleep! control-state
+                          (time-limit/bound-wait-ms phase-ctx (backoff-ms retry-count))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

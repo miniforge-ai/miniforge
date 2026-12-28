@@ -292,7 +292,7 @@
   (as-> model m
     (if idx (assoc-in m [:workflows idx :phase] phase) m)
     (update-detail-if-active m workflow-id
-      #(update-in % [:detail :phases] conj {:phase phase :status :running}))))
+                             #(update-in % [:detail :phases] conj {:phase phase :status :running}))))
 
 (defn ^{:stratum 1} apply-agent-status-update
   "Update agent status in workflow list and detail context."
@@ -301,7 +301,7 @@
     (as-> model m
       (if idx (assoc-in m [:workflows idx :agents agent] agent-entry) m)
       (update-detail-if-active m workflow-id
-        #(assoc-in % [:detail :current-agent] (assoc agent-entry :agent agent))))))
+                               #(assoc-in % [:detail :current-agent] (assoc agent-entry :agent agent))))))
 
 (defn ^{:stratum 1} apply-gate-result
   "Record gate result in workflow list, flash on failure, and update detail."
@@ -312,14 +312,14 @@
       (assoc m :flash-message (msg/t :flash/gate-failed {:gate (if gate (name gate) "")}))
       m)
     (update-detail-if-active m workflow-id
-      (fn [m'] (update-in m' [:detail :evidence :validation :results]
-                           (fnil conj []) payload)))))
+                             (fn [m'] (update-in m' [:detail :evidence :validation :results]
+                                                 (fnil conj []) payload)))))
 
 (defn ^{:stratum 1} apply-phase-completion
   "Update detail model with phase completion data: status and artifacts."
   [model phase phase-status duration-ms artifacts]
   (let [model (update-in model [:detail :phases]
-                          update-phase-status phase phase-status duration-ms)]
+                         update-phase-status phase phase-status duration-ms)]
     (if (seq artifacts)
       (update-in model [:detail :artifacts] into
                  (mapv #(normalize-artifact % phase) artifacts))
@@ -331,7 +331,7 @@
                                 workflow-id
                                 (persistence/agent-chunk-event workflow-id delta))
       (update-detail-if-active workflow-id
-        #(update-in % [:detail :agent-output] str delta))
+                               #(update-in % [:detail :agent-output] str delta))
       with-timestamp))
 
 (defn ^{:stratum 1} handle-workflow-failed [model {:keys [workflow-id error]}]
@@ -656,8 +656,8 @@
   [model {:keys [pr-id]}]
   (-> model
       (update-pr-by-id pr-id #(-> %
-                                   (assoc :pr/monitor-budget-exhausted? true)
-                                   (dissoc :pr/monitor-active?)))
+                                  (assoc :pr/monitor-budget-exhausted? true)
+                                  (dissoc :pr/monitor-active?)))
       (assoc :flash-message (msg/t :flash/budget-exhausted {:pr-id pr-id}))
       with-timestamp))
 
@@ -747,7 +747,7 @@
         (upsert-workflow wf)
         (link-chain-instance workflow-id)
         (update-detail-if-active workflow-id
-          #(apply-evidence-intent % spec name))
+                                 #(apply-evidence-intent % spec name))
         with-timestamp)))
 
 (defn ^{:stratum 2} handle-phase-changed [model {:keys [workflow-id phase]}]
@@ -759,7 +759,7 @@
         with-timestamp)))
 
 (defn ^{:stratum 2} handle-phase-done [model {:keys [workflow-id phase outcome artifacts duration-ms
-                                       tokens cost-usd]}]
+                                                     tokens cost-usd]}]
   (let [idx (find-workflow-idx (:workflows model) workflow-id)
         phase-status (case outcome :success :success :failed :failed :success)]
     (-> model
@@ -770,7 +770,7 @@
                                                                       :cost-usd cost-usd}))
         (update-workflow-at idx #(update % :progress (fn [p] (min 100 (+ (or p 0) 20)))))
         (update-detail-if-active workflow-id
-          #(apply-phase-completion % phase phase-status duration-ms artifacts))
+                                 #(apply-phase-completion % phase phase-status duration-ms artifacts))
         with-timestamp)))
 
 (defn ^{:stratum 2} handle-agent-status [model {:keys [workflow-id agent status message]}]
@@ -782,20 +782,20 @@
         with-timestamp)))
 
 (defn ^{:stratum 2} handle-workflow-done [model {:keys [workflow-id status duration-ms evidence-bundle-id
-                                          tokens cost-usd pr-info]}]
+                                                        tokens cost-usd pr-info]}]
   (let [idx (find-workflow-idx (:workflows model) workflow-id)]
     (-> model
         (update-workflow-snapshot idx workflow-id
                                   (persistence/workflow-completed-event workflow-id status
-                                                                       duration-ms evidence-bundle-id
-                                                                       {:tokens tokens
-                                                                        :cost-usd cost-usd}))
+                                                                        duration-ms evidence-bundle-id
+                                                                        {:tokens tokens
+                                                                         :cost-usd cost-usd}))
         (update-workflow-at idx #(cond-> (assoc % :status (or status :success)
-                                                   :progress 100 :duration-ms duration-ms)
-                                    pr-info (assoc :pr-info pr-info)))
+                                                :progress 100 :duration-ms duration-ms)
+                                   pr-info (assoc :pr-info pr-info)))
         (index-workflow-pr workflow-id pr-info)
         (update-detail-if-active workflow-id
-          #(apply-workflow-completion % evidence-bundle-id duration-ms))
+                                 #(apply-workflow-completion % evidence-bundle-id duration-ms))
         with-timestamp)))
 
 (defn ^{:stratum 2} handle-gate-result [model {:keys [workflow-id gate passed?] :as payload}]
@@ -877,7 +877,7 @@
                   (and (empty? (:agent-risk model)) (seq cached-risk))
                   (assoc :agent-risk cached-risk))
         pr-hash (hash (mapv #(select-keys % [:pr/repo :pr/number :pr/additions
-                                              :pr/deletions :pr/status :pr/ci-status])
+                                             :pr/deletions :pr/status :pr/ci-status])
                             prs))
         risk-changed? (and (seq prs) (not= pr-hash (:agent-risk-hash model)))
         unevaluated-prs (filterv #(nil? (:pr/policy %)) prs)

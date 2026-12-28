@@ -42,16 +42,15 @@ the pull request that added it, and lists the work in progress.
 
 1. By default an agent runs as your user, on your machine, with your files,
    network and credentials. In Claude Code and OpenCode its file tools are held
-   to the task's worktree, but a shell command can reach outside it. Cursor's
-   file tools are not held there, and Codex's sandbox holds only its writes
-   there. When Git cannot create the worktree, the run stops. After an
-   unexpected error it logs a warning and works in your own checkout instead.
+   to the task's worktree, but a shell command can reach outside it. Codex's
+   sandbox holds only its writes there. When Git cannot create the worktree,
+   the run stops. After an unexpected error it logs a warning and works in
+   your own checkout instead.
 2. `--execution-mode governed` cannot complete a run with an agent CLI yet.
    Miniforge refuses to start the CLI outside the container
    ([#2847](https://github.com/miniforge-ai/miniforge/pull/2847)), and cannot
    start it inside one yet.
-3. Codex gets no tool list from Miniforge and relies on its own sandbox. Cursor
-   gets a coarser list than Claude Code and OpenCode.
+3. Codex gets no tool list from Miniforge and relies on its own sandbox.
 4. Policy packs you add to a repository guide the agents. Only the pack that
    ships with Miniforge can stop a change.
 5. Pushing a branch and opening a pull request are recorded, but need no grant.
@@ -101,10 +100,15 @@ Clojure code only. The lint check runs the linters you declare in
    still ends as failed.
 3. Three reviews in a row with no progress also end it.
 4. A failed plan or release check ends the run without a retry.
-5. An agent that goes silent, or runs past its role's time limit, is stopped.
+5. A linter stopped at its time limit is run again, three times in all unless
+   its `:max-runs` says otherwise. If it still does not finish, or cannot
+   start, the run ends and names it. The change does not go back to implement,
+   because nothing was found wrong with it. After verify, the phase runs once
+   more first.
+6. An agent that goes silent, or runs past its role's time limit, is stopped.
    Timeouts and other provider errors get a limited number of retries before
    the run fails.
-6. A rate limit ends the run at once, unless it hits a task the plan handed to
+7. A rate limit ends the run at once, unless it hits a task the plan handed to
    the task graph. That task waits and runs again or moves to another allowed
    backend, or the run pauses with a checkpoint to resume later.
 

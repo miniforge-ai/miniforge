@@ -127,7 +127,8 @@ contract for anyone embedding the runtime:
   run can leave it out.
 - `:logger` is the run's structured logger, kept as `:execution/logger`. The
   default logger writes human-readable lines.
-- `:policy-packs` is the vector of packs the pack gates evaluate. Without it,
+- `:policy-packs` is the vector of packs the pack gates evaluate, in the run
+  and in the tasks of its plan. Without it,
   `:policy-verify` and `:policy-review` evaluate the shipped standards pack,
   and `:policy-pack` blocks.
 - `:resume-from` marks a resume: `{:from-state :from-phase :skipping}`, where

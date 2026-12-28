@@ -194,7 +194,7 @@
                  {:injection-patterns {:role-hijacking ["a" "b" "d"]
                                        :jailbreak ["c"]}}}}]
       (is (= 3 (count (get-in (gov/apply-pack-overrides :knowledge-safety base pack)
-                               [:injection-patterns :role-hijacking]))))))
+                              [:injection-patterns :role-hijacking]))))))
 
   (testing "rejects knowledge-safety overrides that shrink patterns"
     (let [base {:injection-patterns {:role-hijacking ["a" "b" "c"]

@@ -518,7 +518,7 @@
    :spawn/family       :ingest
    :spawn/connector-ref conn-child
    :spawn/config       {:gitlab/resource "notes"
-                         :gitlab/issue-iid (:iid issue)}})
+                        :gitlab/issue-iid (:iid issue)}})
 
 (defn- ^{:stratum 1} issue->notes-spawn-short
   "Build a spawn descriptor with a shorter name label."
@@ -527,7 +527,7 @@
    :spawn/family       :ingest
    :spawn/connector-ref conn-child
    :spawn/config       {:gitlab/resource "notes"
-                         :gitlab/noteable-iid (:iid issue)}})
+                        :gitlab/noteable-iid (:iid issue)}})
 
 (def ^{:stratum 1} ^:private spawn-with-publish-pipeline
   "Parent ingest spawns child stages; a publish stage collects from all of them."

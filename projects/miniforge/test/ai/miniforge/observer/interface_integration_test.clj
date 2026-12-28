@@ -36,7 +36,7 @@
    :dependency-health dependency-health
    :workflow/error failure-attribution
    :workflow/errors (when (= status :failed)
-                     [{:phase :test :error "Test failed"}])})
+                      [{:phase :test :error "Test failed"}])})
 
 (defn sample-phase-result
   [success? & {:keys [tokens cost duration errors]

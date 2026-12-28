@@ -2,7 +2,8 @@
 ;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.phase.interface.gate
-  "How a phase handler reads the workflow's gate outcome for the current attempt.")
+  "How a phase handler reads the workflow's gate outcome for the current attempt."
+  (:require [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -16,7 +17,33 @@
   (or (= :failed (:phase/status phase))
       (contains? phase :phase/decision-unacknowledged)))
 
+(defn ^{:stratum 0} unfinished-reason
+  "Why the checks behind PHASE's gate denial never finished (the errors'
+   `:check/unfinished` texts), when every error of every failed gate is one
+   of those: nothing was found wrong with the code. Nil otherwise, also
+   when a gate failed without saying why."
+  [phase]
+  (let [errors-by-gate (map :errors (get phase :phase/gate-failures))]
+    (when (and (seq errors-by-gate)
+               (every? #(and (seq %) (every? :check/unfinished %)) errors-by-gate))
+      (str/join " " (map :check/unfinished (mapcat identity errors-by-gate))))))
+
+(defn- ^{:stratum 0} code-failure
+  "FAILURE without the errors of checks that never finished; nil when it
+   had no others."
+  [{:keys [errors] :as failure}]
+  (if (some :check/unfinished errors)
+    (some->> (remove :check/unfinished errors) not-empty vec (assoc failure :errors))
+    failure))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} code-failures
+  "GATE-FAILURES ([{:gate :errors} ..]) as an implementer can act on them:
+   without the errors of checks that never finished, or the gates that had
+   no others."
+  [gate-failures]
+  (keep code-failure gate-failures))
 
 (defn ^{:stratum 1} completed-status
   "The :status a :leave handler records for a phase that finished its own

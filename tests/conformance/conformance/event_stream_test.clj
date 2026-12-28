@@ -199,26 +199,26 @@
 (deftest gate-execution-events-test
   (testing "N1 §3: Gate execution events are tracked"
     (let [gate-workflow {:workflow/id :gate-test
-                        :workflow/type :feature
-                        :workflow/intent {:intent/description "Test gates"}
-                        :workflow/phases
-                        [{:phase/id :implement
-                          :phase/agent :implementer
-                          :phase/next [{:target :done}]
-                          :phase/gates [:syntax-valid]
-                          :phase/budget {:tokens 2000}
-                          :phase/inner-loop {:max-iterations 3 :validation-steps [:syntax]}}
-                         {:phase/id :done
-                          :phase/agent :none
-                          :phase/next []
-                          :phase/gates []
-                          :phase/budget {:tokens 0}
-                          :phase/inner-loop {:max-iterations 1 :validation-steps []}}]
-                        :workflow/entry :implement
-                        :workflow/config
-                        {:max-total-tokens 3000
-                         :max-total-iterations 5
-                         :max-total-time-seconds 60}}
+                         :workflow/type :feature
+                         :workflow/intent {:intent/description "Test gates"}
+                         :workflow/phases
+                         [{:phase/id :implement
+                           :phase/agent :implementer
+                           :phase/next [{:target :done}]
+                           :phase/gates [:syntax-valid]
+                           :phase/budget {:tokens 2000}
+                           :phase/inner-loop {:max-iterations 3 :validation-steps [:syntax]}}
+                          {:phase/id :done
+                           :phase/agent :none
+                           :phase/next []
+                           :phase/gates []
+                           :phase/budget {:tokens 0}
+                           :phase/inner-loop {:max-iterations 1 :validation-steps []}}]
+                         :workflow/entry :implement
+                         :workflow/config
+                         {:max-total-tokens 3000
+                          :max-total-iterations 5
+                          :max-total-time-seconds 60}}
           wf (workflow/create-workflow)
           wf-id (workflow/start wf gate-workflow {})]
 

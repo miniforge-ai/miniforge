@@ -117,8 +117,8 @@
       (is (str/includes? launch "'--tools' 'Bash,Edit,Glob,Grep,Read,Write'"))
       (is (not (str/includes? launch "Agent")))
       (is (= ["--tools" ""] (take 2 (drop-while #(not= "--tools" %)
-                                               (command/argv (assoc (settings/for-kind :worker/claude) :native/allowed-tools [])
-                                                             (fx/config :worker/claude) nf/turn-dir nil))))))
+                                                (command/argv (assoc (settings/for-kind :worker/claude) :native/allowed-tools [])
+                                                              (fx/config :worker/claude) nf/turn-dir nil))))))
     (testing "given the launch → its inputs staged apart from the turn, moved in only by the call that claims it"
       (is (str/starts-with? (nf/staged launch "prompt.txt") (str nf/turn-dir "/inputs-")))
       (is (= prompt (env/read-file (:ec w) (:acting w) (:lease w) (nf/staged launch "prompt.txt"))))

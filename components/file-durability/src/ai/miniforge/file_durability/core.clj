@@ -22,7 +22,7 @@
 
 (defn ^{:stratum 0} operate-record! [root request budget]
   (boundary/call-with-exception-handling :record-operation nil
-                                        (partial record-call/operate! root request budget) identity))
+                                         (partial record-call/operate! root request budget) identity))
 
 (defn- ^{:stratum 0} handoff! [turn start!]
   (cond
@@ -41,42 +41,42 @@
 
 (defn ^{:stratum 0} verify-publication! [root]
   (boundary/call-with-exception-handling :verify-publication root
-                                        #(publication-probe/check! (directory/existing! root)) identity))
+                                         #(publication-probe/check! (directory/existing! root)) identity))
 
 (defn ^{:stratum 0} qualify-local-root! [root profile peer limits]
   (boundary/call-with-exception-handling :qualify-local-root root
-                                        (partial qualification/qualify! root profile peer limits) identity))
+                                         (partial qualification/qualify! root profile peer limits) identity))
 
 (defn ^{:stratum 0} release-qualified-root! [root]
   (boundary/call-with-exception-handling :release-qualified-root nil
-                                        (partial lease/release! root) (constantly :qualified-root-released)))
+                                         (partial lease/release! root) (constantly :qualified-root-released)))
 
 (defn ^{:stratum 0} resolve-qualified-root [root]
   (boundary/call-with-exception-handling :resolve-qualified-root nil
-                                        (partial qualified-root/resolve-root root) identity))
+                                         (partial qualified-root/resolve-root root) identity))
 
 (defn ^{:stratum 0} verify-runtime-locks! [root peer limits]
   (boundary/call-with-exception-handling :verify-runtime-locks root
-                                        (partial locks/verify! root peer limits) identity))
+                                         (partial locks/verify! root peer limits) identity))
 
 (defn ^{:stratum 0} verify-attached-directory [parent child]
   (boundary/call-with-exception-handling :verify-attached-directory child
-                                        (partial attached/check! parent child) identity))
+                                         (partial attached/check! parent child) identity))
 
 (defn ^{:stratum 0} file-protection [file]
   (boundary/call-with-exception-handling :file-protection file (partial directory-policy/protected-regular-file? file) identity))
 
 (defn ^{:stratum 0} write-new-text! [file encoded]
   (boundary/call-with-exception-handling :write-new file
-                                        (partial file-io/write-new-text! file encoded)))
+                                         (partial file-io/write-new-text! file encoded)))
 
 (defn ^{:stratum 0} write-temporary-bytes! [file bytes]
   (boundary/call-with-exception-handling :write-temporary file
-                                        (partial file-io/write-temporary-bytes! file bytes)))
+                                         (partial file-io/write-temporary-bytes! file bytes)))
 
 (defn ^{:stratum 0} sync-ancestry! [directory]
   (boundary/call-with-exception-handling :sync-ancestry directory
-                                        (partial file-io/sync-ancestry! directory)))
+                                         (partial file-io/sync-ancestry! directory)))
 
 (defn ^{:stratum 0} confirm! [file]
   (boundary/call-with-exception-handling :confirm file (partial file-io/confirm! file)))

@@ -26,8 +26,8 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} pins {:pins/pack-revision "test@1"
-           :pins/rule-ids [:r/a]
-           :pins/event-watermark nil})
+                         :pins/rule-ids [:r/a]
+                         :pins/event-watermark nil})
 
 (defn- ^{:stratum 0} v [action & [severity]]
   (cond-> {:rule {:rule/id :r/a :rule/enforcement {:action action}}
@@ -236,7 +236,7 @@
       (is (= :allow (:envelope/decision phase-env)))))
   (testing "a canonical response/success result passes, as gate/passed?
             says: no :passed? key is not a failure (#2376)"
-    (let [ok (assoc (response/success {:formattable-files []}) :gate :format)
+    (let [ok (assoc (response/success {}) :gate :format)
           phase-env (decide/gates->envelope {:passed? true :results [ok]} false)]
       (is (= :allow (:envelope/decision phase-env)))
       (is (empty? (:envelope/reasons phase-env)))))

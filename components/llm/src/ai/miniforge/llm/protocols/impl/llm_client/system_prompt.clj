@@ -16,13 +16,15 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.llm.protocols.impl.llm-client.system-prompt
-  "Delivery of a request's system prompt to a CLI backend through a file.
+  "Delivery of a request's system prompt to a CLI backend off argv.
 
    Linux caps one argv string at 128 KiB (MAX_ARG_STRLEN), so a system
    prompt carried as one argument stops the CLI from starting at all. A
    backend that declares `:system-prompt-via :file` gets the prompt in a
-   temp file for the length of the call instead."
+   temp file for the length of the call instead. A backend with no such
+   file setting declares `:system-prompt-overflow` (`overflow`)."
   (:require
+   [ai.miniforge.llm.protocols.impl.llm-client.system-prompt-overflow :as overflow]
    [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -66,10 +68,11 @@
 (defn ^{:stratum 2} call-with-system-prompt
   "Call `(f request)`. When `file-delivery?`, `f` gets `request` with
    `:system-prompt-file`, the path of a file holding `(:system request)`,
-   and the file is deleted when `f` returns or throws."
+   and the file is deleted when `f` returns or throws. Otherwise `f` gets
+   the request `overflow/within-arg-cap` returns."
   [backend-config request f]
   (if-not (file-delivery? backend-config request)
-    (f request)
+    (f (overflow/within-arg-cap backend-config request))
     (let [file (write-system-prompt-file! (:system request))]
       (try+
         (f (assoc request :system-prompt-file (str file)))

@@ -53,8 +53,8 @@
 
 (defn- ^{:stratum 0} stack-overflow?
   "Whether `t`, a thrown value, is a StackOverflowError. Matched by class
-   name: Babashka 1.12.215, the declared minimum, cannot resolve the
-   class symbol, so a catch clause naming it stops the namespace loading."
+   name: Babashka 1.12.215 cannot resolve the class symbol, so a catch
+   clause naming it stops the namespace loading."
   [t]
   (= "java.lang.StackOverflowError" (.getName ^Class (class t))))
 

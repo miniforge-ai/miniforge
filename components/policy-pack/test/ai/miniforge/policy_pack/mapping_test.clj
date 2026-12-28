@@ -69,21 +69,21 @@
    :pack/author      "test"
    :pack/categories  [{:category/id :operations :category/name "Ops" :category/rules [:test/ops-rule]}]
    :pack/rules       [{:rule/id          :test/copyright
-                        :rule/title       "Copyright Header"
-                        :rule/description "Require copyright header"
-                        :rule/severity    :low
-                        :rule/category    "810"
-                        :rule/applies-to  {}
-                        :rule/detection   {:type :content-scan :pattern "copyright"}
-                        :rule/enforcement {:action :warn :message "Missing copyright"}}
-                       {:rule/id          :test/ops-rule
-                        :rule/title       "Ops Rule"
-                        :rule/description "Operations check"
-                        :rule/severity    :high
-                        :rule/category    "500"
-                        :rule/applies-to  {}
-                        :rule/detection   {:type :content-scan :pattern "test"}
-                        :rule/enforcement {:action :warn :message "Warning"}}]
+                       :rule/title       "Copyright Header"
+                       :rule/description "Require copyright header"
+                       :rule/severity    :low
+                       :rule/category    "810"
+                       :rule/applies-to  {}
+                       :rule/detection   {:type :content-scan :pattern "copyright"}
+                       :rule/enforcement {:action :warn :message "Missing copyright"}}
+                      {:rule/id          :test/ops-rule
+                       :rule/title       "Ops Rule"
+                       :rule/description "Operations check"
+                       :rule/severity    :high
+                       :rule/category    "500"
+                       :rule/applies-to  {}
+                       :rule/detection   {:type :content-scan :pattern "test"}
+                       :rule/enforcement {:action :warn :message "Warning"}}]
    :pack/created-at  now
    :pack/updated-at  now})
 

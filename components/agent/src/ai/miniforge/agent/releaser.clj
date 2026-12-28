@@ -135,12 +135,9 @@
 
 ;; Public API
 (def ^{:stratum 0} ^:private releaser-disallowed-tools
-  "Native tools the releaser must not call. Its hook tool policy
-   (config/agent/tool-policy.edn) gives it no shell, and Cursor, which
-   runs with --force, is restricted only by deny rules, so Bash becomes
-   Cursor's `Shell(*)` deny. Edit and MultiEdit stay off this list:
-   Cursor folds them into the `Write(**)` rule the releaser needs for its
-   PR drafts, and the hook refuses them under Claude."
+  "Native tools the releaser must not call: its tool policy
+   (config/agent/tool-policy.edn) gives it no shell. Claude's hook also
+   refuses every other tool the policy does not list, such as Edit."
   ["Bash"])
 
 (defn ^{:stratum 0} release-summary
@@ -163,12 +160,11 @@
   (let [budget-usd (budget/resolve-cost-budget-usd :releaser config context)
         mcp-opts (assoc (artifact-session/session->mcp-opts session budget-usd 15)
                         :disallowed-tools releaser-disallowed-tools)]
-    (or (artifact-session/cursor-allowlist-refusal session llm-client mcp-opts)
-        (if on-chunk
-          (llm/chat-stream llm-client user-prompt on-chunk
-                           (merge {:system effective-system} mcp-opts))
-          (llm/chat llm-client user-prompt
-                    (merge {:system effective-system} mcp-opts))))))
+    (if on-chunk
+      (llm/chat-stream llm-client user-prompt on-chunk
+                       (merge {:system effective-system} mcp-opts))
+      (llm/chat llm-client user-prompt
+                (merge {:system effective-system} mcp-opts)))))
 
 ;; Releaser functions
 (defn ^{:stratum 1} validate-release-artifact
@@ -273,18 +269,18 @@
               ;; hand them to the consultation summary.
               (cond->
                (if (result-boundary/usable-content? normalized)
-                (let [parsed (result-boundary/authoritative-payload normalized)]
-                  (if parsed
-                    (let [release-with-meta (-> parsed
-                                                (update :release/id #(or % (random-uuid)))
-                                                (assoc :release/created-at (java.util.Date.)))]
-                      (response/success release-with-meta {:metrics metrics}))
+                 (let [parsed (result-boundary/authoritative-payload normalized)]
+                   (if parsed
+                     (let [release-with-meta (-> parsed
+                                                 (update :release/id #(or % (random-uuid)))
+                                                 (assoc :release/created-at (java.util.Date.)))]
+                       (response/success release-with-meta {:metrics metrics}))
                     ;; LLM returned content but no parseable release artifact — fail explicitly
-                    (response/error "LLM response could not be parsed as release artifact"
-                                    {:metrics metrics})))
-                (result-boundary/error-response normalized "LLM call failed"))
-               (some? codex-answers) (assoc :codex-answers codex-answers)
-               (some? codex-answer-log) (assoc :codex-answer-log codex-answer-log)))
+                     (response/error "LLM response could not be parsed as release artifact"
+                                     {:metrics metrics})))
+                 (result-boundary/error-response normalized "LLM call failed"))
+                (some? codex-answers) (assoc :codex-answers codex-answers)
+                (some? codex-answer-log) (assoc :codex-answer-log codex-answer-log)))
             ;; No LLM client — fail explicitly
             (response/error "No LLM backend provided"))))
 

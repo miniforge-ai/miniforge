@@ -11,7 +11,7 @@
             [ai.miniforge.qualification.interface :as qualification]
             [clojure.java.io :as io]
             [clojure.string :as str]
-            [clojure.test :refer [deftest is]])
+            [clojure.test :refer [deftest is testing]])
   (:import [java.nio.file Files]
            [java.nio.file.attribute FileAttribute]))
 
@@ -48,6 +48,19 @@
                 [:provider (:cluster/server target)] [:provider (:cluster/server target)]]
                @invoked))))))
 
+(deftest ^{:stratum 0} other-principals-are-asked-as-themselves-test
+  (let [target (assoc config :cluster/other-principals {"stranger" {:kubernetes/context "stranger"}})
+        asked (atom nil)
+        refusal (fn [settings _ opts] (reset! asked ((get-in opts [:other-principals "stranger"]) settings ["auth" "whoami"] nil)) (results :cluster-refusal))
+        runner (fn [settings args _] (if (= "config" (first args)) (kubeconfig-reply (:cluster/server target)) ((juxt :kubernetes/context :kubernetes/server) settings)))]
+    (with-redefs [kubernetes/kubectl-run runner
+                  kubernetes/create-provider (constantly :provider)
+                  kubernetes/run-refusal-checks refusal
+                  environment/run-egress-conformance default-egress]
+      (testing "given a principal in the target file → the check asks as it, at the provider's server"
+        (is (= #{:status/pass} (set (map :criterion/status (:scenario/results (sut/scenario target))))))
+        (is (= ["stranger" (:cluster/server target)] @asked))))))
+
 (deftest ^{:stratum 0} the-narrow-gate-writes-build-bound-evidence-test
   (let [out (.toFile (Files/createTempDirectory "hosting-target-qualification" (into-array FileAttribute [])))
         build {:build/git-sha (apply str (repeat 40 "a"))
@@ -76,7 +89,7 @@
 (deftest ^{:stratum 0} no-shared-fallback-for-hosted-egress-test
   (let [settings (-> (:cluster/settings config)
                      (assoc :kubernetes/worker-egress {:gateway [{:ip "192.0.2.4" :port 443}]
-                                                      :dns [{:ip "192.0.2.53" :port 53}]})
+                                                       :dns [{:ip "192.0.2.53" :port 53}]})
                      (update :kubernetes/runtimes dissoc :isolation/dedicated-kernel))]
     (with-redefs [environment/run-egress-conformance default-egress]
       (let [probe (cluster/probe settings endpoint-runner config cluster/worker-scope)]
@@ -183,7 +196,7 @@
       (is (= ["config" "view" "--minify"] (take 3 (second (first @calls)))))))
   (with-redefs [kubernetes/kubectl-run (fn [& _] (throw (AssertionError. "Unexpected network call")))]
     (is (= :status/fail (status (sut/scenario (assoc-in config [:cluster/settings :kubernetes/kubeconfig] 9))
-                              :target/configured)))))
+                                :target/configured)))))
 
 (deftest ^{:stratum 2} missing-or-unrecognised-results-are-not-a-pass-test
   (let [unrun (constantly [{:check/id :check/egress-confined :check/outcome :check/unrun :check/detail {}}])

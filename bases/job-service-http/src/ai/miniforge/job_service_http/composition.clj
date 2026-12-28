@@ -65,7 +65,7 @@
   (let [gate (Object.)
         accepting? (atom false)]
     (anomaly/let-ok [svc (service/service
-                         (fenced-ports (assoc service-ports :store store :runner job-runner) gate accepting?))
+                          (fenced-ports (assoc service-ports :store store :runner job-runner) gate accepting?))
                      running (listener/start! svc listener-settings)]
       (try
         (let [stop-recovery! (recovery/start! svc recovery)
@@ -99,7 +99,7 @@
   (anomaly/let-ok [_ (recovery/invalid recovery)
                    store (job-store/ledger-backed-store ledger)
                    job-runner (if runner-factory (runner-factory runner-settings)
-                                (runner/in-process-runner runner-ports runner-settings))]
+                                  (runner/in-process-runner runner-ports runner-settings))]
     (let [started? (volatile! false)]
       (try
         (anomaly/let-ok [running (open-listener! store job-runner listener-settings service-ports recovery)]

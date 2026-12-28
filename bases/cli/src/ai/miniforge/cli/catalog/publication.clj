@@ -77,7 +77,7 @@
   (if-not (and (= (:branch record) (:branch prepared)) (= (:base_branch record) (:base-branch prepared)))
     {:success? false :errors [{:type :publication-ownership-mismatch}]}
     (let [diff (state/execute! source "git" "diff" "--no-renames" "--name-status"
-                                (:baseline_commit record) (:commit-sha prepared))
+                               (:baseline_commit record) (:commit-sha prepared))
           changes (map #(str/split % #"\t" 2) (str/split-lines diff))]
       (if-let [reason (publication-refusal config changes)]
         {:success? false :errors [{:type reason}]}

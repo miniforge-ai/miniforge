@@ -126,7 +126,7 @@
         (is (= [:anomalies.job-store/invalid-input {}]
                ((juxt anomaly/subtype :anomaly/data)
                 (job-store/create-run! store (assoc legacy :submission/request body
-                                                   :submission/request-digest (contract/request-hash :submit body))))))))
+                                                    :submission/request-digest (contract/request-hash :submit body))))))))
     (is (empty? (job-store/list-runs store ["tenant-a"])))))
 
 ;------------------------------------------------------------------------------ Layer 2
