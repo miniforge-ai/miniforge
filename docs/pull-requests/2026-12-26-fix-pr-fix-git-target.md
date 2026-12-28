@@ -10,8 +10,8 @@
 
 Adds `fix-target/check`, which takes the PR repository's URL from trusted data and a worktree's parsed git config
 listing, and returns the address a git command that reaches that repository runs against, or refuses it. Part of
-the stack that replaces PR #2263. It is stacked on `fix/pr-fix-helper-allowlist`, whose listing it reads, and opens
-after that branch and the two it follows merge. It adds no caller: a later PR of this stack builds the fix loop's
+the stack that replaces PR #2263. It is stacked on `fix/pr-fix-helper-allowlist`, whose listing it reads, and merges
+after that branch and the two it follows. It adds no caller: a later PR of this stack builds the fix loop's
 git options and runs `check` before each such command.
 
 ## Motivation
@@ -147,7 +147,7 @@ does not reach a log.
 
 Part of the stack that replaces PR #2263 (`fix/pr-monitor-cli-wiring`), which was over the 600-line PR budget.
 Stacked on `fix/pr-fix-helper-allowlist`, which follows `fix/pr-fix-command-config-keys` and
-`fix/pr-fix-helper-paths`; opens after all three merge, with main merged in first.
+`fix/pr-fix-helper-paths`; merges after all three, with main merged in first.
 
 ## Checklist
 
