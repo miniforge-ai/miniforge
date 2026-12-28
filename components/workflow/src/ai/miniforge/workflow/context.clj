@@ -226,6 +226,23 @@
       last-recorded-phase)))
 
 ;------------------------------------------------------------------------------ Context operations
+(defn- ^{:stratum 0} kept-options
+  "OPTS as a context keeps them, given SNAPSHOT, the machine snapshot a
+   resume starts from, nil when the run has none.
+
+   Without :acting, so the context holds exactly one answer to 'who is
+   this acting for': :execution/acting. Left in both places, a resume
+   would put the resuming caller's identity in :execution/opts and the
+   original in :execution/acting, and a later reader picking the wrong
+   one gets a plausible wrong owner rather than an error.
+
+   With :create-pr? false when SNAPSHOT records :execution/create-pr?
+   false, whatever OPTS say: the run opened no PRs, and no resume turns
+   them on."
+  [opts snapshot]
+  (cond-> (dissoc opts :acting)
+    (false? (:execution/create-pr? snapshot)) (assoc :create-pr? false)))
+
 (defn- ^{:stratum 0} opts-run-id
   "Adopt the caller's run identity when opts carry one. The CLI announces a
    run id and publishes lifecycle events under it BEFORE the pipeline
@@ -326,6 +343,16 @@
   [opts]
   (select-keys opts execution-passthrough-option-keys))
 
+(defn- ^{:stratum 1} execution-option-fields
+  "The context's option keys for OPTS and SNAPSHOT (`kept-options`):
+   :execution/opts, and :execution/create-pr? false when those options
+   turn PRs off. The second is the key `build-machine-snapshot` saves,
+   since a resume replaces :execution/opts wholesale."
+  [opts snapshot]
+  (let [kept (kept-options opts snapshot)]
+    (cond-> {:execution/opts kept}
+      (false? (:create-pr? kept)) (assoc :execution/create-pr? false))))
+
 (defn- ^{:stratum 1} execution-logger
   "The run's structured logger: the caller's :logger from opts when
    supplied, else the default human-output logger. This is the ONE
@@ -403,6 +430,10 @@
 (defn ^{:stratum 2} create-context
   "Create initial execution context.
 
+   A resume that has a machine snapshot and no phase results starts a new
+   machine here. OPTS' :resume-machine-snapshot still turns PRs off when
+   it records :execution/create-pr? false (`kept-options`).
+
    Arguments:
    - workflow: Workflow configuration
    - input: Input data for the workflow
@@ -446,21 +477,20 @@
        ;; first-class execution key rather than something read back off
        ;; :execution/opts, because opts is replaced wholesale on resume.
        :execution/acting (:acting opts)
-       ;; ...and REMOVED from the opts copy, so the context holds exactly
-       ;; one answer to 'who is this acting for'. Leaving it in both
-       ;; places would put the resuming caller's identity in
-       ;; :execution/opts and the original in :execution/acting, and a
-       ;; future reader picking the wrong one gets a plausible wrong
-       ;; owner rather than an error.
-       :execution/opts (dissoc opts :acting)
        :execution/checkpoint-root checkpoint-root
        :execution/judge-verdicts (atom {})
        :execution/logger (execution-logger opts)}
+      (execution-option-fields opts (:resume-machine-snapshot opts))
       ;; Merge opts into top-level context so :llm-backend is accessible to agents
       (passthrough-option-values opts)))))
 
 (defn ^{:stratum 2} restore-context
-  "Restore execution context from a durable machine snapshot and phase checkpoints."
+  "Restore execution context from a durable machine snapshot and phase checkpoints.
+
+   A snapshot that records :execution/create-pr? false puts :create-pr?
+   false in the restored context's options, whatever OPTS say, on a
+   terminal reset too (`kept-options`). A snapshot without the key leaves
+   the choice to OPTS."
   [workflow input machine-snapshot phase-results opts]
   (let [execution-machine (fsm/compile-execution-machine workflow)
         machine-snapshot (cond-> machine-snapshot
@@ -491,14 +521,10 @@
        ;; whoever resumed it. Stated explicitly so a later edit cannot
        ;; reintroduce that by treating acting like the other opts below.
        :execution/acting (:execution/acting machine-snapshot)
-       ;; The resuming caller's `:acting` is dropped here for the same
-       ;; reason: one answer, not two. Keeping it would leave the
-       ;; resumer's identity sitting in :execution/opts, contradicting
-       ;; :execution/acting, for a later reader to pick up by mistake.
-       :execution/opts (dissoc opts :acting)
        :execution/checkpoint-root checkpoint-root
        :execution/judge-verdicts (atom {})
        :execution/logger (execution-logger opts)}
+      (execution-option-fields opts machine-snapshot)
       (passthrough-option-values opts)))))
 
 (defn ^{:stratum 2} transition-to-completed
