@@ -31,6 +31,7 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
    [ai.miniforge.dag-executor.protocols.impl.runtime.environment-deadline :as sut]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli :as oci-cli]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli-test-support :refer [after-clean-listing]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.capsule-git :as capsule-git]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container :as oci-ctr]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process :as oci-run]
@@ -166,16 +167,18 @@
 (defn ^{:stratum 0} execute-with-credentials
   "Run `command` through an OCI executor whose environment `c` recorded a
    remote with a credential, as acquire records one, asking for it, with
-   `runtime` as given and a `timeout-ms` deadline."
+   `runtime` as given and a `timeout-ms` deadline. Its workspace config
+   listing is answered clean (`after-clean-listing`)."
   [runtime timeout-ms command]
   (let [executor (oci-cli/create-oci-cli-executor {:runtime-kind :podman
                                                    :executable (str runtime)})
-        remote (capsule-git/recorded-remote {:repo-url "https://u:t@example.test/o/r.git"}
-                                            "https://example.test/o/r.git")
+        clone-url "https://example.test/o/r.git"
+        remote (capsule-git/recorded-remote {:repo-url "https://u:t@example.test/o/r.git"} clone-url)
         _ (reset! (:git-remotes executor) {"c" remote})
         start (System/currentTimeMillis)
-        reply (proto/execute! executor "c" command {:timeout-ms timeout-ms
-                                                    :git-credentials? true})]
+        reply (with-redefs [oci-ctr/exec-in-container (after-clean-listing clone-url oci-ctr/exec-in-container)]
+                (proto/execute! executor "c" command {:timeout-ms timeout-ms
+                                                      :git-credentials? true}))]
     (assoc reply :elapsed-ms (- (System/currentTimeMillis) start))))
 
 (defn ^{:stratum 0} execute-on-uncached-pod
