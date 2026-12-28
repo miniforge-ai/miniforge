@@ -125,6 +125,11 @@
    provide a writable workdir scratch mount when the workdir is not already
    covered by caller mounts.
 
+   Where the runtime mounts a path of its own into every container, an
+   empty read-only tmpfs covers it (registry `:default-mounts-mask`:
+   Podman's mounts.conf default line, /run/secrets), so the capsule's
+   mounts are the ones this function and the plan name.
+
    The tmpfs option string is built by `registry/tmpfs-mount-options` from
    the runtime's `:defaults` (`:uid`, `:gid`, `:tmpfs-size`) so a future
    runtime that diverges (e.g. does not accept `uid=`/`gid=` on tmpfs) is
@@ -143,6 +148,7 @@
     (concat (mapcat (fn [path]
                       ["--tmpfs" (str path ":" opts)])
                     scratch-paths)
+            (registry/flag (descriptor/kind descriptor) :default-mounts-mask)
             ["-e" (str "HOME=" capsule-paths/home)])))
 
 ;; ============================================================================
