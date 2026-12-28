@@ -27,6 +27,8 @@ return an authorized snapshot at position zero with a cursor that resumes at one
 Confirm the request time and event facts together from the same admission row.
 Check the stream and the polling reference before returning an operation ID, including on retry.
 Hide both matching and conflicting retries when either check fails. Only a visible conflict may return 409.
+Check stream visibility before reading the admission index. Denied streams stay hidden even if a row is unavailable.
+Report a temporary store outage or timeout during create as 503. Keep damaged and undiscoverable records hidden.
 Keep a failed ledger read or confirmation distinct from a missing entry during replay.
 Select up to one position per KiB of response budget, with at least one for a nonempty page.
 Refuse the whole page if any selected event is restricted. Check the encoded reply and cursor before delivery.

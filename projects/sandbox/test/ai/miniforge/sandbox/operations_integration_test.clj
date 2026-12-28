@@ -59,7 +59,7 @@
 
 (defn- ^{:stratum 0} failing-pin [pin expected domain fault db identity]
   (let [backing (pin db identity)
-        failed (anomaly/anomaly :fault "private" {})]
+        failed (anomaly/anomaly (if (= :outage fault) :unavailable :fault) "private" {})]
     (if (not= identity expected)
       backing
       (reify
@@ -68,7 +68,7 @@
         (probe-pinned! [_] (store/probe-pinned! backing))
         store/LedgerStore
         (read-entry [_ k]
-          (if (and (= :read fault) (= domain (first k))) failed (store/read-entry backing k)))
+          (if (and (#{:outage :read} fault) (= domain (first k))) failed (store/read-entry backing k)))
         store/ConfirmEntry
         (confirm-entry! [_ k row]
           (if (and (= :confirm fault) (= domain (first k))) failed (store/confirm-entry! backing k row)))))))
@@ -98,13 +98,17 @@
 
 (defn- ^{:stratum 1} check-admission-faults! [call! settings _]
   (let [id (:operation-id (call! settings command))
-        expected (get-in settings [:db :expected])]
+        expected (get-in settings [:db :expected])
+        denied (assoc settings :allow? #(not (contains? % "tenantId")))]
     (is (uuid? id))
+    (with-redefs [ledger/pin-store (partial failing-pin ledger/pin-store expected :sandbox/standalone :outage)]
+      (is (= {:status 503} (call! settings command))))
     (doseq [suffix ["" "/events"]]
       (is (= 200 (:status (call! settings (read-command id suffix)))))
       (is (= {:status 404} (call! settings (read-command (random-uuid) suffix))))
       (doseq [domain [:sandbox/standalone :sandbox/create-lookup] fault [:read :confirm]]
         (with-redefs [ledger/pin-store (partial failing-pin ledger/pin-store expected domain fault)]
+          (is (= {:status 404} (call! denied (read-command id suffix))))
           (is (= {:status 503} (call! settings (read-command id suffix)))))))))
 
 (deftest ^{:stratum 1} lost-store-generation-during-replay

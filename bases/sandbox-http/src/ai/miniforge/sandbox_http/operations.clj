@@ -107,6 +107,7 @@
 (defn- ^{:stratum 1} replay! [{:keys [db context journal allow?] :as ports} {:keys [path cursor response-limit]}]
   (let [[_ op events] (re-matches #"/v1/operations/([0-9a-f-]{36})(/events)?" path)
         id (some-> op parse-uuid)
+        scope (binding-for ports op)
         query (if events (cond-> {:cursor cursor} response-limit (assoc :response-limit response-limit)) :snapshot)
         ;; Expiry is an internal marker. Authorize its complete wire body in reply.
         visible? (fn [item]
@@ -115,12 +116,13 @@
     (cond
       (and cursor (not events)) {:status 400}
       (not (and id (= op (str id)))) {:status 404}
+      (not (true? (allow? (:stream scope)))) {:status 404}
       :else
       (let [view (admission/create-view! db context id)]
         (cond
           (= :not-found view) {:status 404}
           (= id (:operation-id view))
-          (reply (operation/read-create! journal (binding-for ports op) query visible? view) path allow?)
+          (reply (operation/read-create! journal scope query visible? view) path allow?)
           :else {:status 503})))))
 
 (defn- ^{:stratum 1} valid-read? [read]

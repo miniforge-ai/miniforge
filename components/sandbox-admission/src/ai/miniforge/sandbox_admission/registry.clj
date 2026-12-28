@@ -44,8 +44,11 @@
       (not= row (store/confirm-entry! db k row)) (refusal :unavailable :unavailable)
       (= request (:request entry)) (select-keys entry [:operation-id])
       :else (refusal :conflict :conflict))
-    ;; Only a store-wide pin failure can distinguish this from an invisible record.
-    (anomaly/let-ok [_ (store/store-identity! db false)] (refusal :not-found :refused))))
+    ;; Report temporary store outages without exposing diagnostics or damaged records.
+    (anomaly/let-ok [_ (store/store-identity! db false)]
+      (if (and (anomaly/anomaly? row) (#{:unavailable :timeout} (:anomaly/type row)))
+        (refusal :unavailable :unavailable)
+        (refusal :not-found :refused)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
