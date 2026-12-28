@@ -84,9 +84,9 @@
   (testing "poll pass handles status update map without :agent/status"
     (let [reg (registry/create-registry)
           _ (registry/register-agent! reg
-             {:agent/external-id "ext-no-status"
-              :agent/name "No Status Agent"
-              :agent/vendor :test-adapter})
+                                      {:agent/external-id "ext-no-status"
+                                       :agent/name "No Status Agent"
+                                       :agent/vendor :test-adapter})
           adapter (make-mock-adapter
                    {:poll-agent-status
                     (fn [_] {:task "doing things"})})
@@ -108,9 +108,9 @@
                    {:deliver-decision
                     (fn [_ _] (throw (Exception. "delivery exploded")))})
           agent-rec (register-running-agent! reg
-                     {:agent/external-id "ext-throw"
-                      :agent/name "Throw Agent"
-                      :agent/vendor :test-adapter})
+                                             {:agent/external-id "ext-throw"
+                                              :agent/name "Throw Agent"
+                                              :agent/vendor :test-adapter})
           orch (sut/create-orchestrator
                 (base-opts {:registry reg
                             :decision-manager dm
@@ -134,9 +134,9 @@
           adapter (make-mock-adapter
                    {:deliver-decision (fn [_ _] {:delivered? true})})
           agent-rec (register-running-agent! reg
-                     {:agent/external-id "ext-double"
-                      :agent/name "Double Resolve Agent"
-                      :agent/vendor :test-adapter})
+                                             {:agent/external-id "ext-double"
+                                              :agent/name "Double Resolve Agent"
+                                              :agent/vendor :test-adapter})
           orch (sut/create-orchestrator
                 (base-opts {:registry reg
                             :decision-manager dm
@@ -161,9 +161,9 @@
     (let [reg (registry/create-registry)
           dm (dq/create-decision-manager)
           agent-rec (register-running-agent! reg
-                     {:agent/external-id "ext-noopt"
-                      :agent/name "NoOpt Agent"
-                      :agent/vendor :test-adapter})
+                                             {:agent/external-id "ext-noopt"
+                                              :agent/name "NoOpt Agent"
+                                              :agent/vendor :test-adapter})
           orch (sut/create-orchestrator
                 (base-opts {:registry reg :decision-manager dm}))
           decision (sut/submit-decision-from-agent!
@@ -184,8 +184,8 @@
                       :agent/vendor :test-adapter}
           adapter (make-mock-adapter
                    {:discover-agents (fn [_]
-                                      (swap! call-count inc)
-                                      [agent-info])})
+                                       (swap! call-count inc)
+                                       [agent-info])})
           orch (sut/create-orchestrator
                 (base-opts {:registry reg :adapters [adapter]}))
           ;; Run 10 discovery passes concurrently
@@ -266,9 +266,9 @@
           adapter (make-mock-adapter
                    {:deliver-decision (fn [_ _] {:delivered? true})})
           agent-rec (register-running-agent! reg
-                     {:agent/external-id "ext-trans"
-                      :agent/name "Trans Agent"
-                      :agent/vendor :test-adapter})
+                                             {:agent/external-id "ext-trans"
+                                              :agent/name "Trans Agent"
+                                              :agent/vendor :test-adapter})
           orch (sut/create-orchestrator
                 (base-opts {:registry reg
                             :decision-manager dm
@@ -293,9 +293,9 @@
           adapter (make-mock-adapter
                    {:deliver-decision (fn [_ _] {:delivered? true})})
           agent-rec (register-running-agent! reg
-                     {:agent/external-id "ext-nilc"
-                      :agent/name "NilComment Agent"
-                      :agent/vendor :test-adapter})
+                                             {:agent/external-id "ext-nilc"
+                                              :agent/name "NilComment Agent"
+                                              :agent/vendor :test-adapter})
           orch (sut/create-orchestrator
                 (base-opts {:registry reg
                             :decision-manager dm
@@ -340,9 +340,9 @@
     (let [reg (registry/create-registry)
           poll-count (atom 0)
           agent-rec (registry/register-agent! reg
-                     {:agent/external-id "ext-blocked"
-                      :agent/name "Blocked Agent"
-                      :agent/vendor :test-adapter})
+                                              {:agent/external-id "ext-blocked"
+                                               :agent/name "Blocked Agent"
+                                               :agent/vendor :test-adapter})
           _ (registry/transition-agent! reg (:agent/id agent-rec) :running)
           _ (registry/transition-agent! reg (:agent/id agent-rec) :blocked)
           adapter (make-mock-adapter
@@ -360,9 +360,9 @@
     (let [reg (registry/create-registry)
           poll-count (atom 0)
           agent-rec (registry/register-agent! reg
-                     {:agent/external-id "ext-idle"
-                      :agent/name "Idle Agent"
-                      :agent/vendor :test-adapter})
+                                              {:agent/external-id "ext-idle"
+                                               :agent/name "Idle Agent"
+                                               :agent/vendor :test-adapter})
           _ (registry/transition-agent! reg (:agent/id agent-rec) :running)
           _ (registry/transition-agent! reg (:agent/id agent-rec) :idle)
           adapter (make-mock-adapter
@@ -383,9 +383,9 @@
     (let [reg (registry/create-registry)
           dm (dq/create-decision-manager)
           agent-rec (register-running-agent! reg
-                     {:agent/external-id "ext-stored"
-                      :agent/name "Stored Agent"
-                      :agent/vendor :test-adapter})
+                                             {:agent/external-id "ext-stored"
+                                              :agent/name "Stored Agent"
+                                              :agent/vendor :test-adapter})
           orch (sut/create-orchestrator
                 (base-opts {:registry reg :decision-manager dm}))
           decision (sut/submit-decision-from-agent!
@@ -409,9 +409,9 @@
                       (reset! delivered-data decision)
                       {:delivered? true})})
           agent-rec (register-running-agent! reg
-                     {:agent/external-id "ext-deliver-data"
-                      :agent/name "Deliver Data Agent"
-                      :agent/vendor :test-adapter})
+                                             {:agent/external-id "ext-deliver-data"
+                                              :agent/name "Deliver Data Agent"
+                                              :agent/vendor :test-adapter})
           orch (sut/create-orchestrator
                 (base-opts {:registry reg
                             :decision-manager dm
@@ -433,17 +433,17 @@
           poll-log (atom [])
           ;; Register three agents with different statuses
           a1 (registry/register-agent! reg
-              {:agent/external-id "ext-mix-1"
-               :agent/name "Running Agent"
-               :agent/vendor :test-adapter})
+                                       {:agent/external-id "ext-mix-1"
+                                        :agent/name "Running Agent"
+                                        :agent/vendor :test-adapter})
           a2 (registry/register-agent! reg
-              {:agent/external-id "ext-mix-2"
-               :agent/name "Completed Agent"
-               :agent/vendor :test-adapter})
+                                       {:agent/external-id "ext-mix-2"
+                                        :agent/name "Completed Agent"
+                                        :agent/vendor :test-adapter})
           _a3 (registry/register-agent! reg
-               {:agent/external-id "ext-mix-3"
-                :agent/name "Unknown Agent"
-                :agent/vendor :test-adapter})
+                                        {:agent/external-id "ext-mix-3"
+                                         :agent/name "Unknown Agent"
+                                         :agent/vendor :test-adapter})
           ;; Transition a1 to running, a2 to completed
           _ (registry/transition-agent! reg (:agent/id a1) :running)
           _ (registry/transition-agent! reg (:agent/id a2) :running)
@@ -474,13 +474,13 @@
           adapter (make-mock-adapter
                    {:deliver-decision (fn [_ _] {:delivered? true})})
           a1 (register-running-agent! reg
-              {:agent/external-id "ext-ind-1"
-               :agent/name "Agent 1"
-               :agent/vendor :test-adapter})
+                                      {:agent/external-id "ext-ind-1"
+                                       :agent/name "Agent 1"
+                                       :agent/vendor :test-adapter})
           a2 (register-running-agent! reg
-              {:agent/external-id "ext-ind-2"
-               :agent/name "Agent 2"
-               :agent/vendor :test-adapter})
+                                      {:agent/external-id "ext-ind-2"
+                                       :agent/name "Agent 2"
+                                       :agent/vendor :test-adapter})
           orch (sut/create-orchestrator
                 (base-opts {:registry reg
                             :decision-manager dm
@@ -511,9 +511,9 @@
           published (atom [])
           _ (stream/subscribe! es :test-sub #(swap! published conj %))
           _agent-rec (registry/register-agent! reg
-                      {:agent/external-id "ext-change"
-                       :agent/name "Change Agent"
-                       :agent/vendor :test-adapter})
+                                               {:agent/external-id "ext-change"
+                                                :agent/name "Change Agent"
+                                                :agent/vendor :test-adapter})
           ;; Agent starts as :unknown (default), poll returns :running
           adapter (make-mock-adapter
                    {:poll-agent-status
@@ -538,9 +538,9 @@
           published (atom [])
           _ (stream/subscribe! es :test-sub #(swap! published conj %))
           agent-rec (register-running-agent! reg
-                     {:agent/external-id "ext-evfield"
-                      :agent/name "EvField Agent"
-                      :agent/vendor :test-adapter})
+                                             {:agent/external-id "ext-evfield"
+                                              :agent/name "EvField Agent"
+                                              :agent/vendor :test-adapter})
           orch (sut/create-orchestrator
                 (base-opts {:registry reg
                             :decision-manager dm

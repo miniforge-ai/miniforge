@@ -18,7 +18,7 @@
         expected (.getCanonicalPath ^File (fs/file workspace "projects/miniforge" relative))
         output (str relative File/pathSeparator absolute "\n")]
     (with-redefs [process/shell (constantly {:exit 0
-                                            :out output})]
+                                             :out output})]
       (is (= (str/join File/pathSeparator [expected absolute]) (runtime/classpath! workspace))))))
 
 (comment (clojure.test/run-tests 'storage-peer-runtime-test))

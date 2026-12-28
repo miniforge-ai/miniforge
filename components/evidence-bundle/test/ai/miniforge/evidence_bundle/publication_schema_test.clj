@@ -36,7 +36,7 @@
                      {:start-seq 100 :end-seq 110} nil]]
         (is (not (publication-valid? (assoc-in value [field :phase/event-stream-range] range))))))
     (is (publication-valid? (assoc-in value [:evidence/implement :phase/event-stream-range]
-                                    {:start-seq 11 :end-seq 11})))
+                                      {:start-seq 11 :end-seq 11})))
     (is (not (publication-valid? (dissoc value :evidence/event-links))))
     (is (not (publication-valid? (assoc value :evidence/implement nil))))
     (doseq [links [nil [] [{}] [(link (random-uuid))]
@@ -53,10 +53,10 @@
     (doseq [[scope id] [[:pr (random-uuid)] [:pack "pack"] [:repo "repo"] [:deployment "deploy"]
                         [:supervisory-entity ["repo" 1]]]]
       (let [extra (assoc (first (:evidence/event-links value))
-                        :event-links/scope-type scope :event-links/scope-id id)]
+                         :event-links/scope-type scope :event-links/scope-id id)]
         (is (publication-valid? (update value :evidence/event-links conj extra)))
         (is (not (publication-valid? (update value :evidence/event-links conj
-                                            (assoc extra :event-links/scope-id 42)))))))))
+                                             (assoc extra :event-links/scope-id 42)))))))))
 
 (deftest ^{:stratum 2} only-unsealed-empty-assemblies-may-omit-publication-fields
   (is (publication-valid? {}))

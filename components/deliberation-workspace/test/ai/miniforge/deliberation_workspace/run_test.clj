@@ -78,8 +78,8 @@
 (deftest ^{:stratum 2} a-committed-transaction-advances-the-version
   (let [activate (fn [_]
                    {:tx/operations [{:op :assert-claim
-                                   :creates [{:id "claim-1" :type :claim
-                                              :statement "a claim"}]}]})
+                                     :creates [{:id "claim-1" :type :claim
+                                                :statement "a claim"}]}]})
         after (run/step (workspace) activate)]
     (is (= 2 (:workspace/version after)))
     (is (some? (get-in after [:workspace/objects "claim-1"])))
@@ -163,10 +163,10 @@
   (testing "the operation's own :links reach the event log as a subtype too"
     (let [propose (fn [_]
                     {:tx/operations [{:op :assert-claim
-                                    :creates [{:id "claim-1" :type :claim
-                                               :statement "a claim"}]}
-                                   {:op :attach-evidence :targets #{"goal-1"}
-                                    :links {:bogus #{"evidence-1"}}}]})
+                                      :creates [{:id "claim-1" :type :claim
+                                                 :statement "a claim"}]}
+                                     {:op :attach-evidence :targets #{"goal-1"}
+                                      :links {:bogus #{"evidence-1"}}}]})
           after (run/step (workspace) propose)]
       (is (= [:anomalies.deliberation/invalid-links]
              (mapv :reason (events-of after :transaction/rejected))))
@@ -179,8 +179,8 @@
   (testing "the rejection reaches the event log as a subtype, like every other"
     (let [propose (fn [_]
                     {:tx/operations [{:op :assert-claim
-                                    :creates [{:id "x" :type :wormhole
-                                               :statement "unconstructable"}]}]})
+                                      :creates [{:id "x" :type :wormhole
+                                                 :statement "unconstructable"}]}]})
           after (run/step (workspace) propose)]
       (is (= [:anomalies.deliberation/invalid-creation]
              (mapv :reason (events-of after :transaction/rejected))))
@@ -193,9 +193,9 @@
   (testing "a scalar :targets threw out of validate itself, so step saw no anomaly"
     (let [propose (fn [_]
                     {:tx/operations [{:op :assert-claim
-                                    :creates [{:id "claim-1" :type :claim
-                                               :statement "a claim"}]}
-                                   {:op :refine-claim :targets :goal-1}]})
+                                      :creates [{:id "claim-1" :type :claim
+                                                 :statement "a claim"}]}
+                                     {:op :refine-claim :targets :goal-1}]})
           after (run/step (workspace) propose)]
       (is (= [:anomalies.deliberation/invalid-object-ids]
              (mapv :reason (events-of after :transaction/rejected))))
@@ -213,7 +213,7 @@
   (testing "this committed, advanced the version, and left the goal open"
     (let [propose (fn [_]
                     {:tx/operations [{:op :close-goal :targets #{"goal-1"}
-                                    :outcome :maybe}]})
+                                      :outcome :maybe}]})
           after (run/step (workspace :workspace/roles [:synthesizer]) propose)
           closed (get-in after [:workspace/objects "goal-1"])]
       (is (= [:anomalies.deliberation/invalid-outcome]

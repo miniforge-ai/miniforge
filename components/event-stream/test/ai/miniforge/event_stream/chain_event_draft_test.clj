@@ -51,7 +51,7 @@
       (doseq [[event-type required] support/required-fields
               key required]
         (is (anomaly/anomaly? (events/create-chain-event-draft stream event-type
-                                                              (dissoc (fields event-type) key)))))
+                                                               (dissoc (fields event-type) key)))))
       (doseq [key [:event/id :event/type :event/timestamp :event/version :event/sequence-number
                    :scope/type :message :org/id :auth/context]]
         (is (anomaly/anomaly? (events/create-chain-event-draft stream :chain/started (assoc payload key nil)))))

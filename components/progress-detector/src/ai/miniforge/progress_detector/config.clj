@@ -237,7 +237,7 @@
 
   ;; Disable wins if not overridden
   (enabled? (merge-config [{:config/params {}}
-                            {:config/directive :disable}]))
+                           {:config/directive :disable}]))
   ;; => false
 
   ;; overlay shorthand

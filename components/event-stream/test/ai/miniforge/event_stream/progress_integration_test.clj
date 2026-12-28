@@ -191,7 +191,7 @@
       (es/subscribe! stream :gate-only
                      (fn [event] (swap! gate-events conj event))
                      (fn [event] (#{:gate/started :gate/passed :gate/failed}
-                                   (:event/type event))))
+                                  (:event/type event))))
       ;; Run a full simulation
       (es/publish! stream (es/workflow-started stream wf-id))
       (es/publish! stream (es/phase-started stream wf-id :plan))
@@ -297,7 +297,7 @@
     (let [{:keys [events]} (simulate-workflow-run!)
           evts @events
           phase-events (filter #(#{:workflow/phase-started :workflow/phase-completed}
-                                  (:event/type %))
+                                 (:event/type %))
                                evts)
           by-phase (group-by :workflow/phase phase-events)]
       (doseq [[phase pevts] by-phase]
@@ -357,17 +357,17 @@
           tool-events (filter #(#{:tool/invoked :tool/completed} (:event/type %)) evts)]
       ;; Collect pairs by agent and tool
       (doseq [[[agent tool] tevts] (group-by (juxt :agent/id :tool/id) tool-events)]
-          (let [invoked-seq (->> tevts
-                                 (filter #(= :tool/invoked (:event/type %)))
+        (let [invoked-seq (->> tevts
+                               (filter #(= :tool/invoked (:event/type %)))
+                               first
+                               :event/sequence-number)
+              completed-seq (->> tevts
+                                 (filter #(= :tool/completed (:event/type %)))
                                  first
-                                 :event/sequence-number)
-                completed-seq (->> tevts
-                                   (filter #(= :tool/completed (:event/type %)))
-                                   first
-                                   :event/sequence-number)]
-            (when (and invoked-seq completed-seq)
-              (is (< invoked-seq completed-seq)
-                  (str "Tool " tool " invoked by " agent " must precede completed"))))))))
+                                 :event/sequence-number)]
+          (when (and invoked-seq completed-seq)
+            (is (< invoked-seq completed-seq)
+                (str "Tool " tool " invoked by " agent " must precede completed"))))))))
 
 (deftest ^{:stratum 1} get-events-integration-after-full-run-test
   (testing "get-events returns all events from a full workflow run"

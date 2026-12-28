@@ -55,9 +55,9 @@
 (def ^{:stratum 0} Ledger
   [:map [:schema_version [:= 1]]
    [:attempts [:vector [:map [:id :string] [:card_key :string] [:source_commit :string]
-                       [:started_at :string] [:target_repo :string] [:branch :string]
-                       [:baseline_commit :string]
-                       [:status [:enum "running" "pr_open" "failed" "adopted" "tabled"]]]]]])
+                        [:started_at :string] [:target_repo :string] [:branch :string]
+                        [:baseline_commit :string]
+                        [:status [:enum "running" "pr_open" "failed" "adopted" "tabled"]]]]]])
 
 (defn ^{:stratum 0} empty-ledger [] {:schema_version 1 :attempts []})
 

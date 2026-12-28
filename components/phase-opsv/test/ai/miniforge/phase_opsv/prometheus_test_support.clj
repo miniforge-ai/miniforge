@@ -24,14 +24,14 @@
 
 (defn ^{:stratum 0} interrupted-result [operation]
   (try+ (operation) nil
-    (catch Object _
-      [(:throwable &throw-context) (.isInterrupted (Thread/currentThread))])
-    (finally (Thread/interrupted))))
+        (catch Object _
+          [(:throwable &throw-context) (.isInterrupted (Thread/currentThread))])
+        (finally (Thread/interrupted))))
 
 (defn ^{:stratum 0} with-default-locale [locale operation]
   (let [previous (Locale/getDefault)]
     (try+ (Locale/setDefault locale) (operation)
-      (finally (Locale/setDefault previous)))))
+          (finally (Locale/setDefault previous)))))
 
 (defn ^{:stratum 0} settings
   ([] (settings {}))
@@ -59,8 +59,8 @@
 (defn ^{:stratum 1} response
   ([text] (response text {}))
   ([text overrides] (merge {:status transport/success-status
-                           :body (body text)
-                           :encodings []} overrides)))
+                            :body (body text)
+                            :encodings []} overrides)))
 
 (defn ^{:stratum 1} with-response [pending calls operation]
   ;; BB cannot reify java.net.http.HttpResponse. Only its external projection
@@ -73,6 +73,6 @@
 
 (defn ^{:stratum 2} observe [settings pending calls]
   (with-response pending calls
-                 (partial phase/observe-prometheus-window! settings (measurement/request))))
+    (partial phase/observe-prometheus-window! settings (measurement/request))))
 
 (comment ::deterministic-prometheus-wire-fixtures)

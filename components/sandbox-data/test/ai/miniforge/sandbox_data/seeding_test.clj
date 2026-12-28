@@ -31,7 +31,7 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} ticket []
+(defn ^{:stratum 0} ticket []
   {:tenant (random-uuid) :environment (random-uuid) :generation 1 :uid "provider-1"
    :target (random-uuid) :run (random-uuid) :operation (random-uuid) :attempt (random-uuid) :correlation (random-uuid)
    :principal (random-uuid) :session (random-uuid)

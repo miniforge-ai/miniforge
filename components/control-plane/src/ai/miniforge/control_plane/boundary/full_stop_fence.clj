@@ -20,10 +20,10 @@
 
 (defn- ^{:stratum 0} attempt! [operation]
   (try+ (operation)
-    (catch InterruptedException _
-      (.interrupt (Thread/currentThread))
-      :fence/interrupted)
-    (catch failure/nonfatal? _ :fence/unconfirmed)))
+        (catch InterruptedException _
+          (.interrupt (Thread/currentThread))
+          :fence/interrupted)
+        (catch failure/nonfatal? _ :fence/unconfirmed)))
 
 ;------------------------------------------------------------------------------ Layer 1
 

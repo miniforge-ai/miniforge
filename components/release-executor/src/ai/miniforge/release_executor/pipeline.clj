@@ -87,7 +87,7 @@
                        (core/fail state :pr-closed (msg/t :pr/closed {:branch branch :pr-url (:pr-url pr)}))
                        (and (= "MERGED" (:pr-state pr)) (not= commit-sha (:pr-head-sha pr)))
                        (core/fail state :pr-merged (msg/t :pr/merged-other {:branch branch
-                                                                       :pr-url (:pr-url pr)}))))
+                                                                            :pr-url (:pr-url pr)}))))
           reuse    (fn [pr] (assoc state
                                    :pr-number  (:pr-number pr)
                                    :pr-url     (:pr-url pr)
@@ -97,7 +97,7 @@
       (cond
         (not (result/succeeded? found))
         (core/fail state :pr-lookup-failed (msg/t :pr/lookup-failed {:branch branch
-                                                                :error  (:error found)}))
+                                                                     :error  (:error found)}))
 
         refused refused
 
@@ -149,7 +149,7 @@
 
             :else
             (core/fail state :pr-unresolved (msg/t :pr/unresolved {:branch branch
-                                                              :detail (pr-str detail)}))))))))
+                                                                   :detail (pr-str detail)}))))))))
 
 (defn ^{:stratum 1} step-update-pr-body
   "Update the GitHub PR body when the initial body was missing or degraded.
@@ -166,8 +166,8 @@
                   executor environment-id logger
                   code-artifacts workflow-data]} state
           body (with-provenance
-                (core/render-pr-body-fallback release-meta code-artifacts workflow-data)
-                state)]
+                 (core/render-pr-body-fallback release-meta code-artifacts workflow-data)
+                 state)]
       (try
         (if host-mode?
           (git/edit-pr-body! worktree-path pr-number body (:github-token state))

@@ -35,47 +35,47 @@
   (let [by-rule      (group-by :rule/id violations)
         review-viols (remove :auto-fixable? violations)]
     (str/join "\n"
-      [(msg/t :plan/title)
-       ""
-       (msg/t :plan/exec-summary)
-       ""
-       (msg/t :plan/table-header)
-       (msg/t :plan/table-separator)
-       (msg/t :plan/metric-total        {:n (get summary :total-violations)})
-       (msg/t :plan/metric-auto         {:n (get summary :auto-fixable)})
-       (msg/t :plan/metric-needs-review {:n (get summary :needs-review)})
-       (msg/t :plan/metric-files        {:n (get summary :files-affected)})
-       (msg/t :plan/metric-rules        {:n (get summary :rules-violated)})
-       ""
-       (msg/t :plan/violations-by-rule)
-       ""
-       (str/join "\n\n"
-         (map (fn [[rule-id viols]]
-                (rule-section/section-for-rule rule-id viols))
-              (sort-by #(plan-dag/dewey-order (get (first (second %)) :rule/category "0"))
-                       by-rule)))
-       ""
-       (msg/t :plan/needs-review-summary)
-       ""
-       (if (seq review-viols)
-         (str/join "\n\n"
-           (map (fn [v]
-                  (str "**[" (str/upper-case (name (get v :rule/severity :info)))
-                       "]** Rule: " (get v :rule/title (name (get v :rule/id :unknown)))
-                       "\n\n"
-                       "  Problem: " (get v :rationale) "\n"
-                       "  Location: `" (get v :file) ":" (get v :line) "`\n"
-                       "  Current: `" (get v :current "") "`\n"
-                       (when-let [suggested (get v :suggested)]
-                         (str "  Fix: `" suggested "`\n"))
-                       (when-let [refs (get v :rule/references)]
-                         (str "  Docs: " (str/join ", " refs) "\n"))))
-                review-viols))
-         (msg/t :plan/no-review))
-       ""
-       (msg/t :plan/exec-instructions)
-       ""
-       (msg/t :plan/instr-1)
-       (msg/t :plan/instr-2)
-       (msg/t :plan/instr-3)
-       ""])))
+              [(msg/t :plan/title)
+               ""
+               (msg/t :plan/exec-summary)
+               ""
+               (msg/t :plan/table-header)
+               (msg/t :plan/table-separator)
+               (msg/t :plan/metric-total        {:n (get summary :total-violations)})
+               (msg/t :plan/metric-auto         {:n (get summary :auto-fixable)})
+               (msg/t :plan/metric-needs-review {:n (get summary :needs-review)})
+               (msg/t :plan/metric-files        {:n (get summary :files-affected)})
+               (msg/t :plan/metric-rules        {:n (get summary :rules-violated)})
+               ""
+               (msg/t :plan/violations-by-rule)
+               ""
+               (str/join "\n\n"
+                         (map (fn [[rule-id viols]]
+                                (rule-section/section-for-rule rule-id viols))
+                              (sort-by #(plan-dag/dewey-order (get (first (second %)) :rule/category "0"))
+                                       by-rule)))
+               ""
+               (msg/t :plan/needs-review-summary)
+               ""
+               (if (seq review-viols)
+                 (str/join "\n\n"
+                           (map (fn [v]
+                                  (str "**[" (str/upper-case (name (get v :rule/severity :info)))
+                                       "]** Rule: " (get v :rule/title (name (get v :rule/id :unknown)))
+                                       "\n\n"
+                                       "  Problem: " (get v :rationale) "\n"
+                                       "  Location: `" (get v :file) ":" (get v :line) "`\n"
+                                       "  Current: `" (get v :current "") "`\n"
+                                       (when-let [suggested (get v :suggested)]
+                                         (str "  Fix: `" suggested "`\n"))
+                                       (when-let [refs (get v :rule/references)]
+                                         (str "  Docs: " (str/join ", " refs) "\n"))))
+                                review-viols))
+                 (msg/t :plan/no-review))
+               ""
+               (msg/t :plan/exec-instructions)
+               ""
+               (msg/t :plan/instr-1)
+               (msg/t :plan/instr-2)
+               (msg/t :plan/instr-3)
+               ""])))

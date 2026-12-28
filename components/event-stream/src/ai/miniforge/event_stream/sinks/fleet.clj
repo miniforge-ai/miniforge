@@ -70,10 +70,10 @@
   ;; breaking caller expectations of a callable sink.
   (let [url         (or (:url opts)
                         (throw (IllegalArgumentException.
-                                 (messages/t :fleet-sink.system/missing-url))))
+                                (messages/t :fleet-sink.system/missing-url))))
         api-key          (or (:api-key opts)
                              (throw (IllegalArgumentException.
-                                      (messages/t :fleet-sink.system/missing-api-key))))
+                                     (messages/t :fleet-sink.system/missing-api-key))))
         batch-size       (:batch-size opts default-fleet-sink-batch-size)
         flush-interval-ms (:flush-interval-ms opts default-fleet-sink-flush-interval-ms)
         timeout-ms       (:timeout-ms opts default-fleet-sink-timeout-ms)

@@ -68,8 +68,8 @@
           [_ entries] (sli-feed/process-event
                        (sli-feed/initial-state)
                        (fx/workflow-event :workflow/failed "wf-1"
-                                                   :failure/class :failure.class/timeout
-                                                   :event/timestamp ts))]
+                                          :failure/class :failure.class/timeout
+                                          :event/timestamp ts))]
       (is (= #{:workflow-metrics :failure-events} (entry-types entries)))
       (is (= :failed (:status (entry-of-type :workflow-metrics entries))))
       (is (= {:failure/class :failure.class/timeout :timestamp ts}

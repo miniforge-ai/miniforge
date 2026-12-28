@@ -59,7 +59,7 @@
           saved (evidence/get-opsv-assembly (:opsv/evidence-assembly-store ctx)
                                             (get-in ctx [:execution/input :opsv/evidence-bundle-id]))
           restored (assoc ctx :event-stream empty-stream
-                              :opsv/evidence-assembly-store (evidence/restore-opsv-assembly-store saved))]
+                          :opsv/evidence-assembly-store (evidence/restore-opsv-assembly-store saved))]
       (is (nil? (events/emit-phase-events! restored :opsv/actuate output)))
       (is (empty? (stream/get-events empty-stream)))
       (let [legacy (dissoc saved :opsv/event-sequences)

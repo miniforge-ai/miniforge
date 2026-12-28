@@ -38,7 +38,7 @@
                (not (and (contains? domain/intent-types (:semantic-validation/declared-intent semantic))
                          (contains? domain/intent-types (:semantic-validation/actual-behavior semantic))
                          (= (get-in bundle [:evidence/intent :intent/type])
-                          (:semantic-validation/declared-intent semantic)))))
+                            (:semantic-validation/declared-intent semantic)))))
       [{:code :invalid-semantic-intent}])))
 
 (defn- ^{:stratum 0} semantic-count-errors [bundle]
@@ -62,9 +62,9 @@
 (defn- ^{:stratum 1} phase-output-errors [bundle field]
   (when (contains? bundle field)
     (concat
-      (field-errors domain/phase-output-schema (get-in bundle [field :phase/output]))
-      (when (not= (keyword (name field)) (get-in bundle [field :phase/name]))
-        [{:code :phase-name-mismatch :field field}]))))
+     (field-errors domain/phase-output-schema (get-in bundle [field :phase/output]))
+     (when (not= (keyword (name field)) (get-in bundle [field :phase/name]))
+       [{:code :phase-name-mismatch :field field}]))))
 
 (defn- ^{:stratum 1} policy-errors [check]
   (concat (field-errors domain/policy-check-schema check)

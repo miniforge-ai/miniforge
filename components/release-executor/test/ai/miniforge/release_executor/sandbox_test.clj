@@ -84,16 +84,16 @@
 (deftest ^{:stratum 0} exec-executor-error-includes-output-test
   (testing "exec! includes :output even when the executor itself errors (not just a nonzero exit)"
     (let [failing-exec (reify
-                          dag/TaskExecutor
-                          (executor-type [_] :mock)
-                          (available? [_] (dag/ok {:available? true}))
-                          (acquire-environment! [_ _ _] (dag/ok {}))
-                          (execute! [_ _env-id _command _opts]
-                            (dag/err :executor-unavailable "container is gone"))
-                          (copy-to! [_ _ _ _] (dag/ok {}))
-                          (copy-from! [_ _ _ _] (dag/ok {}))
-                          (release-environment! [_ _] (dag/ok {}))
-                          (environment-status [_ _] (dag/ok {:status :running})))
+                         dag/TaskExecutor
+                         (executor-type [_] :mock)
+                         (available? [_] (dag/ok {:available? true}))
+                         (acquire-environment! [_ _ _] (dag/ok {}))
+                         (execute! [_ _env-id _command _opts]
+                           (dag/err :executor-unavailable "container is gone"))
+                         (copy-to! [_ _ _ _] (dag/ok {}))
+                         (copy-from! [_ _ _ _] (dag/ok {}))
+                         (release-environment! [_ _] (dag/ok {}))
+                         (environment-status [_ _] (dag/ok {:status :running})))
           result (sandbox/exec! failing-exec "env-1" "git status")]
       (is (not (:success? result)))
       (is (contains? result :output)
@@ -117,16 +117,16 @@
             :output (e.g. the executor-error branch, which always includes
             :output \"\") rather than producing an empty branch name"
     (let [failing-exec (reify
-                          dag/TaskExecutor
-                          (executor-type [_] :mock)
-                          (available? [_] (dag/ok {:available? true}))
-                          (acquire-environment! [_ _ _] (dag/ok {}))
-                          (execute! [_ _env-id _command _opts]
-                            (dag/err :executor-unavailable "container is gone"))
-                          (copy-to! [_ _ _ _] (dag/ok {}))
-                          (copy-from! [_ _ _ _] (dag/ok {}))
-                          (release-environment! [_ _] (dag/ok {}))
-                          (environment-status [_ _] (dag/ok {:status :running})))]
+                         dag/TaskExecutor
+                         (executor-type [_] :mock)
+                         (available? [_] (dag/ok {:available? true}))
+                         (acquire-environment! [_ _ _] (dag/ok {}))
+                         (execute! [_ _env-id _command _opts]
+                           (dag/err :executor-unavailable "container is gone"))
+                         (copy-to! [_ _ _ _] (dag/ok {}))
+                         (copy-from! [_ _ _ _] (dag/ok {}))
+                         (release-environment! [_ _] (dag/ok {}))
+                         (environment-status [_ _] (dag/ok {:status :running})))]
       (is (= "main" (sandbox/detect-default-branch failing-exec "env-1"))))))
 
 (deftest ^{:stratum 0} push-probe-asks-one-checkout-test

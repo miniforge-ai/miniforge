@@ -68,12 +68,12 @@
     (doseq [[path invalid] malformed-fields]
       (is (not (valid? (assoc-in value path invalid))) (str path)))
     (doseq [path [[:evidence/task-workflows 0 :task/pr-lifecycle]
-                 [:evidence/task-workflows 0 :task/ci-results 0]
-                 [:evidence/task-workflows 0 :task/review-results 0]
-                 [:evidence/task-workflows 0 :task/fix-iterations 0]
-                 [:evidence/task-workflows 0 :task/metrics]
-                 [:evidence/annotations 0 :annotation/content]
-                 [:evidence/pack-run :pack/capabilities-granted 0]]]
+                  [:evidence/task-workflows 0 :task/ci-results 0]
+                  [:evidence/task-workflows 0 :task/review-results 0]
+                  [:evidence/task-workflows 0 :task/fix-iterations 0]
+                  [:evidence/task-workflows 0 :task/metrics]
+                  [:evidence/annotations 0 :annotation/content]
+                  [:evidence/pack-run :pack/capabilities-granted 0]]]
       (doseq [field (keys (get-in value path))]
         (is (not (valid? (update-in value path dissoc field))) (str path " " field))))))
 

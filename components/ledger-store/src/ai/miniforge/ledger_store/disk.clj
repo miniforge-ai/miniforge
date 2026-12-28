@@ -34,7 +34,7 @@
    [java.io File]
    [java.nio.channels FileChannel]
    [java.nio ByteBuffer]
-   [java.nio.charset CodingErrorAction StandardCharsets]
+   [java.nio.charset CharacterCodingException CodingErrorAction StandardCharsets]
    [java.nio.file Files LinkOption NoSuchFileException Path StandardCopyOption StandardOpenOption]
    [java.nio.file.attribute FileAttribute]
    [java.security MessageDigest]))
@@ -125,7 +125,8 @@
   "The refusal for the record in `file`, which does not hold key `k`."
   [k ^File file]
   (refusal/reason-anomaly :anomalies.agent-environment/ledger-unavailable
-                          {:ledger/key k :ledger/detail :ledger/misplaced-record :ledger/path (.getPath file)}))
+                          {:ledger/key k :ledger/operation :decode
+                           :ledger/detail :ledger/misplaced-record :ledger/path (.getPath file)}))
 
 (defn- ^{:stratum 0} lossless-bytes
   "`value` encoded, or nil when the encoding does not read back as `value`
@@ -296,6 +297,11 @@
   [^File file]
   (.endsWith (.getName file) record-suffix))
 
+(defn- ^{:stratum 1} record-text [file]
+  (try
+    (read-text file)
+    (catch CharacterCodingException _ (unavailable :decode file :ledger/invalid-utf8))))
+
 (defn- ^{:stratum 1} decode
   "The one record `text` holds, or the store's anomaly: trailing content, a
    value that is not a `StoredRecord`, or a record for another key than the
@@ -451,6 +457,8 @@
 
 (defn ^{:stratum 2} read-record
   "The record in `file`, or the store's absent value when there is none.
-   Records are only renamed into place, so a read sees a whole one."
+   Records are only renamed into place, so a read sees a whole one.
+   Report corrupt contents as :decode and failed file access as :read."
   [^File file]
-  (with-io-failure :read file #(if-let [text (read-text file)] (decode file text) ledger/absent)))
+  (anomaly/let-ok [text (with-io-failure :read file (partial record-text file))]
+    (if text (with-io-failure :decode file (partial decode file text)) ledger/absent)))

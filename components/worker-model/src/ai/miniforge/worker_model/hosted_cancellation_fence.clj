@@ -62,7 +62,7 @@
          (not-any? #{:intent :lease} unresolved))))
 
 (defn- ^{:stratum 0} terminal-unattached? [{:stop/keys [scope run-id]} expected
-                                            {:placement/keys [acting request attempt lease binding state closing? outcome unresolved] :as handoff}]
+                                           {:placement/keys [acting request attempt lease binding state closing? outcome unresolved] :as handoff}]
   ;; A failed outcome and absent stop marker prove non-admission even when
   ;; a lease publication remains unresolved after acknowledged settlement.
   (and (= :settled state) (true? closing?) (= :failed outcome) (empty? (disj unresolved :lease))
@@ -86,16 +86,16 @@
   (let [id (:placement/id expected)]
     (placement/with-placement! options id
       #(anomaly/let-ok [stored (ledger/read-entry authority-ledger [placement/prefix id :intent])
-                         intent (if (and (= :read mode) (true? (get-in stored [:ledger/entry :placement/no-acquisition?])))
-                                  (select-keys expected [:placement/acting :placement/request :placement/attempt])
-                                  (:ledger/entry stored))
-                         _ (when-not (= id (get-in intent [:placement/request :environment/placement-id]))
-                             (credential/denied))
-                         observed (index/read-placement authority-ledger intent)
-                         _ (when (and root-attachment (= id root-id)
-                                      (not (same-attachment? root-attachment observed)))
-                             (credential/denied))
-                         linked (ledger/read-entry authority-ledger (link/key-for id))]
+                        intent (if (and (= :read mode) (true? (get-in stored [:ledger/entry :placement/no-acquisition?])))
+                                 (select-keys expected [:placement/acting :placement/request :placement/attempt])
+                                 (:ledger/entry stored))
+                        _ (when-not (= id (get-in intent [:placement/request :environment/placement-id]))
+                            (credential/denied))
+                        observed (index/read-placement authority-ledger intent)
+                        _ (when (and root-attachment (= id root-id)
+                                     (not (same-attachment? root-attachment observed)))
+                            (credential/denied))
+                        linked (ledger/read-entry authority-ledger (link/key-for id))]
          (let [marker (ledger/read-entry authority-ledger (record/key-for id))]
            (cond
              (not= ledger/absent linked) (if (= ledger/absent marker) :follow (credential/denied))
@@ -130,10 +130,10 @@
         (loop [handoff initial remaining max-chain-depth]
           (if (and (pos? remaining) (string? (:placement/id handoff)))
             (anomaly/let-ok [_ (when (contains? (:placement/unresolved handoff) :outcome)
-                                   (placement/reconcile-outcome! options (:placement/id handoff)))
+                                 (placement/reconcile-outcome! options (:placement/id handoff)))
                              continuation (when (and successor? (= :fence mode) (= :settled (:placement/state handoff))
-                                                    (= :failed (:placement/outcome handoff)))
-                                             (successor/continuation-source! options root-ledger environment (:placement/id handoff)))
+                                                     (= :failed (:placement/outcome handoff)))
+                                            (successor/continuation-source! options root-ledger environment (:placement/id handoff)))
                              result (leaf! options root (:placement/id initial) handoff mode (some? continuation) root-attachment)]
               (cond
                 (not= :follow result) result

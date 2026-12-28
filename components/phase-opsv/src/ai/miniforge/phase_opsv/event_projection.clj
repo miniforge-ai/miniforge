@@ -86,12 +86,12 @@
                    :opsv/evidence-bundle-id evidence-id))
       true
       (conj (event-stream/actuation-emitted
-      stream workflow-id evidence-id
-      {:opsv/requested-actuation-mode (:requested-actuation-mode actuation)
-       :opsv/effective-actuation-mode (:effective-actuation-mode actuation)
-       :opsv/governed-effects (:governed-effects actuation)
-       :opsv/pr-refs (:pr-refs actuation)
-       :opsv/apply-refs (:apply-refs actuation)})))))
+             stream workflow-id evidence-id
+             {:opsv/requested-actuation-mode (:requested-actuation-mode actuation)
+              :opsv/effective-actuation-mode (:effective-actuation-mode actuation)
+              :opsv/governed-effects (:governed-effects actuation)
+              :opsv/pr-refs (:pr-refs actuation)
+              :opsv/apply-refs (:apply-refs actuation)})))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

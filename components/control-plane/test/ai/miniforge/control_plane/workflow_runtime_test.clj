@@ -26,8 +26,8 @@
                                                (get (swap! db assoc k row) k)))}
                     :authorize? (constantly true)
                     :resolve-inputs (fn [_ actor] {:inputs inputs :principal/id actor :policy/revision "1"
-                                                 :execution/allowed-runtime-classes allowed
-                                                 :execution/local-permitted? true})
+                                                   :execution/allowed-runtime-classes allowed
+                                                   :execution/local-permitted? true})
                     :retain-snapshot! (fn [k digest data] (swap! copies assoc [k digest] data) true)
                     :read-snapshot (fn [k digest] (get @copies [k digest]))}
         run (identity/admit! controller {:workflow/id id :execution/mode mode} (random-uuid))
@@ -66,7 +66,7 @@
         choice (runtime/select host owner :kubernetes)]
     (is (= [:kubernetes] @calls))
     (is (false? (runtime/confirm! (assoc host :observe! (constantly :docker)) owner choice
-                                {:executor-type :docker})))
+                                  {:executor-type :docker})))
     (is (nil? (runtime/select host owner :k8s)))
     (is (nil? (runtime/select host (assoc owner :workflow/attempt-id (random-uuid)) nil)))
     (is (nil? (runtime/select (assoc host :executor-types [:worktree]) owner :docker)))
@@ -85,10 +85,10 @@
     (is (nil? (runtime/select (assoc target :available? (fn [_] (reset! live false) true)) owner nil)))
     (reset! live true)
     (is (false? (runtime/confirm! (assoc target :observe! (fn [_ _] (reset! live false) :k8s))
-                                owner choice receipt)))
+                                  owner choice receipt)))
     (is (empty? @evidence))
     (is (false? (runtime/confirm! (assoc host :observe! (constantly :k8s) :retain! (constantly nil))
-                                owner choice receipt)))))
+                                  owner choice receipt)))))
 
 (deftest ^{:stratum 1} unavailable-executors-never-widen-the-signed-set
   (doseq [available [#{:docker :worktree} #{:worktree} #{}]]

@@ -20,7 +20,9 @@
   (:require [clojure.test :refer [deftest is testing use-fixtures]]
             [clojure.edn :as edn]
             [clojure.java.io :as io]
-            [ai.miniforge.mcp-context-server.context-cache :as cache]))
+            [clojure.string :as str]
+            [ai.miniforge.mcp-context-server.context-cache :as cache]
+            [ai.miniforge.mcp-context-server.context-cache.search :as search]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -31,8 +33,8 @@
 
 (defn ^{:stratum 0} with-temp-dir [f]
   (let [dir (str (java.nio.file.Files/createTempDirectory
-                   "ctx-cache-test-"
-                   (into-array java.nio.file.attribute.FileAttribute [])))]
+                  "ctx-cache-test-"
+                  (into-array java.nio.file.attribute.FileAttribute [])))]
     (try
       (f dir)
       (finally
@@ -88,27 +90,12 @@
   (testing "dots are literal"
     (is (not (cache/glob-matches? "src/*.clj" "src/corexclj")))))
 
-(deftest ^{:stratum 0} grep-file-test
-  (let [content "(ns core)\n\n(defn greet [name]\n  (str \"Hello, \" name))"]
-
-    (testing "finds matching lines with line numbers"
-      (let [results (cache/grep-file "src/core.clj" content "defn")]
-        (is (= 1 (count results)))
-        (is (= 3 (:line-number (first results))))
-        (is (= "src/core.clj" (:path (first results))))))
-
-    (testing "returns empty on no match"
-      (is (empty? (cache/grep-file "src/core.clj" content "zzz_nonexistent"))))
-
-    (testing "returns empty on invalid regex"
-      (is (empty? (cache/grep-file "src/core.clj" content "[invalid"))))))
-
 (deftest ^{:stratum 0} format-grep-results-test
   (testing "formats as path:line:text"
     (is (= "a.clj:1:hello\nb.clj:5:world"
            (cache/format-grep-results
-             [{:path "a.clj" :line-number 1 :text "hello"}
-              {:path "b.clj" :line-number 5 :text "world"}])))))
+            [{:path "a.clj" :line-number 1 :text "hello"}
+             {:path "b.clj" :line-number 5 :text "world"}])))))
 
 ;; Tool handler tests
 (deftest ^{:stratum 0} handle-context-read-cache-hit-test
@@ -154,34 +141,6 @@
       (is (:isError result))
       (is (re-find #"Error reading" (get-in result [:content 0 :text]))))))
 
-(deftest ^{:stratum 0} handle-context-grep-cache-hit-test
-  (testing "finds pattern in cached files"
-    (swap! cache/cache-state assoc-in [:files "src/alpha.clj"]
-           "(ns alpha)\n\n(defn greet [name]\n  (str name))")
-    (swap! cache/cache-state assoc-in [:files "src/beta.clj"]
-           "(ns beta)\n\n(defn process [x]\n  (inc x))")
-    (let [result (cache/handle-context-grep {"pattern" "defn greet"})]
-      (is (re-find #"alpha\.clj" (get-in result [:content 0 :text])))
-      (is (re-find #"defn greet" (get-in result [:content 0 :text]))))))
-
-(deftest ^{:stratum 0} handle-context-grep-specific-file-test
-  (testing "path restricts search to one file"
-    (swap! cache/cache-state assoc-in [:files "src/alpha.clj"]
-           "(defn greet [name] name)")
-    (swap! cache/cache-state assoc-in [:files "src/beta.clj"]
-           "(defn greet [user] user)")
-    (let [result (cache/handle-context-grep {"pattern" "defn" "path" "src/beta.clj"})]
-      (is (re-find #"beta\.clj" (get-in result [:content 0 :text])))
-      (is (not (re-find #"alpha\.clj" (get-in result [:content 0 :text])))))))
-
-(deftest ^{:stratum 0} handle-context-grep-glob-filter-test
-  (testing "glob filter restricts search"
-    (swap! cache/cache-state assoc-in [:files "src/core.clj"] "(defn foo [])")
-    (swap! cache/cache-state assoc-in [:files "test/core_test.clj"] "(deftest foo-test)")
-    (let [result (cache/handle-context-grep {"pattern" "def" "glob" "test/*.clj"})]
-      (is (re-find #"core_test\.clj" (get-in result [:content 0 :text])))
-      (is (not (re-find #"src/" (get-in result [:content 0 :text])))))))
-
 (deftest ^{:stratum 0} handle-context-glob-cached-paths-test
   (testing "matches cached file paths"
     (swap! cache/cache-state assoc-in [:files "src/alpha.clj"] "a")
@@ -226,18 +185,129 @@
   [dir]
   (mapv #(.getName ^java.io.File %) (.listFiles (io/file dir ".miniforge"))))
 
+(defn ^{:stratum 0} spit-file
+  "Write `content` to `rel` under `dir`, making its directories."
+  [dir rel content]
+  (let [f (io/file dir rel)]
+    (io/make-parents f)
+    (spit f content)))
+
+(def ^{:stratum 0} key-read
+  "A line that reads `:task/key`, which tests put on disk, in the cache or both."
+  "(:task/key m)")
+
+(def ^{:stratum 0} key-write
+  "A line that writes `:task/key`."
+  "{:task/key 1}")
+
+(def ^{:stratum 0} key-pattern
+  "The context_grep pattern that matches `key-read` and `key-write`."
+  ":task/key")
+
+(def ^{:stratum 0} reader-file
+  "A file the context_grep tests write `key-read` to."
+  "src/reader.clj")
+
+(def ^{:stratum 0} writer-file
+  "A file the context_grep tests write `key-write` to."
+  "src/writer.clj")
+
+(def ^{:stratum 0} nested-reader-dir
+  "A directory whose files `clj-glob` matches on disk but not by whole path."
+  "src/a")
+
+(def ^{:stratum 0} clj-glob
+  "A glob ripgrep matches to a name at any depth, the cache to a whole path."
+  "*.clj")
+
+(def ^{:stratum 0} src-glob
+  "A glob matching `reader-file` by its whole path, not with a leading `./`."
+  "src/*.clj")
+
+(def ^{:stratum 0} other-read
+  "A line reading another key: what a cached copy held before the file changed."
+  "(:task/other m)")
+
+(def ^{:stratum 0} early-mtime
+  "An mtime older than any file a test writes: its cache entry is out of date."
+  1)
+
+(def ^{:stratum 0} no-matches
+  "What context_grep's reply holds when nothing matched."
+  #"[Nn]o matches")
+
+(defn ^{:stratum 0} first-line-match
+  "The line context_grep returns for `text` on the first line of `path`."
+  [path text]
+  (str path ":1:" text))
+
+(def ^{:stratum 0} cache-and-disk-cases
+  "Name, content and first-line pattern of files whose first line a search finds on
+   disk and in the cache: a non-ASCII digit, CR LF, a colon in a name, and `-`."
+  [["src/digit.clj" "(:task/key \u0663)\n" "key \\d"]
+   ["src/crlf.clj" "(:task/key m)\r\n" "key m\\)$"]
+   ["src/a:b.clj" "(:task/key m)\n" ":task/key"]
+   ["-" "(:task/key m)\n" ":task/key"]])
+
+(def ^{:stratum 0} binary-file
+  "A file the context_grep tests write `binary-content` to."
+  "src/blob.bin")
+
+(def ^{:stratum 0} binary-content
+  "Content ripgrep reads as binary: a line matching `key-pattern`, then NUL; by
+   name, rg notes the file matched, not the line."
+  "(:task/key m)\u0000\n")
+
+(def ^{:stratum 0} dotted-and-dotless-i
+  "Lines `i`, `İ` and `ı`: with Unicode classes on, Java's (?i) folds the last two to `i`."
+  "i\n\u0130\n\u0131\n")
+
+(def ^{:stratum 0} hidden-file
+  "A file ripgrep's walk skips, as its directory's name starts with a dot."
+  ".github/workflows/ci.yml")
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(def ^{:stratum 1} nested-reader-file
+  "A file in `nested-reader-dir` the context_grep tests write `key-read` to."
+  (str nested-reader-dir "/reader.clj"))
+
+(defn ^{:stratum 1} with-source-root
+  "Call `f` with an empty temporary source-root, which holds only what `f` writes."
+  [f]
+  (with-temp-dir
+    (fn [dir]
+      (swap! cache/cache-state assoc :source-root dir)
+      (f dir))))
+
+(defn ^{:stratum 1} grep-lines
+  "The lines context_grep returns for `key-pattern` and `args`: a path, glob or pattern."
+  [args]
+  (str/split-lines
+   (read-text (cache/handle-context-grep (merge {"pattern" key-pattern} args)))))
+
+(defn ^{:stratum 1} cache-reader-under-two-names!
+  "Write `key-read` to `reader-file` under `dir`; cache it as `reader-file` with
+   `other-read` at `early-mtime`, and as the returned `./` name with `key-read` at its mtime."
+  [dir]
+  (let [dot-name (str "./" reader-file)]
+    (spit-file dir reader-file key-read)
+    (swap! cache/cache-state assoc
+           :files  {reader-file other-read dot-name key-read}
+           :mtimes {reader-file early-mtime
+                    dot-name    (.lastModified (io/file dir reader-file))})
+    dot-name))
 
 (deftest ^{:stratum 1} handle-context-grep-no-match-test
   (testing "returns no matches message"
     (with-temp-dir
       (fn [dir]
-        ;; An empty source root: the rg fallback searches it, so it must
-        ;; not be this checkout, where this very file holds the pattern.
+        ;; An empty source root: ripgrep searches it, so it must not be
+        ;; this checkout, where this very file holds the pattern.
         (swap! cache/cache-state assoc :source-root dir)
         (swap! cache/cache-state assoc-in [:files "src/core.clj"] "(ns core)")
         (let [result (cache/handle-context-grep {"pattern" "zzz_nonexistent_zzz"})]
-          (is (re-find #"[Nn]o matches" (get-in result [:content 0 :text]))))))))
+          (is (re-find no-matches (get-in result [:content 0 :text]))))))))
 
 (deftest ^{:stratum 1} flush-answers-writes-and-skips-empty-test
   (with-temp-dir
@@ -487,5 +557,238 @@
         (let [f (io/file (str dir "/context-reads.edn"))]
           (is (.exists f))
           (is (= 2 (count (edn/read-string (slurp f))))))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} handle-context-grep-cache-hit-test
+  (testing "finds pattern in cached files"
+    (with-source-root
+      (fn [_dir]
+        (swap! cache/cache-state assoc-in [:files "src/alpha.clj"]
+               "(ns alpha)\n\n(defn greet [name]\n  (str name))")
+        (swap! cache/cache-state assoc-in [:files "src/beta.clj"]
+               "(ns beta)\n\n(defn process [x]\n  (inc x))")
+        (let [result (cache/handle-context-grep {"pattern" "defn greet"})]
+          (is (re-find #"alpha\.clj" (get-in result [:content 0 :text])))
+          (is (re-find #"defn greet" (get-in result [:content 0 :text]))))))))
+
+(deftest ^{:stratum 2} handle-context-grep-specific-file-test
+  (testing "path restricts search to one file"
+    (with-source-root
+      (fn [_dir]
+        (swap! cache/cache-state assoc-in [:files "src/alpha.clj"]
+               "(defn greet [name] name)")
+        (swap! cache/cache-state assoc-in [:files "src/beta.clj"]
+               "(defn greet [user] user)")
+        (let [result (cache/handle-context-grep {"pattern" "defn" "path" "src/beta.clj"})]
+          (is (re-find #"beta\.clj" (get-in result [:content 0 :text])))
+          (is (not (re-find #"alpha\.clj" (get-in result [:content 0 :text])))))))))
+
+(deftest ^{:stratum 2} handle-context-grep-glob-filter-test
+  (testing "glob filter restricts search"
+    (with-source-root
+      (fn [_dir]
+        (swap! cache/cache-state assoc-in [:files "src/core.clj"] "(defn foo [])")
+        (swap! cache/cache-state assoc-in [:files "test/core_test.clj"] "(deftest foo-test)")
+        (let [result (cache/handle-context-grep {"pattern" "def" "glob" "test/*.clj"})]
+          (is (re-find #"core_test\.clj" (get-in result [:content 0 :text])))
+          (is (not (re-find #"src/" (get-in result [:content 0 :text])))))))))
+
+(deftest ^{:stratum 2} handle-context-grep-finds-uncached-files-test
+  (testing "given a match in a cached file → a match in a file not yet cached is found too"
+    (with-source-root
+      (fn [dir]
+        (spit-file dir reader-file key-read)
+        (spit-file dir writer-file key-write)
+        (swap! cache/cache-state assoc-in [:files reader-file] key-read)
+        (is (= [(first-line-match reader-file key-read)
+                (first-line-match writer-file key-write)]
+               (grep-lines {})))
+        (is (contains? (:files @cache/cache-state) writer-file)
+            "the file the match came from is cached")))))
+
+(deftest ^{:stratum 2} handle-context-grep-searches-a-cached-file-in-the-cache-test
+  (testing "given a file cached under its absolute path, with other lines on disk → its lines come from the cache, once"
+    (with-source-root
+      (fn [dir]
+        (let [absolute (str (io/file dir reader-file))]
+          (spit-file dir reader-file (str "\n\n" key-read))
+          (swap! cache/cache-state assoc-in [:files absolute] key-read)
+          (is (= [(first-line-match absolute key-read)] (grep-lines {}))))))))
+
+(deftest ^{:stratum 2} handle-context-grep-path-covers-cached-files-beneath-it-test
+  (testing "given a file cached under two names, searched by its directory or a path → its lines come from the cache, once, under the name searched or else the shorter"
+    (with-source-root
+      (fn [dir]
+        (let [absolute (str (io/file dir nested-reader-file))]
+          (spit-file dir nested-reader-file (str "\n" key-read))
+          (swap! cache/cache-state update :files assoc
+                 nested-reader-file key-read
+                 absolute key-read)
+          (doseq [[path shown] {nested-reader-dir                     nested-reader-file
+                                (str (io/file dir nested-reader-dir)) nested-reader-file
+                                nested-reader-file                    nested-reader-file
+                                absolute                              absolute}]
+            (is (= [(first-line-match shown key-read)] (grep-lines {"path" path}))
+                path)))))))
+
+(deftest ^{:stratum 2} handle-context-grep-path-goes-up-from-a-link-target-test
+  (testing "given a path that goes up from a link to a directory → it covers the target's parent, as ripgrep does, and not a cached file outside it"
+    (with-source-root
+      (fn [dir]
+        (let [up-from-link "link/.."
+              outside      "outside.clj"]
+          (.mkdirs (io/file dir nested-reader-dir))
+          (java.nio.file.Files/createSymbolicLink
+           (.toPath (io/file dir "link")) (.toPath (io/file dir nested-reader-dir))
+           (make-array java.nio.file.attribute.FileAttribute 0))
+          (spit-file dir reader-file key-read)
+          (spit-file dir outside key-read)
+          (swap! cache/cache-state assoc-in [:files outside] key-read)
+          (is (= [(first-line-match (str up-from-link "/" (.getName (io/file reader-file))) key-read)]
+                 (grep-lines {"path" up-from-link}))))))))
+
+(deftest ^{:stratum 2} handle-context-grep-searches-a-file-under-its-current-name-test
+  (testing "given a file cached under two names, the shorter one recorded before the file changed → a search with no path searches it once, under the other"
+    (with-source-root
+      (fn [dir]
+        (let [dot-name (cache-reader-under-two-names! dir)]
+          (is (= [(first-line-match dot-name key-read)] (grep-lines {}))))))))
+
+(deftest ^{:stratum 2} handle-context-grep-glob-skips-an-out-of-date-name-test
+  (testing "given a glob that covers only the name a file was cached under before it changed → the search finds the file's text on disk"
+    (with-source-root
+      (fn [dir]
+        (cache-reader-under-two-names! dir)
+        (is (= [(first-line-match reader-file key-read)] (grep-lines {"glob" src-glob})))))))
+
+(deftest ^{:stratum 2} handle-context-grep-searches-a-changed-file-on-disk-test
+  (testing "given a file that changed after the cache recorded it → a search finds its text on disk"
+    (with-source-root
+      (fn [dir]
+        (spit-file dir reader-file key-read)
+        (swap! cache/cache-state assoc
+               :files {reader-file other-read} :mtimes {reader-file early-mtime})
+        (is (= [(first-line-match reader-file key-read)] (grep-lines {})))))))
+
+(deftest ^{:stratum 2} handle-context-grep-finds-an-edit-in-a-separate-worktree-test
+  (testing "given an edit written to a separate worktree, as new as the unchanged source file → a search finds the edit"
+    (with-source-root
+      (fn [dir]
+        (with-temp-dir
+          (fn [workdir]
+            (spit-file dir reader-file other-read)
+            (cache/set-workdir! workdir)
+            (cache/handle-context-write {"path" reader-file "content" key-read})
+            (is (.setLastModified (io/file dir reader-file) (.lastModified (io/file workdir reader-file))))
+            (is (= [(first-line-match reader-file key-read)] (grep-lines {})))))))))
+
+(deftest ^{:stratum 2} handle-context-grep-of-a-cached-file-now-a-directory-test
+  (testing "given a cached file replaced by a newer directory → a search finds the cached line and the directory's file once each"
+    (with-source-root
+      (fn [dir]
+        (let [inner (str reader-file "/inner.clj")]
+          (swap! cache/cache-state assoc :files {reader-file key-read} :mtimes {reader-file early-mtime})
+          (spit-file dir inner key-read)
+          (is (= [(first-line-match reader-file key-read) (first-line-match inner key-read)]
+                 (grep-lines {}))))))))
+
+(deftest ^{:stratum 2} handle-context-grep-repeats-a-pattern-java-reads-otherwise-test
+  (doseq [[pattern java-reading content line] [["(?P<key>:task/key)" "rejects"]
+                                               ["^[[:punct:]]" "reads as other characters"]
+                                               ["\\<task/" "reads as `<task/`"]
+                                               [":task(?=/key)" "reads, and ripgrep's own engine rejects"]
+                                               ["(?i)^i$" "with Unicode classes on also matches to İ and ı"
+                                                dotted-and-dotless-i "i"]]]
+    (testing (str "given " pattern ", which Java's regex engine " java-reading
+                  " → a repeated search finds the file the first one cached")
+      (cache/reset-state!)
+      (with-source-root
+        (fn [dir]
+          (let [args     {"pattern" pattern}
+                expected [(first-line-match reader-file (or line key-read))]]
+            (spit-file dir reader-file (or content key-read))
+            (is (= expected (grep-lines args)))
+            (is (contains? (:files @cache/cache-state) reader-file)
+                "the first search cached the file")
+            (is (= expected (grep-lines args)))))))))
+
+(deftest ^{:stratum 2} handle-context-grep-finds-a-cached-file-the-walk-skips-test
+  (doseq [[given on-disk cached mtime]
+          [["a copy as new as the file" key-read key-read :disk]
+           ["a copy recorded before the file changed" key-read other-read early-mtime]
+           ["text only the cache holds" nil key-read nil]]]
+    (testing (str "given a cached hidden file, " given " → a search finds its line")
+      (cache/reset-state!)
+      (with-source-root
+        (fn [dir]
+          (some->> on-disk (spit-file dir hidden-file))
+          (swap! cache/cache-state assoc :files {hidden-file cached}
+                 :mtimes (cond-> {} mtime (assoc hidden-file (if (= :disk mtime) (.lastModified (io/file dir hidden-file)) mtime))))
+          (is (= [(first-line-match hidden-file key-read)] (grep-lines {}))))))))
+
+(deftest ^{:stratum 2} handle-context-grep-finds-a-line-on-disk-and-in-the-cache-test
+  (doseq [[file content pattern] cache-and-disk-cases]
+    (testing (str "given " file " → its first line is found before and after the file is cached")
+      (cache/reset-state!)
+      (with-source-root
+        (fn [dir]
+          (let [args     {"pattern" pattern}
+                expected [(first-line-match file (first (str/split-lines content)))]]
+            (spit-file dir file content)
+            (is (= expected (grep-lines args)) "searched uncached")
+            (is (contains? (:files @cache/cache-state) file)
+                "the first search cached the file")
+            (is (= expected (grep-lines args)) "searched cached")))))))
+
+(deftest ^{:stratum 2} handle-context-grep-of-a-binary-file-test
+  (testing "given a path naming a binary file → no matches, not ripgrep's note that it matched"
+    (with-source-root
+      (fn [dir]
+        (spit-file dir binary-file binary-content)
+        (is (re-find no-matches (read-text (cache/handle-context-grep {"pattern" key-pattern
+                                                                       "path"    binary-file}))))))))
+
+(deftest ^{:stratum 2} handle-context-grep-without-a-pattern-test
+  (testing "given no pattern → no matches"
+    (with-source-root
+      (fn [dir]
+        (spit-file dir reader-file key-read)
+        (swap! cache/cache-state assoc-in [:files reader-file] key-read)
+        (is (re-find no-matches (read-text (cache/handle-context-grep {}))))))))
+
+(deftest ^{:stratum 2} handle-context-grep-repeats-a-glob-search-test
+  (testing "given a glob search that cached a file the glob does not match as a whole path → the same search finds it again"
+    (with-source-root
+      (fn [dir]
+        (spit-file dir nested-reader-file key-read)
+        (let [expected [(first-line-match nested-reader-file key-read)]]
+          (is (= expected (grep-lines {"glob" clj-glob})))
+          (is (contains? (:files @cache/cache-state) nested-reader-file))
+          (is (= expected (grep-lines {"glob" clj-glob}))))))))
+
+(deftest ^{:stratum 2} handle-context-grep-caches-a-file-once-test
+  (testing "given a file cached under its absolute path that a glob search finds on disk → it is not cached again"
+    (with-source-root
+      (fn [dir]
+        (let [absolute (str (io/file dir reader-file))]
+          (spit-file dir reader-file key-read)
+          (swap! cache/cache-state assoc-in [:files absolute] key-read)
+          (is (= [(first-line-match reader-file key-read)] (grep-lines {"glob" clj-glob})))
+          (is (= [absolute] (keys (:files @cache/cache-state)))))))))
+
+(deftest ^{:stratum 2} handle-context-grep-caps-its-matches-test
+  (testing "given more matching lines than it returns → it returns that many and says how many there were"
+    (with-source-root
+      (fn [dir]
+        (let [total  (inc search/max-grep-results)
+              prefix (str reader-file ":")]
+          (spit-file dir reader-file (str/join "\n" (repeat total key-read)))
+          (let [lines (grep-lines {})
+                note  (last lines)]
+            (is (= search/max-grep-results (count (butlast lines))))
+            (is (every? #(str/starts-with? % prefix) (butlast lines)))
+            (is (not (str/starts-with? note prefix)) "the last line is about the rest")
+            (is (str/includes? note (str total)))))))))
 
 (use-fixtures :each with-clean-cache)

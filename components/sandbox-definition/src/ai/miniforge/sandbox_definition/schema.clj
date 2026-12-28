@@ -28,13 +28,13 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} Target
-   [:map {:closed true}
-    [:capabilities environment/Capabilities]
-    [:policy-revision pos-int?]
-    [:verified-isolation [:set (into [:enum] environment/isolation-levels)]]
-    [:egress [:enum :none :restricted]]
-    [:service-graph? [:= true]]
-    [:preview? :boolean] [:access [:= :private]]])
+  [:map {:closed true}
+   [:capabilities environment/Capabilities]
+   [:policy-revision pos-int?]
+   [:verified-isolation [:set (into [:enum] environment/isolation-levels)]]
+   [:egress [:enum :none :restricted]]
+   [:service-graph? [:= true]]
+   [:preview? :boolean] [:access [:= :private]]])
 
 (defn- ^{:stratum 0} utc? [value]
   (try+

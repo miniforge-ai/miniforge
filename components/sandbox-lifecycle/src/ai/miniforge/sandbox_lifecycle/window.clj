@@ -65,8 +65,12 @@
         (when (= old pin) state)
         (when (and (= (inc high) (get event "position"))
                    (or (nil? (:source state)) (= (:source state) source)))
-          (-> state (assoc :source source) (update :high inc)
-              (update :events conj event) (assoc-in [:seen id] pin)))))))
+          (cond-> (-> state (assoc :source source) (update :high inc)
+                      (update :events conj event) (assoc-in [:seen id] pin))
+            ;; Preserve the clock needed to reproduce a delayed admission's digest.
+            (and (zero? high) (= "sandbox.requested" (get event "type"))
+                 (not= (get event "occurredAt") (get event "recordedAt")))
+            (assoc :request-recorded-at (get event "recordedAt"))))))))
 
 (defn- ^{:stratum 1} contiguous? [state position event]
   (and (in-scope? state event) (= position (get event "position"))

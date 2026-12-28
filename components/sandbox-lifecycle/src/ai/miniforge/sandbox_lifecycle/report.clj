@@ -60,7 +60,7 @@
     (let [end (Object.) opts {:eof end} doc (edn/read opts in)]
       (when (and (map? doc) (identical? end (edn/read opts in))) doc))))
 
-(defn- ^{:stratum 0} digest [data]
+(defn ^{:stratum 0} digest [data]
   (format "%064x" (BigInteger. 1 (.digest (MessageDigest/getInstance "SHA-256") data))))
 
 ;------------------------------------------------------------------------------ Layer 1

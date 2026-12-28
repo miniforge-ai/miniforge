@@ -79,10 +79,10 @@
 
 (defn- ^{:stratum 1} edge-targets [node]
   (concat
-    (for [r (as-edge-list (:routes-to node))]
-      (or (:target r) (:value r)))
-    (for [e (as-edge-list (:exposes node))]
-      (:value e))))
+   (for [r (as-edge-list (:routes-to node))]
+     (or (:target r) (:value r)))
+   (for [e (as-edge-list (:exposes node))]
+     (:value e))))
 
 (defn- ^{:stratum 1} escalated-scars
   "Scars anchoring `problem` whose cost landed above the problem's own

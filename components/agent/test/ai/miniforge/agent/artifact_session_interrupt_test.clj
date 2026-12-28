@@ -126,7 +126,7 @@
   (testing "an ex-info from the cleanup does not replace the interruption, and the flag survives"
     (let [thrown (try
                    (session/with-session (capsule-context throwing-cleanup-execute!)
-                                         interrupted-agent-call!)
+                     interrupted-agent-call!)
                    nil
                    (catch Throwable e
                      e))
@@ -137,14 +137,14 @@
 
   (testing "an ex-info from the cleanup does not fail a session that succeeded"
     (let [outcome (session/with-session (capsule-context throwing-cleanup-execute!)
-                                        (constantly :agent-result))]
+                    (constantly :agent-result))]
       (is (= :agent-result (:llm-result outcome))))))
 
 (deftest ^{:stratum 1} cleanup-error-stays-fatal-test
   (testing "a JVM Error from the cleanup propagates instead of being swallowed"
     (is (thrown? LinkageError
                  (session/with-session (capsule-context fatal-cleanup-execute!)
-                                       (constantly :agent-result))))))
+                   (constantly :agent-result))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

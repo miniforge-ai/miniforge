@@ -32,12 +32,12 @@
              (:metrics (implement-result/with-implementer-spend curator impl))))))
   (testing "the curator stand-in keeps an incomplete cost too"
     (is (true? (get-in (implement-result/with-implementer-spend
-                        {:metrics {:tokens 0 :duration-ms 3}}
-                        {:metrics {:tokens 900 :cost-usd 0.5 :usage-unavailable? true
-                                   :cost-unavailable? true}})
+                         {:metrics {:tokens 0 :duration-ms 3}}
+                         {:metrics {:tokens 900 :cost-usd 0.5 :usage-unavailable? true
+                                    :cost-unavailable? true}})
                        [:metrics :cost-unavailable?]))))
   (testing "measured spend carries over without a mark"
     (is (= {:tokens 120 :duration-ms 3 :cost-usd 0.01}
            (:metrics (implement-result/with-implementer-spend
-                      {:metrics {:tokens 0 :duration-ms 3}}
-                      {:metrics {:tokens 120 :cost-usd 0.01}}))))))
+                       {:metrics {:tokens 0 :duration-ms 3}}
+                       {:metrics {:tokens 120 :cost-usd 0.01}}))))))

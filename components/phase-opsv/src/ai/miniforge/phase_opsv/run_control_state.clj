@@ -18,8 +18,8 @@
 
 (defn- ^{:stratum 0} stop-signals! [runs keys-to-close]
   (dosync
-    (doseq [run runs k keys-to-close :let [signal (get-in run [:ownership k])] :when signal]
-      (ref-set signal true))))
+   (doseq [run runs k keys-to-close :let [signal (get-in run [:ownership k])] :when signal]
+     (ref-set signal true))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

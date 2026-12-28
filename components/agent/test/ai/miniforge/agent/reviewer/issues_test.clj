@@ -57,7 +57,7 @@
   (testing "valid canonical issue maps pass through"
     (is (= [(review-issue :description "x")]
            (issues/sanitize-review-issues
-             [(review-issue :description "x")]))))
+            [(review-issue :description "x")]))))
 
   (testing "malformed entries are dropped, valid ones kept"
     ;; Without the sanitizer, a single bad entry would fail malli
@@ -84,31 +84,31 @@
 
   (testing "true when :review/issues is a vec of canonical entries"
     (is (issues/valid-review-issues?
-          {:review/issues [(review-issue :description "good")]})))
+         {:review/issues [(review-issue :description "good")]})))
 
   (testing "false when any entry is malformed"
     ;; The single bad entry triggers a parse-time reject — better than
     ;; letting the whole ReviewArtifact malli check fail on shape later.
     (is (not (issues/valid-review-issues?
-               {:review/issues [(review-issue :description "good")
-                                {:severity :not-an-enum :description "bad"}]}))))
+              {:review/issues [(review-issue :description "good")
+                               {:severity :not-an-enum :description "bad"}]}))))
 
   (testing "false when :review/issues isn't a vector"
     (is (not (issues/valid-review-issues?
-               {:review/issues '({:severity :blocking :description "list not vec"})})))))
+              {:review/issues '({:severity :blocking :description "list not vec"})})))))
 
 ;------------------------------------------------------------------------------ Decision predicates
 
 (deftest review-has-blocking?-test
   (testing "true when at least one entry is :blocking"
     (is (issues/review-has-blocking?
-          [(review-issue :severity :warning :description "w")
-           (review-issue :severity :blocking :description "b")])))
+         [(review-issue :severity :warning :description "w")
+          (review-issue :severity :blocking :description "b")])))
 
   (testing "false when no entry is :blocking"
     (is (not (issues/review-has-blocking?
-               [(review-issue :severity :warning :description "w")
-                (review-issue :severity :nit     :description "n")]))))
+              [(review-issue :severity :warning :description "w")
+               (review-issue :severity :nit     :description "n")]))))
 
   (testing "false on empty / nil"
     (is (not (issues/review-has-blocking? [])))

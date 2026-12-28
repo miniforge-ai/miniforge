@@ -226,7 +226,7 @@
           url (temp-resource-url "{:broken")
           ex (try
                (with-redefs [io/resource (fn [requested-path]
-                                            (when (= path requested-path) url))]
+                                           (when (= path requested-path) url))]
                  (#'discovery/load-config path [:k]))
                nil
                (catch clojure.lang.ExceptionInfo e e))]
@@ -241,7 +241,7 @@
           url (temp-resource-url "[:not :a :map]")
           ex (try
                (with-redefs [io/resource (fn [requested-path]
-                                            (when (= path requested-path) url))]
+                                           (when (= path requested-path) url))]
                  (#'discovery/load-config path [:k]))
                nil
                (catch clojure.lang.ExceptionInfo e e))]

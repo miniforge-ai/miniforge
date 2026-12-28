@@ -67,6 +67,11 @@
   (when (delegated/valid? [context root child now])
     (delegation/allocation context root child now)))
 
+(defn- ^{:stratum 0} pinned-view! [expected context id db]
+  (let [view (lookup/view! db context id)]
+    (when (= expected (store/store-identity! db false))
+      (if (= :decode (get-in view [:anomaly/data :ledger/operation])) :not-found (or view :not-found)))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} provision-input!
@@ -78,12 +83,14 @@
     (with-store! db #(lookup/provision-input! % context id))
     (registry/refusal :invalid-input :invalid)))
 
-(defn ^{:stratum 1} readable-create?
-  "Recheck operation read access for the current authenticated principal.
-   Hold the scope fence through delivery. Authorize event contents separately."
+(defn ^{:stratum 1} create-view!
+  "Confirm current read access and return the original admission time when
+   available. Missing and denied operations share a refusal."
   [db context id]
-  (and (uuid? id) (context? context)
-       (true? (with-store! db #(lookup/visible? % context id)))))
+  (if (and (uuid? id) (context? context))
+    (let [result (with-store! db (partial pinned-view! (:expected db) context id))]
+      (if (or (= :not-found result) (= id (:operation-id result))) result :unavailable))
+    :not-found))
 
 (defn ^{:stratum 1} check-execution!
   "Confirm the same live reservation at handoff. Hold the authority and
@@ -106,10 +113,10 @@
     (with-store! db #(reservation/change! % basis request finish?))
     (registry/refusal :invalid-input :invalid)))
 
-(defn ^{:stratum 1} create-facts!
-  "For the trusted audit writer only. Confirm the exact accepted request
-   under the current read fence. Return the immutable facts for position
-   one or an anomaly. Neither result permits launch."
+(defn ^{:stratum 1} create-observation!
+  "For the trusted audit writer. Confirm the exact request and return its
+   immutable :facts and separate :requested-at under one current read fence.
+   An older record may lack a timestamp. No result permits launch."
   [db context request id]
   (if (and (uuid? id) (valid-create? context request))
     (with-store! db #(lookup/facts! % context request id))
@@ -162,6 +169,17 @@
     (registry/refusal :invalid-input :invalid)))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} create-facts!
+  "Return just the confirmed facts for position one or an anomaly."
+  [db context request id]
+  (anomaly/let-ok [view (create-observation! db context request id)] (:facts view)))
+
+(defn ^{:stratum 2} readable-create?
+  "Recheck operation read access for the current authenticated principal.
+   Hold the scope fence through delivery. Authorize event contents separately."
+  [db context id]
+  (map? (create-view! db context id)))
 
 (defn ^{:stratum 2} reserve!
   "Charge an authenticated allocation against the immutable root. No result authorizes dispatch."

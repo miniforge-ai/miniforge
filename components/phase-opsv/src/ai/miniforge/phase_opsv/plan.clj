@@ -14,7 +14,7 @@
         criticality (:opsv/service-criticality input)
         thresholds (:opsv/risk-thresholds input)]
     (anomaly/let-ok [pack-hash (opsv/experiment-pack-hash pack)
-                    risk-result (opsv/assess-risk (risk/factors pack criticality) thresholds)]
+                     risk-result (opsv/assess-risk (risk/factors pack criticality) thresholds)]
       {:opsv/experiment-pack pack
        :opsv/experiment-pack-hash pack-hash
        :opsv/risk-result risk-result})))

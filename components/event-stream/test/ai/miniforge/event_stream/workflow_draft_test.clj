@@ -15,8 +15,8 @@
 
 (deftest ^{:stratum 0} provenance-is-not-silently-redacted
   (doseq [[event-type path] [[:workflow/started [:workflow/spec :source]]
-                            [:workflow/started [:workflow/intent :source]]
-                            [:workflow/cancelled [:cancel/requested-by]]]]
+                             [:workflow/started [:workflow/intent :source]]
+                             [:workflow/cancelled [:cancel/requested-by]]]]
     (let [draft (assoc-in (fixture/draft (random-uuid) event-type) path "AKIAIOSFODNN7EXAMPLE")
           result (events/prepare-current-publication draft)]
       (is (anomaly/anomaly? result))
@@ -24,7 +24,7 @@
 
 (deftest ^{:stratum 0} context-and-failure-observations-remain-redactable
   (doseq [[event-type path] [[:workflow/phase-started [:phase/context :password]]
-                            [:workflow/failed [:workflow/error-details :password]]]]
+                             [:workflow/failed [:workflow/error-details :password]]]]
     (let [draft (assoc-in (fixture/draft (random-uuid) event-type) path "fixture-password")
           result (events/prepare-current-publication draft)]
       (is (vector? result))
@@ -70,7 +70,7 @@
     (is (refused? (assoc blocked :phase/blocked-reason :unknown)))
     (is (refused? redirected))
     (is (not (refused? (assoc redirected :phase/transition-request
-                             {:transition/type :redirect :transition/target :plan}))))
+                              {:transition/type :redirect :transition/target :plan}))))
     (is (refused? (assoc draft :phase/outcome :unknown)))
     (is (refused? (assoc draft :phase/duration-ms -1)))))
 
@@ -85,10 +85,10 @@
 
 (deftest ^{:stratum 1} optional-fields-accept-nil-without-weakening-conditional-requirements
   (doseq [[event-type fields] [[:workflow/started [:routing/trigger-event-id]]
-                              [:workflow/phase-completed [:phase/blocked-reason :phase/transition-request]]
-                              [:workflow/completed [:workflow/status]]
-                              [:workflow/failed [:workflow/failure-phase :workflow/error-details :workflow/status]]
-                              [:workflow/cancelled [:cancel/reason :action/id :workflow/status]]]]
+                               [:workflow/phase-completed [:phase/blocked-reason :phase/transition-request]]
+                               [:workflow/completed [:workflow/status]]
+                               [:workflow/failed [:workflow/failure-phase :workflow/error-details :workflow/status]]
+                               [:workflow/cancelled [:cancel/reason :action/id :workflow/status]]]]
     (let [draft (fixture/draft (random-uuid) event-type)]
       (is (not (refused? draft)))
       (doseq [field fields]

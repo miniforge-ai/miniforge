@@ -135,7 +135,7 @@
 (deftest ^{:stratum 2} fetch-pr-reviews-test
   (testing "given gh's answer → each review and the decision, from fields gh offers"
     (let [[result args] (fetch-with 0 (json/generate-string {:reviews [gh-review]
-                                                              :reviewDecision "CHANGES_REQUESTED"}))]
+                                                             :reviewDecision "CHANGES_REQUESTED"}))]
       (is (= ["gh" "pr" "view" "42" "--json" "reviews,reviewDecision"] args))
       (is (= {:reviews [{:id "PRR_1" :author "ann" :author-association "MEMBER"
                          :state "CHANGES_REQUESTED" :body "Not yet."

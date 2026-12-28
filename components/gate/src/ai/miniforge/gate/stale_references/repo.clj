@@ -105,7 +105,7 @@
    on without re-running the search. Nil when no line does."
   [ctx worktree token path]
   (when-let [out (git ctx worktree "--literal-pathspecs" "grep" "-n" "-z" "-I" "-F"
-                     "-e" token "--" path)]
+                      "-e" token "--" path)]
     (->> (str/split-lines out)
          (remove str/blank?)
          (map #(grep-hit path %))

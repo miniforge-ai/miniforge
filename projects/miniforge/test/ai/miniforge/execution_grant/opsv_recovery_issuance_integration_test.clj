@@ -74,8 +74,8 @@
         (is (= :committing (:effect/state (first @calls))))
         (is (= :conflict
                (:anomaly/type (fx/commit-current! dir (:effect/id proposal) (:grant/id recovery)
-                                                 (partial grant/current dir) (constantly scope/now)
-                                                 (partial effect! calls)))))
+                                                  (partial grant/current dir) (constantly scope/now)
+                                                  (partial effect! calls)))))
         (is (= result (fx/read-record dir (:effect/id proposal))))
         (is (= 1 (count @calls)))))))
 
