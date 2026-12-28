@@ -31,6 +31,7 @@
    with `locked-env`. The allowlist and the locks are data, in
    capsule-git-config.edn (`capsule-config-rules`)."
   (:require
+   [ai.miniforge.dag-executor.host-git-guard :refer [redact-credentials]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.capsule-config-rules :refer [rules]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.git-credentials
@@ -124,13 +125,14 @@
 
 (defn ^{:stratum 1} findings
   "The entries of ENTRIES, a parsed listing, that refuse a command with a
-   credential, each {:scope :key}, no value: a key outside the allowlist
+   credential, each {:scope :key}, no value, and the key with the userinfo
+   of a URL in it replaced (`redact-credentials`): a key outside the allowlist
    (`allowed-key?`) in a scope other than RULES' :trusted-scopes; each
    remote.origin.url unless it is set once, to CLONE-URL ({:key
    \"remote.origin.url\"} when none is set); and a branch.<name>.remote
    other than :branch-remote."
   [{:keys [trusted-scopes branch-remote] :as rules} entries clone-url]
-  (let [named    #(select-keys % [:scope :key])
+  (let [named    #(update (select-keys % [:scope :key]) :key redact-credentials)
         origins  (filter #(= "remote.origin.url" (:key %)) entries)
         writable (remove #(contains? trusted-scopes (:scope %)) entries)]
     (distinct

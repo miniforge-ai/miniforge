@@ -28,6 +28,7 @@
             untrusted-env-blanks]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.image
     :refer [pullable-reference? qualified-tag-reference? task-image-key task-repository-image]]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.path-roots :refer [path-refusal]]
    [ai.miniforge.dag-executor.result :as result]
    [ai.miniforge.dag-executor.workspace :as workspace]
    [ai.miniforge.llm.interface :as llm]
@@ -203,13 +204,17 @@
    first the acquire is cancelled then: the step running is interrupted,
    which stops its runtime process, its cleanup runs out of reach of the
    interrupt, and an acquire that still finishes goes to ABANDON!. With
-   an invalid task timeout (`invalid-timeout-result`) or the deadline
-   already passed (`deadline-passed-result`) BODY-FN does not run."
+   an invalid task timeout (`invalid-timeout-result`), the deadline
+   already passed (`deadline-passed-result`), or a workdir or caller
+   mount path under none of the roots (`path-refusal`) BODY-FN does not
+   run."
   [env-config default-ms now-ms body-fn abandon!]
-  (cond
-    (invalid-timeout? env-config)       (invalid-timeout-result)
-    (deadline-passed? env-config now-ms) (deadline-passed-result env-config)
-    :else (with-acquisition-timeout (acquisition-timeout-ms env-config default-ms now-ms) body-fn abandon!)))
+  (let [refused-path (path-refusal (get env-config :workdir default-workdir) (get env-config :mounts []))]
+    (cond
+      (invalid-timeout? env-config)       (invalid-timeout-result)
+      (deadline-passed? env-config now-ms) (deadline-passed-result env-config)
+      refused-path                        refused-path
+      :else (with-acquisition-timeout (acquisition-timeout-ms env-config default-ms now-ms) body-fn abandon!))))
 
 (defn ^{:stratum 2} security-gate-check
   "Run the capsule-isolation security gate for a pending launch. Resolves the
