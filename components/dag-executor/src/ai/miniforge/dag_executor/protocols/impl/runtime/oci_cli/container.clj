@@ -19,6 +19,7 @@
   "Container operations for the OCI-CLI executor: launch arguments, create,
    exec, copy, stop, remove and inspect."
   (:require
+   [ai.miniforge.dag-executor.capsule-paths :as capsule-paths]
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
    [ai.miniforge.dag-executor.protocols.impl.runtime.environment-deadline :as env-deadline]
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
@@ -30,8 +31,9 @@
     :refer [git-config-count]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process
     :refer [default-copy-timeout-ms default-exec-timeout-ms default-release-timeout-ms
-            default-stop-timeout exec-deadline run-runtime run-runtime-process run-runtime-process-timed
+            exec-deadline run-runtime run-runtime-process run-runtime-process-timed
             run-runtime-process-until run-runtime-timed shell-quote]]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.process :as runtime-process]
    [ai.miniforge.dag-executor.protocols.impl.runtime.registry :as registry]
    [ai.miniforge.dag-executor.result :as result]
    [clojure.java.io]
@@ -88,7 +90,8 @@
    network restrictions and memory limits derived from the plan:
 
    - :memory-limit-mb  RSS ceiling in mebibytes  (overrides registry default)
-   - :time-limit-ms    Not enforced at runtime level (handled by executor logic)
+   - :time-limit-ms    Not a runtime arg: the plan's keep-alive :command
+                       carries it (`launch/build-launch-plan`)
    - :network-profile  :none/:restricted -> --network=none
                        :standard/:full   -> no extra network arg
    - :trust-level      Not used here; enforced at scheduling layer
@@ -116,9 +119,11 @@
   "Build writable tmpfs mounts needed for a read-only container rootfs.
 
    Containers always run with `--read-only`, so common scratch paths must be
-   provided explicitly. We keep `/tmp` writable and also provide a writable
-   workdir scratch mount when the workdir is not already covered by caller
-   mounts.
+   provided explicitly. We keep `/tmp` and `capsule-paths/home` writable,
+   set HOME to the latter (the agent CLIs keep their state there; `-e`
+   wins over the `--env-file` that carries env-config's env), and also
+   provide a writable workdir scratch mount when the workdir is not already
+   covered by caller mounts.
 
    The tmpfs option string is built by `registry/tmpfs-mount-options` from
    the runtime's `:defaults` (`:uid`, `:gid`, `:tmpfs-size`) so a future
@@ -129,20 +134,21 @@
   (let [mounted-paths (into #{}
                             (map :container-path)
                             (get execution-plan :mounts []))
-        scratch-paths (cond-> ["/tmp"]
+        scratch-paths (cond-> ["/tmp" capsule-paths/home]
                         (and workdir
                              (not (contains? mounted-paths workdir))
                              (not= workdir "/tmp"))
                         (conj workdir))
         opts          (registry/tmpfs-mount-options (descriptor/kind descriptor))]
-    (mapcat (fn [path]
-              ["--tmpfs" (str path ":" opts)])
-            scratch-paths)))
+    (concat (mapcat (fn [path]
+                      ["--tmpfs" (str path ":" opts)])
+                    scratch-paths)
+            ["-e" (str "HOME=" capsule-paths/home)])))
 
 ;; ============================================================================
 ;; Container command execution helper
 ;; ============================================================================
-(defn- ^{:stratum 0} sanitize-token
+(defn ^{:stratum 0} sanitize-token
   "Remove token credentials from a string for safe logging.
    Handles both GitHub (x-access-token) and GitLab (oauth2) auth formats."
   [s]
@@ -174,10 +180,14 @@
         start-time (System/currentTimeMillis)
         result (run-with-runtime-env
                 env #(run-runtime-process-until close-at host-timeout-ms descriptor full-args))]
-    (result/ok {:exit-code (:exit result)
-                :stdout (:out result)
-                :stderr (:err result)
-                :duration-ms (- (System/currentTimeMillis) start-time)})))
+    (env-deadline/mark-timed-out
+     (runtime-process/mark-ending
+      (result/ok {:exit-code (:exit result)
+                  :stdout (:out result)
+                  :stderr (:err result)
+                  :duration-ms (- (System/currentTimeMillis) start-time)})
+      result)
+     close-at)))
 
 (defn ^{:stratum 0} copy-to-container
   "Copy files from host to container."
@@ -224,6 +234,11 @@
   (let [result (run-runtime-timed default-release-timeout-ms descriptor "rm" "-f" container-id)]
     (result/ok {:released? (zero? (:exit result))})))
 
+(def ^{:stratum 0} attempt-label
+  "The label `create-container` puts on the container of one launch attempt,
+   its value that attempt's id: what `remove-attempt-containers` finds."
+  "ai.miniforge.launch-attempt")
+
 (defn ^{:stratum 0} container-git-count
   "The GIT_CONFIG_COUNT of the container's own environment: its image ENV
    and launch env as the runtime recorded them, which no process in the
@@ -252,6 +267,37 @@
       (result/ok {:status :unknown :error (:err result)}))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} remove-attempt-containers
+  "Remove each container launch `attempt` made, found by its
+   `attempt-label`. A `run -d` that fails can leave the container it created,
+   since the runtime removes one whose start failed only with `--rm`. A
+   container of the same name that another attempt made has another label
+   and is left in place. The list gives full ids, and each removal names
+   one. :released? is true when the runtime lists none or removes each it
+   lists, false when the list or a removal fails."
+  [descriptor attempt]
+  (let [listed (run-runtime-timed default-release-timeout-ms descriptor
+                                  "ps" "-a" "-q" "--no-trunc"
+                                  "--filter" (str "label=" attempt-label "=" attempt))
+        ids    (remove str/blank? (str/split-lines (get listed :out "")))]
+    (result/ok {:released? (and (zero? (:exit listed))
+                                (every? #(zero? (:exit (run-runtime-timed default-release-timeout-ms
+                                                                          descriptor "rm" "-f" %)))
+                                        ids))})))
+
+(defn ^{:stratum 1} container-name-for
+  "The container a task's capsule runs in."
+  [task-id]
+  (str container-name-prefix (subs (str task-id) 0 container-name-uuid-slice)))
+
+(defn ^{:stratum 1} open-egress?
+  "True when a capsule launched from `execution-plan` has open egress: its
+   security args (`build-security-args`) carry no `--network=none`, so it is
+   on the runtime's default network and can reach any host. Read from the
+   args the run gets, so it cannot disagree with them."
+  [descriptor execution-plan]
+  (not-any? #{"--network=none"} (build-security-args descriptor execution-plan)))
 
 (defn ^{:stratum 1} build-resource-args
   "Build resource limit arguments.
@@ -313,9 +359,14 @@
   "Create and start a container.
 
    When execution-plan is present, it is authoritative for plan-owned launch
-   settings: security flags, runtime filesystems, mounts, networking, time
-   limit, and command. Absent plan fields do not fall back to the legacy
-   `network` argument; a partial plan therefore means no explicit network
+   settings: security flags, runtime filesystems, mounts, networking, and
+   command. The plan's time limit is carried by its command, the keep-alive
+   `launch/build-launch-plan` derives from it: `--stop-timeout` is only the
+   wait between SIGTERM and SIGKILL when the container is stopped, and the
+   release passes its own. A plan with a limit runs its command as the
+   entrypoint, so an image ENTRYPOINT that ignores its arguments cannot
+   replace the keep-alive and run past the limit (N11 §2.2). Absent plan
+   fields do not fall back to the legacy `network` argument; a partial plan therefore means no explicit network
    flag and uses the default keep-alive command when :command is absent.
    Production launch plans conform to
    ai.miniforge.dag-executor.execution-plan/ExecutionPlanSchema, while this
@@ -326,9 +377,15 @@
    env file sets. The plan holds them without credentials
    (`filter-env-by-trust`) or empty (`untrusted-env-blanks`).
 
+   With `attempt`, the container carries it as its `attempt-label`, so
+   `remove-attempt-containers` can find a container a failed launch left.
+
+   The run passes the runtime's `:no-pull` flag (registry): a missing image
+   fails the run instead of being pulled.
+
    Returns {:container-id string :container-name string} on success."
   [descriptor container-name image workdir env-map resources network
-   & {:keys [execution-plan]}]
+   & {:keys [execution-plan attempt]}]
   (let [effective-env (if (and (some? execution-plan)
                                (contains? execution-plan :env))
                         (:env execution-plan)
@@ -348,14 +405,15 @@
         network-args  (if (some? execution-plan)
                         [] ; network handled inside build-security-args
                         (when network ["--network" network]))
-        ;; N11 §2.2: Set runtime stop-timeout from execution plan time limit
-        stop-timeout  (when-let [ms (get-in execution-plan [:time-limit-ms])]
-                        (max default-stop-timeout (quot ms 1000)))
+        command       (get execution-plan :command ["sleep" "infinity"])
+        ;; A time-limited keep-alive replaces the image's ENTRYPOINT.
+        bounded?      (some? (:time-limit-ms execution-plan))
         cmd-args      (concat ["run" "-d"
+                               (registry/flag (descriptor/kind descriptor) :no-pull)
                                "--name" container-name
                                "-w" workdir]
-                              (when stop-timeout
-                                ["--stop-timeout" (str stop-timeout)])
+                              (when attempt
+                                ["--label" (str attempt-label "=" attempt)])
                               network-args
                               security-args
                               runtime-fs-args
@@ -363,7 +421,8 @@
                               (mapcat (fn [[k v]] ["-e" (str k "=" v)]) (sort argv-env))
                               (:args env)
                               resource-args
-                              (into [image] (get execution-plan :command ["sleep" "infinity"])))
+                              (when bounded? ["--entrypoint" (first command)])
+                              (into [image] (if bounded? (rest command) command)))
         result        (run-with-runtime-env
                        env #(run-runtime-process descriptor cmd-args))]
     (if (zero? (:exit result))

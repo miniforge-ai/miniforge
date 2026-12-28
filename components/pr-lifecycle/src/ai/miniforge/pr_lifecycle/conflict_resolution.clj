@@ -20,11 +20,13 @@
    merge-resolution sub-workflow on it and push the resolution commit to the
    PR branch. The resolver is injected: calling workflow.merge-resolution
    directly would make a workflow → pr-lifecycle → workflow dependency cycle.
-   Git plumbing lives in `conflict-resolution.git`."
+   Reading the conflict lives in `conflict-resolution.git`, pushing the
+   resolution in `conflict-resolution.push`."
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.logging.interface :as log]
    [ai.miniforge.pr-lifecycle.conflict-resolution.git :as git]
+   [ai.miniforge.pr-lifecycle.conflict-resolution.push :as push]
    [ai.miniforge.pr-lifecycle.messages :as messages]
    [clojure.string :as str]))
 
@@ -105,10 +107,11 @@
      checked out and the attempted merge with base has produced
      conflict markers. Caller is responsible for staging that
      state — keeping it outside this fn lets it be exercised
-     independently in tests.
+     independently in tests. The merge must be of `:pr/base-sha` into
+     `:pr/head-sha`: a resolution with other parents is not pushed.
    - `:pr` — `{:pr/id :pr/branch :pr/base :pr/head-sha :pr/base-sha}`.
    - `:resolve-fn` — injected
-     `(fn [{:keys [conflict-input host-repo worktree-path task-id]}])`.
+     `(fn [{:keys [conflict-input worktree-path task-id]}])`.
      Compatible with workflow.merge-resolution/resolve-conflict!.
      Caller supplies it to avoid the workflow → pr-lifecycle dep
      cycle.
@@ -121,8 +124,8 @@
    - The terminal `:dag-multi-parent-unresolvable` anomaly from
      the resolver on resolution failure (caller surfaces to the
      human review path).
-   - dag/err on infrastructure failures (extract-conflict-paths or
-     push-resolution!)."
+   - dag/err when extract-conflict-paths fails, or push-resolution!
+     refuses the resolution or cannot push it."
   [{:keys [worktree-path pr resolve-fn context]}]
   (let [logger (:logger context)
         paths-r (git/extract-conflict-paths worktree-path)]
@@ -148,19 +151,11 @@
             ;; conflict-input itself stores the namespaced :task/id
             ;; (matching the conflict-anomaly shape from the
             ;; orchestrator) — the unwrap-then-rewrap is intentional.
-            ;;
-            ;; :host-repo and :worktree-path are the same path here.
-            ;; For PR-lifecycle the agent edits the cloned repo
-            ;; directly (no separate bare/worktree split), so the
-            ;; resolver's host-repo concept collapses to the
-            ;; worktree. Slice 3d may revisit if the lifecycle moves
-            ;; to a worktree-off-bare layout.
             outcome (resolve-fn {:conflict-input conflict-input
-                                 :host-repo      worktree-path
                                  :worktree-path  worktree-path
                                  :task-id        (:task/id conflict-input)})]
         (if (dag/ok? outcome)
-          (let [push-r (git/push-resolution! worktree-path (:pr/branch pr))]
+          (let [push-r (push/push-resolution! worktree-path pr (:commit-sha (:data outcome)) logger)]
             (if (dag/ok? push-r)
               (dag/ok (merge (:data push-r)
                              {:resolved?  true

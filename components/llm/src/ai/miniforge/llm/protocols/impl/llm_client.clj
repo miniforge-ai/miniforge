@@ -37,6 +37,7 @@
    [ai.miniforge.llm.model-registry :as model-registry]
    [ai.miniforge.llm.progress-monitor :as pm]
    [ai.miniforge.llm.protocols.impl.llm-client.backend-registry :as backend-registry]
+   [ai.miniforge.llm.protocols.impl.llm-client.capsule-exec :as capsule-exec]
    [ai.miniforge.llm.protocols.impl.llm-client.cli-args :as cli-args]
    [ai.miniforge.llm.protocols.impl.llm-client.cli-output :as cli-output]
    [ai.miniforge.llm.protocols.impl.llm-client.completion :as completion]
@@ -66,13 +67,21 @@
   "Alias of `backend-registry/backends`."
   backend-registry/backends)
 
+(def ^{:stratum 0} removed-backends
+  "Alias of `backend-registry/removed-backends`."
+  backend-registry/removed-backends)
+
 (def ^{:stratum 0} build-messages-prompt
   "Alias of `prompts/build-messages-prompt`."
   prompts/build-messages-prompt)
 
 (def ^{:stratum 0} capsule-exec-fn
-  "Alias of `completion/capsule-exec-fn`."
-  completion/capsule-exec-fn)
+  "Alias of `capsule-exec/capsule-exec-fn`."
+  capsule-exec/capsule-exec-fn)
+
+(def ^{:stratum 0} capsule-stream-exec-fn
+  "Alias of `capsule-exec/capsule-stream-exec-fn`."
+  capsule-exec/capsule-stream-exec-fn)
 
 (def ^{:stratum 0} claude-args
   "Alias of `cli-args/claude-args`."
@@ -81,6 +90,10 @@
 (def ^{:stratum 0} claude-mcp-allowlist-string
   "Alias of `cli-args/claude-mcp-allowlist-string`."
   cli-args/claude-mcp-allowlist-string)
+
+(def ^{:stratum 0} codex-abilities
+  "Alias of `cli-args/codex-abilities`."
+  cli-args/codex-abilities)
 
 (def ^{:stratum 0} codex-args
   "Alias of `cli-args/codex-args`."
@@ -97,10 +110,6 @@
 (def ^{:stratum 0} context-overflow-error-type
   "Alias of `prompts/context-overflow-error-type`."
   prompts/context-overflow-error-type)
-
-(def ^{:stratum 0} cursor-args
-  "Alias of `cli-args/cursor-args`."
-  cli-args/cursor-args)
 
 (def ^{:stratum 0} echo-args
   "Alias of `cli-args/echo-args`."
@@ -290,7 +299,8 @@
    the client's backend declares (`system-prompt/call-with-system-prompt`).
    A client whose exec-fn runs the CLI in a task capsule
    (`completion/capsule-exec?`) keeps the prompt in argv: a file this
-   process writes need not exist in the capsule's filesystem."
+   process writes need not exist in the capsule's filesystem, and the
+   capsule's OS, not this host's, sets the limit on one argument."
   [client request f]
   (if (completion/capsule-exec? (:exec-fn client))
     (f request)
@@ -606,7 +616,7 @@
    - `:env`    — entries added to the agent environment"
   ([cmd] (default-exec-fn cmd {}))
   ([cmd {:keys [stdin workdir env]}]
-   (let [timeout-ms 600000
+   (let [timeout-ms (completion/default-exec-timeout-ms)
          process (start-capture-process! cmd {:stdin stdin
                                               :workdir workdir
                                               :env env})]

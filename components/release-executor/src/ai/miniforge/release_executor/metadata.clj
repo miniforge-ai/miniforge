@@ -150,6 +150,14 @@
     (str "`" file (when line (str ":" line)) "` — ")
     ""))
 
+(def ^{:stratum 0} ^:private review-finding-lists
+  "The lists of review findings a PR records, in the order they render: each
+   list's catalog header and the review artifact key that holds it. The
+   release phase fills :review/out-of-scope-observations with blocking
+   findings only."
+  [[:pr/known-issues-header :review/warnings]
+   [:pr/out-of-scope-findings-header :review/out-of-scope-observations]])
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} release-branch-name
@@ -166,8 +174,14 @@
                           StandardCharsets/UTF_8))]
     (str "mf/" (slugify title) "-" (subs (str id) 0 8))))
 
-(defn- ^{:stratum 1} known-issue-text
-  "Markdown text for one known issue. A structured warning is a map with
+(defn- ^{:stratum 1} records-findings?
+  "Whether `review` holds any finding the PR records."
+  [review]
+  (some (fn [[_ findings-key]] (seq (get review findings-key)))
+        review-finding-lists))
+
+(defn- ^{:stratum 1} finding-text
+  "Markdown text for one review finding. A structured finding is a map with
    :file/:line/:description; legacy reviewer warnings (and gate-produced
    warnings) arrive as plain description strings — render those verbatim so
    they never collapse to an empty bullet."
@@ -253,30 +267,35 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} format-known-issues
-  "Render unresolved non-blocking review issues (severities :warning and :nit)
-   as a markdown known-issues list, or nil when there are none. Each item may
-   be a structured issue map ({:file :line :description}) or a legacy
-   description string; both render without collapsing to an empty bullet.
-   Public so both the PR-body renderer and the docs-file renderer present
-   issues identically."
-  [warnings]
-  (when (seq warnings)
-    (str (msg/t :pr/known-issues-header {:count (count warnings)})
-         (str/join "\n"
-                   (map (fn [w]
-                          (msg/t :pr/known-issue-item {:item (known-issue-text w)}))
-                        warnings)))))
+(defn ^{:stratum 2} format-review-findings
+  "Render the review findings a PR records as markdown lists, or nil when
+   there are none: the unresolved non-blocking issues (severities :warning
+   and :nit), then the blocking findings on files the task did not change.
+   Each item may be a structured issue map ({:file :line :description}) or a
+   legacy description string; both render without collapsing to an empty
+   bullet. Public so both the PR-body renderer and the docs-file renderer
+   present findings identically."
+  [review]
+  (let [lists (for [[header-key findings-key] review-finding-lists
+                    :let [findings (get review findings-key)]
+                    :when (seq findings)]
+                (str (msg/t header-key {:count (count findings)})
+                     (str/join "\n"
+                               (map (fn [finding]
+                                      (msg/t :pr/review-finding-item
+                                             {:item (finding-text finding)}))
+                                    findings))))]
+    (when (seq lists)
+      (str/join "\n\n" lists))))
 
 ;------------------------------------------------------------------------------ Layer 3
 
 (defn- ^{:stratum 3} format-review-summary
   "Extract and format the review summary from review artifacts.
    Returns a formatted string or nil when there is neither a summary nor
-   any unresolved warnings to record."
+   any finding to record."
   [review-artifacts]
-  (let [reviews (filter #(or (contains? % :review/summary)
-                             (seq (:review/warnings %)))
+  (let [reviews (filter #(or (contains? % :review/summary) (records-findings? %))
                         review-artifacts)]
     (when (seq reviews)
       (let [latest-review (last reviews)
@@ -285,11 +304,11 @@
             decision-str (when decision
                            (str (msg/t :pr/decision {:decision (name decision)}) "\n\n"))
             summary-str (when (and summary (not (str/blank? summary))) summary)
-            known-issues (format-known-issues (:review/warnings latest-review))
+            findings (format-review-findings latest-review)
             body (str decision-str
                       summary-str
-                      (when (and summary-str known-issues) "\n\n")
-                      known-issues)]
+                      (when (and summary-str findings) "\n\n")
+                      findings)]
         (when-not (str/blank? body) body)))))
 
 ;------------------------------------------------------------------------------ Layer 4

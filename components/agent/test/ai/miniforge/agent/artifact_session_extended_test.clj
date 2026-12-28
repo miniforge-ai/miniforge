@@ -254,7 +254,7 @@
 (deftest ^{:stratum 0} mcp-tools-test
   (testing "carries generic, agent-CLI-agnostic tool data"
     ;; Structured form is the canonical representation. Each backend
-    ;; adapter (claude/codex/cursor/…) maps it to its own wire format.
+    ;; adapter (claude/codex/opencode/…) maps it to its own wire format.
     ;; Do NOT put backend-specific strings here.
     (is (vector? session/mcp-tools))
     (is (every? #(or (map? %) (keyword? %)) session/mcp-tools)
@@ -268,10 +268,10 @@
   (testing "context-server MCP tools are present"
     (let [mcp-entries (filter map? session/mcp-tools)]
       (is (every? #(= :context (:mcp/server %)) mcp-entries))
-      (is (= #{:context_read :context_grep :context_glob :context_write
+      (is (= #{:context_read :context_grep :context_glob :context_write :context_edit
                :consider_situation :answer_peg}
              (into #{} (map :mcp/tool) mcp-entries))
-          "submit removed; context_write is the worktree write path; consider_situation is the codex consultation surface; answer_peg is the §7.7.2 answer channel")))
+          "submit removed; context_write and context_edit are the worktree write path; consider_situation is the codex consultation surface; answer_peg is the §7.7.2 answer channel")))
 
   (testing "native Write is auto-approved — plan.edn submission path"
     ;; Iter 15 dogfood regression — Write wasn't in --allowedTools,
@@ -329,25 +329,6 @@
         (finally
           (doseq [f (reverse (file-seq tmp))]
             (.delete ^java.io.File f)))))))
-
-(deftest ^{:stratum 0} cleanup-cursor-empty-servers-deletion-test
-  (testing "deletes mcp.json when artifact is the only server"
-    (let [tmp (io/file (System/getProperty "java.io.tmpdir")
-                       (str "cursor-empty-test-" (random-uuid)))
-          config-file (io/file tmp "mcp.json")]
-      (try
-        (.mkdirs tmp)
-        (spit config-file (json/generate-string
-                           {"mcpServers" {"artifact" {"command" "bb"}}}))
-        (@#'session/cleanup-cursor-mcp-config! (str config-file))
-        (is (not (.exists config-file)))
-        (finally
-          (doseq [f (reverse (file-seq tmp))]
-            (.delete ^java.io.File f)))))))
-
-(deftest ^{:stratum 0} cleanup-cursor-nonexistent-file-test
-  (testing "cleanup is a no-op for nonexistent file"
-    (@#'session/cleanup-cursor-mcp-config! "/tmp/nonexistent-file.json")))
 
 (deftest ^{:stratum 0} cleanup-codex-nonexistent-file-test
   (testing "cleanup is a no-op for nonexistent file"

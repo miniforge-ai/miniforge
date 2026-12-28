@@ -17,7 +17,7 @@
 ;; limitations under the License.
 (ns ai.miniforge.llm.interface
   "Public API for LLM client using CLI backends.
-   Supports claude CLI, cursor CLI, and mock backends."
+   Supports the CLI, HTTP and mock backends."
   (:require
    [ai.miniforge.llm.cancellation :as cancellation]
    [ai.miniforge.llm.cost :as cost]
@@ -40,6 +40,19 @@
 (def ^{:stratum 0} backends
   "Available CLI backends."
   impl/backends)
+
+(def ^{:stratum 0} removed-backends
+  "Backends miniforge no longer runs: {keyword reason}. `create-client`
+   refuses one with its reason."
+  impl/removed-backends)
+
+(def ^{:stratum 0} codex-abilities
+  "Everything a Codex call can be granted: `:shell`, `:write`, `:image`
+   (read an image file), `:image-generation` (make or edit an image, which
+   sends the image files it edits to the provider), `:apps` (the tools of the
+   apps connected to a ChatGPT sign-in), `:web` (search it) and `:sub-agents`. A request grants what it names, a set under
+   `[:supervision :codex :abilities]`; Codex starts with the rest turned off."
+  impl/codex-abilities)
 
 (def ^{:stratum 0} create-usage-ledger
   "A new usage ledger for `create-client`'s `:usage-ledger` option. Every
@@ -111,7 +124,7 @@
 
    Options:
    - :backend - Backend keyword - default :codex. CLI backends:
-                :opencode, :codex, :claude, :cursor, :echo. HTTP
+                :opencode, :codex, :claude, :echo. HTTP
                 backends: :ollama, :anthropic-api, :openai-api,
                 :gemini-api, :openai-compat, :openrouter.
    - :model   - Optional model id passed through to the backend
@@ -130,7 +143,6 @@
    Example:
      (create-client)                    ; uses codex CLI
      (create-client {:backend :opencode}) ; uses OpenCode CLI
-     (create-client {:backend :cursor}) ; uses cursor CLI
      (create-client {:backend :claude :logger my-logger})
      (create-client {:backend :anthropic-api :model \"claude-opus-4-8\"})"
   ([] (records/create-client))
@@ -508,11 +520,20 @@
 
 ;; Capsule integration
 (def ^{:stratum 0} capsule-exec-fn
-  "Build a capsule-aware exec function for LLM clients running inside executors.
-   A client built with it keeps the system prompt in argv, not in a temp
-   file the capsule need not see. Its metadata marks it as a capsule exec
-   function, so a caller that wraps it must keep that metadata."
+  "An exec function that runs each buffered agent CLI call in a task
+   capsule, given a capsule map {:executor :env-id :workdir :execute!
+   :copy-to!} (the executor's own functions, passed in). A client built
+   with it keeps the system prompt in argv, not in a temp file the capsule
+   need not see. Its metadata marks it as a capsule exec function, so a
+   caller that wraps it must keep that metadata."
   impl/capsule-exec-fn)
+
+(def ^{:stratum 0} capsule-stream-exec-fn
+  "The streaming counterpart of `capsule-exec-fn`, for a client's
+   :stream-exec-fn. Its capsule map carries :exec-argv and :copy-to!: the
+   host runs only the executor's exec argv (`podman exec`, `kubectl exec`)
+   and reads its output, and the CLI runs in the capsule."
+  impl/capsule-stream-exec-fn)
 
 ;; Cost estimation — single source of truth for token → USD pricing.
 ;; See ai.miniforge.llm.cost for the table and the arithmetic; this
@@ -551,8 +572,8 @@
    backends.edn) and `model-id` belongs to another
    (`catalog-backend-for-model`): gpt-5.4 on :claude, an anthropic/ id on
    :codex. True otherwise. A routing backend (opencode, openrouter,
-   openai-compat, cursor) takes any model, and a model the catalog does not
-   know may be newer than the catalog."
+   openai-compat) takes any model, and a model the catalog does not know
+   may be newer than the catalog."
   [backend model-id]
   (let [served (get-in backends [backend :catalog-backend])
         family (catalog-backend-for-model model-id)]

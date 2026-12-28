@@ -21,6 +21,7 @@
   (:require [ai.miniforge.data-quality.interface :as dq]
             [ai.miniforge.pipeline-runner.messages :as msg]
             [ai.miniforge.pipeline-runner.preflight.stage-checks :refer [callable?]]
+            [ai.miniforge.pipeline-runner.record-identity :refer [record-ids]]
             [ai.miniforge.pipeline-runner.stage-result
              :refer [stage-result timestamps exception-context]]))
 
@@ -100,13 +101,21 @@
                    :quality/rule-errors errors})))
 
 (defn- ^{:stratum 0} quality-pack-result
-  [id name quality-pack evaluation]
-  (let [passed (dq/filter-passed evaluation)
-        report (dq/generate-report (:pack/id quality-pack) evaluation)]
+  "Completed result for a stage whose rules all ran: the records that
+   passed, the report, and each record kept out, named from `ids`, with the
+   rules that kept it out."
+  [id name quality-pack evaluation ids]
+  (let [passed     (dq/filter-passed evaluation)
+        report     (dq/generate-report (:pack/id quality-pack) evaluation)
+        rejections (mapv (fn [{:keys [record-index] :as rejection}]
+                           (-> (dissoc rejection :record-index)
+                               (assoc :record/id (nth ids record-index))))
+                         (dq/rejections evaluation))]
     (stage-result id name :completed
                   (merge (timestamps)
-                         {:records passed
-                          :quality-report report}))))
+                         {:records            passed
+                          :quality-report     report
+                          :quality/rejections rejections}))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -114,12 +123,12 @@
   "Evaluate the pack's rules over the input records. A rule that threw or
    returned a malformed verdict fails the stage; otherwise records that fail
    an error-severity rule are filtered out and reported."
-  [id name quality-pack input-records]
+  [id name quality-pack ids input-records]
   (let [evaluation (dq/evaluate-records (:pack/rules quality-pack) input-records)
         errors     (dq/rule-errors evaluation)]
     (if (seq errors)
       (rule-error-result id name errors)
-      (quality-pack-result id name quality-pack evaluation))))
+      (quality-pack-result id name quality-pack evaluation ids))))
 
 (defn- ^{:stratum 1} pass-through-conflict?
   "Pass-through declared beside a transform or a quality pack. Preflight
@@ -153,8 +162,9 @@
    no list of rules, or with a rule that has no check fn, fails before any
    record is evaluated, as does pass-through beside processing. A stage that
    declares :stage/pass-through? true and no processing passes its records
-   through; a stage with neither fails."
-  [{:stage/keys [id name config]} input-records]
+   through; a stage with neither fails. Rejected records are listed under
+   :quality/rejections by the id the context's :pipeline/record-id gives."
+  [{:stage/keys [id name config]} context input-records]
   (let [quality-pack (:stage/quality-pack config)]
     (cond
       (pass-through-conflict? config)          (configuration-failure id name :run/pass-through-conflict)
@@ -163,7 +173,8 @@
       (nil? quality-pack)                      (unresolved-processing-result id name)
       (not (runnable-rules? quality-pack))     (configuration-failure id name :run/quality-pack-empty)
       (not (every-rule-callable? quality-pack)) (configuration-failure id name :run/quality-rule-unresolved)
-      :else                                    (evaluate-quality-pack id name quality-pack input-records))))
+      :else                                    (let [ids (record-ids (:pipeline/record-id context) input-records)]
+                                                 (evaluate-quality-pack id name quality-pack ids input-records)))))
 
 (comment
   (execute-transform-stage {:stage/id (random-uuid) :stage/name "Normalize" :stage/config {:stage/pass-through? true}}

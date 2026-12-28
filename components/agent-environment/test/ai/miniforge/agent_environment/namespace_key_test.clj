@@ -111,10 +111,12 @@
 (deftest ^{:stratum 1} test-a-keyed-request-fails-preflight-on-a-provider-without-keys
   (let [w (world world/default-capabilities)]
     (testing "given advertised keys without a withdrawal implementation → unavailable before probe"
-      (let [provider (reify protocol/EnvironmentProvider (capabilities [_] offering))
+      (let [calls (atom {})
+            provider (faults/counting (env/fake-provider {:fake/capabilities offering}) calls {})
             c (assoc (:c w) :controller/provider provider)]
         (is (= [:anomalies.agent-environment/namespace-key-unavailable]
-               (:preflight/failures (env/preflight c (:a w) (keyed w)))))))
+               (:preflight/failures (env/preflight c (:a w) (keyed w)))))
+        (is (empty? @calls))))
     (testing "given a provider that does not declare keys → preflight names namespace-key-unavailable"
       (is (= [:anomalies.agent-environment/namespace-key-unavailable]
              (:preflight/failures (env/preflight (:c w) (:a w) (keyed w))))))

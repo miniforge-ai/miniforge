@@ -77,11 +77,12 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} declared-scope
+(defn ^{:stratum 1} declared-scope
   "The most specific scope a task declares: `:task/scope` (dispatch layer),
    then `:task/files-in-scope` (a DAG task's planned files), then the
    intent's `:scope` (the spec). Levels are not merged, because the spec's
-   broader scope would dilute a task's. Nil when no level has a usable path."
+   broader scope would dilute a task's. Nil when no level has a usable path,
+   which is the case `effective-review-scope` refuses."
   [input]
   (let [intent (:task/intent input)]
     (or (clean-scope-paths (:task/scope input))

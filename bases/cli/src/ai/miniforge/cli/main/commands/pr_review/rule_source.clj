@@ -18,8 +18,9 @@
 (ns ai.miniforge.cli.main.commands.pr-review.rule-source
   "Whether the PR under review changes the rules it is reviewed against.
    The review reads its standards directory or pack file from the working
-   directory. In the URL flow that is the PR's own checkout, so the PR
-   could remove or loosen the rules it is checked by.
+   directory. By path that can be the PR's own checkout, and the URL flow,
+   which reviews the PR in a worktree, may run from a checkout on the PR's
+   branch, so the PR could remove or loosen the rules it is checked by.
 
    Each git command runs with `release/local-git-env`: a git hook exports
    GIT_DIR and the other variables that bind git to its own repository,
@@ -69,33 +70,38 @@
               written  (str (fs/normalize (fs/absolutize (fs/path repo-path up))))]
           [physical (when (= physical (str (fs/canonicalize written))) written)])))))
 
-(defn ^{:stratum 0} touches?
-  "True when `changed`, a path git lists as changed, is `rel`, lies under
-   it, or is a directory above it, which the PR may have replaced, such as
-   with a link. Every path touches \"\", the repo root. Case is ignored:
-   on a case-insensitive filesystem, such as macOS's default, a PR's
-   `Standards/x.mdc` is a file under `standards`. Case is folded in no
-   locale's rules: in Turkish, `I` folds to a dotless `ı`."
-  [rel changed]
-  (let [rel     (.toLowerCase ^String rel java.util.Locale/ROOT)
-        changed (.toLowerCase ^String changed java.util.Locale/ROOT)]
-    (or (= "" rel)
-        (= rel changed)
-        (str/starts-with? changed (str rel "/"))
-        (str/starts-with? rel (str changed "/")))))
+(defn ^{:stratum 0} fold
+  "`path` as a case-insensitive filesystem, such as macOS's default,
+   compares names: decomposed (NFD), then lower case, then upper and lower
+   case again, so that a letter whose lower case is not ASCII folds too
+   (macOS opens `ſtandards`, with a long s, as `standards`). Decomposing
+   comes first because macOS opens a name in any canonically equivalent
+   spelling, composed or not, with its marks in any order, and case can
+   split such spellings (`ᾴ` and `α` + U+0345 + U+0301: U+0345's upper
+   case is a letter). Lower case comes before upper so that two
+   paths equal in lower case (`STRAẞE` and `straße`) fold alike. Case is
+   folded in no locale's rules: in Turkish, `I` folds to a dotless `ı`.
+   Folding more than the filesystem does only refuses more."
+  [^String path]
+  (let [lower #(.toLowerCase ^String % java.util.Locale/ROOT)
+        nfd   (java.text.Normalizer/normalize path java.text.Normalizer$Form/NFD)]
+    (lower (.toUpperCase ^String (lower nfd) java.util.Locale/ROOT))))
 
 (defn ^{:stratum 0} changed-files
   "The paths the PR's own commits change, `git diff --name-only
    <base-ref>...HEAD` in `repo-path`: changes on the base after the PR
    branched are not the PR's. A rename lists its old path as well as its
    new one, a submodule re-pin is listed even when `.gitmodules` marks it
-   `ignore = all`, and each path is read as git stores it, unquoted. Nil
-   when git fails."
+   `ignore = all`, and each path is read as git stores it, unquoted. The
+   commits are read as stored too, as the review's checkout reads them.
+   Nil when git fails."
   [repo-path base-ref]
-  (let [{:keys [exit out]} (process/sh {:dir (str repo-path) :env (release/local-git-env)}
-                                       "git" "diff" "--name-only" "--no-renames"
-                                       "--ignore-submodules=none" "-z" "--end-of-options"
-                                       (str base-ref "...HEAD") "--")]
+  (let [{:keys [exit out]} (apply process/sh {:dir (str repo-path)
+                                              :env (merge (release/local-git-env) release/pinned-object-env)}
+                                  "git" (concat release/pinned-object-args
+                                                ["diff" "--name-only" "--no-renames"
+                                                 "--ignore-submodules=none" "-z" "--end-of-options"
+                                                 (str base-ref "...HEAD") "--"]))]
     (when (zero? exit)
       (vec (remove empty? (str/split out #"\x00"))))))
 
@@ -131,6 +137,20 @@
                            (inc hops)))))))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} touches?
+  "True when `changed`, a path git lists as changed, is `rel`, lies under
+   it, or is a directory above it, which the PR may have replaced, such as
+   with a link. Every path touches \"\", the repo root. Both are compared
+   `fold`ed: on a case-insensitive filesystem, a PR's `Standards/x.mdc` or
+   `ſtandards/x.mdc` is a file under `standards`."
+  [rel changed]
+  (let [rel     (fold rel)
+        changed (fold changed)]
+    (or (= "" rel)
+        (= rel changed)
+        (str/starts-with? changed (str rel "/"))
+        (str/starts-with? rel (str changed "/")))))
 
 (defn ^{:stratum 1} repo-relative
   "The forms of `path`, resolved against the working directory as the

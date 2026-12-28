@@ -214,9 +214,8 @@
                   (conn/connect fc {:file/path out-path
                                     :file/format :json} {}))
           records [{:id 10 :name "x"} {:id 20 :name "y"}]
-          result (conn/publish fc handle "out" records {:publish/mode :overwrite})]
-      (is (= 2 (:publish/records-written result)))
-      (is (= 0 (:publish/records-failed result)))
+          result (conn/publish fc handle "out" records {:publish/mode :overwrite :publish/record-ids ["x" "y"]})]
+      (is (= (conn/acknowledge-all ["x" "y"]) result))
       ;; Verify file contents
       (let [written (with-open [rdr (io/reader out-path)]
                       (json/parse-stream rdr true))]
@@ -239,8 +238,8 @@
           ;; Append
           h2 (:connection/handle
               (conn/connect fc {:file/path out-path :file/format :json} {}))
-          result (conn/publish fc h2 "out" [{:id 2}] {:publish/mode :append})]
-      (is (= 1 (:publish/records-written result)))
+          result (conn/publish fc h2 "out" [{:id 2}] {:publish/mode :append :publish/record-ids ["2"]})]
+      (is (= (conn/acknowledge-all ["2"]) result))
       ;; Verify both records present
       (let [written (with-open [rdr (io/reader out-path)]
                       (json/parse-stream rdr true))]
@@ -258,8 +257,8 @@
                   (conn/connect fc {:file/path out-path
                                     :file/format :edn} {}))
           records [{:id 1 :val "a"} {:id 2 :val "b"}]
-          result (conn/publish fc handle "out" records {:publish/mode :overwrite})]
-      (is (= 2 (:publish/records-written result)))
+          result (conn/publish fc handle "out" records {:publish/mode :overwrite :publish/record-ids ["a" "b"]})]
+      (is (= (conn/acknowledge-all ["a" "b"]) result))
       (let [written (read-string (slurp out-path))]
         (is (= 2 (count written))))
       (conn/close fc handle))))

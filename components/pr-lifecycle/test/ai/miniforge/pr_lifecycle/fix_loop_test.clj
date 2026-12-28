@@ -28,10 +28,12 @@
    [clojure.test :refer [deftest testing is]]
    [clojure.string :as str]
    [ai.miniforge.dag-executor.interface :as dag]
+   [ai.miniforge.pr-lifecycle.fix-head :as fix-head]
    [ai.miniforge.pr-lifecycle.fix-loop :as fix]
    [ai.miniforge.pr-lifecycle.fix-prompt :as fix-prompt]
    [ai.miniforge.pr-lifecycle.github-conversation :as conversation]
-   [ai.miniforge.pr-lifecycle.policy-eval.git-dir :as git-dir]))
+   [ai.miniforge.pr-lifecycle.policy-eval.git-dir :as git-dir]
+   [ai.miniforge.release-executor.interface :as release]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -210,10 +212,16 @@
                    :summary "1 requested change"
                    :comment-id 456
                    :parent-pr-number 123}]
-      (with-redefs [fix/generate-fix
+      (with-redefs [fix-head/remote-tip (constantly {:sha "c0"})
+                    fix-head/state (constantly {:head "c0" :branch "c0"})
+                    fix/generate-fix
                     (fn [& _] {:success true :artifact {} :metrics {}})
+                    fix/check-fix (fn [& _] (dag/ok {}))
                     fix/apply-fix-to-worktree (fn [& _] (dag/ok {}))
                     fix/commit-fix (fn [& _] (dag/ok {:commit-sha "abc123"}))
+                    fix-head/unpushable-commits (constantly nil)
+                    fix-head/commit-files (constantly {:files [] :base-texts {}})
+                    fix/push-fix (fn [& _] (dag/ok {}))
                     fix/resolve-comment-thread
                     (fn [& args]
                       (reset! follow-up-call args)
@@ -340,6 +348,30 @@
           (is (= "b" (slurp (str (fs/path worktree "src" "b.clj")))))
           (is (not (fs/exists? (fs/path worktree "gone.txt")))))
         (finally (fs/delete-tree base))))))
+
+(deftest ^{:stratum 1} a-file-replaced-by-a-folder-is-put-back-test
+  (doseq [[given add! outcome]
+          [["" (constantly nil) {:lib "orig"}]
+           [" and another process a file in it" #(spit (str (fs/path % "lib" "other.txt")) "theirs") {:other "theirs"}]
+           [" and another process a link in it" #(fs/create-sym-link (fs/path % "lib" "docs") (fs/path % "docs")) {:linked true}]]]
+    (testing (str "given a fix that puts a folder where a file was," given " → taking it back restores the file, unless that would delete something the fix did not write")
+      (let [{:keys [base worktree]} (temp-layout)
+            [lib other linked] (map (partial fs/path worktree "lib") ["" "other.txt" "docs"])
+            files {:code/files [{:path "lib" :action :delete}
+                                {:path "lib/deep/new.clj" :content "n" :action :create}]}]
+        (try
+          (fs/create-dirs (fs/path worktree "docs" "empty"))
+          (spit (str lib) "orig")
+          (let [before (fix/fix-file-bytes worktree files)]
+            (is (dag/ok? (fix/apply-fix-to-worktree worktree files nil)))
+            (add! worktree)
+            (fix/take-back-fix! worktree before)
+            (is (= outcome (cond-> {}
+                             (fs/regular-file? lib) (assoc :lib (slurp (str lib)))
+                             (fs/regular-file? other) (assoc :other (slurp (str other)))
+                             (fs/sym-link? linked) (assoc :linked true))))
+            (is (fs/directory? (fs/path worktree "docs" "empty"))))
+          (finally (fs/delete-tree base)))))))
 
 (deftest ^{:stratum 1} apply-fix-to-worktree-refuses-the-git-dir-test
   (let [{:keys [base worktree]} (temp-layout)
@@ -551,7 +583,7 @@
       (finally (fs/delete-tree base)))))
 
 (deftest ^{:stratum 1} commit-fix-runs-git-with-hooks-disabled-test
-  (testing "the fix loop's commit and push run no hook"
+  (testing "the fix loop's commit and push run no hook, and the push's store is deleted after it"
     (let [{:keys [base worktree]} (temp-layout)
           remote (str (fs/path base "remote.git"))
           ran    (str (fs/path base "hook-ran"))]
@@ -564,17 +596,27 @@
         (spit (str (fs/path worktree "a.txt")) "1\n")
         (git! worktree "add" "a.txt")
         (git! worktree "commit" "-q" "-m" "init")
+        (git! worktree "push" "-q" "origin" "fix/x")
         (doseq [hook ["pre-commit" "commit-msg" "post-commit" "reference-transaction"
                       "post-index-change" "pre-push"]]
           (let [f (fs/path worktree ".git" "hooks" hook)]
             (spit (str f) (str "#!/bin/sh\necho " hook " >> '" ran "'\n"))
             (fs/set-posix-file-permissions f "rwxr-xr-x")))
         (spit (str (fs/path worktree "a.txt")) "2\n")
-        (let [result (fix/commit-fix worktree {:fix/type :review-changes
+        (let [init   (str/trim (:out (git! worktree "rev-parse" "HEAD")))
+              result (fix/commit-fix worktree {:fix/type :review-changes
                                                :fix/affected-files ["a.txt"]}
-                                     "fix/x" nil [{:path "a.txt" :action :modify}])]
+                                     "fix/x" nil [{:path "a.txt" :action :modify}])
+              sha    (get-in result [:data :commit-sha])
+              env    (git-dir/git-env)
+              stores (atom [])
+              push   release/push-commit!]
           (is (dag/ok? result))
+          (with-redefs [release/push-commit! (fn [& args] (swap! stores conj (nth args 5)) (apply push args))]
+            (is (dag/ok? (fix/push-fix worktree env sha init "fix/x"
+                                       (:objects (fix-head/commit-files worktree env init sha))))))
+          (is (= 1 (count @stores)))
+          (is (not-any? (comp fs/exists? fs/parent :objects) @stores))
           (is (not (fs/exists? ran)))
-          (is (= (get-in result [:data :commit-sha])
-                 (str/trim (:out (git! remote "rev-parse" "fix/x"))))))
+          (is (= sha (str/trim (:out (git! remote "rev-parse" "fix/x"))))))
         (finally (fs/delete-tree base))))))

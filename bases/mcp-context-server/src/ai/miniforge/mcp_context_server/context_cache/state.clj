@@ -54,6 +54,16 @@
                 (str/starts-with? target-c (str root-c java.io.File/separator)))
         (.getPath resolved)))))
 
+(defn- ^{:stratum 0} linked-entry
+  "The first entry on the way from `root` down to `relpath` (`root` itself
+   excluded) that is a symbolic link, or nil."
+  [root relpath]
+  (->> (str/split relpath #"/")
+       (reductions io/file (io/file root))
+       rest
+       (some (fn [^java.io.File entry]
+               (when (Files/isSymbolicLink (.toPath entry)) entry)))))
+
 (defn- ^{:stratum 0} write-edn-atomically!
   "Write `data` as EDN to `path` via a sibling temp file and an atomic rename,
    so a crash or concurrent phase server never leaves a truncated cache file.
@@ -86,11 +96,11 @@
                        :source-root nil :artifact-dir nil :workdir nil}))
 
 (defn ^{:stratum 1} set-workdir!
-  "Set the write target for context_write — the agent's worktree, distinct from
-   `:source-root` (the read reference). Reads resolve against source-root;
-   writes land in the worktree where the run collects the diff. Agent-agnostic:
-   every backend's context server is launched with the same command, so this
-   applies to Claude/Codex/Cursor alike."
+  "Set the write target for context_write and context_edit — the agent's
+   worktree, distinct from `:source-root` (the read reference). Reads resolve
+   against source-root; writes land in the worktree where the run collects the
+   diff. Agent-agnostic: every backend's context server is launched with the
+   same command, so this applies to every backend alike."
   [workdir]
   (swap! cache-state assoc :workdir workdir))
 
@@ -101,10 +111,15 @@
 (defn ^{:stratum 1} persistent-cache-path
   "Worktree-resident cross-phase cache file, or nil when there's no
    source-root. Under .miniforge/ (gitignored) so it rides workspace
-   persistence into containers across phases."
+   persistence into containers across phases. Also nil, and logged, when
+   the file or its directory is a symbolic link: a repository can commit
+   one, and it can lead out of the worktree."
   [source-root]
   (when-not (str/blank? source-root)
-    (str source-root "/" persistent-cache-relpath)))
+    (if-let [link (linked-entry source-root persistent-cache-relpath)]
+      (binding [*out* *err*]
+        (println (msg/t :cache/linked {:path (str link)})))
+      (str source-root "/" persistent-cache-relpath))))
 
 (defn ^{:stratum 1} flush-misses!
   "Write accumulated cache misses to context-misses.edn in artifact-dir."
@@ -178,7 +193,8 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} write-root
-  "Root for context_write: the worktree (`:workdir`) when set, else source-root."
+  "Root for context_write and context_edit: the worktree (`:workdir`) when set,
+   else source-root."
   []
   (or (:workdir @cache-state) (source-root)))
 
@@ -193,8 +209,9 @@
 (defn ^{:stratum 2} save-cache!
   "Persist the accumulated in-memory cache (pre-populated + read-through
    additions, with mtimes) to the worktree-resident cross-phase cache file so
-   the NEXT phase's server loads it. No-ops without a source-root or when
-   nothing is cached. Best-effort: a write failure is logged, not thrown."
+   the NEXT phase's server loads it. No-ops without a source-root, through
+   a link (`persistent-cache-path`) or when nothing is cached. Best-effort:
+   a write failure is logged, not thrown."
   []
   (let [{:keys [source-root files mtimes]} @cache-state]
     (when-let [path (and (seq files) (persistent-cache-path source-root))]

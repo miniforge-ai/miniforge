@@ -130,9 +130,10 @@
       :else (cond-> found credential-id (assoc :native/credential-id credential-id)))))
 
 (defn- ^{:stratum 1} launched-pid
-  "`{:launch/pid p :launch/claimed? b}` from a launch's output, claimed when
+  "`{:launch/pid id :launch/claimed? b}` from a launch's output, the
+   wrapper's pid with its start time (`shell/process-ref`), claimed when
    another launch held the turn and this one started nothing, or the
-   anomaly saying it printed no pid."
+   anomaly saying it printed none."
   [result]
   (or (when-let [[_ pid claimed] (when (succeeded? result)
                                    (re-matches (re-pattern (str "(" shell/process-identity ")( claimed)?"))
@@ -173,17 +174,17 @@
                (succeeded? (run-script! handle (shell/credential-script credentials)))))
       (conj :anomalies.agent-worker/credential-missing)
 
-      (not (succeeded? (run-script! handle (shell/process-probe-script))))
+      (not (succeeded? (run-script! handle (shell/present-script shell/group-tool))))
       (conj :anomalies.agent-worker/cancel-tool-missing))))
 
 (defn ^{:stratum 1} status
   "The turn's Status, or the failure: the status line exits nonzero only
    when it cannot tell (no `/proc`, a stat it cannot read, a scan that never
-   settles), so that exit is returned with its stderr rather than read as an
-   unknown state."
+   settles, a group it cannot show to be the turn's), so that exit is
+   returned with its stderr rather than read as an unknown state."
   [handle session]
-  (let [[dir pid] (shell/split-ref (:session/process-ref session))
-        result (run-script! handle (shell/status-script dir pid))]
+  (let [[dir id] (shell/split-ref (:session/process-ref session))
+        result (run-script! handle (shell/status-script dir id))]
     (cond
       (anomaly/anomaly? result) result
       (not= 0 (:exec/exit result))
@@ -192,8 +193,8 @@
       :else (shell/status-of (:exec/stdout result)))))
 
 (defn ^{:stratum 1} cancel! [handle session]
-  (let [[dir pid] (shell/split-ref (:session/process-ref session))]
-    {:cancel/requested? (succeeded? (run-script! handle (shell/cancel-script dir pid)))}))
+  (let [[dir id] (shell/split-ref (:session/process-ref session))]
+    {:cancel/requested? (succeeded? (run-script! handle (shell/cancel-script dir id)))}))
 
 ;------------------------------------------------------------------------------ Layer 2
 

@@ -42,7 +42,9 @@
 (defn- ^{:stratum 0} symlinked-files
   "The files in `index` that a rule in `content-cfgs` would read and that
    are, or sit under, a symbolic link, each as `{:path p :reason :symlink}`.
-   With `changed-files`, only those files count."
+   The index leaves such files out of `:files` and lists them in
+   `:files-skipped`, so both are read. With `changed-files`, only those
+   files count."
   [repo-path index content-cfgs changed-files]
   (into []
         (comp (filter #(or (nil? changed-files) (contains? changed-files (:path %))))
@@ -50,7 +52,7 @@
                         (some #((get % :file-pred (constantly false)) path) content-cfgs)))
               (filter #(symlink/symlinked? repo-path (:path %)))
               (map (fn [{:keys [path]}] {:path path :reason :symlink})))
-        (:files index)))
+        (concat (:files index) (:files-skipped index))))
 
 (defn- ^{:stratum 0} without-files
   "`index` without the files whose paths are in `skipped`."
@@ -141,7 +143,7 @@
                                     (or plan-violations [])
                                     (or exc-violations [])))
         end-ms     (System/currentTimeMillis)
-        file-count (- (get index :file-count 0) (count skipped))
+        file-count (count (:files scan-index))
         rule-ids   (cond-> (into (mapv :rule/id content-cfgs)
                                  (map :rule/id (concat diff-rules plan-rules)))
                      (diff-plan/exceptions-as-data-selected? opts)

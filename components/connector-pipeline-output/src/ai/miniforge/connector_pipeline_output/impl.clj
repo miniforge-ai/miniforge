@@ -107,7 +107,8 @@
 (defn ^{:stratum 2} do-publish
   "Write records to the pipeline output store as one file. When
    :publish/datasets in opts holds more than one dataset, write a file for
-   each beside it."
+   each beside it. The manifest is written last, so a result means every
+   record was written: it acknowledges each of :publish/record-ids."
   [handle records opts]
   (let [handle-state (require-handle! handle)]
     (if (response/anomaly-map? handle-state)
@@ -122,7 +123,7 @@
                                                            (count records) dataset-files)]
         (if (response/anomaly-map? manifest-result)
           manifest-result
-          (connector/publish-result (count records) 0))))))
+          (connector/acknowledge-all (:publish/record-ids opts)))))))
 
 (comment
   ;; (do-connect {:output/dir "output/test" :output/format :edn})

@@ -286,6 +286,15 @@
       it's a synthetic DAG-task key.
    3. The caller-supplied `fallback-fn` (typically a selection profile).
 
+   Preference order for `:workflow-version`:
+
+   1. A version the recorded `:workflow/spec` names, unless it names \"latest\".
+   2. The `:execution/workflow-version` from the machine snapshot: the
+      version of the definition the run loaded. A run started on
+      \"latest\" resumes on the definition it ran, not a newer one whose
+      phase positions no longer match its checkpointed state.
+   3. \"latest\".
+
    Returns a `:not-found` anomaly if no source yields a loadable type.
 
    Arguments:
@@ -295,10 +304,11 @@
    Pre-2026-05-23: this fn did `(some-> workflow-spec :name keyword)`
    unconditionally, which produced unloadable keywords like
    `:In-flight PR / branch / task-claim registry` whenever a producer
-   recorded the spec title under `:name` (observed dogfooding
-   work/in-flight-pr-registry.spec.edn, workflow a92b2c97). The
-   identifier-regex gate above keeps the legacy path working for
-   well-formed names while rejecting human-title strings."
+   recorded the spec title under `:name` (observed in workflow a92b2c97,
+   a 2026-05-22 dogfood run of a work spec with that title, which never
+   reached main; fixed in #967). The identifier-regex gate above keeps
+   the legacy path working for well-formed names while rejecting
+   human-title strings."
   [reconstructed fallback-fn]
   (anomaly/let-ok [_valid (schema/validate schema/ResolveWorkflowIdentityInput
                                            {:reconstructed reconstructed
@@ -312,7 +322,7 @@
                             (when-not (synthetic-dag-task-workflow-id? workflow-id-from-snapshot)
                               workflow-id-from-snapshot)
                             (fallback-fn))
-          workflow-version (or (get workflow-spec :version)
+          workflow-version (or (definition/named-version workflow-spec)
                                (:execution/workflow-version machine-snapshot)
                                "latest")]
       (if workflow-type

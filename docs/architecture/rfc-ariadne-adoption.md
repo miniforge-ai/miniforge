@@ -206,14 +206,16 @@ on records, grants on actions) and a unification *across* them
 
 ## Implementation status: signatures
 
-Status as of 2026-12-09. Where the tables above say "runtime-signed"
+Status as of 2026-12-13. Where the tables above say "runtime-signed"
 or "attested", this is what is built.
 
 1. **Key and algorithm.** The `runtime-signing` component holds one
    runtime key, 32 random bytes in the owner-only file
    `<miniforge-home>/keys/runtime-signing.key`, created through NIO
-   with `rw-------` and never replaced. Signatures are HMAC-SHA256 over
-   a lossless canonical encoding of the record. Only a process holding
+   with `rw-------` and never replaced. Callers sign through a key
+   custody and never hold the key (hosting-target contract, need 4).
+   Signatures are HMAC-SHA256 over a lossless canonical encoding of the
+   record, and each names its key. Only a process holding
    the key can sign or verify; these are not public-key signatures.
 2. **Signed.** Every `ExecutionGrant` when it is issued or delegated,
    over its issued fields (revocation is recorded later as a separate

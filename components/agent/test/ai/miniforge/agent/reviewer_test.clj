@@ -26,14 +26,14 @@
    [ai.miniforge.agent.reviewer :as reviewer]
    [ai.miniforge.agent.reviewer.artifact :as r-artifact]
    [ai.miniforge.agent.reviewer.combine :as r-combine]
+   [ai.miniforge.agent.reviewer.prompts :as reviewer-prompts]
    [ai.miniforge.agent.reviewer.session :as r-session]
    [ai.miniforge.agent.core :as core]
    [ai.miniforge.logging.interface :as log]
    [ai.miniforge.llm.interface :as llm]
    [ai.miniforge.loop.interface :as loop]
    [ai.miniforge.messages.interface :as messages]
-   [ai.miniforge.response.interface :as response]
-   [babashka.fs :as fs]))
+   [ai.miniforge.response.interface :as response]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -152,7 +152,7 @@
   (testing "a later split refused: the failed result keeps the markers of earlier, parsed splits; the refused split spent nothing and marks nothing"
     (let [refused {:parsed-content nil :content "" :tokens 0 :cost-usd nil
                    :usage-unavailable? false :cost-unavailable? false
-                   :response {:success false :error {:type "cursor-allowlist-refused" :message "refused"}}}
+                   :response {:success false :error {:type "session-files-refused" :message "refused"}}}
           split (fn [extra] (merge {:parsed-content {:review/decision :approved} :content "review" :tokens 5
                                     :cost-usd 0.05M :usage-unavailable? false :cost-unavailable? false}
                                    extra))
@@ -165,7 +165,7 @@
                [{} false false "every split that spent tokens reported its cost"]
                [{:tokens nil :cost-usd nil} false false "no token count, as a response with :tokens nil gives, and no cost"]]
               :let [result (combined extra)]]
-        (is (= "cursor-allowlist-refused" (get-in result [:response :error :type])) why)
+        (is (= "session-files-refused" (get-in result [:response :error :type])) why)
         (is (= usage? (:usage-unavailable? result)) why)
         (is (= cost? (:cost-unavailable? result)) why)))))
 
@@ -179,6 +179,23 @@
       (is (= {:tokens 10 :cost-usd 0.10M :usage-unavailable? false :cost-unavailable? false} (spend {})))
       (is (= {:tokens 5 :cost-usd 0.05M :usage-unavailable? true :cost-unavailable? true}
              (spend {:tokens 0 :cost-usd nil :usage-unavailable? true}))))))
+
+(deftest ^{:stratum 0} split-review-keeps-each-session-blocker-string-test
+  (testing "every split parsed: the merged review holds the blocker strings each session named"
+    (let [split (fn [review] {:parsed-content review :content "review" :tokens 1})
+          combined (r-combine/combine-normalized-review-results
+                    [(split {:review/decision :rejected :review/blocking-issues ["real blocker"]})
+                     (split {:review/decision :approved})])]
+      (is (= ["real blocker"] (get-in combined [:parsed-content :review/blocking-issues]))))))
+
+(deftest ^{:stratum 0} split-review-records-each-session-decision-test
+  (testing "every split parsed: the merged result holds each session's own decision"
+    (let [split (fn [review] {:parsed-content review :content "review" :tokens 1})
+          combined (r-combine/combine-normalized-review-results
+                    [(split {:review/decision :changes-requested})
+                     (split {})])]
+      (is (= :changes-requested (get-in combined [:parsed-content :review/decision])))
+      (is (= [:changes-requested nil] (:session-decisions combined))))))
 
 (deftest ^{:stratum 0} split-session-answer-channel-merges-test
   ;; §7.7.2: split reviewer sessions each have their own answers.edn;
@@ -367,6 +384,12 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} approval-listing-a-blocker
+  "The LLM's reply giving `decision` beside one :blocking issue on `file`."
+  [decision file description]
+  (review-content {:review/decision decision
+                   :review/issues   [(blocking-issue file description)]}))
+
 (def ^{:stratum 1} ^:private unplanned-write-review
   {:review/decision :changes-requested
    :review/issues   [(blocking-issue unplanned-file "unplanned-write blocker")
@@ -436,24 +459,25 @@
                :max-ms max-total-ms}}))
 
 (defn- ^{:stratum 1} invoke-reviewer-with-outputs
-  "Invoke a gate-less reviewer on `sample-artifact` whose LLM returns
-   `outputs` in order, one per call. Returns the agent result and the
-   number of LLM calls made."
-  [outputs]
-  (let [remaining (atom outputs)
-        calls (atom 0)]
-    (with-redefs [model/resolve-llm-client-for-role (fn [_role client] client)
-                  llm/chat (fn [_client _prompt _opts]
-                             (let [content (first @remaining)]
-                               (swap! calls inc)
-                               (swap! remaining rest)
-                               (mock-llm-response content)))
-                  llm/success? :success?
-                  llm/get-content :content]
-      {:result (core/invoke (reviewer/create-reviewer {:llm-backend ::mock-backend
-                                                       :gates []})
-                            {} sample-artifact)
-       :llm-calls @calls})))
+  "Invoke a gate-less reviewer on `input` (default `sample-artifact`) whose
+   LLM returns `outputs` in order, one per call. Returns the agent result
+   and the number of LLM calls made."
+  ([outputs] (invoke-reviewer-with-outputs sample-artifact outputs))
+  ([input outputs]
+   (let [remaining (atom outputs)
+         calls (atom 0)]
+     (with-redefs [model/resolve-llm-client-for-role (fn [_role client] client)
+                   llm/chat (fn [_client _prompt _opts]
+                              (let [content (first @remaining)]
+                                (swap! calls inc)
+                                (swap! remaining rest)
+                                (mock-llm-response content)))
+                   llm/success? :success?
+                   llm/get-content :content]
+       {:result (core/invoke (reviewer/create-reviewer {:llm-backend ::mock-backend
+                                                        :gates []})
+                             {} input)
+        :llm-calls @calls}))))
 
 ;------------------------------------------------------------------------------ Core functionality tests
 (deftest ^{:stratum 1} test-create-reviewer
@@ -629,26 +653,6 @@
           (is (= (* 2 unparseable-output-token-count)
                  (get-in result [:metrics :tokens]))
               "both calls' tokens"))))))
-
-(deftest ^{:stratum 1} test-reviewer-never-runs-cursor-without-its-allowlist
-  (testing "Cursor, .cursor/cli.json linked to a file outside: the reviewer reports the refusal and never calls the LLM, retry included"
-    (let [wt (str (fs/create-temp-dir))
-          out (str (fs/path (fs/create-temp-dir) "cli.json"))
-          calls (atom 0)
-          call! (fn [& _] (swap! calls inc) (mock-llm-response "{}"))]
-      (spit out "{}\n")
-      (fs/create-dirs (fs/path wt ".cursor"))
-      (fs/create-sym-link (fs/path wt ".cursor" "cli.json") out)
-      (with-redefs [model/resolve-llm-client-for-role (fn [_role client] client)
-                    llm/chat call!
-                    llm/chat-stream call!]
-        (let [result (core/invoke (reviewer/create-reviewer {:llm-backend (llm/create-client {:backend :cursor})
-                                                             :gates []})
-                                  {:execution/worktree-path wt} sample-artifact)]
-          (is (zero? @calls))
-          (is (= :error (:status result)))
-          (is (str/includes? (get-in result [:error :message]) "cli.json"))
-          (is (= "{}\n" (slurp out))))))))
 
 ;; ============================================================================
 ;; LLM vs gate disagreement — observability for the 2026-05-18 dogfood
@@ -938,23 +942,23 @@
             "the adjacent-file blocker is preserved as an advisory observation")
         (is (= "adjacent-file blocker" (:description (first out))))))))
 
-(deftest ^{:stratum 1} assemble-review-within-budget-test
-  (testing "uncatalogued model (nil window) → never sheds, full bodies inlined"
+(deftest ^{:stratum 1} test-the-review-prompt-keeps-sheds-or-overflows-the-window
+  (testing "given a model with no known window → nothing sheds and the full bodies stay inlined"
     (let [r (assemble-review-within-budget (review-input (code-artifact 1 100))
                                            "system" "no-such-model" 0)]
       (is (false? (:shed? r)))
       (is (false? (:over-after-shed? r)))
       (is (str/includes? (:user-prompt r) (apply str (repeat 100 \x))))))
 
-  (testing "a small artifact under the window is not shed"
+  (testing "given a small artifact under the window → it is not shed"
     (let [r (assemble-review-within-budget (review-input (code-artifact 1 100))
                                            "system" "codellama-34b" 0)]
       (is (false? (:shed? r)))
       (is (str/includes? (:user-prompt r) (apply str (repeat 100 \x))))))
 
-  (testing "an artifact that blows the window sheds bodies to a manifest: the
-            path + the context_read hint stay, the inlined body drops, the
-            prompt now fits, and the file-count is reported"
+  (testing "given an artifact that overflows the window → its bodies shed to a
+            manifest that keeps the path and the context_read hint, the prompt
+            fits, and the file count is reported"
     (let [r (assemble-review-within-budget (review-input (code-artifact 1 300000))
                                            "system" "codellama-34b" 0)]
       (is (true? (:shed? r)))
@@ -965,8 +969,21 @@
       (is (str/includes? (:user-prompt r) "context_read"))
       (is (not (str/includes? (:user-prompt r) (apply str (repeat 5000 \x)))))))
 
-  (testing "the reserve fires the shed earlier — a prompt that fits the full
-            window sheds once the reserve drops the effective window below it"
+  (testing "given a change with a diff against its base → the full prompt carries
+            the diff and the shed prompt leaves it out with the bodies"
+    (let [with-diff (fn [artifact]
+                      (assoc (review-input artifact) :task/base-diff "+(def diff-marker 1)"))
+          full      (assemble-review-within-budget (with-diff (code-artifact 1 100))
+                                                   "system" "codellama-34b" 0)
+          shed      (assemble-review-within-budget (with-diff (code-artifact 1 300000))
+                                                   "system" "codellama-34b" 0)]
+      (is (false? (:shed? full)))
+      (is (str/includes? (:user-prompt full) "diff-marker"))
+      (is (true? (:shed? shed)))
+      (is (not (str/includes? (:user-prompt shed) "diff-marker")))))
+
+  (testing "given a reserve that drops the effective window below the estimate →
+            a prompt that fits the full window sheds"
     (let [input      (review-input (code-artifact 1 50000))
           no-reserve (assemble-review-within-budget input "system" "codellama-34b" 0)
           window     (:window no-reserve)
@@ -978,8 +995,25 @@
       (is (false? (:reserve-clamped? reserved)))
       (is (= (- window reserve) (:effective-window reserved)))))
 
-  (testing "no inlined file bodies (empty :code/files) + a huge description →
-            irreducible overflow, no shed"
+  (testing "given reviewer.edn's inline cap set to 0.5 → a prompt that fits the
+            window but passes half of it sheds, and the budget reports that cap"
+    (with-redefs [llm/context-window-for-model-id (fn [_] 200)
+                  llm/prompt-size-telemetry (fn [_ user]
+                                              {:estimated-input-tokens
+                                               (if (str/includes? user "xxxxxxxxxx") 150 20)})]
+      (let [input (review-input (code-artifact 1 100))
+            shipped (assemble-review-within-budget input "system" "a-model" 0)
+            capped (with-redefs [reviewer-prompts/reviewer-window
+                                 {:reserve 0 :max-inline-fraction 0.5}]
+                     (assemble-review-within-budget input "system" "a-model" 0))]
+        (is (false? (:shed? shipped)) "the shipped cap of 1.0 keeps a prompt under the window")
+        (is (= 200 (:inline-cap shipped)))
+        (is (true? (:shed? capped)))
+        (is (false? (:over-after-shed? capped)))
+        (is (= 100 (:inline-cap capped))))))
+
+  (testing "given no inlined file bodies and a huge description → over after the
+            shed, with nothing shed"
     (let [r (assemble-review-within-budget
              {:task/title "T" :task/scope ["src"]
               :task/description (apply str (repeat 300000 \y))
@@ -990,9 +1024,9 @@
 
 (deftest ^{:stratum 1} test-split-review-refusal-skips-the-retry
   (testing "split 1 unparseable, split 2 refused: the review fails with the refusal, with no retry and no other LLM call"
-    (let [checks (atom [])
+    (let [sessions (atom 0)
           calls (atom 0)
-          refusal {:success false :error {:type "cursor-allowlist-refused" :message "refused: no allowlist"}}
+          refusal {:success false :error {:type "session-files-refused" :message "refused: no session files"}}
           ;; Split 1 ran without reporting its usage or a cost, as a cut stream does.
           call! (fn [& _] (swap! calls inc) (mock-llm-response "not a review" :tokens 0 :usage-unavailable? true))
           addendum "\n\n## Policy Rules — Required Behaviors\n\n1. RULE-1: a.\n\n2. RULE-2: b.\n\n3. RULE-3: c."]
@@ -1003,11 +1037,10 @@
                       {:estimated-input-tokens
                        (+ 40 (* 30 (count (re-seq #"RULE-" system)))
                           (if (str/includes? user-prompt "_File bodies omitted") 5 80))})
-                    ;; The first session may run; every later check refuses.
-                    artifact-session/cursor-allowlist-refusal
-                    (fn [session _ _]
-                      (swap! checks conj (some? session))
-                      (when (or (nil? session) (< 1 (count @checks))) refusal))
+                    ;; The first session runs; every later one is refused.
+                    artifact-session/with-readonly-session
+                    (fn [_context body-fn]
+                      {:llm-result (if (= 1 (swap! sessions inc)) (body-fn {}) refusal)})
                     llm/chat call!
                     llm/chat-stream call!
                     llm/success? :success?
@@ -1016,11 +1049,10 @@
                                                              :gates [(passing-gate :policy-check)]})
                                   {} (assoc (review-input (code-artifact 1 5000))
                                             :task/behavior-addendum addendum))]
-          (is (< 1 (count @checks)) "the review was split")
-          (is (every? true? @checks) "no check outside a session, so no retry ran")
-          (is (= 1 @calls))
+          (is (< 1 @sessions) "the review was split")
+          (is (= 1 @calls) "split 1's call; the retry would run outside a session")
           (is (= :error (:status result)))
-          (is (str/includes? (str (get-in result [:error :message])) "refused: no allowlist"))
+          (is (str/includes? (str (get-in result [:error :message])) "refused: no session files"))
           (is (true? (get-in result [:metrics :usage-unavailable?])) "split 1's unreported usage is kept")
           (is (true? (get-in result [:metrics :cost-unavailable?])) "split 1's unreported cost is kept"))))))
 
@@ -1088,6 +1120,57 @@
       (is (= :error (:status result)))
       (is (nil? (:output result)))
       (is (= :reviewer/parse-failed (get-in result [:error :data :code]))))))
+
+(deftest ^{:stratum 2} test-reviewer-warnings-only-rejection-is-conditional-approval
+  (testing "given a rejection with warnings only → a conditional approval that keeps the warning, with no retry"
+    (let [warnings-only (pr-str {:review/decision :changes-requested
+                                 :review/issues [{:severity :warning
+                                                  :description "missing edge case"}]})
+          {:keys [result llm-calls]} (invoke-reviewer-with-outputs [warnings-only])]
+      (is (= 1 llm-calls) "no enumeration retry")
+      (is (= :success (:status result)))
+      (is (= :conditionally-approved (get-in result [:output :review/decision])))
+      (is (empty? (get-in result [:output :review/blocking-issues])))
+      (is (= ["missing edge case"] (get-in result [:output :review/warnings]))))))
+
+(deftest ^{:stratum 2} test-reviewer-approval-listing-a-blocker-requests-changes
+  (testing "given an approval or a conditional approval that lists a :blocking
+            issue → changes requested with the blocker kept, and no retry"
+    (doseq [decision [:approved :conditionally-approved]]
+      (let [approval (approval-listing-a-blocker decision "src/example.clj" "unhandled nil")
+            {:keys [result llm-calls]} (invoke-reviewer-with-outputs [approval])]
+        (is (= 1 llm-calls) "no enumeration retry")
+        (is (= :success (:status result)))
+        (is (= :changes-requested (get-in result [:output :review/decision])) (pr-str decision))
+        (is (= ["unhandled nil"] (get-in result [:output :review/blocking-issues])))))))
+
+(deftest ^{:stratum 2} test-reviewer-approval-of-a-dag-write-with-a-blocker-requests-changes
+  (testing "given a DAG review that approves while listing a blocker in a file
+            the task wrote outside its plan → changes requested; given the
+            blocker in a file the task left alone → the approval stands"
+    (doseq [[file decision] [[unplanned-file :changes-requested]
+                             [untouched-file :approved]]]
+      (let [approval (approval-listing-a-blocker :approved file "lookup_policy is not in :common")
+            input    (dag-review-input [planned-file] [planned-file unplanned-file])
+            review   (get-in (invoke-reviewer-with-outputs input [approval]) [:result :output])]
+        (is (= decision (:review/decision review)) file)))))
+
+(deftest ^{:stratum 2} test-reviewer-rejection-naming-a-blocker-string-stands
+  (testing "given a rejection with warnings that also names a blocker as a string → the rejection stands"
+    (let [string-blocker (pr-str {:review/decision :changes-requested
+                                  :review/issues [{:severity :warning
+                                                   :description "missing edge case"}]
+                                  :review/blocking-issues ["real blocker"]})
+          {:keys [result llm-calls]} (invoke-reviewer-with-outputs
+                                      [string-blocker string-blocker])]
+      (is (= 2 llm-calls) "the first call and one enumeration retry")
+      (is (= :changes-requested (get-in result [:output :review/decision]))))))
+
+(deftest ^{:stratum 2} test-reviewer-review-without-a-decision-is-not-approved
+  (testing "given two responses that give no decision → not a conditional approval"
+    (let [{:keys [result llm-calls]} (invoke-reviewer-with-outputs ["{}" "{}"])]
+      (is (= 2 llm-calls) "the first call and one enumeration retry")
+      (is (= :changes-requested (get-in result [:output :review/decision]))))))
 
 ;; parse-review-response tests (incl. malformed-issue, nil-line, all-nil-
 ;; optional) moved to reviewer/llm_response_test.clj (PR-F).

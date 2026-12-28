@@ -62,11 +62,17 @@
 
 (def ^{:stratum 0} account-namespace (:namespace manifests/provider-account))
 
-(def ^{:private true :stratum 0} resources
+(def ^{:stratum 0} deleted-alone
+  "The kinds whose objects Kubernetes deletes only one at a time: it offers
+   no delete of every Namespace, so a grant of one admits nothing."
+  #{"Namespace"})
+
+(def ^{:stratum 0} resources
   "Each kind the provider's access is made of, as kubectl takes its resource."
   {"Namespace" "namespaces"
    "ServiceAccount" "serviceaccounts"
    "ConfigMap" "configmaps"
+   "RoleBinding" "rolebindings.rbac.authorization.k8s.io"
    "ClusterRole" "clusterroles.rbac.authorization.k8s.io"
    "ClusterRoleBinding" "clusterrolebindings.rbac.authorization.k8s.io"
    "ValidatingAdmissionPolicy" "validatingadmissionpolicies.admissionregistration.k8s.io"
@@ -123,10 +129,12 @@
             [[:refusal/without-toleration toleration]
              (assoc-in own [:spec :tolerations] (vec (remove #{toleration} tolerations)))]))))
 
-(def ^{:private true :stratum 0} proxy-verbs
+(def ^{:stratum 0} proxy-verbs
+  "Each verb that sends a request through the API server's proxy."
   ["get" "create" "update" "patch" "delete"])
 
-(def ^{:private true :stratum 0} admission-resources
+(def ^{:stratum 0} admission-resources
+  "Each kind that has the API server judge or rewrite requests."
   ["mutatingwebhookconfigurations.admissionregistration.k8s.io"
    "validatingwebhookconfigurations.admissionregistration.k8s.io"
    "mutatingadmissionpolicies.admissionregistration.k8s.io"
@@ -430,6 +438,6 @@
            [[:refusal/installed kind name verb]
             (cond-> [verb (str (resources kind) "/" name)] namespace (conj "-n" namespace))])
          (for [[kind namespace] (distinct (map (juxt first #(nth % 2 nil)) installed))
-               :when (not= "Namespace" kind)]
+               :when (not (deleted-alone kind))]
            [[:refusal/all-installed kind "deletecollection"]
             (cond-> ["deletecollection" (resources kind)] namespace (conj "-n" namespace))])]))

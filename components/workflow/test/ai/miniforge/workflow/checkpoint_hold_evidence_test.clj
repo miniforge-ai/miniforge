@@ -11,8 +11,8 @@
             [ai.miniforge.workflow.checkpoint-store-gc :as gc]
             [ai.miniforge.workflow.checkpoint-test-support :as fixture]
             [ai.miniforge.workflow.context :as context]
-            [ai.miniforge.workflow.monitoring :as monitoring]
             [ai.miniforge.workflow.runner :as runner]
+            [ai.miniforge.workflow.runner-phase-step :as phase-step]
             [babashka.fs :as fs]
             [clojure.java.io :as io]
             [clojure.test :refer [deftest is testing]]
@@ -26,8 +26,8 @@
 
 (defn- ^{:stratum 0} legacy-stream [] (es/create-event-stream {:sinks []}))
 
-(defn- ^{:stratum 0} halted [_runtime _state]
-  {:status :halt :halt-reason "test halt" :halting-agent :progress-monitor :checks []})
+(defn- ^{:stratum 0} skipped-phase [_pipeline context _callbacks _control-state]
+  context)
 
 (defn- ^{:stratum 0} snapshot-only-run!
   "Checkpoint a run under `root` with no phase result yet. Returns its id."
@@ -60,8 +60,8 @@
                                            :workflow/pipeline [{:phase :plan}]}
                                           {:task "Test"}
                                           {:checkpoint/root root :event-stream stream :logger logger})
-              _ (with-redefs [monitoring/check-workflow-supervision halted]
-                  (runner/execute-single-iteration [] ctx {} 1 (atom {:paused false :stopped false})))
+              _ (with-redefs [phase-step/execute-phase skipped-phase]
+                  (runner/execute-single-iteration [] ctx {} (atom {:paused false :stopped false})))
               written (filter #(= :workflow/machine-snapshot-written (:event/type %))
                               (es/get-events stream))]
           (is (= 1 (count written)))

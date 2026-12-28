@@ -44,7 +44,10 @@
       (is (nil? (get cfg :workflow/worktree-root))))
 
     (testing "a DAG run's tasks run one verify test command at a time by default"
-      (is (= 1 (get-in cfg [:workflow :max-concurrent-test-runs]))))))
+      (is (= 1 (get-in cfg [:workflow :max-concurrent-test-runs]))))
+
+    (testing "a run waits up to 5 s for its meta-loop cycle by default"
+      (is (= 5000 (get-in cfg [:workflow :meta-loop-cycle-wait-ms]))))))
 
 (deftest ^{:stratum 0} load-default-config-falls-back-to-edn-resource-test
   (let [orig-resource io/resource]

@@ -1,0 +1,55 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+
+;; Simple Workflow v2.1.0 (Interceptor-based)
+;; ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+;;
+;; Minimal workflow using the new interceptor-based pipeline.
+;; Phase behavior is defined by registry, not configuration.
+;;
+;; Compare to simple-test-v1.0.0.edn (76 lines) - this is ~20 lines.
+
+{:workflow/id :simple
+ :workflow/version "2.1.0"
+ :workflow/name "Simple Workflow"
+ :workflow/description "Minimal plan -> implement -> verify -> review -> done workflow using interceptors."
+
+ ;; Pipeline: vector of phase configurations
+ ;; Each phase resolves behavior from the phase registry
+ :workflow/pipeline
+ [{:phase :plan}       ; Uses registry defaults: planner agent, 3 iterations
+  {:phase :implement   ; Uses registry defaults: implementer agent and its gates
+   ;; A gate-denied implement runs again with the denial in its prompt,
+   ;; as in canonical-sdlc; without :on-fail the first denial ends the
+   ;; run. Bounded by max-consecutive-phase-retries and max-redirects.
+   :on-fail :implement}
+  ;; A run passes only when its tests pass: implement's gates check the
+  ;; diff, not whether the code loads and works. Registry defaults:
+  ;; lint, tests-pass and policy-verify gates. A failure returns to
+  ;; implement with the failures in its prompt.
+  {:phase :verify
+   :on-fail :implement}
+  ;; Requested changes go back to implement with the review in its prompt.
+  {:phase :review
+   :on-fail :implement}
+  {:phase :done}]      ; Terminal phase
+
+ ;; Optional: global config overrides
+ :workflow/config
+ {:max-tokens 30000
+  :max-iterations 20}}

@@ -1,7 +1,7 @@
 <!--
-Title: Miniforge.ai
-Author: Christopher Lester
-Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+  Title: Miniforge.ai
+  Author: Christopher Lester (christopher@miniforge.ai)
+  Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
 -->
 
 # Wire native workload placement and credential delivery
@@ -82,6 +82,6 @@ JobRunner adapter.
 - Existing agent-worker and job-service tests.
 
 Base branch is `main`, following #3068. Actual Nitro placement and
-Kiddom execution, durable host-side session recovery, long-running
+design-partner execution, durable host-side session recovery, long-running
 credential renewal, and cancellation qualification remain tracked in #2510
 and #2515.

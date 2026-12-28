@@ -27,10 +27,10 @@ flagged `:ambiguous` if the throw is happening too far inside a code path where 
 | Category | Count |
 |----------|-------|
 | `:boundary`        | 41  |
-| `:fatal-only`      | 96  |
+| `:fatal-only`      | 95  |
 | `:cleanup-needed`  | 158 |
-| `:ambiguous`       | 37  |
-| **Total (production src)** | **332 components + ~28 bases = ~360** |
+| `:ambiguous`       | 36  |
+| **Total (production src)** | **330 components + ~28 bases = ~358** |
 
 Test-file hits (out of scope for independent PRs, in-scope for the PRs that change related production code): **~479** in
 components + **~14** in bases.
@@ -57,7 +57,7 @@ components + **~14** in bases.
 | `task`                  |  8 |  5 | single PR |
 | `connector-excel`       |  8 |  5 | single PR |
 | `agent` (all namespaces)| 18 |  6 | single PR (`role_config`, `prompts`, `planner`, `reviewer`, `meta_protocol`, `messaging`, `core`, `file_artifacts`, `artifact_session`) |
-| `workflow` (runner+)    | 26 |  9 | **split into 2 PRs**: (a) `runner.clj`+`state.clj`+`monitoring.clj`+`runner_environment.clj`+`runner_cleanup.clj`+`observe_phase.clj`+`agent_factory.clj`+`supervision.clj`; (b) `loader.clj`+`chain_loader.clj`+`registry.clj`+`schemas.clj`+`dag_orchestrator.clj` |
+| `workflow` (runner+)    | 24 |  9 | **split into 2 PRs**: (a) `runner.clj`+`state.clj`+`runner_environment.clj`+`runner_cleanup.clj`+`observe_phase.clj`+`agent_factory.clj`+`supervision.clj`; (b) `loader.clj`+`chain_loader.clj`+`registry.clj`+`schemas.clj`+`dag_orchestrator.clj` |
 | `connector-http`        |  7 |  3 | single PR |
 | `pr-lifecycle`          | 11 |  6 | single PR |
 | `connector-edgar`       |  7 |  4 | single PR |
@@ -710,11 +710,11 @@ and risk surface (workflow runner is the orchestration entry point).
 
 ### components/workflow
 
-- **Total hits:** 26 | **Cleanup-needed:** 9 | **PR-sizing:** **split into 2 PRs**
+- **Total hits:** 24 | **Cleanup-needed:** 9 | **PR-sizing:** **split into 2 PRs**
 
 Sub-grouping:
 
-- PR 1 (runtime / runner): `runner.clj`, `runner_environment.clj`, `runner_cleanup.clj`, `state.clj`, `monitoring.clj`,
+- PR 1 (runtime / runner): `runner.clj`, `runner_environment.clj`, `runner_cleanup.clj`, `state.clj`,
   `observe_phase.clj`, `agent_factory.clj`, `supervision.clj`, `dag_orchestrator.clj`
 - PR 2 (loaders / registry / schemas): `loader.clj`, `chain_loader.clj`, `registry.clj`, `schemas.clj`
 
@@ -729,8 +729,6 @@ Sub-grouping:
 | `src/ai/miniforge/workflow/runner_cleanup.clj` | 108 | `(ex-info …)` as event payload | :boundary | Wrapped as event data. |
 | `src/ai/miniforge/workflow/state.clj` | 103 | docstring | n/a | |
 | `src/ai/miniforge/workflow/state.clj` | 111 | `response/throw-anomaly! :anomalies.workflow/invalid-transition` | :cleanup-needed | FSM transition — return validation result. |
-| `src/ai/miniforge/workflow/monitoring.clj` | 53 | `(ex-info …)` constructor | :ambiguous | Used at line 66. |
-| `src/ai/miniforge/workflow/monitoring.clj` | 66 | `(throw (unsupported-supervisor-exception …))` | :fatal-only | Boot-time supervisor type check; exhaustive. |
 | `src/ai/miniforge/workflow/observe_phase.clj` | 69 | `response/throw-anomaly! :anomalies/not-found` | :fatal-only | Boot-time resource. |
 | `src/ai/miniforge/workflow/agent_factory.clj` | 64 | `throw ex-info "requires :phase/handler"` | :fatal-only | Boot-time validation. |
 | `src/ai/miniforge/workflow/agent_factory.clj` | 85 | `throw ex-info "Unknown agent type"` | :fatal-only | Exhaustive case. |

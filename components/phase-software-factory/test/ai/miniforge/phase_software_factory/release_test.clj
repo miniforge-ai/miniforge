@@ -351,6 +351,13 @@
         ((:enter interceptor) (assoc ctx :phase-config {:phase :release}))
         (first (filter #(= :review (:artifact/type %)) (:workflow/artifacts @seen)))))))
 
+(defn- ^{:stratum 0} review-finding
+  "A review finding of `severity` at `file`, in the reviewer's issue shape."
+  [severity file description]
+  {:severity    severity
+   :file        file
+   :description description})
+
 (deftest ^{:stratum 0} release-adds-no-review-artifact-on-clean-review-test
   (testing "a clean review (no unresolved warnings) adds no :review artifact —
             the happy-path PR body is unchanged"
@@ -773,6 +780,29 @@
                     :review/warnings ["prefer a named constant"]})
               recorded (get-in art [:artifact/content :review/warnings])]
           (is (= ["prefer a named constant"] recorded)))))))
+
+(deftest ^{:stratum 1} release-carries-blocking-out-of-scope-observations-test
+  (testing "given a review whose only findings are on unchanged files → its
+            blocking ones, and only those, reach the release :review artifact"
+    (with-test-worktree
+      (fn [worktree]
+        (let [blocking (review-finding :blocking "src/caller.clj" "calls the old arity")
+              art (captured-review-artifact
+                   worktree
+                   {:review/decision :approved
+                    :review/out-of-scope-observations
+                    [blocking (review-finding :warning "src/other.clj" "naming")]})]
+          (is (= :approved (get-in art [:artifact/content :review/decision])))
+          (is (= [blocking] (get-in art [:artifact/content :review/out-of-scope-observations])))
+          (is (= [] (get-in art [:artifact/content :review/warnings])))))))
+  (testing "given only non-blocking findings on unchanged files → no :review artifact"
+    (with-test-worktree
+      (fn [worktree]
+        (is (nil? (captured-review-artifact
+                   worktree
+                   {:review/decision :approved
+                    :review/out-of-scope-observations
+                    [(review-finding :nit "src/other.clj" "naming")]})))))))
 
 (deftest ^{:stratum 1} release-rehydrates-from-implement-artifact-paths-test
   (testing "release reads files via :code/file-paths when worktree is clean post-boundary-commit"

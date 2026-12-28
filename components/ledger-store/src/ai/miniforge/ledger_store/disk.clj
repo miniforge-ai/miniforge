@@ -122,10 +122,10 @@
                           {:ledger/operation operation :ledger/path (.getPath file) :ledger/detail detail}))
 
 (defn ^{:stratum 0} misplaced
-  "The refusal for a record that does not hold key `k`."
-  [k]
+  "The refusal for the record in `file`, which does not hold key `k`."
+  [k ^File file]
   (refusal/reason-anomaly :anomalies.agent-environment/ledger-unavailable
-                          {:ledger/key k :ledger/detail :ledger/misplaced-record}))
+                          {:ledger/key k :ledger/detail :ledger/misplaced-record :ledger/path (.getPath file)}))
 
 (defn- ^{:stratum 0} lossless-bytes
   "`value` encoded, or nil when the encoding does not read back as `value`
@@ -384,11 +384,13 @@
   [^File file value]
   (let [target (.getAbsoluteFile file)
         placed? (volatile! false)
-        published (with-io-failure :write target
-                    #(if-let [bytes (lossless-bytes value)]
-                       (written-via-temp! (.getParentFile target) target bytes (bytes-digest bytes)
-                                          (partial linked-noting! placed?))
-                       (unavailable :encode target :ledger/round-trip-mismatch)))]
+        encoded (with-io-failure :encode target
+                  #(or (lossless-bytes value) (unavailable :encode target :ledger/round-trip-mismatch)))
+        published (if (anomaly/anomaly? encoded)
+                    encoded
+                    (with-io-failure :write target
+                      #(written-via-temp! (.getParentFile target) target encoded (bytes-digest encoded)
+                                          (partial linked-noting! placed?))))]
     (if (and (anomaly/anomaly? published) @placed?)
       (refusal-after-undo published (with-io-failure :withdraw target (partial withdrawn! target)))
       published)))

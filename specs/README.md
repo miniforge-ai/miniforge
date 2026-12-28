@@ -8,9 +8,10 @@
 
 This directory contains the **canonical specifications** for the miniforge ecosystem.
 
-## Three-Product Architecture
+## Product Architecture
 
-The miniforge ecosystem comprises three products built on a shared kernel:
+Three products share the current kernel. The proposed [Sandbox](normative/N16-sandbox.md) extension and its
+N3, N5 and N6 amendments apply only to opt-in Sandbox features.
 
 - **MiniForge Core** — the governed workflow engine (kernel/runtime). Normative specs N1-N6 plus applicable indexed
   amendments define its contract. Any product built on the engine must conform to that applicable set.
@@ -27,7 +28,7 @@ The spec index is the authoritative map of all normative and informative documen
 
 ## Specification Status
 
-The normative text for **N1–N7 is complete**. N8–N13 remain draft, and N14–N15
+The normative text for **N1–N7 is complete**. N8–N13 remain draft, and N14–N16
 contain draft or explicitly speculative contracts. “Complete” describes the
 contract text, not blanket implementation conformance: each normative spec's
 informative Annex A records known implementation gaps. [SPEC_INDEX.md](SPEC_INDEX.md)
@@ -41,7 +42,7 @@ specs/
 ├── README.md                  # This file
 ├── normative/                 # Contractual requirements (MUST/SHALL)
 │   ├── N1-... through N7-...      # Complete normative specs
-│   ├── N8-... through N15-...     # Draft extension specs
+│   ├── N8-... through N16-...     # Draft extension specs
 │   └── N*-delta-*.md              # Indexed amendments to a named base spec
 ├── informative/               # Guidance & references (non-normative)
 │   ├── ux-tui-mockups.md
@@ -166,5 +167,5 @@ that implement each contract.
 
 ---
 
-**Version:** 0.24.0-draft
-**Last Updated:** 2026-09-08
+**Version:** 0.33.0-draft
+**Last Updated:** 2026-12-19

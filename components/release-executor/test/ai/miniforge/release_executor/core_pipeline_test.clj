@@ -24,6 +24,7 @@
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.release-executor.core :as sut]
+   [ai.miniforge.release-executor.pipeline :as pipeline]
    [ai.miniforge.release-executor.sandbox :as sandbox]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]))
@@ -54,6 +55,25 @@
    :release/pr-title "Test change"
    :release/pr-description "## Summary\nTest change"
    :release/pr-body "## Summary\nTest change"})
+
+(def ^{:stratum 0} agent-release-meta
+  "Release metadata as the releaser agent returns it: its PR description has
+   the sections the releaser prompt asks for (Summary, Why and Test plan, in
+   that order)."
+  {:release/pr-title       "feat: add y"
+   :release/commit-message "feat: add y"
+   :release/pr-description "## Summary\n\n- Adds Y\n\n## Why\n\nBecause X.\n\n## Test plan\n\n- [x] ran tests"})
+
+(def ^{:stratum 0} two-code-artifacts
+  "The code artifacts of a release from two tasks: one creates src/y.clj,
+   the other modifies src/z.clj. The releaser agent sees only the first."
+  [{:code/files [{:path "src/y.clj" :action :create}]}
+   {:code/files [{:path "src/z.clj" :action :modify}]}])
+
+(defn ^{:stratum 0} heading-count
+  "How many `## <heading>` lines `md` has."
+  [heading md]
+  (count (re-seq (re-pattern (str "(?m)^##\\s+" heading "\\b")) md)))
 
 (defn ^{:stratum 0} make-code-artifact
   "Create a minimal code artifact with files."
@@ -382,12 +402,12 @@
 (deftest ^{:stratum 0} step-create-pr-already-failed
   (testing "already-failed state passes through PR creation"
     (let [state {:failure {:type :prior :message "x"}}]
-      (is (= state (sut/step-create-pr state))))))
+      (is (= state (pipeline/step-create-pr state))))))
 
 (deftest ^{:stratum 0} step-create-pr-skipped-when-not-creating-pr
   (testing "PR creation is skipped when create-pr? is false"
     (let [state {:create-pr? false}
-          result (sut/step-create-pr state)]
+          result (pipeline/step-create-pr state)]
       (is (not (sut/failed? result))))))
 
 (deftest ^{:stratum 0} step-create-pr-uses-rich-pr-body-test
@@ -400,7 +420,7 @@
                       {:success? true
                        :pr-number 42
                        :pr-url "https://github.com/org/repo/pull/42"})]
-        (sut/step-create-pr
+        (pipeline/step-create-pr
          {:create-pr? true
           :base-branch "main"
           :executor :mock
@@ -857,7 +877,7 @@
   (testing "fails when :worktree-path is absent"
     (let [workflow-state (make-workflow-state [])
           context {:executor :some-executor :environment-id "env-1" :create-pr? false}
-          result (sut/execute-release-phase workflow-state context {})]
+          result (pipeline/execute-release-phase workflow-state context {})]
       (is (not (:success? result)))
       (is (= :missing-worktree-path (:type (first (:errors result))))))))
 
@@ -865,7 +885,7 @@
   (testing "fails when :executor is absent"
     (let [workflow-state (make-workflow-state [])
           context {:worktree-path "/tmp/wt" :environment-id "env-1" :create-pr? false}
-          result (sut/execute-release-phase workflow-state context {})]
+          result (pipeline/execute-release-phase workflow-state context {})]
       (is (not (:success? result)))
       (is (= :missing-executor (:type (first (:errors result))))))))
 
@@ -873,7 +893,7 @@
   (testing "fails when :environment-id is absent"
     (let [workflow-state (make-workflow-state [])
           context {:worktree-path "/tmp/wt" :executor :some-executor :create-pr? false}
-          result (sut/execute-release-phase workflow-state context {})]
+          result (pipeline/execute-release-phase workflow-state context {})]
       (is (not (:success? result)))
       (is (= :missing-environment-id (:type (first (:errors result))))))))
 
@@ -884,7 +904,7 @@
           exec (create-failing-mock-executor)
           context {:worktree-path "/tmp/wt" :executor exec
                    :environment-id "env-1" :create-pr? false}
-          result (sut/execute-release-phase workflow-state context
+          result (pipeline/execute-release-phase workflow-state context
                                            {:release-meta test-release-meta})]
       ;; Error should NOT be metadata-related — pre-provided meta was used
       (is (not= :metadata-generation-failed (:type (first (:errors result))))))))
@@ -902,3 +922,23 @@
           result (sut/step-build-artifact state)]
       (is (not (sut/failed? result)))
       (is (some? (:release-artifact result))))))
+
+(deftest ^{:stratum 1} test-pr-body-lists-every-artifacts-files-once
+  (testing "given an agent description and two code artifacts → the PR body has one ## Files Changed listing both artifacts' files"
+    (let [body (#'sut/render-pr-body-fallback agent-release-meta two-code-artifacts {})]
+      (is (= 1 (heading-count "Summary" body)))
+      (is (= 1 (heading-count "Files Changed" body)))
+      (is (str/includes? body "- `src/y.clj` (create)"))
+      (is (str/includes? body "- `src/z.clj` (modify)")))))
+
+(deftest ^{:stratum 1} test-pr-doc-keeps-the-agents-summary-once
+  (testing "given an agent description that opens with ## Summary → the PR doc has one ## Summary, and one ## Files Changed listing both artifacts' files"
+    (let [doc (#'sut/render-pr-doc-full agent-release-meta
+                                        {:pr-number 42 :pr-url nil :branch "mf/feat-add-y"}
+                                        two-code-artifacts
+                                        {})]
+      (is (= 1 (heading-count "Summary" doc)))
+      (is (= 1 (heading-count "Files Changed" doc)))
+      (is (str/includes? doc "## Why"))
+      (is (str/includes? doc "- `src/y.clj` (create)"))
+      (is (str/includes? doc "- `src/z.clj` (modify)")))))

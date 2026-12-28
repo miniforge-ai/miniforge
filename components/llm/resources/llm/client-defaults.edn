@@ -31,6 +31,11 @@
   :openrouter {:provider {:data_collection "deny"
                           :zdr true}}}
 
+ ;; A buffered CLI call's limit: the host process (`default-exec-fn`) and a
+ ;; task capsule call (`capsule-exec-fn`, passed to the executor's `execute!`)
+ ;; both stop at it.
+ :exec {:default-timeout-ms 600000}
+
  ;; Framework defaults for a monitored streaming run. A role overrides
  ;; them per turn through its prompt config's :prompt/progress-monitor
  ;; block (components/agent/resources/prompts/{planner,reviewer,implementer}.edn);
@@ -95,9 +100,9 @@
                         "question" "deny" "webfetch" "deny" "websearch" "deny"
                         "external_directory" "deny" "doom_loop" "deny"}}
 
- ;; The environment an agent CLI process (claude, codex, cursor-agent,
- ;; opencode) and the backend preflight probe get: only these variables
- ;; from miniforge's own environment. The CLI passes its environment on to
+ ;; The environment an agent CLI process (claude, codex, opencode) and the
+ ;; backend preflight probe get: only these variables from miniforge's own
+ ;; environment. The CLI passes its environment on to
  ;; the commands its tools run, so anything else (GH_TOKEN, GITHUB_TOKEN,
  ;; AWS_* credentials, SSH_AUTH_SOCK, miniforge's own tokens such as
  ;; MINIFORGE_GIT_TOKEN) is not handed to it. This covers the environment
@@ -118,7 +123,7 @@
           "SSL_CERT_FILE" "SSL_CERT_DIR" "NODE_EXTRA_CA_CERTS"
           "REQUESTS_CA_BUNDLE" "CURL_CA_BUNDLE"
           ;; Provider keys and config the agent CLIs read.
-          "CODEX_HOME" "CURSOR_API_KEY" "GOOGLE_API_KEY"
+          "CODEX_HOME" "GOOGLE_API_KEY"
           "GOOGLE_GENERATIVE_AI_API_KEY" "GOOGLE_APPLICATION_CREDENTIALS"
           "GOOGLE_CLOUD_PROJECT" "CLOUD_ML_REGION"
           ;; Read by the hook and the context server the CLI starts, and

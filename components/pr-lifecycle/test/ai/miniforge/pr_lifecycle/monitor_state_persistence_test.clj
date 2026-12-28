@@ -25,6 +25,7 @@
    [ai.miniforge.config.interface :as mf-config]
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.pr-lifecycle.events :as events]
+   [ai.miniforge.pr-lifecycle.gh-comment-fixtures :refer [gh-answering]]
    [ai.miniforge.pr-lifecycle.fix-loop :as fix-loop]
    [ai.miniforge.pr-lifecycle.monitor-budget :as budget]
    [ai.miniforge.pr-lifecycle.monitor-handlers :as handlers]
@@ -33,6 +34,7 @@
    [ai.miniforge.pr-lifecycle.monitor-store :as store]
    [ai.miniforge.pr-lifecycle.pr-poller :as poller]
    [babashka.fs :as fs]
+   [babashka.process :as process]
    [clojure.test :refer [deftest is testing use-fixtures]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -106,6 +108,17 @@
     (testing "and not new to a restarted monitor of the same repository"
       (is (= 0 (:new-comments (first (run-cycle-with (monitor-for "acme/app") 7 comments))))))))
 
+(deftest ^{:stratum 1} comments-whose-watermark-was-not-saved-stay-new-test
+  (let [monitor  (monitor-for "acme/app")
+        comments [(review-comment 1 "2026-10-01T00:00:00Z")]]
+    (testing "given a save that fails → no comment is handled and the cycle reports it"
+      (let [[result routed] (with-redefs [store/update-file! (fn [& _] (anomaly/anomaly :unavailable "lock busy" {}))]
+                              (run-cycle-with monitor 7 comments))]
+        (is (= [:watermarks-unsaved "lock busy"] ((juxt :code :message) (:error result))))
+        (is (empty? routed))))
+    (testing "given the next save lands → the comment is handled, once"
+      (is (= [[1] []] (vec (repeatedly 2 #(second (run-cycle-with monitor 7 comments)))))))))
+
 (deftest ^{:stratum 1} two-monitors-of-one-repo-keep-each-others-watermarks-test
   (let [first-monitor  (monitor-for "acme/app")
         second-monitor (monitor-for "acme/app")
@@ -113,6 +126,8 @@
         on-pr-2        [(review-comment 2 "2026-10-02T00:00:00Z")]]
     (run-cycle-with first-monitor 1 on-pr-1)
     (run-cycle-with second-monitor 2 on-pr-2)
+    (testing "the monitor that saved last has seen what the other handled"
+      (is (= 0 (:new-comments (first (run-cycle-with second-monitor 1 on-pr-1))))))
     (testing "a restarted monitor has seen the comments both monitors handled"
       (let [restarted (monitor-for "acme/app")]
         (is (= 0 (:new-comments (first (run-cycle-with restarted 1 on-pr-1)))))
@@ -130,6 +145,31 @@
         (is (nil? (budget/any-budget-exhausted? (state/get-or-create-budget monitor 42) nil))))
       (testing "an unkeyed watermark is not applied to this repository's PR"
         (is (= 1 (:new-comments (first (run-cycle-with monitor 7 [(review-comment 1 "2026-10-01T00:00:00Z")])))))))))
+
+(deftest ^{:stratum 1} test-an-unread-comment-list-is-an-error-not-a-quiet-cycle
+  (let [monitor (monitor-for "acme/app")
+        inline  {:id 1 :body "Please rename this function" :user {:login "alice"}
+                 :author_association "MEMBER" :created_at "2026-10-01T00:00:00Z"}
+        cycle   (fn [lists]
+                  (let [routed (atom [])]
+                    (with-redefs [process/shell (gh-answering lists)
+                                  handlers/route-comment (fn [_ _ classified]
+                                                           (swap! routed conj (get-in classified [:comment :comment/id]))
+                                                           {:success? true})]
+                      [(monitor-loop/run-cycle monitor {:pr/number 7 :pr/url "https://github.com/acme/app/pull/7"
+                                                        :pr/title "Test PR" :pr/branch "feat/test" :pr/sha "abc123"
+                                                        :pr/updated-at "2026-10-01T00:00:00Z"})
+                       @routed])))]
+    (testing "given the conversation comments unread → the cycle reports gh's error and routes nothing"
+      (let [[result routed] (cycle {"pulls" [inline]})]
+        (is (= :gh-command-failed (get-in result [:error :code])))
+        (is (= 0 (:new-comments result)))
+        (is (empty? routed))))
+    (testing "given both lists read on the next cycle → the inline comment is new and routed"
+      (let [[result routed] (cycle {"pulls" [inline] "issues" []})]
+        (is (nil? (:error result)))
+        (is (= 1 (:new-comments result)))
+        (is (= [1] routed))))))
 
 (deftest ^{:stratum 1} monitor-without-a-repo-takes-no-action-test
   (let [[result routed] (run-cycle-with (state/create-monitor {:self-author "miniforge[bot]"}) 7

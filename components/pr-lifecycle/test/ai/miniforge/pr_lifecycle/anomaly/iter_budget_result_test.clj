@@ -16,7 +16,7 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.pr-lifecycle.anomaly.iter-budget-result-test
-  "Coverage for `controller/iter-budget-result` (anomaly-returning) and
+  "Coverage for `controller-state/iter-budget-result` (anomaly-returning) and
    fix-loop boundary behavior in `handle-ci-failure!` /
    `handle-review-feedback!`.
 
@@ -25,7 +25,8 @@
   (:require
    [clojure.test :refer [deftest is testing]]
    [ai.miniforge.anomaly.interface :as anomaly]
-   [ai.miniforge.pr-lifecycle.controller :as controller]))
+   [ai.miniforge.pr-lifecycle.controller :as controller]
+   [ai.miniforge.pr-lifecycle.controller-state :as state]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -37,14 +38,14 @@
 ;------------------------------------------------------------------------------ Happy path (anomaly-returning API)
 (deftest ^{:stratum 0} iter-budget-result-returns-ok-when-under-budget
   (testing "current < max returns :ok"
-    (is (= :ok (controller/iter-budget-result "task-1" 0 3)))
-    (is (= :ok (controller/iter-budget-result "task-1" 1 3)))
-    (is (= :ok (controller/iter-budget-result "task-1" 2 3)))))
+    (is (= :ok (state/iter-budget-result "task-1" 0 3)))
+    (is (= :ok (state/iter-budget-result "task-1" 1 3)))
+    (is (= :ok (state/iter-budget-result "task-1" 2 3)))))
 
 ;------------------------------------------------------------------------------ Failure path (anomaly-returning API)
 (deftest ^{:stratum 0} iter-budget-result-returns-anomaly-when-at-budget
   (testing "current = max returns :conflict anomaly"
-    (let [result (controller/iter-budget-result "task-1" 3 3)]
+    (let [result (state/iter-budget-result "task-1" 3 3)]
       (is (anomaly/anomaly? result))
       (is (= :conflict (:anomaly/type result)))
       (is (= "task-1" (:task-id (:anomaly/data result))))
@@ -52,14 +53,14 @@
 
 (deftest ^{:stratum 0} iter-budget-result-returns-anomaly-when-over-budget
   (testing "current > max returns :conflict anomaly"
-    (let [result (controller/iter-budget-result "task-1" 5 3)]
+    (let [result (state/iter-budget-result "task-1" 5 3)]
       (is (anomaly/anomaly? result))
       (is (= :conflict (:anomaly/type result)))
       (is (= 5 (:iterations (:anomaly/data result)))))))
 
 (deftest ^{:stratum 0} iter-budget-result-zero-budget-rejects-immediately
   (testing "max=0 rejects on first attempt (current=0)"
-    (let [result (controller/iter-budget-result "task-1" 0 0)]
+    (let [result (state/iter-budget-result "task-1" 0 0)]
       (is (anomaly/anomaly? result))
       (is (= :conflict (:anomaly/type result))))))
 

@@ -15,7 +15,6 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-
 (ns ai.miniforge.agent.context-budget
   "Shared N12 §5 context-window budgeting for agent prompt assembly.
 
@@ -32,10 +31,76 @@
    This namespace holds the role-agnostic ladder. Each role supplies its
    full/shed prompt builders and its sheddable-unit count via
    `assemble-within-budget`; the planner and reviewer each wrap it with a
-   role-specific signature (and tests) over this core."
-  (:require [ai.miniforge.llm.interface :as llm]))
+   role-specific signature (and tests) over this core. The roles also share
+   the shed path's manifest (`format-manifest`), the `:agent/prompt-size`
+   event (`emit-prompt-size!`), and the window settings their prompt EDN
+   carries, checked against `WindowConfig` (`window-config`)."
+  (:require
+   [ai.miniforge.agent.messages :as msg]
+   [ai.miniforge.event-stream.interface :as es]
+   [ai.miniforge.llm.interface :as llm]
+   [clojure.string :as str]
+   [malli.core :as m]))
 
-(defn assemble-within-budget
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} default-reserve-tokens
+  "Headroom kept below a model's context window when a role's prompt EDN
+   leaves :prompt/context-window-reserve-tokens out. The planner and
+   reviewer EDN both ship 50,000."
+  50000)
+
+(def ^{:stratum 0} default-max-inline-fraction
+  "Inline cap, as a fraction of the effective window, when a role's prompt
+   EDN leaves :prompt/max-inline-window-fraction out: 1.0 sheds only on
+   window overflow."
+  1.0)
+
+(def ^{:stratum 0} manifest-header
+  "The line above a shed prompt's file list. It is prompt text for the
+   model, so it stays out of the message catalog, which holds UI and log
+   text, as the roles' other prompt text does."
+  "_File bodies omitted to fit the context window — fetch any on demand with `context_read`:_")
+
+(def ^{:stratum 0} WindowConfig
+  "The window settings a role's prompt EDN may carry: a reserve of zero or
+   more tokens, and an inline cap between 0 and 1 of the effective window."
+  [:map
+   [:prompt/context-window-reserve-tokens {:optional true} [:int {:min 0}]]
+   [:prompt/max-inline-window-fraction {:optional true}
+    [:and number? [:>= 0] [:<= 1]]]])
+
+(defn ^{:stratum 0} emit-prompt-size!
+  "Publish an :agent/prompt-size event recording `agent-id`'s pre-flight
+   `budget` (N12 §3), so the estimate against the window can be queried
+   from the event log; the logger is not shown in headless runs. A no-op
+   without an event stream or a workflow id in `context`."
+  [context agent-id budget]
+  (when-let [stream (or (:event-stream context) (:execution/event-stream context))]
+    (when-let [wf-id (or (:execution/id context) (:workflow/id context))]
+      (try
+        (es/publish!
+         stream
+         (-> (es/create-envelope stream :agent/prompt-size wf-id
+                                 (msg/t (if (:shed? budget)
+                                          :context-budget/prompt-size-shed
+                                          :context-budget/prompt-size)
+                                        {:role (name agent-id)
+                                         :estimated (:est-full budget)
+                                         :window (:window budget)}))
+             (assoc :agent/id agent-id
+                    :prompt/estimated-input-tokens (:est-full budget)
+                    :prompt/context-window (:window budget)
+                    :prompt/reserve (:reserve budget)
+                    :prompt/reserve-clamped? (:reserve-clamped? budget)
+                    :prompt/effective-window (:effective-window budget)
+                    :prompt/inline-cap (:inline-cap budget)
+                    :prompt/shed? (:shed? budget)
+                    :prompt/estimated-after-shed (:est-final budget)
+                    :prompt/file-count (:file-count budget))))
+        (catch Exception _ nil)))))
+
+(defn ^{:stratum 0} assemble-within-budget
   "Assemble a user-prompt within `model`'s context window (N12 §5).
 
    Options map:
@@ -115,3 +180,41 @@
             est-shed (est shed)]
         (merge base {:user-prompt shed :shed? true
                      :over-after-shed? (>= est-shed effective) :est-final est-shed})))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} format-manifest
+  "The shed path's list of files (N12 §5): one line per file with its path,
+   its `:action` when it has one, and its size (`:lines`, else the
+   characters of `:content`), under a line telling the agent to fetch
+   bodies with `context_read`. Nil when `files` is empty."
+  [files]
+  (when (seq files)
+    (str manifest-header "\n"
+         (->> files
+              (map (fn [{:keys [path action lines content]}]
+                     (str "- " path
+                          (when action (str " (" (name action) ")"))
+                          (cond lines   (str " (" lines " lines)")
+                                content (str " (" (count content) " chars)")
+                                :else   ""))))
+              (str/join "\n")))))
+
+(defn ^{:stratum 1} window-config
+  "The reserve and inline cap a role's `prompt-data` sets, as
+   {:reserve :max-inline-fraction}, with `default-reserve-tokens` and
+   `default-max-inline-fraction` for keys it leaves out. Throws when a value
+   fails `WindowConfig`, so a bad setting stops startup instead of reaching
+   a prompt."
+  [prompt-data]
+  (let [checked (m/coerce WindowConfig prompt-data)]
+    {:reserve (get checked :prompt/context-window-reserve-tokens default-reserve-tokens)
+     :max-inline-fraction (get checked :prompt/max-inline-window-fraction
+                               default-max-inline-fraction)}))
+
+;------------------------------------------------------------------------------ Rich Comment
+(comment
+  (window-config {:prompt/context-window-reserve-tokens 50000
+                  :prompt/max-inline-window-fraction 0.5})
+  (format-manifest [{:path "src/a.clj" :lines 120} {:path "src/b.clj" :action :modify :content "x"}])
+  :leave-this-here)

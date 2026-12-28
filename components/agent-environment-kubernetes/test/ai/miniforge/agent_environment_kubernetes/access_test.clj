@@ -75,6 +75,12 @@
       (is (= (set access/policies) (named "ValidatingAdmissionPolicy") (named "ValidatingAdmissionPolicyBinding")))
       (is (= 7 (count access/policies))))))
 
+(deftest ^{:stratum 0} test-no-match-condition-reads-the-namespace
+  (let [conditions (map second (re-seq #"(?s)\n  matchConditions:\n(.*?)\n  \w" (slurp (io/resource access/rbac-resource))))]
+    (testing "the API server gives a match condition no namespaceObject, so one that reads it refuses all it judges"
+      (is (seq conditions))
+      (is (not-any? #(str/includes? % "namespaceObject") conditions)))))
+
 (deftest ^{:stratum 0} test-the-pod-policy-admits-only-the-key-the-provider-mounts
   (let [policy (slurp (io/resource access/rbac-resource))
         lifetime (get-in room/projection [:projected :sources 0 :serviceAccountToken :expirationSeconds])]

@@ -108,6 +108,14 @@
                                                 :started-at (get owner :owner/started-at "?")})
                    {:workflow/run-id run-id :run/owner owner}))
 
+(defn ^{:stratum 0} busy?
+  "True when `x` is the anomaly `acquire!` returns, and `run-pipeline`
+   throws, because another process holds the run's owner lock."
+  [x]
+  (and (anomaly/anomaly? x)
+       (= :conflict (:anomaly/type x))
+       (contains? (:anomaly/data x) :run/owner)))
+
 (defn- ^{:stratum 0} failed
   "An :unavailable anomaly for `e`. An interruption sets the thread's
    interrupt flag again, so the anomaly does not swallow a cancel."

@@ -24,20 +24,27 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn ^{:stratum 0} start-progress!
-  "Subscribe to lifecycle events and print concise progress lines.
-   Returns a cleanup function."
+  "Subscribe to lifecycle events and print a concise progress line on
+   stdout for each, unless `quiet?`, which a run sets for --quiet and for
+   --json. A security warning (`format-warning-line`) prints on stderr in
+   every mode: quiet hides progress, not a warning, and stderr keeps it out
+   of --json's stdout. Returns a cleanup function."
   [event-stream quiet?]
-  (if (or quiet? (nil? event-stream))
+  (if (nil? event-stream)
     (fn [] nil)
     (let [sub-id (keyword (str "progress-" (random-uuid)))
           last-line (atom nil)]
       (es/subscribe! event-stream sub-id
                      (fn [event]
-                       (when-let [line (event-line/format-event-line event)]
-                         ;; Deduplicate back-to-back duplicates from layered emitters.
-                         (when-not (= line @last-line)
-                           (reset! last-line line)
-                           (println line)
-                           (flush)))))
+                       (if-let [warning (event-line/format-warning-line event)]
+                         (binding [*out* *err*]
+                           (println warning)
+                           (flush))
+                         (when-let [line (when-not quiet? (event-line/format-event-line event))]
+                           ;; Deduplicate back-to-back duplicates from layered emitters.
+                           (when-not (= line @last-line)
+                             (reset! last-line line)
+                             (println line)
+                             (flush))))))
       (fn []
         (es/unsubscribe! event-stream sub-id)))))
