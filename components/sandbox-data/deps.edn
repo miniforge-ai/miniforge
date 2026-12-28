@@ -1,8 +1,10 @@
 {:paths ["src" "resources"]
- :deps {ai.miniforge/anomaly {:local/root "../anomaly"}
+ :deps {ai.miniforge/agent-environment {:local/root "../agent-environment"}
+        ai.miniforge/anomaly {:local/root "../anomaly"}
         ai.miniforge/ledger-store {:local/root "../ledger-store"}
         metosin/malli {:mvn/version "0.16.4"}
         ai.miniforge/messages {:local/root "../messages"}
+        ai.miniforge/resource-cleanup {:local/root "../resource-cleanup"}
         ai.miniforge/runtime-signing {:local/root "../runtime-signing"}
         ai.miniforge/sandbox-definition {:local/root "../sandbox-definition"}
         slingshot/slingshot {:mvn/version "0.12.2"}}

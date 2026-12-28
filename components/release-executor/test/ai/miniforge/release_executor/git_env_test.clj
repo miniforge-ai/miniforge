@@ -20,6 +20,7 @@
    process's environment binds git to another repository (as a git hook's
    environment does), and push-commit! sends the commit it names."
   (:require
+   [ai.miniforge.git-env.interface :as git-env]
    [ai.miniforge.release-executor.git :as git]
    [ai.miniforge.release-executor.shell :as shell]
    [babashka.fs :as fs]
@@ -34,7 +35,7 @@
    returns trimmed stdout."
   [dir & args]
   (str/trim (str (:out (apply process/sh
-                              {:dir (str dir) :env (shell/without-repository-env (System/getenv))}
+                              {:dir (str dir) :env (git-env/without-repository-env (System/getenv))}
                               "git" args)))))
 
 ;------------------------------------------------------------------------------ Layer 1

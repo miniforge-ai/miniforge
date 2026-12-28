@@ -40,6 +40,7 @@
      reports the interrupt as data, with the thread's interrupt flag set."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.git-env.interface :as git-env]
    [ai.miniforge.release-executor.messages :as msg]
    [ai.miniforge.release-executor.timeouts-config :as timeouts-config]
    [babashka.process :as process]
@@ -76,22 +77,6 @@
    tests can supply a fixed environment."
   []
   (into {} (System/getenv)))
-
-(def ^{:stratum 0} repository-env-vars
-  "What `git rev-parse --local-env-vars` prints: the variables that bind a
-   git command to one repository, which git itself clears when it moves
-   to another. A child that inherits one (a git hook exports GIT_DIR,
-   GIT_INDEX_FILE and others) acts on that repository, not on the
-   worktree it runs in. The 15 names of git 2.40 and later, then
-   GIT_INTERNAL_SUPER_PREFIX, which git 2.11 through 2.39 also list; the
-   same list #2013 strips in the test launchers. A list, not the `GIT_`
-   prefix: GIT_SSH_COMMAND, GIT_CONFIG_GLOBAL and the author and
-   committer variables bind no repository."
-  ["GIT_ALTERNATE_OBJECT_DIRECTORIES" "GIT_CONFIG" "GIT_CONFIG_PARAMETERS"
-   "GIT_CONFIG_COUNT" "GIT_OBJECT_DIRECTORY" "GIT_DIR" "GIT_WORK_TREE"
-   "GIT_IMPLICIT_WORK_TREE" "GIT_GRAFT_FILE" "GIT_INDEX_FILE"
-   "GIT_NO_REPLACE_OBJECTS" "GIT_REPLACE_REF_BASE" "GIT_PREFIX"
-   "GIT_SHALLOW_FILE" "GIT_COMMON_DIR" "GIT_INTERNAL_SUPER_PREFIX"])
 
 (defn ^{:stratum 0} trace-env-var?
   "True for git's tracing variables: GIT_TRACE, GIT_TRACE_* (CURL, PACKET,
@@ -154,11 +139,6 @@
     (str/join " " (cons program (take 2 words)))))
 
 ;------------------------------------------------------------------------------ Layer 1
-
-(defn ^{:stratum 1} without-repository-env
-  "`env` (a map) without `repository-env-vars`."
-  [env]
-  (apply dissoc (into {} env) repository-env-vars))
 
 (defn- ^{:stratum 1} wait-recording-descendants
   "Wait up to `timeout-ms` for `done`, recording `proc`'s descendants every
@@ -242,13 +222,14 @@
      :readers-done? readers-done?
      :anomaly       anomaly}))
 
-;------------------------------------------------------------------------------ Layer 2
-
-(defn ^{:stratum 2} local-git-env
-  "`parent-env` without `repository-env-vars`: the environment every git
-   call here starts from, so each acts on the worktree it runs in."
+(defn ^{:stratum 1} local-git-env
+  "`parent-env` without `git-env/repository-env-vars`: the environment
+   every git call here starts from, so each acts on the worktree it runs
+   in."
   []
-  (without-repository-env (parent-env)))
+  (git-env/without-repository-env (parent-env)))
+
+;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} shell-unless-interrupted
   "`process/shell` with `opts` and `args`, except on a thread already
@@ -268,12 +249,13 @@
    unless :in gives it.
 
    opts: :dir, :env (the environment the child starts from; default
-   `parent-env` without `repository-env-vars`), :extra-env (merged over
-   `non-interactive-env`), :ignore-defaults-env? (pass an empty :extra-env
-   with the child's whole :env, so an :extra-env bound in
+   `parent-env` without `git-env/repository-env-vars`), :extra-env (merged
+   over `non-interactive-env`), :ignore-defaults-env? (pass an empty
+   :extra-env with the child's whole :env, so an :extra-env bound in
    `babashka.process/*defaults*` adds nothing; release's own git and gh
    calls set it. Without it that binding is merged over :env, as a caller
-   that binds GH_REPO and GH_HOST there expects), :in (stdin text, bytes or file; default empty), :out
+   that binds GH_REPO and GH_HOST there expects), :in (stdin text, bytes
+   or file; default empty), :out
    (:string, the default, or :bytes for stdout as bytes; at the deadline
    :out is \"\" either way), :timeout-ms (default `default-timeout-ms`),
    :no-trace? (drop `trace-env-var?` variables from the child's
@@ -300,7 +282,7 @@
         stdout     (or out :string)]
     (if (.isInterrupted (Thread/currentThread))
       (interrupted-result :shell/interrupted-before-start label)
-      (let [base-env (cond->> (into {} (or env (without-repository-env (parent-env))))
+      (let [base-env (cond->> (into {} (or env (git-env/without-repository-env (parent-env))))
                        no-trace? (into {} (remove #(trace-env-var? (key %)))))
             proc     (apply process/process
                             (cond-> {:in  stdin

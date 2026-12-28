@@ -54,11 +54,31 @@
 (defn ^{:stratum 1} start-create!
   "Record the first authorized request under the transition fence.
    Supply immutable admission facts, a unique event UUID retained across
-   retries and trusted service time. A replay confirms the current revision.
-   Never use this result to authorize dispatch."
-  [ports facts now]
-  (if (and (instance? Instant now) (start/valid? facts))
-    (start/create! ports facts now)
+   retries and trusted recording time. Supply the original admission
+   instant when available. Never use this result to authorize dispatch."
+  ([ports facts now] (start-create! ports facts nil now))
+  ([ports facts admitted now]
+   (if (and (instance? Instant now) (start/valid? facts)
+            (or (nil? admitted) (and (instance? Instant admitted) (not (.isAfter ^Instant admitted now)))))
+     (start/create! ports facts admitted now)
+     (anomaly/anomaly :invalid-input (translate :invalid) {}))))
+
+(defn ^{:stratum 1} record-provision-allow!
+  "Only after durable confirmation of the standalone allow envelope for
+   this operation. Hold the service fence. Supply original admission facts,
+   a stable opaque attempt UUID and trusted time. Never pass a credential."
+  [ports facts attempt now]
+  (if (and (instance? Instant now) (uuid? attempt) (start/valid? facts))
+    (progress/provision! ports facts attempt now :decision)
+    (anomaly/anomaly :invalid-input (translate :invalid) {})))
+
+(defn ^{:stratum 1} begin-provision!
+  "Record or confirm the transition after the matching allow observation.
+   Supply original admission facts, the fixed provider attempt UUID
+   and current service time. A receipt never permits dispatch or retry."
+  [ports facts attempt now]
+  (if (and (instance? Instant now) (uuid? attempt) (start/valid? facts))
+    (progress/provision! ports facts attempt now :transition)
     (anomaly/anomaly :invalid-input (translate :invalid) {})))
 
 (defn ^{:stratum 1} progress-create!

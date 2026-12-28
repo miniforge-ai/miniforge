@@ -22,6 +22,7 @@
    [ai.miniforge.ledger-store.interface.protocol :as store]
    [ai.miniforge.sandbox-admission.access :as access]
    [ai.miniforge.sandbox-admission.intent :as intent]
+   [ai.miniforge.sandbox-admission.provision :as provision]
    [ai.miniforge.sandbox-admission.registry :as registry]
    [malli.core :as m]))
 
@@ -47,23 +48,24 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} publish! [db context request {:keys [operation-id] :as result}]
-  (if (and (uuid? operation-id)
-           (located? db (address context operation-id) {:caller (:caller context) :key (:key request)}))
-    result
-    (registry/refusal :unavailable :unavailable)))
-
-(defn ^{:stratum 1} visible? [db context id]
+(defn- ^{:stratum 1} indexed! [db context id]
   (let [index (registry/confirmed-read! db (address context id))
         pointer (:ledger/entry index)]
     (when (and (= 1 (:ledger/revision index)) (pointer? pointer))
       (let [author (assoc context :caller (:caller pointer))
             row (registry/confirmed-read! db (intent/key-for author pointer))
             record (:ledger/entry row)]
-        (and (= 1 (:ledger/revision row))
-             (= (:caller pointer) (get-in record [:actor :caller]))
-             (= (:key pointer) (get-in record [:request :key]))
-             (access/inspectable? context id record))))))
+        (when (and (= 1 (:ledger/revision row))
+                   (= id (:operation-id record))
+                   (= (:caller pointer) (get-in record [:actor :caller]))
+                   (= (:key pointer) (get-in record [:request :key])))
+          record)))))
+
+(defn ^{:stratum 1} publish! [db context request {:keys [operation-id] :as result}]
+  (if (and (uuid? operation-id)
+           (located? db (address context operation-id) {:caller (:caller context) :key (:key request)}))
+    result
+    (registry/refusal :unavailable :unavailable)))
 
 (defn ^{:stratum 1} facts! [db context request id]
   (let [index (registry/confirmed-read! db (address context id))
@@ -80,3 +82,18 @@
          :request (:task-id record) :digest (:digest record) :producer "controller"
          :policy (str "policy-" (:mapping-revision record) "-relations-" (:revision record))})
       (registry/refusal :unavailable :unavailable))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} visible? [db context id]
+  (when-let [record (indexed! db context id)]
+    (access/inspectable? context id record)))
+
+(defn ^{:stratum 2} provision-input! [db context id]
+  (let [r (indexed! db context id)]
+    (if (and r (= (:actor r) (intent/actor context))
+             (= (:revision r) (get-in context [:snapshot :revision]))
+             (= (:mapping-revision r) (get-in context [:snapshot :mapping-revision]))
+             (access/creatable? context r))
+      (assoc (select-keys r [:operation-id :request :correlation]) :scope (provision/scope r))
+      (registry/refusal :not-found :refused))))
