@@ -33,6 +33,8 @@
    loop autonomously resolves reviewer comments after release."
   (:require
    [ai.miniforge.pr-lifecycle.branch-rebase :as branch-rebase]
+   [ai.miniforge.pr-lifecycle.branch-rebase.checkout-config :as checkout-config]
+   [ai.miniforge.pr-lifecycle.branch-rebase.origin-config :as origin-config]
    [ai.miniforge.pr-lifecycle.controller :as controller]
    [ai.miniforge.pr-lifecycle.ci-monitor :as ci]
    [ai.miniforge.pr-lifecycle.ci-checks :as ci-checks]
@@ -566,6 +568,23 @@
    before each git command it issues after writing generated files; other
    writers of agent output can do the same."
   git-dir/hooks-disabled-args)
+
+(def ^{:stratum 0} checked-git-config
+  "dag/ok of the settings git has in a checkout, each its :scope, :k and
+   :v, while the repository's own config defines no hook, names no program
+   that a checkout, a rebase, a fetch or a push could run, and has no
+   remote whose address needs one. Else dag/err, whose message names the
+   settings. A program in the global or system config is the operator's
+   choice, so it counts as checked. The config can change later: check
+   right before the git command. Args: [worktree-path]."
+  origin-config/checked)
+
+(def ^{:stratum 0} branch-includes
+  "The keys by which the repository's own config includes a file on some
+   branches alone, in the settings that `checked-git-config` found. It
+   cannot check such a file before that branch is checked out.
+   Args: [settings]."
+  checkout-config/branch-includes)
 
 ;; Fix loop
 (def ^{:stratum 0} create-fix-context

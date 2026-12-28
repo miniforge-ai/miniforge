@@ -129,8 +129,8 @@
                ["config that includes a file elsewhere through a link elsewhere to that one" ["include.path" (str clone "-link")] pr-7 (head-at head) (str clone "/link")]
                ["config that includes a file elsewhere by way of a directory of the work tree" ["include.path" "../sub/../../mine"] pr-7 (head-at head) "/sub/../../mine"]
                ["config that puts the work tree elsewhere" ["core.worktree" (str origin)] pr-7 (head-at head) "work tree at"]
-               ["config that includes one for another branch" ["includeIf.onbranch:x.path" (str clone "/notes.txt")] pr-7 (head-at head) "notes.txt"]
-               ["config that includes one behind as many links as Linux follows, for another branch" ["includeIf.onbranch:x.path" chain] pr-7 (head-at head) "notes.txt"]
+               ["config that includes one for another repository" ["includeIf.gitdir:/else/.path" (str clone "/notes.txt")] pr-7 (head-at head) "notes.txt"]
+               ["config that includes one behind as many links as Linux follows, for another repository" ["includeIf.gitdir:/else/.path" chain] pr-7 (head-at head) "notes.txt"]
                ["config that includes a file of the work tree in other letter case" ["include.path" other-case] pr-7 (head-at head) "NOTES.TXT"]]
               ;; Another file when case counts.
               :when (or (not= other-case (second config)) (fs/exists? other-case))]
@@ -160,14 +160,14 @@
 (deftest ^{:stratum 2} test-a-pr-is-checked-out-without-running-a-hook
   (with-pr
     (fn [{:keys [origin clone marker base head]}]
-      (testing "given no local branch of the PR's name, one named like its commit, a remote that brings every tag, a record of origin's that points to another branch, and includes that lead back to .git and, for another branch, to a link to itself → it is made there, tracks origin's, no hook or tag comes with it, and the other branch stays"
+      (testing "given no local branch of the PR's name, one named like its commit, a remote that brings every tag, a record of origin's that points to another branch, and includes that lead back to .git and, for another repository, to a link to itself → it is made there, tracks origin's, no hook or tag comes with it, and the other branch stays"
         (git origin "update-ref" "refs/tags/theirs" head)
         (git clone "config" "remote.origin.tagOpt" "--tags")
         (git clone "update-ref" (str "refs/heads/" head) base)
         (git clone "symbolic-ref" (str "refs/remotes/origin/" head-branch) "refs/heads/main")
         (git clone "config" "include.path" (str ".././../" (fs/file-name clone) "/.git/more"))
         (fs/create-sym-link (str clone "-loop") (str clone "-loop"))
-        (git clone "config" "includeIf.onbranch:x.path" (str clone "-loop"))
+        (git clone "config" "includeIf.gitdir:/else/.path" (str clone "-loop"))
         (is (= {:result head-branch :printed ""} (checkout clone head)))
         (is (= {:branch head-branch :commit head :upstream (str "origin/" head-branch) :notes "head"}
                (state clone)))
@@ -223,12 +223,6 @@
           (git clone "symbolic-ref" "--delete" (str "refs/heads/" head-branch))
           (is (= (str base " main") (git clone "branch" "--format=%(objectname) %(refname:short)")))))
       (git clone "branch" "--no-track" head-branch base)
-      (testing "given config that adds a hook on the PR's branch alone → nil, its name, and the branch does not move"
-        (spit (str (fs/path clone ".git/on-branch")) "[hook \"mine\"]\n\tcommand = true\n")
-        (git clone "config" (str "includeIf.onbranch:" head-branch ".path") "on-branch")
-        (refused nil "hook.mine.command" #(sut/checkout-pr! clone pr-7 (head-at head)))
-        (is (= base (git clone "rev-parse" (str "refs/heads/" head-branch))))
-        (fs/delete (fs/path clone ".git/on-branch")))
       (testing "given an edit the PR's files would overwrite, and a branch named like the PR's commit → nil, git's error, and edit and branch are kept"
         (git clone "update-ref" (str "refs/heads/" head) base)
         (spit (str (fs/path clone "notes.txt")) "my edit")
@@ -257,21 +251,51 @@
         (git clone "push" "-q" "origin" (str head ":refs/heads/" head-branch) "-f")
         (git clone "reset" "-q" "--hard" main)
         (git clone "update-ref" tracking base)
-        (spit (file ".git/on-branch") "[hook \"mine\"]\n\tcommand = true\n")
         (git clone "config" "extensions.worktreeConfig" "true")
-        (doseq [[given target on-branch says branches]
-                [["a hook on the PR's branch alone, which is not there yet" "/dev/null" "on-branch" "hook.mine.command" [head-branch "main"]]
-                 ["a file for this work tree's config that is a link to one the PR fills" "../filled" "none" "filled" ["main"]]
-                 ["the same, and the PR's file moves the work tree" "../moves" "none" (str "work tree at " (fs/canonicalize other)) ["main"]]]]
+        (doseq [[given target says]
+                [["a file for this work tree's config that is a link to one the PR fills" "../filled" "filled"]
+                 ["the same, and the PR's file moves the work tree" "../moves" (str "work tree at " (fs/canonicalize other))]]]
           (testing (str "given " given " → nil, the reason, and no git command after that checkout")
             (git clone "checkout" "-q" "main")
-            (git clone "update-ref" "-d" (str "refs/heads/" head-branch))
-            (git clone "config" (str "includeIf.onbranch:" head-branch ".path") on-branch)
             (fs/create-sym-link (file ".git/config.worktree") target)
             (refused nil says #(sut/checkout-pr! clone pr-7 (head-at head)))
             (fs/delete (file ".git/config.worktree"))
             (is (= base (git clone "rev-parse" tracking)))
-            (is (= branches (str/split-lines (git clone "for-each-ref" "--format=%(refname:short)" "refs/heads"))))))))))
+            (is (= "main" (git clone "for-each-ref" "--format=%(refname:short)" "refs/heads")))))))))
+
+(deftest ^{:stratum 2} test-git-runs-only-the-operator-s-programs
+  (with-pr
+    (fn [{:keys [clone marker global base head]}]
+      (let [theirs    "sh .githooks/post-checkout"
+            on-branch (str "includeIf.onbranch:" head-branch ".path")
+            branches  #(git clone "for-each-ref" "--format=%(objectname) %(refname:short)" "refs/heads")]
+        (spit (str (fs/path clone ".git/info/attributes")) "notes.txt filter=mine\n")
+        (spit (str (fs/path clone ".git/on-branch")) (str "[filter \"mine\"]\n\tsmudge = " theirs "\n"))
+        (doseq [there? [false true]
+                :let   [_      (when there? (git clone "branch" "--no-track" head-branch base))
+                        before (branches)]
+                [k v says] [["filter.mine.smudge" theirs "filter.mine.smudge"]
+                            ["filter.mine.process" theirs "filter.mine.process"]
+                            ["core.sshCommand" theirs "core.sshcommand"]
+                            ["credential.helper" (str "!" theirs) "credential.helper"]
+                            ["remote.other.url" "theirs::o/r" "git-remote-theirs"]
+                            [on-branch "on-branch" (str "onbranch:" head-branch)]]]
+          (testing (str "given " k " in the repository's own config, and " (if there? "a" "no") " local branch of the PR's name → nil, the reason, no program runs, and no branch is made or moves")
+            (git clone "config" k v)
+            (refused nil says #(sut/checkout-pr! clone pr-7 (head-at head)))
+            (is (not (fs/exists? marker)))
+            (is (= [before "main"] [(branches) (git clone "branch" "--show-current")]))
+            (git clone "config" "--unset" k)))
+        (testing "given a filter in the global config, and a file it includes for the PR's branch alone → the filter runs on the PR's files"
+          (git clone "config" "--file" global on-branch (str clone "-on-branch"))
+          (git clone "config" "--file" global "filter.mine.smudge" "tr a-z A-Z")
+          (git clone "config" "--file" global "filter.mine.clean" "tr A-Z a-z")
+          (is (= {:result head-branch :printed ""} (checkout clone head)))
+          (is (= ["HEAD" ""] [(slurp (str (fs/path clone "notes.txt"))) (git clone "status" "--porcelain")])))
+        (testing "given a program that the repository's own config names since the checkout → false, its name, and nothing is pushed"
+          (git clone "config" "core.sshCommand" theirs)
+          (refused false "core.sshcommand" #(sut/push! clone pr-7 (head-at head)))
+          (is (not (fs/exists? marker))))))))
 
 (deftest ^{:stratum 2} test-a-link-to-the-directory-keeps-its-target
   (with-pr
