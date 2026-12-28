@@ -74,11 +74,11 @@ checked against the capsule file by file before it is used.
       a listing that fails. Then `clean-commit` of `git status` with `checkout/status-args`, whose options keep the
       capsule's config, `status.showUntrackedFiles` included, from hiding a change. An untracked file is an entry:
       a capsule with uncommitted changes holds more than its commit.
-   6. `host-head` (layer 1): the same index check, then a check for replacement refs (item 6), then
-      `clean-commit` of the status in the host worktree with `host-status-args`: `checkout/status-args` with
-      `--untracked-files=no`. The pack's map counts lines in tracked files the pack does not hold, so a changed
-      tracked file counts whether or not the pack holds it. The repository index lists HEAD's tree
-      (`repo-index/build-index`), so an untracked file never reaches the pack and does not count.
+   6. `host-head` (layer 1): the same index check, then `clean-commit` of the status in the host worktree with
+      `host-status-args`: `checkout/status-args` with `--untracked-files=no`. The pack's map counts lines in
+      tracked files the pack does not hold, so a changed tracked file counts whether or not the pack holds it. The
+      repository index lists HEAD's tree (`repo-index/build-index`), so an untracked file never reaches the pack
+      and does not count.
    7. `pack-paths` (layer 0): the files whose contents a context pack holds, its files and its search results'
       files.
    8. `pack-matches-capsule?` (layer 1): runs `git hash-object --no-filters -- <paths>` in the capsule, through
@@ -133,14 +133,8 @@ checked against the capsule file by file before it is used.
       PRRT_kwDOQ8eOgc7JKi1O).
    4. Replacement refs (thread PRRT_kwDOQ8eOgc7JKi1r). A `refs/replace` ref makes git read another commit's
       objects for an id. The capsule probes pass `--no-replace-objects`; the capsule's files are read from its
-      checkout, not through objects. On the host, `host-head` gives no commit when the repository has a
-      replacement ref in the namespace `repo-index`'s git reads: `replace-ref-base` (layer 0) is the inherited
-      `GIT_REPLACE_REF_BASE`, as git reads it, else `refs/replace/`, from `process-env` (layer 0), this process's
-      environment. A `for-each-ref --count=1` that lists one, or fails, counts as a change. The host probe is not
-      pinned with `--no-replace-objects`: repo-index's `ls-tree HEAD` resolves replacements, so a pinned status
-      could read clean at a commit whose tree repo-index then reads from the replacement. Pinning repo-index, and
-      clearing all the repository variables in its git (thread PRRT_kwDOQ8eOgc7JKi0j), is a separate repo-index
-      PR, since both gaps are on main.
+      checkout, not through objects. This round had `host-head` refuse a replacement ref. Item 9 replaces that:
+      once #3569 made repo-index's git pass `--no-replace-objects`, the host's git passes it too.
    5. The integration test's repositories are made with `git init --template=` and deleted with
       `isolation-support/delete-tree!`, which deletes a link as a link (thread PRRT_kwDOQ8eOgc7JKi0H). Its own
       `delete-tree!`, a `file-seq` walk, entered a linked directory, and `git init` copied the developer's
@@ -161,7 +155,8 @@ checked against the capsule file by file before it is used.
       is a link on the host's disk, so with the host's status clean every pack path is a regular file in HEAD. The
       capsule's status, also clean, lists a link where HEAD has a regular file as a type change, and a path under
       a linked directory as deleted. So `hash-object` reads a regular file in the checkout.
-   5. `host-head` refuses a `GIT_REPLACE_REF_BASE` that does not end in `/` (thread PRRT_kwDOQ8eOgc7JMIMW).
+   5. `host-head` refused a `GIT_REPLACE_REF_BASE` that does not end in `/` (thread PRRT_kwDOQ8eOgc7JMIMW). Item
+      9 removes that check with the refusal in item 6.4.
    6. Both probe deadlines are capped at `Integer/MAX_VALUE` ms (thread PRRT_kwDOQ8eOgc7JMIMk), as phase-opsv's
       `http_schema` caps `TimeoutMillis`. `run-bounded` adds the deadline to the current time after git starts.
       With a value near `Long/MAX_VALUE` that sum overflows and throws, and the git it started is not stopped.
@@ -177,11 +172,19 @@ checked against the capsule file by file before it is used.
       are probed again: each must still be clean at one commit, and the scanned tree, the index's `:tree-sha`,
       must be that commit's tree (`git --no-replace-objects rev-parse --verify <commit>^{tree}`). A host that
       moves or changes during the scan gives no pack. Each governed round that gets a pack runs two more capsule
-      commands and four more host git commands.
+      commands and three more host git commands (four before item 9).
    3. The capsule can change after this probe, as after any other: its agent works there. No check closes that,
       so the map describes the commit as of the last probe.
    4. The stratum autofix moved the component test's `host-pack` to layer 1, since it names the new `tree-sha`,
       and `test-each-capsule-probe-takes-no-optional-lock-and-no-replacement`, which uses it, to layer 2.
+9. After merging main 91a379cf0d, which brings #3569 and #3525:
+   1. `host-git` passes `--no-replace-objects`, after `--work-tree=.`. #3569 made repo-index's git pass it, and the
+      capsule probes already did. So the host's index listing, status, hashes and `rev-parse` of the commit's tree
+      read the commits and trees the ids name, as the scan and the capsule do. `pack-at-capsule-commit?`'s
+      `rev-parse` no longer names the option itself.
+   2. `host-head` no longer checks for replacement refs, and `replace-ref-base` and `process-env` are removed. A
+      replacement ref, under `refs/replace/` or under an inherited `GIT_REPLACE_REF_BASE`, changes nothing the
+      pack reads. This replaces items 6.4 and 7.5.
 
 A governed run whose host worktree and capsule are at different commits has no repository map in implement. A
 context pack built inside the capsule is the follow-up that restores it.
@@ -236,16 +239,13 @@ branch comes first.
        `run-bounded` ended at an interrupt, and a host git `run-bounded` stopped at its deadline with the flag set
        during its cleanup. A `StackOverflowError` from either propagates. An ordinary exception from the host's git
        gives nil.
-   15. A host whose ref listing shows a replacement ref, or fails: `:capsule`. `replace-ref-base` gives
-       `GIT_REPLACE_REF_BASE` when set, else `refs/replace/`.
+   15. The host's git carries `--no-replace-objects`, after `--work-tree=.`.
    16. Every capsule git a probe runs, `ls-files`, `status` and `hash-object`, starts with
        `git '--no-optional-locks' '--no-replace-objects'`.
    17. The host's status and the capsule's carry `-c core.symlinks=true`, `-c core.trustctime=true` and
        `-c core.checkStat=default`.
-   18. A `GIT_REPLACE_REF_BASE` of `refs/rep`, `refs/replace` or the empty string gives `:capsule`, though no
-       ref is listed under it.
-   19. Item 1.16's capsule commands, and the host's git, carry `--work-tree=.`.
-   20. Both checkouts clean at one commit, then, while the pack is built: the host moves to another commit, a host
+   18. Item 1.16's capsule commands, and the host's git, carry `--work-tree=.`.
+   19. Both checkouts clean at one commit, then, while the pack is built: the host moves to another commit, a host
        file changes, the capsule moves to another commit, the capsule's file changes, or the scan reads another
        tree. Each gives a pack built and not used, and `:capsule`.
 2. JVM, `components/phase-software-factory`, new `implement_probes_config_test`: the shipped
@@ -278,19 +278,18 @@ branch comes first.
       an outside directory: the host repository's `.git/hooks` is not a link. With a link in the capsule checkout
       to that directory, the fixture deletes the link and both trees, and the file in the outside directory is
       kept.
-   6. `host-head` gives nil with a `refs/replace` ref for the checked-out commit, and the commit again once it is
-      deleted. A ref under `refs/other/` is not a replacement; with `GIT_REPLACE_REF_BASE=refs/other/` in
-      `process-env`, it gives nil.
+   6. A replacement ref that gives the checked-out commit another tree, first under `refs/replace/`, then under
+      `refs/other/` with `GIT_REPLACE_REF_BASE=refs/other/` in the environment every git here starts from:
+      `host-head` gives the commit, and through `build-implement-task` the host pack is built and used. A git
+      run without `--no-replace-objects` reads the replacement's tree in each case.
    7. `host-head` gives nil with `core.trustctime=false`, and with `core.checkStat=minimal`, after an edit to
       src/b.clj that keeps its size and modification time, made after an index refresh and a second boundary.
       It gives the commit again once the edit is undone.
    8. A tracked link on disk: `host-head` gives the commit. With `core.symlinks=false` and the link replaced by a
       plain file holding its target: nil.
-   9. With `GIT_REPLACE_REF_BASE` set to `refs/oth`, or to the empty string, and the ref under `refs/other/`:
-      for-each-ref lists no ref under that base, and `host-head` gives nil.
-   10. A repository whose `core.worktree` names a clean copy of its commit, with an edit in the repository's own
+   9. A repository whose `core.worktree` names a clean copy of its commit, with an edit in the repository's own
        checkout: `capsule-head` and `host-head` give nil.
-   11. Through `build-implement-task`: a host commit made while the pack is built, of the same tree, gives a pack
+   10. Through `build-implement-task`: a host commit made while the pack is built, of the same tree, gives a pack
        built and not used.
 4. JVM, `projects/miniforge`, main's `dag_combined_output_integration_test`, one new test for the landing check:
    with `core.trustctime=false` and an edit to README.md that keeps its size and modification time, the task's
@@ -334,14 +333,14 @@ branch comes first.
    35. Replacements read by the capsule probes.
    36. The host status without `host-status-args`, as before this round.
    37. The host hashed after the capsule's hash failed.
-   38. `GIT_REPLACE_REF_BASE` ignored.
-   39. No replacement ref check on the host.
+   38. `GIT_REPLACE_REF_BASE` ignored. Its code is removed in Changes item 9.
+   39. No replacement ref check on the host. Its code is removed in Changes item 9.
    40. The fixture's `git init` copies the template.
    41. The fixture deletes with a `file-seq` walk.
    42. No `core.symlinks=true` in `status-args`.
    43. No `core.trustctime=true` in `status-args`.
    44. No `core.checkStat=default` in `status-args`.
-   45. A `GIT_REPLACE_REF_BASE` without a trailing `/` taken.
+   45. A `GIT_REPLACE_REF_BASE` without a trailing `/` taken. Its code is removed in Changes item 9.
    46. No upper bound on the capsule deadline.
    47. No upper bound on the host deadline.
    48. No `--work-tree=.` in the capsule's git.
@@ -350,6 +349,7 @@ branch comes first.
    51. The scanned tree not compared.
    52. The host not probed after the scan.
    53. The capsule not probed after the scan.
+   54. No `--no-replace-objects` in the host's git.
 6. With `implement_test`, `implement_retry_test`, `review_repair_loop_test`, `implement_result_usage_test`,
    `implement_spend_test`, `implement_retry_integration_test`, `capsule_checkout_test`,
    `capsule_checkout_shell_integration_test` and `implement_round_files_test`, from #3486.
@@ -489,8 +489,9 @@ checkouts probed again after the scan (PRRT_kwDOQ8eOgc7JNoUM).
 2. A context pack built inside the capsule, so a governed run keeps its repository map, is planned next.
 3. #3486 builds the pack and reads the files in scope on every round, a local run's included. It replaced the
    follow-up planned here for a local run's stale cached files.
-4. #3569: repo-index's git scanner clears every repository variable and reads no replacement objects (threads
-   PRRT_kwDOQ8eOgc7JKi0j and PRRT_kwDOQ8eOgc7JKi1r). Both gaps are on main.
+4. #3569, merged, and brought in by the merge with main 91a379cf0d: repo-index's git scanner clears every
+   repository variable, reads no replacement objects (threads PRRT_kwDOQ8eOgc7JKi0j and PRRT_kwDOQ8eOgc7JKi1r),
+   and lists the tree it records (thread PRRT_kwDOQ8eOgc7JX8lC).
 
 ## Checklist
 

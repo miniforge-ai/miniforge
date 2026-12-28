@@ -233,11 +233,15 @@
    GIT_OPTIONAL_LOCKS=0 keeps `status` from writing the refreshed index,
    which would run a post-index-change hook. `--work-tree=.` makes git read
    the files under WORKTREE-PATH, which `repo-index` reads, whatever
-   `core.worktree` in that config names."
+   `core.worktree` in that config names. `--no-replace-objects` reads the
+   commits and trees the ids name, not the replacements a refs/replace ref
+   gives them, as `repo-index`'s git and the capsule's do, so all three
+   read the same tree."
   [worktree-path & args]
   (try+
     (let [{:keys [exit out]}
-          (release-executor/run-bounded (into ["git" "-C" (str worktree-path) "-c" "core.fsmonitor=false" "--work-tree=."]
+          (release-executor/run-bounded (into ["git" "-C" (str worktree-path) "-c" "core.fsmonitor=false" "--work-tree=."
+                                               "--no-replace-objects"]
                                               args)
                                         {:env        (release-executor/local-git-env)
                                          :extra-env  {"GIT_OPTIONAL_LOCKS" "0"}
@@ -294,18 +298,6 @@
    file mode or a submodule's commit included, as in the capsule."
   (replace {"--untracked-files=normal" "--untracked-files=no"} checkout/status-args))
 
-(defn ^{:stratum 0} replace-ref-base
-  "The ref namespace a git that inherits ENV reads replacement refs from,
-   as git reads it: GIT_REPLACE_REF_BASE, else refs/replace/."
-  [env]
-  (get env "GIT_REPLACE_REF_BASE" "refs/replace/"))
-
-(defn ^{:stratum 0} process-env
-  "This process's environment, which `repo-index/build-index`'s git
-   inherits. A function so tests can supply one."
-  []
-  (System/getenv))
-
 (defn ^{:stratum 0} clean-commit
   "The commit STATUS, the output of `git status --porcelain=v2 --branch`,
    names, or nil when it lists a change, names no commit (`(initial)`, or
@@ -335,17 +327,10 @@
    pack reads only the commit's tracked files (`repo-index/build-index`
    lists HEAD's tree), so an untracked file does not count
    (`host-status-args`). An index entry marked skip-worktree or
-   assume-unchanged counts as a change, as in `capsule-head`. So does a
-   replacement ref in the namespace `repo-index`'s git reads
-   (`replace-ref-base`), or a git that cannot list them: that git would
-   read another commit's tree than the one status compares. A namespace
-   that does not end in `/` is refused."
+   assume-unchanged counts as a change, as in `capsule-head`."
   [worktree-path]
-  (let [base (replace-ref-base (process-env))]
-    (when (and (str/ends-with? base "/")
-               (false? (some-> (apply host-git worktree-path checkout/index-args) checkout/hides-file?))
-               (= "" (host-git worktree-path "for-each-ref" "--count=1" base)))
-      (clean-commit (apply host-git worktree-path host-status-args)))))
+  (when (false? (some-> (apply host-git worktree-path checkout/index-args) checkout/hides-file?))
+    (clean-commit (apply host-git worktree-path host-status-args))))
 
 (defn ^{:stratum 1} pack-matches-capsule?
   "Whether each file PACK-CTX's context pack holds (`pack-paths`) has the
@@ -454,7 +439,7 @@
      (and commit
           (= commit (host-head worktree-path))
           (= (get-in pack-ctx [:repo-index :tree-sha])
-             (host-git worktree-path "--no-replace-objects" "rev-parse" "--verify" (str commit "^{tree}")))))))
+             (host-git worktree-path "rev-parse" "--verify" (str commit "^{tree}")))))))
 
 (defn ^{:stratum 2} task-base-refs
   "The task base refs to carry: the ones a previous implement attempt

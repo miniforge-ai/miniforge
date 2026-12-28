@@ -30,6 +30,8 @@
    [ai.miniforge.phase-software-factory.implement :as implement]
    [ai.miniforge.phase-software-factory.implement-context :as impl-context]
    [ai.miniforge.release-executor.interface :as release-executor]
+   [ai.miniforge.release-executor.shell :as release-shell]
+   [ai.miniforge.repo-index.scanner-git :as scanner-git]
    [ai.miniforge.workflow.isolation-support :as isolation])
   (:import
    (java.nio.file Files LinkOption)
@@ -252,28 +254,40 @@
       (finally
         (isolation/delete-tree! root)))))
 
-(deftest ^{:stratum 2} test-a-host-replacement-ref-gives-no-commit
+(deftest ^{:stratum 2} test-a-replacement-ref-changes-nothing-the-pack-reads
   (with-host-worktree
-    (fn [{:keys [path sha]}]
-      (let [other (git! path "commit-tree" "-m" "other" (str sha "^{tree}"))]
-        (testing "given a replacement ref for the checked-out commit → none, and its
-                  commit again once the ref is gone"
+    (fn [{:keys [path sha capsule-dir]}]
+      (let [b         (io/file path "src" "b.clj")
+            own-tree  (git! path "rev-parse" (str sha "^{tree}"))
+            other     (do (spit b "(ns b) ;; other")
+                          (git! path "add" "src/b.clj")
+                          (git! path "commit-tree" "-m" "other" (git! path "write-tree")))
+            read-tree (fn [extra-env]
+                        (str/trim (:out (shell/sh "git" "rev-parse" "HEAD^{tree}" :dir path
+                                                  :env (merge (release-executor/local-git-env) extra-env)))))
+            used      (fn []
+                        (let [{:keys [task context-source host-pack-built?]}
+                              (build-task (governed-ctx path capsule-dir (capsule sha)))]
+                          [context-source host-pack-built? (some? (:task/repo-map task))]))]
+        (git! path "reset" "-q")
+        (spit b "(ns b)")
+        (testing "given a replacement ref under refs/replace/ that gives the checked-out commit
+                  another tree → the host pack, of the commit's own tree"
           (git! path "replace" sha other)
-          (is (nil? (impl-context/host-head path)))
-          (git! path "replace" "-d" sha)
-          (is (= sha (impl-context/host-head path))))
-        (testing "given GIT_REPLACE_REF_BASE naming another namespace that holds a
-                  ref → none; without it that ref is not a replacement"
-          (git! path "update-ref" (str "refs/other/" sha) other)
+          (is (not= own-tree (read-tree {})) "a git without --no-replace-objects reads the replacement")
           (is (= sha (impl-context/host-head path)))
-          (with-redefs [impl-context/process-env (constantly {"GIT_REPLACE_REF_BASE" "refs/other/"})]
-            (is (nil? (impl-context/host-head path)))))
-        (testing "given a GIT_REPLACE_REF_BASE that does not end in / → none, though
-                  for-each-ref lists no ref under it"
-          (doseq [base ["refs/oth" ""]]
-            (with-redefs [impl-context/process-env (constantly {"GIT_REPLACE_REF_BASE" base})]
-              (is (= "" (git! path "for-each-ref" "--count=1" base)) base)
-              (is (nil? (impl-context/host-head path)) base))))))))
+          (is (= [:worktree true true] (used)))
+          (git! path "replace" "-d" sha))
+        (testing "given an inherited GIT_REPLACE_REF_BASE naming another namespace that holds
+                  such a ref → the host pack, of the commit's own tree"
+          (git! path "update-ref" (str "refs/other/" sha) other)
+          (is (not= own-tree (read-tree {"GIT_REPLACE_REF_BASE" "refs/other/"}))
+              "a git that inherits it reads the replacement")
+          (let [env (assoc (into {} (System/getenv)) "GIT_REPLACE_REF_BASE" "refs/other/")]
+            (with-redefs [release-shell/parent-env (constantly env)
+                          scanner-git/process-env  (constantly env)]
+              (is (= sha (impl-context/host-head path)))
+              (is (= [:worktree true true] (used))))))))))
 
 (deftest ^{:stratum 2} test-a-link-kept-as-a-plain-file-gives-no-commit
   (with-host-worktree

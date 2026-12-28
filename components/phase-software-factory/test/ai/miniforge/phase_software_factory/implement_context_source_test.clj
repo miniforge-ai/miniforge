@@ -71,17 +71,15 @@
 (defn- ^{:stratum 0} host-git-at
   "A stub of `host-git` for a host worktree checked out at HEAD, whose pack
    files hash to BLOBS, whose status lists ENTRIES (`status-at`), clean
-   by default, whose `ls-files -v` prints INDEX, whose replacement refs
-   are REPLACE-REFS, none by default, and whose commits' tree is TREE,
-   `tree-sha` by default. A nil HEAD, BLOBS or REPLACE-REFS is a git that
+   by default, whose `ls-files -v` prints INDEX, and whose commits' tree
+   is TREE, `tree-sha` by default. A nil HEAD or BLOBS is a git that
    fails."
-  [head blobs & {:keys [entries index replace-refs tree]
-                 :or {entries "" index "H src/a.clj" replace-refs "" tree tree-sha}}]
+  [head blobs & {:keys [entries index tree]
+                 :or {entries "" index "H src/a.clj" tree tree-sha}}]
   (fn [_worktree-path & args]
     (cond
       (some #{"ls-files"} args)      index
       (some #{"rev-parse"} args)     tree
-      (some #{"for-each-ref"} args)  replace-refs
       (= "hash-object" (first args)) blobs
       (some #{"status"} args)        (when head
                                        (str "# branch.oid " head "\n# branch.head main"
@@ -227,9 +225,7 @@
     (with-redefs [release-executor/local-git-env (constantly {"PATH" "/usr/bin"})
                   release-executor/run-bounded (fn [args opts]
                                                  (reset! seen [args opts])
-                                                 {:exit 0 :out (if (some #{"for-each-ref"} args)
-                                                                 ""
-                                                                 (str (status-at host-sha "") "\n"))})]
+                                                 {:exit 0 :out (str (status-at host-sha "") "\n")})]
       (is (= host-sha (impl-context/host-head "/host/worktree")))
       (testing "given a git hook's GIT_DIR in the environment → host git runs with
                 `release-executor/local-git-env`, which drops it"
@@ -237,6 +233,9 @@
       (testing "given the worktree's shared config → fsmonitor off, so status starts no program it
                 names, and the worktree's own files, whatever core.worktree names"
         (is (= ["git" "-C" "/host/worktree" "-c" "core.fsmonitor=false" "--work-tree=."] (take 6 (first @seen)))))
+      (testing "given a replacement ref → --no-replace-objects, so status compares the commit's own
+                tree, which repo-index lists"
+        (is (= "--no-replace-objects" (nth (first @seen) 6))))
       (testing "given a config that hides a file mode or a submodule's commit → status
                 lists both, and leaves untracked files out"
         (let [argv (vec (first @seen))]
@@ -264,26 +263,6 @@
         (is (= :capsule (impl-context/context-source
                          (governed-ctx "/host/worktree" (capsule (atom []) nil "")) "/host/worktree")))
         (is (zero? @host-calls))))))
-
-(deftest ^{:stratum 1} test-a-host-replacement-ref-counts-as-a-change
-  (testing "given a host with a replacement ref, which repo-index's git would
-            resolve to another commit's tree, or a ref listing that fails → the capsule"
-    (doseq [refs ["deadbeef commit\trefs/replace/deadbeef" nil]]
-      (with-redefs [impl-context/host-git (host-git-at host-sha nil :replace-refs refs)]
-        (is (= :capsule (impl-context/context-source
-                         (governed-ctx "/host/worktree" (capsule (atom []) host-sha "")) "/host/worktree"))
-            (pr-str refs)))))
-  (testing "given a GIT_REPLACE_REF_BASE that does not end in / → the capsule, though
-            no ref is listed under it"
-    (doseq [base ["refs/rep" "refs/replace" ""]]
-      (with-redefs [impl-context/host-git (host-git-at host-sha nil)
-                    impl-context/process-env (constantly {"GIT_REPLACE_REF_BASE" base})]
-        (is (= :capsule (impl-context/context-source
-                         (governed-ctx "/host/worktree" (capsule (atom []) host-sha "")) "/host/worktree"))
-            (pr-str base)))))
-  (testing "given GIT_REPLACE_REF_BASE → the namespace git reads, else refs/replace/"
-    (is (= "refs/other/" (impl-context/replace-ref-base {"GIT_REPLACE_REF_BASE" "refs/other/"})))
-    (is (= "refs/replace/" (impl-context/replace-ref-base {})))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
