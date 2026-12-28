@@ -8,9 +8,11 @@
    of its own, and a repository that declares none is left unformatted.
    The gate writes the checkout, so no policy capability runs it (N4
    §3.1.1): the `:format` capability is `capabilities.format`. The check
-   lives in `format.check`."
+   lives in `format.check`; a git read it makes that ends without exiting
+   denies (`git-change/failing-closed`)."
   (:require
    [ai.miniforge.gate.format.check :as check]
+   [ai.miniforge.gate.git-change :as git-change]
    [ai.miniforge.gate.messages :as messages]
    [ai.miniforge.gate.registry :as registry]))
 
@@ -20,7 +22,7 @@
   [_]
   {:name        :format
    :description (messages/t :format/description)
-   :check       check/check-format
+   :check       (git-change/failing-closed check/check-format :format-git-unfinished :format/git-unfinished)
    :repair      nil})
 
 (registry/register-gate! :format)

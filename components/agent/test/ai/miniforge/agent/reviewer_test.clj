@@ -33,8 +33,7 @@
    [ai.miniforge.llm.interface :as llm]
    [ai.miniforge.loop.interface :as loop]
    [ai.miniforge.messages.interface :as messages]
-   [ai.miniforge.response.interface :as response]
-   [babashka.fs :as fs]))
+   [ai.miniforge.response.interface :as response]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -153,7 +152,7 @@
   (testing "a later split refused: the failed result keeps the markers of earlier, parsed splits; the refused split spent nothing and marks nothing"
     (let [refused {:parsed-content nil :content "" :tokens 0 :cost-usd nil
                    :usage-unavailable? false :cost-unavailable? false
-                   :response {:success false :error {:type "cursor-allowlist-refused" :message "refused"}}}
+                   :response {:success false :error {:type "session-files-refused" :message "refused"}}}
           split (fn [extra] (merge {:parsed-content {:review/decision :approved} :content "review" :tokens 5
                                     :cost-usd 0.05M :usage-unavailable? false :cost-unavailable? false}
                                    extra))
@@ -166,7 +165,7 @@
                [{} false false "every split that spent tokens reported its cost"]
                [{:tokens nil :cost-usd nil} false false "no token count, as a response with :tokens nil gives, and no cost"]]
               :let [result (combined extra)]]
-        (is (= "cursor-allowlist-refused" (get-in result [:response :error :type])) why)
+        (is (= "session-files-refused" (get-in result [:response :error :type])) why)
         (is (= usage? (:usage-unavailable? result)) why)
         (is (= cost? (:cost-unavailable? result)) why)))))
 
@@ -655,26 +654,6 @@
                  (get-in result [:metrics :tokens]))
               "both calls' tokens"))))))
 
-(deftest ^{:stratum 1} test-reviewer-never-runs-cursor-without-its-allowlist
-  (testing "Cursor, .cursor/cli.json linked to a file outside: the reviewer reports the refusal and never calls the LLM, retry included"
-    (let [wt (str (fs/create-temp-dir))
-          out (str (fs/path (fs/create-temp-dir) "cli.json"))
-          calls (atom 0)
-          call! (fn [& _] (swap! calls inc) (mock-llm-response "{}"))]
-      (spit out "{}\n")
-      (fs/create-dirs (fs/path wt ".cursor"))
-      (fs/create-sym-link (fs/path wt ".cursor" "cli.json") out)
-      (with-redefs [model/resolve-llm-client-for-role (fn [_role client] client)
-                    llm/chat call!
-                    llm/chat-stream call!]
-        (let [result (core/invoke (reviewer/create-reviewer {:llm-backend (llm/create-client {:backend :cursor})
-                                                             :gates []})
-                                  {:execution/worktree-path wt} sample-artifact)]
-          (is (zero? @calls))
-          (is (= :error (:status result)))
-          (is (str/includes? (get-in result [:error :message]) "cli.json"))
-          (is (= "{}\n" (slurp out))))))))
-
 ;; ============================================================================
 ;; LLM vs gate disagreement — observability for the 2026-05-18 dogfood
 ;; finding (LLM :approved silently overridden by failing internal gates)
@@ -1045,9 +1024,9 @@
 
 (deftest ^{:stratum 1} test-split-review-refusal-skips-the-retry
   (testing "split 1 unparseable, split 2 refused: the review fails with the refusal, with no retry and no other LLM call"
-    (let [checks (atom [])
+    (let [sessions (atom 0)
           calls (atom 0)
-          refusal {:success false :error {:type "cursor-allowlist-refused" :message "refused: no allowlist"}}
+          refusal {:success false :error {:type "session-files-refused" :message "refused: no session files"}}
           ;; Split 1 ran without reporting its usage or a cost, as a cut stream does.
           call! (fn [& _] (swap! calls inc) (mock-llm-response "not a review" :tokens 0 :usage-unavailable? true))
           addendum "\n\n## Policy Rules — Required Behaviors\n\n1. RULE-1: a.\n\n2. RULE-2: b.\n\n3. RULE-3: c."]
@@ -1058,11 +1037,10 @@
                       {:estimated-input-tokens
                        (+ 40 (* 30 (count (re-seq #"RULE-" system)))
                           (if (str/includes? user-prompt "_File bodies omitted") 5 80))})
-                    ;; The first session may run; every later check refuses.
-                    artifact-session/cursor-allowlist-refusal
-                    (fn [session _ _]
-                      (swap! checks conj (some? session))
-                      (when (or (nil? session) (< 1 (count @checks))) refusal))
+                    ;; The first session runs; every later one is refused.
+                    artifact-session/with-readonly-session
+                    (fn [_context body-fn]
+                      {:llm-result (if (= 1 (swap! sessions inc)) (body-fn {}) refusal)})
                     llm/chat call!
                     llm/chat-stream call!
                     llm/success? :success?
@@ -1071,11 +1049,10 @@
                                                              :gates [(passing-gate :policy-check)]})
                                   {} (assoc (review-input (code-artifact 1 5000))
                                             :task/behavior-addendum addendum))]
-          (is (< 1 (count @checks)) "the review was split")
-          (is (every? true? @checks) "no check outside a session, so no retry ran")
-          (is (= 1 @calls))
+          (is (< 1 @sessions) "the review was split")
+          (is (= 1 @calls) "split 1's call; the retry would run outside a session")
           (is (= :error (:status result)))
-          (is (str/includes? (str (get-in result [:error :message])) "refused: no allowlist"))
+          (is (str/includes? (str (get-in result [:error :message])) "refused: no session files"))
           (is (true? (get-in result [:metrics :usage-unavailable?])) "split 1's unreported usage is kept")
           (is (true? (get-in result [:metrics :cost-unavailable?])) "split 1's unreported cost is kept"))))))
 

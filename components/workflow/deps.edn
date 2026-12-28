@@ -20,6 +20,7 @@
         ai.miniforge/heuristic {:local/root "../heuristic"} ; Workflow storage
         ai.miniforge/event-stream {:local/root "../event-stream"} ; N3 event emission
         ai.miniforge/resource-cleanup {:local/root "../resource-cleanup"}
+        ai.miniforge/subprocess {:local/root "../subprocess"} ; Bounded git in DAG merges
         ai.miniforge/file-durability {:local/root "../file-durability"} ; Forced checkpoint writes
         ai.miniforge/failure-classifier {:local/root "../failure-classifier"}
         ai.miniforge/supervisory-state {:local/root "../supervisory-state"} ; Supervisory snapshot emission
@@ -30,6 +31,7 @@
         ai.miniforge/gate {:local/root "../gate"}          ; Gate interceptors
         ai.miniforge/dag-executor {:local/root "../dag-executor"}  ; Execution environment acquisition
         ai.miniforge/pr-lifecycle {:local/root "../pr-lifecycle"}  ; PR observe phase
+        ai.miniforge/release-executor {:local/root "../release-executor"} ; Bounded local git
         ai.miniforge/pr-train {:local/root "../pr-train"}          ; PR train merge coordination
         babashka/fs {:mvn/version "0.5.34"}
         babashka/process {:mvn/version "0.5.22"}

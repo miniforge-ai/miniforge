@@ -27,9 +27,11 @@
    formatting and the top-level listing/printing entry points."
   (:require
    [clojure.string :as str]
+   [ai.miniforge.cli.app-config :as app-config]
    [ai.miniforge.cli.backends.config :as backend-config]
    [ai.miniforge.cli.backends.status :as backend-status]
-   [ai.miniforge.cli.messages :as messages]))
+   [ai.miniforge.cli.messages :as messages]
+   [ai.miniforge.llm.interface :as llm]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -70,7 +72,9 @@
           (println (messages/t :backends/not-installed-docs-line {:docs-url docs-url}))))
 
       ;; Default
-      (println (messages/t :backends/unknown-issue {:backend backend-name})))
+      (println (if-let [reason (get llm/removed-backends backend-id)]
+                 (messages/t :backends/removed {:reason reason :command (app-config/command-string "config backends")})
+                 (messages/t :backends/unknown-issue {:backend backend-name}))))
     (println)))
 
 ;------------------------------------------------------------------------------ Layer 1

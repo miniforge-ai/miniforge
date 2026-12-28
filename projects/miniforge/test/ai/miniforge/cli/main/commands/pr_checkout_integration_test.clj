@@ -145,6 +145,18 @@
         (fs/create-sym-link (fs/path clone ".git/config") "../mine.gitconfig")
         (refused nil "mine.gitconfig" #(sut/checkout-pr! clone pr-7 (head-at head)))))))
 
+(deftest ^{:stratum 2} test-a-branch-that-git-reads-as-an-option-is-refused
+  (with-pr
+    (fn [{:keys [origin clone head]}]
+      (let [edited (str (fs/path clone ".githooks/reference-transaction"))]
+        (spit edited "mine")
+        (doseq [branch ["-f" "-"]]
+          (git origin "update-ref" (str "refs/heads/" branch) head)
+          (testing (str "given a PR whose branch is named " branch " → nil, the reason, and an edit that is not committed stays")
+            (refused nil (str "branch " branch " ") #(sut/checkout-pr! clone pr-7 (assoc (head-at head) :branch branch)))
+            (is (= "mine" (slurp edited)))
+            (is (= "main" (git clone "branch" "--format=%(refname:short)")))))))))
+
 (deftest ^{:stratum 2} test-a-pr-is-checked-out-without-running-a-hook
   (with-pr
     (fn [{:keys [origin clone marker base head]}]

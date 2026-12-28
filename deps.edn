@@ -62,6 +62,7 @@
                        "components/agent-environment-kubernetes/resources"
                        "components/agent-environment-readiness/src"
                        "components/agent-environment-readiness/resources"
+                       "components/sandbox-client/src"
                        "components/sandbox-definition/src"
                        "components/sandbox-lifecycle/src"
                        "components/sandbox-definition/resources"
@@ -232,6 +233,7 @@
                        "components/repo-analyzer/resources"
                        "components/repo-index/src"
                        "components/repo-index/resources"
+                       "components/git-env/src"
                        "components/governance-provenance/src"
                        "components/context-pack/src"
                        "components/context-pack/resources"
@@ -327,8 +329,10 @@
                        "components/bb-etl-runner/src"
                        "components/bb-qualify/src"
                        "components/bb-qualify/resources"
-                       "components/bb-task-classpath/src"]
+                       "components/bb-task-classpath/src"
+                       "components/bb-task-classpath/resources"]
          :extra-deps {ai.miniforge/job-service-http {:local/root "bases/job-service-http"}
+                      ai.miniforge/sandbox-cli {:local/root "bases/sandbox-cli"}
                       ai.miniforge/sandbox-http {:local/root "bases/sandbox-http"}
                       ai.miniforge/schema {:local/root "components/schema"}
                       ai.miniforge/config {:local/root "components/config"}
@@ -417,6 +421,7 @@
                      ai.miniforge/gate-classification {:local/root "components/gate-classification"}
                      ai.miniforge/repo-analyzer {:local/root "components/repo-analyzer"}
                      ai.miniforge/repo-index {:local/root "components/repo-index"}
+                     ai.miniforge/git-env {:local/root "components/git-env"}
                      ai.miniforge/governance-provenance {:local/root "components/governance-provenance"}
                      ai.miniforge/context-pack {:local/root "components/context-pack"}
                      ai.miniforge/mcp-context-server {:local/root "bases/mcp-context-server"}
@@ -577,11 +582,13 @@
                        "components/gate-classification/test"
                        "components/repo-analyzer/test"
                        "components/repo-index/test"
+                       "components/git-env/test"
                        "components/governance-provenance/test"
                        "components/context-pack/test"
                        "components/agent-environment/test"
                        "components/agent-environment-kubernetes/test"
                        "components/agent-environment-readiness/test"
+                       "components/sandbox-client/test"
                        "components/sandbox-definition/test"
                        "components/sandbox-lifecycle/test"
                        "components/relation-checker/test"
@@ -605,6 +612,7 @@
                        "components/job-store/test"
                        "components/job-service/test"
                        "bases/job-service-http/test"
+                       "bases/sandbox-cli/test"
                        "bases/sandbox-http/test"
                        "components/qualification/test"
                        "components/hosting-target/test"
@@ -677,6 +685,7 @@
                        "components/bb-qualify/test"
                        "components/bb-task-classpath/test"]
          :extra-deps {ai.miniforge/job-service-http {:local/root "bases/job-service-http"}
+                      ai.miniforge/sandbox-cli {:local/root "bases/sandbox-cli"}
                       ai.miniforge/sandbox-http {:local/root "bases/sandbox-http"}
                       ai.miniforge/schema {:local/root "components/schema"}
                       ai.miniforge/config {:local/root "components/config"}
@@ -758,6 +767,7 @@
                       ai.miniforge/gate-classification {:local/root "components/gate-classification"}
                       ai.miniforge/repo-analyzer {:local/root "components/repo-analyzer"}
                       ai.miniforge/repo-index {:local/root "components/repo-index"}
+                      ai.miniforge/git-env {:local/root "components/git-env"}
                       ai.miniforge/governance-provenance {:local/root "components/governance-provenance"}
                       ai.miniforge/context-pack {:local/root "components/context-pack"}
                       ai.miniforge/mcp-context-server {:local/root "bases/mcp-context-server"}
