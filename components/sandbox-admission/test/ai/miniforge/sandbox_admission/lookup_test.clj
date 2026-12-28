@@ -179,3 +179,48 @@
                 result (admission/accept-create! (open) context other)]
             (is (not= (:event facts) (:event (admission/create-facts! (open) context other (:operation-id result))))))
           (is (= facts (read!))))))))
+
+(deftest ^{:stratum 0} recover-only-the-original-provision-scope
+  (with-store
+    (fn [open]
+      (let [id (:operation-id (admission/record-create! (open) context request))
+            load! #(admission/provision-input! (open) % id)
+            reader (assoc context :session (random-uuid))]
+        (is (anomaly/anomaly? (load! context)))
+        (is (= {:operation-id id} (admission/accept-create! (open) context request)))
+        (let [second-id (:operation-id (admission/accept-create! (open) context (assoc request :key "second")))
+              db (:ledger (open))
+              k [:sandbox/standalone fx/tenant (:caller context) :sandbox/create (:key request)]
+              record (:ledger/entry (store/read-entry db k))
+              recovered (load! context)]
+          (is (= {:operation-id id :request request :correlation (:correlation record)
+                  :scope {:environment/tenant-id fx/tenant
+                          :environment/run-id (:environment-run record)
+                          :environment/task-id (:environment-task record)}} recovered))
+          (is (not= (:scope recovered) (:scope (admission/provision-input! (open) context second-id))))
+          (is (= recovered (load! context)))
+          (is (true? (admission/readable-create? (open) reader id)))
+          (doseq [ctx [reader (assoc context :caller "different")
+                       (assoc context :snapshot (fx/snapshot ["status"]))
+                       (update-in context [:snapshot :revision] inc)
+                       (update-in context [:snapshot :mapping-revision] inc)
+                       (assoc-in context [:targets :plan :plan-ref] "other")]]
+            (is (= :not-found (:anomaly/type (load! ctx)))))
+          (is (= 4 (count (store/entries db))))
+          (is (= {:ledger/revision 2} (store/write-entry! db k 1 record)))
+          (is (anomaly/anomaly? (load! context))))))))
+
+(deftest ^{:stratum 0} require-both-durable-records-for-provision-input
+  (fx/with-replacement
+    (fn [db replacement]
+      (let [id (:operation-id (admission/accept-create! db context request))
+            load! #(admission/provision-input! % context id)]
+        (is (= request (:request (load! db))))
+        (is (anomaly/anomaly? (load! replacement)))
+        (doseq [domain [:sandbox/standalone :sandbox/create-lookup]]
+          (let [confirm (fn [backing k row]
+                          (if (= domain (first k))
+                            (anomaly/anomaly :fault "private" {})
+                            (store/confirm-entry! backing k row)))]
+            (is (anomaly/anomaly? (load! (fx/instrument db store/write-entry! confirm))))))
+        (is (anomaly/anomaly? (admission/provision-input! db context (str id))))))))
