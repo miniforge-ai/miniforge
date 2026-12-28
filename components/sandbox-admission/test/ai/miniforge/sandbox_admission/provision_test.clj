@@ -45,6 +45,12 @@
       (finally
         (doseq [f (reverse (file-seq root))] (Files/delete (.toPath f)))))))
 
+(defn- ^{:stratum 0} acquisition-evidence [record basis]
+  {:correlation (:correlation record) :target (:target basis)
+   :lease {:lease/tenant-id fx/tenant :lease/run-id (:environment-run record)
+           :lease/task-id (:environment-task record)
+           :lease/environment-uid "demo-uid" :lease/generation 1}})
+
 (defn ^{:stratum 0} scope [record]
   {:environment/tenant-id (get-in record [:actor :tenant])
    :environment/run-id (:environment-run record)
@@ -221,10 +227,7 @@
               start! (fn [proposal]
                        (swap! sent conj (get-in proposal [:sandbox/intent :correlation]))
                        {:id op})
-              evidence {:correlation (:correlation record) :target (:target sample)
-                        :lease {:lease/tenant-id fx/tenant :lease/run-id (:environment-run record)
-                                :lease/task-id (:environment-task record)
-                                :lease/environment-uid "demo-uid" :lease/generation 1}}
+              evidence (acquisition-evidence record sample)
               observe! (fn [handle]
                          (when (= op (:id handle))
                            (case scenario
@@ -266,10 +269,7 @@
             launches (atom 0)
             run! #(admission/commit-provision! (ports) prepared (fn [check!] (check! basis))
                                                (fn [_] (swap! launches inc)) (constantly nil))
-            evidence {:correlation (:correlation record) :target (:target basis)
-                      :lease {:lease/tenant-id fx/tenant :lease/run-id (:environment-run record)
-                              :lease/task-id (:environment-task record)
-                              :lease/environment-uid "demo-uid" :lease/generation 1}}
+            evidence (acquisition-evidence record basis)
             recover! #(admission/reconcile-provision! (ports) prepared (constantly %))]
         (is (= :unknown-outcome (:effect/state (run!))))
         (doseq [bad [nil {} (sorted-map "wrong" 1)
@@ -293,6 +293,45 @@
           (is (true? (:effect/matched? settled))))
         (is (anomaly/anomaly? (run!)))
         (is (= 1 @launches))))))
+
+(deftest ^{:stratum 2} recover-without-a-live-session-or-grant-handle
+  (doseq [outcome [:lost :success :failed]]
+    (isolated
+      (fn [open directory]
+        (let [db (open)
+              id (:operation-id (admission/record-create! db fx/context fx/request))
+              record (:ledger/entry (first (store/entries (:ledger db))))
+              sample (live record)
+              ports #(assoc (open) :directory directory :clock (constantly epoch))
+              locator {:tenant fx/tenant :operation-id id :target (:target sample)}
+              never (fn [_] (is false "unexpected probe"))
+              recover! #(admission/recover-acquisition! (ports) %1 %2)
+              launches (atom 0)
+              evidence (acquisition-evidence record sample)
+              receipt (if (= :failed outcome)
+                        {:operation-id id :outcome :failed}
+                        {:operation-id id :outcome :acquired :observation evidence})]
+          (is (anomaly/anomaly? (recover! locator never)))
+          (let [prepared (admission/prepare-provision! (ports) sample)
+                launch! (fn [_] (swap! launches inc) (when-not (= :failed outcome) :handle))
+                result #(admission/commit-provision! (ports) prepared (fn [check!] (check! sample)) launch!
+                                                     (constantly (when (= :success outcome) evidence)))]
+            (is (anomaly/anomaly? (recover! locator never)))
+            (is (= ({:lost :unknown-outcome :success :succeeded :failed :failed} outcome) (:effect/state (result))))
+            (is (not (anomaly/anomaly? (grant/revoke-stored! directory (:grant-id prepared) :revocation/operator epoch)))))
+          (doseq [bad [nil {} (sorted-map "a" 1) (assoc locator :grant-id (random-uuid))
+                       (assoc locator :tenant (random-uuid)) (assoc locator :operation-id (random-uuid))
+                       (assoc locator :target (random-uuid))]]
+            (is (anomaly/anomaly? (recover! bad never))))
+          (is (anomaly/anomaly? (admission/recover-acquisition! (fx/unconfirmed (ports)) locator never)))
+          (when (= :lost outcome)
+            (is (anomaly/anomaly? (recover! locator (constantly nil))))
+            (is (anomaly/anomaly? (recover! locator (constantly (assoc evidence :target (random-uuid))))))
+            (is (= receipt (recover! locator (fn [proposal]
+                                                 (is (= record (:sandbox/intent proposal)))
+                                                 evidence)))))
+          (is (= receipt (recover! locator never)))
+          (is (= 1 @launches)))))))
 
 (deftest ^{:stratum 2} preparation-survives-lost-acknowledgments
   (doseq [stage [:pin :before-save :after-save :before-register :after-register]]
@@ -335,3 +374,22 @@
                 (is (anomaly/anomaly?
                      (admission/commit-provision! (ports (open)) prepared #(% sample)
                                                   (fn [_] (is false "incomplete preparation")) identity)))))))))))
+
+(deftest ^{:stratum 2} issue-after-reopening-by-operation-id
+  (isolated
+    (fn [open dir]
+      (let [accept! #(-> (admission/accept-create! (open) fx/context %) :operation-id)
+            id (accept! fx/request)
+            other (accept! (assoc fx/request :key "other"))
+            load! #(admission/provision-input! (open) fx/context %)
+            original (load! id)
+            sample (-> (live original)
+                       (assoc :request (:request original))
+                       (update :environment merge (:scope original)))
+            prepare! #(admission/prepare-provision! (assoc (open) :directory dir :clock (constantly epoch)) %)]
+        (is (anomaly/anomaly? (prepare! (update sample :environment merge (:scope (load! other))))))
+        (let [issued (prepare! sample)]
+          (is (uuid? (:grant-id issued)))
+          (is (= id (:operation-id issued)))
+          (is (= original (load! id)))
+          (is (= issued (prepare! sample))))))))

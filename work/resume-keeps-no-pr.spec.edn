@@ -1,0 +1,74 @@
+{:spec/title "A resumed run keeps the --no-pr choice of the run it resumes"
+
+ :spec/description
+ "`mf run <spec> --no-pr` puts `:create-pr? false` in the run's execution
+  options (`run-spec-workflow` in the CLI's run command). The release
+  phase reads it there (`release-publish/create-pr-option`): the option
+  when it is set, false included, else the phase config's value, else
+  true. A DAG run's sub-workflows read the same option
+  (`dag-sub-workflow/run-opens-prs?`). With false, release opens no PR and
+  the observe phase has none to watch.
+
+  The choice is not in the run's checkpoint.
+  `checkpoint-store-records/build-machine-snapshot` keeps the keys in
+  `persisted-execution-keys`, and `:execution/opts` is not one of them:
+  `ai.miniforge.workflow.context` replaces the options wholesale on a
+  resume. `resume/resume-workflow` builds the options of the resumed run
+  itself and sets no `:create-pr?`. `mf resume` declares no `--no-pr`
+  option, so the CLI refuses it. `mf run <spec> --resume <id> --no-pr`
+  accepts the flag and does not use it.
+
+  So a run started with `--no-pr` and then resumed opens a PR at release,
+  and its observe phase starts the PR monitor. The operator asked for
+  neither. Dogfood run 96ba417e (2026-12-27) was started with `--no-pr`
+  and failed in review. Its machine snapshot holds no `:create-pr?`, and
+  the run was left unresumed for that reason.
+
+  This task makes the choice last:
+
+  The machine snapshot records that a run opens no PRs. A resume of that
+  run gives `run-pipeline` `:create-pr? false`, so release and every DAG
+  sub-workflow read it as they do in a fresh run. A snapshot with no such
+  record, from an older checkpoint or from a run that set no option,
+  resumes as it does today.
+
+  `mf resume <id> --no-pr` and `mf run <spec> --resume <id> --no-pr` set
+  `:create-pr? false` for the resumed run, whatever the snapshot records.
+  No flag turns PRs on for a run recorded as opening none."
+
+ :spec/intent
+ {:type :bugfix
+  :scope ["components/workflow/src/ai/miniforge/workflow/checkpoint_store_records.clj"
+          "components/workflow/src/ai/miniforge/workflow/context.clj"
+          "components/workflow/test/ai/miniforge/workflow/context_test.clj"
+          "bases/cli/src/ai/miniforge/cli/main.clj"
+          "bases/cli/src/ai/miniforge/cli/main/commands/resume.clj"
+          "bases/cli/test/ai/miniforge/cli/main/commands/resume_no_pr_test.clj"]}
+
+ :spec/constraints
+ ["The record is a key of its own among `persisted-execution-keys`; `:execution/opts` itself stays out of the snapshot, since it holds clients and callbacks"
+  "A snapshot written before this change reads as it does today: no format-version bump that makes an older checkpoint unreadable"
+  "No change to `release-publish/create-pr-option` or `dag-sub-workflow/run-opens-prs?`: they keep reading `[:execution/opts :create-pr?]`"
+  "A recorded false is never turned to true by a resume: an explicit `--no-pr` can only add the restriction"
+  "The resume tests this adds go in a new file, resume_no_pr_test.clj, and stub `run-pipeline`; they start no workflow and reach no network"
+  "The docstrings of `build-machine-snapshot` and `resume-workflow` say that the choice is recorded and restored"]
+
+ :spec/acceptance-criteria
+ ["A context test: the machine snapshot of a run whose options hold `:create-pr? false` records the choice, and the snapshot of a run with no such option records nothing"
+  "A resume test: resuming a run whose snapshot records the choice calls `run-pipeline` with `:create-pr? false`"
+  "A resume test: resuming a run whose snapshot records nothing calls `run-pipeline` with no `:create-pr?`"
+  "A resume test: `--no-pr` on the resume calls `run-pipeline` with `:create-pr? false` when the snapshot records nothing"]
+
+ :spec/priority
+ {:tier :high
+  :axes #{:correctness :safety :dogfood-enabler}
+  :theme :dogfood-resilience
+  :rationale "A resume of a --no-pr run opens a PR and starts the PR monitor, which the operator turned off."
+  :blocks []
+  :blocked-by []}
+
+ :normative-refs
+ {:primary "specs/normative/N2-delta-phase-checkpoint-and-resume.md"
+  :secondary ["specs/normative/N2-workflows.md §8.3"]}
+
+ :spec/workflow-type :canonical-sdlc}

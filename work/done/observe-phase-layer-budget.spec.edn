@@ -1,0 +1,63 @@
+{:spec/title "The observe phase's namespace fits the three-layer budget"
+
+ :spec/description
+ "`ai.miniforge.workflow.observe-phase` has five layers on main, Layer 0
+  to Layer 4. Rule 210 (standards/miniforge/languages/clojure.mdc) allows
+  three. `bb lint:stratum`, which the pre-commit hook runs over the staged
+  Clojure files, rejects a commit that touches a namespace over the
+  budget (SL003). So no change to observe_phase.clj can be committed
+  until the namespace is split.
+
+  Dogfood run 96ba417e (2026-12-27) implemented
+  work/observe-own-prs.spec.edn in that file. Implement and verify
+  passed: the :lint gate runs a failed linter again over the base commit
+  and excuses a finding the base has too. The pre-commit hook has no such
+  comparison, so it refused the change.
+
+  This task moves definitions out of observe_phase.clj into namespaces
+  under `ai.miniforge.workflow.observe-phase.*`, with no change in
+  behaviour, until observe_phase.clj and each new namespace has at most
+  three layers. A definition used from another namespace adds no layer to
+  the namespace that uses it.
+
+  The file holds two concerns beside the phase itself. One is its config:
+  the schemas ObservePhaseDefaults, ObserveMonitorConfig and
+  ObservePhaseConfig, with `load-monitor-defaults`, `present-overrides`,
+  `resolve-monitor-config`, `load-observe-phase-config` and
+  `default-config`. The other is the worklist: `pr-url->repo`,
+  `pr-info->worklist-entry` and `try-persist-worklist!`. The config's own
+  chain is four definitions deep, so it does not fit one namespace as it
+  is. The phase entry points stay in observe_phase.clj: `enter-observe`,
+  `leave-observe`, `error-observe` and the
+  `phase/get-phase-interceptor-method` method for :observe."
+
+ :spec/intent
+ {:type :refactor
+  :scope ["components/workflow/src/ai/miniforge/workflow/observe_phase.clj"
+          "components/workflow/src/ai/miniforge/workflow/observe_phase/"
+          "components/workflow/test/ai/miniforge/workflow/observe_phase_test.clj"]}
+
+ :spec/constraints
+ ["No change in behaviour: every definition keeps its name, arguments, docstring and body"
+  "`enter-observe`, `leave-observe` and `error-observe` stay in ai.miniforge.workflow.observe-phase, with the :observe interceptor method and the `phase/register-phase-defaults!` call: config/phase/namespaces.edn loads that namespace for them"
+  "Each namespace keeps the Layer headings and `^{:stratum n}` metadata stratum-lint reads, and ends with its Rich Comment block"
+  "A test that names a definition this task moves follows it to its new namespace; no assertion changes"
+  "No new dependency between components: the new namespaces are internal to the workflow component"]
+
+ :spec/acceptance-criteria
+ ["stratum-lint reports no SL003 for observe_phase.clj or for any namespace this task adds"
+  "The observe-phase tests pass with no change to an assertion"]
+
+ :spec/priority
+ {:tier :high
+  :axes #{:correctness :dogfood-enabler}
+  :theme :dogfood-resilience
+  :rationale "No change to the observe phase can be committed while its namespace is over the layer budget, and observe-own-prs is such a change."
+  :blocks ["observe-own-prs.spec.edn"]
+  :blocked-by []}
+
+ :normative-refs
+ {:primary "specs/normative/N1-architecture.md"
+  :secondary []}
+
+ :spec/workflow-type :canonical-sdlc}

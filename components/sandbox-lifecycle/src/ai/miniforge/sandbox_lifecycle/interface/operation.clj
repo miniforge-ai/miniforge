@@ -61,6 +61,24 @@
     (start/create! ports facts now)
     (anomaly/anomaly :invalid-input (translate :invalid) {})))
 
+(defn ^{:stratum 1} record-provision-allow!
+  "Only after durable confirmation of the standalone allow envelope for
+   this operation. Hold the service fence. Supply original admission facts,
+   a stable opaque attempt UUID and trusted time. Never pass a credential."
+  [ports facts attempt now]
+  (if (and (instance? Instant now) (uuid? attempt) (start/valid? facts))
+    (progress/provision! ports facts attempt now :decision)
+    (anomaly/anomaly :invalid-input (translate :invalid) {})))
+
+(defn ^{:stratum 1} begin-provision!
+  "Record or confirm the transition after the matching allow observation.
+   Supply original admission facts, the fixed provider attempt UUID
+   and current service time. A receipt never permits dispatch or retry."
+  [ports facts attempt now]
+  (if (and (instance? Instant now) (uuid? attempt) (start/valid? facts))
+    (progress/provision! ports facts attempt now :transition)
+    (anomaly/anomaly :invalid-input (translate :invalid) {})))
+
 (defn ^{:stratum 1} progress-create!
   "Record an authorized create transition with the original admission facts.
    Supply the expected operation revision and a stable event, attempt and time.
