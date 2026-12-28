@@ -17,16 +17,21 @@
 ;; limitations under the License.
 (ns ai.miniforge.dag-executor.capsule-clone-default-branch-integration-test
   "A capsule's bootstrap clone of a real repository when the run names no
-   branch: the remote's default, read back as :base-branch. The container
-   is replaced by the host, so each git command runs here, with no GIT_*
-   variable and no global or system git config from the caller. A project
-   test: it runs real git."
+   branch: the remote's default, read back as :base-branch, and the base
+   release then takes from the clone (`detect-default-branch`). The
+   container is replaced by the host, so each git command runs here, with
+   no GIT_* variable and no global or system git config from the caller.
+   It requires release-executor's sandbox.commands, not its interface:
+   the interface exposes no default-branch read, and the test checks the
+   release code that reads it. A project test: it runs real git."
   (:require
+   [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.capsule-git :as capsule-git]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container :as container]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.git-credentials :as git-credentials]
    [ai.miniforge.dag-executor.result :as result]
+   [ai.miniforge.release-executor.sandbox.commands :as release-commands]
    [clojure.java.io :as io]
    [clojure.java.shell :as shell]
    [clojure.string :as str]
@@ -64,6 +69,16 @@
     (result/ok {:exit-code exit :stdout out :stderr err})))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} clone-executor
+  "A TaskExecutor that runs each release command, a shell string, in the
+   clone WORKDIR on the host, in `isolated-env`."
+  [workdir]
+  (reify dag/TaskExecutor
+    (execute! [_ _env-id command _opts]
+      (let [{:keys [exit out err]} (shell/with-sh-env (isolated-env)
+                                     (shell/sh "sh" "-c" command :dir (str workdir)))]
+        (dag/ok {:exit-code exit :stdout out :stderr err})))))
 
 (defn- ^{:stratum 1} with-isolated-git
   "Run F with every `shell/sh` in it, the fixture's git and the
@@ -109,6 +124,21 @@
                 r    (bootstrap origin work {:branch "feature"})]
             (is (= "feature" (get-in r [:data :base-branch])))
             (is (= "feature" (git! work "branch" "--show-current"))))))
+      (finally (delete-tree! root)))))
+
+(deftest ^{:stratum 2} test-a-main-at-another-commit-leaves-the-clone-on-the-remote-s-default
+  (let [root (temp-dir)]
+    (try
+      (let [origin (origin! (io/file root "origin"))]
+        (git! origin "branch" "main" "feature")
+        (testing "given no :branch and a main at another commit than develop, the remote's
+                  default → develop, its tip, and develop as the release base"
+          (let [work (io/file root "work")
+                r    (bootstrap origin work {})]
+            (is (not= (git! origin "rev-parse" "main") (git! origin "rev-parse" "develop")))
+            (is (= "develop" (get-in r [:data :base-branch])))
+            (is (= (git! origin "rev-parse" "develop") (get-in r [:data :base-sha])))
+            (is (= "develop" (release-commands/detect-default-branch (clone-executor work) "capsule"))))))
       (finally (delete-tree! root)))))
 
 (deftest ^{:stratum 2} test-a-remote-head-detached-off-every-branch-fails-the-bootstrap
