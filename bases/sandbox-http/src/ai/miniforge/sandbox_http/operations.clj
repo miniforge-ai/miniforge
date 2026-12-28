@@ -48,13 +48,16 @@
     (let [decision (checker snapshot principal action target)]
       (if (= :indeterminate decision) (throw+ {:type ::unavailable}) decision))))
 
-(defn- ^{:stratum 0} observe! [{:keys [db context journal clock]} request id]
+(defn- ^{:stratum 0} observe! [{:keys [db context journal clock allow?]} request id]
   (let [{:keys [facts requested-at]} (admission/create-observation! db context request id)
         recorded (when (= id (:operation facts))
                    (operation/start-create! journal facts (some-> requested-at Instant/parse) (clock)))]
-    (if (pos-int? (:ledger/revision recorded))
+    (cond
+      (not (pos-int? (:ledger/revision recorded))) {:status 503}
+      (and (true? (allow? {"version" "1.0" "tenantId" (str (:tenant facts)) "operationId" (str id)}))
+           (true? (allow? {"operationId" (str id) "operationUrl" (str "/v1/operations/" id)})))
       {:status 202 :operation-id id}
-      {:status 503})))
+      :else {:status 404})))
 
 (defn- ^{:stratum 0} binding-for [{:keys [context epoch]} op]
   (let [{:keys [caller principal session snapshot]} context]
@@ -116,14 +119,11 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} perform!
-  "Only for a command from the enrolled request reader. The host must pin
-   this enrollment to the same caller and tenant, hold current authority
-   stable through delivery and serialize all transitions. Supply a policy
-   epoch bound to the installation, the activated checker's :policy-revision
-   and an item and response authorizer. Keep :policy-project available
-   after withdrawing the plan. Only the transport sets the byte limit.
-   Have :allow? check {:action :sandbox/discover :environmentId id}
-   separately from visibility of the operation. No result permits launch."
+  "Accept only enrolled commands for the pinned caller and tenant. Serialize transitions
+   and hold authority stable through delivery. Pin :epoch and the active :policy-revision.
+   Keep :policy-project after plan withdrawal. Only the transport sets the byte limit.
+   Check scope, items, replies and {:action :sandbox/discover :environmentId id} with :allow?.
+   No result permits launch."
   [ports command]
   (let [{:keys [epoch allow? clock policy-revision context]} (when (response/plain? ports) ports)
         project (get ports :policy-project (get-in context [:targets :project]))

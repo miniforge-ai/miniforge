@@ -25,6 +25,8 @@ Check access to each item and the whole response. Report expired history to auth
 Persist the original request time with admission. Until the first observation arrives,
 return an authorized snapshot at position zero with a cursor that resumes at one.
 Confirm the request time and event facts together from the same admission row.
+Check the stream and the polling reference before returning an operation ID, including on retry.
+Keep a failed ledger confirmation distinct from a missing entry.
 Select up to one position per KiB of response budget, with at least one for a nonempty page.
 Refuse the whole page if any selected event is restricted. Check the encoded reply and cursor before delivery.
 Return a small 503 for oversized snapshots, expiry notices and other replies.

@@ -112,8 +112,6 @@
            next-page (assoc-in events [:read :cursor] (:cursor snapshot))]
        (is (uuid? id))
        (is (= {:status 202 :operation-id id} accepted (call! settings command)))
-       (is (= {:status 503} (call! (dissoc reader :policy-project) status)))
-       (is (= {:status 503} (call! (assoc settings :policy-project nil) status)))
        (is (= {:status 404} (call! reader (assoc-in command [:mutation :key] "new"))))
        (is (= {:status 409} (call! reader changed)))
        (doseq [request [changed command status events next-page]]
@@ -121,7 +119,8 @@
        (is (= [1 (str id) "admitted" false] ((juxt :position :operationId :state :cancellable) snapshot)))
        (is (= ["sandbox.requested"] (mapv #(get % "type") (get-in (call! reader events) [:projection :events]))))
        (is (= [] (get-in (call! reader next-page) [:projection :events])))
-       (doseq [offline [(assoc-in reader [:journal :gate] (Semaphore. 0))
+       (doseq [offline [(dissoc reader :policy-project) (assoc settings :policy-project nil)
+                        (assoc-in reader [:journal :gate] (Semaphore. 0))
                         (assoc-in reader [:db :gate] (Semaphore. 0))
                         (assoc-in reader [:db :expected] (get-in reader [:journal :expected]))]
                request [status events]]
@@ -130,7 +129,7 @@
          (is (= {:status 400} (call! reader (update status :read merge extra)))))
        (doseq [other [settings (assoc reader :epoch "other") (assoc-in reader [:context :snapshot :revision] 2)]]
          (is (= {:status 400} (call! other next-page))))
-       (doseq [[field request] [["eventId" events] [:nextCursor events] [:cursor status]]]
+       (doseq [[field request] [["tenantId" command] ["operationUrl" command] ["eventId" events] [:nextCursor events] [:cursor status]]]
          (is (= {:status 404} (call! (assoc reader :allow? #(not (contains? % field))) request))))
        (let [stream {"tenantId" (str tenant) "operationId" (str id) "version" "1.0"}]
          (is (= {:ledger/revision 2}
@@ -173,8 +172,7 @@
        (is (= 200 (first (send! [:capabilities]))))
        (let [[status result :as response] (send! create)
              id (some-> (get result "operationId") parse-uuid)]
-         (is (= 202 status))
-         (is (uuid? id))
+         (is (and (= 202 status) (uuid? id)))
          (when id
            (let [[code snapshot] (send! [:status id])
                  [page history] (send! [:events id])]

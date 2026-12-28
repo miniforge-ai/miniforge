@@ -87,7 +87,7 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} view! [db context id]
-  (when-let [record (indexed! db context id)]
+  (anomaly/let-ok [record (indexed! db context id)]
     (when (access/inspectable? context id record)
       (select-keys record [:operation-id :requested-at]))))
 
