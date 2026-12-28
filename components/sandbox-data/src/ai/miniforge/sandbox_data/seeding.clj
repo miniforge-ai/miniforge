@@ -71,7 +71,7 @@
             seed)
          (= seed (store/confirm-entry! db seed-key seed)))))
 
-(defn- ^{:stratum 1} confirmed? [{:keys [db claim] :as job}]
+(defn ^{:stratum 1} confirmed? [{:keys [db claim] :as job}]
   (and (= claim (store/read-entry db seed-key))
        (= claim (store/confirm-entry! db seed-key claim)) (permitted? job)))
 
