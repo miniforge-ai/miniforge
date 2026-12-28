@@ -75,6 +75,8 @@
    ["an upstream that does not parse" [:upstream] unparseable-upstream]
    ["an unknown field" [:drain-msec] drain-ms]
    ["a drain time of zero" [:drain-ms] 0]
+   ["a secret wait of zero" [:secret-wait-ms] 0]
+   ["a secret wait that is not a number" [:secret-wait-ms] "30000"]
    ["an upper-case header" [:credential-header] "X-Api-Key"]
    ["auth headers without the client header" [:auth-headers] ["x-api-key"]]
    ["auth headers without the credential header" [:auth-headers] ["authorization"]]
@@ -101,6 +103,7 @@
    ["an interrupted-stream event with no error" [:stream-interrupted :data] {:type "error"}]
    ["an interrupted-stream error of nil" [:stream-interrupted :data :error] nil]
    ["a drain time" [:drain-ms] drain-ms]
+   ["a secret wait" [:secret-wait-ms] 45000]
    ["a lower-case scheme" [:client-header :scheme] "bearer"]
    ["a route path with escapes and sub-delimiters" [:routes 0 :path] "/v1/a:b@c/%7Bid%7D;v=1"]
    ["the root path" [:routes 0 :path] "/"]])

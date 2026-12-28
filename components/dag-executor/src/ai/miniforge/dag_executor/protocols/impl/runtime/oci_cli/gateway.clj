@@ -53,8 +53,10 @@
   "The largest request or buffered response body, in bytes (§5.8.5, §5.8.7)."
   (* 32 1024 1024))
 
-(def ^{:stratum 0} secret-wait-ms
-  "How long the gateway waits for its secret before it exits."
+(def ^{:stratum 0} default-secret-wait-ms
+  "How long the gateway waits for its secret before it exits, when the
+   declaration gives no `:secret-wait-ms`. The active value is the
+   backend's `:secret-wait-ms` in backends.edn (§5.8.1)."
   30000)
 
 (def ^{:stratum 0} mount-path
@@ -131,13 +133,16 @@
              "UTF-8"))
 
 (defn- ^{:stratum 0} https-url?
-  "True when `s` parses as a URI whose scheme is https, in any case, and
-   that names a host."
+  "True when `s` parses as a URI whose scheme is https, in any case, that
+   names a host and has no query or fragment, empty ones included: the
+   relay appends each request's path and query to it (§5.8.1, §5.8.5)."
   [s]
   (try+
     (let [u (URI. (str s))]
       (boolean (and (some-> (.getScheme u) (.equalsIgnoreCase "https"))
-                    (not (str/blank? (.getHost u))))))
+                    (not (str/blank? (.getHost u)))
+                    (nil? (.getRawQuery u))
+                    (nil? (.getRawFragment u)))))
     (catch Exception _ false)))
 
 (defn ^{:stratum 0} ready?
@@ -194,11 +199,11 @@
 
 (defn ^{:stratum 1} evidence
   "The gateway's request lines in its stdout `out`, for
-   `:evidence/model-gateway` (§5.8.10): the ready line is not one."
+   `:evidence/model-gateway` (§5.8.10): the lines that carry a `:route`.
+   The ready line and the drained line are not request lines."
   [out]
   (into [] (comp (map log-entry)
-                 (filter some?)
-                 (remove :model-gateway/ready))
+                 (filter :route))
         (str/split-lines (str out))))
 
 (defn ^{:stratum 1} resolve-gateway
@@ -251,7 +256,9 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} gateway-config
-  "The non-secret configuration the gateway reads from its mounted file."
+  "The non-secret configuration the gateway reads from its mounted file.
+   Its `:secret-wait-ms` is the declaration's (§5.8.1), else
+   `default-secret-wait-ms`."
   [{:keys [declaration upstream]}]
   {:declaration    declaration
    :upstream       upstream
@@ -259,7 +266,7 @@
    :max-body       max-body
    :max-event      max-event
    :secret-file    secret-file
-   :secret-wait-ms secret-wait-ms})
+   :secret-wait-ms (get declaration :secret-wait-ms default-secret-wait-ms)})
 
 (defn ^{:stratum 2} deliver-args
   "`exec` argv that delivers the secret on stdin (§5.8.4 item 2). The

@@ -79,11 +79,13 @@
 (deftest ^{:stratum 0} test-the-gateway-stdout-gives-readiness-and-evidence
   (let [out (str "{:model-gateway/ready true, :port 8790}\n"
                  "{:route \"POST /v1/messages\", :status 200, :reason nil, :ms 421}\n"
-                 "not edn {\n")]
+                 "not edn {\n"
+                 "{:model-gateway/drained true, :model-gateway/requests 1}\n")]
     (is (gateway/ready? out))
     (is (not (gateway/ready? "")))
-    (is (= [{:route "POST /v1/messages" :status 200 :reason nil :ms 421}]
-           (gateway/evidence out)))))
+    (testing "given the ready line, a request line, an unreadable line and the drained line → the request line only"
+      (is (= [{:route "POST /v1/messages" :status 200 :reason nil :ms 421}]
+             (gateway/evidence out))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -197,8 +199,10 @@
       (is (= :egress/credential-too-short (code r)))
       (is (str/includes? (get-in r [:error :message]) "ANTHROPIC_API_KEY"))
       (is (not (str/includes? (pr-str r) "sk-ant-short")))))
-  (testing "given an upstream override that is not an https URL with a host → refused"
-    (doseq [url ["http://localhost:4000" "https:///missing-host" "https://exa mple.test" "https:"]]
+  (testing "given an upstream override that is not an https URL with a host, or has a query or fragment → refused"
+    (doseq [url ["http://localhost:4000" "https:///missing-host" "https://exa mple.test" "https:"
+                 "https://gw.example.test?tenant=a" "https://gw.example.test#frag"
+                 "https://gw.example.test?" "https://gw.example.test#"]]
       (is (= :egress/gateway-upstream-invalid
              (code (resolve-with {"ANTHROPIC_API_KEY" fake-value "ANTHROPIC_BASE_URL" url})))
           url)))
@@ -231,3 +235,10 @@
     (is (not (str/includes? (pr-str (gateway/gateway-config g)) "FAKE-TEST-VALUE")))
     (is (= {:token "TOKEN" :value fake-value}
            (edn/read-string (String. ^bytes (gateway/secret-bytes g "TOKEN") "UTF-8"))))))
+
+(deftest ^{:stratum 2} test-the-gateway-config-carries-the-declarations-secret-wait
+  (let [g (:data (resolve-with {"ANTHROPIC_API_KEY" fake-value}))]
+    (testing "given a declaration without :secret-wait-ms → the gateway's config holds the fallback"
+      (is (= gateway/default-secret-wait-ms (:secret-wait-ms (gateway/gateway-config g)))))
+    (testing "given a declaration with :secret-wait-ms 45000 → the gateway's config holds 45000"
+      (is (= 45000 (:secret-wait-ms (gateway/gateway-config (assoc-in g [:declaration :secret-wait-ms] 45000))))))))
