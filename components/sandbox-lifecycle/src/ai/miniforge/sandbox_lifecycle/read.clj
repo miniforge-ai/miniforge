@@ -27,15 +27,16 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} render [custody context row request allowed?]
-  (let [{:keys [state projection]} (:ledger/entry row)]
+  (let [{:keys [state projection]} (:ledger/entry row)
+        discover? #(or (nil? %) (true? (allowed? {:action :sandbox/discover :environmentId %})))
+        permit? #(and (discover? (get % "environmentId")) (discover? (get % "sourceEnvironmentId")) (allowed? %))]
     (cond
       (anomaly/anomaly? row) :unavailable
       (= store/absent row) :missing
       (= :snapshot request)
-      (let [id (:environmentId projection)
-            discover? (or (nil? id) (true? (allowed? {:action :sandbox/discover :environmentId id})))]
-        (replay/snapshot custody context state (if discover? projection (dissoc projection :environmentId)) allowed?))
-      :else (replay/page custody context state (:cursor request) allowed? (:response-limit request)))))
+      (let [view (if (discover? (:environmentId projection)) projection (dissoc projection :environmentId))]
+        (replay/snapshot custody context state view allowed?))
+      :else (replay/page custody context state (:cursor request) permit? (:response-limit request)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

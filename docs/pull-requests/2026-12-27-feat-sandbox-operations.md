@@ -44,7 +44,8 @@ Pass the trusted project target for a discovery check against the whole snapshot
 Keep that target in `:policy-project` after withdrawing the active plan so reads and retries continue.
 Under the same lock, answer the `:allow?` discovery check for
 `{:action :sandbox/discover :environmentId id}`. Only an explicit grant includes the ID.
-Authorize the resulting projection and complete snapshot separately. Event envelopes remain indivisible.
+Authorize the resulting projection and complete snapshot separately. Deny the whole page if either the source or
+destination environment of an event is hidden.
 An unavailable policy returns 503 before any operation lookup. Each object still needs its own check.
 Existing admissions without a timestamp need a journal observation before a snapshot is available.
 Serialize changes to authority through response delivery. Protect the ledgers and cursor keys.

@@ -61,16 +61,14 @@
 (deftest ^{:stratum 1} refuse-before-admission
   (exercise!
    (fn [call! settings records]
-     (is (= {:status 401} (call! settings (assoc command :principal (random-uuid)))))
-     (doseq [bad [(assoc command :caller "other") (assoc command :tenant (random-uuid))
+     (doseq [bad [(assoc command :principal (random-uuid)) (assoc command :caller "other") (assoc command :tenant (random-uuid))
                   (dissoc command :caller) (dissoc command :tenant)]]
        (is (= {:status 401} (call! settings bad))))
      (doseq [bad [(assoc-in settings [:owner :identity/caller] "other")
                   (assoc-in settings [:owner :identity/principal :principal/id] (random-uuid))
                   (assoc-in settings [:owner :identity/tenant :tenant/id] (random-uuid))]]
        (is (= {:status 401} (call! bad command))))
-     (is (= {:status 503} (call! (dissoc settings :allow?) command)))
-     (is (= {:status 503} (call! (dissoc settings :epoch) command)))
+     (doseq [field [:allow? :epoch]] (is (= {:status 503} (call! (dissoc settings field) command))))
      (is (= {:status 404} (call! (assoc-in settings [:context :snapshot] (permissions [])) command)))
      (is (= {:status 400} (call! settings (assoc command :read {}))))
      (doseq [path [[:mutation :actor] [:mutation :body "grant"] [:mutation :body "arguments" "tenant"]]]
@@ -81,8 +79,7 @@
   (exercise!
    (fn [call! settings _]
      (let [id (:operation-id (call! settings command))
-           path (str "/v1/operations/" id)
-           request (assoc (dissoc command :mutation) :read {:path path :version "1.0"})
+           request (assoc (dissoc command :mutation) :read {:path (str "/v1/operations/" id) :version "1.0"})
            root (.getParentFile (java.io.File. (get-in settings [:journal :directory])))
            original (java.io.File. root "admission")
            pin ledger/pin-store
@@ -130,8 +127,8 @@
                         (assoc-in reader [:db :expected] (get-in reader [:journal :expected]))]]
          (is (= {:status 503} (call! offline status)))
          (is (= {:status 503} (call! offline events))))
-       (is (= {:status 400} (call! reader (assoc-in status [:read :grant] true))))
-       (is (= {:status 400} (call! reader (assoc-in status [:read :cursor] (:cursor snapshot)))))
+       (doseq [extra [{:grant true} {:cursor (:cursor snapshot)}]]
+         (is (= {:status 400} (call! reader (update status :read merge extra)))))
        (doseq [other [settings (assoc reader :epoch "other") (assoc-in reader [:context :snapshot :revision] 2)]]
          (is (= {:status 400} (call! other next-page))))
        (doseq [[field request] [["eventId" events] [:nextCursor events] [:cursor status]]]
@@ -189,8 +186,7 @@
              (is (= response (send! create)))
              (is (= 2 (count (records))))
              (reset! limit 200)
-             (is (= [503 {}] (send! [:events id])))
-             (is (= [503 {}] (send! [:status id])))
+             (doseq [verb [:events :status]] (is (= [503 {}] (send! [verb id]))))
              (reset! current false)
              (is (= 401 (first (send! [:status id])))))))))))
 
@@ -233,17 +229,15 @@
        (is (= [0 1 "admitted" "create" "2026-01-01T00:00:00Z" false]
               ((juxt :position :operationRevision :state :action :requestedAt :cancellable) snapshot)))
        (is (= [] (:events page)))
-       (is (string? (:nextCursor page)))
-       (is (= (:cursor snapshot) (:nextCursor page)))
+       (is (and (string? (:nextCursor page)) (= (:cursor snapshot) (:nextCursor page))))
        (is (= 400 (:status (call! later (assoc-in events [:read :cursor] "bad")))))
        (is (= 404 (:status (call! (assoc later :allow? #(not (contains? % :cursor))) status))))
        (is (= 404 (:status (call! later (assoc-in status [:read :path] (str "/v1/operations/" (random-uuid)))))))
        (is (= {:status 202 :operation-id id} (call! later command)))
        (is (= (:requestedAt snapshot) (get-in (call! later status) [:projection :requestedAt])))
-       (let [items (get-in (call! later resume) [:projection :events])]
-         (is (= [1] (mapv #(get % "position") items)))
-         (is (= (:requestedAt snapshot) (get (first items) "occurredAt")))
-         (is (= (str ((:clock later))) (get (first items) "recordedAt"))))))))
+       (is (= [[1 (:requestedAt snapshot) (str ((:clock later)))]]
+              (mapv (juxt #(get % "position") #(get % "occurredAt") #(get % "recordedAt"))
+                    (get-in (call! later resume) [:projection :events]))))))))
 
 (deftest ^{:stratum 1} bounded-provisioning-pages
   (exercise!
@@ -252,33 +246,26 @@
            request {:key "sample_1" :version "1.0" :plan-ref "orders" :plan-digest (apply str (repeat 64 "a"))}
            open (ledger/file-ledger (str (.getParent (java.io.File. (get-in settings [:journal :directory]))) "/admission"))
            facts (admission/create-facts! (assoc (:db settings) :ledger open) context request id)
-           attempt (random-uuid)
-           args [(:journal settings) facts attempt ((:clock settings))]
+           args [(:journal settings) facts (random-uuid) ((:clock settings))]
            events (assoc (dissoc command :mutation) :read {:path (str "/v1/operations/" id "/events") :version "1.0"})
-           read-page #(call! settings (assoc-in %2 [:read :response-limit] %1))
+           limited #(assoc-in %1 [:read :response-limit] %2)
+           read-page #(call! settings (limited %2 %1))
            size #(alength ^bytes (.getBytes ^String (json/generate-string %) "UTF-8"))]
        (is (= 2 (:ledger/revision (apply operation/record-provision-allow! args))))
        (is (= 3 (:ledger/revision (apply operation/begin-provision! args))))
-       (let [full (:projection (read-page 4096 events))
-             first-page (:projection (read-page 1024 events))
-             resume (assoc-in events [:read :cursor] (:nextCursor first-page))
-             second-page (:projection (read-page 1024 resume))
-             third-page (:projection (read-page 1024 (assoc-in events [:read :cursor] (:nextCursor second-page))))]
-         (is (< 1024 (size full)))
-         (is (<= (size first-page) 1024))
-         (is (<= (size second-page) 1024))
-         (is (= [1 2 3] (mapv #(get % "position") (mapcat :events [first-page second-page third-page]))))
-         (let [hide #(assoc settings :allow? (fn [item] (not= % (get item "position"))))
-               limited (assoc-in events [:read :response-limit] 1024)]
-           (is (= first-page (:projection (call! (hide 2) limited))))
-           (is (= {:status 404} (call! (hide 2) (assoc-in events [:read :response-limit] 4096))))
-           (is (= {:status 404} (call! (hide 3) (assoc-in events [:read :response-limit] 4096))))
-           (is (= {:status 404} (call! (hide 2) (assoc-in resume [:read :response-limit] 1024))))
-           (is (= {:status 404} (call! (hide 1) (assoc-in events [:read :response-limit] 10)))))
+       (let [page #(:projection (read-page 1024 %))
+             resume #(assoc-in events [:read :cursor] (:nextCursor %))
+             pages (take 3 (iterate (comp page resume) (page events)))
+             first-page (first pages)
+             hide #(fn [item] (not= % (get item "position")))]
+         (is (< 1024 (size (:projection (read-page 4096 events)))))
+         (is (every? #(<= (size %) 1024) pages))
+         (is (= [1 2 3] (mapv #(get % "position") (mapcat :events pages))))
+         (is (= first-page (:projection (call! (assoc settings :allow? (hide 2)) (limited events 1024)))))
          (is (= first-page (:projection (read-page (size first-page) events))))
          (is (= {:status 503} (read-page (dec (size first-page)) events)))
-         (doseq [limit [10 1024]]
-           (is (= {:status 404} (call! (assoc settings :allow? #(not (:nextCursor %)))
-                                       (assoc-in events [:read :response-limit] limit)))))
-         (is (= {:status 404} (call! (assoc settings :allow? #(not= first-page %))
-                                     (assoc-in events [:read :response-limit] 1024)))))))))
+         (doseq [[allow? request limit] [[(hide 2) events 4096] [(hide 3) events 4096]
+                                         [(hide 2) (resume first-page) 1024] [(hide 1) events 10]
+                                         [#(not (:nextCursor %)) events 10] [#(not (:nextCursor %)) events 1024]
+                                         [#(not= first-page %) events 1024]]]
+           (is (= {:status 404} (call! (assoc settings :allow? allow?) (limited request limit))))))))))

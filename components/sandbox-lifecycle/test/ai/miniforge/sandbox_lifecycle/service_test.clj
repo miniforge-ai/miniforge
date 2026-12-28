@@ -300,6 +300,7 @@
             (let [hidden #(not= {:action :sandbox/discover :environmentId (str target)} %)
                   snapshot #(op/read! ports context :snapshot %)]
               (is (= (dissoc view :environmentId) (snapshot hidden)))
+              (when acquired? (is (= :forbidden (op/read! ports context {:cursor nil} hidden))))
               (is (= :forbidden (snapshot #(and (hidden %) (not (:cursor %)))))))
             (is (= (when acquired? 1) (get item "leaseGeneration")))))))))
 

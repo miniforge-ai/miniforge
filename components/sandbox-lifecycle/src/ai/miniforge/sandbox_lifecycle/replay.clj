@@ -51,9 +51,9 @@
                 (if (and limit (:through items) (map? reply)
                          (> (alength (.getBytes ^String (json/generate-string reply) "UTF-8")) limit))
                   (cond
+                    (not (true? (allowed? reply))) :forbidden
                     (> n 1) (recur (quot n 2))
-                    (true? (allowed? reply)) :unavailable
-                    :else :forbidden)
+                    :else :unavailable)
                   reply)))]
         (if (and (or (not (map? response)) (true? (allowed? response)))
                  (visible? context state allowed?))
