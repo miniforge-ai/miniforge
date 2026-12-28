@@ -140,14 +140,14 @@
              {:code/files [{:path "a.clj" :content "x" :action :modify}]} {})]
       (is (true? (:passed? r)))
       (is (= :stale-references-skipped (-> r :warnings first :type)))))
-  (testing "no readable after-content -> fail-open with the no-content
-            warning"
+  (testing "no readable content before or after -> fail-open with the
+            no-content warning"
     (let [dir (temp-git-repo {"a.clj" "(ns a)"})
           r (check/check-stale-references
              {:code/file-paths ["missing.clj"]}
              {:execution/worktree-path dir})]
       (is (true? (:passed? r)))
-      (is (str/includes? (-> r :warnings first :message) "no readable after-content")))))
+      (is (str/includes? (-> r :warnings first :message) "no readable content before or after")))))
 
 (deftest ^{:stratum 0} test-a-worktree-that-is-not-a-git-repository-denies
   (testing "given the gate as registered on a worktree that is not a git repository → denied with the unfinished error"
@@ -179,6 +179,23 @@
       (finally
         (fs/set-posix-file-permissions locked "rwxr-xr-x")
         (fs/delete-tree dir)))))
+
+(deftest ^{:stratum 0} test-a-change-with-content-before-or-after-is-checked
+  (testing "given the only change, a producer deleted while a consumer still calls it → denied with a stale reference, not skipped"
+    (let [dir (temp-git-repo {"src/producer.clj" "(ns producer)\n(defn read-ledger [] {:skipped 0})\n"
+                              "src/report.clj"   "(ns report (:require [producer :as p]))\n(defn n [] (p/read-ledger))\n"})]
+      (try
+        (fs/delete (fs/path dir "src/producer.clj"))
+        (let [r ((:check (registry/get-gate :stale-references)) {} {:execution/worktree-path dir})]
+          (is (false? (:passed? r)))
+          (is (= [:stale-reference] (mapv :type (:errors r)))))
+        (finally (fs/delete-tree dir)))))
+  (testing "given the only change, a new file the base lacks → passed with no skip warning"
+    (let [dir (temp-git-repo {"src/report.clj" "(ns report)\n"})]
+      (try
+        (spit (str (fs/path dir "src/added.clj")) "(ns added)\n(defn f [] 1)\n")
+        (is (= {:passed? true} ((:check (registry/get-gate :stale-references)) {} {:execution/worktree-path dir})))
+        (finally (fs/delete-tree dir))))))
 
 (deftest ^{:stratum 0} check-does-not-open-a-fifo
   (testing "given an untracked link to a FIFO in the worktree → the gate
