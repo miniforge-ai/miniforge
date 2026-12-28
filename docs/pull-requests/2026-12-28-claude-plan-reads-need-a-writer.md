@@ -23,7 +23,7 @@ workflow's tier, degradation mode and SLI measurements.
 - The plan's task described tests such as "`:outcome/tier` is projected when present in workflow-state". Nothing
   outside tests puts `:workflow/tier`, `:workflow/degradation-mode` or `:workflow/sli-measurements` on a workflow
   state.
-- The first review applied the #3604 rule and blocked the three reads. It named the keys and said it found no writer.
+- The first review applied the #3604 rule and blocked the three reads.
 - The implementer then read the values only from a caller's options. The second review blocked that change because
   the plan's criteria asked for workflow-state.
 - The implementer restored the workflow-state reads. The third review and the run-level review approved them, and
@@ -33,8 +33,7 @@ workflow's tier, degradation mode and SLI measurements.
   build the workflow state by hand.
 
 The rule held in one review and gave way in the next two because the plan required the read. The planner prompt had
-no matching instruction. Its own exploration had looked for the workflow state's reliability fields, and it still
-wrote the reads into the plan.
+no matching instruction, so nothing asked the planner to check for a writer before it wrote the criterion.
 
 ## Changes in Detail
 
