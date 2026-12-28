@@ -72,6 +72,8 @@
   [artifact ctx]
   (let [worktree (get ctx :execution/worktree-path)
         files (:code/files artifact)
+        ;; After a probe that gives no answer no other read runs; the
+        ;; check's result is then replaced by `failing-closed`'s denial.
         git-ok? (and worktree (some? (repo/git ctx worktree #{0} "rev-parse" "--git-dir")))
         artifact-paths (or (seq (keep :path files)) (:code/file-paths artifact))
         base (when git-ok? (repo/change-base worktree artifact ctx))
@@ -139,11 +141,6 @@
       {:passed? true
        :warnings [{:type :stale-references-skipped
                    :message (messages/t :stale-references/no-worktree)}]}
-
-      (not git-ok?)
-      {:passed? true
-       :warnings [{:type :stale-references-skipped
-                   :message (messages/t :stale-references/git-unavailable)}]}
 
       (empty? after-of)
       {:passed? true
