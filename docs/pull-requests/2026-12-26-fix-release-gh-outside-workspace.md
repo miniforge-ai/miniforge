@@ -211,15 +211,16 @@ repository to the reuse lookup, and a new test checks it.
 
 ### Size
 
-`bb pr-budget` counts 637 reportable lines against PR #3496's head, over
+`bb pr-budget` counts 651 reportable lines against PR #3496's head, over
 its 600 line limit. The PR counted 578 before the merge with main, and
 607 before the review of 5260c0d069, whose two fixes add 30, 24 of them
 tests. The merge adds 15: 14 in `sandbox.clj`, where this PR's sandbox gh path
 takes main's choice of PR by origin's push repository, and 1 in
 `git.clj`, whose `open-pr-lookup`, which this PR removes, has one more
-docstring line on main. The test of that reuse adds 14.
+docstring line on main. The test of that reuse adds 14. The review of
+8bc642c0c0 adds 14, 6 of them tests.
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 29 lines adapt to main's choice of PR by push repository; 30 fix review findings.
+MINIFORGE_PR_BUDGET_OVERRIDE: 29 lines adapt to main's choice of PR by push repository; 44 fix review findings.
 
 ## Deployment Plan
 
