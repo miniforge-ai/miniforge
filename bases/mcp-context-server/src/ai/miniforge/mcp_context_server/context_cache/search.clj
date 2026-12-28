@@ -18,9 +18,10 @@
 (ns ai.miniforge.mcp-context-server.context-cache.search
   "Grep and glob over the context cache and source-root. Glob
    returns the cached paths that match plus any further matches a walk of
-   source-root finds. Grep searches the cached files and, with ripgrep, the
-   others, caching the files new to it whose matches it returns. Both record
-   misses for what the cache lacked."
+   source-root finds. Grep searches with ripgrep, given a cached file's text
+   unless the file on disk is known to be as new, and caches the files new
+   to it whose matches it returns. Both record misses for what the cache
+   lacked."
   (:require [ai.miniforge.mcp-context-server.context-cache.read-write :as read-write]
             [ai.miniforge.mcp-context-server.context-cache.state :as state]
             [ai.miniforge.mcp-context-server.context-cache.text :as text]
@@ -34,6 +35,11 @@
   "Most matching lines one context_grep call returns, as an agent cannot
    read thousands; past this many, the response says how many there were."
   250)
+
+(def ^{:stratum 0} rg-names-per-call
+  "Most file names one ripgrep call is given, which keeps its command line
+   inside the 32,767 characters Windows allows."
+  100)
 
 ;; Grep helpers: file selection and ripgrep
 (defn- ^{:stratum 0} canonical-path
@@ -58,35 +64,12 @@
   (let [rank (juxt (comp read-write/cache-stale? key) #(not= target-path (key %)) (comp count key) key)]
     (first (sort-by rank entries))))
 
-(defn- ^{:stratum 0} cache-searchable?
-  "Whether Java's regex engine finds in cached text what ripgrep would for
-   `pattern-str`: Java must compile it (ripgrep reads some patterns Java
-   rejects, such as `(?P<name>...)`), and it must hold no POSIX class such
-   as `[:digit:]`, which Java reads as its characters, nor turn on
-   case-insensitive matching (`(?i)`), as Java folds `İ` and `ı` to `i`."
-  [pattern-str]
-  (and (string? pattern-str)
-       (not (re-find #"\[:\^?[a-z]+:\]" pattern-str))
-       (not (re-find #"\(\?[a-zA-Z]*i" pattern-str))
-       (try
-         (some? (text/compile-pattern pattern-str))
-         (catch java.util.regex.PatternSyntaxException _e false))))
-
 (defn- ^{:stratum 0} search-place
-  "How a search reads the file cached as `path`: :cache, its cached text
-   with Java, when `searchable?` and `read-write/cache-stale?` is false;
-   :disk, by name with ripgrep, when `read-write/disk-current?`; else
-   :pipe, its cached text with ripgrep."
-  [searchable? [path _]]
-  (cond (and searchable? (not (read-write/cache-stale? path))) :cache
-        (read-write/disk-current? path)                         :disk
-        :else                                                   :pipe))
-
-(defn- ^{:stratum 0} search-cached-files
-  "Grep across a map of {path → content} for a pattern.
-   Returns a flat vector of grep result maps."
-  [files-map pattern-str]
-  (into [] (mapcat (fn [[path content]] (text/grep-file path content pattern-str))) files-map))
+  "How ripgrep reads the file cached as `path`: :disk, by its name, when
+   `read-write/disk-current?`, as the file then holds the cached text or
+   newer; else :pipe, its cached text on stdin."
+  [[path _]]
+  (if (read-write/disk-current? path) :disk :pipe))
 
 (defn- ^{:stratum 0} rg-match
   "One line of `rg --null -n` output as {:path :line-number :text}: the
@@ -99,6 +82,13 @@
         path                 (str/replace-first file-part #"^\./" "")]
     (when (and line-number text)
       {:path path :line-number line-number :text text})))
+
+(defn- ^{:stratum 0} as-named
+  "`results` with each path as `names` gave it, since `rg-match` drops a
+   leading `./`."
+  [names results]
+  (let [given (into {} (map (juxt #(str/replace-first % #"^\./" "") identity)) names)]
+    (map #(update % :path (fn [path] (get given path path))) results)))
 
 (defn ^{:stratum 0} shell-glob
   "Fall back to filesystem glob by walking source-root.
@@ -146,13 +136,15 @@
    follows `-e` and paths `--`, so none is read as a flag (`--pre=<cmd>`
    runs a program); paths outside source-root are dropped, and with none
    rg is not run, as it would read stdin. `-H` names the file of a one-file
-   search, `--null` ends a name with NUL so a colon in it is kept, and
-   `--crlf` ends a line before CR LF. Returns `rg-match` maps or nil."
+   search, `--null` ends a name with NUL so a colon in it is kept,
+   `--crlf` ends a line before CR LF, and `--engine auto` gives PCRE2,
+   where rg has it, a pattern rg's own engine rejects, such as a
+   look-ahead. Returns `rg-match` maps or nil."
   [pattern-str paths glob-filter content]
   (try
     (when-let [paths (seq (cond->> paths
                             (nil? content) (filter #(state/confined-path (state/source-root) %))))]
-      (let [args (cond-> ["rg" "--no-heading" "--null" "--crlf" "-H" "-n" "-e" pattern-str]
+      (let [args (cond-> ["rg" "--no-heading" "--null" "--crlf" "--engine" "auto" "-H" "-n" "-e" pattern-str]
                    glob-filter (into ["--glob" glob-filter])
                    true        (into (cons "--" (if content ["-"] paths))))
             {:keys [out]} (apply shell/sh (concat args [:dir (state/source-root)]
@@ -211,25 +203,25 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} grep-with-union
-  "Search the files the path and glob cover: each cached file once, as
-   `search-place` says, under the name `preferred-entry` picks, and the
-   rest with ripgrep's walk, which skips hidden and git-ignored files.
-   Returns {:matches :total}: at most `max-grep-results` matches, Java's
-   first, then the rest by path and line. Caches each uncached file a
-   returned match is from, recording a miss; with no match, records one
-   miss. A path outside source-root finds nothing."
+  "Search with ripgrep the files the path and glob cover: each cached file
+   once, as `search-place` says, under the name `preferred-entry` picks,
+   and the rest with its walk, which skips hidden and git-ignored files.
+   Returns {:matches :total}: at most `max-grep-results` matches, the
+   cached files' first, each part by path and line. Caches each uncached
+   file a returned match is from, recording a miss; with no match, records
+   one miss. A path outside source-root finds nothing."
   [pattern-str target-path glob-filter]
   (if (and target-path (nil? (state/resolve-source-path target-path)))
     {:matches [] :total 0}
     (let [files   (state/cached-files)
           covered (one-name-per-file target-path (filter-cached-files files target-path glob-filter))
-          {:keys [cache disk pipe]} (group-by (partial search-place (cache-searchable? pattern-str)) covered)
+          {:keys [disk pipe]} (group-by search-place covered)
           walked  (shell-grep pattern-str [(or target-path ".")] glob-filter nil)
-          named   (shell-grep pattern-str (map key disk) nil nil)
+          named   (as-named (map key disk)
+                            (mapcat #(shell-grep pattern-str % nil nil) (partition-all rg-names-per-call (map key disk))))
           piped   (mapcat (fn [[path text]] (shell-grep pattern-str [path] nil text)) pipe)
-          cached  (search-cached-files cache pattern-str)
-          found   (sort-by (juxt :path :line-number) (concat (uncached-results walked covered) named piped))
-          all     (into cached found)
+          by-line (partial sort-by (juxt :path :line-number))
+          all     (concat (by-line (concat named piped)) (by-line (uncached-results walked covered)))
           matches (vec (take max-grep-results all))]
       (cache-new-files! (uncached-results matches files) pattern-str)
       (when (empty? all)

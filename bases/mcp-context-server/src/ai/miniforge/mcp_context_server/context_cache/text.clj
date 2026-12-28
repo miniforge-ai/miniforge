@@ -57,14 +57,6 @@
         regex (re-pattern (str "^" regex-str "$"))]
     (boolean (re-matches regex path))))
 
-(defn ^{:stratum 0} compile-pattern
-  "`pattern-str` as a Java regex whose classes cover Unicode, as ripgrep's
-   do: `\\d` matches any decimal digit, not only 0-9. Its case-insensitive
-   matching folds some letters ripgrep's does not, such as `İ` and `ı`.
-   Throws PatternSyntaxException when Java cannot compile it."
-  [pattern-str]
-  (java.util.regex.Pattern/compile pattern-str java.util.regex.Pattern/UNICODE_CHARACTER_CLASS))
-
 (defn ^{:stratum 0} format-grep-results
   "Format grep results as path:line:text lines."
   [results]
@@ -83,25 +75,6 @@
        count))
 
 ;------------------------------------------------------------------------------ Layer 1
-
-(defn ^{:stratum 1} grep-file
-  "Search a file's content for a regex pattern, compiled by
-   `compile-pattern`, a line at a time as ripgrep reads lines with
-   `--crlf`: a line ends before CR LF or LF, a blank line at the end of
-   the file is a line, and the newline that ends the last line starts
-   none. Returns vector of {:path :line-number :text} for matching lines."
-  [path content pattern-str]
-  (try
-    (let [pattern (compile-pattern pattern-str)
-          parts   (str/split content #"\r?\n" -1)
-          lines   (cond-> parts (= "" (peek parts)) pop)]
-      (->> lines
-           (map-indexed (fn [idx line]
-                          (when (re-find pattern line)
-                            {:path path :line-number (inc idx) :text line})))
-           (filter some?)
-           vec))
-    (catch Exception _e [])))
 
 (defn ^{:stratum 1} estimate-tokens
   "Estimate token count from a string (~4 chars per token)."

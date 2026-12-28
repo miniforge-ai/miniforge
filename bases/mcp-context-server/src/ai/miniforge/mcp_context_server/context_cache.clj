@@ -90,10 +90,6 @@
   "Alias of `text/glob-matches?`."
   text/glob-matches?)
 
-(def ^{:stratum 0} grep-file
-  "Alias of `text/grep-file`."
-  text/grep-file)
-
 (def ^{:stratum 0} load-cache!
   "Alias of `read-write/load-cache!`."
   read-write/load-cache!)

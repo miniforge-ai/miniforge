@@ -90,21 +90,6 @@
   (testing "dots are literal"
     (is (not (cache/glob-matches? "src/*.clj" "src/corexclj")))))
 
-(deftest ^{:stratum 0} grep-file-test
-  (let [content "(ns core)\n\n(defn greet [name]\n  (str \"Hello, \" name))"]
-
-    (testing "finds matching lines with line numbers"
-      (let [results (cache/grep-file "src/core.clj" content "defn")]
-        (is (= 1 (count results)))
-        (is (= 3 (:line-number (first results))))
-        (is (= "src/core.clj" (:path (first results))))))
-
-    (testing "returns empty on no match"
-      (is (empty? (cache/grep-file "src/core.clj" content "zzz_nonexistent"))))
-
-    (testing "returns empty on invalid regex"
-      (is (empty? (cache/grep-file "src/core.clj" content "[invalid"))))))
-
 (deftest ^{:stratum 0} format-grep-results-test
   (testing "formats as path:line:text"
     (is (= "a.clj:1:hello\nb.clj:5:world"
@@ -251,18 +236,14 @@
   "What context_grep's reply holds when nothing matched."
   #"[Nn]o matches")
 
-(def ^{:stratum 0} blank-line
-  "The pattern that matches an empty line."
-  "^$")
-
 (defn ^{:stratum 0} first-line-match
   "The line context_grep returns for `text` on the first line of `path`."
   [path text]
   (str path ":1:" text))
 
 (def ^{:stratum 0} cache-and-disk-cases
-  "Name, content and first-line pattern of files ripgrep and Java read alike
-   only as the cache sets Java up: a non-ASCII digit, CR LF, a colon in a name."
+  "Name, content and first-line pattern of files whose first line a search
+   finds on disk and in the cache: a non-ASCII digit, CR LF, a colon in a name."
   [["src/digit.clj" "(:task/key \u0663)\n" "key \\d"]
    ["src/crlf.clj" "(:task/key m)\r\n" "key m\\)$"]
    ["src/a:b.clj" "(:task/key m)\n" ":task/key"]])
@@ -317,14 +298,6 @@
            :mtimes {reader-file early-mtime
                     dot-name    (.lastModified (io/file dir reader-file))})
     dot-name))
-
-(deftest ^{:stratum 1} grep-file-reads-lines-as-ripgrep-does-test
-  (testing "given blank lines at the end of a file → each is a line, and the final newline starts none"
-    (is (= [{:path reader-file :line-number 2 :text ""}
-            {:path reader-file :line-number 3 :text ""}]
-           (cache/grep-file reader-file "(ns core)\n\n\n" blank-line))))
-  (testing "given an empty file → it has no line to match"
-    (is (empty? (cache/grep-file reader-file "" blank-line)))))
 
 (deftest ^{:stratum 1} handle-context-grep-no-match-test
   (testing "returns no matches message"
@@ -693,10 +666,12 @@
                :files {reader-file other-read} :mtimes {reader-file early-mtime})
         (is (= [(first-line-match reader-file key-read)] (grep-lines {})))))))
 
-(deftest ^{:stratum 2} handle-context-grep-repeats-a-pattern-only-ripgrep-reads-test
+(deftest ^{:stratum 2} handle-context-grep-repeats-a-pattern-java-reads-otherwise-test
   (doseq [[pattern java-reading] [["(?P<key>:task/key)" "rejects"]
-                                  ["^[[:punct:]]" "reads as other characters"]]]
-    (testing (str "given a pattern ripgrep reads and Java's regex engine " java-reading
+                                  ["^[[:punct:]]" "reads as other characters"]
+                                  ["\\<task/" "reads as `<task/`"]
+                                  [":task(?=/key)" "reads, and ripgrep's own engine rejects"]]]
+    (testing (str "given " pattern ", which Java's regex engine " java-reading
                   " → a repeated search finds the file the first one cached")
       (cache/reset-state!)
       (with-source-root
@@ -723,10 +698,10 @@
           (is (= expected (grep-lines args))))))))
 
 (deftest ^{:stratum 2} handle-context-grep-finds-a-cached-file-the-walk-skips-test
-  (doseq [[given pattern on-disk cached mtime]
-          [["a pattern only ripgrep reads" "(?i):TASK/KEY" key-read key-read :disk]
-           ["a copy recorded before the file changed" key-pattern key-read other-read early-mtime]
-           ["text only the cache holds, and a pattern only ripgrep reads" "(?i):TASK/KEY" nil key-read nil]]]
+  (doseq [[given on-disk cached mtime]
+          [["a copy as new as the file" key-read key-read :disk]
+           ["a copy recorded before the file changed" key-read other-read early-mtime]
+           ["text only the cache holds" nil key-read nil]]]
     (testing (str "given a cached hidden file, " given " → a search finds its line")
       (cache/reset-state!)
       (with-source-root
@@ -734,21 +709,21 @@
           (some->> on-disk (spit-file dir hidden-file))
           (swap! cache/cache-state assoc :files {hidden-file cached}
                  :mtimes (cond-> {} mtime (assoc hidden-file (if (= :disk mtime) (.lastModified (io/file dir hidden-file)) mtime))))
-          (is (= [(first-line-match hidden-file key-read)] (grep-lines {"pattern" pattern}))))))))
+          (is (= [(first-line-match hidden-file key-read)] (grep-lines {}))))))))
 
 (deftest ^{:stratum 2} handle-context-grep-finds-a-line-on-disk-and-in-the-cache-test
   (doseq [[file content pattern] cache-and-disk-cases]
-    (testing (str "given " file " → its first line is found on disk, then in the cache")
+    (testing (str "given " file " → its first line is found before and after the file is cached")
       (cache/reset-state!)
       (with-source-root
         (fn [dir]
           (let [args     {"pattern" pattern}
                 expected [(first-line-match file (first (str/split-lines content)))]]
             (spit-file dir file content)
-            (is (= expected (grep-lines args)) "searched on disk")
+            (is (= expected (grep-lines args)) "searched uncached")
             (is (contains? (:files @cache/cache-state) file)
                 "the first search cached the file")
-            (is (= expected (grep-lines args)) "searched in the cache")))))))
+            (is (= expected (grep-lines args)) "searched cached")))))))
 
 (deftest ^{:stratum 2} handle-context-grep-of-a-binary-file-test
   (testing "given a path naming a binary file → no matches, not ripgrep's note that it matched"
@@ -759,7 +734,7 @@
                                                                        "path"    binary-file}))))))))
 
 (deftest ^{:stratum 2} handle-context-grep-without-a-pattern-test
-  (testing "given no pattern → no matches, as before the cache was checked for Java patterns"
+  (testing "given no pattern → no matches"
     (with-source-root
       (fn [dir]
         (spit-file dir reader-file key-read)
