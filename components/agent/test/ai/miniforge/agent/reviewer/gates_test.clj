@@ -111,7 +111,7 @@
   ;; instead of silently degrading observability.
   (testing "CustomGate result: gate-id resolved from result's :gate/id"
     (let [gate (loop/custom-gate :my-custom :policy
-                 (fn [_ _] (loop/pass-result :my-custom :policy)))
+                                 (fn [_ _] (loop/pass-result :my-custom :policy)))
           result (loop/check-gate gate {} {})
           fb (gates/gate-result->feedback gate result)]
       (is (= :my-custom (:gate-id fb)))
@@ -208,7 +208,7 @@
 
   (testing "CustomGate's :id wins over the synthetic :gate-<idx> fallback"
     (let [gate (loop/custom-gate :my-custom :policy
-                 (fn [_ _] (loop/pass-result :my-custom :policy)))
+                                 (fn [_ _] (loop/pass-result :my-custom :policy)))
           fb   (gates/create-exception-feedback gate 7 (RuntimeException. "x") 1)]
       (is (= :my-custom (:gate-id fb)))))
 

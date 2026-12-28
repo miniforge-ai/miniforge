@@ -106,13 +106,12 @@
 (defn- error-response
   [status resp]
   (http/error-response status resp
-    {:rate-limited   (msg/t :gitlab/rate-limited)
-     :request-failed (fn [s e] (msg/t :gitlab/request-failed {:status s :error e}))}))
+                       {:rate-limited   (msg/t :gitlab/rate-limited)
+                        :request-failed (fn [s e] (msg/t :gitlab/request-failed {:status s :error e}))}))
 
 (defn- do-request
   [url headers query-params]
   (http/do-request url headers query-params error-response))
-
 
 (defn- response-records
   [resp]

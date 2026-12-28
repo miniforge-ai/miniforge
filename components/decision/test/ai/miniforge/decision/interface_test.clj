@@ -171,9 +171,9 @@
                                              (random-uuid) "x" {:type :approval})
                                             :proposal :decision-class)))
     (is (= :implementation-pattern-choice
-                                        (-> (decision/create-control-plane-checkpoint
-                                             (random-uuid) "x" {:type :choice})
-                                            :proposal :decision-class)))
+           (-> (decision/create-control-plane-checkpoint
+                (random-uuid) "x" {:type :choice})
+               :proposal :decision-class)))
     (is (= :request-for-input           (-> (decision/create-control-plane-checkpoint
                                              (random-uuid) "x" {:type :input})
                                             :proposal :decision-class)))
@@ -181,9 +181,9 @@
                                              (random-uuid) "x" {:type :confirmation})
                                             :proposal :decision-class)))
     (is (= :implementation-pattern-choice
-                                        (-> (decision/create-control-plane-checkpoint
-                                             (random-uuid) "x" {:type :weird-type})
-                                            :proposal :decision-class)))))
+           (-> (decision/create-control-plane-checkpoint
+                (random-uuid) "x" {:type :weird-type})
+               :proposal :decision-class)))))
 
 (deftest ^{:stratum 0} cp-checkpoint-uncertainty-includes-confidence-when-given-test
   (testing "agent-confidence is attached only when supplied"

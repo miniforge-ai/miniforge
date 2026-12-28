@@ -276,13 +276,13 @@
                                     :focused-pane 0}))
           ;; Simulate the reload-workflow-detail effect completing
           detail (persistence/detail-from-events sample-wf-id
-                                                  [sample-started-event
-                                                   sample-phase-started-event
-                                                   sample-agent-status-event
-                                                   sample-phase-completed-event])
+                                                 [sample-started-event
+                                                  sample-phase-started-event
+                                                  sample-agent-status-event
+                                                  sample-phase-completed-event])
           updated (update/update-model model
-                    [:msg/workflow-detail-loaded
-                     {:workflow-id sample-wf-id :detail detail}])]
+                                       [:msg/workflow-detail-loaded
+                                        {:workflow-id sample-wf-id :detail detail}])]
       (is (= 1 (count (get-in updated [:detail :phases])))
           "detail should have merged phases from loaded data")
       (is (= :analyze (:phase (first (get-in updated [:detail :phases]))))))))

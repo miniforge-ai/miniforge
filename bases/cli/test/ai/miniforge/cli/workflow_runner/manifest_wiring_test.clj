@@ -38,13 +38,13 @@
   [calls]
   (let [heartbeat-handle :mock-heartbeat-handle]
     {'init-active      (fn [wid] (swap! calls conj [:init-active wid])
-                          {:workflow_id wid :status :active})
+                         {:workflow_id wid :status :active})
      'save-manifest!   (fn [dir m] (swap! calls conj [:save dir m]))
      'load-manifest    (fn [dir]
                          (swap! calls conj [:load dir])
                          {:workflow_id :w :status :active})
      'mark-terminal    (fn [m status] (swap! calls conj [:mark-terminal status])
-                          (assoc m :status status))
+                         (assoc m :status status))
      'start-heartbeat! (fn [dir]
                          (swap! calls conj [:start-heartbeat dir])
                          heartbeat-handle)

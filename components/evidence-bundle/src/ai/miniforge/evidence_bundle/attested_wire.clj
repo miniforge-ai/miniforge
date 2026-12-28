@@ -33,7 +33,7 @@
 (defn ^{:stratum 2} prepared [candidate fields sealed-at]
   (when (and (inst? sealed-at)
              (not-any? #(contains? candidate %) [:record/binding :evidence/content-hash
-                                                  :evidence/sealed-at :compliance/created-at])
+                                                 :evidence/sealed-at :compliance/created-at])
              (not-any? #(contains? candidate %) (keys fields)))
     (let [input (merge candidate fields)]
       (when (and (:valid? (canonical/validate-with-exception-handling input)) (vector-sequences? input))

@@ -49,12 +49,12 @@
   [logger workflow-id duration-ms summary]
   (let [event (etl-completed-event workflow-id duration-ms summary)]
     (log/info logger :etl :etl/completed
-             {:message (:message event)
-              :data (dissoc event :message)})))
+              {:message (:message event)
+               :data (dissoc event :message)})))
 
 (defn emit-etl-failed
   [logger workflow-id failure-stage failure-reason & [error-details]]
   (let [event (etl-failed-event workflow-id failure-stage failure-reason error-details)]
     (log/error logger :etl :etl/failed
-              {:message (:message event)
-               :data (dissoc event :message)})))
+               {:message (:message event)
+                :data (dissoc event :message)})))

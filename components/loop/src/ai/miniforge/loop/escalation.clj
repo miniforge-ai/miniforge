@@ -112,7 +112,7 @@
   (str (messages/t :escalation/context-header {:iteration iteration}) "\n\n"
        (messages/t :escalation/errors-label) "\n"
        (str/join "\n"
-         (map-indexed format-error-entry errors))
+                 (map-indexed format-error-entry errors))
        "\n\n"
        (messages/t :escalation/last-attempt-label) "\n"
        (if-let [content (:artifact/content artifact)]
@@ -223,11 +223,11 @@
     (case (:type user-response)
       :abort
       {:action :abort}
-      
+
       :hints
       {:action :continue
        :hints (:content user-response)}
-      
+
       ;; Default to abort if unknown response
       {:action :abort})))
 

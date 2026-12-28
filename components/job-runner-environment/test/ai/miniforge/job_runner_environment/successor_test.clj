@@ -69,7 +69,7 @@
 
 (defn- ^{:stratum 0} hosted-options [options original]
   (assoc options :load-workflow identity :placement! (fn [& _] original) :run-placed! (constantly :failed)
-                 :recover-plan! (fn [& _] original) :continuation-plan! (constantly nil) :continuation-ports! (constantly nil)))
+         :recover-plan! (fn [& _] original) :continuation-plan! (constantly nil) :continuation-ports! (constantly nil)))
 
 (defn- ^{:stratum 0} drive! [options run-id recovery? entered outcomes]
   (let [instance (hosted/environment-runner options (StringReader. "{:concurrency 1 :capacity 2 :shutdown-wait-ms 10000}"))
@@ -157,8 +157,8 @@
             source ((:supervised-placement! authority) run-id 1)
             id (:placement/id source) old-binding (:placement/binding source) checkpoint (first @evidence)
             next-plan (assoc original :attempt 2 :prompt "Continue accepted fixture"
-                                      :provision-grant (replacement-grant! root acting provision-grant)
-                                      :spend-grant (replacement-grant! root acting spend-grant))
+                             :provision-grant (replacement-grant! root acting provision-grant)
+                             :spend-grant (replacement-grant! root acting spend-grant))
             observed (atom nil) restorations (atom 0) launches (atom 0)
             sessions (atom 0) started (atom nil) handoffs (atom [])
             ports {:read-accepted! (:read-accepted! accepted) :read-checkpoint! (constantly (:checkpoint/workflow checkpoint))
@@ -170,14 +170,14 @@
                        (when (= 2 @restorations) (reset! observed nil))
                        (= "accepted fixture" (env/read-file controller actor lease "/work/checkpoint.txt")))
             runtime (assoc base :authority authority
-                                   :continuation-plan! (fn [_ id _ _ _ retained handoff]
-                                                         (swap! handoffs conj handoff)
-                                                         (is (= run-id id))
-                                                         (is (= checkpoint (:checkpoint/candidate retained)))
-                                                         next-plan)
-                                   :continuation-ports! (fn [_ _] {:ports ports :restore! restore!}))
+                           :continuation-plan! (fn [_ id _ _ _ retained handoff]
+                                                 (swap! handoffs conj handoff)
+                                                 (is (= run-id id))
+                                                 (is (= checkpoint (:checkpoint/candidate retained)))
+                                                 next-plan)
+                           :continuation-ports! (fn [_ _] {:ports ports :restore! restore!}))
             recover! #(supervisor/recover! runtime (constantly nil) (partial hosted/recover-placement! environment authority)
-                                            (constantly {:fixture/workflow true}) run-id {} {} 1)]
+                                           (constantly {:fixture/workflow true}) run-id {} {} 1)]
         (with-redefs [launch/start-worker! (fn [_ _ lease successor-id binding _]
                                              (swap! launches inc)
                                              (is (= "accepted fixture" (env/read-file environment acting lease "/work/checkpoint.txt")))

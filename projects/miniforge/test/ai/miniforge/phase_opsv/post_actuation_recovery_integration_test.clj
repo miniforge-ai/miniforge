@@ -58,9 +58,9 @@
     (is (= (count published-events)
            (get-in @(:event-stream detached) [:sequence-numbers (:execution/id detached)])))
     (is (anomaly/anomaly? (terminal/recovery-output
-                          (assoc-in detached [:execution/input :opsv/terminal-snapshot] "corrupt")))))
+                           (assoc-in detached [:execution/input :opsv/terminal-snapshot] "corrupt")))))
   (is (anomaly/anomaly? (terminal/recovery-output
-                        (dissoc completed :opsv/evidence-assembly-store :event-stream)))))
+                         (dissoc completed :opsv/evidence-assembly-store :event-stream)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -97,7 +97,7 @@
     (is (= :error (get-in completed [:phase :result :status])))
     (is (= failure (get-in completed [:execution/input checkpoint/snapshot-key])))
     (is (map? (get-in completed [:phase :result :output :anomaly/data :opsv/phase-output
-                                :opsv/actuation-record])))
+                                 :opsv/actuation-record])))
     (f/assert-blocked-transform completed)
     (is (= 1 @calls))))
 

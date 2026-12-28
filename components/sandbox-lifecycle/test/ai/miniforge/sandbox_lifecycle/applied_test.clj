@@ -40,8 +40,8 @@
               {:name name :id (apply str (repeat 64 id))
                :requests budget :limits budget :quota-us quota :period-us 100000 :memory-bytes memory})]
     [approved {:scope scope :containers [(row :workload "a" workspace 30000 335544320)
-                                        (row :api "b" service 10000 100663296)
-                                        (row :db "c" service 10000 100663296)]}]))
+                                         (row :api "b" service 10000 100663296)
+                                         (row :db "c" service 10000 100663296)]}]))
 
 ;------------------------------------------------------------------------------ Layer 2
 

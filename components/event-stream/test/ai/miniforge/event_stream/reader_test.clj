@@ -42,13 +42,13 @@
   (testing "string keys starting with ~: become keywords"
     (is (= {:event/type :workflow/started}
            (reader/strip-transit-prefix
-             {"~:event/type" "~:workflow/started"})))))
+            {"~:event/type" "~:workflow/started"})))))
 
 (deftest ^{:stratum 0} strip-transit-prefix-nested-walk-test
   (testing "walks into nested maps and vectors"
     (is (= {:a [:b {:c :d}]}
            (reader/strip-transit-prefix
-             {"~:a" ["~:b" {"~:c" "~:d"}]})))))
+            {"~:a" ["~:b" {"~:c" "~:d"}]})))))
 
 (deftest ^{:stratum 0} strip-transit-prefix-uuid-instant-test
   (testing "~u and ~t prefixes strip the 2-char prefix"
@@ -66,8 +66,8 @@
 (deftest ^{:stratum 0} read-workflow-events-missing-dir-returns-nil-test
   (testing "non-existent directory → nil (no throw)"
     (is (nil? (reader/read-workflow-events
-                (io/file (System/getProperty "java.io.tmpdir")
-                         (str "mf-reader-test-missing-" (random-uuid))))))))
+               (io/file (System/getProperty "java.io.tmpdir")
+                        (str "mf-reader-test-missing-" (random-uuid))))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

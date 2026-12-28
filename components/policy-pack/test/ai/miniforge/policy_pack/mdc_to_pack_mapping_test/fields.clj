@@ -76,9 +76,9 @@
   (when body
     (let [lines (str/split-lines body)
           start-idx (some (fn [[i line]]
-                           (when (re-matches #"(?i)^##\s+Agent\s+behavior.*" line)
-                             i))
-                         (map-indexed vector lines))]
+                            (when (re-matches #"(?i)^##\s+Agent\s+behavior.*" line)
+                              i))
+                          (map-indexed vector lines))]
       (when start-idx
         (let [rest-lines (drop (inc start-idx) lines)
               content-lines (take-while

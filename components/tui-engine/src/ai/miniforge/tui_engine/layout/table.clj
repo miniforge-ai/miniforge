@@ -113,12 +113,12 @@
    - :selected-fg, :selected-bg - Selected row style
    - :separator-fg - Separator line color (defaults to header-fg)"
   [[cols rows] & [{:keys [columns data selected-row offset
-                           header-fg header-bg row-fg row-bg
-                           selected-fg selected-bg separator-fg]
-                    :or {header-fg :cyan header-bg :default
-                         row-fg :default row-bg :default
-                         selected-fg :white selected-bg :blue
-                         offset 0}}]]
+                          header-fg header-bg row-fg row-bg
+                          selected-fg selected-bg separator-fg]
+                   :or {header-fg :cyan header-bg :default
+                        row-fg :default row-bg :default
+                        selected-fg :white selected-bg :blue
+                        offset 0}}]]
   (let [col-widths (compute-col-widths columns cols)
         buffer (buf/make-buffer [cols rows])
         buffer (render-header-row buffer columns col-widths header-fg header-bg)
@@ -141,8 +141,8 @@
    padding: [top right bottom left] or single int for all sides."
   [[cols rows] padding content-fn]
   (let [[pt pr pb pl] (if (vector? padding)
-                         padding
-                         [padding padding padding padding])
+                        padding
+                        [padding padding padding padding])
         inner-cols (max 0 (- cols pl pr))
         inner-rows (max 0 (- rows pt pb))
         inner-buf (content-fn [inner-cols inner-rows])

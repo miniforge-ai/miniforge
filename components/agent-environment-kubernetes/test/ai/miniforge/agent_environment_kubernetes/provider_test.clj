@@ -323,7 +323,7 @@
                                      json/generate-string))
                         namespace)
             pod-result (fx/result 0 (json/generate-string
-                                    (cond-> pod (= :pod terminating) (assoc-in [:metadata :deletionTimestamp] stamp))))
+                                     (cond-> pod (= :pod terminating) (assoc-in [:metadata :deletionTimestamp] stamp))))
             p (provider (atom []) (into [[["get" "namespace"] ns-result] [["get" "pod"] pod-result]] healthy))]
         (is (= {:observed/uid (:target/uid fx/target)
                 :observed/generation fx/generation :observed/ready? false}

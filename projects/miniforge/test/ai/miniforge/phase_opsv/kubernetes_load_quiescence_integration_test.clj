@@ -23,7 +23,7 @@
 
 (defn- ^{:stratum 0} check-missing-or-foreign [{:keys [pod] :as fixture}]
   (let [[missing calls] (fixtures/observe-response fixture
-                         (wire/completed (wire/response "{}" {:status 404})))
+                                                   (wire/completed (wire/response "{}" {:status 404})))
         [foreign _] (fixtures/observe fixture (assoc-in pod ["metadata" "uid"] "foreign-uid"))]
     (is (anomaly/anomaly? missing))
     (is (anomaly/anomaly? foreign))
@@ -47,8 +47,8 @@
   (let [terminal (fixtures/terminated-pod pod)]
     (doseq [reason ["Completed" "Error" "OOMKilled"]]
       (check-observation fixture (-> terminal
-                                    (assoc-in ["status" "phase"] "Failed")
-                                    (assoc-in (conj termination-path "reason") reason)) :terminated))
+                                     (assoc-in ["status" "phase"] "Failed")
+                                     (assoc-in (conj termination-path "reason") reason)) :terminated))
     (check-observation fixture terminal :terminated)))
 
 (defn- ^{:stratum 1} check-unknown-status [{:keys [pod] :as fixture}]
@@ -93,10 +93,10 @@
 (defn- ^{:stratum 1} check-fresh-state [{:keys [pod record] :as fixture}]
   (check-observation fixture (fixtures/terminated-pod pod) :terminated)
   (check-observation fixture
-    (-> pod (update "spec" dissoc "schedulingGates")
-        (assoc-in ["spec" "activeDeadlineSeconds"] 1)
-        (assoc-in ["metadata" "deletionTimestamp"] "2026-11-08T01:02:00Z")
-        (assoc-in ["status" "phase"] "Failed")) :unresolved)
+                     (-> pod (update "spec" dissoc "schedulingGates")
+                         (assoc-in ["spec" "activeDeadlineSeconds"] 1)
+                         (assoc-in ["metadata" "deletionTimestamp"] "2026-11-08T01:02:00Z")
+                         (assoc-in ["status" "phase"] "Failed")) :unresolved)
   (ownership/replace-record! fixture (assoc record :effect/state :unknown-outcome))
   (let [[result calls] (fixtures/observe fixture (fixtures/terminated-pod pod))]
     (is (= :conflict (:anomaly/type result)))

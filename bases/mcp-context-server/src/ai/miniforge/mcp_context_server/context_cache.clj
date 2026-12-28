@@ -129,16 +129,16 @@
    or a no-matches message when there are none."
   [{:keys [matches total]}]
   (text-response
-    (cond
-      (empty? matches)
-      (msg/t :context/no-grep-matches)
+   (cond
+     (empty? matches)
+     (msg/t :context/no-grep-matches)
 
-      (< (count matches) total)
-      (str (text/format-grep-results matches) "\n"
-           (msg/t :context/grep-matches-capped {:shown (count matches) :total total}))
+     (< (count matches) total)
+     (str (text/format-grep-results matches) "\n"
+          (msg/t :context/grep-matches-capped {:shown (count matches) :total total}))
 
-      :else
-      (text/format-grep-results matches))))
+     :else
+     (text/format-grep-results matches))))
 
 ;; `handle-submit` (the artifact.edn metadata channel) removed: the artifact is
 ;; the worktree/container diff (promotion); the curator derives the summary.
@@ -162,9 +162,9 @@
   [params]
   (let [matches (search/glob-with-union (get params "pattern"))]
     (text-response
-      (if (seq matches)
-        (str/join "\n" matches)
-        (msg/t :context/no-glob-matches)))))
+     (if (seq matches)
+       (str/join "\n" matches)
+       (msg/t :context/no-glob-matches)))))
 
 (defn- ^{:stratum 1} with-write-target
   "Call `f` with the file `path` names in the worktree (write-root) and return
@@ -246,6 +246,6 @@
   "Handler for context_grep MCP tool."
   [params]
   (grep-response
-    (search/grep-with-union (get params "pattern")
-                            (get params "path")
-                            (get params "glob"))))
+   (search/grep-with-union (get params "pattern")
+                           (get params "path")
+                           (get params "glob"))))

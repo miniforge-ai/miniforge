@@ -51,8 +51,8 @@
    Built from :char-keys in key-tokens.edn.
    Single-char strings are converted to char keys for O(1) lookup."
   (into {}
-    (map (fn [[s token]] [(first s) token]))
-    (:char-keys key-tokens)))
+        (map (fn [[s token]] [(first s) token]))
+        (:char-keys key-tokens)))
 
 (def special-key-map
   "Map Lanterna event type keywords to semantic key tokens.

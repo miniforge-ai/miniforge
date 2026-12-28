@@ -33,13 +33,13 @@
 
 (defn ^{:stratum 0} utf8 [^bytes body]
   (try+
-   (str (.decode (.newDecoder StandardCharsets/UTF_8) (ByteBuffer/wrap body)))
-   (catch CharacterCodingException _ nil)))
+    (str (.decode (.newDecoder StandardCharsets/UTF_8) (ByteBuffer/wrap body)))
+    (catch CharacterCodingException _ nil)))
 
 (defn ^{:stratum 0} read-body [^InputStream body limit]
   (try+
-   (if body (.readNBytes body (int (inc limit))) (byte-array 0))
-   (catch IOException _ nil)))
+    (if body (.readNBytes body (int (inc limit))) (byte-array 0))
+    (catch IOException _ nil)))
 
 ;------------------------------------------------------------------------------ Layer 1
 

@@ -53,7 +53,7 @@
 (deftest ^{:stratum 1} false-and-empty-values-satisfy-required-bindings
   (doseq [value [false [] {} ""]]
     (let [result (report/resolve-inputs {:value (descriptor [:prev/last-phase-result :value] true)}
-                                      {:last-phase-result {:value value}} {})
+                                        {:last-phase-result {:value value}} {})
           record (first (:bindings result))]
       (is (= {:value value} (:inputs result)))
       (is (true? (:binding/required? record)))
@@ -63,7 +63,7 @@
 (deftest ^{:stratum 1} required-missing-values-return-resolution-evidence-with-the-failure
   (doseq [previous [nil {:last-phase-result {}} {:last-phase-result {:value nil}}]]
     (let [result (report/resolve-inputs {:value (descriptor [:prev/last-phase-result :value] true)
-                                       :literal "fixture"} previous {})
+                                         :literal "fixture"} previous {})
           data (:anomaly/data result)
           missing (first (filter :binding/required? (:bindings data)))]
       (is (= :invalid-input (:anomaly/type result)))
@@ -72,14 +72,14 @@
       (is (false? (:binding/resolved? missing)))
       (is (not (contains? missing :binding/value)))))
   (let [result (report/resolve-inputs {:explicit (descriptor [:prev/artifacts] false)
-                                     :legacy [:prev/artifacts]} nil {})]
+                                       :legacy [:prev/artifacts]} nil {})]
     (is (= {} (:inputs result)))
     (is (every? false? (map :binding/required? (:bindings result))))))
 
 (deftest ^{:stratum 1} required-failure-does-not-expose-other-resolved-inputs
   (let [result (report/resolve-inputs {:missing (descriptor [:prev/artifacts] true)
-                                     :alias [:prev/last-phase-result :password]}
-                                    {:last-phase-result {:password "fixture-password"}} {})
+                                       :alias [:prev/last-phase-result :password]}
+                                      {:last-phase-result {:password "fixture-password"}} {})
         records (get-in result [:anomaly/data :bindings])]
     (is (= :invalid-input (:anomaly/type result)))
     (is (not (contains? (:anomaly/data result) :inputs)))

@@ -75,7 +75,7 @@
 
 (deftest ^{:stratum 2} test-authority-date-inputs-normalize-to-instants
   (doseq [[factory key] [[active-record :authority/created-at]
-                          [stopped-record :authority/stopped-at]]]
+                         [stopped-record :authority/stopped-at]]]
     (let [record (factory (Date/from scope/now))]
       (is (= scope/now (get (codec/normalize record) key)))
       (is (= (str scope/now) (get (codec/->wire record) key))))))

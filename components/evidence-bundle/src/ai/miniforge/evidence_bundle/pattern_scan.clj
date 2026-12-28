@@ -9,11 +9,11 @@
 
 (defn ^{:stratum 0} present? [pattern value]
   (boolean
-    (or (some->> (meta value) (present? pattern))
-        (cond
-          (or (string? value) (keyword? value) (symbol? value)) (re-find pattern (str value))
-          (coll? value) (some (partial present? pattern) value)
-          :else false))))
+   (or (some->> (meta value) (present? pattern))
+       (cond
+         (or (string? value) (keyword? value) (symbol? value)) (re-find pattern (str value))
+         (coll? value) (some (partial present? pattern) value)
+         :else false))))
 
 (comment
   (present? #"example" {:value "example"}))

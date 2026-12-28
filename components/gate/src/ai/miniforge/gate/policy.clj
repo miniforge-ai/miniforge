@@ -174,7 +174,7 @@
     (catch Object e
       {:passed? false
        :errors [{:type :policy-check-error
-                  :message (msg/t :policy-pack/check-error {:message (ex-message e)})}]
+                 :message (msg/t :policy-pack/check-error {:message (ex-message e)})}]
        :warnings []
        :approval-required []})))
 

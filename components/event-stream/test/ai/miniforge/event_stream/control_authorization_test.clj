@@ -10,9 +10,9 @@
 
 (deftest ^{:stratum 0} authorization-rejects-unknown-inputs-without-throwing
   (doseq [[role target action permitted?] [[:operator :workflow :pause true]
-                                         [:unknown :workflow :pause false]
-                                         [:operator :unknown :pause false]
-                                         [:operator :workflow nil false]]]
+                                           [:unknown :workflow :pause false]
+                                           [:operator :unknown :pause false]
+                                           [:operator :workflow nil false]]]
     (let [control (events/create-control-action action {:target-type target} {:role role})
           decision #(authorization/decide events/default-roles control {:role role})
           result (events/authorize-action events/default-roles control {:role role})]
@@ -39,8 +39,8 @@
         stream (events/create-event-stream {:sinks []})
         decision (events/authorize-action roles action requester)
         result (events/execute-control-action! stream action
-                                                 #(swap! calls conj %)
-                                                 {:roles roles})]
+                                               #(swap! calls conj %)
+                                               {:roles roles})]
     (is (false? (:authorized? decision)))
     (is (= :denied (:status result)))
     (is (empty? @calls))))

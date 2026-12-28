@@ -19,8 +19,8 @@
              :heartbeat/interval-ms 10 :heartbeat/elapsed-ms elapsed
              :phase/progress-status status}
       (= :observed status) (assoc :phase/progress-count 1
-                                 :phase/last-progress-at (java.util.Date. 20)
-                                 :phase/progress-gap-ms gap))))
+                                  :phase/last-progress-at (java.util.Date. 20)
+                                  :phase/progress-gap-ms gap))))
 
 (defn- ^{:stratum 0} with-stream [operation]
   (fs/with-temp-dir [directory {:prefix "observer-heartbeat-journal-"}]
@@ -28,7 +28,7 @@
       (is (not (anomaly/anomaly? stream)))
       (when-not (anomaly/anomaly? stream)
         (try+ (operation stream)
-          (finally (events/close-current-event-stream! stream)))))))
+              (finally (events/close-current-event-stream! stream)))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

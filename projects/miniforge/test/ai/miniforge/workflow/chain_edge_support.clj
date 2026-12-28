@@ -35,14 +35,14 @@
           stream (events/create-current-event-stream {:journal-directory journal})
           opts (support/options retention stream)]
       (try+ (operation opts journal stream)
-        (finally (events/close-current-event-stream! stream))))))
+            (finally (events/close-current-event-stream! stream))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} run-definition [definition opts status calls loads]
   (with-redefs [loader/load-workflow (fn [& _]
-                                      (swap! loads conj (types (:chain/event-stream opts)))
-                                      {:workflow {}})
+                                       (swap! loads conj (types (:chain/event-stream opts)))
+                                       {:workflow {}})
                 runner/run-pipeline (partial execute calls status)]
     (workflow/run-chain definition {} opts)))
 

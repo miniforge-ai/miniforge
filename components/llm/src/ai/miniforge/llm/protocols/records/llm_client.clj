@@ -114,17 +114,17 @@
      :or {backend :codex}}]
    (when-not (contains? impl/backends backend)
      (response/throw-anomaly! :anomalies/incorrect
-                             (get impl/removed-backends backend (str "Unknown backend: " backend))
-                             {:backend backend
-                              :available (keys impl/backends)}))
+                              (get impl/removed-backends backend (str "Unknown backend: " backend))
+                              {:backend backend
+                               :available (keys impl/backends)}))
    (when-not (or (not network-access?)
                  (and (true? network-access?) (= :codex backend)))
      (response/throw-anomaly! :anomalies/incorrect
-                             (msg/t :client/network-access-invalid
-                                    {:value (pr-str network-access?)
-                                     :backend (pr-str backend)})
-                             {:backend backend
-                              :network-access? network-access?}))
+                              (msg/t :client/network-access-invalid
+                                     {:value (pr-str network-access?)
+                                      :backend (pr-str backend)})
+                              {:backend backend
+                               :network-access? network-access?}))
    (->CLIClient (cond-> {:backend backend}
                   model (assoc :model model)
                   api-key (assoc :api-key api-key)

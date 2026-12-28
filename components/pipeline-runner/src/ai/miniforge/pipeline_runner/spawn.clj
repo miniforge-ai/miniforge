@@ -75,7 +75,7 @@
      :stage/name          (:spawn/name spawn)
      :stage/family        (or (:spawn/family spawn) :ingest)
      :stage/connector-ref (or (:spawn/connector-ref spawn)
-                               (:stage/connector-ref parent-stage-def))
+                              (:stage/connector-ref parent-stage-def))
      :stage/config        (:spawn/config spawn)
      :stage/dependencies  [parent-id]
      :stage/input-datasets  []
@@ -189,6 +189,6 @@
   (with-spawns {:stage/id     (random-uuid)
                 :stage/name   "Issues"
                 :stage/config {:stage/spawn-fn :notes}}
-               {:spawn-fns {:notes (fn [records _] (map #(hash-map :spawn/name (str "Notes #" (:iid %))) records))}}
-               {:status  :completed
-                :records [{:iid 1}]}))
+    {:spawn-fns {:notes (fn [records _] (map #(hash-map :spawn/name (str "Notes #" (:iid %))) records))}}
+    {:status  :completed
+     :records [{:iid 1}]}))

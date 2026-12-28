@@ -207,7 +207,7 @@
                (= (:acting/tenant-id acting) (:environment/tenant-id request))
                (= (:acting/principal-id acting) (:environment/principal-id request)))
       (anomaly/let-ok [changed (controller/change-entry! c (lease/request-key request)
-                                                        (partial lease/abandon-expired request ((:controller/clock c))))]
+                                                         (partial lease/abandon-expired request ((:controller/clock c))))]
         (= (lease/request-digest request)
            (get-in changed [:ledger/after :entry/abandoned-placements (:environment/placement-id request)]))))))
 

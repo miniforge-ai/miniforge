@@ -49,7 +49,7 @@
      :snapshot (permissions [:sandbox/read :sandbox/create :sandbox/plan :sandbox/use])
      :checker (fn [snapshot who action object]
                 (if (and (= who principal) (= tenant (:tenant object)) (= project (:project object))
-                           (contains? (:actions snapshot) action))
+                         (contains? (:actions snapshot) action))
                   :allow :deny))
      :targets (into {:plan (assoc objects :plan-ref "orders" :plan-digest digest)}
                     (for [[kind id] objects]

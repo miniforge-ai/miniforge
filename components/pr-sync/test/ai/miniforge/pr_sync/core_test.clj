@@ -276,7 +276,7 @@
                   (fn [& args]
                     (if (= "gh" (first args))
                       {:exit 0 :out "[]" :err ""}
-                      {:exit 1 :out "" :err "wrong binary"}))]  
+                      {:exit 1 :out "" :err "wrong binary"}))]
       (let [result (core/fetch-open-prs "acme/app")]
         (is (true? (:success? result))))))
 
@@ -285,7 +285,7 @@
                   (fn [& args]
                     (if (= "glab" (first args))
                       {:exit 0 :out "[]" :err ""}
-                      {:exit 1 :out "" :err "wrong binary"}))]  
+                      {:exit 1 :out "" :err "wrong binary"}))]
       (let [result (core/fetch-open-prs "gitlab:org/proj")]
         (is (true? (:success? result)))))))
 
@@ -396,17 +396,17 @@
 (deftest ^{:stratum 0} parse-viewer-repos-page-test
   (testing "Extracts repos and pagination from GraphQL response"
     (let [parsed {:data {:viewer {:repositories
-                                   {:nodes [{:nameWithOwner "org/repo1"}
-                                            {:nameWithOwner "org/repo2"}]
-                                    :pageInfo {:hasNextPage true
-                                               :endCursor "abc123"}}}}}
+                                  {:nodes [{:nameWithOwner "org/repo1"}
+                                           {:nameWithOwner "org/repo2"}]
+                                   :pageInfo {:hasNextPage true
+                                              :endCursor "abc123"}}}}}
           result (core/parse-viewer-repos-page parsed)]
       (is (= ["org/repo1" "org/repo2"] (:repos result)))
       (is (true? (:has-next? result)))
       (is (= "abc123" (:cursor result)))))
 
   (testing "Handles empty response"
-    (let [result (core/parse-viewer-repos-page {:data {:viewer {:repositories {:nodes [] :pageInfo {}}}}})] 
+    (let [result (core/parse-viewer-repos-page {:data {:viewer {:repositories {:nodes [] :pageInfo {}}}}})]
       (is (empty? (:repos result)))
       (is (false? (:has-next? result))))))
 
@@ -437,7 +437,7 @@
                     (fn [& args]
                       (if (some #(and (string? %) (.contains ^String % "orgs/myorg")) args)
                         {:exit 0 :out api-response :err ""}
-                        {:exit 1 :out "" :err ""}))] 
+                        {:exit 1 :out "" :err ""}))]
         (let [result (core/list-org-repos {:provider :github :owner "myorg" :limit 50})]
           (is (true? (:success? result)))
           (is (= ["myorg/repo1"] (:repos result))))))))
@@ -729,7 +729,7 @@
   (testing "Respects limit parameter"
     (let [path (temp-config-path)
           api-response (str "[" (str/join ","
-                                  (map #(str "{\"full_name\":\"org/r" % "\"}") (range 10))) "]")]
+                                          (map #(str "{\"full_name\":\"org/r" % "\"}") (range 10))) "]")]
       (spit path (pr-str {:fleet {:repos []}}))
       (with-redefs [clojure.java.shell/sh
                     (fn [& _args]

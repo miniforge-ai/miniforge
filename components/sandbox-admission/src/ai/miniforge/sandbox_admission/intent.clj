@@ -67,12 +67,12 @@
   (let [identity (actor context)
         objects (select-keys (get-in context [:targets :plan]) [:project :definition :dataset])
         base {:domain :sandbox/standalone :action :sandbox/create :phase :queued
-             :operation-id (random-uuid) :task-id (random-uuid)
-             :environment-run (random-uuid) :environment-task (random-uuid)
-             :attempt 1 :correlation (random-uuid) :actor identity :request request :objects objects
-             :person (get-in snapshot [:controllers (:principal identity)])
-             :mapping-revision (:mapping-revision snapshot) :revision (:revision snapshot)
-             :digest (fingerprint identity [request objects])}
+              :operation-id (random-uuid) :task-id (random-uuid)
+              :environment-run (random-uuid) :environment-task (random-uuid)
+              :attempt 1 :correlation (random-uuid) :actor identity :request request :objects objects
+              :person (get-in snapshot [:controllers (:principal identity)])
+              :mapping-revision (:mapping-revision snapshot) :revision (:revision snapshot)
+              :digest (fingerprint identity [request objects])}
         row (cond-> base (:requested-at context) (assoc :requested-at (str (:requested-at context))))]
     (assoc row :checksum (fingerprint :immutable-record row))))
 

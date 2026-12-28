@@ -191,7 +191,7 @@
   (testing "Transition from pending to changes-requested"
     (let [pending-result (review/compute-review-status [] 1)
           changes-result (review/compute-review-status
-                           [{:author "bob" :state "CHANGES_REQUESTED"}] 1)]
+                          [{:author "bob" :state "CHANGES_REQUESTED"}] 1)]
       (is (= :pending (:status pending-result)))
       (is (= :changes-requested (:status changes-result))))))
 
@@ -199,11 +199,11 @@
   (testing "Transition from changes-requested to approved after new approval"
     (let [;; Initially bob requests changes
           cr-result (review/compute-review-status
-                      [{:author "bob" :state "CHANGES_REQUESTED"}] 1)
+                     [{:author "bob" :state "CHANGES_REQUESTED"}] 1)
           ;; Then alice approves (bob's request still present but alice is a new approver)
           approved-result (review/compute-review-status
-                            [{:author "bob" :state "CHANGES_REQUESTED"}
-                             {:author "alice" :state "APPROVED"}] 1)]
+                           [{:author "bob" :state "CHANGES_REQUESTED"}
+                            {:author "alice" :state "APPROVED"}] 1)]
       (is (= :changes-requested (:status cr-result)))
       ;; Still changes-requested because changes_requested takes precedence
       (is (= :changes-requested (:status approved-result))))))
@@ -211,24 +211,24 @@
 (deftest ^{:stratum 0} review-state-transition-approved-to-changes-requested-test
   (testing "Transition from approved back to changes-requested"
     (let [approved-result (review/compute-review-status
-                            [{:author "alice" :state "APPROVED"}] 1)
+                           [{:author "alice" :state "APPROVED"}] 1)
           reverted-result (review/compute-review-status
-                            [{:author "alice" :state "APPROVED"}
-                             {:author "bob" :state "CHANGES_REQUESTED"}] 1)]
+                           [{:author "alice" :state "APPROVED"}
+                            {:author "bob" :state "CHANGES_REQUESTED"}] 1)]
       (is (= :approved (:status approved-result)))
       (is (= :changes-requested (:status reverted-result))))))
 
 (deftest ^{:stratum 0} review-state-transition-incremental-approvals-test
   (testing "Progressive accumulation of approvals"
     (let [one-of-three (review/compute-review-status
-                         [{:author "alice" :state "APPROVED"}] 3)
+                        [{:author "alice" :state "APPROVED"}] 3)
           two-of-three (review/compute-review-status
-                         [{:author "alice" :state "APPROVED"}
-                          {:author "bob" :state "APPROVED"}] 3)
+                        [{:author "alice" :state "APPROVED"}
+                         {:author "bob" :state "APPROVED"}] 3)
           three-of-three (review/compute-review-status
-                           [{:author "alice" :state "APPROVED"}
-                            {:author "bob" :state "APPROVED"}
-                            {:author "charlie" :state "APPROVED"}] 3)]
+                          [{:author "alice" :state "APPROVED"}
+                           {:author "bob" :state "APPROVED"}
+                           {:author "charlie" :state "APPROVED"}] 3)]
       (is (= :pending (:status one-of-three)))
       (is (= :pending (:status two-of-three)))
       (is (= :approved (:status three-of-three))))))
@@ -286,10 +286,10 @@
 (deftest ^{:stratum 0} create-review-monitor-custom-options-test
   (testing "Monitor respects custom options"
     (let [monitor (review/create-review-monitor
-                    (random-uuid) (random-uuid) (random-uuid) 1 "/tmp"
-                    :poll-interval-ms 5000
-                    :required-approvals 3
-                    :trusted-authors #{"dana"})]
+                   (random-uuid) (random-uuid) (random-uuid) 1 "/tmp"
+                   :poll-interval-ms 5000
+                   :required-approvals 3
+                   :trusted-authors #{"dana"})]
       (is (= 5000 (:poll-interval-ms @monitor)))
       (is (= 3 (:required-approvals @monitor)))
       (is (= #{"dana"} (:trusted-authors @monitor))))))
@@ -298,7 +298,7 @@
 (deftest ^{:stratum 0} stop-review-monitor-test
   (testing "stop-review-monitor sets running? to false"
     (let [monitor (review/create-review-monitor
-                    (random-uuid) (random-uuid) (random-uuid) 1 "/tmp")]
+                   (random-uuid) (random-uuid) (random-uuid) 1 "/tmp")]
       (swap! monitor assoc :running? true)
       (review/stop-review-monitor monitor)
       (is (false? (:running? @monitor))))))

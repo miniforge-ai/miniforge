@@ -202,7 +202,7 @@
         (update :cost/total + tokens)
         (update-in [:cost/breakdown phase] (fnil + 0) tokens)
         (cond->
-          (pos? iterations)
+         (pos? iterations)
           (update-in [:cost/iterations phase] (fnil + 0) iterations))
         (update :cost/duration-ms + duration-ms)
         (update :cost/usd + usd))))

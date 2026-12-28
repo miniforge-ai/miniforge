@@ -47,7 +47,7 @@
         (allowed policy? owner (current-claims host owner) (:executor-type choice))))))
 
 (defn ^{:stratum 2} confirm! [{:keys [policy? observe! retain! executor-types] :as host}
-                             owner selection acquired]
+                              owner selection acquired]
   (boolean
    (when-let [claims (and (map? acquired) (map? selection) (fn? observe!) (fn? retain!)
                           (current-claims host owner))]

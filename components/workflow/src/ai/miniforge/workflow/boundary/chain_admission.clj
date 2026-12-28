@@ -24,7 +24,7 @@
 (defn- ^{:stratum 0} retain! [admitted opts]
   (if (contains? opts :chain/retention-directory)
     (anomaly/let-ok [_receipt (retention/persist-admitted! (:chain/retention-directory opts)
-                                                         (:chain/run-record admitted))]
+                                                           (:chain/run-record admitted))]
       admitted)
     admitted))
 

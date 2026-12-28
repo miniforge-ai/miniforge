@@ -36,7 +36,7 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} retain-effect! [{:keys [effect-directory clock authority-store]} id proposal
-                                    {:keys [approval envelope]}]
+                                     {:keys [approval envelope]}]
   (let [grant-id (:context/grant-id approval)
         envelope-id (:envelope/id envelope)
         opts {:effect-id id :effect-class :effect/spend :grant-id grant-id :owner-store-id (:store/id authority-store)

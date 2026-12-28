@@ -77,7 +77,7 @@
 
 (defn ^{:stratum 2} plan! [session form]
   (if-let [{:keys [key] :as f} (request/accepted (mu/merge Key [:map [:createKey RequestKey] [:project schema/Reference] [:definition [:string {:min 1}]]
-                                                               [:definitionVersion [:string {:min 1}]]]) form)]
+                                                                [:definitionVersion [:string {:min 1}]]]) form)]
     (client/plan! session key (dissoc f :key :createKey))
     (invalid)))
 

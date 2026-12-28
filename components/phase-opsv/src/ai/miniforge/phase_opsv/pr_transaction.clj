@@ -25,9 +25,9 @@
 (defn- ^{:stratum 1} commit! [runtime ctx issued now proposed]
   (let [id (:effect/id proposed)
         result (stop/commit-result! runtime issued id now
-                (actuation/commit-pr! (:effects-directory runtime) (:authority-directory runtime)
-                                    id (:grant/id issued) (:clock runtime)
-                                    (partial dispatch/create! runtime issued)))]
+                                    (actuation/commit-pr! (:effects-directory runtime) (:authority-directory runtime)
+                                                          id (:grant/id issued) (:clock runtime)
+                                                          (partial dispatch/create! runtime issued)))]
     (if (anomaly/anomaly? result)
       (record-failure! ctx result)
       (audit/record! ctx result))))
