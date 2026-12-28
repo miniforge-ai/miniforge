@@ -40,6 +40,16 @@
     (-> (update-in [:revisions target] (fnil inc 0))
         (assoc-in [:applied key] payload-hash))))
 
+(defn- ^{:stratum 0} found
+  "What the service says of the write with `key`."
+  [documents key]
+  (if-let [payload-hash (get-in @documents [:applied key])]
+    {:operation/status :applied :operation/payload-hash payload-hash}
+    {:operation/status :absent}))
+
+(defn- ^{:stratum 0} revision [documents target]
+  (some-> (get-in @documents [:revisions target]) str))
+
 (defn ^{:stratum 0} unreachable [& _]
   (throw (ex-info "connection reset" {})))
 
@@ -71,19 +81,20 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} service
-  "How to reach `documents`."
-  [documents]
-  {:write!         (fn [operation]
-                     (swap! documents applied operation)
-                     {:operation/status :applied})
-   :find-operation (fn [key]
-                     (if-let [payload-hash (get-in @documents [:applied key])]
-                       {:operation/status :applied :operation/payload-hash payload-hash}
-                       {:operation/status :absent}))
-   :revision       (fn [target] (some-> (get-in @documents [:revisions target]) str))})
+(defn- ^{:stratum 1} write! [documents operation]
+  (swap! documents applied operation)
+  {:operation/status :applied})
 
 (defn ^{:stratum 1} losing-answers
   "`service`, whose answer to a write is lost after it applied it."
   [service]
   (update service :write! #(comp unreachable %)))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} service
+  "How to reach `documents`."
+  [documents]
+  {:write!         (partial write! documents)
+   :find-operation (partial found documents)
+   :revision       (partial revision documents)})

@@ -70,14 +70,17 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} commit!
-  "Make `attempt` at `operation`. The target's revision is read first, since
-   that may take long. The grant is then read and checked again, as the
-   attempt begins."
-  [{:keys [directory current-grant clock] :as effects} service operation {:effect/keys [id grant-id]}]
-  (let [moved (service/moved service operation)]
-    (ended effects operation id
-           (fx/commit-current! directory id grant-id current-grant clock
-                               (partial write-claimed! effects service operation moved)))))
+  "Make `attempt` at `operation`, unless it is the anomaly that stopped its
+   proposal: the write is refused then. The target's revision is read first,
+   since that may take long. The grant is then read and checked again, as
+   the attempt begins."
+  [{:keys [directory current-grant clock] :as effects} service operation {:effect/keys [id grant-id] :as attempt}]
+  (if (anomaly/anomaly? attempt)
+    (outcome/outcome operation :refused (:anomaly/message attempt))
+    (let [moved (service/moved service operation)]
+      (ended effects operation id
+             (fx/commit-current! directory id grant-id current-grant clock
+                                 (partial write-claimed! effects service operation moved))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -86,11 +89,7 @@
    refused, the service is asked by the key. An earlier attempt may have
    arrived late, or lost its record, and be what stopped this one."
   [effects service operation]
-  (let [attempt (propose! effects operation)
-        {:operation/keys [status error] :as sent}
-        (if (anomaly/anomaly? attempt)
-          (outcome/outcome operation :refused (:anomaly/message attempt))
-          (commit! effects service operation attempt))]
+  (let [{:operation/keys [status error] :as sent} (commit! effects service operation (propose! effects operation))]
     (or (when (= :refused status)
           (attempts/ask! effects service operation nil error))
         sent)))

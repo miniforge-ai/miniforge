@@ -100,13 +100,13 @@ again may write twice, and not sending it may lose it.
 
 `attempt-test` checks that `attempt-ids` starts with the first two attempts and has 64 ids, each its own.
 
-I broke the code in 22 places, one at a time. Examples are skipping the question to the service, the turn, the
+I broke the code in 24 places, one at a time. Examples are skipping the question to the service, the turn, the
 ownership check, the record of an earlier attempt, each part of the conflict check, and the two checks of the
 attempts on record. These tests noticed each one.
 
 More tests of what happens while a delivery runs follow in a PR of their own, to keep this one under the size
 limit: an earlier attempt that arrives late, two deliveries of a key at once, a key that another process delivers,
-and somebody else settling the attempt. They add cases; each branch they pass through is already among the 22.
+and somebody else settling the attempt. They add cases; each branch they pass through is already among the 24.
 
 ## Deployment Plan
 

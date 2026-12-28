@@ -38,17 +38,23 @@
   [message {:operation/keys [key]}]
   (anomaly/anomaly :fault (msg/t message) {:operation/key key}))
 
-(defn- ^{:stratum 0} observed!
+(defn- ^{:stratum 0} settle!
+  "Put `seen`, what the service says, in the record of `latest`, when that
+   attempt's outcome was open. Returns nil, or the anomaly that stopped it."
+  [{:keys [directory clock]} {:effect/keys [state] :as latest} seen]
+  (when (contains? fx/reconcilable-states state)
+    (fx/reconcile! directory latest (constantly seen) (clock))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} observed!
   "What the service says became of `operation`, see `service/observation`,
    or an anomaly. It holds for every attempt so far. When the outcome of
    `latest`, the last one, was open, its record gets that answer."
-  [{:keys [directory clock]} service operation {:effect/keys [state] :as latest}]
+  [effects service operation latest]
   (anomaly/let-ok [seen (service/observation service operation)
-                   _    (when (contains? fx/reconcilable-states state)
-                          (fx/reconcile! directory latest (constantly seen) (clock)))]
+                   _    (settle! effects latest seen)]
     seen))
-
-;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} latest
   "The record of the last attempt at `operation`, or nil when there is none.
@@ -71,7 +77,9 @@
   [{:keys [directory]} operation]
   (fx/free-attempt-id directory (basis operation)))
 
-(defn ^{:stratum 1} ask!
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} ask!
   "Ask the service what became of `operation`, whose last attempt is
    `latest`. Returns the outcome, or nil when the service has not applied it.
    The outcome is unknown when the service does not say; `stopped` is then

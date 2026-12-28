@@ -40,6 +40,23 @@
 (defn- ^{:stratum 0} record-file [known id]
   (io/file (:directory known) (str id ".edn")))
 
+(def ^{:stratum 0} ^:private not-allowed
+  (anomaly/anomaly :unauthorized "not by you" {}))
+
+(defn- ^{:stratum 0} noting-records!
+  "A write that is applied, and puts what `known` has on record by then
+   into the atom `seen`."
+  [known seen _operation]
+  (reset! seen (fx/list-records (:directory known)))
+  {:operation/status :applied})
+
+(defn- ^{:stratum 0} granted-then-revoked!
+  "The grant `authority` gives for a write, revoked in `grants` at once."
+  [grants authority effect-id proposal at]
+  (let [allowed ((:authorize! authority) effect-id proposal at)]
+    (grant/revoke-stored! grants (:grant-id allowed) :revocation/operator at)
+    allowed))
+
 (defn- ^{:stratum 0} refused-twice
   "A store after the service refused the write twice. Returns it with the
    documents and the ids of its two attempts, the earlier first."
@@ -53,32 +70,11 @@
         _      (refuse)]
     [known docs (first before) (first (remove before (ids)))]))
 
-(deftest ^{:stratum 0} test-the-intent-is-on-disk-before-the-write
-  (let [known (effects)
-        seen  (atom nil)
-        spy   (assoc (service (documents)) :write! (fn [_]
-                                                     (reset! seen (fx/list-records (:directory known)))
-                                                     {:operation/status :applied}))
-        wanted (write)]
-    (publish-effect/deliver! known spy wanted)
-    (let [[{:effect/keys [state proposal grant-id]} & others] @seen]
-      (is (nil? others))
-      (is (= :committing state))
-      (is (some? grant-id))
-      (is (= {:workflow-run/id         (:run-id writer)
-              :publish/tenant-id       (:tenant-id writer)
-              :publish/stage-id        (:stage-id writer)
-              :publish/operation-key   (:operation/key wanted)
-              :publish/target          target
-              :publish/target-revision "7"
-              :publish/payload-hash    (:operation/payload-hash wanted)}
-             proposal)))))
-
 (deftest ^{:stratum 0} test-a-first-attempt-asks-for-no-earlier-one
   (is (= :applied (status (effects) (assoc (service (documents)) :find-operation unreachable) (write)))))
 
 (deftest ^{:stratum 0} test-an-earlier-key-is-for-the-same-write
-  (doseq [[earlier reach] {"applied" identity, "open" losing-answers, "refused" #(refusing % "quota")}
+  (doseq [[earlier reach] [["applied" identity] ["open" losing-answers] ["refused" #(refusing % "quota")]]
           [why change]    {"tenant" {:tenant-id (random-uuid)} "revision" {:target-revision "8"}
                            "target" {:target "handbook/travel"}}]
     (testing (str "an earlier write that is " earlier ", and another " why)
@@ -113,6 +109,25 @@
       (is (true? flag)))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-the-intent-is-on-disk-before-the-write
+  (let [known (effects)
+        seen  (atom nil)
+        spy   (assoc (service (documents)) :write! (partial noting-records! known seen))
+        wanted (write)]
+    (publish-effect/deliver! known spy wanted)
+    (let [[{:effect/keys [state proposal grant-id]} & others] @seen]
+      (is (nil? others))
+      (is (= :committing state))
+      (is (some? grant-id))
+      (is (= {:workflow-run/id         (:run-id writer)
+              :publish/tenant-id       (:tenant-id writer)
+              :publish/stage-id        (:stage-id writer)
+              :publish/operation-key   (:operation/key wanted)
+              :publish/target          target
+              :publish/target-revision "7"
+              :publish/payload-hash    (:operation/payload-hash wanted)}
+             proposal)))))
 
 (deftest ^{:stratum 1} test-a-write-is-made-once
   (let [docs  (documents)
@@ -149,15 +164,15 @@
 
 (deftest ^{:stratum 1} test-an-outcome-nobody-can-tell-stays-open
   (let [docs  (documents)
-        known (effects)]
-    (status known (losing-answers (service docs)) (write))
-    (doseq [[why unable] {"says nothing"       (silent (service docs))
-                          "cannot be reached"  (assoc (service docs) :find-operation unreachable)
-                          "gives no status"    (assoc (service docs) :find-operation (constantly nil))
-                          "gives no hash"      (assoc (service docs) :find-operation
-                                                      (constantly {:operation/status :applied}))}]
+        known (effects)
+        reach (service docs)]
+    (status known (losing-answers reach) (write))
+    (doseq [[why find] [["says nothing"      (:find-operation (silent reach))]
+                        ["cannot be reached" unreachable]
+                        ["gives no status"   (constantly nil)]
+                        ["gives no hash"     (constantly {:operation/status :applied})]]]
       (testing (str "the service " why)
-        (is (= :unknown (status known unable (write))))
+        (is (= :unknown (status known (assoc reach :find-operation find) (write))))
         (is (= [1 8] (requests docs)))
         (is (= [:unknown-outcome] (records known)))))
     (is (= :applied (status known (service docs) (write))))))
@@ -166,9 +181,9 @@
   (let [docs  (documents)
         known (effects)
         other (write {:title "Leave" :days 30})]
-    (doseq [[why before] {"was applied"                  (service docs)
-                          "was applied, and nobody knew" (losing-answers (service (documents)))
-                          "was refused"                  (refusing (service docs) nil)}]
+    (doseq [[why before] [["was applied"                  (service docs)]
+                          ["was applied, and nobody knew" (losing-answers (service (documents)))]
+                          ["was refused"                  (refusing (service docs) nil)]]]
       (testing (str "the first payload " why)
         (let [known (effects)]
           (status known before (write))
@@ -199,16 +214,14 @@
     (is (= [0 7] (requests docs)))))
 
 (deftest ^{:stratum 1} test-nothing-is-sent-once-a-check-fails
-  (doseq [[why change] {"the target moved"           [:service {:revision (constantly "8")}]
-                        "the target is gone"         [:service {:revision (constantly nil)}]
-                        "the revision is not known"  [:service {:revision unreachable}]
-                        "another process owns the run" [:effects {:owner? (constantly false)}]
-                        "the grant is gone"          [:effects {:current-grant (constantly nil)}]
-                        "the write is not allowed"
-                        [:effects {:authorize! (constantly (anomaly/anomaly :unauthorized "not by you" {}))}]}]
+  (doseq [[why on with] [["the target moved"             :service {:revision (constantly "8")}]
+                         ["the target is gone"           :service {:revision (constantly nil)}]
+                         ["the revision is not known"    :service {:revision unreachable}]
+                         ["another process owns the run" :effects {:owner? (constantly false)}]
+                         ["the grant is gone"            :effects {:current-grant (constantly nil)}]
+                         ["the write is not allowed"     :effects {:authorize! (constantly not-allowed)}]]]
     (testing why
       (let [docs    (documents)
-            [on with] change
             known   (cond-> (effects) (= :effects on) (merge with))
             reached (cond-> (service docs) (= :service on) (merge with))
             ended   (publish-effect/deliver! known reached (write))]
@@ -220,10 +233,7 @@
   (let [docs      (documents)
         grants    (new-directory)
         authority (publish-effect/local-authority grants)
-        revoking  (fn [effect-id proposal at]
-                    (let [allowed ((:authorize! authority) effect-id proposal at)]
-                      (grant/revoke-stored! grants (:grant-id allowed) :revocation/operator at)
-                      allowed))
+        revoking  (partial granted-then-revoked! grants authority)
         known     (merge (effects) authority)]
     (is (= :refused (status (assoc known :authorize! revoking) (service docs) (write))))
     (is (= [0 7] (requests docs)))
