@@ -27,10 +27,14 @@
   (and (string? s) (some? (re-matches #"[a-f0-9]{64}" s))))
 
 (defn- ^{:stratum 0} safe-integer? [n]
-  (and (int? n) (<= -9007199254740991 n 9007199254740991)))
+  ;; The Python fixture accepts only integers exactly representable by a JSON double.
+  (let [largest-safe 9007199254740991]
+    (and (int? n) (<= (- largest-safe) n largest-safe))))
 
 (defn- ^{:stratum 0} due? [s]
-  (and (string? s) (<= (count s) 40) (= s (str (Instant/parse s)))))
+  ;; Bound the input before parsing, allowing extended years and nanosecond precision.
+  (let [max-timestamp-length 40]
+    (and (string? s) (<= (count s) max-timestamp-length) (= s (str (Instant/parse s))))))
 
 (defn- ^{:stratum 0} fields? [body keys-set]
   (and (response/plain? body) (= (count keys-set) (count body)) (= keys-set (set (keys body)))))
@@ -62,8 +66,8 @@
         :seed (when (seed? args) (merge args (select-keys config [:tenant :environment])))
         :read (when (and (fields? args #{:challenge}) (uuid? (:challenge args))) args)
         :pay (when (and (fields? args #{:order :revision}) (safe-integer? (:order args))
-                        (pos-int? revision) (< revision 9007199254740991)) args)
-        :reset (when (and (fields? args #{:revision}) (pos-int? revision) (< revision 9007199254740991)) args)
+                        (pos-int? revision) (safe-integer? (inc' revision))) args)
+        :reset (when (and (fields? args #{:revision}) (pos-int? revision) (safe-integer? (inc' revision))) args)
         nil))))
 
 (defn ^{:stratum 2} answer [config action request result]

@@ -84,17 +84,18 @@
                            [:seed (assoc-in seed [:customers 0 :name] "unknown")]
                            [:seed (assoc-in seed [:orders 0 :paid] true)]
                            [:seed (assoc-in seed [:orders 0 :due] "invalid")]
+                           [:reset {:revision 9007199254740991}] [:pay {:order 1 :revision Long/MAX_VALUE}]
                            [:reset {:revision 1 :seed seed}] [:pay {:order 1 :revision false}]
                            [:read {:challenge "foreign"}] [:other seed]]]
       (is (nil? (orders/request! config action args))))
-    (doseq [bad [(assoc config :timeout-ms 0) (assoc config :proof "bad") (dissoc config :tenant)]]
+    (doseq [bad [(assoc config :timeout-ms 0) (assoc config :timeout-ms 15001) (assoc config :proof "bad") (dissoc config :tenant)]]
       (is (nil? (orders/request! bad :seed seed))))
     (is (zero? @calls))))
 
 (deftest ^{:stratum 1} ambiguous-or-unavailable-application
   (let [good (reply "{\"revision\":2}")
         request! #(orders/request! (assoc (installation) :exec! %) :reset {:revision 1})]
-    (doseq [result [nil {} (assoc good :exec/exit 1) (assoc good :exec/stderr "bad")
+    (doseq [result [nil {} (assoc good :exec/timed-out? true) (assoc good :exec/exit 1) (assoc good :exec/stderr "bad")
                     (update good :exec/stdout str "x")
                     (update good :exec/stdout str/replace "200 OK" "409 Conflict")
                     (update good :exec/stdout str/replace "Date:" "Content-Length: 14\r\nDate:")

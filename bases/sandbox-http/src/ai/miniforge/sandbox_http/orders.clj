@@ -33,12 +33,17 @@
 (def ^{:private true :stratum 0} strict
   (factory/make-json-factory {:strict-duplicate-detection true :allow-unquoted-control-chars false}))
 
-(defn- ^{:stratum 0} command [{:keys [proof timeout-ms]} action body]
-  (let [payload (json/generate-string (assoc body :proof proof))]
-    {:exec/argv ["nc" "-w" "5" "127.0.0.1" "8080"]
-     :exec/timeout-ms timeout-ms
-     :exec/stdin (str "POST /" (name action) " HTTP/1.0\r\nHost: localhost\r\nContent-Length: "
-                      (alength (.getBytes ^String payload "UTF-8")) "\r\nConnection: close\r\n\r\n" payload)}))
+(def ^{:private true :stratum 0} fixture-command
+  "Contact only the private API. Allow its three-second backend timeout plus two seconds for transport."
+  ["nc" "-w" "5" "127.0.0.1" "8080"])
+
+(def ^{:private true :stratum 0} max-exec-ms
+  "Bound one provider call to fifteen seconds, including setup and the fixture exchange."
+  15000)
+
+(def ^{:private true :stratum 0} body-limit
+  "Match the fixture's 8 KiB limit. Only printable ASCII is accepted, so one character is one byte."
+  8192)
 
 (defn- ^{:stratum 0} withhold [t]
   (let [cause (cleanup/fatal-cause t)]
@@ -48,18 +53,38 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} decode [{:exec/keys [exit stdout stderr] :as result}]
-  (when (and (response/plain? result) (= 0 exit) (= "" stderr) (string? stdout) (<= (count stdout) 9216))
+(defn- ^{:stratum 1} command [{:keys [proof timeout-ms]} action body]
+  (let [payload (json/generate-string (assoc body :proof proof))]
+    {:exec/argv fixture-command
+     :exec/timeout-ms timeout-ms
+     :exec/stdin (str "POST /" (name action) " HTTP/1.0\r\nHost: localhost\r\nContent-Length: "
+                      (alength (.getBytes ^String payload "UTF-8")) "\r\nConnection: close\r\n\r\n" payload)}))
+
+(defn- ^{:stratum 1} response-body [{:exec/keys [exit stdout stderr] :as result}]
+  ;; Allow one extra KiB for the fixed status line and bounded fixture headers.
+  (when (and (response/plain? result) (= #{:exec/exit :exec/stdout :exec/stderr} (set (keys result)))
+             (= 0 exit) (= "" stderr) (string? stdout) (<= (count stdout) (+ body-limit 1024)))
     (let [[head text] (str/split stdout #"\r\n\r\n" 2)
           [_ size] (re-matches
                     #"HTTP/1\.0 200 OK\r\nServer: [ -~]{1,128}\r\nDate: [ -~]{1,128}\r\nContent-Type: application/json\r\nContent-Length: ([1-9][0-9]{0,3})"
-                    head)]
-      (when (and size text (<= (count text) 8192) (= (parse-long size) (count text))
-                 (re-matches #"[ -~]+" text) (<= (count (re-seq #"[{\[]" text)) 3))
-        (binding [factory/*json-factory* strict]
-          (with-open [reader (StringReader. text)]
-            (let [values (take 2 (json/parsed-seq reader false))]
-              (when (= 1 (count values)) (first values)))))))))
+                    head)
+          ;; The largest response has an object, an orders array and a single row.
+          max-containers 3]
+      (when (and size text (<= (count text) body-limit) (= (parse-long size) (count text))
+                 (re-matches #"[ -~]+" text) (<= (count (re-seq #"[{\[]" text)) max-containers))
+        text))))
+
+(defn- ^{:stratum 1} decode [text]
+  (binding [factory/*json-factory* strict]
+    (with-open [reader (StringReader. text)]
+      (let [values (take 2 (json/parsed-seq reader false))]
+        (when (= 1 (count values)) (first values))))))
+
+(defn- ^{:stratum 1} validated-input [config action args]
+  (let [{:keys [proof tenant environment timeout-ms exec!]} (when (response/plain? config) config)]
+    (when (and (shape/digest? proof) (uuid? tenant) (uuid? environment)
+               (pos-int? timeout-ms) (<= timeout-ms max-exec-ms) (fn? exec!))
+      (shape/body config action args))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -71,13 +96,11 @@
    a revision. Nil means unconfirmed. Reconcile before any further write."
   [config action args]
   (try+
-    (let [{:keys [proof tenant environment timeout-ms exec!]} (when (response/plain? config) config)]
-      (when (and (shape/digest? proof) (uuid? tenant) (uuid? environment)
-                 (pos-int? timeout-ms) (<= timeout-ms 15000) (fn? exec!))
-        (when-let [request (shape/body config action args)]
-          (let [call (command config action request)]
-            (when-not (.isInterrupted (Thread/currentThread))
-              (let [reply (decode (exec! call))]
-                (when-not (.isInterrupted (Thread/currentThread))
-                  (shape/answer config action request reply))))))))
+    (when-let [request (validated-input config action args)]
+      (let [call (command config action request)
+            thread (Thread/currentThread)
+            result (when-not (.isInterrupted thread) ((:exec! config) call))
+            reply (some-> result response-body decode)]
+        (when-not (.isInterrupted thread)
+          (shape/answer config action request reply))))
     (catch Object _ (withhold (:throwable &throw-context)))))
