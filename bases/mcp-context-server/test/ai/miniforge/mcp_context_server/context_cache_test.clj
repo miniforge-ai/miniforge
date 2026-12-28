@@ -242,24 +242,24 @@
   (str path ":1:" text))
 
 (def ^{:stratum 0} cache-and-disk-cases
-  "Name, content and first-line pattern of files whose first line a search
-   finds on disk and in the cache: a non-ASCII digit, CR LF, a colon in a name."
+  "Name, content and first-line pattern of files whose first line a search finds on
+   disk and in the cache: a non-ASCII digit, CR LF, a colon in a name, and `-`."
   [["src/digit.clj" "(:task/key \u0663)\n" "key \\d"]
    ["src/crlf.clj" "(:task/key m)\r\n" "key m\\)$"]
-   ["src/a:b.clj" "(:task/key m)\n" ":task/key"]])
+   ["src/a:b.clj" "(:task/key m)\n" ":task/key"]
+   ["-" "(:task/key m)\n" ":task/key"]])
 
 (def ^{:stratum 0} binary-file
   "A file the context_grep tests write `binary-content` to."
   "src/blob.bin")
 
 (def ^{:stratum 0} binary-content
-  "Content ripgrep reads as binary: a line matching `key-pattern`, then NUL.
-   Searched by name, rg prints a note that the file matched, not the line."
+  "Content ripgrep reads as binary: a line matching `key-pattern`, then NUL; by
+   name, rg notes the file matched, not the line."
   "(:task/key m)\u0000\n")
 
 (def ^{:stratum 0} dotted-and-dotless-i
-  "Lines `i`, `İ` and `ı`. Java's case-insensitive matching folds the last
-   two to `i`; ripgrep's folds neither."
+  "Lines `i`, `İ` and `ı`: with Unicode classes on, Java's (?i) folds the last two to `i`."
   "i\n\u0130\n\u0131\n")
 
 (def ^{:stratum 0} hidden-file
@@ -287,9 +287,8 @@
    (read-text (cache/handle-context-grep (merge {"pattern" key-pattern} args)))))
 
 (defn ^{:stratum 1} cache-reader-under-two-names!
-  "Write `key-read` to `reader-file` under `dir` and cache it as `reader-file`
-   with `other-read` and `early-mtime`, and with a leading `./` with `key-read`
-   and its own mtime. Returns the `./` name."
+  "Write `key-read` to `reader-file` under `dir`; cache it as `reader-file` with
+   `other-read` at `early-mtime`, and as the returned `./` name with `key-read` at its mtime."
   [dir]
   (let [dot-name (str "./" reader-file)]
     (spit-file dir reader-file key-read)
@@ -666,36 +665,47 @@
                :files {reader-file other-read} :mtimes {reader-file early-mtime})
         (is (= [(first-line-match reader-file key-read)] (grep-lines {})))))))
 
+(deftest ^{:stratum 2} handle-context-grep-finds-an-edit-in-a-separate-worktree-test
+  (testing "given an edit written to a separate worktree, as new as the unchanged source file → a search finds the edit"
+    (with-source-root
+      (fn [dir]
+        (with-temp-dir
+          (fn [workdir]
+            (spit-file dir reader-file other-read)
+            (cache/set-workdir! workdir)
+            (cache/handle-context-write {"path" reader-file "content" key-read})
+            (is (.setLastModified (io/file dir reader-file) (.lastModified (io/file workdir reader-file))))
+            (is (= [(first-line-match reader-file key-read)] (grep-lines {})))))))))
+
+(deftest ^{:stratum 2} handle-context-grep-of-a-cached-file-now-a-directory-test
+  (testing "given a cached file replaced by a newer directory → a search finds the cached line and the directory's file once each"
+    (with-source-root
+      (fn [dir]
+        (let [inner (str reader-file "/inner.clj")]
+          (swap! cache/cache-state assoc :files {reader-file key-read} :mtimes {reader-file early-mtime})
+          (spit-file dir inner key-read)
+          (is (= [(first-line-match reader-file key-read) (first-line-match inner key-read)]
+                 (grep-lines {}))))))))
+
 (deftest ^{:stratum 2} handle-context-grep-repeats-a-pattern-java-reads-otherwise-test
-  (doseq [[pattern java-reading] [["(?P<key>:task/key)" "rejects"]
-                                  ["^[[:punct:]]" "reads as other characters"]
-                                  ["\\<task/" "reads as `<task/`"]
-                                  [":task(?=/key)" "reads, and ripgrep's own engine rejects"]]]
+  (doseq [[pattern java-reading content line] [["(?P<key>:task/key)" "rejects"]
+                                              ["^[[:punct:]]" "reads as other characters"]
+                                              ["\\<task/" "reads as `<task/`"]
+                                              [":task(?=/key)" "reads, and ripgrep's own engine rejects"]
+                                              ["(?i)^i$" "with Unicode classes on also matches to İ and ı"
+                                               dotted-and-dotless-i "i"]]]
     (testing (str "given " pattern ", which Java's regex engine " java-reading
                   " → a repeated search finds the file the first one cached")
       (cache/reset-state!)
       (with-source-root
         (fn [dir]
           (let [args     {"pattern" pattern}
-                expected [(first-line-match reader-file key-read)]]
-            (spit-file dir reader-file key-read)
+                expected [(first-line-match reader-file (or line key-read))]]
+            (spit-file dir reader-file (or content key-read))
             (is (= expected (grep-lines args)))
             (is (contains? (:files @cache/cache-state) reader-file)
                 "the first search cached the file")
             (is (= expected (grep-lines args)))))))))
-
-(deftest ^{:stratum 2} handle-context-grep-repeats-a-case-insensitive-pattern-test
-  (testing "given (?i) and lines Java folds to i and ripgrep does not → a repeated search finds only i"
-    (cache/reset-state!)
-    (with-source-root
-      (fn [dir]
-        (let [args     {"pattern" "(?i)^i$"}
-              expected [(first-line-match reader-file "i")]]
-          (spit-file dir reader-file dotted-and-dotless-i)
-          (is (= expected (grep-lines args)))
-          (is (contains? (:files @cache/cache-state) reader-file)
-              "the first search cached the file")
-          (is (= expected (grep-lines args))))))))
 
 (deftest ^{:stratum 2} handle-context-grep-finds-a-cached-file-the-walk-skips-test
   (doseq [[given on-disk cached mtime]

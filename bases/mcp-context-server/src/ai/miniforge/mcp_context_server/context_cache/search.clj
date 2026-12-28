@@ -18,10 +18,9 @@
 (ns ai.miniforge.mcp-context-server.context-cache.search
   "Grep and glob over the context cache and source-root. Glob
    returns the cached paths that match plus any further matches a walk of
-   source-root finds. Grep searches with ripgrep, given a cached file's text
-   unless the file on disk is known to be as new, and caches the files new
-   to it whose matches it returns. Both record misses for what the cache
-   lacked."
+   source-root finds. Grep searches with ripgrep, piping a cached file's text
+   unless the file on disk holds it, and caches the uncached files its
+   matches come from. Both record misses for what the cache lacked."
   (:require [ai.miniforge.mcp-context-server.context-cache.read-write :as read-write]
             [ai.miniforge.mcp-context-server.context-cache.state :as state]
             [ai.miniforge.mcp-context-server.context-cache.text :as text]
@@ -37,15 +36,13 @@
   250)
 
 (def ^{:stratum 0} rg-names-per-call
-  "Most file names one ripgrep call is given, which keeps its command line
-   inside the 32,767 characters Windows allows."
+  "Most file names one ripgrep call is given: its command line must fit Windows' 32,767 characters."
   100)
 
 ;; Grep helpers: file selection and ripgrep
 (defn- ^{:stratum 0} canonical-path
-  "`path` resolved against source-root and the file system, or nil when it
-   lands outside source-root. A file's relative and absolute spellings, and
-   a link to it, give the same canonical path."
+  "`path` resolved against source-root and the file system, or nil outside source-root:
+   a file's relative and absolute spellings, and a link to it, give the same path."
   [path]
   (some-> (state/resolve-source-path path) io/file .getCanonicalPath))
 
@@ -66,8 +63,7 @@
 
 (defn- ^{:stratum 0} search-place
   "How ripgrep reads the file cached as `path`: :disk, by its name, when
-   `read-write/disk-current?`, as the file then holds the cached text or
-   newer; else :pipe, its cached text on stdin."
+   `read-write/disk-current?`; else :pipe, its cached text on stdin."
   [[path _]]
   (if (read-write/disk-current? path) :disk :pipe))
 
@@ -84,11 +80,15 @@
       {:path path :line-number line-number :text text})))
 
 (defn- ^{:stratum 0} as-named
-  "`results` with each path as `names` gave it, since `rg-match` drops a
-   leading `./`."
+  "`results` with each path as `names` gave it; `rg-match` drops a leading `./`."
   [names results]
   (let [given (into {} (map (juxt #(str/replace-first % #"^\./" "") identity)) names)]
     (map #(update % :path (fn [path] (get given path path))) results)))
+
+(defn- ^{:stratum 0} rg-operand
+  "`path` as a ripgrep operand: `./-` for `-`, which rg reads as stdin."
+  [path]
+  (if (= "-" path) "./-" path))
 
 (defn ^{:stratum 0} shell-glob
   "Fall back to filesystem glob by walking source-root.
@@ -133,20 +133,19 @@
   "Search `paths` under source-root with ripgrep, which skips hidden and
    git-ignored files in a directory it walks but not a file it is named;
    or, given `content`, that text on stdin, named as the one path. The pattern
-   follows `-e` and paths `--`, so none is read as a flag (`--pre=<cmd>`
-   runs a program); paths outside source-root are dropped, and with none
-   rg is not run, as it would read stdin. `-H` names the file of a one-file
-   search, `--null` ends a name with NUL so a colon in it is kept,
-   `--crlf` ends a line before CR LF, and `--engine auto` gives PCRE2,
-   where rg has it, a pattern rg's own engine rejects, such as a
-   look-ahead. Returns `rg-match` maps or nil."
+   follows `-e` and paths `--`, so none is read as a flag (`--pre=<cmd>` runs a
+   program); paths outside source-root are dropped, and with none rg is not run,
+   as it would read stdin. `-H` names a lone file, `--null` keeps a colon in a
+   name, `--crlf` ends a line before CR LF, and `--engine auto` gives PCRE2,
+   where rg has it, a pattern rg's own engine rejects, such as a look-ahead.
+   Returns `rg-match` maps or nil."
   [pattern-str paths glob-filter content]
   (try
     (when-let [paths (seq (cond->> paths
                             (nil? content) (filter #(state/confined-path (state/source-root) %))))]
       (let [args (cond-> ["rg" "--no-heading" "--null" "--crlf" "--engine" "auto" "-H" "-n" "-e" pattern-str]
                    glob-filter (into ["--glob" glob-filter])
-                   true        (into (cons "--" (if content ["-"] paths))))
+                   true        (into (cons "--" (if content ["-"] (map rg-operand paths)))))
             {:keys [out]} (apply shell/sh (concat args [:dir (state/source-root)]
                                                   (when content [:in content])))]
       (when-not (str/blank? out)
@@ -176,9 +175,8 @@
        (into {})))
 
 (defn- ^{:stratum 1} uncached-results
-  "The results from files that `files`, a {path → content} map, does not
-   hold. Paths are compared as canonical paths, so a file cached under its
-   absolute path, or reached through a link, still counts as held."
+  "The results from files that `files`, a {path → content} map, does not hold,
+   by canonical path: a file cached by its absolute path or a link counts as held."
   [results files]
   (let [canonical (memoize canonical-path)
         held      (into #{} (keep canonical) (keys files))]

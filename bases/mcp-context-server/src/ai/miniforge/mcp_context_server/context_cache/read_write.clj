@@ -150,12 +150,16 @@
     (boolean (and cached disk (> disk cached)))))
 
 (defn ^{:stratum 1} disk-current?
-  "True when source-root's file for `path` is no older than the mtime the
-   cache recorded for it, so it holds the cached text or newer text."
+  "True when source-root's file for `path` holds the cached text or newer:
+   a regular file changed after the recorded mtime, or at it when writes go
+   there too, as a write to a separate worktree records that file's mtime."
   [path]
   (let [cached (get-in @state/cache-state [:mtimes path])
-        disk   (file-mtime path)]
-    (boolean (and cached disk (>= disk cached)))))
+        disk   (file-mtime path)
+        source (io/file (state/resolve-source-path path))
+        same?  #(= (.getCanonicalPath source) (.getCanonicalPath (io/file (resolve-write-path path))))]
+    (boolean (and cached disk (.isFile source)
+                  (or (> disk cached) (and (= disk cached) (same?)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
