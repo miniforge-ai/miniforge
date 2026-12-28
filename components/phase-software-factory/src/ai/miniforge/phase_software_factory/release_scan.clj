@@ -40,6 +40,10 @@
    (`test -L`) and a path that exists but is not a regular file, reading
    it as empty; a missing or unreadable path is a failure.
 
+   A capsule scan reads within capsule-reads.edn's limits (`read-entries`),
+   as review and release read implement's recorded files
+   (`capsule-checkout/rehydrate-files`). A host scan reads whole.
+
    The host reader carries no such guard. It only refuses a path whose
    canonical target leaves the worktree: it follows a symlink inside the
    worktree and fails on a directory. It reads only entries already known
@@ -65,9 +69,12 @@
             [clojure.string :as str]
             [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.agent.interface :as agent]
+            [ai.miniforge.gate.interface :as gate]
             [ai.miniforge.phase.interface.boundary-commit :as boundary-commit]
+            [ai.miniforge.phase-software-factory.capsule-checkout :as capsule-checkout]
             [ai.miniforge.phase-software-factory.messages :as messages]
-            [ai.miniforge.release-executor.interface :as release-executor]))
+            [ai.miniforge.release-executor.interface :as release-executor])
+  (:import [java.nio.charset StandardCharsets]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -105,6 +112,14 @@
   [e data]
   {:detail (or (ex-message e) (.getName (class e)))
    :data   (assoc data :exception/class (.getName (class e)))})
+
+(def ^{:stratum 0} ^:private capsule-read-script
+  "The capsule reader's POSIX sh script for the file $1 and a byte count
+   $2: a symlink, or a path that exists but is not a regular file, reads as
+   empty, its target never followed; anything else is read with
+   `gate/base64-head`, at most $2 bytes in base64."
+  (str "if [ -L \"$1\" ] || { [ -e \"$1\" ] && [ ! -f \"$1\" ]; }; then :; "
+       "else exec " gate/base64-head " \"$1\"; fi"))
 
 (def ^{:stratum 0} ^:private regular-file-modes
   "Git modes of a regular file (plain and executable)."
@@ -219,9 +234,10 @@
   "Read `path` under `root-path` on the host: {:content s} or {:failure f}.
    Refuses a path whose canonical target leaves `root-path` (a symlink out
    of the worktree). It follows a symlink inside the worktree and fails on a
-   directory: pass it only paths known to be regular files."
+   directory: pass it only paths known to be regular files. It reads the
+   whole file; the byte cap it is passed applies to a capsule read only."
   [root-path]
-  (fn [path]
+  (fn [path _max-bytes]
     (try
       (let [root   (.getCanonicalFile (io/file root-path))
             target (.getCanonicalFile (io/file root-path path))]
@@ -233,23 +249,29 @@
         {:failure (exception-failure e {:path path})}))))
 
 (defn ^{:stratum 1} capsule-reader
-  "Read `path` under `workdir` inside a capsule: {:content s} or
-   {:failure f}. A symlink, or a path that exists but is not a regular file
-   (a directory, a FIFO cat would block on), reads as empty: a symlink's
-   target is never followed. Anything else is cat, so a missing or
-   inaccessible path fails instead of reading as empty."
+  "Read at most `max-bytes` plus one byte of `path` under `workdir` inside a
+   capsule: {:content s :byte-count n} or {:failure f}. A symlink, or a path
+   that exists but is not a regular file (a directory, a FIFO a read would
+   block on), reads as empty: a symlink's target is never followed.
+   Anything else is read with `gate/base64-head`, so a missing or
+   inaccessible path, or a read that fails partway, fails instead of
+   reading as empty or short. n is the bytes read: the executors return
+   stdout decoded as UTF-8, so the bytes come back in base64."
   [execute-fn executor env-id workdir]
-  (fn [path]
-    (let [file    (agent/shell-quote (str workdir "/" path))
-          command (str "if [ -L " file " ] || { [ -e " file " ] && [ ! -f " file " ]; }; "
-                       "then :; else cat " file "; fi")]
+  (fn [path max-bytes]
+    (let [command (str "sh -c " (agent/shell-quote capsule-read-script) " sh "
+                       (agent/shell-quote (str workdir "/" path)) " " (inc max-bytes))]
       (try
         (let [result  (execute-fn executor env-id command {:workdir workdir})
               exit    (get-in result [:data :exit-code])
-              failure (command-failure command exit (get-in result [:data :stderr]) (:error result))]
-          (if failure
-            {:failure failure}
-            {:content (get-in result [:data :stdout] "")}))
+              failure (command-failure command exit (get-in result [:data :stderr]) (:error result))
+              bytes   (when-not failure (gate/decode-base64 (get-in result [:data :stdout] "")))]
+          (cond
+            failure      {:failure failure}
+            (nil? bytes) {:failure {:detail (messages/t :release/capsule-read-undecodable {:path path})
+                                    :data   {:command command}}}
+            :else        {:content    (String. ^bytes bytes StandardCharsets/UTF_8)
+                          :byte-count (alength ^bytes bytes)}))
         (catch Exception e
           {:failure (exception-failure e {:command command})})))))
 
@@ -281,18 +303,19 @@
                                           (raw-z-entries (:out @diffed))))))
 
 (defn- ^{:stratum 1} read-entry
-  "The :code/files entry for one {:status :mode :path} entry, or a
-   `:release/git-status-failed` anomaly when its file cannot be read. A
-   regular file, or an entry with no mode (from git status), is read with
-   `read-file`; a deletion, symlink or submodule carries empty content."
-  [read-file root-path {:keys [status mode path]}]
+  "{:file entry :bytes n}: the :code/files entry for one {:status :mode
+   :path} entry and the bytes read for it, or a `:release/git-status-failed`
+   anomaly when its file cannot be read. A regular file, or an entry with no
+   mode (from git status), is read with `read-file` at `max-bytes`; a
+   deletion, symlink or submodule carries empty content."
+  [read-file root-path max-bytes {:keys [status mode path]}]
   (let [action  (entry-action status)
         read?   (and (not= :delete action)
                      (or (nil? mode) (contains? regular-file-modes mode)))
-        {:keys [content failure]} (when read? (read-file path))]
+        {:keys [content failure byte-count]} (when read? (read-file path max-bytes))]
     (if failure
       (git-status-failed root-path failure)
-      {:path path :content (or content "") :action action})))
+      {:file {:path path :content (or content "") :action action} :bytes (or byte-count 0)})))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -326,14 +349,27 @@
 
 (defn ^{:stratum 2} read-entries
   "`:code/files` for `entries` (see read-entry), or the first entry's
-   `:release/git-status-failed` anomaly."
-  [read-file root-path entries]
-  (reduce (fn [files entry]
-            (let [file (read-entry read-file root-path entry)]
-              (if (anomaly/anomaly? file) (reduced file) (conj files file))))
-          []
-          entries))
+   anomaly. `limits`, capsule-reads.edn's for a capsule scan and nil for a
+   host one, bound the reading as `capsule-checkout/rehydrate-files`'s:
+   more entries than :capsule/max-files are refused before any read; each
+   file is read at the smaller of :capsule/max-file-bytes and what is left
+   of :capsule/max-total-bytes, and the first past that cap stops the scan
+   with an :exhausted anomaly naming the limit that set it."
+  [read-file root-path entries limits]
+  (let [{:capsule/keys [max-file-bytes max-total-bytes]} limits
+        step (fn [{:keys [files left]} entry]
+               (let [cap  (when limits (min max-file-bytes left))
+                     read (read-entry read-file root-path cap entry)]
+                 (cond
+                   (anomaly/anomaly? read)        (reduced read)
+                   (and cap (< cap (:bytes read))) (reduced (capsule-checkout/past-cap limits cap
+                                                                                       (get-in read [:file :path])))
+                   :else                          {:files (conj files (:file read))
+                                                   :left  (when limits (- left (:bytes read)))})))]
+    (or (when limits (capsule-checkout/too-many-files limits (count entries)))
+        (let [result (reduce step {:files [] :left max-total-bytes} entries)]
+          (if (anomaly/anomaly? result) result (:files result))))))
 
 (comment
   (read-entries (host-reader ".") "."
-                (first-base-diff (host-runner ".") "." ["HEAD"])))
+                (first-base-diff (host-runner ".") "." ["HEAD"]) nil))

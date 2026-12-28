@@ -53,7 +53,8 @@
     (if-let [token (cursor/issue custody context (:high state))]
       (let [id (get-in context [:stream "operationId"])
             response (assoc projection :position (:high state) :cursor token
-                            :operationRevision (:revision state) :operationId id
+                            ;; No cancellation handler is active. Never infer control from read access.
+                            :operationRevision (:revision state) :operationId id :cancellable false
                             :eventsUrl (str "/v1/operations/" id "/events"))]
         (if (and (true? (allowed? response)) (visible? context state allowed?))
           response

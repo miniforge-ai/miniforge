@@ -100,7 +100,7 @@
    worktree, distinct from `:source-root` (the read reference). Reads resolve
    against source-root; writes land in the worktree where the run collects the
    diff. Agent-agnostic: every backend's context server is launched with the
-   same command, so this applies to Claude/Codex/Cursor alike."
+   same command, so this applies to every backend alike."
   [workdir]
   (swap! cache-state assoc :workdir workdir))
 

@@ -52,6 +52,7 @@ and step-update-pr-body skips it with no review section. Neither the prompt nor 
 
 Seen while tracing, not changed: the agent's description already has a `## Files Changed` section, which the prompt
 requires, and `render-pr-body-fallback` appends a second one. Agent-written PR bodies therefore list the files twice.
+Fixed later; see `2026-12-28-claude-gracious-einstein-xk1nba-files-changed-once.md`.
 
 ## Stratum budget
 

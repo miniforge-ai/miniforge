@@ -24,6 +24,7 @@
    [ai.miniforge.content-hash.interface :as hash]
    [ai.miniforge.file-durability.interface :as durability]
    [ai.miniforge.execution-grant.interface :as grant]
+   [ai.miniforge.job-runner-environment.launch :as launch]
    [ai.miniforge.job-runner-environment.placement :as placement]
    [ai.miniforge.job-runner.interface :as runner]
    [ai.miniforge.job-runner-environment.supervisor :as supervisor]
@@ -45,7 +46,7 @@
 (def ^{:stratum 0} turn-dir "/work/.miniforge/worker/1-1")
 
 (defn- ^{:stratum 0} authority-for [options]
-  (model/hosted-authority (select-keys options [:environment :generate! :credential-ttl-seconds])))
+  (model/hosted-authority (fixture/authority-options options)))
 
 (defn- ^{:stratum 0} launches [commands]
   (filterv :exec/stdin @commands))
@@ -65,14 +66,42 @@
             held (promise)
             release (promise)
             owner (future (supervisor/with-run! environment run-id nil
-                                               #(do (deliver held true) (deref release 5000 nil))))]
+                                               #(do (deliver held true) (deref release fixture/deref-wait-ms nil))))]
         (try
-          (is (true? (deref held 5000 false)))
+          (is (true? (deref held fixture/deref-wait-ms false)))
           (is (= :anomalies.execution-grant/admission-busy
                  (anomaly/subtype (supervisor/with-run! environment run-id 1 (constantly :unexpected)))))
           (finally (deliver release :done)))
-        (is (= :done (deref owner 5000 nil)))
+        (is (= :done (deref owner fixture/deref-wait-ms nil)))
         (is (= :recovered (supervisor/with-run! environment run-id 1 (constantly :recovered))))))))
+
+(deftest ^{:stratum 0} test-every-authority-gets-the-callers-readiness-wait
+  (fixture/with-root
+    (fn [root]
+      (let [{:keys [options pin]} (fixture/runtime root)
+            {:keys [acting request attempt config spend-grant] :as plan} (fixture/plan root (random-uuid) {})
+            lease {:lease/tenant-id (:environment/tenant-id request) :lease/run-id (:environment/run-id request)
+                   :lease/task-id (:environment/task-id request) :lease/environment-uid (str (random-uuid))
+                   :lease/generation 1}
+            handoff {:placement/id "fixture" :placement/lease lease
+                     :placement/binding (worker/bind acting lease spend-grant config attempt)}
+            passed (atom [])]
+        (with-redefs [model/hosted-authority (fn [given]
+                                               (swap! passed conj (select-keys given [:readiness-wait-ms]))
+                                               {:placement-ready? (constantly true) :lease-store-pin! (constantly pin)
+                                                :reconcile-launch! (constantly true)})
+                      env/pin-lease-controller (fn [environment _] environment)
+                      env/active-lease (fn [_ _ held] {:environment/lease held})
+                      launch/start-worker! (constantly {:session {}})]
+          (doseq [given [{:readiness-wait-ms fixture/readiness-wait-ms} {}]]
+            (let [options (merge (dissoc options :readiness-wait-ms) given
+                                 {:load-workflow identity :run-placed! (constantly :completed)})]
+              (reset! passed [])
+              (is (:session (hosted/resume-placement! options plan handoff)))
+              (is (= [given given] @passed))
+              (reset! passed [])
+              (runner/shutdown! (hosted/environment-runner options))
+              (is (= [given given] @passed)))))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -641,18 +670,18 @@
                           (assoc built :issue-turn-credential!
                                  (fn [& args]
                                    (deliver entered true)
-                                   (when (deref release 10000 false) (apply issue! args))))))]
+                                   (when (deref release fixture/deref-wait-ms false) (apply issue! args))))))]
           (let [winner (future (hosted/resume-placement! options plan handoff))]
             (try
-              (is (true? (deref entered 5000 false)))
+              (is (true? (deref entered fixture/deref-wait-ms false)))
               (let [loser (future (hosted/resume-placement! options plan handoff))]
                 (try
                   (is (= :anomalies.execution-grant/admission-busy
-                         (anomaly/subtype (deref loser 5000 nil))))
+                         (anomaly/subtype (deref loser fixture/deref-wait-ms nil))))
                   (finally (future-cancel loser))))
               (is (empty? (launches commands)))
               (finally (deliver release true)))
-            (let [started (deref winner 10000 nil)
+            (let [started (deref winner fixture/deref-wait-ms nil)
                   _ (when-not (realized? winner) (future-cancel winner))
                   recovered (hosted/resume-placement! options plan handoff)]
               (is (= 1 (:session/turn (:session started))))
@@ -808,7 +837,7 @@
                         (reset! block-inspection? true)
                         (let [inspection (future (worker/inspect (:worker-controller started) (:acting plan) (:session started)))]
                           (try
-                            (is (true? (deref inspecting 5000 false)))
+                            (is (true? (deref inspecting fixture/deref-wait-ms false)))
                             (swap! now #(.plusSeconds ^Instant % 3))
                             (let [deadline (+ (System/nanoTime) 12000000000)]
                               (loop []
@@ -820,7 +849,7 @@
                             (swap! now #(.plusSeconds ^Instant % 4))
                             (is (= effect-id (:model/effect-id ((:prepare! authority) token fixture/profile input))))
                             (finally (reset! block-inspection? false) (deliver release-inspection true)))
-                          (is (= :state/completed (:status/state (deref inspection 5000 nil)))))
+                          (is (= :state/completed (:status/state (deref inspection fixture/deref-wait-ms nil)))))
                         :failed)]
         (try
           (is (:session started))
@@ -932,7 +961,7 @@
             runtime (assoc options :authority authority :credential-ttl-seconds 1
                            :recover-plan! (fn [& _] plan)
                            :run-placed! (fn [& _]
-                                          (is (true? (deref renewing 5000 false)))
+                                          (is (true? (deref renewing fixture/deref-wait-ms false)))
                                           (.interrupt (Thread/currentThread))
                                           :cancelled))
             cleanup! (partial hosted/recover-placement! environment authority)
@@ -943,7 +972,7 @@
                      (finally (Thread/interrupted) (deliver release-renewal true)))]
         (is (:session original))
         (is (= [:cancelled true] result))
-        (is (true? (deref renewal-exited 5000 false)))
+        (is (true? (deref renewal-exited fixture/deref-wait-ms false)))
         (is (= {:placement/state :settled :placement/outcome :cancelled}
                (select-keys ((:supervised-placement! authority) run-id 1) [:placement/state :placement/outcome])))))))
 

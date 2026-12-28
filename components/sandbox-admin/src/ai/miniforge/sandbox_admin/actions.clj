@@ -21,17 +21,57 @@
    [ai.miniforge.sandbox-admin.client :as client]
    [ai.miniforge.sandbox-admin.request :as request]
    [ai.miniforge.sandbox-admin.schema :as schema]
+   [ai.miniforge.sandbox-admin.settings :as settings]
+   [ai.miniforge.sandbox-admin.text :refer [t]]
    [malli.util :as mu]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:private true :stratum 0} RequestKey [:re #"\A[A-Za-z0-9_-]{1,128}\z"])
 
+(def ^{:private true :stratum 0} Lease [:map [:leaseId schema/Reference] [:leaseGeneration pos-int?]])
+
 (defn- ^{:stratum 0} invalid [] {:problem :problem/invalid})
+
+(def ^{:stratum 0} verbs
+  "Each environment verb: whether it needs the lease, the extra form fields it
+   takes, and the v1 arguments those become."
+  {"reset" {:fenced? true :fields [:map] :arguments (constantly {:confirm true})}
+   "clone" {:fenced? true :fields [:map [:destinationProject schema/Reference]]
+            :arguments #(select-keys % [:destinationProject])}
+   "preview" {:fenced? true :fields [:map [:lifetimeMinutes [:int {:min 1}]]]
+              :arguments (fn [{:keys [lifetimeMinutes]}] {:lifetimeSeconds (* 60 lifetimeMinutes)})}
+   "revoke-preview" {:fenced? false :fields [:map [:previewId schema/Reference]]
+                     :arguments #(select-keys % [:previewId])}
+   "destroy" {:fenced? false :fields [:map [:confirmName :string]] :arguments (constantly {:confirm true})}})
+
+(defn ^{:stratum 0} input-error
+  "Why the person's own input stops `verb` before anything is sent, or nil.
+   A preview is held to the limit its page showed, so that a request sent before
+   the limit changed can be repeated. An edited form can name another limit: the
+   request goes out with the caller's own rights, and the service bounds it."
+  [verb form]
+  (case verb
+    "destroy" (when (or (nil? (:reviewedName form)) (not= (:reviewedName form) (:confirmName form))) (t :confirm/name-mismatch))
+    "preview" (let [{:keys [maxMinutes]} (request/accepted [:map [:maxMinutes settings/Minutes]] form)]
+                (cond
+                  (nil? maxMinutes) (t :problem-help/invalid)
+                  (nil? (request/accepted [:map [:lifetimeMinutes [:int {:min 1 :max maxMinutes}]]] form)) (t :confirm/invalid-minutes {:max maxMinutes})))
+    nil))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:private true :stratum 1} Key [:map [:key RequestKey]])
+
+(defn ^{:stratum 1} reviewed
+  "The hidden fields a confirmation carries for `verb`: the revision it shows,
+   the lease when the verb is fenced, the name a release must repeat, and the
+   longest preview it offers."
+  [verb env key max-minutes]
+  (cond-> {:key key :expectedRevision (:revision env)}
+    (get-in verbs [verb :fenced?]) (merge (select-keys env [:leaseId :leaseGeneration]))
+    (= "destroy" verb) (assoc :reviewedName (:name env))
+    (= "preview" verb) (assoc :maxMinutes max-minutes)))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -45,3 +85,15 @@
   (if-let [{:keys [key] :as f} (request/accepted (mu/merge Key [:map [:planRef schema/Reference] [:planDigest schema/Digest]]) form)]
     (client/create! session key (dissoc f :key))
     (invalid)))
+
+(defn ^{:stratum 2} cancel! [session id form]
+  (if-let [{:keys [key operationRevision]} (request/accepted (mu/merge Key [:map [:operationRevision nat-int?]]) form)]
+    (client/cancel! session key id operationRevision)
+    (invalid)))
+
+(defn ^{:stratum 2} act! [session id verb form]
+  (let [{:keys [fenced? fields arguments]} (get verbs verb)
+        fence (cond-> [:map [:expectedRevision nat-int?]] fenced? (mu/merge Lease))]
+    (if-let [f (request/accepted (reduce mu/merge [Key fence fields]) form)]
+      (client/act! session (:key f) id verb (select-keys f [:expectedRevision :leaseId :leaseGeneration]) (arguments f))
+      (invalid))))

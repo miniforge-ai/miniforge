@@ -33,6 +33,12 @@
 ;;   - The capability registry (policy-pack.capability), the
 ;;     :type :capability detection type, and gate.capabilities registering
 ;;     :lint, :format, :syntax and :no-secrets.
+;;   - The implement :format gate (gate.format.check) runs the formatters a
+;;     repository declares as :format/formatters, checked against
+;;     gate.format.check/Declaration, read at the base commit through
+;;     gate.lint.declaration/config-at-base, and run through
+;;     gate.lint.command. It runs each one's :command, which may rewrite
+;;     files, so no capability runs that gate.
 ;;
 ;; Canon note: a rule bound to the semantic-analyzer judge cannot meet N4
 ;; §3.1.1 (pure, deterministic). Under N4 §2.3.2, whether such a rule
@@ -50,8 +56,8 @@
 ;; rewrite files: this repo's stratum-lint command,
 ;; `bb lint:stratum-files`, runs --fix before its check. The :format
 ;; capability compares against :artifact/formatted-content or an injected
-;; :format-check-fn that nothing in production supplies, so it runs no
-;; formatter, and a repository has no way to declare one. No pack rule
+;; :format-check-fn that nothing in production supplies, so it runs none of
+;; the formatters the :format gate runs. No pack rule
 ;; can declare a capability: mdc_compiler.rule-config/build-detection-config
 ;; emits only :content-scan or :custom.
 
@@ -92,10 +98,10 @@
     shape of a :lint/linters entry, and the command the capability runs
     (its :check-command, else its :command) only checks: it exits
     nonzero when a file is not formatted and never rewrites one (for
-    example `cljfmt check`, or `markdownlint` without --fix). Read and
-    run the declaration with gate :lint's code (gate.lint.declaration,
-    gate.lint.command, and gate.lint.base for findings the base commit
-    already reports), keyed on :format/formatters; do not build a second
+    example `cljfmt check`, or `markdownlint` without --fix). Read the
+    declaration as the :format gate does (see the header), and run it
+    with gate :lint's code (gate.lint.command, and gate.lint.base for
+    findings the base commit already reports); do not build a second
     runner. A formatter that runs and exits nonzero reports the named
     file as one finding carrying its output; one that exits 0 reports
     none. A repository that declares no formatter passes, unless it sets
@@ -115,8 +121,7 @@
 
   Out of scope: executing the pack-derived gate set in verify/review and
   per-run rule-application evidence (policy-gate-phase-wiring-and-evidence,
-  in work/done/), and running the declared formatters as an implement
-  gate or in a fixing mode."
+  in work/done/)."
 
  :spec/intent
  {:type :feature
