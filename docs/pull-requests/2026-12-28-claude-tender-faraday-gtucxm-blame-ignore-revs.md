@@ -52,11 +52,12 @@ So the file trades 118 misattributed tooling lines in 8 files for correct attrib
 | New files stay credited to `7d81a24c` | the same blame on `.cljfmt.edn`: all 13 lines |
 | git reads the file, comments included | the blames above, run with this file |
 | Setting `blame.ignoreRevsFile` makes `git blame` fail where the file is absent | git 2.43.0, on a checkout without the file: `fatal: could not open object name list: .git-blame-ignore-revs`, exit 128, also with `--ignore-revs-file ""` |
-| GitHub's blame view reads `.git-blame-ignore-revs` at the repository root | GitHub's documentation for viewing a file's blame ("Ignore commits in the blame view") |
+| GitHub's blame view reads `.git-blame-ignore-revs` at the repository root | **Not checked in this session.** `docs.github.com` is not on its network allowlist, and its proxy refuses github.com's web pages. The claim is GitHub's documented "Ignore commits in the blame view" feature, recalled, not read. To confirm, open the blame view of a reformatted file on this branch. |
 
 ## Testing Plan
 
 - The blames in the table, run with and without the file.
+- Not run: GitHub's blame view (see the last row of the table).
 - `bb pre-commit` passes.
 
 ## Deployment Plan
