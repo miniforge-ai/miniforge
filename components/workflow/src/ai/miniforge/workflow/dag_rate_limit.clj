@@ -27,6 +27,7 @@
    [ai.miniforge.workflow.dag-finalize :as dag-finalize]
    [ai.miniforge.workflow.dag-plan :as dag-plan]
    [ai.miniforge.workflow.dag-resilience :as resilience]
+   [ai.miniforge.workflow.runner-time-limit :as time-limit]
    [ai.miniforge.workflow.stop-signal :as stop-signal]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -86,15 +87,17 @@
    :reset-at so external schedulers can auto-resume — flagged
    auto-resumable for medium waits (30min-2hrs), manual-resume-only for
    long waits (>2hrs). A run cancelled by then (its context's
-   :control-state stopped) gets neither event: there is nothing to
-   resume. The decision is returned as is, and the caller ends the run
-   as cancelled."
+   :control-state stopped), or past its deadline once the decision is
+   made, gets neither event: there is nothing to resume. The decision is
+   returned as is, and the caller ends the run as cancelled or timed
+   out."
   [context rate-limited-ids new-completed failed-ids all-results batch-results
    event-stream workflow-id logger]
   (let [decision (resilience/handle-rate-limited-batch
                   context rate-limited-ids new-completed logger batch-results)]
     (if (or (= :continue (:action decision))
-            (stop-signal/stopped? (:control-state context)))
+            (stop-signal/stopped? (:control-state context))
+            (time-limit/deadline-passed? context))
       decision
       (let [;; `all-results` only holds PRIOR batches — the caller merges
             ;; the current batch in only on the :continue recur, which we

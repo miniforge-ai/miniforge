@@ -20,7 +20,8 @@
   (:require
    [ai.miniforge.sandbox-lifecycle.recording :as audit]
    [ai.miniforge.sandbox-lifecycle.service :as service]
-   [malli.core :as m]))
+   [malli.core :as m])
+  (:import (java.time Instant)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -51,5 +52,8 @@
              ;; A retry reproduces the signed event even after payload expiry.
              recorded (if projection (:request-recorded-at state (:requestedAt projection)) (str now))
              initial {:action "create" :state "admitted" :requestedAt at :changedAt at}]
-         (when (or (nil? projection) (= at (:requestedAt projection)))
+         ;; Only a new observation uses the current clock. A retry may follow clock correction.
+         (when (if projection
+                 (= at (:requestedAt projection))
+                 (or (nil? admitted) (not (.isAfter ^Instant admitted now))))
            (audit/save! db custody scope row (requested scope facts at recorded) (or projection initial))))))))
