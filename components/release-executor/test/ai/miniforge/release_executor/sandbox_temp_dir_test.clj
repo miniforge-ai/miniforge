@@ -28,6 +28,13 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(deftest ^{:stratum 0} test-the-search-stops-at-the-directory-s-posix-parent
+  (testing "given a sandbox directory → git's search stops at what comes before its last /, or at / for
+            one directly under /, by POSIX rules on any host"
+    (doseq [[path parent] [[dir ceiling] ["/mf-gh.Ab12Cd34" "/"] ["/a/b/mf-gh.x" "/a/b"]]]
+      (is (= parent (temp-dir/posix-parent path)) path)
+      (is (= {"GIT_CEILING_DIRECTORIES" parent} (:env (temp-dir/in-dir-opts {} path))) path))))
+
 (deftest ^{:stratum 0} test-a-command-runs-in-a-fresh-directory-it-removes
   (testing "given opts with a token and a deadline → mktemp with only the deadline, the command
             in the directory with the token and git's search stopped at its parent, then the

@@ -34,13 +34,14 @@
    workspace and writable by the sandbox user; mktemp replaces the X's."
   "/tmp/mf-gh.XXXXXXXX")
 
-(defn ^{:stratum 0} in-dir-opts
-  "EXEC-OPTS for a command run in DIR, with git's repository search
-   stopped at DIR's parent."
-  [exec-opts dir]
-  (-> exec-opts
-      (assoc :workdir dir)
-      (update :env assoc "GIT_CEILING_DIRECTORIES" (.getParent (java.io.File. ^String dir)))))
+(defn ^{:stratum 0} posix-parent
+  "The parent of DIR, an absolute path in the sandbox: what comes before
+   its last /, or / for a directory directly under /. It is read by POSIX
+   rules whatever the host, since the sandbox is Linux; java.io.File on a
+   Windows host gives \\tmp for /tmp/x."
+  [dir]
+  (let [i (str/last-index-of dir "/")]
+    (if (pos? i) (subs dir 0 i) "/")))
 
 (defn ^{:stratum 0} unusable
   "The failure for a directory MADE, the mktemp result, did not give: its
@@ -52,6 +53,14 @@
                                (select-keys made [:timed-out? :interrupted?]))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} in-dir-opts
+  "EXEC-OPTS for a command run in DIR, with git's repository search
+   stopped at DIR's parent (`posix-parent`)."
+  [exec-opts dir]
+  (-> exec-opts
+      (assoc :workdir dir)
+      (update :env assoc "GIT_CEILING_DIRECTORIES" (posix-parent dir))))
 
 (def ^{:stratum 1} mktemp-argv
   "Makes one directory from `dir-template` and prints its path."

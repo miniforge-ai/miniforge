@@ -171,6 +171,13 @@ Run with a temporary `MINIFORGE_HOME` and a CI-like git config
    mutants were each caught and restored: the repository again required
    to start with a letter, digit or `_`; `.` and `..` accepted; and `rm`
    run with the interrupt pending.
+7. For the review of 8bc642c0c0: the same seven namespaces ran 174
+   tests and 578 assertions, with 0 failures and 0 errors;
+   `sandbox-temp-dir-test` now has 4 tests, and the new one takes under
+   1 ms. Two mutants were each caught and restored: the `/` fallback
+   dropped, and the ceiling set to the directory itself. A third, which
+   restores `java.io.File`, passes on this POSIX host, which cannot tell
+   it apart (see the review of 8bc642c0c0).
 
 ### Review of 5260c0d069
 
@@ -180,6 +187,16 @@ Run with a temporary `MINIFORGE_HOME` and a CI-like git config
 2. `run-in-fresh-dir` runs its `rm -rf` through
    `cleanup/holding-interrupt`, so a gh command that returns with the
    thread's interrupt set still has its directory removed.
+
+### Review of 8bc642c0c0
+
+`in-dir-opts` takes git's ceiling from `posix-parent`, which reads the
+sandbox path by POSIX rules on any host: what comes before its last
+`/`, or `/` for a directory directly under `/`. It no longer uses
+`java.io.File`, whose parent of `/tmp/mf-gh.<x>` on a Windows host is
+`\tmp`. A mutant that restores `java.io.File` passes the tests here:
+on a POSIX host `java.io.File` reads the path by the same rules, so this
+host cannot tell the two apart.
 
 ### Merge with main
 
