@@ -4,10 +4,14 @@
   "Delay a fatal permit release until the transaction has accounted for the submission."
   (:require [ai.miniforge.phase-opsv.boundary.kubernetes-forward-dispatch :as dispatch]
             [ai.miniforge.phase-opsv.boundary.kubernetes-forward-execution :as execution]
+            [ai.miniforge.phase-opsv.messages :as msg]
             [ai.miniforge.resource-cleanup.interface :as cleanup]
             [slingshot.slingshot :refer [try+ throw+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} report-revocation! []
+  (throw+ {:grant/revocation-failure :unconfirmed} (msg/ts :effect/revocation-unconfirmed)))
 
 (defn- ^{:stratum 0} account! [operation runtime input fatal]
   (try+ (execution/execute-forward! operation runtime input)
@@ -25,7 +29,11 @@
         invoke! (partial native interrupted? permit! #(vreset! fatal %))]
     (try+
       (let [result (account! (assoc operation :native invoke!) runtime input fatal)]
-        (if-let [error @fatal] (throw+ error) result))
+        (cond
+          (nil? @fatal) result
+          (get-in result [:anomaly/data :grant/revocation-failure])
+          (cleanup/after-failure! @fatal report-revocation!)
+          :else (throw+ @fatal)))
       (finally (when @interrupted? (.interrupt (Thread/currentThread)))))))
 
 (comment ::retain-the-original-error-outside-the-durable-record)
