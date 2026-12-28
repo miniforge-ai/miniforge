@@ -1,0 +1,63 @@
+{:spec/title "A resumed run keeps its record of earlier gate denials"
+
+ :spec/description
+ "When a gate denies a phase, `execution-lifecycle/record-gate-failures`
+  appends `{:phase :gate-failures}` to `:execution/gate-failure-history`.
+  `[:execution/phase-results <phase>]` keeps only the latest result, so
+  the history is the one place that holds a denial from two rounds ago.
+
+  The implementer's retry prompt reads it.
+  `implement-context/earlier-gate-failures` gives the denials of earlier
+  rounds, and the prompt shows them under `Earlier gate denials — keep
+  these fixed`. Without them a repair can bring back what an earlier
+  round was denied for.
+
+  The history is not in the run's checkpoint.
+  `checkpoint-store-records/build-machine-snapshot` keeps the keys in
+  `persisted-execution-keys`, and `:execution/gate-failure-history` is not
+  one of them. The docstring of `ai.miniforge.workflow.context` says so:
+  `Not persisted`. A run that is stopped and resumed in the middle of a
+  repair loop therefore starts its next implement pass with the latest
+  denial only.
+
+  This task puts the history in the machine snapshot. A context restored
+  from the snapshot holds the same history, and a new attempt from a
+  failed run holds it too: that attempt continues the worktree the
+  denials were raised on. A snapshot written before this change has no
+  history and resumes as it does today."
+
+ :spec/intent
+ {:type :bugfix
+  :scope ["components/workflow/src/ai/miniforge/workflow/checkpoint_store_records.clj"
+          "components/workflow/src/ai/miniforge/workflow/context.clj"
+          "components/workflow/test/ai/miniforge/workflow/context_test.clj"]}
+
+ :spec/constraints
+ ["This is one task: plan exactly one"
+  "`:execution/gate-failure-history` becomes one of `persisted-execution-keys`. `restore-context` already merges the snapshot into the context, so it needs no code of its own for this key"
+  "`reset-terminal-snapshot-fields` leaves the history as it is"
+  "A snapshot written before this change reads as it does today: no change to `checkpoint-format-version`"
+  "No change to `record-gate-failures` or to `implement-context/earlier-gate-failures`"
+  "The docstring of `ai.miniforge.workflow.context` no longer says `Not persisted` for this key, and the docstring of `persisted-execution-keys` says why the history is listed"
+  "New tests go in `context_test.clj`. They take the snapshot with `records/build-machine-snapshot` from a context of `pr-choice-workflow` that holds the history, and restore it with the `resumed` helper. Contexts and snapshots are built in memory: no workflow run, no checkpoint on disk"
+  "Rule 210 holds in the test file as in source: an anonymous function, the value of a `let` binding and a value in a map literal each fit on one line. Anything longer is a named `defn-`"]
+
+ :spec/acceptance-criteria
+ ["A context test: the machine snapshot of a context with two denied rounds holds both `{:phase :gate-failures}` entries, oldest first"
+  "A context test: a context restored from that snapshot holds the same `:execution/gate-failure-history`"
+  "A context test: a context restored with `:resume-reset-terminal? true` holds the same history"
+  "A context test: a context restored from a snapshot with no history has no `:execution/gate-failure-history` key"]
+
+ :spec/priority
+ {:tier :medium
+  :axes #{:correctness :dogfood-enabler}
+  :theme :dogfood-resilience
+  :rationale "A run resumed inside a repair loop forgets what its earlier rounds were denied for and can bring it back."
+  :blocks []
+  :blocked-by []}
+
+ :normative-refs
+ {:primary "specs/normative/N2-delta-phase-checkpoint-and-resume.md"
+  :secondary ["specs/normative/N2-workflows.md §8.3"]}
+
+ :spec/workflow-type :canonical-sdlc}
