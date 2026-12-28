@@ -83,9 +83,9 @@
                                 ; command to the repo bootstrapped into the
                                 ; environment (origin holds no credential)
         :credential-env? bool}  ; :env holds a credential (GH_TOKEN, say).
-                                ; With either flag the OCI executor checks
-                                ; the workspace's git config first
-                                ; (`credentialed?`)
+                                ; With either flag an isolating executor
+                                ; checks the workspace's git config first
+                                ; (`credentialed?`), or refuses the command
 
      Returns result with:
      {:exit-code int
