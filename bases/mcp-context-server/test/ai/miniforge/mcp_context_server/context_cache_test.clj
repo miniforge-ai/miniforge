@@ -238,6 +238,21 @@
    depth; the cache matches it against a whole path."
   "*.clj")
 
+(def ^{:stratum 0} src-glob
+  "A glob that matches `reader-file` by its whole path, and not the same
+   file written with a leading `./`."
+  "src/*.clj")
+
+(def ^{:stratum 0} other-read
+  "A line that reads a key other than `:task/key`: what a cached copy held
+   before the file on disk changed."
+  "(:task/other m)")
+
+(def ^{:stratum 0} early-mtime
+  "An mtime from long before any test writes a file, so the cache entry
+   that records it is out of date."
+  1)
+
 (def ^{:stratum 0} no-matches
   "What context_grep's reply holds when nothing matched."
   #"[Nn]o matches")
@@ -268,6 +283,20 @@
   [args]
   (str/split-lines
    (read-text (cache/handle-context-grep (merge {"pattern" key-pattern} args)))))
+
+(defn ^{:stratum 1} cache-reader-under-two-names!
+  "Write `key-read` to `reader-file` under `dir`, and cache the file under
+   two names: `reader-file` with `other-read` and `early-mtime`, and the
+   name with a leading `./` with `key-read` and the file's own mtime.
+   Returns the `./` name."
+  [dir]
+  (let [dot-name (str "./" reader-file)]
+    (spit-file dir reader-file key-read)
+    (swap! cache/cache-state assoc
+           :files  {reader-file other-read dot-name key-read}
+           :mtimes {reader-file early-mtime
+                    dot-name    (.lastModified (io/file dir reader-file))})
+    dot-name))
 
 (deftest ^{:stratum 1} handle-context-grep-no-match-test
   (testing "returns no matches message"
@@ -613,16 +642,28 @@
           (is (= [(first-line-match (str up-from-link "/" (.getName (io/file reader-file))) key-read)]
                  (grep-lines {"path" up-from-link}))))))))
 
-(deftest ^{:stratum 2} handle-context-grep-searches-a-file-under-its-newest-content-test
-  (testing "given a file cached under two names, the shorter one holding its earlier content → a search with no path searches the content cached last"
+(deftest ^{:stratum 2} handle-context-grep-searches-a-file-under-its-current-name-test
+  (testing "given a file cached under two names, the shorter one recorded before the file changed → a search with no path searches it once, under the other"
     (with-source-root
       (fn [dir]
-        (let [dot-name (str "./" reader-file)]
-          (spit-file dir reader-file key-read)
-          (swap! cache/cache-state assoc
-                 :files  {reader-file "(:task/other m)" dot-name key-read}
-                 :mtimes {reader-file 1 dot-name 2})
-          (is (= [(first-line-match reader-file key-read)] (grep-lines {}))))))))
+        (let [dot-name (cache-reader-under-two-names! dir)]
+          (is (= [(first-line-match dot-name key-read)] (grep-lines {}))))))))
+
+(deftest ^{:stratum 2} handle-context-grep-glob-skips-an-out-of-date-name-test
+  (testing "given a glob that covers only the name a file was cached under before it changed → the search finds the file's text on disk"
+    (with-source-root
+      (fn [dir]
+        (cache-reader-under-two-names! dir)
+        (is (= [(first-line-match reader-file key-read)] (grep-lines {"glob" src-glob})))))))
+
+(deftest ^{:stratum 2} handle-context-grep-searches-a-changed-file-on-disk-test
+  (testing "given a file that changed after the cache recorded it → a search finds its text on disk"
+    (with-source-root
+      (fn [dir]
+        (spit-file dir reader-file key-read)
+        (swap! cache/cache-state assoc
+               :files {reader-file other-read} :mtimes {reader-file early-mtime})
+        (is (= [(first-line-match reader-file key-read)] (grep-lines {})))))))
 
 (deftest ^{:stratum 2} handle-context-grep-repeats-a-pattern-java-rejects-test
   (testing "given a pattern ripgrep reads and Java's regex engine rejects → a repeated search finds the file the first one cached"
