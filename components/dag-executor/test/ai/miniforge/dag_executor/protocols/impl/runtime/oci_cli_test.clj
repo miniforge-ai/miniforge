@@ -872,22 +872,23 @@
 (defn- ^{:stratum 0} listing-call
   "Runs CALL (a fn of the executor) with a token, on an executor with a
    recorded remote whose workspace config listing answers LISTED, an
-   execute! result, and whose git is 2.43.0. Every other command exits 0
-   with a changed file. Returns the result and every command the
-   container was asked to run."
-  [listed call]
-  (let [calls (atom [])]
-    (with-redefs [oci-git/resolve-git-token (fn [_url _opts] fake-token)
-                  oci-ctr/container-git-count (fn [_ _ _] 0)
-                  oci-ctr/exec-in-container (fn [_d _id cmd _opts _started]
-                                              (swap! calls conj cmd)
-                                              (condp = cmd
-                                                capsule-config/version-argv
-                                                (result/ok {:exit-code 0 :stdout "git version 2.43.0\n"})
-                                                capsule-config/listing-argv
-                                                listed
-                                                (result/ok {:exit-code 0 :stdout " M f"})))]
-      [(call (recorded-remote-executor)) @calls])))
+   execute! result, and whose git is VERSION, 2.43.0 when not given.
+   Every other command exits 0 with a changed file. Returns the result
+   and every command the container was asked to run."
+  ([listed call] (listing-call "2.43.0" listed call))
+  ([version listed call]
+   (let [calls (atom [])]
+     (with-redefs [oci-git/resolve-git-token (fn [_url _opts] fake-token)
+                   oci-ctr/container-git-count (fn [_ _ _] 0)
+                   oci-ctr/exec-in-container (fn [_d _id cmd _opts _started]
+                                               (swap! calls conj cmd)
+                                               (condp = cmd
+                                                 capsule-config/version-argv
+                                                 (result/ok {:exit-code 0 :stdout (str "git version " version "\n")})
+                                                 capsule-config/listing-argv
+                                                 listed
+                                                 (result/ok {:exit-code 0 :stdout " M f"})))]
+       [(call (recorded-remote-executor)) @calls]))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -1442,6 +1443,19 @@
           (is (= "" (:out r)))
           (is (= expected-err (:err r))))
         (is (zero? (alength ^bytes (:out-bytes bytes-result))))))))
+
+(deftest ^{:stratum 1} test-persist-and-restore-refuse-git-older-than-2-31-after-only-the-version-read
+  (testing "given a capsule whose git is 2.30.9 → persist fails at its first remote call and restore
+            at its fetch, each with the :git-too-old text, after the version read and before the
+            listing or any network command"
+    (doseq [[code call] [[:persist-pending-failed #(proto/persist-workspace! % "c1" {:branch "task/x"})]
+                         [:restore-fetch-failed #(proto/restore-workspace! % "c1" {:branch "task/x"})]]]
+      (let [[r calls] (listing-call "2.30.9" (result/ok {:exit-code 0 :stdout ""}) call)]
+        (is (= code (get-in r [:error :code])) (pr-str r))
+        (is (= (runtime-messages/t :oci/git-too-old {:version "git version 2.30.9"}) (get-in r [:error :message])) (pr-str r))
+        (is (= [capsule-config/version-argv] (filter #{capsule-config/version-argv capsule-config/listing-argv} calls))
+            (pr-str calls))
+        (is (not-any? oci-git/git-network-command? calls) (pr-str calls))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
