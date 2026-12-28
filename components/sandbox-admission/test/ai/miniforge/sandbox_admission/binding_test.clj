@@ -62,7 +62,7 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(deftest ^{:stratum 2} require-confirmed-first-acquisition
+(deftest ^{:stratum 2} test-require-confirmed-first-acquisition
   (isolated
    (fn [ports live commit! prepared record evidence]
      (let [lookup #(admission/delivery-binding! (ports) live)
@@ -79,7 +79,7 @@
                                    (constantly evidence)))))
        (is (= {:ticket receipt :grant-id (:grant-id prepared) :lease (:lease evidence)} (lookup)))))))
 
-(deftest ^{:stratum 2} refuse-authority-drift-and-failed-confirmation
+(deftest ^{:stratum 2} test-refuse-authority-drift-and-failed-confirmation
   (isolated
    (fn [ports live commit! prepared _ evidence]
      (let [lookup #(admission/delivery-binding! (ports) %)
@@ -114,7 +114,7 @@
        (is (not (anomaly/anomaly? (grant/revoke-stored! directory grant-id :revocation/operator sample/epoch))))
        (is (anomaly/anomaly? (lookup live)))))))
 
-(deftest ^{:stratum 2} a-failed-provision-has-no-binding
+(deftest ^{:stratum 2} test-a-failed-provision-has-no-binding
   (isolated
    (fn [ports live commit! _ _ _]
      (let [state (commit! :failed)]
