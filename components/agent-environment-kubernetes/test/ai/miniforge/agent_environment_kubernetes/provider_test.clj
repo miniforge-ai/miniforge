@@ -404,7 +404,7 @@
            (kubernetes/expected-profile runtime :isolation/dedicated-kernel)
            (get-in namespace-create ["metadata" "annotations" handle/profile-annotation])))))
 
-(deftest ^{:stratum 1} expected-profile-uses-the-configured-provider-without-probing
+(deftest ^{:stratum 1} test-expected-profile-uses-the-configured-provider-without-probing
   (let [calls (atom [])
         make #(kubernetes/create-provider % (fx/provider-runner calls []))
         level :isolation/shared-kernel
