@@ -593,6 +593,22 @@
             (is (= [(first-line-match shown key-read)] (grep-lines {"path" path}))
                 path)))))))
 
+(deftest ^{:stratum 2} handle-context-grep-path-goes-up-from-a-link-target-test
+  (testing "given a path that goes up from a link to a directory → it covers the target's parent, as ripgrep does, and not a cached file outside it"
+    (with-source-root
+      (fn [dir]
+        (let [up-from-link "link/.."
+              outside      "outside.clj"]
+          (.mkdirs (io/file dir nested-reader-dir))
+          (java.nio.file.Files/createSymbolicLink
+           (.toPath (io/file dir "link")) (.toPath (io/file dir nested-reader-dir))
+           (make-array java.nio.file.attribute.FileAttribute 0))
+          (spit-file dir reader-file key-read)
+          (spit-file dir outside key-read)
+          (swap! cache/cache-state assoc-in [:files outside] key-read)
+          (is (= [(first-line-match (str up-from-link "/" (.getName (io/file reader-file))) key-read)]
+                 (grep-lines {"path" up-from-link}))))))))
+
 (deftest ^{:stratum 2} handle-context-grep-repeats-a-glob-search-test
   (testing "given a glob search that cached a file the glob does not match as a whole path → the same search finds it again"
     (with-source-root

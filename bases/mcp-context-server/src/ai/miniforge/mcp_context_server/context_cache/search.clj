@@ -44,15 +44,6 @@
   [path]
   (some-> (state/resolve-source-path path) io/file .getCanonicalPath))
 
-(defn- ^{:stratum 0} normalized-path
-  "`path` resolved against source-root, with `.` and `..` taken out and
-   links kept as they are, or nil when it lands outside source-root. A
-   file's relative and absolute spellings give the same path; a link to it
-   gives the link's own path, as ripgrep does not follow links when it
-   walks a directory."
-  [path]
-  (some-> (state/resolve-source-path path) io/file .toPath .toAbsolutePath .normalize str))
-
 (defn- ^{:stratum 0} within?
   "Whether the absolute path `path` is `target`, or lies beneath it."
   [target path]
@@ -142,13 +133,15 @@
 
 (defn ^{:stratum 1} filter-cached-files
   "Select the cached files a search covers, as a {path → content} map. A
-   `target-path` covers the files at or beneath it, comparing normalized
-   paths; a `glob-filter` covers the paths it matches; with both, a file
-   must be covered by both."
+   `target-path` covers the files at or beneath it, comparing canonical
+   paths: ripgrep follows a link in the path it is given, so `..` after
+   a link leads to the parent of the link's target. A `glob-filter`
+   covers the paths it matches; with both, a file must be covered by
+   both."
   [files target-path glob-filter]
-  (let [target (some-> target-path normalized-path)]
+  (let [target (some-> target-path canonical-path)]
     (cond->> files
-      target-path (filter #(within? target (normalized-path (key %))))
+      target-path (filter #(within? target (canonical-path (key %))))
       glob-filter (filter #(text/glob-matches? glob-filter (key %)))
       :always     (into {}))))
 
