@@ -193,7 +193,9 @@ checked against the capsule file by file before it is used.
        too, adds a counted line, and a grep that is missing or fails makes the command exit non-zero, so neither
        gives a map. `host-head`'s listing is unchanged: the host runs its git directly.
     2. Every task image has a grep that takes `-c` and `-e`: busybox's in the Alpine images (`:default` and
-       `:minimal`), GNU grep in `:clojure`, which is Ubuntu-based. No image was run to check this.
+       `:minimal`), GNU grep in `:clojure`, which is Ubuntu-based. The command ran in the two Alpine images from
+       the local store, with `--pull=never --network=none`; Testing Plan item 9 lists what it printed. The
+       `:clojure` image is not in the local store and was not run.
     3. `pack-matches-capsule?`'s docstring says what it compares: the host files' bytes, read again at the time of
        the check, with the capsule's ids.
 
@@ -305,8 +307,9 @@ branch comes first.
        built and not used.
    11. A capsule repository run through `sh -c` with a set PATH: the index probe prints `0` when clean, and
        `capsule-head` gives the commit through a git wrapper that passes every call on. It gives nil through a
-       wrapper that prints one listing line and exits 1 for `ls-files`, and with no grep on the PATH. With one
-       entry marked skip-worktree and one assume-unchanged, the probe prints `2`.
+       wrapper that prints one listing line and exits 1 for `ls-files`, with no grep on the PATH, and with a grep
+       first on the PATH that prints `0` and exits 2. With one entry marked skip-worktree and one assume-unchanged,
+       the probe prints `2`.
 4. JVM, `projects/miniforge`, main's `dag_combined_output_integration_test`, one new test for the landing check:
    with `core.trustctime=false` and an edit to README.md that keeps its size and modification time, the task's
    work lands unmarked.
@@ -370,11 +373,21 @@ branch comes first.
    56. No `test $? -le 1` in the count command.
    57. Only `S` counted, not the lower-case letters assume-unchanged gives.
    58. `capsule-head` takes any count, not only `0`.
+   59. `test $? -le 1` replaced by `true` in the count command.
 6. With `implement_test`, `implement_retry_test`, `review_repair_loop_test`, `implement_result_usage_test`,
    `implement_spend_test`, `implement_retry_integration_test`, `capsule_checkout_test`,
    `capsule_checkout_shell_integration_test` and `implement_round_files_test`, from #3486.
 7. `poly check` on the tree merged with main.
 8. stratum-lint on the changed files (`bb lint:stratum-files`, whose autofix runs in place). clj-kondo.
+9. The count command, as `hidden-count-command` builds it, run with `sh -c` in two task images from the local store,
+   each with `podman run --rm --pull=never --network=none`:
+   1. `:minimal`, `docker.io/miniforge/task-runner:latest` (BusyBox 1.36.1 grep, git 2.43.7), in a repository with
+      two files: clean, it printed `0`; with one entry marked skip-worktree and one assume-unchanged, `2`; through a
+      git that prints one listing line and exits 1, `1`. Each exited 0. Through a grep that prints `0` and exits 2,
+      it printed `0` and exited 1.
+   2. `:default`, the pinned Alpine (BusyBox 1.38.0 grep, no git): it printed `1` and exited 0, so a capsule with
+      no git gives no map. Given four lines starting `H`, `S`, `h` and `!`, its grep counted 3.
+   3. `:clojure` is not in the local store and was not run.
 
 ### Results
 
@@ -491,6 +504,10 @@ On the tree merged with main c9aa09b48a:
     5. Merged with main 8cf252aefa in d3a2e20a87: the same 49 namespaces, 493 tests, 2575 assertions, no failure.
        `poly check`: no error; warning 207 is main's. `git show --remerge-diff` of the merge prints nothing, and
        cljfmt changes no line of this PR's Clojure files.
+    6. With the grep row (Testing Plan item 3.11) and mutant 59, on 1e1ebd714b: the three new namespaces and
+       `dag_combined_output_integration_test`, 60 tests, 271 assertions, no failure. The count test takes 772–833 ms
+       in three runs. Mutants 55–59 each fail tests: 55, 1 failure; 56, 4; 57, 1; 58, 4; 59, 1, the new row. With
+       the source restored, 0 failures.
 
 ## Deployment Plan
 
@@ -508,7 +525,7 @@ unmarked. On a filesystem without links, any checkout with a tracked link lands 
 
 MINIFORGE_PR_BUDGET_OVERRIDE: the lines past the 600-line budget fix Copilot's review findings on this PR's own change.
 
-The PR is 1163 reportable lines. It was 491 when Copilot reviewed 82fe6269a9. The lines added since fix its findings
+The PR is 1168 reportable lines. It was 491 when Copilot reviewed 82fe6269a9. The lines added since fix its findings
 on that head: the pack checked again before reuse (thread 5058759706), the returned interrupt (5058759720), the probe
 deadline (5058759737), the clean host worktree (5058759748), and the integration test's real capsule hash
 (5058759772). Then its findings on 4a0f7e4fc2: the pack built afresh on every governed entry (5059295048 and
@@ -529,7 +546,7 @@ of them integration tests that run real git: the fixture's link-safe delete and 
 checkouts probed again after the scan (PRRT_kwDOQ8eOgc7JNoUM). After the merge with main 91a379cf0d, Changes item 9
 lowers the count from 1107 to 1088: `--no-replace-objects` in the host's git replaces the replacement-ref check
 and its tests (PRRT_kwDOQ8eOgc7JKi1r and PRRT_kwDOQ8eOgc7JMIMW). The merges with main 95763cf77b and 0674a64f7b
-change no line of this PR. Then its findings on 0f6a278c21, 75 lines with their tests: the capsule's index entries
+change no line of this PR. Then its findings on 0f6a278c21, 80 lines with their tests: the capsule's index entries
 counted in the capsule (PRRT_kwDOQ8eOgc7JlnmJ), and what the byte check compares (PRRT_kwDOQ8eOgc7Jlnmo). The
 merge with main 8cf252aefa changes no line of this PR.
 

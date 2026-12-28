@@ -203,6 +203,7 @@
   (let [dir     (temp-dir)
         failing (temp-dir)
         plain   (temp-dir)
+        broken  (temp-dir)
         path    (System/getenv "PATH")]
     (try
       (io/make-parents (io/file dir "src" "a.clj"))
@@ -212,6 +213,8 @@
       (git! dir "commit" "-q" "-m" "capsule")
       (git-wrapper! failing "case \" $* \" in *' ls-files '*) echo 'H src/a.clj'; exit 1;; esac\n")
       (git-wrapper! plain "")
+      (spit (io/file broken "grep") "#!/bin/sh\necho 0\nexit 2\n")
+      (.setExecutable (io/file broken "grep") true)
       (testing "given a clean checkout → the index probe prints 0, not the listing, and the commit"
         (is (= "0" (hidden-count (capsule-on-path dir path))))
         (is (= (git! dir "rev-parse" "HEAD") (impl-context/capsule-head (capsule-on-path dir (str plain ":" path))))))
@@ -219,12 +222,14 @@
         (is (nil? (impl-context/capsule-head (capsule-on-path dir (str failing ":" path))))))
       (testing "given a capsule with no grep → no commit"
         (is (nil? (impl-context/capsule-head (capsule-on-path dir plain)))))
+      (testing "given a grep that prints a count and then fails → no commit"
+        (is (nil? (impl-context/capsule-head (capsule-on-path dir (str broken ":" path))))))
       (testing "given one entry marked skip-worktree and one assume-unchanged → the probe prints 2"
         (git! dir "update-index" "--skip-worktree" "src/a.clj")
         (git! dir "update-index" "--assume-unchanged" "src/b.clj")
         (is (= "2" (hidden-count (capsule-on-path dir path)))))
       (finally
-        (run! isolation/delete-tree! [dir failing plain])))))
+        (run! isolation/delete-tree! [dir failing plain broken])))))
 
 (deftest ^{:stratum 1} test-a-core-worktree-elsewhere-does-not-hide-a-change
   (let [dir   (temp-dir)
