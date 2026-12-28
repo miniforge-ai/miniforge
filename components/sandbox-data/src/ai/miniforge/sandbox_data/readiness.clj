@@ -18,6 +18,7 @@
 (ns ai.miniforge.sandbox-data.readiness
   "Confirm a fresh application read between two observations of the seeded revision."
   (:require
+   [ai.miniforge.resource-cleanup.interface :as cleanup]
    [ai.miniforge.sandbox-data.dataset :as dataset]
    [ai.miniforge.sandbox-data.storage :as storage]
    [malli.core :as m]
@@ -55,4 +56,9 @@
             {:ledger/revision revision :fingerprint fingerprint}
             (dataset/unavailable)))
         (dataset/unavailable)))
-    (catch IOException _ (dataset/unavailable))))
+    (catch IOException failure
+      (let [cause (cleanup/fatal-cause failure)]
+        (cond
+          (instance? Error cause) (throw cause)
+          (instance? InterruptedException cause) (.interrupt (Thread/currentThread)))
+        (dataset/unavailable)))))

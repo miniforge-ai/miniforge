@@ -98,6 +98,14 @@
   "Reviewer text letting several warnings justify :changes-requested."
   #"multiple warning")
 
+(def ^{:stratum 0} files-changed-template-heading
+  "A `## Files Changed` heading line in a prompt's PR-description template."
+  #"(?m)^\s*## Files Changed\s*$")
+
+(def ^{:stratum 0} files-list-left-to-executor
+  "Releaser text leaving the changed-files list to the release executor."
+  #"Do not add a `## Files Changed` section: the release executor appends\s+the list of changed files from every code artifact")
+
 (def ^{:stratum 0} blocker-overrides-approval
   "Reviewer text saying that an approval listing a blocking issue
    requests changes."
@@ -253,3 +261,9 @@
       (is (re-find lint-coverage-condition system))
       (is (re-find uncovered-file-reviewed system))
       (is (re-find upward-call-still-blocks system)))))
+
+(deftest ^{:stratum 1} test-releaser-prompt-leaves-the-files-list-to-the-executor
+  (testing "given the releaser prompt → its PR-description template has no ## Files Changed section, and it says the executor appends the list"
+    (let [system (:prompt/system (prompts/load-prompt-data :releaser))]
+      (is (nil? (re-find files-changed-template-heading system)))
+      (is (re-find files-list-left-to-executor system)))))

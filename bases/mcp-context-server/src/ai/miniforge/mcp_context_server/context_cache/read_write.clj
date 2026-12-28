@@ -136,7 +136,7 @@
                                 (assoc-in [:files path] content)
                                 (assoc-in [:mtimes path] (file-mtime path)))))
 
-(defn- ^{:stratum 1} cache-stale?
+(defn ^{:stratum 1} cache-stale?
   "True only when the cached entry can be PROVEN out of date: we recorded an
    mtime for it, the file still exists, and it was modified after we cached.
    When there's no recorded mtime or no on-disk file, staleness cannot be
@@ -148,6 +148,18 @@
   (let [cached (get-in @state/cache-state [:mtimes path])
         disk   (file-mtime path)]
     (boolean (and cached disk (> disk cached)))))
+
+(defn ^{:stratum 1} disk-current?
+  "True when source-root's file for `path` holds the cached text or newer:
+   a regular file changed after the recorded mtime, or at it when writes go
+   there too, as a write to a separate worktree records that file's mtime."
+  [path]
+  (let [cached (get-in @state/cache-state [:mtimes path])
+        disk   (file-mtime path)
+        source (io/file (state/resolve-source-path path))
+        same?  #(= (.getCanonicalPath source) (.getCanonicalPath (io/file (resolve-write-path path))))]
+    (boolean (and cached disk (.isFile source)
+                  (or (> disk cached) (and (= disk cached) (same?)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
