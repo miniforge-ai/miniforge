@@ -42,6 +42,9 @@ A cancelled pipeline run must leave no process behind, also when the process tha
 4. `run-bounded` says `:left-running? true` when its stop did not end the whole tree, also when the stop of a held
    shell did not end it. Before, it did not tell.
 5. The helpers that signal handles and wait for them moved from `termination.clj` to `handles.clj`.
+6. A stop does not wait for the JVM that makes it. The JDK refuses that wait and throws, which ended the stop before
+   it killed what ignored SIGTERM. The case arises when the recorded process started the JVM that now stops it. That
+   JVM stays, so the result is `:stopped? false`.
 
 ## Known limits
 
@@ -68,7 +71,8 @@ A cancelled pipeline run must leave no process behind, also when the process tha
       back from the file, where the start time is a `Date`, and stops both.
 3. `run-test`: a held command runs in the environment given as `:env`.
 4. `config-test`: a margin above 5000 ms is refused when the config loads.
-5. The other tests of `run-bounded`, `stop-tree!` and `stop-group!` pass as before.
+5. `termination-guard-test`: waiting for this JVM's own handle answers "not exited" and throws nothing.
+6. The other tests of `run-bounded`, `stop-tree!` and `stop-group!` pass as before.
 
 ## Related Issues
 

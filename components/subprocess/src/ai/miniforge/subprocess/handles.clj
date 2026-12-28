@@ -40,11 +40,13 @@
 
 (defn ^{:stratum 0} exit-slice
   "Wait up to `left-ns` for the process of `handle`: true once it exited,
-   false when it has not, `::interrupted` when the wait was."
+   false when it has not or is this JVM, `::interrupted` when the wait was."
   [^ProcessHandle handle left-ns]
   (try
-    (.get (.onExit handle) (max 0 left-ns) TimeUnit/NANOSECONDS)
-    true
+    ;; The JDK refuses to wait for this JVM, and throws. A stop reaches here
+    ;; with this JVM's handle when the process it stops started this JVM.
+    (and (not= (.pid handle) (.pid (ProcessHandle/current)))
+         (do (.get (.onExit handle) (max 0 left-ns) TimeUnit/NANOSECONDS) true))
     (catch TimeoutException _ false)
     (catch ExecutionException _ (not (.isAlive handle)))
     (catch InterruptedException _ ::interrupted)))
@@ -84,5 +86,4 @@
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
-  (stop! [] 1000 (volatile! false))
-  :leave-this-here)
+  (stop! [] 1000 (volatile! false)))

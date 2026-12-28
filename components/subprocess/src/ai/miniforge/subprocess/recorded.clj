@@ -38,8 +38,7 @@
   "A handle for the live process with `pid`, or nil when there is none."
   [pid]
   (when-let [^ProcessHandle handle (.orElse (ProcessHandle/of pid) nil)]
-    (when (.isAlive handle)
-      handle)))
+    (when (.isAlive handle) handle)))
 
 (defn- ^{:stratum 0} tree
   "The handles of the process of `handle` and of every process it started,
@@ -101,5 +100,4 @@
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
-  (refusal {:pid 1 :start (Instant/now)} 100)
-  :leave-this-here)
+  (refusal {:pid 1 :start (Instant/now)} 100))
