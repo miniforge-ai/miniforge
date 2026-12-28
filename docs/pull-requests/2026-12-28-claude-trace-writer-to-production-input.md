@@ -23,8 +23,9 @@ Base branch: `main`.
 
 ## Motivation
 
-A dogfood run of the external-dependency-health spec ran on main with #3604 and #3631. Its three tasks and its
-run-level review passed. The run added a dependency-health attention rule to the supervisory state.
+A dogfood run of the external-dependency-health spec ran on main with #3604 and #3631. Its three tasks were approved,
+and the run-level review approved on its second round. The run added a dependency-health attention rule to the
+supervisory state.
 
 - The run-level review blocked one read: the rule's message read `:dependency/name`, which nothing outside tests
   writes. The review suggested falling back to the dependency's id.
@@ -54,13 +55,14 @@ because they build the events and the table by hand.
 - The default sentence is only in the reviewer prompt. In the dogfood run, the reviewer proposed the fallback.
 - The search stops where the chain reaches input from outside the repository. The reviewer item already exempts user
   config and external API input, and that sentence is unchanged.
+- Each hop costs the planner or reviewer more searches. In the dogfood run, the chain from the read to the missing
+  keys passed through two writers: the accumulator and the reliability engine.
 - `:prompt/version` is unchanged in both prompts, as in #3604 and #3631.
 
 ## Testing Plan
 
 - `prompts-test` passes: 14 tests, 56 assertions, 0 failures.
-- Against main's prompts, the three new regexes match nothing. A Python regex check with the same patterns showed
-  this.
+- Against main's prompts, the three new checks fail. A Python regex check with the same patterns found no match.
 - clj-kondo reports no errors or warnings on the changed test file. stratum-lint leaves it unchanged, and cljfmt
   reports it formatted.
 - The pre-commit hook passed for the commit.
