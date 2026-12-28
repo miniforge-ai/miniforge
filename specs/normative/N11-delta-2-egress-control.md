@@ -793,7 +793,9 @@ Release removes the capsule before it stops the sidecar. No request can start af
 flight ends as soon as the gateway sees its client close (§5.8.10), so the sidecar's grace can be short. Release
 then stops the sidecar with the runtime's `stop` and a grace longer than the declaration's `:drain-ms`, so the
 gateway's own wait ends before the runtime kills it, and the stop command's timeout is derived from that grace.
-It reads the stopped sidecar's stdout (§5.8.10) and then removes it.
+It reads the stopped sidecar's stdout (§5.8.10) and then removes it. A capsule whose removal fails does not keep the
+sidecar: release still stops and removes it, since a sidecar kept beside a capsule release could not stop would keep
+that capsule's path to the credential, and release returns the capsule's failure.
 
 Release learns the ownership id only from the executor's record of the acquisition. It never derives the id
 from a resource found by name, the capsule's label included: a capsule of a later acquisition can reuse the
@@ -1696,11 +1698,15 @@ PR. Paths are under `components/dag-executor/src/ai/miniforge/dag_executor/` unl
   (`components/workflow/src/ai/miniforge/workflow/environment_notifications.clj`) logs the warning and publishes
   a `:capsule/open-egress` event, which the CLI prints on stderr in every output mode. A capsule whose metadata
   does not say, such as a Kubernetes one, gets a text saying its egress could not be confirmed as restricted.
-- **Model gateway.** An OCI acquisition whose env-config names `:model-gateway/backend`, which no caller sets yet,
-  gets a gateway (§5.8.9). `prepare` (`oci_cli/gateway_acquire.clj`) runs before the task image build: it refuses, or
-  gives the env-config the gate checks, with a new token. The sidecar starts before the capsule, the capsule joins its
-  network before bootstrap (`connect!`), and a failure after the start, or a release, removes the capsule, then the
-  sidecar, whether or not the capsule's removal succeeded. `oci_cli/gateway.clj`
+- **Model gateway.** An OCI acquisition whose env-config has the key `:model-gateway/backend`, which no caller sets
+  yet, gets a gateway (§5.8.9). `prepare` (`oci_cli/gateway_acquire.clj`) runs before the task image build and the
+  session mount: it refuses, a value that is not a backend's keyword included, or gives the env-config the gate
+  checks, with a new token. The sidecar starts before the capsule, and the capsule, by the id its create returned,
+  joins the networks its own launch's record names before bootstrap (`attach!`, `connect!`). A failure after the
+  start, or a release, removes the capsule, then the sidecar, whether or not the capsule's removal succeeded. A
+  failed acquire then deletes its session directory once the capsule is gone, and keeps a failed sidecar release
+  under `[:error :data :model-gateway]`. A start whose own removal fails keeps the record it left under the
+  capsule's name, unless another record holds that name, so a release can try again. `oci_cli/gateway.clj`
   holds the sidecar's plan as data, and only the gateway's own namespaces (`oci_cli/gateway_*.clj`) and tests require
   it: `resolve-gateway` gives §5.8.1's refusals,
   or the gateway a launch of a backend gets, from a map of the `:gateway` shape; `new-token` makes a token from 32
