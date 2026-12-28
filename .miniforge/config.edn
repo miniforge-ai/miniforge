@@ -29,12 +29,44 @@
 ;; the pinned, private stratum-lint repository like the pre-commit hook
 ;; does: without GitHub access or a cached copy (~/.gitlibs) where the
 ;; checkout is, it cannot start, and the gate denies.
+;;
+;; bb-classpaths (`bb check:bb-classpaths`) requires the entry namespaces of
+;; every bb.edn task that declares :extra-paths, on that list alone; it
+;; ignores which files the change touched. A require the list does not
+;; cover, such as a new component the CLI loads, breaks that task under
+;; Babashka while the JVM tests pass, and CI was the only other place this
+;; check ran. Its report lists only the tasks that fail, each with Babashka's
+;; message and, for a namespace it cannot locate, a line saying what the
+;; task's :extra-paths need, the same whether a brick holds it yet;
+;; `bb check:bb-classpaths` names the entries. It loads bb.edn's own :deps,
+;; so like stratum-lint it needs GitHub access or a cached copy where the
+;; checkout is. Its :scope :repository says the report names no changed
+;; file: a failure the base commit's run prints line for line does not
+;; block the change.
+;;
+;; All three start through tasks/lint/bb.edn, which declares no
+;; dependencies, so the linter itself resolves none. The processes
+;; bb-classpaths starts for each task do resolve bb.edn's :deps. Babashka
+;; 1.13.221 and later resolve them without Java; bb.edn's :min-bb-version
+;; is above that. An older Babashka starts Java in each fresh checkout.
+;; Where another process decides when Java may start, that wait would count
+;; against :timeout-ms.
+;;
+;; :timeout-ms stops a linter that takes longer. The gate then runs it
+;; again, :max-runs times in all (3 when unset). One that never finishes,
+;; or cannot start, ends the run instead of going back to the implementer:
+;; it says nothing about the change.
 {:lint/linters
  [{:id         :stratum-lint
    :extensions ["clj" "cljc"]
-   :command    ["bb" "lint:stratum-files"]
+   :command    ["bb" "--config" "tasks/lint/bb.edn" "lint:stratum-files"]
    :timeout-ms 180000}
   {:id         :clj-kondo
    :extensions ["clj" "cljc" "cljs" "bb" "edn"]
-   :command    ["bb" "lint:kondo-files"]
+   :command    ["bb" "--config" "tasks/lint/bb.edn" "lint:kondo-files"]
+   :timeout-ms 120000}
+  {:id         :bb-classpaths
+   :extensions ["clj" "cljc" "bb" "edn"]
+   :command    ["bb" "--config" "tasks/lint/bb.edn" "lint:bb-classpaths"]
+   :scope      :repository
    :timeout-ms 120000}]}

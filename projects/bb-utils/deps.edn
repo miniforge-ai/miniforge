@@ -11,6 +11,7 @@
 
  :deps {ai.miniforge/anomaly           {:local/root "../../components/anomaly"}
         ai.miniforge/messages          {:local/root "../../components/messages"}
+        ai.miniforge/git-env           {:local/root "../../components/git-env"}
         ai.miniforge/bb-paths          {:local/root "../../components/bb-paths"}
         ai.miniforge/bb-dev-tools      {:local/root "../../components/bb-dev-tools"}
         ai.miniforge/bb-out            {:local/root "../../components/bb-out"}

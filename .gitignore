@@ -81,3 +81,8 @@ work/*-wip.edn
 # for a shipped pack is a tracked path — the watermark is per-checkout runtime
 # state and must never be committed.
 **/.cursors/
+
+# What became of each record of an ETL run, written next to the pipeline EDN
+# (<pipeline-dir>/.outcomes/<pipeline>.edn/<run-id>.edn) by etl.outcomes. Like
+# the cursors, per-checkout runtime state; it also names the user's records.
+**/.outcomes/

@@ -34,6 +34,11 @@
    authenticity, containment, reconciliation and fresh resources separately."
   recovery/verified-claims)
 
+(def ^{:stratum 0} unsigned-record-binding
+  "Compute the unsigned binding for controller encoding checks. Uses the active
+   key ID without requesting a signature. Returns no authority or receipt."
+  binding/unsigned)
+
 (def ^{:stratum 0} bind-record
   "Bind a final trusted record to the verified run or attempt. Nil on refusal."
   binding/bind-record)

@@ -8,7 +8,7 @@
 (defn validate-version
   "Validate a dataset version against N1 §6."
   [{:dataset-version/keys [id dataset-id timestamp workflow-run-id
-                            content-hash row-count schema-version]}]
+                           content-hash row-count schema-version]}]
   (let [errors
         (cond-> []
           (nil? id)

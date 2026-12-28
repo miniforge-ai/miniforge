@@ -165,7 +165,7 @@
  ["Plan artifact path is `.miniforge/plan.edn` within the session worktree — stable, discoverable, colocated with other phase artifacts"
   "Planner disallow-list includes Read/Grep/Glob/Bash/Agent/WebSearch/WebFetch/LS; Write remains allowed for artifact emission"
   "Role-scoped disallow-list — other agent roles keep their existing tool access (implementer needs Read/Grep, tester disallows Read, etc.)"
-  "stop_reason capture MUST be per-backend; claude + codex covered here, cursor-agent/copilot/open-codex parity deferred to multi-backend-cli-parity spec"
+  "stop_reason capture MUST be per-backend; claude + codex covered here, copilot/open-codex parity deferred to multi-backend-cli-parity spec"
   "No LLM-based self-supervision, no re-prompting, no heuristic retry. Deterministic tool allow/disallow + deterministic file read only."
   "Final-message EDN fallback stays in place through GROUP 3; removal is GROUP 4 / follow-up spec"
   "Pre-commit + poly check green before merge"

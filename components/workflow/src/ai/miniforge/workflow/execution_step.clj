@@ -52,10 +52,13 @@
         complete (:complete ports)
         fail (:fail ports)]
     (or (dag/try-dag-execution context phase result pipeline complete fail)
-        (transition/apply-phase-transition
-          context (transition/stop-aware-event
-                   context (transition/determine-phase-event (:config interceptor) result))
-          pipeline complete fail))))
+        (let [next-context (transition/apply-phase-transition
+                            context (transition/stop-aware-event
+                                     context (transition/determine-phase-event (:config interceptor) result))
+                            pipeline complete fail)]
+          (if (dag/redirected-after-delivery? context next-context)
+            (fail (dag/record-delivered-failure context phase))
+            next-context)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

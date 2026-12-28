@@ -22,7 +22,7 @@
    values under the agent taxonomy."
   (:require [clojure.test :refer [deftest is testing]]
             [ai.miniforge.agent.planner :as planner]
-   [ai.miniforge.agent.planner.session :as planner-session]
+            [ai.miniforge.agent.planner.session :as planner-session]
             [ai.miniforge.anomaly.interface :as anomaly]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -33,7 +33,7 @@
     (let [submitted {:plan/id (random-uuid) :plan/name "submitted"}
           parsed    {:plan/id (random-uuid) :plan/name "parsed"}
           result    (@#'planner-session/parsed-plan-or-anomaly submitted parsed
-                                                    {:content "irrelevant"})]
+                                                               {:content "irrelevant"})]
       (is (= submitted result))
       (is (not (anomaly/anomaly? result))))))
 
@@ -41,7 +41,7 @@
   (testing "parsed plan returned when submitted is nil"
     (let [parsed {:plan/id (random-uuid) :plan/name "parsed"}
           result (@#'planner-session/parsed-plan-or-anomaly nil parsed
-                                                 {:content "irrelevant"})]
+                                                            {:content "irrelevant"})]
       (is (= parsed result))
       (is (not (anomaly/anomaly? result))))))
 

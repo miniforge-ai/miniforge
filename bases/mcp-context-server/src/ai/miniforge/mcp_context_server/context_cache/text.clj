@@ -57,21 +57,6 @@
         regex (re-pattern (str "^" regex-str "$"))]
     (boolean (re-matches regex path))))
 
-(defn ^{:stratum 0} grep-file
-  "Search a file's content for a regex pattern.
-   Returns vector of {:path :line-number :text} for matching lines."
-  [path content pattern-str]
-  (try
-    (let [pattern (re-pattern pattern-str)
-          lines (str/split-lines content)]
-      (->> lines
-           (map-indexed (fn [idx line]
-                          (when (re-find pattern line)
-                            {:path path :line-number (inc idx) :text line})))
-           (filter some?)
-           vec))
-    (catch Exception _e [])))
-
 (defn ^{:stratum 0} format-grep-results
   "Format grep results as path:line:text lines."
   [results]
@@ -79,6 +64,15 @@
        (map (fn [{:keys [path line-number text]}]
               (str path ":" line-number ":" text)))
        (str/join "\n")))
+
+(defn ^{:stratum 0} count-occurrences
+  "How many positions in `content` the non-empty string `s` starts at.
+   Overlapping ones count too: \"aa\" starts at two positions in \"aaa\"."
+  [content s]
+  (->> (iterate #(str/index-of content s (inc %)) -1)
+       rest
+       (take-while some?)
+       count))
 
 ;------------------------------------------------------------------------------ Layer 1
 

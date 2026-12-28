@@ -36,7 +36,8 @@
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.event-stream.interface :as es]
-   [ai.miniforge.response.interface :as response]
+   [ai.miniforge.workflow-resume.completion :as completion]
+   [ai.miniforge.workflow-resume.definition :as definition]
    [ai.miniforge.workflow.interface.checkpoints :as workflow-checkpoints]
    [ai.miniforge.workflow-resume.schema :as schema]
    [clojure.edn :as edn]
@@ -161,32 +162,6 @@
   [checkpoint-data]
   (get-in checkpoint-data [:machine-snapshot :execution/dag-result]))
 
-(def ^{:stratum 0} ^:private resume-config-resource
-  "config/workflow-resume/resume.edn")
-
-(defn- ^{:stratum 0} phase-result-status
-  [phase-result]
-  (or (:status phase-result)
-      (:phase/status phase-result)
-      (:outcome phase-result)
-      (:phase/outcome phase-result)
-      (get-in phase-result [:result :status])
-      (get-in phase-result [:phase/result :status])))
-
-(defn- ^{:stratum 0} checkpoint-phase-order
-  [checkpoint-data phase-results]
-  (let [manifest-order (get-in checkpoint-data [:manifest :workflow/phases-completed])]
-    (vec (concat manifest-order
-                 (remove (set manifest-order) (keys phase-results))))))
-
-(defn- ^{:stratum 0} event-phase-order
-  [events]
-  (->> events
-       (filter #(= :workflow/phase-completed (:event/type %)))
-       (map :workflow/phase)
-       distinct
-       vec))
-
 ;; Pipeline trimming
 (defn ^{:stratum 0} trim-pipeline
   "Drop the already-completed prefix from a workflow's pipeline.
@@ -214,15 +189,34 @@
   (and (keyword? workflow-id)
        (str/starts-with? (name workflow-id) "dag-task-")))
 
-(def ^{:stratum 0} ^:private workflow-type-identifier-re
-  "Regex for an unqualified workflow-type keyword name. Workflow types are loader keys
-   like :canonical-sdlc / :quick-fix — strict identifier characters only.
-   This rejects values like \"In-flight PR / branch / task-claim registry\"
-   (a human title that the producer side accidentally records under
-   `:name`) before they get keywordized into an unloadable lookup key."
-  #"^[A-Za-z][A-Za-z0-9._+!?*<>=-]*$")
+(defn- ^{:stratum 0} read-resume-config []
+  (let [resume-config-resource "config/workflow-resume/resume.edn"]
+    (if-let [resource (io/resource resume-config-resource)]
+      (:workflow-resume/resume (edn/read-string (slurp resource)))
+      (anomaly/anomaly :not-found
+                       "Workflow resume config resource not found"
+                       {:resource resume-config-resource
+                        :config/error :invalid-config}))))
+
+(defn- ^{:stratum 0} read-at-root [reader id root]
+  (cond
+    (anomaly/anomaly? root) root
+    (nil? root) (reader id)
+    :else (reader id {:checkpoint/root root})))
+
+(defn- ^{:stratum 0} identity-marked? [record]
+  (and (map? record)
+       (some #(contains? record %) [:workflow/identity-digest :workflow/attempt-id
+                                    :authority/fence-generation :record/binding])))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} requires-controller? [manifest checkpoint events]
+  (boolean (or (anomaly/anomaly? manifest)
+               (seq (:event-stream/unreadable-files (meta events)))
+               (identity-marked? manifest)
+               (identity-marked? (:machine-snapshot checkpoint))
+               (some identity-marked? events))))
 
 (defn ^{:stratum 1} extract-completed-phases
   [events]
@@ -245,21 +239,6 @@
       (= :failed status)
       (boolean (seq (get by-type :workflow/failed))))))
 
-(defn- ^{:stratum 1} read-resume-config
-  []
-  (if-let [resource (io/resource resume-config-resource)]
-    (:workflow-resume/resume (edn/read-string (slurp resource)))
-    (anomaly/anomaly :not-found
-                     "Workflow resume config resource not found"
-                     {:resource resume-config-resource
-                      :config/error :invalid-config})))
-
-(defn- ^{:stratum 1} restored-phase-results
-  [checkpoint-data events]
-  (if checkpoint-data
-    (:phase-results checkpoint-data)
-    (extract-phase-results events)))
-
 (defn- ^{:stratum 1} restored-dag-pause-info
   [checkpoint-data events]
   (let [dag-result (checkpoint-dag-result checkpoint-data)]
@@ -281,62 +260,21 @@
   [events]
   (last (extract-workspace-checkpoints events)))
 
-(defn- ^{:stratum 1} valid-workflow-type-keyword?
-  "True when `v` is an unqualified workflow-type keyword name."
-  [v]
-  (and (keyword? v)
-       (nil? (namespace v))
-       (re-matches workflow-type-identifier-re (name v))))
-
-;------------------------------------------------------------------------------ Layer 2
-
-(def ^{:stratum 2} ^:private resume-config
+(def ^{:stratum 1} ^:private resume-config
   (delay (read-resume-config)))
 
-(defn- ^{:stratum 2} restored-completed-dag-tasks
-  [checkpoint-data events]
+(defn- ^{:stratum 1} restored-completed-dag-tasks
+  [checkpoint-data events pause-info]
   (let [dag-result (checkpoint-dag-result checkpoint-data)
         checkpoint-task-ids (set (:completed-task-ids dag-result))
         event-task-ids (extract-completed-dag-tasks events)
-        pause-task-ids (:completed-task-ids (restored-dag-pause-info checkpoint-data events))]
+        pause-task-ids (:completed-task-ids pause-info)]
     (or (not-empty checkpoint-task-ids)
         (not-empty event-task-ids)
         pause-task-ids
         #{})))
 
-(defn- ^{:stratum 2} candidate-workflow-type
-  "Pull a candidate workflow-type keyword out of the recorded workflow
-   spec. Preference order:
-
-   1. `:workflow-type` — canonical key when callers thread it through
-   2. `:workflow/id`    — same shape as a workflow-config map
-   3. `:name`           — legacy / TUI shape; ONLY accepted when the
-      value is an unqualified workflow-type keyword/name matching a
-      strict keyword-name regex, because some producers
-      (notably the cli + TUI persistence path) record the human spec
-      title under `:name` and a title with spaces / slashes would
-      keywordize into an unloadable key.
-
-   Returns a keyword or nil."
-  [workflow-spec]
-  (let [keyword-if-valid (fn [v]
-                           (cond
-                             (valid-workflow-type-keyword? v) v
-                             (and (string? v)
-                                  (re-matches workflow-type-identifier-re v))
-                             (keyword v)
-                             :else nil))]
-    (or (keyword-if-valid (get workflow-spec :workflow-type))
-        (keyword-if-valid (get workflow-spec :workflow/id))
-        (keyword-if-valid (get workflow-spec :name)))))
-
-;------------------------------------------------------------------------------ Layer 3
-
-(defn- ^{:stratum 3} config-set
-  [k]
-  (set (get @resume-config k)))
-
-(defn ^{:stratum 3} resolve-workflow-identity
+(defn ^{:stratum 1} resolve-workflow-identity
   "Resolve `{:workflow-type :workflow-version}` for a resume run.
 
    Preference order for `:workflow-type`:
@@ -348,6 +286,15 @@
       it's a synthetic DAG-task key.
    3. The caller-supplied `fallback-fn` (typically a selection profile).
 
+   Preference order for `:workflow-version`:
+
+   1. A version the recorded `:workflow/spec` names, unless it names \"latest\".
+   2. The `:execution/workflow-version` from the machine snapshot: the
+      version of the definition the run loaded. A run started on
+      \"latest\" resumes on the definition it ran, not a newer one whose
+      phase positions no longer match its checkpointed state.
+   3. \"latest\".
+
    Returns a `:not-found` anomaly if no source yields a loadable type.
 
    Arguments:
@@ -357,10 +304,11 @@
    Pre-2026-05-23: this fn did `(some-> workflow-spec :name keyword)`
    unconditionally, which produced unloadable keywords like
    `:In-flight PR / branch / task-claim registry` whenever a producer
-   recorded the spec title under `:name` (observed dogfooding
-   work/in-flight-pr-registry.spec.edn, workflow a92b2c97). The
-   identifier-regex gate above keeps the legacy path working for
-   well-formed names while rejecting human-title strings."
+   recorded the spec title under `:name` (observed in workflow a92b2c97,
+   a 2026-05-22 dogfood run of a work spec with that title, which never
+   reached main; fixed in #967). The identifier-regex gate above keeps
+   the legacy path working for well-formed names while rejecting
+   human-title strings."
   [reconstructed fallback-fn]
   (anomaly/let-ok [_valid (schema/validate schema/ResolveWorkflowIdentityInput
                                            {:reconstructed reconstructed
@@ -370,11 +318,11 @@
     (let [workflow-spec (:workflow-spec reconstructed)
           machine-snapshot (:machine-snapshot reconstructed)
           workflow-id-from-snapshot (:execution/workflow-id machine-snapshot)
-          workflow-type (or (candidate-workflow-type workflow-spec)
+          workflow-type (or (definition/candidate-workflow-type workflow-spec)
                             (when-not (synthetic-dag-task-workflow-id? workflow-id-from-snapshot)
                               workflow-id-from-snapshot)
                             (fallback-fn))
-          workflow-version (or (get workflow-spec :version)
+          workflow-version (or (definition/named-version workflow-spec)
                                (:execution/workflow-version machine-snapshot)
                                "latest")]
       (if workflow-type
@@ -385,59 +333,10 @@
                          {:operation :resume-workflow
                           :workflow-spec workflow-spec})))))
 
-;------------------------------------------------------------------------------ Layer 4
-
-(def ^{:stratum 4} completed-phase-statuses
-  "Phase result statuses that are safe to skip on resume."
-  (config-set :completed-phase-statuses))
-
-(def ^{:stratum 4} blocking-review-decisions
-  "Review decisions that must resume the repair path."
-  (config-set :blocking-review-decisions))
-
-;------------------------------------------------------------------------------ Layer 5
-
-(defn- ^{:stratum 5} review-blocked?
-  [phase-id phase-result]
-  (and (= :review phase-id)
-       (contains? blocking-review-decisions
-                  (response/review-decision (response/phase-output phase-result)))))
-
-;------------------------------------------------------------------------------ Layer 6
-
-(defn- ^{:stratum 6} completed-phase-result?
-  [phase-id phase-result]
-  (and phase-result
-       (not (review-blocked? phase-id phase-result))
-       (contains? completed-phase-statuses
-                  (phase-result-status phase-result))))
-
-;------------------------------------------------------------------------------ Layer 7
-
-(defn- ^{:stratum 7} completed-checkpoint-phases
-  [checkpoint-data phase-results]
-  (->> (checkpoint-phase-order checkpoint-data phase-results)
-       (filter #(completed-phase-result? % (get phase-results %)))))
-
-(defn- ^{:stratum 7} completed-event-phases
-  [events]
-  (let [event-results (extract-phase-results events)]
-    (->> (event-phase-order events)
-         (filter #(completed-phase-result? % (get event-results %))))))
-
-;------------------------------------------------------------------------------ Layer 8
-
-(defn- ^{:stratum 8} restored-completed-phases
-  [checkpoint-data events phase-results]
-  (->> (concat (completed-event-phases events)
-               (completed-checkpoint-phases checkpoint-data phase-results))
-       distinct
-       vec))
-
-;------------------------------------------------------------------------------ Layer 9
+;------------------------------------------------------------------------------ Layer 2
 
 ;; Context reconstruction
-(defn ^{:stratum 9} reconstruct-context
+(defn ^{:stratum 2} reconstruct-context
   "Build a complete resume-context map from a workflow id's events.
 
    Arguments:
@@ -456,6 +355,7 @@
      :completed-dag-artifacts — recovered artifacts from completed DAG tasks
      :dag-paused?          — boolean
      :dag-pause-reason     — keyword or nil
+     :resume/requires-controller? — any identity marker forbids host execution
      :checkpoint-read-failures — vector of anomalies, one per checkpoint
                              file that exists but could not be read;
                              what it held was not restored
@@ -466,13 +366,14 @@
    (missing or non-keyword `:event/type`) are silently dropped at the
    boundary."
   [events-dir workflow-id]
-  (anomaly/let-ok [_config @resume-config
+  (anomaly/let-ok [policy @resume-config
                    _valid (schema/validate schema/ReconstructContextInput
                                            {:events-dir events-dir
                                             :workflow-id workflow-id}
                                            {:message "Invalid reconstruct-context input"
                                             :schema-name :workflow-resume/reconstruct-context})]
-    (let [loaded (workflow-checkpoints/load-checkpoint-data workflow-id)
+    (let [root (workflow-checkpoints/run-checkpoint-root workflow-id events-dir)
+          loaded (read-at-root workflow-checkpoints/load-checkpoint-data workflow-id root)
           unreadable-checkpoint (when (anomaly/anomaly? loaded) loaded)
           checkpoint-data (when-not unreadable-checkpoint loaded)
           read-failures (or (get-in unreadable-checkpoint [:anomaly/data :checkpoint/read-failures])
@@ -486,17 +387,22 @@
                                                              raw-events
                                                              unreadable-checkpoint)]
         (let [by-type (group-by :event/type events)
-              phase-results (restored-phase-results checkpoint-data events)
-              completed-phases (restored-completed-phases checkpoint-data events phase-results)
+              event-results (extract-phase-results events)
+              phase-results (if checkpoint-data (:phase-results checkpoint-data) event-results)
+              completed-phases (completion/phases policy checkpoint-data events event-results phase-results)
               workflow-spec (find-workflow-spec events)
               started-event (first (get by-type :workflow/started))
               machine-snapshot (:machine-snapshot checkpoint-data)
               completed? (reconstructed-completed? by-type checkpoint-data)
               failed? (reconstructed-failed? by-type checkpoint-data)
-              completed-dag-tasks (restored-completed-dag-tasks checkpoint-data events)
+              dag-pause-info (restored-dag-pause-info checkpoint-data events)
+              completed-dag-tasks (restored-completed-dag-tasks checkpoint-data events dag-pause-info)
               completed-dag-artifacts (restored-completed-dag-artifacts checkpoint-data events)
               workspace-checkpoint (restored-workspace-checkpoint events)
-              dag-pause-info (restored-dag-pause-info checkpoint-data events)]
+              manifest (or (:manifest checkpoint-data)
+                           (read-at-root workflow-checkpoints/read-checkpoint-manifest workflow-id root))
+              controller? (or (some? unreadable-checkpoint)
+                              (requires-controller? manifest checkpoint-data raw-events))]
           {:phase-results phase-results
            :completed-phases completed-phases
            :workflow-spec workflow-spec
@@ -512,5 +418,7 @@
            :dag-paused? (boolean dag-pause-info)
            :dag-pause-reason (:pause-reason dag-pause-info)
            :machine-snapshot machine-snapshot
+           :resume/requires-controller? controller?
+           :resume/checkpoint-root (when (string? root) root)
            :checkpoint-manifest (:manifest checkpoint-data)
            :checkpoint-read-failures read-failures})))))

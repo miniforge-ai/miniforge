@@ -20,8 +20,8 @@
 (deftest ^{:stratum 1} declared-cli-classpath-loads-current-authority-dependencies-test
   (let [root (workspace-root)
         result @(process/process ["bb" "miniforge" "--help"] {:dir root
-                                                          :out :string
-                                                          :err :string})]
+                                                              :out :string
+                                                              :err :string})]
     (is (some? root))
     (is (zero? (:exit result)) (:err result))))
 

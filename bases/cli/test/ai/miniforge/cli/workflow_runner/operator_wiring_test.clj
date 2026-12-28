@@ -93,7 +93,7 @@
           (is (= [::degradation-manager ::degradation-manager]
                  @degradation-managers))
           (is (every? #(= #{:control-state :event-stream}
-                           (set (keys (second %))))
+                          (set (keys (second %))))
                       @registrations))
           (is (= [::stream-a ::stream-b]
                  (mapv #(get-in % [1 :event-stream]) @registrations)))

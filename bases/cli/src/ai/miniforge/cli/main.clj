@@ -361,9 +361,9 @@
   "Run the MCP context server (internal — spawned as subprocess by the agent).
 
    Reads JSON-RPC 2.0 from stdin, serves context_read/context_grep/context_glob
-   from a pre-populated cache with filesystem fallback, plus context_write which
-   writes to --workdir (the agent's worktree). Invoked automatically; not
-   intended for direct user use."
+   from a pre-populated cache with filesystem fallback, plus context_write and
+   context_edit, which change files in --workdir (the agent's worktree).
+   Invoked automatically; not intended for direct user use."
   [m]
   (let [{:keys [artifact-dir source-root workdir]} (util/get-opts m)]
     (mcp-context-server/start-server artifact-dir source-root workdir)))
@@ -379,7 +379,7 @@
     (catch Error fatal (throw fatal))
     (catch Object failure
       (display/print-error (messages/t :status/read-failed
-                            {:message (util/caught-message failure (:throwable &throw-context))}))
+                                       {:message (util/caught-message failure (:throwable &throw-context))}))
       (cmd-shared/exit! 1))))
 
 (defn ^{:stratum 0} version-cmd [_m] (version/print!))
@@ -464,7 +464,7 @@
    ;; Run command. The spec declares every option run-cmd or its delegates
    ;; read: the spec workflow, the plan executor (--quiet) and, with
    ;; --resume, resume-workflow (--quiet, --run-id, --correlation-id,
-   ;; --from-phase), the same flags `resume` declares.
+   ;; --from-phase, --no-pr), the same flags `resume` declares.
    {:cmds ["run"]
     :fn run-cmd
     :args->opts [:spec]
@@ -474,6 +474,7 @@
            :resume          {:alias :r}
            :backend         {:coerce :keyword :alias :b}
            :execution-mode  {:coerce :keyword :alias :m}
+           :no-pr           {:coerce :boolean}
            :quiet           {:coerce :boolean :alias :q}
            :run-id          {}
            :correlation-id  {}
@@ -488,6 +489,7 @@
     :spec {:workflow-id {:alias :w}
            :resume      {:alias :r}
            :pin         {:coerce :boolean}
+           :no-pr       {:coerce :boolean}
            :quiet       {:coerce :boolean :alias :q}
            :run-id      {}
            :correlation-id {}
@@ -721,7 +723,8 @@
     :spec {:state {:require true} :source {:require true} :request {:require true} :retry-id {} :fresh-after-id {}}}
 
    {:cmds ["catalog" "execute"] :fn catalog-worker/execute! :restrict true
-    :spec {:source {:require true} :request {:require true} :output {:require true}}}
+    :spec {:source {:require true} :request {:require true} :output {:require true}
+           :retry-id {:coerce :string} :proposal-sha {:coerce :string}}}
 
    {:cmds ["catalog" "publish"] :fn catalog/publish! :restrict true
     :spec {:state {:require true} :source {:require true} :id {:require true}
@@ -773,7 +776,7 @@
    tui-launcher))
 
 (when-let [start-fleet-tui! (util/optional-composition-var 'ai.miniforge.tui-views.interface
-                                                      'start-fleet-tui!)]
+                                                           'start-fleet-tui!)]
   (cmd-shared/register-optional-fn!
    'ai.miniforge.tui-views.interface/start-fleet-tui!
    start-fleet-tui!))

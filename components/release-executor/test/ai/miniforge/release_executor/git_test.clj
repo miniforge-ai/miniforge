@@ -48,6 +48,10 @@
   [out]
   {:exit 0 :out out :err ""})
 
+(def ^{:stratum 0} ^:private look-up?
+  "True for the argv of a git call that reads which head a PR has."
+  #{pr-lookup/branch-argv pr-lookup/push-url-argv})
+
 (defn- ^{:stratum 0} create-pr-against
   "git/create-pr! with each local git call answered from `git-replies`
    (argv → reply; any other prints nothing) and gh stubbed to print a PR
@@ -55,9 +59,10 @@
   [git-replies]
   (let [gh-argvs (atom [])]
     (with-redefs [shell/run-bounded (fn [args _opts]
-                                      (swap! gh-argvs conj args)
-                                      {:exit 0 :out "https://github.com/o/r/pull/7" :err ""})
-                  process/shell     (fn [_opts & args] (get git-replies (vec args) {:exit 0 :out "" :err ""}))]
+                                      (if (= "git" (first args))
+                                        (get git-replies (vec args) (git-out ""))
+                                        (do (swap! gh-argvs conj args)
+                                            (git-out "https://github.com/o/r/pull/7"))))]
       [(git/create-pr! "/tmp/wt" {:title "t" :body "b" :base-branch "main"} "tok")
        @gh-argvs])))
 
@@ -83,19 +88,20 @@
 (deftest ^{:stratum 0} gh-token-injection-test
   (testing "create-pr! injects GH_TOKEN via :extra-env when a token is present"
     (let [seen (atom nil)]
-      (with-redefs [shell/run-bounded (fn [_args opts]
-                                        (reset! seen opts)
-                                        {:exit 0 :out "https://github.com/o/r/pull/7" :err ""})
-                    ;; local git prints no branch, so create-pr! runs gh without --head
-                    process/shell (constantly {:exit 0 :out "" :err ""})]
+      (with-redefs [shell/run-bounded (fn [args opts]
+                                        (if (look-up? args)
+                                          (git-out "") ; no branch: gh runs without --head
+                                          (do (reset! seen opts)
+                                              (git-out "https://github.com/o/r/pull/7"))))]
         (git/create-pr! "/tmp/wt" {:title "t" :body "b" :base-branch "main"} "sekret"))
       (is (= "sekret" (get-in @seen [:extra-env "GH_TOKEN"])))))
   (testing "create-pr! omits :extra-env when no token (inherits ambient env)"
     (let [seen (atom :unset)]
-      (with-redefs [shell/run-bounded (fn [_args opts]
-                                        (reset! seen opts)
-                                        {:exit 0 :out "https://github.com/o/r/pull/7" :err ""})
-                    process/shell (constantly {:exit 0 :out "" :err ""})]
+      (with-redefs [shell/run-bounded (fn [args opts]
+                                        (if (look-up? args)
+                                          (git-out "") ; no branch: gh runs without --head
+                                          (do (reset! seen opts)
+                                              (git-out "https://github.com/o/r/pull/7"))))]
         (git/create-pr! "/tmp/wt" {:title "t" :body "b" :base-branch "main"} nil))
       (is (nil? (:extra-env @seen)))))
   (testing "create-pr! rejects an unsafe base branch without shelling out"
@@ -139,7 +145,17 @@
           (is (true? (:timed-out? r)))
           (is (= anom (:anomaly r)))
           (is (= "gh auth status timed out" (:error r))
-              "a deadline is not reported as missing auth"))))))
+              "a deadline is not reported as missing auth")))))
+  (testing "an interrupted `gh auth status` keeps :interrupted? and its own message, not missing auth"
+    (with-redefs [fs/which          (fn [& _] "/usr/bin/gh")
+                  shell/run-bounded (fn [& _]
+                                      (.interrupt (Thread/currentThread))
+                                      {:exit shell/interrupted-exit-code :out "" :err "gh auth status was interrupted"
+                                       :interrupted? true})]
+      (let [r (git/check-gh-auth! "tok")]
+        (Thread/interrupted)
+        (is (true? (:interrupted? r)))
+        (is (= "gh auth status was interrupted" (:error r)))))))
 
 (deftest ^{:stratum 0} check-gh-auth-finds-gh-without-which-test
   (testing "gh is located with fs/which; no `which` process is run (Windows has none)"
@@ -337,32 +353,204 @@
                                             args))]
       (f))))
 
+(deftest ^{:stratum 0} full-commit-ids-are-sha-1-or-sha-256-test
+  (is (re-matches git/full-commit-id (apply str (repeat 40 "a"))))
+  (is (re-matches git/full-commit-id (apply str (repeat 64 "a"))))
+  (is (not (re-matches git/full-commit-id (apply str (repeat 12 "a"))))))
+
+(deftest ^{:stratum 0} push-commit-needs-an-object-directory-test
+  (testing "a push of a commit with no object directory to read from is refused before git runs"
+    (let [calls (atom 0)]
+      (with-redefs [shell/run-bounded (fn [& _] (swap! calls inc) {:exit 0 :out "" :err ""})]
+        (doseq [store [nil {:objects (str (fs/path (fs/temp-dir) (str "absent-" (random-uuid))))}]]
+          (let [refused (git/push-commit! "/tmp/wt" (apply str (repeat 40 "a")) "fix/x" nil nil store (apply str (repeat 40 "b")))]
+            (is (not (:success? refused)))
+            (is (str/includes? (str (:error refused)) "is not a directory"))))
+        (is (zero? @calls))))))
+
 (deftest ^{:stratum 0} interrupted-host-calls-are-unknown-outcomes-test
   (testing "an interrupt during a host push or PR create may have taken effect:
             the result says so, no HTTPS retry follows, and the flag is kept"
     (let [calls (atom 0)]
-      (with-redefs [shell/run-bounded (fn [& _] (swap! calls inc) (throw (InterruptedException. "cancelled")))]
+      (with-redefs [shell/run-bounded (fn [args _opts]
+                                        (if (look-up? args)
+                                          (git-out "")
+                                          ;; run-bounded's interrupt data, the flag set
+                                          (do (swap! calls inc)
+                                              (.interrupt (Thread/currentThread))
+                                              {:exit shell/interrupted-exit-code :out "" :err "cancelled" :interrupted? true})))]
         (let [pushed (git/push-branch! "/tmp/wt" "feat/x" "token")
               push-flag (Thread/interrupted)
+              forced (git/force-push! "/tmp/wt" "feat/x" "token")
+              force-flag (Thread/interrupted)
               created (git/create-pr! "/tmp/wt" {:title "t" :body "b" :base-branch "main"} "token")
               create-flag (Thread/interrupted)]
           (is (:interrupted? pushed))
-          (is (= 2 @calls) "one push, one create: no retry over HTTPS")
+          (is (:interrupted? forced))
+          (is (= 3 @calls) "one push, one force push, one create: no retry over HTTPS")
           (is push-flag)
+          (is force-flag)
           (is (:interrupted? created))
           (is create-flag)))))
   (testing "an interrupt during create-pr!'s git lookup stops it before gh
             starts, and the flag is kept"
     (let [gh-calls (atom 0)]
-      (with-redefs [process/shell     (fn [& _] (throw (InterruptedException. "cancelled")))
-                    shell/run-bounded (fn [& _] (swap! gh-calls inc) {:exit 0 :out "" :err ""})]
+      (with-redefs [shell/run-bounded (fn [args _opts]
+                                        (if (look-up? args)
+                                          (do (.interrupt (Thread/currentThread))
+                                              {:exit shell/interrupted-exit-code :out "" :err "cancelled" :interrupted? true})
+                                          (do (swap! gh-calls inc) (git-out ""))))]
         (let [created (git/create-pr! "/tmp/wt" {:title "t" :body "b" :base-branch "main"} "token")
               flag    (Thread/interrupted)]
           (is (:interrupted? created))
           (is (zero? @gh-calls) "gh never starts")
-          (is flag))))))
+          (is flag)))))
+  (testing "another exception with no message gives the push an error text too"
+    (with-redefs [shell/run-bounded (fn [& _] (throw (RuntimeException.)))]
+      (let [pushed (git/push-branch! "/tmp/wt" "feat/x" nil)]
+        (is (not (:success? pushed)))
+        (is (not (str/blank? (:error pushed))))))))
+
+(deftest ^{:stratum 0} a-caller-without-a-catch-keeps-an-interrupt-test
+  (testing "find-pr! on an interrupted thread starts no gh, fails with :interrupted? and gh's not-started message, and leaves the flag set"
+    (.interrupt (Thread/currentThread))
+    (let [[r flag?] (try [(git/find-pr! "/nonexistent" "feat/x" nil) (Thread/interrupted)]
+                         (finally (Thread/interrupted)))]
+      (is flag?)
+      (is (not (:success? r)))
+      (is (:interrupted? r))
+      (is (str/includes? (str (:error r)) "was not started")))))
+
+(defn- ^{:stratum 0} recording-shell
+  "A process/shell stand-in that records each call's argv in `started`
+   and exits 0 with `out`."
+  [started out]
+  (fn [_opts & args]
+    (swap! started conj (vec args))
+    {:exit 0 :out out :err ""}))
+
+(def ^:private ^{:stratum 0} guarded-calls
+  "Each local git call here that runs process/shell: the function, args
+   that reach the call, how many process/shell calls run before the
+   interrupt, and what it returns when stopped (a failure, or nil for the
+   calls whose failure is nil)."
+  [[git/exec!                 ["/tmp/wt" ["git" "rev-parse" "HEAD"]] 0 :failure]
+   [git/stage-files!          ["/tmp/wt" :all]                       0 :failure]
+   [git/commit-changes!       ["/tmp/wt" "m"]                        0 :failure]
+   [git/commit-changes!       ["/tmp/wt" "m"]                        1 :failure]
+   [#'git/reuse-branch!       [{:dir "/tmp/wt"} "mf/x" "main" "e"]   0 :failure]
+   [#'git/reuse-branch!       [{:dir "/tmp/wt"} "mf/x" "main" "e"]   1 :failure]
+   [#'git/reuse-branch!       [{:dir "/tmp/wt"} "mf/x" "main" "e"]   2 :failure]
+   [git/create-branch!        ["/tmp/wt" "mf/x"]                     0 :failure]
+   [git/diff-stats            ["/tmp/wt"]                            0 nil]
+   [git/count-test-defs       ["/tmp/wt"]                            0 nil]
+   [git/commits-ahead-of-base ["/tmp/wt" "main"]                     0 nil]
+   [git/diff-stats-range      ["/tmp/wt" "main"]                     0 nil]
+   [git/count-test-defs-range ["/tmp/wt" "main"]                     0 nil]])
+
+(defn- ^{:stratum 0} shell-interrupting-after
+  "A process/shell stand-in that counts its calls in `started` and
+   interrupts the thread once `before` of them have run."
+  [started before]
+  (fn [& _]
+    (when (= before (swap! started inc)) (.interrupt (Thread/currentThread)))
+    {:exit 0 :out "" :err ""}))
+
+(deftest ^{:stratum 0} remote-branch-sha-stops-at-a-stopped-get-url-test
+  (testing "a get-url call stopped at its deadline is the lookup's result: the second get-url and the ls-remote do not run"
+    (let [calls (atom [])]
+      (with-redefs [shell/run-bounded (fn [args opts]
+                                        (swap! calls conj [args (:timeout-ms opts)])
+                                        {:exit shell/timeout-exit-code :out "" :err "timed out" :timed-out? true})]
+        (let [r (git/remote-branch-sha! "/tmp/wt" "fix/x" nil)]
+          (is (:timed-out? r))
+          (is (= [[["git" "remote" "get-url" "origin"] git/config-list-timeout-ms]] @calls))))))
+  (testing "a second get-url stopped at its deadline is the result, and the ls-remote does not run"
+    (let [calls (atom [])]
+      (with-redefs [shell/run-bounded (fn [args _]
+                                        (if (= 1 (count (swap! calls conj args)))
+                                          {:exit 0 :out "git@github.com:o/r.git\n" :err ""}
+                                          {:exit shell/timeout-exit-code :out "" :err "timed out" :timed-out? true}))]
+        (let [r (git/remote-branch-sha! "/tmp/wt" "fix/x" nil)]
+          (is (:timed-out? r))
+          (is (= 2 (count @calls))))))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+;;------------------------------------------------------ PR head by name
+(deftest ^{:stratum 1} create-pr-from-a-named-branch-test
+  (testing "given a head branch that has a PR, and another branch checked out → that PR is the one reused, whatever other forks have"
+    (let [ours   "https://github.com/o/r/pull/7\to\tr\tfalse\n"
+          forked "https://github.com/o/r/pull/8\tforker\tr\ttrue\n"
+          create (fn [listed]
+                   (let [argvs (atom [])]
+                     (with-redefs [shell/run-bounded (fn [argv _opts]
+                                                       (when-not (look-up? argv) (swap! argvs conj argv))
+                                                       (cond
+                                                         (= pr-lookup/push-url-argv argv) (git-out "git@github.com:o/r.git")
+                                                         (look-up? argv)                  (git-out "other")
+                                                         (some #{"create"} argv)          {:exit 1 :out "" :err "a pull request already exists"}
+                                                         :else                            (git-out listed)))]
+                       [(git/create-pr! "/tmp/wt" {:title "t" :base-branch "release" :head-branch "named"} "tok") @argvs])))
+          [reused [created looked-up]] (create (str forked ours))
+          [missed]                     (create forked)]
+      (is (= 7 (:pr-number reused)))
+      (is (= "o:named" (last created)))
+      (is (= ["--head" "named" "--base" "release" "--limit" (str Integer/MAX_VALUE)] (subvec looked-up 3 9))
+          "gh filters no owner, so a limit could leave out this branch's PR")
+      (is (false? (:success? missed)))
+      (is (str/ends-with? (:error missed) "via gh pr list: it shows none open from o:named into release")
+          "the error names the command that ran, and no other fork's PR"))))
+
+(deftest ^{:stratum 1} create-pr-refuses-a-blank-head-branch-test
+  (testing "given a head branch with a blank name → an error, and gh does not run: it would take the branch checked out"
+    (doseq [blank ["" " \n"]]
+      (let [ran? (atom false)]
+        (with-redefs [shell/run-bounded (fn [argv _opts]
+                                          (if (look-up? argv)
+                                            (git-out "other")
+                                            (do (reset! ran? true) (git-out "https://github.com/o/r/pull/7"))))]
+          (is (false? (:success? (git/create-pr! "/tmp/wt" {:title "t" :head-branch blank} "tok"))) (pr-str blank))
+          (is (false? @ran?)))))))
+
+(deftest ^{:stratum 1} create-branch-stops-at-an-interrupted-fetch-test
+  (testing "an interrupted fetch fails create-branch! with :interrupted? and the flag set; no checkout starts"
+    (let [started (atom [])]
+      (with-redefs [process/shell     (recording-shell started "refs/remotes/origin/main\n")
+                    shell/run-bounded (fn [& _]
+                                        (.interrupt (Thread/currentThread))
+                                        {:exit shell/interrupted-exit-code :out "" :err "git fetch origin was interrupted"
+                                         :interrupted? true})]
+        (let [[r flag?] (try [(git/create-branch! "/tmp/wt" "mf/task") (Thread/interrupted)]
+                             (finally (Thread/interrupted)))]
+          (is (false? (:success? r)))
+          (is (true? (:interrupted? r)))
+          (is (= "git fetch origin was interrupted" (:error r)) "the failure names the fetch")
+          (is (true? flag?))
+          (is (= [["git" "symbolic-ref" "refs/remotes/origin/HEAD"]] @started) "no checkout was started")))))
+  (testing "an interrupt after the fetch returns starts no checkout either, and the failure carries :interrupted?"
+    (let [started (atom [])]
+      (with-redefs [process/shell     (recording-shell started "refs/remotes/origin/main\n")
+                    shell/run-bounded (fn [& _] (.interrupt (Thread/currentThread)) {:exit 0 :out "" :err ""})]
+        (let [[r flag?] (try [(git/create-branch! "/tmp/wt" "mf/task") (Thread/interrupted)]
+                             (finally (Thread/interrupted)))]
+          (is (true? (:interrupted? r)))
+          (is (true? flag?))
+          (is (= [["git" "symbolic-ref" "refs/remotes/origin/HEAD"]] @started)))))))
+
+(deftest ^{:stratum 1} local-git-calls-on-an-interrupted-thread-start-nothing-test
+  (testing "after an interrupt no local git call starts git; each fails with :interrupted? (or returns nil) and the flag stays set"
+    (doseq [[f args before stopped] guarded-calls]
+      (let [label   (str f " after " before " call(s)")
+            started (atom 0)]
+        (with-redefs [process/shell (shell-interrupting-after started before)]
+          (when (zero? before) (.interrupt (Thread/currentThread)))
+          (let [[r flag?] (try [(apply f args) (Thread/interrupted)] (finally (Thread/interrupted)))]
+            (is (= before @started) label)
+            (is (true? flag?) label)
+            (if stopped
+              (is (and (false? (:success? r)) (true? (:interrupted? r))) label)
+              (is (nil? r) label))))))))
 
 (defn- ^{:stratum 1} init-repo!
   "Initialise a throwaway git repo with one seed commit. No `origin` remote
@@ -397,6 +585,29 @@
     (let [[result gh-argvs] (create-pr-against {pr-lookup/branch-argv (git-out "a$b\n")})]
       (is (not (:success? result)))
       (is (empty? gh-argvs)))))
+
+(deftest ^{:stratum 1} find-pr-takes-only-the-push-repositorys-pr-test
+  (let [listed (str "9\thttps://github.com/o/r/pull/9\tOPEN\tb\tforker\tr\ttrue\n"
+                    "8\thttps://github.com/o/r/pull/8\tOPEN\tc\to\tr-release\ttrue\n"
+                    "7\thttps://github.com/o/r/pull/7\tOPEN\ta\to\tr\tfalse\n")
+        find!  (fn [url-reply]
+                 (let [calls (atom [])]
+                   (with-redefs [shell/run-bounded (fn [argv opts]
+                                                     (swap! calls conj [argv (:timeout-ms opts)])
+                                                     (if (= "gh" (first argv)) (git-out listed) url-reply))]
+                     [(git/find-pr! "/tmp/wt" "mf/x" nil) @calls])))
+        found  (fn [url-reply] (get-in (first (find! url-reply)) [:pr :pr-number]))]
+    (testing "given newer PRs from other repositories' branches of that name → the push repository's"
+      (is (= 7 (found (git-out "git@github.com:o/r.git\n"))))
+      (is (= 8 (found (git-out "git@github.com:o/r-release.git\n"))))
+      (is (= 9 (found (git-out "git@github.com:forker/r.git\n")))))
+    (testing "given no origin → the base repository's"
+      (is (= 7 (found no-origin))))
+    (testing "the read of origin has the config deadline; stopped there, it is the failure and gh does not run"
+      (let [[r calls] (find! {:exit shell/timeout-exit-code :out "" :err "timed out" :timed-out? true})]
+        (is (false? (:success? r)))
+        (is (true? (:timed-out? r)))
+        (is (= [[pr-lookup/push-url-argv git/config-list-timeout-ms]] calls))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -612,6 +823,28 @@
         (is (= "refs/heads/release/x"
                (:output (git/exec! remote ["git" "for-each-ref" "--format=%(refname)"])))
             "nothing was pushed to review/release/x")
+        (finally (fs/delete-tree dir))))))
+
+;;------------------------------------------- origin's branch by its exact ref
+(deftest ^{:stratum 2} remote-branch-sha-reads-the-exact-ref-test
+  (testing "ls-remote also prints a ref whose tail is refs/heads/fix/x; only refs/heads/fix/x is read"
+    (let [dir    (fs/create-temp-dir {:prefix "git-host-mode-ls-remote-"})
+          wt     (fs/path dir "wt")
+          remote (str (fs/path dir "remote.git"))]
+      (try
+        (fs/create-dirs wt)
+        (init-repo! wt)
+        (sh! dir "git" "init" "-q" "--bare" "remote.git")
+        (sh! wt "git" "remote" "add" "origin" remote)
+        (sh! wt "git" "push" "-q" "origin" "HEAD:refs/heads/a/refs/heads/fix/x")
+        (is (str/includes? (:out (sh! wt "git" "ls-remote" "origin")) "refs/heads/a/refs/heads/fix/x"))
+        (let [r (git/remote-branch-sha! wt "fix/x" nil)]
+          (is (:success? r))
+          (is (nil? (:sha r)) "a branch whose name only ends in fix/x is not fix/x"))
+        (sh! wt "git" "commit" "-q" "--allow-empty" "-m" "tip")
+        (sh! wt "git" "push" "-q" "origin" "HEAD:refs/heads/fix/x")
+        (is (= (:output (git/exec! wt ["git" "rev-parse" "HEAD"]))
+               (:sha (git/remote-branch-sha! wt "fix/x" nil))))
         (finally (fs/delete-tree dir))))))
 
 ;;------------------------------------------- no git tracing with a credential

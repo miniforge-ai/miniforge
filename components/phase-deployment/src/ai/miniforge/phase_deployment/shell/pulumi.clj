@@ -68,8 +68,8 @@
   (let [args (cond-> ["stack" "output" "--json"]
                stack (into ["--stack" stack]))]
     (exec/with-parsed-json
-     (exec/sh-with-timeout "pulumi" args :dir stack-dir
-                           :timeout-ms (get timeouts/timeouts :pulumi-outputs-ms 30000)))))
+      (exec/sh-with-timeout "pulumi" args :dir stack-dir
+                            :timeout-ms (get timeouts/timeouts :pulumi-outputs-ms 30000)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

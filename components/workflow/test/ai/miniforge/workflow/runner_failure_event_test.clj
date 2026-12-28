@@ -23,7 +23,7 @@
 (deftest ^{:stratum 0} native-string-errors-retain-their-diagnostic
   (let [message "Deployment configuration is invalid"]
     (doseq [phase [{:name :deploy :result {:status :error :error message}}
-                  {:name :deploy :error message}]]
+                   {:name :deploy :error message}]]
       (let [ctx {:execution/errors [] :phase phase}
             data (facts/data ctx)]
         (is (= message (get-in data [:error :message])))
@@ -34,7 +34,7 @@
 
 (deftest ^{:stratum 1} canonical-exception-provenance-determines-the-failure-class
   (let [cause (anomaly/exception-anomaly :fault "Socket stalled"
-                                        (java.net.SocketTimeoutException. "Socket stalled"))
+                                         (java.net.SocketTimeoutException. "Socket stalled"))
         data (facts/data (context cause))]
     (is (= :failure.class/timeout (get-in data [:options :failure/class])))
     (is (= cause (get-in data [:error :anomaly])))
@@ -42,7 +42,7 @@
 
 (deftest ^{:stratum 1} canonical-and-legacy-causes-use-the-runtime-taxonomy
   (doseq [cause [(anomaly/anomaly :timeout "Connection refused" {})
-                (response/make-anomaly :anomalies/timeout "Connection refused")]]
+                 (response/make-anomaly :anomalies/timeout "Connection refused")]]
     (let [error {:message "Connection refused" :anomaly cause}
           data (facts/data (context error))]
       (is (= :failure.class/timeout (get-in data [:options :failure/class])))
@@ -70,3 +70,12 @@
     (is (= "Budget exhausted" (get-in data [:error :message])))
     (is (= :opsv/actuate (get-in data [:options :workflow/failure-phase])))
     (is (= :failure.class/resource (get-in data [:options :failure/class])))))
+
+(deftest ^{:stratum 1} failure-class-is-the-class-the-failed-event-reports
+  (let [message "Socket stalled"
+        cause (anomaly/exception-anomaly :fault message
+                                         (java.net.SocketTimeoutException. message))
+        ctx (context cause)]
+    (is (= :failure.class/timeout (facts/failure-class ctx)))
+    (is (= (get-in (facts/data ctx) [:options :failure/class]) (facts/failure-class ctx)))
+    (is (= :failure.class/unknown (facts/failure-class {})))))

@@ -29,7 +29,7 @@
 ;; ---------------------------------------------------------------------------
 (deftest ^{:stratum 0} run-statuses-test
   (testing "N3 §2.4 run statuses"
-    (is (= #{:pending :executing :completed :failed :cancelled}
+    (is (= #{:pending :executing :completed :partial :failed :cancelled}
            runner/run-statuses))))
 
 ;; ---------------------------------------------------------------------------
@@ -71,9 +71,7 @@
 
   conn/SinkConnector
   (publish [_ handle schema-name records opts]
-    (or publish-result
-        {:publish/records-written (count records)
-         :publish/records-failed 0})))
+    (or publish-result (conn/acknowledge-all (:publish/record-ids opts)))))
 
 (defrecord ^{:stratum 0} FailingSourceConnector []
   conn/Connector
@@ -520,7 +518,7 @@
    :spawn/family       :ingest
    :spawn/connector-ref conn-child
    :spawn/config       {:gitlab/resource "notes"
-                         :gitlab/issue-iid (:iid issue)}})
+                        :gitlab/issue-iid (:iid issue)}})
 
 (defn- ^{:stratum 1} issue->notes-spawn-short
   "Build a spawn descriptor with a shorter name label."
@@ -529,7 +527,7 @@
    :spawn/family       :ingest
    :spawn/connector-ref conn-child
    :spawn/config       {:gitlab/resource "notes"
-                         :gitlab/noteable-iid (:iid issue)}})
+                        :gitlab/noteable-iid (:iid issue)}})
 
 (def ^{:stratum 1} ^:private spawn-with-publish-pipeline
   "Parent ingest spawns child stages; a publish stage collects from all of them."
@@ -990,10 +988,9 @@
                          (close [_ _] {:connector/status :closed
                                        :connection/closed-at (java.time.Instant/now)})
                          conn/SinkConnector
-                         (publish [_ _ _ records _]
+                         (publish [_ _ _ records opts]
                            (reset! published-records records)
-                           {:publish/records-written (count records)
-                            :publish/records-failed 0}))
+                           (conn/acknowledge-all (:publish/record-ids opts))))
           spawn-fn     (fn [records _config]
                          (map issue->notes-spawn-short records))
           result (runner/execute-pipeline

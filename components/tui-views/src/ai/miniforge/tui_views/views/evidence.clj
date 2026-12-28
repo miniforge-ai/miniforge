@@ -40,36 +40,36 @@
         evidence (:evidence detail)
         phases (:phases detail)]
     (into []
-      (concat
+          (concat
        ;; Intent section
-       [{:label (msg/t :evidence/intent) :depth 0 :expandable? true}
-        {:label (or (get-in evidence [:intent :description])
-                    (msg/t :evidence/no-intent))
-         :depth 1 :expandable? false}]
+           [{:label (msg/t :evidence/intent) :depth 0 :expandable? true}
+            {:label (or (get-in evidence [:intent :description])
+                        (msg/t :evidence/no-intent))
+             :depth 1 :expandable? false}]
        ;; Phases section
-       [{:label (msg/t :evidence/phases) :depth 0 :expandable? true}]
-       (mapv (fn [{:keys [phase status]}]
-               {:label (str (name phase)
-                            (case status
-                              :running  (msg/t :phase/running)
-                              :success  (msg/t :phase/passed)
-                              :failed   (msg/t :phase/failed)
-                              ""))
-                :depth 1 :expandable? false})
-             phases)
+           [{:label (msg/t :evidence/phases) :depth 0 :expandable? true}]
+           (mapv (fn [{:keys [phase status]}]
+                   {:label (str (name phase)
+                                (case status
+                                  :running  (msg/t :phase/running)
+                                  :success  (msg/t :phase/passed)
+                                  :failed   (msg/t :phase/failed)
+                                  ""))
+                    :depth 1 :expandable? false})
+                 phases)
        ;; Validation section
-       [{:label (msg/t :evidence/validation) :depth 0 :expandable? true}
-        {:label (if (get-in evidence [:validation :passed?])
-                  (msg/t :evidence/all-gates-passed)
-                  (msg/t :evidence/error-count
-                         {:count (count (get-in evidence [:validation :errors] []))}))
-         :depth 1 :expandable? false}]
+           [{:label (msg/t :evidence/validation) :depth 0 :expandable? true}
+            {:label (if (get-in evidence [:validation :passed?])
+                      (msg/t :evidence/all-gates-passed)
+                      (msg/t :evidence/error-count
+                             {:count (count (get-in evidence [:validation :errors] []))}))
+             :depth 1 :expandable? false}]
        ;; Policy section
-       [{:label (msg/t :evidence/policy) :depth 0 :expandable? true}
-        {:label (if (get-in evidence [:policy :compliant?])
-                  (msg/t :evidence/policy-compliant)
-                  (msg/t :evidence/policy-violations))
-         :depth 1 :expandable? false}]))))
+           [{:label (msg/t :evidence/policy) :depth 0 :expandable? true}
+            {:label (if (get-in evidence [:policy :compliant?])
+                      (msg/t :evidence/policy-compliant)
+                      (msg/t :evidence/policy-violations))
+             :depth 1 :expandable? false}]))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -83,28 +83,28 @@
         selected (:selected-idx model)]
     (layout/split-v [cols rows] (/ 2.0 rows)
       ;; Title bar
-      (fn [[c r]]
-        (layout/text [c r] (msg/t :evidence/bundle-title)
-                     {:fg palette/status-info :bold? true}))
+                    (fn [[c r]]
+                      (layout/text [c r] (msg/t :evidence/bundle-title)
+                                   {:fg palette/status-info :bold? true}))
       ;; Content + footer
-      (fn [[c r]]
-        (layout/split-v [c r] (/ (- r 2.0) r)
+                    (fn [[c r]]
+                      (layout/split-v [c r] (/ (- r 2.0) r)
           ;; Tree view
-          (fn [[tc tr]]
-            (layout/box [tc tr]
-              {:title (msg/t :evidence/title) :border :single :fg :default
-               :content-fn
-               (fn [[ic ir]]
-                 (widget/tree [ic ir]
-                   {:nodes nodes
-                    :expanded #{0 2 (+ 3 (count (get-in model [:detail :phases])))
-                                (+ 5 (count (get-in model [:detail :phases])))}
-                    :selected selected}))}))
+                                      (fn [[tc tr]]
+                                        (layout/box [tc tr]
+                                                    {:title (msg/t :evidence/title) :border :single :fg :default
+                                                     :content-fn
+                                                     (fn [[ic ir]]
+                                                       (widget/tree [ic ir]
+                                                                    {:nodes nodes
+                                                                     :expanded #{0 2 (+ 3 (count (get-in model [:detail :phases])))
+                                                                                 (+ 5 (count (get-in model [:detail :phases])))}
+                                                                     :selected selected}))}))
           ;; Footer
-          (fn [[fc fr]]
-            (layout/text [fc fr]
-              (msg/t :evidence/footer)
-              {:fg :default})))))))
+                                      (fn [[fc fr]]
+                                        (layout/text [fc fr]
+                                                     (msg/t :evidence/footer)
+                                                     {:fg :default})))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

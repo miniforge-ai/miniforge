@@ -70,7 +70,7 @@
               (runner/build-initial-context
                workflow input
                {:require-operator? true
-                :resume-machine-snapshot {:execution/id (random-uuid)}
+                :resume-machine-snapshot {:execution/mode :local :execution/id (random-uuid)}
                 :resume-phase-results {}}))))))
 
 (deftest ^{:stratum 1} unset-flag-keeps-unowned-runs-working-test

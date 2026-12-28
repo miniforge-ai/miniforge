@@ -13,7 +13,7 @@
           target {:target-type :workflow :target-id (random-uuid)}
           requester {:principal "operator" :role role :listener-id (random-uuid)}
           action (events/create-control-action :pause target requester
-                                                {:justification "Investigate" :parameters {:reason :audit}})]
+                                               {:justification "Investigate" :parameters {:reason :audit}})]
       (events/execute-control-action! stream action (constantly nil))
       (let [requested (first (events/get-events stream {:event-type :control-action/requested}))]
         (doseq [field [:action/id :action/type :action/requester :action/target

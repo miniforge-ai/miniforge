@@ -28,16 +28,16 @@
 
 (deftest ^{:stratum 0} test-malformed-scopes-bounds-and-credentials-are-refused
   (doseq [[key value] [[:kubernetes/namespace "other/namespace"]
-                      [:kubernetes/namespace "other.namespace"]
-                      [:kubernetes/namespace "-staging"]
-                      [:kubernetes/namespace ""]
-                      [:kubernetes/pod-selector " "]
-                      [:kubernetes/node-pool-label ""]
-                      [:kubernetes/timeout-ms 0]
-                      [:kubernetes/max-response-bytes Integer/MAX_VALUE]
-                      [:kubernetes/max-resources 0]
-                      [:kubernetes/max-resources (inc Integer/MAX_VALUE)]
-                      [:kubernetes/bearer-token "secret\r\nheader"]]]
+                       [:kubernetes/namespace "other.namespace"]
+                       [:kubernetes/namespace "-staging"]
+                       [:kubernetes/namespace ""]
+                       [:kubernetes/pod-selector " "]
+                       [:kubernetes/node-pool-label ""]
+                       [:kubernetes/timeout-ms 0]
+                       [:kubernetes/max-response-bytes Integer/MAX_VALUE]
+                       [:kubernetes/max-resources 0]
+                       [:kubernetes/max-resources (inc Integer/MAX_VALUE)]
+                       [:kubernetes/bearer-token "secret\r\nheader"]]]
     (is (anomaly/anomaly? (settings/load-settings (fixture/settings {key value}))))))
 
 (deftest ^{:stratum 0} test-ordinary-configuration-failures-remain-sanitized

@@ -194,8 +194,8 @@
 (deftest ^{:stratum 2} test-interrupt-restored-only-after-record-audit-and-revocation
   (let [submitted [:proposed :committing :unknown-outcome]]
     (doseq [[stage states posts] [[:admission [:proposed :failed] 0]
-                                [:prepare [:proposed :committing :failed] 0]
-                                [:start submitted 0] [:observe submitted 1]]]
+                                  [:prepare [:proposed :committing :failed] 0]
+                                  [:start submitted 0] [:observe submitted 1]]]
       (creation/with-creatable (partial interrupted! stage states posts)))))
 
 (comment (clojure.test/run-tests 'ai.miniforge.phase-opsv.kubernetes-load-launch-integration-test))

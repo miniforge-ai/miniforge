@@ -21,6 +21,7 @@
    in the run atom."
   (:require [ai.miniforge.dag-executor.interface :as dag]
             [ai.miniforge.pipeline-runner.connector-stage :refer [cursor-entry]]
+            [ai.miniforge.pipeline-runner.publication :refer [rejected-upstream]]
             [ai.miniforge.pipeline-runner.spawn :refer [inject-spawned-stages!]]
             [ai.miniforge.pipeline-runner.stage-exec :refer [execute-stage]]))
 
@@ -36,20 +37,36 @@
 (defn- ^{:stratum 0} collect-inputs
   "What the stages upstream of `stage-def` produced: the :records, in the
    order the stage lists those stages, and the same records by stage name
-   under :datasets. Stages spawned by different parents may share a name, and
-   then share a dataset."
-  [stage-def stage-map stage-outputs]
+   under :datasets; and the records that their rules rejected. Stages
+   spawned by different parents may share a name, and then share a dataset."
+  [stage-def stage-map stage-outputs stage-runs]
   (let [produced (for [dep-id (distinct (:stage/dependencies stage-def))
                        :let   [records (get stage-outputs dep-id)]
                        :when  records]
                    [(get-in stage-map [dep-id :stage/name]) records])]
-    {:datasets (reduce (fn [datasets [stage-name records]]
-                         (update datasets stage-name (fnil into []) records))
-                       {}
-                       produced)
-     :records  (into [] (mapcat second) produced)}))
+    {:datasets           (reduce (fn [datasets [stage-name records]]
+                                   (update datasets stage-name (fnil into []) records))
+                                 {}
+                                 produced)
+     :records            (into [] (mapcat second) produced)
+     :quality/rejections (rejected-upstream stage-map stage-runs (:stage/id stage-def))}))
+
+(defn- ^{:stratum 0} names-by-family
+  "The names of the publish stages and of the validate stages in
+   `stage-map`, {family #{name}}."
+  [stage-map]
+  (-> (group-by :stage/family (vals stage-map))
+      (select-keys [:publish :validate])
+      (update-vals #(into #{} (map :stage/name) %))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} naming-stages
+  "`context` with those names, when records have ids: a spawned stage of
+   either family needs a name of its own then."
+  [context stage-map]
+  (cond-> context
+    (:pipeline/record-id context) (assoc :pipeline/stage-names (names-by-family stage-map))))
 
 (defn- ^{:stratum 1} apply-stage-result!
   "Update run-atom based on stage result. A stage that did not complete
@@ -74,8 +91,8 @@
         stage-def (get stage-map stage-id)
         _         (dag/transition-task! run-atom stage-id :ready nil)
         _         (dag/transition-task! run-atom stage-id :running nil)
-        inputs    (collect-inputs stage-def stage-map stage-outputs)
-        result    (execute-stage stage-def connectors context inputs)
+        inputs    (collect-inputs stage-def stage-map stage-outputs stage-runs)
+        result    (execute-stage stage-def connectors (naming-stages context stage-map) inputs)
         waited-on (vec (:stage/dependencies stage-def))
 
         ;; Inject the children the stage decided on before marking parent
@@ -95,4 +112,4 @@
      new-stage-map]))
 
 (comment
-  (collect-inputs {:stage/dependencies []} {} {}))
+  (collect-inputs {:stage/dependencies []} {} {} []))

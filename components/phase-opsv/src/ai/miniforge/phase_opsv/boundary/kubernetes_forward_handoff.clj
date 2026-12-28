@@ -11,10 +11,10 @@
 
 (defn- ^{:stratum 0} account! [operation runtime input fatal]
   (try+ (execution/execute-forward! operation runtime input)
-    (catch Object _
-      (if-let [primary @fatal]
-        (cleanup/after-failure! primary (partial cleanup/propagate! (:throwable &throw-context)))
-        (throw+)))))
+        (catch Object _
+          (if-let [primary @fatal]
+            (cleanup/after-failure! primary (partial cleanup/propagate! (:throwable &throw-context)))
+            (throw+)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

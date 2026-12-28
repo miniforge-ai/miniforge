@@ -57,7 +57,7 @@
     (is (map? persisted))
     (with-redefs [permissions/prepare! discard!]
       (is (anomaly/anomaly? (store/persist-execution-state!
-                            (assoc ctx :execution/redirect-count 1)))))
+                             (assoc ctx :execution/redirect-count 1)))))
     (is (= 1 @prepared))
     (is (= before (workflow/load-checkpoint-data run-id opts)))
     (is (fs/exists? (:checkpoint/machine-snapshot-path persisted)))

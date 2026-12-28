@@ -43,7 +43,7 @@
       (handoff/defer-interruption! interrupted?) (outcome/refused :load/preflight-interrupted)
       (keyword? launch!) (outcome/refused launch!)
       :else (try+ (launch! (partial permit! ctx record) defer!)
-              (finally (handoff/defer-interruption! interrupted?))))))
+                  (finally (handoff/defer-interruption! interrupted?))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

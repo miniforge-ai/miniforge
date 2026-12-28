@@ -32,14 +32,21 @@
 
 (def ^{:stratum 0} opt-in-projects
   "The projects that carry opt-in profiles."
-  ["projects/agent-environments" "projects/job-service"])
+  ["projects/agent-environments" "projects/job-service" "projects/sandbox"])
 
 (def ^{:stratum 0} opt-in-bricks
   "Bricks only an opt-in project may contain."
   #{"components/agent-environment" "components/agent-environment-kubernetes"
-    "components/agent-environment-readiness" "components/agent-worker" "components/caller-identity"
+    "components/agent-environment-readiness"
+    "bases/sandbox-cli"
+    "bases/sandbox-http" "components/sandbox-lifecycle"
+    "components/sandbox-data"
+    "components/sandbox-admin" "components/sandbox-definition" "components/relation-checker" "components/agent-worker" "components/caller-identity"
+    "components/identity-federation"
     "components/job-contract" "components/job-run" "components/job-runner" "components/job-runner-environment" "components/job-service"
-    "components/job-store" "components/ledger-store" "components/worker-model" "bases/worker-model-http" "bases/job-service-http"})
+    "components/sandbox-admission"
+    "components/sandbox-client"
+    "components/job-store" "components/worker-model" "bases/worker-model-http" "bases/job-service-http"})
 
 (defn- ^{:stratum 0} local-roots
   "Repo-relative directories `dir`'s deps.edn names as `:local/root`."

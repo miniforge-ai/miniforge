@@ -15,13 +15,14 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-
 (ns ai.miniforge.workflow.loader-integration-test
   (:require
    [clojure.test :refer [deftest is testing]]
    [ai.miniforge.workflow.loader :as loader]))
 
-(deftest load-workflow-integration-test
+;------------------------------------------------------------------------------ Layer 0
+
+(deftest ^{:stratum 0} load-workflow-integration-test
   (testing "complete workflow loading and validation flow"
     (loader/clear-cache!)
     (let [result (loader/load-workflow :canonical-sdlc "2.0.0" {})]
@@ -42,3 +43,9 @@
       (let [result2 (loader/load-workflow :canonical-sdlc "2.0.0" {})]
         (is (= :cache (:source result2)))
         (is (= (:workflow result) (:workflow result2)))))))
+
+(deftest ^{:stratum 0} canonical-sdlc-phases-after-a-dag-test
+  (testing "given a run whose tasks opened pull requests → each phase that may be skipped names its condition"
+    (let [pipeline (get-in (loader/load-workflow :canonical-sdlc "2.0.0" {}) [:workflow :workflow/pipeline])]
+      (is (= {:verify :one-task :review true :release true}
+             (into {} (map (juxt :phase :skip-after-dag?)) (filter :skip-after-dag? pipeline)))))))

@@ -300,8 +300,8 @@
     (let [path (str (fs/path *worktree* reg/default-storage-path))
           tmp-path (str path ".tmp")]
       (with-redefs [babashka.fs/move (fn [& _]
-                                        (throw (java.lang.UnsupportedOperationException.
-                                                "atomic-move not supported on this fs (simulated)")))]
+                                       (throw (java.lang.UnsupportedOperationException.
+                                               "atomic-move not supported on this fs (simulated)")))]
         (let [r (reg/write-registry! *worktree* reg/empty-registry)]
           (is (not (dag/ok? r)))
           (is (= :listener-registry/write-failed (get-in r [:error :code])))

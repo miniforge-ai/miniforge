@@ -91,11 +91,11 @@
   (task :verify
         {:code code-artifact
          :spec (merge spec
-                     {:description (:description spec)
-                      :title (:title spec)
-                      :intent (:intent spec)
-                      :constraints (:constraints spec)
-                      :task/acceptance-criteria (:task/acceptance-criteria spec)})}))
+                      {:description (:description spec)
+                       :title (:title spec)
+                       :intent (:intent spec)
+                       :constraints (:constraints spec)
+                       :task/acceptance-criteria (:task/acceptance-criteria spec)})}))
 
 (defn review-task
   "Create a review task.

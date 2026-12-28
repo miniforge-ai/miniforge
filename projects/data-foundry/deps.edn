@@ -17,6 +17,8 @@
         ai.miniforge/pipeline-config           {:local/root "../../components/pipeline-config"}
         ai.miniforge/pipeline-plan             {:local/root "../../components/pipeline-plan"}
         ai.miniforge/pipeline-run-store        {:local/root "../../components/pipeline-run-store"}
+        ai.miniforge/publish-effect            {:local/root "../../components/publish-effect"}
+        ai.miniforge/ledger-store              {:local/root "../../components/ledger-store"}
         ai.miniforge/pipeline                  {:local/root "../../components/pipeline"}
         ai.miniforge/connector                 {:local/root "../../components/connector"}
         ai.miniforge/connector-auth            {:local/root "../../components/connector-auth"}
@@ -65,6 +67,7 @@
  :aliases
  {:test {:extra-paths ["../../bases/etl/test"
                        "../../bases/etl/test-resources"
+                       "../../components/publish-effect/test"
                        "../../components/workbench-etl-adapter/test"]
          ;; Test-only: no base requires these, so the uberjar leaves them out.
          :extra-deps {ai.miniforge/dataset         {:local/root "../../components/dataset"}

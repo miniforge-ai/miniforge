@@ -75,6 +75,14 @@
    fast-fail blocker filed as work/done/workflow-resume-status-handling.spec.edn."
   #{:completed :completed-with-warnings :failed :aborted :cancelled})
 
+(defn- ^{:stratum 0} pr-creation-disabled?
+  "True when the resumed run opens no PRs: the machine snapshot of the run
+   as RECORDED says it opened none, or OPTS carry `--no-pr`. Read from
+   RECORDED because a rewind drops the snapshot before the pipeline runs."
+  [recorded opts]
+  (or (false? (get-in recorded [:machine-snapshot :execution/create-pr?]))
+      (true? (:no-pr opts))))
+
 (defn- ^{:stratum 0} resume-phase
   "The phase a resume starts at, printed in `Resuming from phase: X` and
    named in its `:resume-from` facts: the FSM machine snapshot's
@@ -255,6 +263,10 @@
    host check rejects governed requests, so any explicit mode left here
    requests local execution. A flag cannot establish the original mode."
   [recorded opts]
+  (when (:resume/requires-controller? recorded)
+    (response/throw-anomaly! :anomalies/forbidden
+                             (messages/t :resume/attested-history)
+                             {:resume/reason :attested-history}))
   (case (get-in recorded [:machine-snapshot :execution/mode])
     :local :local
     :governed
@@ -275,7 +287,9 @@
    spec hash cannot be checked. Return the recorded spec fields for the
    resumed run's checkpoints, or nil."
   [workflow-id recorded force?]
-  (let [manifest (workflow/read-checkpoint-manifest (str workflow-id))
+  (let [manifest (if-let [root (:resume/checkpoint-root recorded)]
+                   (workflow/read-checkpoint-manifest (str workflow-id) {:checkpoint/root root})
+                   (workflow/read-checkpoint-manifest (str workflow-id)))
         readable (when (and (map? manifest) (not (anomaly/anomaly? manifest))) manifest)
         drift (some-> readable workflow/spec-drift)
         params (when drift
@@ -358,16 +372,10 @@
 
 (defn- ^{:stratum 1} refuse-live-run!
   "Throw when run `workflow-id` is still running (its runner holds the
-   owner lock under its checkpoint root) or when the root or lock cannot be
-   looked up; with `force?`, an unknown root is checked at the default root."
-  [workflow-id force?]
+   owner lock under its checkpoint root) or when the root or lock cannot be looked up."
+  [workflow-id]
   (let [run-id (str workflow-id)
-        found  (workflow/run-checkpoint-root run-id events-dir)
-        root   (if (and force? (anomaly/anomaly? found))
-                 (do (display/print-info (messages/t :resume/root-unknown-forced
-                                                     {:run-id run-id :error (:anomaly/message found)}))
-                     nil)
-                 found)
+        root   (workflow/run-checkpoint-root run-id events-dir)
         _      (resume-anomaly/throw-resume-anomaly! root)
         owner  (workflow/run-owner run-id root)]
     (resume-anomaly/throw-resume-anomaly! owner)
@@ -471,14 +479,22 @@
   "Resume a workflow from its last checkpoint.
 
    Reconstructs context via the workflow-resume component, trims the
-   pipeline to remaining phases, and re-runs via workflow/interface."
+   pipeline to remaining phases, and re-runs via workflow/interface.
+   `:backend` in `opts` is the LLM backend the resumed run uses in place
+   of the workflow's or config.edn's.
+
+   A run whose machine snapshot records :execution/create-pr? false is
+   resumed with :create-pr? false, on a rewind too; so is any run resumed
+   with `--no-pr` (`mf resume` and `mf run --resume` both take it). No
+   option turns PRs on for a run recorded as opening none. Otherwise the
+   resumed run gets no :create-pr?, and release decides as in a new run."
   [workflow-id opts]
   (let [_ (execution-mode/allowed-mode! opts :workflow-runner/governed-resume-unsupported)
         quiet (:quiet opts false)
         _ (when-not quiet
             (display/print-info (messages/t :resume/resuming
                                             {:workflow-id workflow-id})))
-        _ (refuse-live-run! workflow-id (:force opts))
+        _ (refuse-live-run! workflow-id)
         recorded (wr/reconstruct-context events-dir (str workflow-id))
         _ (resume-anomaly/throw-resume-anomaly! recorded)
         _ (resume-anomaly/throw-resume-anomaly! (unowned-resume-anomaly recorded))
@@ -488,11 +504,13 @@
             (display/print-info (messages/t :resume/checkpoint-unreadable
                                             {:error (:anomaly/message failure)})))
         mode (recorded-resume-mode! recorded opts)
+        no-pr? (pr-creation-disabled? recorded opts)
         ;; `--pin`: the checkpoint GC keeps a pinned run, pinned under the
         ;; root its checkpoint lives in. Nothing to pin is reported, and the
         ;; resume goes on.
         _ (when (:pin opts)
-            (let [root (workflow/run-checkpoint-root (str workflow-id) events-dir)
+            (let [root (or (:resume/checkpoint-root recorded)
+                           (workflow/run-checkpoint-root (str workflow-id) events-dir))
                   ;; A root that cannot be looked up is a failed pin.
                   pinned (cond
                            (anomaly/anomaly? root) root
@@ -534,13 +552,13 @@
             completed-phases (:completed-phases reconstructed)
             _ (when-not quiet
                 (display/print-info
-                  (messages/t :resume/completed-phases
-                              {:phases (if (seq completed-phases)
-                                         (str/join ", " (map phase-label completed-phases))
-                                         (messages/t :resume/completed-phases-none))}))
+                 (messages/t :resume/completed-phases
+                             {:phases (if (seq completed-phases)
+                                        (str/join ", " (map phase-label completed-phases))
+                                        (messages/t :resume/completed-phases-none))}))
                 (display/print-info
-                  (messages/t :resume/events-found
-                              {:count (:event-count reconstructed)})))
+                 (messages/t :resume/events-found
+                             {:count (:event-count reconstructed)})))
 
             ;; From the run as recorded: a rewind drops the snapshot, which
             ;; names the workflow when no spec was recorded.
@@ -589,16 +607,16 @@
             _ (when-not quiet
                 (if (= (str resume-run-id) (str (:execution/id restored-snapshot)))
                   (display/print-info
-                    (messages/t :resume/restored-workflow-id
-                                {:workflow-id resume-run-id}))
+                   (messages/t :resume/restored-workflow-id
+                               {:workflow-id resume-run-id}))
                   (display/print-info
-                    (messages/t :resume/new-workflow-id
-                                {:workflow-id resume-run-id})))
+                   (messages/t :resume/new-workflow-id
+                               {:workflow-id resume-run-id})))
                 (when (seq remaining-pipeline)
                   (display/print-info
-                    (messages/t :resume/resuming-from-phase
-                                {:phase (phase-label start-phase)
-                                 :count (- (count full-pipeline) (count (:skipping facts)))}))))
+                   (messages/t :resume/resuming-from-phase
+                               {:phase (phase-label start-phase)
+                                :count (- (count full-pipeline) (count (:skipping facts)))}))))
 
             ;; Runtime wiring (CLI concern — stays here)
             event-stream (es/create-event-stream)
@@ -607,7 +625,7 @@
             ;; alongside the supervisory snapshots.
             _correlator (correlator/attach! event-stream)
             control-state (es/create-control-state)
-            llm-client (context/create-llm-client workflow nil quiet)
+            llm-client (context/create-llm-client workflow nil quiet (:backend opts))
             ;; Called by run-pipeline once it holds the run's owner lock
             ;; (`:on-run-owned`): a resume the lock refuses publishes
             ;; nothing, and the saved sequence is read under the lock.
@@ -634,65 +652,67 @@
           (let [result (run-pipeline resume-workflow
                                      ;; The run's input on a rewind; a restored snapshot carries its own.
                                      (get reconstructed :input {})
-                                     {:llm-backend llm-client
-                                      :execution-mode mode
-                                      :acting (:acting reconstructed)
-                                      ;; From the run as recorded: a rewind drops the snapshot.
-                                      :repo-path (run-repository recorded recorded-spec)
-                                      ;; `--pin` also pins the checkpoints this
-                                      ;; attempt writes, under a new run id too.
-                                      :checkpoint/pin? (boolean (:pin opts))
-                                      ;; The id registered above: ensures events land under
-                                      ;; the same id the control plane tracks this run as.
-                                      :workflow-id resume-run-id
-                                      :on-run-owned publish-as-owner!
-                                      ;; Published as the run's :workflow/resumed, in place of
-                                      ;; :workflow/started (N3 §3.21).
-                                      :resume-from facts
-                                      :origin-id origin-id
-                                      :workflow-run/correlation-id correlation-id
-                                      :event-stream event-stream
-                                      :control-state control-state
-                                      :resume-machine-snapshot machine-snapshot
-                                      :resume-reset-terminal? terminal-checkpoint?
-                                      ;; Never event telemetry; a rewind has
-                                      ;; already cut them to the kept phases.
-                                      :resume-phase-results (when (wr/checkpointed-phase-results recorded)
-                                                              (:phase-results reconstructed))
-                                      :resume-workspace (:workspace-checkpoint reconstructed)
-                                      ;; A new attempt keeps checking against the
-                                      ;; spec the run started from.
-                                      :checkpoint/spec recorded-spec
-                                      :skip-lifecycle-events false
-                                      :pre-completed-dag-tasks (:completed-dag-tasks reconstructed)
-                                      :pre-completed-artifacts (:completed-dag-artifacts reconstructed)
-                                      :on-phase-start (fn [_ctx interceptor]
-                                                        (when-not quiet
-                                                          (display/print-info
-                                                           (messages/t :resume/phase-starting
-                                                                       {:phase (get-in interceptor [:config :phase])}))))
-                                      :on-phase-complete (fn [_ctx _interceptor _result] nil)})
+                                     (cond->
+                                      {:llm-backend llm-client
+                                       :execution-mode mode
+                                       :acting (:acting reconstructed)
+                                       ;; From the run as recorded: a rewind drops the snapshot.
+                                       :repo-path (run-repository recorded recorded-spec)
+                                       ;; `--pin` also pins the checkpoints this
+                                       ;; attempt writes, under a new run id too.
+                                       :checkpoint/pin? (boolean (:pin opts))
+                                       ;; The id registered above: ensures events land under
+                                       ;; the same id the control plane tracks this run as.
+                                       :workflow-id resume-run-id
+                                       :on-run-owned publish-as-owner!
+                                       ;; Published as the run's :workflow/resumed, in place of
+                                       ;; :workflow/started (N3 §3.21).
+                                       :resume-from facts
+                                       :origin-id origin-id
+                                       :workflow-run/correlation-id correlation-id
+                                       :event-stream event-stream
+                                       :control-state control-state
+                                       :resume-machine-snapshot machine-snapshot
+                                       :resume-reset-terminal? terminal-checkpoint?
+                                       ;; Never event telemetry; a rewind has
+                                       ;; already cut them to the kept phases.
+                                       :resume-phase-results (when (wr/checkpointed-phase-results recorded)
+                                                               (:phase-results reconstructed))
+                                       :resume-workspace (:workspace-checkpoint reconstructed)
+                                       ;; A new attempt keeps checking against the
+                                       ;; spec the run started from.
+                                       :checkpoint/spec recorded-spec
+                                       :skip-lifecycle-events false
+                                       :pre-completed-dag-tasks (:completed-dag-tasks reconstructed)
+                                       :pre-completed-artifacts (:completed-dag-artifacts reconstructed)
+                                       :on-phase-start (fn [_ctx interceptor]
+                                                         (when-not quiet
+                                                           (display/print-info
+                                                            (messages/t :resume/phase-starting
+                                                                        {:phase (get-in interceptor [:config :phase])}))))
+                                       :on-phase-complete (fn [_ctx _interceptor _result] nil)}
+                                       no-pr? (assoc :create-pr? false)))
                 final-status (:execution/status result)]
             (when-not (terminal-status? final-status)
               ;; Non-terminal status means run-pipeline returned without
               ;; advancing the FSM to a terminal state; throw so callers
               ;; get a non-zero exit and can detect the resume failure.
               (response/throw-anomaly!
-                :anomalies.workflow/resume-non-terminal
-                (messages/t :resume/non-terminal-status
-                            {:status (or final-status (messages/t :resume/status-missing))
-                             :phase (phase-label start-phase)
+               :anomalies.workflow/resume-non-terminal
+               (messages/t :resume/non-terminal-status
+                           {:status (or final-status (messages/t :resume/status-missing))
+                            :phase (phase-label start-phase)
                              ;; Where this attempt's events are: not the
                              ;; resumed run's id when it is a new attempt.
-                             :run-id resume-run-id})
-                {:workflow-id workflow-id
-                 :run-id resume-run-id
-                 :phase start-phase
-                 :status final-status}))
+                            :run-id resume-run-id})
+               {:workflow-id workflow-id
+                :run-id resume-run-id
+                :phase start-phase
+                :status final-status}))
             (when-not quiet
               (display/print-info
-                (messages/t :resume/completed-status
-                            {:status final-status})))
+               (messages/t :resume/completed-status
+                           {:status final-status})))
             result)
           (finally
             (control/release-workflow-control! resume-run-id)))))))

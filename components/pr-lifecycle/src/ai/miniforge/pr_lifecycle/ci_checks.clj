@@ -18,10 +18,11 @@
 (ns ai.miniforge.pr-lifecycle.ci-checks
   "GitHub CI check queries for PRs.
 
-   Runs `gh pr checks` and `gh pr view` and classifies individual checks
+   Runs `gh pr checks` and `gh run view --log-failed`, and classifies checks
    into an overall CI status. The polling loop lives in `ci-monitor`."
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
+   [ai.miniforge.pr-lifecycle.gh-output :as gh-output]
    [ai.miniforge.pr-lifecycle.messages :as messages]
    [babashka.process :as process]
    [cheshire.core :as json]
@@ -64,10 +65,10 @@
     (let [checks (json/parse-string output true)]
       (if (sequential? checks)
         (dag/ok {:checks (vec checks)})
-        (dag/err :gh-output-unparseable (messages/system-t :ci/checks-not-json)
-                 {:raw output})))
+        (gh-output/unreadable output (messages/system-t :ci/checks-not-json)
+                              {:found (gh-output/json-type checks)})))
     (catch Exception e
-      (dag/err :gh-output-unparseable (ex-message e) {:raw output}))))
+      (gh-output/parse-failure output e))))
 
 ;; Check classification
 (def ^{:stratum 0} bucket->group
@@ -118,19 +119,6 @@
   (str/starts-with? (str (get-in result [:error :message])) "no checks reported"))
 
 ;------------------------------------------------------------------------------ Layer 1
-
-(defn ^{:stratum 1} get-pr-status
-  "Get overall PR status including checks.
-
-   Returns result with :state :mergeable :reviewDecision etc."
-  [worktree-path pr-number]
-  (let [result (run-gh-command
-                ["gh" "pr" "view" (str pr-number) "--json"
-                 "state,mergeable,reviewDecision,statusCheckRollup,headRefOid"]
-                worktree-path)]
-    (if (dag/ok? result)
-      (dag/ok {:raw (:output (:data result))})
-      result)))
 
 ;; Failed-job logs
 (defn ^{:stratum 1} clean-log

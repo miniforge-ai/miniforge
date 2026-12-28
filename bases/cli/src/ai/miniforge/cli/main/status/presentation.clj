@@ -16,7 +16,7 @@
 
 (defn- ^{:stratum 0} completed-phase-label [phases]
   (if (seq phases) (str/join ", " (map name phases))
-    (messages/t :status/value-none)))
+      (messages/t :status/value-none)))
 
 (defn- ^{:stratum 0} print-field [[message value]]
   (println (messages/t message {:value value})))
@@ -24,7 +24,7 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} field-values [{:keys [status spec-name event-count completed-phases
-                                        completed-dag-task-count last-updated]}]
+                                           completed-dag-task-count last-updated]}]
   [[:status/field-status (util/status-label status)]
    [:status/field-spec (known-or-unknown spec-name)]
    [:status/field-events event-count]

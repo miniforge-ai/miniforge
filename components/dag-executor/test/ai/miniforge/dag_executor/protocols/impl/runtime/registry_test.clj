@@ -84,9 +84,16 @@
   (testing "flag lookup falls back to the Docker dialect when the kind has no override"
     (let [docker-template (registry/flag :docker :info-format-template)]
       (is (some? docker-template))
-      ;; :nerdctl has empty :flags so it inherits from Docker. :podman now
-      ;; declares its own override, so it does NOT fall back.
+      ;; :nerdctl declares no :info-format-template, so it inherits Docker's.
+      ;; :podman declares its own override, so it does NOT fall back.
       (is (= docker-template (registry/flag :nerdctl :info-format-template))))))
+
+(deftest ^{:stratum 0} registry-flag-no-pull-test
+  (testing "every runtime declares its own :no-pull run flag, not Docker's by
+            fallback; --pull=never is the spelling Docker, Podman and nerdctl
+            document for run"
+    (doseq [kind (registry/known-kinds)]
+      (is (= "--pull=never" (get-in (registry/entry kind) [:flags :no-pull])) (str kind)))))
 
 (deftest ^{:stratum 0} registry-default-test
   (testing "default lookup returns per-kind container defaults"

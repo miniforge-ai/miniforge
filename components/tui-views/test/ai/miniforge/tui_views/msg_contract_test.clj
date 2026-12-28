@@ -38,10 +38,10 @@
 (deftest ^{:stratum 1} pr-diff-fetched-contract-test
   (testing "pr-diff-fetched always has :pr-id :diff :detail in payload"
     (doseq [[label args] [["all present" [["r" 1] "diff" {:title "T"} nil]]
-                           ["all nil"     [["r" 1] nil nil nil]]
-                           ["error"       [["r" 1] nil nil "err"]]
-                           ["diff only"   [["r" 1] "d" nil nil]]
-                           ["detail only" [["r" 1] nil {:t 1} nil]]]]
+                          ["all nil"     [["r" 1] nil nil nil]]
+                          ["error"       [["r" 1] nil nil "err"]]
+                          ["diff only"   [["r" 1] "d" nil nil]]
+                          ["detail only" [["r" 1] nil {:t 1} nil]]]]
       (testing label
         (let [m (apply msg/pr-diff-fetched args)
               p (msg-payload m)]

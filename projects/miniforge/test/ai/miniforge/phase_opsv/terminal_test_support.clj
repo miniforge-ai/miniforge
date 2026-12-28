@@ -31,7 +31,7 @@
 (defn ^{:stratum 0} recovery-output [ctx]
   (let [recovered (opsv/recover-actuation-evidence! ctx)]
     (if (anomaly/anomaly? recovered) recovered
-      (get-in recovered [:phase :result :output :anomaly/data :opsv/phase-output]))))
+        (get-in recovered [:phase :result :output :anomaly/data :opsv/phase-output]))))
 
 (defn ^{:stratum 0} unsuccessful-command [calls options arguments]
   (let [response (pr/command calls options arguments)]

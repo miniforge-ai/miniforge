@@ -16,33 +16,37 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.compliance-scanner.report
-  "EDN delta report and markdown work-spec writers.
+  "EDN delta report and markdown work-spec writers. Both write into the
+   scanned repo, whose tree is untrusted, so each write goes through no
+   symbolic link (`symlink/create-in-repo!`).
 
-   Layer 0: Path helpers
+   Layer 0: Path helpers, the guarded write
    Layer 1: Report writers"
-  (:require [clojure.java.io :as io]
-            [clojure.pprint  :as pprint]))
+  (:require [ai.miniforge.compliance-scanner.symlink :as symlink]
+            [clojure.pprint                          :as pprint]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 ;; Path helpers
-(defn- ^{:stratum 0} report-path
-  "Return the absolute path for the EDN compliance report."
-  [repo-path]
-  (str repo-path "/.miniforge/compliance-report.edn"))
+(def ^{:stratum 0} ^:private report-path
+  "The EDN compliance report's path under the repo root."
+  ".miniforge/compliance-report.edn")
 
 (defn- ^{:stratum 0} work-spec-path
-  "Return the absolute path for the dated markdown work spec."
-  [repo-path]
+  "The dated markdown work spec's path under the repo root."
+  []
   (let [date-str (.format
                   (java.time.format.DateTimeFormatter/ofPattern "yyyy-MM-dd")
                   (java.time.LocalDate/now))]
-    (str repo-path "/docs/compliance/" date-str "-compliance-delta.md")))
+    (str "docs/compliance/" date-str "-compliance-delta.md")))
 
-(defn- ^{:stratum 0} ensure-parent!
-  "Create parent directories for a file path if they don't exist."
-  [file-path]
-  (-> (io/file file-path) .getParentFile .mkdirs))
+(defn- ^{:stratum 0} write-in-repo!
+  "Write `text` to `rel-path` under `repo-path`. Returns the path written,
+   `repo-path` joined with `rel-path`, or the anomaly of
+   `symlink/create-in-repo!` when nothing was written."
+  [repo-path rel-path text]
+  (or (symlink/create-in-repo! repo-path rel-path text)
+      (str repo-path "/" rel-path)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -54,12 +58,10 @@
    - delta-report - DeltaReport map
    - repo-path    - string path to repo root
 
-   Returns the path written."
+   Returns the path written, or the anomaly of `symlink/create-in-repo!`
+   when nothing was written, such as for a path through a symbolic link."
   [delta-report repo-path]
-  (let [path (report-path repo-path)]
-    (ensure-parent! path)
-    (spit path (with-out-str (pprint/pprint delta-report)))
-    path))
+  (write-in-repo! repo-path report-path (with-out-str (pprint/pprint delta-report))))
 
 (defn ^{:stratum 1} write-work-spec!
   "Write markdown work spec to docs/compliance/YYYY-MM-DD-compliance-delta.md.
@@ -68,12 +70,10 @@
    - work-spec - markdown string
    - repo-path - string path to repo root
 
-   Returns the path written."
+   Returns the path written, or the anomaly of `symlink/create-in-repo!`
+   when nothing was written, such as for a path through a symbolic link."
   [work-spec repo-path]
-  (let [path (work-spec-path repo-path)]
-    (ensure-parent! path)
-    (spit path work-spec)
-    path))
+  (write-in-repo! repo-path (work-spec-path) work-spec))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

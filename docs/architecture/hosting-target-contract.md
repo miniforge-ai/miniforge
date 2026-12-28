@@ -67,11 +67,17 @@ Where agent environments run: one namespace and one pod per environment.
       class, node selector or tolerations outside the settings. Refuse a
       pod with a `nodeName`, affinity, topology spread or scheduler of its
       own.
-6. Prevent tenant workloads and other untrusted principals from creating
-   workloads in the provider's namespaces. Deny them edits to its account,
-   bindings and admission policies. The owner's
+6. Prevent tenant workloads and other untrusted principals from creating,
+   changing or ending workloads in the provider's namespaces. Refuse them
+   commands, added containers and connections to pods there. Refuse them
+   acting as its account, and making or reading Secrets in its account's
+   namespace. Deny them edits to its account and bindings, and to what
+   confines its pods. That is admission policies and webhooks, network
+   policies, quotas and limits, RuntimeClasses, PriorityClasses, API
+   services and nodes. Deny them volumes of a node's disk. The owner's
    administrators keep those rights. The owner's policy engine enforces
-   this, whichever one they use.
+   this, whichever one they use. Kubernetes' built-in `edit` role, granted
+   cluster-wide, breaks it: it gives the provider account's token.
 7. Must enforce egress policy: a sandbox reaches only the receivers its run
    declares. Another environment, the cloud metadata address and, without a
    namespace key, the Kubernetes API are never among them.
@@ -97,7 +103,10 @@ Where agent environments run: one namespace and one pod per environment.
     admitted. The owner names a RuntimeClass outside the settings, so that
     each isolation level has another class to be refused. Grants of single
     objects by name are read from the API server's own list. The check of
-    them is unrun on a cluster that cannot list every grant.
+    them is unrun on a cluster that cannot list every grant. For item 6 the
+    owner gives a way to call as each principal to try. Without one that
+    check is unrun. Each principal's grants of single objects are tried by
+    name too, under the same rule.
 
 #### Hosted native worker egress
 
@@ -151,8 +160,10 @@ Where a run's built images are pushed and pulled.
       confirmed it, or `:uncertain` when it could not be confirmed. An
       uncertain revocation is retried and reported, never assumed.
    3. `probe`: the registry is reachable and issues scoped credentials.
-3. Local adapter, planned: a registry running in the local cluster, behind
-   a token service that miniforge runs.
+3. Local adapter: `registry-gateway`, an HTTP server that miniforge runs in
+   front of a registry only it can reach. It issues the credentials and
+   checks every request. A token service would not do: a registry takes its
+   tokens until they expire, so a revoked run could go on pushing.
 4. Must grant: push and pull under the run's prefix, with that run's
    credential, until it expires or is revoked.
 5. Refuse repositories outside the prefix and any other run's or tenant's prefix.
@@ -195,21 +206,26 @@ Miniforge's own records and artifacts, kept outside disposable compute.
 3. Must grant: miniforge's own identity reads and writes its records.
 4. Must refuse: a stale compare-and-set on the ledger, a rewrite of a
    published artifact, and any write by a tenant workload.
-5. Conformance: `run-conformance` (`ledger-store` interface) checks any
-   `LedgerStore`. Writers race for one revision, and one must win. The
-   adapter's owner supplies how to reopen a store, cut it off from its
-   storage, and write as another identity. Without those, their checks are
-   unrun, so the memory ledger cannot qualify a target. The `ArtifactStore`
-   and publication fixtures are planned, publication's after its port. An
-   object-store adapter then qualifies by passing them.
+5. Conformance: three fixtures check an adapter. `run-conformance`
+   (`ledger-store` interface) checks any `LedgerStore`: writers race for
+   one revision, and one must win. `run-publication-conformance`
+   (`artifact` interface) checks any `PublicationStorage`: callers race to
+   store one record, and one must win. `run-store-conformance` (`artifact`
+   interface) checks any `ArtifactStore`: what it confirms on `close` must
+   be there when it is opened next. The adapter's owner supplies how to
+   reopen a store, cut it off from its storage, and write as another
+   identity. Without those, their checks are unrun, so the memory ledger
+   and the in-memory publication fake cannot qualify a target. An
+   object-store adapter qualifies by passing them.
 
 ### 4. Key custody
 
 Where the key that signs miniforge's runtime authority lives.
 
 1. Port: `KeyCustody` (`runtime-signing`, `interface/protocol.clj`), with
-   an in-memory fake. Exists. Grants and effect envelopes do not sign
-   through it yet: they still load the key file themselves.
+   an in-memory fake. Exists. Grants, effect envelopes and effect records
+   sign through `runtime-custody`, which is the local adapter today.
+   Choosing another by configuration is planned with the suite command.
 2. Operations: `sign` (bytes to a signature and the id of the key that
    made it), `verify`, and `key-id`. Key material never leaves the
    custody. A key id is public, and one key keeps one id across restarts.
@@ -267,22 +283,51 @@ Where miniforge sends the events it must keep outside its own process.
 
 ## Conformance suite
 
-1. One command runs every need's fixture against a target named by
-   configuration: an EDN file naming the adapter and settings for each
-   need.
-2. Fixtures run their checks through the `conformance` component. The
+1. One command runs every need's fixture against one target:
+   `bb qualify hosting-target/conformance <target-file>`.
+   `resources/qualification/hosting-targets/local.edn` describes miniforge's
+   local adapters.
+2. A target file is EDN. For each need it names the function that opens the
+   target's adapter, and the settings that function takes. The function also
+   gets an empty directory of its own that lasts for the run. It returns the options
+   the need's fixture takes, such as `:make-target`. Settings say where a
+   secret is kept, never the secret. The report holds only their hash.
+3. An owner's adapters must be on the classpath. An owner who keeps them in
+   their own project runs `ai.miniforge.hosting-target.interface` from there.
+   Its arguments are the command that repeats the run, the target file last.
+4. Fixtures run their checks through the `conformance` component. The
    cluster's older fixture does not yet. Each check gets a fresh target,
    and one that throws is failed. Its result names the exception's class
    only, since the text can quote a secret.
-3. Results go through the `qualification` component (`run-gate!`), one
-   criterion per check. A check is `:status/pass`, `:status/fail`,
-   `:status/unrun` or `:status/unsupported`. Only a pass counts; a missing
-   adapter or an unrun check keeps the gate from passing.
-4. Each result records whether its adapter is a miniforge local adapter or
-   the target owner's. A run against local adapters qualifies the local
-   target only.
-5. A target missing a required grant, or granting a forbidden one, fails
-   with that need and that check named.
+5. Results go through the `qualification` component (`run-gate!`), one
+   criterion per check. A check is `:status/pass`, `:status/fail` or
+   `:status/unrun`. Only a pass counts. A need without an adapter, and a
+   check that did not run, are unrun and keep the gate from passing.
+6. The suite runs the fixture of every need. The local target names no
+   adapter for two of them, so they are unrun there. The image registry's
+   `registry-gateway` needs a registry to stand in front of, and the
+   cluster needs a cluster.
+7. Each result names its adapter, and records whether that is a miniforge
+   local adapter or the target owner's. A run against local adapters
+   qualifies the local target only.
+8. A target missing a required grant, or granting a forbidden one, fails
+   with that need and that check named: `:key-custody/key-export-refused`.
+
+### The cluster in a target file
+
+The adapter `ai.miniforge.hosting-target.local/cluster` is miniforge's Kubernetes provider.
+Its settings name a cluster with the `:cluster/*` keys that the next section describes.
+The fixture runs three suites as the provider's account:
+
+1. The provider contract, at each isolation level the settings offer.
+2. The refusal checks.
+3. The egress checks, at each isolation level, and on hosted worker
+   placements when the settings have worker egress.
+
+A check passes when it passed in every run of every suite that has it. Its
+detail names those runs, and no address or role. When the settings are not
+valid, or the kubeconfig does not name `:cluster/server`, nothing runs and
+every check fails with that reason.
 
 ### Owner-run cluster confinement and egress
 
@@ -306,6 +351,8 @@ target's actual configuration when running privately.
  :cluster/settings {:kubernetes/kubeconfig "/tmp/fixture-provider.kubeconfig"
                     :kubernetes/context "kind-fixture"}
  :cluster/other-class "alternate-runtime"
+ :cluster/other-principals {"stranger" {:kubernetes/kubeconfig "/tmp/fixture-stranger.kubeconfig"
+                                        :kubernetes/context "kind-fixture-stranger"}}
  :cluster/allowed {"mirror" {:receiver/host "192.0.2.10" :receiver/port 443}}
  :cluster/refused {"canary" {:receiver/host "192.0.2.20" :receiver/port 443}}}
 ```
@@ -313,7 +360,9 @@ target's actual configuration when running privately.
 The settings merge over the shipped provider defaults. Supply the target's
 configured isolation levels, service templates and image as needed. The
 other RuntimeClass must be installed and outside the configured runtime
-classes. The refused receiver must answer the owner-run process before and
+classes. Each other principal is a kubeconfig and context that call as a
+principal the owner does not trust. Its calls go to the same server. The
+refused receiver must answer the owner-run process before and
 after the sandbox attempts. For a hosted target, set `:target/origin` to
 `:target/owner`. The egress deadline may be set with
 `:cluster/egress-check-answer-ms`.
@@ -359,14 +408,15 @@ configuration outside the repository and use synthetic names in public evidence.
 2. `AuditSink`: protocol, fake, directory adapter with its ledger
    checkpoint, conformance fixture.
 3. `RegistryScope`: protocol, fake, conformance fixture.
-4. `RegistryScope` local adapter: in-cluster registry and token service.
+4. `RegistryScope` local adapter: a gateway in front of a registry. Exists.
 5. Store conformance fixtures for `LedgerStore` and `ArtifactStore`; a
    publication port over `artifact/publish!`, with its fixture.
-6. `KeyCustody`: protocol, fake, key-file adapter, conformance fixture.
-   Then grants and effect envelopes sign through it.
+6. `KeyCustody`: protocol, fake, key-file adapter, conformance fixture,
+   and the runtime's signatures made through it.
 7. Cluster refusal checks: each forbidden workload and verb, submitted
    through the provider account, is refused.
-8. The suite command and its report.
+8. The suite command and its report. Exists; each need joins it with its
+   fixture.
 
 ## Not in scope
 

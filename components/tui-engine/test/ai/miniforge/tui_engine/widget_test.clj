@@ -55,7 +55,7 @@
       (is (str/includes? (first strings) "100%"))
       ;; All bar chars should be filled
       (is (every? #(= \█ %)
-                   (take 15 (map :char (first buf)))))))
+                  (take 15 (map :char (first buf)))))))
 
   (testing "50% progress has mix of filled and empty"
     (let [buf (widget/progress-bar [20 1] {:percent 50})

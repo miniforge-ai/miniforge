@@ -58,7 +58,7 @@
         "get" (case resource
                 "namespace" (reply {:items (cond-> [{:metadata {:name "kube-system" :uid "cluster"}}] Namespace (conj Namespace))})
                 "pod" (reply (assoc Pod :status {:conditions [{:type "Ready" :status "True"}]
-                                                :containerStatuses [{:name "workload" :ready true}]}))
+                                                 :containerStatuses [{:name "workload" :ready true}]}))
                 "--raw" (if (= "/readyz" path)
                           (reply "ok")
                           (reply {:apiVersion "networking.k8s.io/v1" :kind "NetworkPolicyList"
@@ -68,7 +68,7 @@
                  (swap! effects conj (if launch? :launch :exec))
                  (cond
                    (and launch? (= scenario :retry)) {:kubectl/exit 1 :kubectl/out "" :kubectl/err "connection dropped"}
-                   launch? (reply "4242:123:42:00000000000000000000000000000001\n")
+                   launch? (reply "4242.100\n")
                    (some #(str/includes? % "exec cat") args)
                    {:kubectl/exit 1 :kubectl/out "" :kubectl/err "command terminated with exit code 1\n"}
                    :else (reply "")))

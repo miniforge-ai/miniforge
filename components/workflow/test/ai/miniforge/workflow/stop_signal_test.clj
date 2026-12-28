@@ -25,7 +25,6 @@
    [ai.miniforge.workflow.context :as ctx]
    [ai.miniforge.workflow.dag-loop :as dag-loop]
    [ai.miniforge.workflow.execution :as exec]
-   [ai.miniforge.workflow.monitoring :as monitoring]
    [ai.miniforge.workflow.runner-checkpoint :as runner-checkpoint]
    [ai.miniforge.workflow.runner-defaults :as runner-defaults]
    [ai.miniforge.workflow.runner-environment :as env]
@@ -61,11 +60,10 @@
                                           :workflow/pipeline [{:phase :plan}]}
                                          {:task "Test"} {})
         iterate-with (fn [cs step]
-                       (with-redefs-fn {#'monitoring/check-workflow-supervision (constantly {:status :continue})
-                                        #'exec/execute-phase-step step
+                       (with-redefs-fn {#'exec/execute-phase-step step
                                         #'env/persist-workspace-at-phase-boundary! (fn [_ _] nil)
                                         #'runner-checkpoint/checkpoint! (fn [c] (reset! checkpointed c) c)}
-                         #(runner-iteration/execute-single-iteration [] context {} 0 cs)))
+                         #(runner-iteration/execute-single-iteration [] context {} cs)))
         stop-types   #(set (map :type (:execution/errors %)))]
     (testing "the cancel ended the phase's LLM call and the phase failed: the
               stop is recorded, and the checkpoint has it"
@@ -128,5 +126,5 @@
         logger  (log/create-logger {:min-level :error :output :human})
         started (System/currentTimeMillis)]
     (with-redefs-fn {#'runner-defaults/pause-poll-interval-ms (constantly long-wait-ms)}
-      #(is (true? (#'dag-loop/await-launch-clearance! cs logger))))
+      #(is (true? (#'dag-loop/await-launch-clearance! cs logger (constantly false)))))
     (is (< (elapsed-ms started) prompt-ms) "a 10 s pause poll ended on the cancel")))

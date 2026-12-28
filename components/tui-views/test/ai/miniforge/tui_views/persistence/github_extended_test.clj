@@ -104,7 +104,7 @@
 (deftest ^{:stratum 0} coerce-number-invalid-string-test
   (testing "non-numeric string throws NumberFormatException from Long/parseLong"
     (is (thrown? NumberFormatException
-          (github/fetch-pr-diff-and-detail "r" "abc")))))
+                 (github/fetch-pr-diff-and-detail "r" "abc")))))
 
 ;; ---------------------------------------------------------------------------- Concurrency
 (deftest ^{:stratum 0} fetch-pr-diff-and-detail-concurrency-test
@@ -210,8 +210,8 @@
   (testing "files field is included in the --json query for TUI file-level views"
     (let [captured-args (atom nil)]
       (with-redefs [process/shell (fn [_opts & args]
-                                 (reset! captured-args (vec args))
-                                 (mock-sh-success "{\"title\":\"T\",\"body\":\"\",\"labels\":[],\"files\":[]}"))]
+                                    (reset! captured-args (vec args))
+                                    (mock-sh-success "{\"title\":\"T\",\"body\":\"\",\"labels\":[],\"files\":[]}"))]
         (github/fetch-pr-detail "r" 1)
         (let [json-field (last @captured-args)]
           (is (clojure.string/includes? json-field "files")
@@ -256,8 +256,8 @@
   (testing "passes correct arguments to gh pr diff"
     (let [captured (atom nil)]
       (with-redefs [process/shell (fn [_opts & args]
-                                 (reset! captured (vec args))
-                                 (mock-sh-success "patch"))]
+                                    (reset! captured (vec args))
+                                    (mock-sh-success "patch"))]
         (github/fetch-pr-diff "octocat/hello-world" 123)
         (is (= ["gh" "pr" "diff" "123" "--repo" "octocat/hello-world"]
                @captured)))))
@@ -265,8 +265,8 @@
   (testing "number is stringified via str for CLI arg"
     (let [captured (atom nil)]
       (with-redefs [process/shell (fn [_opts & args]
-                                 (reset! captured (vec args))
-                                 (mock-sh-success ""))]
+                                    (reset! captured (vec args))
+                                    (mock-sh-success ""))]
         (github/fetch-pr-diff "r" 0)
         (is (= "0" (nth @captured 3)))))))
 
@@ -274,8 +274,8 @@
   (testing "passes correct arguments to gh pr view --json"
     (let [captured (atom nil)]
       (with-redefs [process/shell (fn [_opts & args]
-                                 (reset! captured (vec args))
-                                 (mock-sh-success "{\"title\":\"T\",\"body\":\"\",\"labels\":[],\"files\":[]}"))]
+                                    (reset! captured (vec args))
+                                    (mock-sh-success "{\"title\":\"T\",\"body\":\"\",\"labels\":[],\"files\":[]}"))]
         (github/fetch-pr-detail "octocat/hello-world" 456)
         (is (= ["gh" "pr" "view" "456"
                 "--repo" "octocat/hello-world"

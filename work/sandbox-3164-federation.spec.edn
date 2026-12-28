@@ -1,0 +1,25 @@
+;; https://github.com/miniforge-ai/miniforge/issues/3164
+{:spec/id #uuid "843b970c-447e-549c-ba62-fac3a5e90b60"
+ :spec/title "Map verified assignments to revocable Sandbox relations"
+ :spec/description "Parent #3162. N16 §2. Depends on the checker. Extend existing identity adapters without embedding a user directory. Protected local enrollment gates the local service and fresh federated assignments gate server qualification."
+ :spec/intent {:type :feature :scope ["components/caller-identity/**" "components/identity-federation/**" "projects/agent-environments/deps.edn" "deps.edn" "workspace.edn" "development/test/opt_in_profile_test.clj"]}
+ :spec/constraints ["Require approved N16 and N3/N5/N6 Sandbox amendments. Preserve opt-in boundaries."
+                    "Use synthetic data and disposable local targets. Keep commits signed. Do not publish or provision cloud resources."]
+ :spec/acceptance-criteria
+ ["Only an authenticated OS-local operator can establish the local owner."
+  "One opt-in federated adapter binds issuer, subject, audience, expiry and tenant to trusted enrollment."
+  "Issuer collisions, arbitrary resource claims and unmapped groups confer no rights."
+  "An incomplete group response or a product entitlement cannot supply absent membership."
+  "Decisions retain source scope, revision, freshness and revocation watermark separately from workflow identity."
+  "Stale evidence, expired elevation and an issuer outage beyond the freshness bound deny privileged actions."
+  "Removing one source mid-session withdraws only its derived rights within the declared bound."
+  "Only an isolated qualification target permits federated test traffic before the N6 server profile passes."
+  "poly check reports no errors."
+  "bb test passes."]
+ :spec/priority {:tier :blocker
+                 :axes #{:correctness :observation}
+                 :theme :sandbox
+                 :rationale "Protected local enrollment gates the local service and fresh federated assignments gate server qualification."
+                 :blocks ["sandbox-3167-service.spec.edn"]
+                 :blocked-by ["sandbox-3163-relations.spec.edn"]}
+ :spec/workflow-type :canonical-sdlc}

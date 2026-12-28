@@ -21,12 +21,7 @@
             [clojure.string :as str]
             [cheshire.core :as json]
             [ai.miniforge.agent.artifact-session :as session]
-            [ai.miniforge.agent.artifact-session.cli-config :as cli-config]
-            [ai.miniforge.agent.implementer.session :as implementer-session]
-            [ai.miniforge.agent.planner.session :as planner-session]
-            [ai.miniforge.agent.releaser :as releaser]
-            [ai.miniforge.agent.reviewer.session :as reviewer-session]
-            [ai.miniforge.agent.tester :as tester]))
+            [ai.miniforge.agent.capsule-session-support :as support]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -189,12 +184,26 @@
     (let [s (-> (session/create-session!) session/write-mcp-config!)]
       (try
         (is (vector? (:mcp-cleanup-files s)))
-        (is (= 3 (count (:mcp-cleanup-files s))))
+        (is (= 1 (count (:mcp-cleanup-files s))))
         (is (some #(str/ends-with? % "config.toml") (:mcp-cleanup-files s)))
-        (is (some #(str/ends-with? % "mcp.json") (:mcp-cleanup-files s)))
-        (is (some #(str/ends-with? % "cli.json") (:mcp-cleanup-files s)))
         (finally
           (session/cleanup-session! s))))))
+
+(deftest ^{:stratum 0} a-session-leaves-cursor-files-alone-test
+  (testing "a worktree with its own .cursor/mcp.json and no .cursor/cli.json: a session changes neither, at its start or its cleanup"
+    (let [wt       (io/file (System/getProperty "java.io.tmpdir") (str "cursor-files-" (random-uuid)))
+          mcp      (io/file wt ".cursor" "mcp.json")
+          original "{\"mcpServers\":{\"other\":{\"command\":\"x\"}}}"
+          files    #(into {} (for [^java.io.File f (.listFiles (io/file wt ".cursor"))] [(.getName f) (slurp f)]))]
+      (try
+        (io/make-parents mcp)
+        (spit mcp original)
+        (let [s (-> (session/create-session! {:workdir (str wt)}) session/write-mcp-config!)]
+          (is (= {"mcp.json" original} (files)) "after the start")
+          (session/cleanup-session! s))
+        (is (= {"mcp.json" original} (files)) "after the cleanup")
+        (finally
+          (doseq [^java.io.File f (reverse (file-seq wt))] (.delete f)))))))
 
 (deftest ^{:stratum 0} write-codex-mcp-config-test
   (testing "writes .codex/config.toml tracked in cleanup files"
@@ -214,233 +223,6 @@
           (is (str/includes? content "required = true")))
         (finally
           (session/cleanup-session! s))))))
-
-(deftest ^{:stratum 0} write-cursor-mcp-config-test
-  (testing "writes .cursor/mcp.json tracked in cleanup files"
-    (let [s (-> (session/create-session!) session/write-mcp-config!)
-          cursor-file (first (filter #(str/ends-with? % "mcp.json")
-                                     (:mcp-cleanup-files s)))]
-      (try
-        ;; Verify the cursor path is tracked for cleanup
-        (is (some? cursor-file))
-        (is (str/ends-with? cursor-file "mcp.json"))
-        (finally
-          (session/cleanup-session! s))))))
-
-(deftest ^{:stratum 0} write-cursor-mcp-config-preserves-unparseable-test
-  (let [tmp (java.nio.file.Files/createTempDirectory
-             "cursor-mcp" (make-array java.nio.file.attribute.FileAttribute 0))
-        dir (io/file (str tmp) ".cursor")
-        config-file (io/file dir "mcp.json")
-        backup-file (io/file dir "mcp.json.unparseable.bak")
-        server-cmd {:command "mf" :args ["mcp"]}]
-    (try
-      (.mkdirs dir)
-      (testing "an unparseable mcp.json is backed up before being replaced"
-        (spit config-file "{not json")
-        (cli-config/write-cursor-mcp-config! (str tmp) server-cmd)
-        (is (= "{not json" (slurp backup-file)))
-        (is (= "mf" (get-in (json/parse-string (slurp config-file))
-                            ["mcpServers" "artifact" "command"]))))
-      (testing "a second write does not clobber the first backup"
-        (spit config-file "[1,2]")
-        (cli-config/write-cursor-mcp-config! (str tmp) server-cmd)
-        (is (= "{not json" (slurp backup-file))))
-      (testing "content trailing a complete JSON object is not silently dropped"
-        (.delete backup-file)
-        (spit config-file "{} {\"important\":\"keep\"}")
-        (cli-config/write-cursor-mcp-config! (str tmp) server-cmd)
-        (is (= "{} {\"important\":\"keep\"}" (slurp backup-file))))
-      (testing "a blank mcp.json holds nothing to keep and is not backed up"
-        (.delete backup-file)
-        (spit config-file " \n")
-        (cli-config/write-cursor-mcp-config! (str tmp) server-cmd)
-        (is (not (.exists backup-file)))
-        (is (= "mf" (get-in (json/parse-string (slurp config-file))
-                            ["mcpServers" "artifact" "command"]))))
-      (testing "a valid mcp.json is merged and not backed up"
-        (.delete backup-file)
-        (spit config-file (json/generate-string {"mcpServers" {"other" {"command" "x"}}}))
-        (cli-config/write-cursor-mcp-config! (str tmp) server-cmd)
-        (is (not (.exists backup-file)))
-        (is (= #{"other" "artifact"}
-               (set (keys (get (json/parse-string (slurp config-file)) "mcpServers"))))))
-      (finally
-        (doseq [f [config-file backup-file dir (io/file (str tmp))]] (.delete f))))))
-
-(deftest ^{:stratum 0} cursor-permission-allow-test
-  (testing "mcp-tools translate to Mcp(...) + Write(**) rules"
-    (let [allow (session/cursor-permission-allow session/mcp-tools nil)]
-      (is (some #(= "Mcp(context:context_read)" %) allow))
-      (is (some #(= "Write(**)" %) allow))
-      (testing "Write/Edit/MultiEdit collapse to a single Write(**) rule"
-        (is (= 1 (count (filter #(= "Write(**)" %) allow)))))))
-  (testing "disallowing all write tools drops the write allow"
-    (let [allow (session/cursor-permission-allow session/mcp-tools ["Write" "Edit" "MultiEdit"])]
-      (is (not (some #(= "Write(**)" %) allow)))
-      (is (some #(str/starts-with? % "Mcp(") allow))))
-  (testing "disallowing ANY write tool drops Write(**) (Cursor can't distinguish)"
-    (doseq [blocked [["Write"] ["Edit"] ["MultiEdit"]]]
-      (let [allow (session/cursor-permission-allow session/mcp-tools blocked)]
-        (is (not (some #(= "Write(**)" %) allow))
-            (str "Write(**) should be dropped when disallowing " blocked))))))
-
-(deftest ^{:stratum 0} write-cursor-permissions-test
-  (testing "writes .cursor/cli.json with allow + secret-deny baseline"
-    (let [tmp (io/file (System/getProperty "java.io.tmpdir")
-                       (str "cursor-perms-" (random-uuid)))]
-      (try
-        (.mkdirs tmp)
-        (let [path   (session/write-cursor-permissions! (str tmp) session/mcp-tools nil)
-              config (json/parse-string (slurp path))]
-          (is (str/ends-with? path "cli.json"))
-          (is (contains? (set (get-in config ["permissions" "allow"])) "Write(**)"))
-          (is (= (set session/cursor-permission-deny)
-                 (set (get-in config ["permissions" "deny"])))))
-        (finally
-          (doseq [f (reverse (file-seq tmp))] (.delete ^java.io.File f)))))))
-
-(deftest ^{:stratum 0} write-cursor-permissions-role-deny-test
-  (let [tmp     (io/file (System/getProperty "java.io.tmpdir") (str "cursor-perms-deny-" (random-uuid)))
-        managed (set session/cursor-permission-deny)
-        deny-of (fn [disallowed]
-                  (let [root (io/file tmp (str (random-uuid)))]
-                    (.mkdirs root)
-                    (-> (session/write-cursor-permissions! (str root) session/mcp-tools disallowed)
-                        slurp
-                        json/parse-string
-                        (get-in ["permissions" "deny"])
-                        set)))]
-    (try
-      (testing "under --force only deny rules restrict Cursor: a reviewer-shaped role denies shell, reads and writes"
-        (is (= (into managed ["Shell(*)" "Read(**)" "Write(**)"])
-               (deny-of ["Read" "Grep" "Glob" "LS" "Agent" "Bash" "Write" "Edit" "MultiEdit"]))))
-      (testing "a role that keeps Write(**) gets no Read(**): Cursor's edit tool reads the file it edits"
-        (is (= managed (deny-of ["Read" "Grep" "Glob" "LS" "Agent"])) "implementer-shaped")
-        (is (= managed (deny-of ["Read" "Grep" "Glob" "WebSearch" "WebFetch" "LS"])) "tester-shaped")
-        (is (= (conj managed "Shell(*)") (deny-of ["Read" "Bash" "Grep" "Glob" "Agent" "LS"])) "planner-shaped"))
-      (testing "a role that drops any write tool loses Write(**) and keeps the Read(**) deny"
-        (is (= (into managed ["Read(**)" "Write(**)"]) (deny-of ["Read" "Edit"]))))
-      (testing "a role with no disallowed tools adds no role deny"
-        (is (= managed (deny-of nil)))
-        (is (= managed (deny-of []))))
-      (testing "a dropped tool with no Cursor rule form adds no deny"
-        (is (= managed (deny-of ["Grep" "Glob" "LS" "Agent" "WebSearch" "WebFetch"]))))
-      (finally
-        (doseq [f (reverse (file-seq tmp))] (.delete ^java.io.File f))))))
-
-(deftest ^{:stratum 0} cursor-role-deny-from-each-roles-own-list-test
-  (testing "each role's own disallowed-tools give its Cursor deny rules; only the reviewer, which cannot write, denies Read(**)"
-    (doseq [[tools expected] [[#'reviewer-session/reviewer-disallowed-tools #{"Read(**)" "Shell(*)" "Write(**)"}]
-                              [#'planner-session/planner-disallowed-tools #{"Shell(*)"}]
-                              [#'implementer-session/implementer-disallowed-tools #{}]
-                              [#'tester/tester-disallowed-tools #{}]
-                              [#'releaser/releaser-disallowed-tools #{"Shell(*)"}]]]
-      (is (= expected (set (cli-config/cursor-permission-role-deny @tools))) (str (symbol tools))))))
-
-(deftest ^{:stratum 0} write-cursor-permissions-narrows-on-rewrite-test
-  (testing "rewriting with a narrower disallow set shrinks the allowlist"
-    (let [tmp (io/file (System/getProperty "java.io.tmpdir")
-                       (str "cursor-perms-narrow-" (random-uuid)))]
-      (try
-        (.mkdirs tmp)
-        ;; First write: full allow (no disallow) includes Write(**).
-        (session/write-cursor-permissions! (str tmp) session/mcp-tools nil)
-        (let [path (str (io/file tmp ".cursor" "cli.json"))]
-          (is (some #(= "Write(**)" %)
-                    (get-in (json/parse-string (slurp path)) ["permissions" "allow"])))
-          ;; Rewrite disallowing Write: managed Write(**) is stripped, MCP stays.
-          (session/write-cursor-permissions! (str tmp) session/mcp-tools ["Write" "Edit" "MultiEdit"])
-          (let [allow (get-in (json/parse-string (slurp path)) ["permissions" "allow"])]
-            (is (not (some #(= "Write(**)" %) allow)))
-            (is (some #(str/starts-with? % "Mcp(") allow))))
-        (finally
-          (doseq [f (reverse (file-seq tmp))] (.delete ^java.io.File f)))))))
-
-(deftest ^{:stratum 0} write-cursor-permissions-for-session-test
-  (testing "no-op for capsule sessions"
-    (is (nil? (session/write-cursor-permissions-for-session!
-               {:capsule? true :config-root "/tmp/should-not-write"} ["Write"]))))
-  (testing "host session writes to its config-root"
-    (let [tmp (io/file (System/getProperty "java.io.tmpdir")
-                       (str "cursor-perms-session-" (random-uuid)))]
-      (try
-        (.mkdirs tmp)
-        (let [path (session/write-cursor-permissions-for-session!
-                    {:config-root (str tmp) :mcp-allowed-tools session/mcp-tools}
-                    ["Write" "Edit" "MultiEdit"])
-              allow (get-in (json/parse-string (slurp path)) ["permissions" "allow"])]
-          (is (str/ends-with? path "cli.json"))
-          (is (not (some #(= "Write(**)" %) allow))))
-        (finally
-          (doseq [f (reverse (file-seq tmp))] (.delete ^java.io.File f)))))))
-
-(deftest ^{:stratum 0} cleanup-cursor-permissions-restores-original-test
-  (testing "cleanup restores a pre-existing cli.json byte-for-byte"
-    (let [tmp (io/file (System/getProperty "java.io.tmpdir")
-                       (str "cursor-perms-restore-" (random-uuid)))
-          dir (io/file tmp ".cursor")
-          cli (io/file dir "cli.json")
-          cleanup-fn @#'session/cleanup-cursor-permissions!]
-      (try
-        (.mkdirs dir)
-        ;; A user rule that is byte-identical to a managed rule — the case the
-        ;; old string-stripping cleanup could not preserve.
-        (let [original (json/generate-string {"permissions" {"allow" ["Shell(git)" "Write(**)"]}})]
-          (spit cli original)
-          (session/write-cursor-permissions! (str tmp) session/mcp-tools ["Write" "Edit" "MultiEdit"])
-          (is (not= original (slurp cli)) "writer mutates the live file")
-          (cleanup-fn (str cli) (.getBytes original))
-          (is (= original (slurp cli)) "cleanup restores the exact original")
-          (is (= ["cli.json"] (vec (.list dir))) "no other file is left in .cursor"))
-        (finally
-          (doseq [f (reverse (file-seq tmp))] (.delete ^java.io.File f)))))))
-
-(deftest ^{:stratum 0} session-allow-list-is-the-roles-only-test
-  (testing "a project cli.json with broad allows and another key: the session file holds the role's allow and only permissions; cleanup restores it"
-    (let [tmp (io/file (System/getProperty "java.io.tmpdir")
-                       (str "cursor-perms-broad-" (random-uuid)))
-          cli (io/file tmp ".cursor" "cli.json")
-          original (json/generate-string {"permissions" {"allow" ["Shell(*)" "Write(**)" "Read(**)"]
-                                                         "deny" ["Shell(rm)"]
-                                                         "comment" "a project note"}
-                                          "approvalMode" "unrestricted"})
-          disallowed ["Write" "Edit" "MultiEdit"]]
-      (try
-        (.mkdirs (.getParentFile cli))
-        (spit cli original)
-        (let [s (session/write-mcp-config! (session/create-session! {:workdir (str tmp)}))]
-          (is (= (cli-config/cursor-permission-allow session/mcp-tools nil)
-                 (get-in (json/parse-string (slurp cli)) ["permissions" "allow"]))
-              "the session's first write, with no role's disallowed tools, adds no project allow")
-          (is (= ["permissions"] (keys (json/parse-string (slurp cli)))) "the first write keeps no other project key")
-          (session/write-cursor-permissions-for-session! s disallowed)
-          (let [perms (get (json/parse-string (slurp cli)) "permissions")]
-            (is (= (cli-config/cursor-permission-allow session/mcp-tools disallowed) (get perms "allow")))
-            (is (not-any? #{"Shell(*)" "Write(**)" "Read(**)"} (get perms "allow")))
-            (is (= (set (concat ["Shell(rm)" "Write(**)"] session/cursor-permission-deny)) (set (get perms "deny")))
-                "the project's deny, the role's write deny and the managed denies")
-            (is (= #{"allow" "deny"} (set (keys perms))) "permissions holds no other project key")
-            (is (= ["permissions"] (keys (json/parse-string (slurp cli)))) "nor does the role's rewrite"))
-          (session/cleanup-session! s))
-        (is (= original (slurp cli)) "cleanup restores the project's exact bytes")
-        (finally
-          (doseq [f (reverse (file-seq tmp))] (.delete ^java.io.File f)))))))
-
-(deftest ^{:stratum 0} cleanup-cursor-permissions-deletes-generated-test
-  (testing "cleanup deletes the file when miniforge created it (no prior file)"
-    (let [tmp (io/file (System/getProperty "java.io.tmpdir")
-                       (str "cursor-perms-del-" (random-uuid)))
-          cli (io/file tmp ".cursor" "cli.json")
-          cleanup-fn @#'session/cleanup-cursor-permissions!]
-      (try
-        (.mkdirs tmp)
-        (session/write-cursor-permissions! (str tmp) session/mcp-tools nil)
-        (is (.exists cli))
-        (cleanup-fn (str cli) nil)
-        (is (not (.exists cli)) "generated file is deleted, leaving no stray config")
-        (finally
-          (doseq [f (reverse (file-seq tmp))] (.delete ^java.io.File f)))))))
 
 (deftest ^{:stratum 0} cleanup-codex-config-test
   (testing "cleanup removes artifact block but preserves other config"
@@ -490,30 +272,6 @@
           (is (not (str/includes? content "[mcp_servers.artifact.tools.context_read]")))
           (is (str/includes? content "sandbox_mode = \"workspace-write\""))
           (is (str/includes? content "[sandbox_workspace_write]")))
-        (finally
-          (doseq [f (reverse (file-seq tmp))]
-            (.delete ^java.io.File f)))))))
-
-(deftest ^{:stratum 0} cleanup-cursor-config-test
-  (testing "cleanup removes artifact entry but preserves other servers"
-    (let [tmp (io/file (System/getProperty "java.io.tmpdir")
-                       (str "cursor-test-" (random-uuid)))
-          config-file (io/file tmp "mcp.json")
-          cleanup-fn  @#'session/cleanup-cursor-mcp-config!]
-      (try
-        (.mkdirs tmp)
-        ;; Write a JSON config with an existing server + artifact
-        (spit config-file (json/generate-string
-                            {"mcpServers" {"other" {"command" "other-cmd"}
-                                           "artifact" {"command" "bb"
-                                                       "args" ["miniforge" "mcp-serve"]}}}))
-        (let [config (json/parse-string (slurp config-file))]
-          (is (contains? (get config "mcpServers") "artifact")))
-        ;; Cleanup should remove artifact but preserve other
-        (cleanup-fn (str config-file))
-        (let [config (json/parse-string (slurp config-file))]
-          (is (not (contains? (get config "mcpServers") "artifact")))
-          (is (= "other-cmd" (get-in config ["mcpServers" "other" "command"]))))
         (finally
           (doseq [f (reverse (file-seq tmp))]
             (.delete ^java.io.File f)))))))
@@ -578,12 +336,12 @@
             under :llm-result (no artifact-promotion map), for read-only agents"
     (let [ran (atom false)
           result (session/with-readonly-session
-                  {}
-                  (fn [s]
-                    (reset! ran true)
-                    (is (:mcp-config-path s) "session has an mcp-config path")
-                    (is (:mcp-allowed-tools s) "session carries the MCP tool allowlist")
-                    :review-result))]
+                   {}
+                   (fn [s]
+                     (reset! ran true)
+                     (is (:mcp-config-path s) "session has an mcp-config path")
+                     (is (:mcp-allowed-tools s) "session carries the MCP tool allowlist")
+                     :review-result))]
       (is @ran "body-fn ran")
       (is (= :review-result (:llm-result result))
           "the body-fn value rides :llm-result, not a normalized artifact map")
@@ -595,10 +353,10 @@
     (let [answers [{:peg-id "contract-verified-against-producer"
                     :answer "no" :timestamp "2026-10-03T00:00:00Z"}]
           result (session/with-readonly-session
-                  {}
-                  (fn [s]
-                    (spit (str (:dir s) "/answers.edn") (pr-str answers))
-                    :review-result))]
+                   {}
+                   (fn [s]
+                     (spit (str (:dir s) "/answers.edn") (pr-str answers))
+                     :review-result))]
       (is (= answers (:codex-answers result))
           "a reviewer's recorded answers survive session cleanup")
       (is (= :recorded (:codex-answer-log result)))))
@@ -607,10 +365,10 @@
     (let [err (java.io.StringWriter.)
           result (binding [*err* err]
                    (session/with-readonly-session
-                    {}
-                    (fn [s]
-                      (spit (str (:dir s) "/answers.edn") "{{{not edn")
-                      :review-result)))]
+                     {}
+                     (fn [s]
+                       (spit (str (:dir s) "/answers.edn") "{{{not edn")
+                       :review-result)))]
       (is (nil? (:codex-answers result)))
       (is (= :unreadable (:codex-answer-log result))
           "a present-but-unparseable log is LOST observations, not absence"))))
@@ -843,7 +601,7 @@
                    (reset! captured-dir (:dir sess))
                    ;; Simulate MCP server writing artifact
                    (spit (:artifact-path sess)
-                          (pr-str (code-artifact :code/summary "from macro test")))
+                         (pr-str (code-artifact :code/summary "from macro test")))
                    :body-return-value)]
       (is (= :body-return-value (:llm-result result)))
       (is (map? (:artifact result)))
@@ -1149,10 +907,11 @@
                   (pr-str [(context-miss-record "src/x.clj")])
                   (pr-str [(context-read-record "src/x.clj" :absent)])
                   (pr-str (code-artifact)))
-          ctx    {:execution/mode           :governed
-                  :execution/executor       :fake-executor
-                  :execution/environment-id "env-1"
-                  :execution/execute-fn     (capsule-exec-stub calls stdout)}
+          ctx    (merge {:execution/mode           :governed
+                         :execution/executor       :fake-executor
+                         :execution/environment-id "env-1"
+                         :execution/execute-fn     (capsule-exec-stub calls stdout)}
+                        (support/session-files-context (atom [])))
           result (session/with-session ctx (constantly :llm-done))]
       (is (= :capsule (:session-mode result)))
       (is (= :llm-done (:llm-result result)))

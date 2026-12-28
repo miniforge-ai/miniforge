@@ -85,35 +85,35 @@
             append! (partial journal/append! store controller first-owner)]
         (try
           (fixtures/with-stream
-           (fn [stream _]
-             (let [event (events/workflow-resumed stream id :paused :workflow/no-phase [])]
-               (is (= "1.1.0" (:event/version event)))
-               (is (anomaly/any-anomaly? (append! (assoc event :event/version "1.0.0"))))
-               (is (anomaly/any-anomaly? (append! event)))
-               (is (= 0 (:event/sequence-number (append! draft))))
-               (is (= 1 (:event/sequence-number (append! event))))
-               (let [phase (assoc event :event/id (random-uuid) :from-phase :plan)]
-                 (is (= 2 (:event/sequence-number (append! phase))))))))
+            (fn [stream _]
+              (let [event (events/workflow-resumed stream id :paused :workflow/no-phase [])]
+                (is (= "1.1.0" (:event/version event)))
+                (is (anomaly/any-anomaly? (append! (assoc event :event/version "1.0.0"))))
+                (is (anomaly/any-anomaly? (append! event)))
+                (is (= 0 (:event/sequence-number (append! draft))))
+                (is (= 1 (:event/sequence-number (append! event))))
+                (let [phase (assoc event :event/id (random-uuid) :from-phase :plan)]
+                  (is (= 2 (:event/sequence-number (append! phase))))))))
           (finally (journal/close! store)))))))
 
 (deftest ^{:stratum 1} authenticated-reopen-rejects-resealed-journal-artifacts
   (let [{:keys [controller id first-owner draft]} (fixture)
         scope [:workflow id]]
     (support/with-directory
-     (fn [source]
-       (let [initial (journal/open! source controller id 0 (constantly nil))
-             event (try (journal/append! initial controller first-owner draft)
-                        (finally (journal/close! initial)))]
-         (is (journal/verified? controller first-owner event))
-         (doseq [altered [(assoc event :message "changed") (dissoc event :record/binding)]]
-           (support/with-directory
-            (fn [directory]
-              (let [value (record/wrap-event scope altered)]
-                (is (= value (artifact/publish! directory value)))
-                (is (= :conflict (:anomaly/type (journal/open! directory controller id 1 (constantly first-owner)))))
-                (let [reopened (storage/open! directory)]
-                  (is (not (anomaly/any-anomaly? reopened)))
-                  (when-not (anomaly/any-anomaly? reopened)
-                    (storage/close! reopened))))))))))))
+      (fn [source]
+        (let [initial (journal/open! source controller id 0 (constantly nil))
+              event (try (journal/append! initial controller first-owner draft)
+                         (finally (journal/close! initial)))]
+          (is (journal/verified? controller first-owner event))
+          (doseq [altered [(assoc event :message "changed") (dissoc event :record/binding)]]
+            (support/with-directory
+              (fn [directory]
+                (let [value (record/wrap-event scope altered)]
+                  (is (= value (artifact/publish! directory value)))
+                  (is (= :conflict (:anomaly/type (journal/open! directory controller id 1 (constantly first-owner)))))
+                  (let [reopened (storage/open! directory)]
+                    (is (not (anomaly/any-anomaly? reopened)))
+                    (when-not (anomaly/any-anomaly? reopened)
+                      (storage/close! reopened))))))))))))
 
 (comment (fixture))

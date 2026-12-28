@@ -51,11 +51,17 @@
    [ai.miniforge.cli.workflow-runner.policy-evaluator :as policy-evaluator]
    [ai.miniforge.cli.workflow-runner.resume-launcher :as resume-launcher]
    [ai.miniforge.cli.workflow-runner.resume-records :as resume-records]
+   [ai.miniforge.config.interface :as config]
    [ai.miniforge.event-stream.interface :as es]
    [ai.miniforge.operator.interface :as operator]
    [ai.miniforge.supervisory-state.interface :as supervisory]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} ^:private default-meta-loop-cycle-wait-ms
+  "The cycle wait when [:workflow :meta-loop-cycle-wait-ms] is missing or
+   not a positive integer."
+  5000)
 
 ;; Process-scoped singletons
 (defonce ^{:stratum 0} ^:private meta-loop-ctx
@@ -141,6 +147,14 @@
   (.addShutdownHook (Runtime/getRuntime) (Thread. ^Runnable stop!)))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} meta-loop-cycle-wait-ms
+  "The longest a run waits for its meta-loop cycle before it ends:
+   [:workflow :meta-loop-cycle-wait-ms] from the merged config, or
+   `default-meta-loop-cycle-wait-ms` when that is not a positive integer."
+  []
+  (let [configured (get-in (config/load-merged-config) [:workflow :meta-loop-cycle-wait-ms])]
+    (if (pos-int? configured) configured default-meta-loop-cycle-wait-ms)))
 
 (defn ^{:stratum 1} meta-loop-context!
   "The process-wide meta-loop context, created on first use."

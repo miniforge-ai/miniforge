@@ -27,9 +27,11 @@
    formatting and the top-level listing/printing entry points."
   (:require
    [clojure.string :as str]
+   [ai.miniforge.cli.app-config :as app-config]
    [ai.miniforge.cli.backends.config :as backend-config]
    [ai.miniforge.cli.backends.status :as backend-status]
-   [ai.miniforge.cli.messages :as messages]))
+   [ai.miniforge.cli.messages :as messages]
+   [ai.miniforge.llm.interface :as llm]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -70,7 +72,9 @@
           (println (messages/t :backends/not-installed-docs-line {:docs-url docs-url}))))
 
       ;; Default
-      (println (messages/t :backends/unknown-issue {:backend backend-name})))
+      (println (if-let [reason (get llm/removed-backends backend-id)]
+                 (messages/t :backends/removed {:reason reason :command (app-config/command-string "config backends")})
+                 (messages/t :backends/unknown-issue {:backend backend-name}))))
     (println)))
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -82,7 +86,7 @@
         is-current? (= backend-id current-backend)
         icon (status-icon status)
         name-str (str (name backend-id)
-                     (when is-current? (messages/t :backends/current-suffix)))]
+                      (when is-current? (messages/t :backends/current-suffix)))]
     (str/join "\n"
               (remove nil?
                       [(messages/t :backends/name-line
@@ -96,10 +100,10 @@
                          (messages/t :backends/models-line
                                      {:models (str/join ", " models)}))
                        (when (and (not (:available backend-info))
-                                 installation)
+                                  installation)
                          (messages/t :backends/install-line {:installation installation}))
                        (when (and (not (:available backend-info))
-                                 docs-url)
+                                  docs-url)
                          (messages/t :backends/docs-line {:docs-url docs-url}))]))))
 
 ;------------------------------------------------------------------------------ Layer 2

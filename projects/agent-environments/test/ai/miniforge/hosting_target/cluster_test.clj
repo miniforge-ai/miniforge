@@ -24,7 +24,7 @@
                ((juxt :kubernetes/server :kubernetes/tls-server-name) (first @sent))))
         (reset! server "https://127.0.0.1:7443")
         (is (= 1 (:kubectl/exit (pinned settings ["config" "view" "--minify" "-o"
-                                                 "jsonpath={.clusters[0].cluster.server}{\"\\n\"}{.clusters[0].cluster.tls-server-name}"] nil))))))))
+                                                  "jsonpath={.clusters[0].cluster.server}{\"\\n\"}{.clusters[0].cluster.tls-server-name}"] nil))))))))
 
 (deftest ^{:stratum 0} invalid-provider-settings-stop-before-discovery-test
   (is (some? (cluster/settings config)))

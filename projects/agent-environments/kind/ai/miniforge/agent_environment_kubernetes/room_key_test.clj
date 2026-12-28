@@ -152,7 +152,7 @@
                                            (json/generate-string manifest)))]
     (testing "given delayed creates from a prior room → neither workload nor binding can use this room"
       (doseq [[_ object] (butlast (room/resources settings (assoc leased :target/uid stale)))]
-        (is (str/includes? (:kubectl/err (submit object)) "bootstrap and revoke only its keyed room")))
+        (is (str/includes? (:kubectl/err (submit object)) "bootstrap only worker egress or its keyed room")))
       (is (str/includes? (:kubectl/err (submit delayed)) "miniforge-agent-environment-provider-pods"))
       (let [old (assoc-in binding [:metadata :name] (str "room-key-" stale))]
         (is (str/includes? (:kubectl/err (submit old)) "miniforge-agent-environment-provider-rolebindings"))))
@@ -191,7 +191,7 @@
                    (update live :spec dissoc :terminationGracePeriodSeconds)
                    (assoc-in live [:spec :terminationGracePeriodSeconds] 1)
                    (update-in live [:spec :volumes] (fn [vs] (mapv #(cond-> % (:projected %)
-                                                                     (assoc-in [:projected :sources 0 :serviceAccountToken :expirationSeconds] 3600))
+                                                                            (assoc-in [:projected :sources 0 :serviceAccountToken :expirationSeconds] 3600))
                                                                    vs)))]]
         (is (str/includes? (submit pod) "miniforge-agent-environment-provider-pods"))))))
 

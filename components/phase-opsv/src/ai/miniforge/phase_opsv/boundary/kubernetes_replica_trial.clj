@@ -30,8 +30,8 @@
 (defn- ^{:stratum 1} capture-proposal! [ctx input admitted retained]
   (anomaly/let-ok [observed (observation/observe! ctx input admitted retained)]
     (proposal/prepare! ctx (model/proposal-input input
-                            (get-in observed [:environment/raw-observations :kubernetes/verification :kubernetes/source])
-                            (parameters input)))))
+                                                 (get-in observed [:environment/raw-observations :kubernetes/verification :kubernetes/source])
+                                                 (parameters input)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -41,8 +41,8 @@
     (if-not (valid-arguments? [ctx input])
       (refused :invalid-input)
       (anomaly/let-ok [admitted (recovery/read! ctx (:recovery/input input) (:recovery/artifact-ref input))
-                      retained (original/read! ctx (get-in input [:recovery/input :load :request])
-                                               (get-in admitted [:recovery/plan :comparison/artifact-ref]))]
+                       retained (original/read! ctx (get-in input [:recovery/input :load :request])
+                                                (get-in admitted [:recovery/plan :comparison/artifact-ref]))]
         (capture-proposal! ctx input admitted retained)))))
 
 (comment

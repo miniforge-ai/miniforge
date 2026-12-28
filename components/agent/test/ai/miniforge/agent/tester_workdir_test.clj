@@ -22,7 +22,7 @@
    `sh` child process started the way the LLM client starts one (in the
    request's `:workdir`, else in the JVM's working directory), writes one
    file by a relative path. It must land in the worktree, and nothing in the
-   JVM's working directory. Under Cursor the tester is no longer refused."
+   JVM's working directory."
   (:require
    [ai.miniforge.agent.core :as core]
    [ai.miniforge.agent.tester :as tester]
@@ -63,7 +63,7 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} a-relative-write-lands-in-the-worktree-test
-  (doseq [backend [:claude :cursor]]
+  (doseq [backend [:claude :codex]]
     (testing (str backend ": the CLI runs once, in the worktree, and writes nothing in the JVM's working directory")
       (let [wt (str (fs/create-temp-dir {:prefix "tester-wt-"}))
             rel (str "tester-workdir-" (random-uuid) ".txt")
@@ -72,7 +72,7 @@
         (try
           (shell/sh "git" "init" "-q" wt)
           (run-tester! backend wt (stub-cli rel calls))
-          (is (= 1 (count @calls)) "a Cursor refusal would skip the CLI")
+          (is (= 1 (count @calls)))
           (is (fs/exists? (fs/path wt rel)))
           (is (not (fs/exists? in-cwd)))
           (finally

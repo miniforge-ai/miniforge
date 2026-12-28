@@ -73,8 +73,8 @@
                                   "Invalid resume request"
                                   {:workflow-id "bad"})
           thrown (try+
-                  (resume-anomaly/throw-resume-anomaly! source)
-                  (catch [:anomaly/category :anomalies/incorrect] m m))]
+                   (resume-anomaly/throw-resume-anomaly! source)
+                   (catch [:anomaly/category :anomalies/incorrect] m m))]
       (is (= :anomalies/incorrect (:anomaly/category thrown)))
       (is (= :invalid-input (:anomaly/type thrown)))
       (is (= (:anomaly/at source) (:anomaly/at thrown)))
@@ -124,13 +124,13 @@
     (with-redefs [wr/reconstruct-context (fn [_events-dir _workflow-id] reconstructed)
                   sut/resolve-resume-workflow (fn [_] {:workflow-type :canonical-sdlc
                                                        :workflow-version "1.0.0"})
-                  context/create-llm-client (fn [_workflow _provider _quiet] :llm-client)
+                  context/create-llm-client (constantly :llm-client)
                   es/create-event-stream (constantly (es/create-event-stream {:sinks []}))
                   supervisory/attach! (fn [_event-stream] nil)
                   correlator/attach! (fn [_event-stream] nil)
                   control/register-workflow-control! (fn [_workflow-id
-                                                         _control-state
-                                                         _event-stream]
+                                                          _control-state
+                                                          _event-stream]
                                                        nil)
                   control/release-workflow-control! (fn [_workflow-id] nil)
                   main-display/print-info (fn [& _] nil)
@@ -193,7 +193,7 @@
     (with-redefs [wr/reconstruct-context (fn [_ _] reconstructed)
                   sut/resolve-resume-workflow (fn [_] {:workflow-type :canonical-sdlc
                                                        :workflow-version "1.0.0"})
-                  context/create-llm-client (fn [_ _ _] :llm-client)
+                  context/create-llm-client (constantly :llm-client)
                   es/create-event-stream (constantly (es/create-event-stream {:sinks []}))
                   supervisory/attach! (fn [_] nil)
                   correlator/attach! (fn [_] nil)
@@ -216,8 +216,8 @@
   (testing "machine snapshot's :execution/current-phase wins over pipeline head"
     (is (= :verify
            (#'sut/resume-phase
-             {:execution/current-phase :verify}
-             [{:phase :review} {:phase :release}]))))
+            {:execution/current-phase :verify}
+            [{:phase :review} {:phase :release}]))))
   (testing "a namespaced phase keeps its namespace"
     (is (= :opsv/verify (#'sut/resume-phase {:execution/current-phase :opsv/verify} []))))
   (testing "no snapshot → falls back to first remaining pipeline entry"
@@ -247,13 +247,13 @@
     (with-redefs [wr/reconstruct-context (fn [_events-dir _workflow-id] reconstructed)
                   sut/resolve-resume-workflow (fn [_] {:workflow-type :canonical-sdlc
                                                        :workflow-version "1.0.0"})
-                  context/create-llm-client (fn [_workflow _provider _quiet] :llm-client)
+                  context/create-llm-client (constantly :llm-client)
                   es/create-event-stream (constantly (es/create-event-stream {:sinks []}))
                   supervisory/attach! (fn [_event-stream] nil)
                   correlator/attach! (fn [_event-stream] nil)
                   control/register-workflow-control! (fn [_workflow-id
-                                                         _control-state
-                                                         _event-stream]
+                                                          _control-state
+                                                          _event-stream]
                                                        nil)
                   control/release-workflow-control! (fn [_workflow-id] nil)
                   main-display/print-info (fn [& _] nil)
@@ -280,7 +280,8 @@
 (defn- ^{:stratum 0} resume-with
   "Run `resume-workflow` over `reconstructed` with every runtime seam
    stubbed; returns what reached `run-pipeline`, the event stream, the
-   control registration and the printed info lines. Like the runner, the stub calls `:on-run-owned` with the
+   control registration, the printed info lines and the backend override
+   the LLM client was created with (`:backend`). Like the runner, the stub calls `:on-run-owned` with the
    run id; with `::owner-busy` it refuses the run first, as the owner lock
    does for a live run, and the result has `:refused? true`. The workflow
    id is `::workflow-id` in `opts`, else fresh; the workflow's pipeline is
@@ -292,7 +293,9 @@
         create-stream es/create-event-stream]
     (with-redefs [wr/reconstruct-context (fn [_ _] reconstructed)
                   selection-config/resolve-selection-profile (fn [_] :configured-default)
-                  context/create-llm-client (fn [_ _ _] :llm-client)
+                  context/create-llm-client (fn [_workflow _spec _quiet backend]
+                                              (swap! captured assoc :backend backend)
+                                              :llm-client)
                   es/create-event-stream (fn [] (:stream (swap! captured assoc :stream (create-stream {:sinks []}))))
                   supervisory/attach! (fn [_] nil)
                   correlator/attach! (fn [_] nil)
@@ -352,7 +355,75 @@
   "The spec's example pipeline: explore, plan, implement, verify, release."
   (mapv #(hash-map :phase %) [:explore :plan :implement :verify :release]))
 
+(defn- ^{:stratum 0} marked-history [id field]
+  (let [local {:machine-snapshot {:execution/id id :execution/mode :local}}
+        started {:event/type :workflow/started :workflow/id id}]
+    [[(assoc local :manifest {field nil}) [started]]
+     [(assoc-in local [:machine-snapshot field] nil) [started]]
+     [local [(assoc started field nil)]]
+     [local [started {field nil}]]]))
+
+(defn- ^{:stratum 0} attempt-host-resume [id opts]
+  (try+ (sut/resume-workflow id opts)
+        (catch map? a (:anomaly/category a))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} local-mode-cannot-downgrade-attested-history
+  (let [effects (atom [])
+        id (random-uuid)
+        opts {:quiet true :pin true :force true :execution-mode "local"}]
+    (with-redefs [config/user-config-requires-governed? (constantly false)
+                  workflow/pin-checkpoint! (fn [& _] (swap! effects conj :pin))
+                  context/create-llm-client (fn [& _] (swap! effects conj :client))
+                  sut/run-pipeline (fn [& _] (swap! effects conj :pipeline))]
+      (doseq [field [:record/binding :workflow/identity-digest :workflow/attempt-id :authority/fence-generation]
+              [checkpoint events] (marked-history id field)]
+        (with-redefs [checkpoints/load-checkpoint-data (constantly checkpoint)
+                      es/read-workflow-events-by-id (constantly events)]
+          (is (true? (:resume/requires-controller? (wr/reconstruct-context "events" (str id)))))
+          (is (= :anomalies/forbidden (attempt-host-resume id opts)))
+          (is (= :anomalies/forbidden (attempt-host-resume id (assoc opts :from-phase :plan)))))))
+    (is (empty? @effects))))
+
+(deftest ^{:stratum 1} resume-checks-spec-drift-under-the-reconstructed-root
+  (let [id (random-uuid)
+        expected {:checkpoint/root "/recorded"}
+        manifest {:workflow/spec-path "edited" :workflow/spec-hash "old"}
+        reads (atom [])
+        pins (atom [])]
+    (with-redefs [config/user-config-requires-governed? (constantly false)
+                  checkpoints/run-checkpoint-root (constantly "/recorded")
+                  checkpoints/load-checkpoint-data
+                  (fn [_ opts]
+                    (is (= expected opts))
+                    {:machine-snapshot {:execution/id id :execution/mode :local} :manifest manifest})
+                  es/read-workflow-events-by-id (constantly [])
+                  workflow/read-checkpoint-manifest
+                  (fn [_ opts] (swap! reads conj opts) manifest)
+                  workflow/spec-drift (fn [value] (assoc value :spec/expected-hash "old" :spec/actual-hash "new"))
+                  workflow/pin-checkpoint! (fn [_ opts] (swap! pins conj opts))]
+      (is (= :anomalies/conflict (attempt-host-resume id {:quiet true :pin true})))
+      (is (= [expected] @pins @reads)))))
+
+(deftest ^{:stratum 1} partial-event-history-blocks-a-local-default-checkpoint
+  (let [effects (atom [])
+        id (random-uuid)
+        local {:machine-snapshot {:execution/id id :execution/mode :local} :manifest {}}
+        events (with-meta [{:event/type :workflow/started :workflow/id id}]
+                 {:event-stream/unreadable-files ["truncated.json"]})]
+    (with-redefs [config/user-config-requires-governed? (constantly false)
+                  checkpoints/run-checkpoint-root (constantly "/default")
+                  checkpoints/load-checkpoint-data (constantly local)
+                  es/read-workflow-events-by-id (constantly events)
+                  workflow/pin-checkpoint! (fn [& _] (swap! effects conj :pin))
+                  context/create-llm-client (fn [& _] (swap! effects conj :client))
+                  sut/run-pipeline (fn [& _] (swap! effects conj :pipeline))]
+      (let [recorded (wr/reconstruct-context "events" (str id))]
+        (is (= 1 (:event-count recorded)))
+        (is (true? (:resume/requires-controller? recorded))))
+      (is (= :anomalies/forbidden (attempt-host-resume id {:quiet true :pin true :force true})))
+      (is (empty? @effects)))))
 
 (deftest ^{:stratum 1} resume-requires-a-recorded-local-mode
   (with-redefs [config/user-config-requires-governed? (constantly false)]
@@ -479,7 +550,7 @@
                                             :machine-snapshot {:execution/mode :local :execution/id (random-uuid)}}
                                            {}))))
       (is (false? @ran))))
-  (testing "a root that cannot be looked up refuses the resume; --force checks the default root"
+  (testing "an unknown root refuses resume even with --force"
     (let [roots (atom [])
           unknown (anomaly/anomaly :unavailable "events unreadable" {})
           recorded {:completed-phases [:plan] :machine-snapshot {:execution/mode :local :execution/id (random-uuid)}}]
@@ -487,8 +558,8 @@
                     workflow/run-owner (fn [_ root] (swap! roots conj root) nil)]
         (is (thrown? clojure.lang.ExceptionInfo (resume-with recorded {})))
         (is (= [] @roots) "no lock is looked up under an unknown root")
-        (is (map? (resume-with recorded {:force true})))
-        (is (= [nil] @roots) "with --force the default root is checked")))))
+        (is (thrown? clojure.lang.ExceptionInfo (resume-with recorded {:force true})))
+        (is (empty? @roots) "force cannot substitute the default root")))))
 
 (deftest ^{:stratum 1} new-attempt-keeps-the-run-lineage-test
   (let [snapshot-id (random-uuid)
@@ -526,7 +597,7 @@
         (is (= run-id (:registered (resume-with snapshotted {::workflow-id snapshot-id :run-id (str run-id)}))))
         (with-running-run snapshot-id
           #(is (= snapshot-id (:registered (resume-with snapshotted {::workflow-id snapshot-id
-                                                                    :run-id (str snapshot-id)})))))))
+                                                                     :run-id (str snapshot-id)})))))))
     (testing "a --run-id naming a run with anything checkpointed is refused"
       (let [taken (random-uuid)]
         (with-redefs [workflow/checkpoint-present? #(= (str taken) (str %))]
@@ -642,7 +713,7 @@
       (with-redefs [sut/events-dir (.getPath ^java.io.File base-dir)]
         (let [snapshot-id (random-uuid)
               sink        {:config {:observability {:event-sinks [{:type :file :base-dir (str base-dir)
-                                                                     :ttl-ms Long/MAX_VALUE}]}}}
+                                                                   :ttl-ms Long/MAX_VALUE}]}}}
               original    (es/create-event-stream sink)
               month-ago   (- (System/currentTimeMillis) (* 30 24 60 60 1000))
               snapshotted {:completed-phases [:plan]
@@ -796,6 +867,18 @@
                                                           :execution/current-phase :verify
                                                           :execution/fsm-state {:_state :running}}}
                                       {::pipeline five-phase-pipeline :from-phase :plan}))))))
+
+(deftest ^{:stratum 1} a-resume-runs-on-the-backend-flag-test
+  (let [failed-run {:completed-phases [:plan]
+                    :failed? true
+                    :machine-snapshot {:execution/mode :local :execution/id (random-uuid)}
+                    :phase-results {:plan {}}}
+        client-backend (fn [opts] (get (resume-with failed-run opts) :backend ::no-client))]
+    (testing "given --backend → the resumed run's client is made for that backend"
+      (let [flag-backend :claude]
+        (is (= flag-backend (client-backend {:backend flag-backend})))))
+    (testing "without it → no override, so the workflow's or config.edn's backend is used"
+      (is (nil? (client-backend {}))))))
 
 (deftest ^{:stratum 1} a-run-with-no-phase-left-is-refused-test
   (let [every-phase {:completed-phases [:plan :implement :verify]

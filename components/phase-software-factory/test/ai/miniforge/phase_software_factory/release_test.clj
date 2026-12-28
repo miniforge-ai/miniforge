@@ -198,13 +198,13 @@
         both   [:implement :verify :review :release]]
     (testing "verify passed and review approved"
       (is (true? (ready? (readiness-ctx both {:verify verify-passed
-                                               :review (review-decided :approved)})))))
+                                              :review (review-decided :approved)})))))
     (testing "review requested changes"
       (is (false? (ready? (readiness-ctx both {:verify verify-passed
-                                                :review (review-decided :changes-requested)})))))
+                                               :review (review-decided :changes-requested)})))))
     (testing "verify failed"
       (is (false? (ready? (readiness-ctx both {:verify {:status :failed}
-                                                :review (review-decided :approved)})))))
+                                               :review (review-decided :approved)})))))
     (testing "a configured phase with no recorded result"
       (is (false? (ready? (readiness-ctx both {:review (review-decided :approved)})))))
     (testing "only verify configured, and it passed"
@@ -218,13 +218,13 @@
   (testing "release phase fails fast when no files changed in the environment"
     (with-test-worktree
       (fn [worktree]
-      (let [ctx (create-empty-context worktree)
-            ctx-with-config (assoc ctx :phase-config {:phase :release})
-            interceptor (phase/get-phase-interceptor {:phase :release})]
-        (is (thrown-with-msg? clojure.lang.ExceptionInfo
-                              #"Release phase received code artifact with zero files"
-                              ((:enter interceptor) ctx-with-config))
-            "Release should fail fast when environment has no changed files"))))))
+        (let [ctx (create-empty-context worktree)
+              ctx-with-config (assoc ctx :phase-config {:phase :release})
+              interceptor (phase/get-phase-interceptor {:phase :release})]
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo
+                                #"Release phase received code artifact with zero files"
+                                ((:enter interceptor) ctx-with-config))
+              "Release should fail fast when environment has no changed files"))))))
 
 (deftest ^{:stratum 0} release-ignores-non-substantive-paths-test
   (testing "iter-23 regression: a worktree dirty ONLY with .miniforge-session-id
@@ -250,91 +250,91 @@
     ;; NPE-ing in leave-release on (- end-time nil).
     (with-test-worktree
       (fn [worktree]
-      (let [ctx {:execution/id (random-uuid)
-                 :execution/input {:description "Already done" :title "Noop"}
-                 :execution/metrics {:tokens 0 :duration-ms 0}
-                 :execution/phase-results {:implement {:result {:status nil}}}
-                 :worktree-path worktree}
-            ctx-with-config (assoc ctx :phase-config {:phase :release})
-            interceptor (phase/get-phase-interceptor {:phase :release})
-            result ((:enter interceptor) ctx-with-config)]
-        (is (= :completed (get-in result [:phase :status]))
-            "Release should complete (skip) when implement status is nil and no dirty files"))))))
+        (let [ctx {:execution/id (random-uuid)
+                   :execution/input {:description "Already done" :title "Noop"}
+                   :execution/metrics {:tokens 0 :duration-ms 0}
+                   :execution/phase-results {:implement {:result {:status nil}}}
+                   :worktree-path worktree}
+              ctx-with-config (assoc ctx :phase-config {:phase :release})
+              interceptor (phase/get-phase-interceptor {:phase :release})
+              result ((:enter interceptor) ctx-with-config)]
+          (is (= :completed (get-in result [:phase :status]))
+              "Release should complete (skip) when implement status is nil and no dirty files"))))))
 
 (deftest ^{:stratum 0} release-skips-when-implement-already-implemented-test
   (testing "release phase skips when implement returned :already-implemented"
     (with-test-worktree
       (fn [worktree]
-      (let [ctx {:execution/id (random-uuid)
-                 :execution/input {:description "Already done" :title "Noop"}
-                 :execution/metrics {:tokens 0 :duration-ms 0}
-                 :execution/phase-results {:implement {:result {:status :already-implemented}}}
-                 :worktree-path worktree}
-            ctx-with-config (assoc ctx :phase-config {:phase :release})
-            interceptor (phase/get-phase-interceptor {:phase :release})
-            result ((:enter interceptor) ctx-with-config)]
-        (is (= :completed (get-in result [:phase :status]))
-            "Release should complete (skip) when implement status is :already-implemented"))))))
+        (let [ctx {:execution/id (random-uuid)
+                   :execution/input {:description "Already done" :title "Noop"}
+                   :execution/metrics {:tokens 0 :duration-ms 0}
+                   :execution/phase-results {:implement {:result {:status :already-implemented}}}
+                   :worktree-path worktree}
+              ctx-with-config (assoc ctx :phase-config {:phase :release})
+              interceptor (phase/get-phase-interceptor {:phase :release})
+              result ((:enter interceptor) ctx-with-config)]
+          (is (= :completed (get-in result [:phase :status]))
+              "Release should complete (skip) when implement status is :already-implemented"))))))
 
 ;; File Writing Tests
 (deftest ^{:stratum 0} release-writes-files-to-temp-directory-test
   (testing "release phase writes files to temporary worktree"
     (with-test-worktree
       (fn [worktree]
-      (with-redefs [release-executor/prepare-release
-                    (fn [workflow-state exec-context _opts]
+        (with-redefs [release-executor/prepare-release
+                      (fn [workflow-state exec-context _opts]
                       ;; Write files directly to temp worktree (skip git staging)
-                      (let [worktree (:worktree-path exec-context)
-                            code-artifacts (map :artifact/content (:workflow/artifacts workflow-state))
-                            files (mapcat :code/files code-artifacts)]
-                        (doseq [{:keys [path content]} files]
-                          (let [file (io/file worktree path)]
-                            (io/make-parents file)
-                            (spit file content)))
-                        {:success? true
-                         :artifacts [{:artifact/id (random-uuid)
-                                      :artifact/type :release
-                                      :artifact/content {:files-written (count files)
-                                                         :branch "test-branch"
-                                                         :commit-sha "abc123"}}]
-                         :metrics {:files-written (count files)}}))]
-        (let [ctx (create-base-context worktree)
-              ctx-with-config (assoc ctx :phase-config {:phase :release})
-              interceptor (phase/get-phase-interceptor {:phase :release})
-              result ((:enter interceptor) ctx-with-config)]
+                        (let [worktree (:worktree-path exec-context)
+                              code-artifacts (map :artifact/content (:workflow/artifacts workflow-state))
+                              files (mapcat :code/files code-artifacts)]
+                          (doseq [{:keys [path content]} files]
+                            (let [file (io/file worktree path)]
+                              (io/make-parents file)
+                              (spit file content)))
+                          {:success? true
+                           :artifacts [{:artifact/id (random-uuid)
+                                        :artifact/type :release
+                                        :artifact/content {:files-written (count files)
+                                                           :branch "test-branch"
+                                                           :commit-sha "abc123"}}]
+                           :metrics {:files-written (count files)}}))]
+          (let [ctx (create-base-context worktree)
+                ctx-with-config (assoc ctx :phase-config {:phase :release})
+                interceptor (phase/get-phase-interceptor {:phase :release})
+                result ((:enter interceptor) ctx-with-config)]
 
-          (is (= :success (get-in result [:phase :result :status]))
-              "Release phase should succeed")
-          (is (.exists (io/file worktree "src/feature.clj"))
-              "Source file should exist on disk")
-          (is (.exists (io/file worktree "test/feature_test.clj"))
-              "Test file should exist on disk")))))))
+            (is (= :success (get-in result [:phase :result :status]))
+                "Release phase should succeed")
+            (is (.exists (io/file worktree "src/feature.clj"))
+                "Source file should exist on disk")
+            (is (.exists (io/file worktree "test/feature_test.clj"))
+                "Test file should exist on disk")))))))
 
 (deftest ^{:stratum 0} release-returns-correct-files-written-count-test
   (testing "release phase returns correct :files-written count"
     (with-test-worktree
       (fn [worktree]
-      (with-redefs [release-executor/prepare-release
-                    (fn [workflow-state exec-context _opts]
-                      (let [worktree (:worktree-path exec-context)
-                            code-artifacts (map :artifact/content (:workflow/artifacts workflow-state))
-                            files (mapcat :code/files code-artifacts)]
-                        (doseq [{:keys [path content]} files]
-                          (let [file (io/file worktree path)]
-                            (io/make-parents file)
-                            (spit file content)))
-                        {:success? true
-                         :artifacts [{:artifact/id (random-uuid)
-                                      :artifact/type :release
-                                      :artifact/content {:files-written (count files)}}]
-                         :metrics {:files-written (count files)}}))]
-        (let [ctx (create-base-context worktree)
-              ctx-with-config (assoc ctx :phase-config {:phase :release})
-              interceptor (phase/get-phase-interceptor {:phase :release})
-              result ((:enter interceptor) ctx-with-config)
-              files-written (get-in result [:phase :result :output :release/metrics :files-written])]
-          (is (= 2 files-written)
-              "Should report 2 files written (src + test)")))))))
+        (with-redefs [release-executor/prepare-release
+                      (fn [workflow-state exec-context _opts]
+                        (let [worktree (:worktree-path exec-context)
+                              code-artifacts (map :artifact/content (:workflow/artifacts workflow-state))
+                              files (mapcat :code/files code-artifacts)]
+                          (doseq [{:keys [path content]} files]
+                            (let [file (io/file worktree path)]
+                              (io/make-parents file)
+                              (spit file content)))
+                          {:success? true
+                           :artifacts [{:artifact/id (random-uuid)
+                                        :artifact/type :release
+                                        :artifact/content {:files-written (count files)}}]
+                           :metrics {:files-written (count files)}}))]
+          (let [ctx (create-base-context worktree)
+                ctx-with-config (assoc ctx :phase-config {:phase :release})
+                interceptor (phase/get-phase-interceptor {:phase :release})
+                result ((:enter interceptor) ctx-with-config)
+                files-written (get-in result [:phase :result :output :release/metrics :files-written])]
+            (is (= 2 files-written)
+                "Should report 2 files written (src + test)")))))))
 
 (defn- ^{:stratum 0} captured-review-artifact
   "Run the release enter interceptor with the given review output and return the
@@ -350,6 +350,13 @@
             interceptor (phase/get-phase-interceptor {:phase :release})]
         ((:enter interceptor) (assoc ctx :phase-config {:phase :release}))
         (first (filter #(= :review (:artifact/type %)) (:workflow/artifacts @seen)))))))
+
+(defn- ^{:stratum 0} review-finding
+  "A review finding of `severity` at `file`, in the reviewer's issue shape."
+  [severity file description]
+  {:severity    severity
+   :file        file
+   :description description})
 
 (deftest ^{:stratum 0} release-adds-no-review-artifact-on-clean-review-test
   (testing "a clean review (no unresolved warnings) adds no :review artifact —
@@ -371,23 +378,23 @@
   (testing "release phase fails when file write operation fails"
     (with-test-worktree
       (fn [worktree]
-      (with-redefs [release-executor/prepare-release
-                    (fn [_workflow-state _exec-context _opts]
-                      {:success? false
-                       :errors [{:type :file-write-failed
-                                 :message "Permission denied writing to src/feature.clj"
-                                 :file "src/feature.clj"}]
-                       :metrics {:files-written 0}})]
-        (let [ctx (create-base-context worktree)
-              ctx-with-config (assoc ctx :phase-config {:phase :release})
-              interceptor (phase/get-phase-interceptor {:phase :release})
-              result ((:enter interceptor) ctx-with-config)]
-          (is (false? (get-in result [:phase :result :success]))
-              "Release should fail when write fails")
-          (is (some? (get-in result [:phase :result :error]))
-              "Error should be present in result")
-          (is (seq (get-in result [:phase :result :error :data :errors]))
-              "Executor :errors must surface in :phase :result :error :data so the next dogfood run can diagnose without staring at the snapshot")))))))
+        (with-redefs [release-executor/prepare-release
+                      (fn [_workflow-state _exec-context _opts]
+                        {:success? false
+                         :errors [{:type :file-write-failed
+                                   :message "Permission denied writing to src/feature.clj"
+                                   :file "src/feature.clj"}]
+                         :metrics {:files-written 0}})]
+          (let [ctx (create-base-context worktree)
+                ctx-with-config (assoc ctx :phase-config {:phase :release})
+                interceptor (phase/get-phase-interceptor {:phase :release})
+                result ((:enter interceptor) ctx-with-config)]
+            (is (false? (get-in result [:phase :result :success]))
+                "Release should fail when write fails")
+            (is (some? (get-in result [:phase :result :error]))
+                "Error should be present in result")
+            (is (seq (get-in result [:phase :result :error :data :errors]))
+                "Executor :errors must surface in :phase :result :error :data so the next dogfood run can diagnose without staring at the snapshot")))))))
 
 (deftest ^{:stratum 0} release-surfaces-thrown-exception-in-result-test
   (testing "release phase preserves the exception class+message+ex-data when prepare-release throws"
@@ -560,38 +567,38 @@
   (testing "release phase verifies files exist on disk after writing"
     (with-test-worktree
       (fn [worktree]
-      (let [verification-performed (atom false)]
-        (with-redefs [release-executor/prepare-release
-                      (fn [workflow-state exec-context _opts]
-                        (let [worktree (:worktree-path exec-context)
-                              code-artifacts (map :artifact/content (:workflow/artifacts workflow-state))
-                              files (mapcat :code/files code-artifacts)]
-                          (doseq [{:keys [path content action]} files]
-                            (when (#{:create :modify} action)
-                              (let [file (io/file worktree path)]
-                                (io/make-parents file)
-                                (spit file content))))
-                          (doseq [{:keys [path action]} files]
-                            (when (#{:create :modify} action)
-                              (let [file-path (io/file worktree path)]
-                                (reset! verification-performed true)
-                                (when-not (.exists file-path)
-                                  (throw (ex-info "File verification failed"
-                                                  {:file path}))))))
-                          {:success? true
-                           :artifacts [{:artifact/id (random-uuid)
-                                        :artifact/type :release
-                                        :artifact/content {:files-written (count files)
-                                                           :files-verified (count (filter #(#{:create :modify} (:action %)) files))}}]
-                           :metrics {:files-written (count files)}}))]
-          (let [ctx (create-base-context worktree)
-                ctx-with-config (assoc ctx :phase-config {:phase :release})
-                interceptor (phase/get-phase-interceptor {:phase :release})
-                result ((:enter interceptor) ctx-with-config)]
-            (is @verification-performed
-                "File verification should be performed")
-            (is (= :success (get-in result [:phase :result :status]))
-                "Release should succeed when verification passes"))))))))
+        (let [verification-performed (atom false)]
+          (with-redefs [release-executor/prepare-release
+                        (fn [workflow-state exec-context _opts]
+                          (let [worktree (:worktree-path exec-context)
+                                code-artifacts (map :artifact/content (:workflow/artifacts workflow-state))
+                                files (mapcat :code/files code-artifacts)]
+                            (doseq [{:keys [path content action]} files]
+                              (when (#{:create :modify} action)
+                                (let [file (io/file worktree path)]
+                                  (io/make-parents file)
+                                  (spit file content))))
+                            (doseq [{:keys [path action]} files]
+                              (when (#{:create :modify} action)
+                                (let [file-path (io/file worktree path)]
+                                  (reset! verification-performed true)
+                                  (when-not (.exists file-path)
+                                    (throw (ex-info "File verification failed"
+                                                    {:file path}))))))
+                            {:success? true
+                             :artifacts [{:artifact/id (random-uuid)
+                                          :artifact/type :release
+                                          :artifact/content {:files-written (count files)
+                                                             :files-verified (count (filter #(#{:create :modify} (:action %)) files))}}]
+                             :metrics {:files-written (count files)}}))]
+            (let [ctx (create-base-context worktree)
+                  ctx-with-config (assoc ctx :phase-config {:phase :release})
+                  interceptor (phase/get-phase-interceptor {:phase :release})
+                  result ((:enter interceptor) ctx-with-config)]
+              (is @verification-performed
+                  "File verification should be performed")
+              (is (= :success (get-in result [:phase :result :status]))
+                  "Release should succeed when verification passes"))))))))
 
 (defn- ^{:stratum 0} create-clean-context-with-recorded-paths
   "Test context that mirrors the dogfood-failure shape:
@@ -618,32 +625,32 @@
   (testing "leave-release publishes the prepared branch and records the PR"
     (with-test-worktree
       (fn [worktree]
-      (with-redefs [release-executor/prepare-release
-                    (constantly {:success? true :artifacts [] :prepared {} :metrics {}})
-                    release-executor/publish-release
-                    (fn [_prepared _exec-context]
-                      {:success? true
-                       :artifacts [{:artifact/id (random-uuid)
-                                    :artifact/type :release
-                                    :artifact/content {:files-written 2
-                                                       :branch "feature/test-123"
-                                                       :commit-sha "def456"
-                                                       :pr-number 42
-                                                       :pr-url "https://github.com/org/repo/pull/42"}}]
-                       :metrics {:files-written 2}})]
-        (let [ctx (create-base-context worktree)
-              ctx-with-config (assoc ctx :phase-config {:phase :release})
-              interceptor (phase/get-phase-interceptor {:phase :release})
-              result ((:leave interceptor) ((:enter interceptor) ctx-with-config))]
-          (is (some? (get-in result [:workflow/pr-info]))
-              "PR info should be available at top level")
-          (let [pr-info (get-in result [:workflow/pr-info])]
-            (is (= 42 (:pr-number pr-info))
-                "PR number should be captured")
-            (is (= "https://github.com/org/repo/pull/42" (:pr-url pr-info))
-                "PR URL should be captured")
-            (is (= "feature/test-123" (:branch pr-info))
-                "Branch name should be captured"))))))))
+        (with-redefs [release-executor/prepare-release
+                      (constantly {:success? true :artifacts [] :prepared {} :metrics {}})
+                      release-executor/publish-release
+                      (fn [_prepared _exec-context]
+                        {:success? true
+                         :artifacts [{:artifact/id (random-uuid)
+                                      :artifact/type :release
+                                      :artifact/content {:files-written 2
+                                                         :branch "feature/test-123"
+                                                         :commit-sha "def456"
+                                                         :pr-number 42
+                                                         :pr-url "https://github.com/org/repo/pull/42"}}]
+                         :metrics {:files-written 2}})]
+          (let [ctx (create-base-context worktree)
+                ctx-with-config (assoc ctx :phase-config {:phase :release})
+                interceptor (phase/get-phase-interceptor {:phase :release})
+                result ((:leave interceptor) ((:enter interceptor) ctx-with-config))]
+            (is (some? (get-in result [:workflow/pr-info]))
+                "PR info should be available at top level")
+            (let [pr-info (get-in result [:workflow/pr-info])]
+              (is (= 42 (:pr-number pr-info))
+                  "PR number should be captured")
+              (is (= "https://github.com/org/repo/pull/42" (:pr-url pr-info))
+                  "PR URL should be captured")
+              (is (= "feature/test-123" (:branch pr-info))
+                  "Branch name should be captured"))))))))
 
 (deftest ^{:stratum 0} leave-release-keeps-the-prepared-output-when-publish-fails-test
   (testing "a failed push or PR fails the phase and keeps readiness and consultation"
@@ -690,57 +697,57 @@
   (testing "release phase passes event-stream-backed on-chunk callback to the executor"
     (with-test-worktree
       (fn [worktree]
-      (let [stream (es/create-event-stream {:sinks []})]
-        (with-redefs [release-executor/prepare-release
-                      (fn [_workflow-state exec-context _opts]
-                        (is (fn? (:on-chunk exec-context))
-                            "Release executor should receive an on-chunk callback")
-                        ((:on-chunk exec-context) {:delta "release chunk" :done? false})
-                        {:success? true
-                         :artifacts [{:artifact/id (random-uuid)
-                                      :artifact/type :release
-                                      :artifact/content {:files-written 1}}]
-                         :metrics {:files-written 1}})]
-          (let [ctx (assoc (create-base-context worktree) :event-stream stream)
-                ctx-with-config (assoc ctx :phase-config {:phase :release})
-                interceptor (phase/get-phase-interceptor {:phase :release})
-                result ((:enter interceptor) ctx-with-config)
-                chunk-events (es/get-events stream {:event-type :agent/chunk})]
-            (is (= :success (get-in result [:phase :result :status])))
-            (is (= 1 (count chunk-events)))
-            (is (= "release chunk" (:chunk/delta (first chunk-events))))
-            (is (= :release (:agent/id (first chunk-events)))))))))))
+        (let [stream (es/create-event-stream {:sinks []})]
+          (with-redefs [release-executor/prepare-release
+                        (fn [_workflow-state exec-context _opts]
+                          (is (fn? (:on-chunk exec-context))
+                              "Release executor should receive an on-chunk callback")
+                          ((:on-chunk exec-context) {:delta "release chunk" :done? false})
+                          {:success? true
+                           :artifacts [{:artifact/id (random-uuid)
+                                        :artifact/type :release
+                                        :artifact/content {:files-written 1}}]
+                           :metrics {:files-written 1}})]
+            (let [ctx (assoc (create-base-context worktree) :event-stream stream)
+                  ctx-with-config (assoc ctx :phase-config {:phase :release})
+                  interceptor (phase/get-phase-interceptor {:phase :release})
+                  result ((:enter interceptor) ctx-with-config)
+                  chunk-events (es/get-events stream {:event-type :agent/chunk})]
+              (is (= :success (get-in result [:phase :result :status])))
+              (is (= 1 (count chunk-events)))
+              (is (= "release chunk" (:chunk/delta (first chunk-events))))
+              (is (= :release (:agent/id (first chunk-events)))))))))))
 
 ;; Interceptor Leave Tests
 (deftest ^{:stratum 0} leave-release-records-metrics-test
   (testing "leave-release records duration and completion"
     (with-test-worktree
       (fn [worktree]
-      (with-redefs [release-executor/prepare-release
-                    (fn [_workflow-state _exec-context _opts]
-                      {:success? true
-                       :artifacts [{:artifact/id (random-uuid)
-                                    :artifact/type :release
-                                    :artifact/content {:files-written 2}}]
-                       :prepared {}
-                       :metrics {:files-written 2 :tokens 300 :duration-ms 800}})
-                    release-executor/publish-release
-                    (constantly {:success? true :metrics {}
-                                 :artifacts [{:artifact/content {:pr-number 1
-                                                                 :pr-url "https://github.com/o/r/pull/1"}}]})]
-        (let [ctx (create-base-context worktree)
-              ctx-with-config (assoc ctx :phase-config {:phase :release})
-              interceptor (phase/get-phase-interceptor {:phase :release})
-              enter-result ((:enter interceptor) ctx-with-config)
-              final-result ((:leave interceptor) enter-result)]
-          (is (= :completed (get-in final-result [:phase :status]))
-              "Phase status should be completed")
-          (is (number? (get-in final-result [:phase :duration-ms]))
-              "Duration should be recorded")
-          (is (= 300 (get-in final-result [:phase :metrics :tokens]))
-              "Token metrics should be recorded")
-          (is (= :release (first (get-in final-result [:execution :phases-completed])))
-              "Release should be added to phases-completed")))))))
+        (with-redefs [release-executor/prepare-release
+                      (fn [_workflow-state _exec-context _opts]
+                        {:success? true
+                         :artifacts [{:artifact/id (random-uuid)
+                                      :artifact/type :release
+                                      :artifact/content {:files-written 2}}]
+                         :prepared {}
+                         :metrics {:files-written 2 :tokens 300 :duration-ms 800}})
+                      release-executor/publish-release
+                      (constantly {:success? true :metrics {}
+                                   :artifacts [{:artifact/content {:pr-number 1
+                                                                   :pr-url "https://github.com/o/r/pull/1"}}]})]
+          (let [ctx (create-base-context worktree)
+                ctx-with-config (assoc ctx :phase-config {:phase :release})
+                interceptor (phase/get-phase-interceptor {:phase :release})
+                enter-result ((:enter interceptor) ctx-with-config)
+                final-result ((:leave interceptor) enter-result)]
+            (is (= :completed (get-in final-result [:phase :status]))
+                "Phase status should be completed")
+            (is (number? (get-in final-result [:phase :duration-ms]))
+                "Duration should be recorded")
+            (is (= 300 (get-in final-result [:phase :metrics :tokens]))
+                "Token metrics should be recorded")
+            (is (= :release (first (get-in final-result [:execution :phases-completed])))
+                "Release should be added to phases-completed")))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -773,6 +780,29 @@
                     :review/warnings ["prefer a named constant"]})
               recorded (get-in art [:artifact/content :review/warnings])]
           (is (= ["prefer a named constant"] recorded)))))))
+
+(deftest ^{:stratum 1} release-carries-blocking-out-of-scope-observations-test
+  (testing "given a review whose only findings are on unchanged files → its
+            blocking ones, and only those, reach the release :review artifact"
+    (with-test-worktree
+      (fn [worktree]
+        (let [blocking (review-finding :blocking "src/caller.clj" "calls the old arity")
+              art (captured-review-artifact
+                   worktree
+                   {:review/decision :approved
+                    :review/out-of-scope-observations
+                    [blocking (review-finding :warning "src/other.clj" "naming")]})]
+          (is (= :approved (get-in art [:artifact/content :review/decision])))
+          (is (= [blocking] (get-in art [:artifact/content :review/out-of-scope-observations])))
+          (is (= [] (get-in art [:artifact/content :review/warnings])))))))
+  (testing "given only non-blocking findings on unchanged files → no :review artifact"
+    (with-test-worktree
+      (fn [worktree]
+        (is (nil? (captured-review-artifact
+                   worktree
+                   {:review/decision :approved
+                    :review/out-of-scope-observations
+                    [(review-finding :nit "src/other.clj" "naming")]})))))))
 
 (deftest ^{:stratum 1} release-rehydrates-from-implement-artifact-paths-test
   (testing "release reads files via :code/file-paths when worktree is clean post-boundary-commit"

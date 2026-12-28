@@ -120,6 +120,9 @@
    ;; so it stays out of externally visible event logs.
    :workflow/phase-heartbeat   :internal
    :workspace/persisted :public
+   ;; An operator-facing security alert, like an SLO breach — :public, so
+   ;; audit logs carry it.
+   :capsule/open-egress :public
    :agent/started    :internal
    :agent/completed  :internal
    :agent/failed     :internal
@@ -312,18 +315,18 @@
 (def ^{:stratum 2} EventEnvelope
   "Base envelope schema for all events per N3 spec section 2."
   (with-identity
-   [:map
-    [:event/type keyword?]              ; REQUIRED: event type identifier
-    [:event/id uuid?]                   ; REQUIRED: unique event ID
-    [:event/timestamp inst?]            ; REQUIRED: ISO-8601 timestamp
-    [:event/version string?]            ; REQUIRED: event schema version
-    [:event/sequence-number int?]       ; REQUIRED: monotonic sequence within workflow
-    [:workflow/id uuid?]                ; REQUIRED: workflow this event belongs to
-    [:workflow/phase {:optional true} keyword?]     ; OPTIONAL: current phase
-    [:agent/id {:optional true} keyword?]           ; OPTIONAL: agent that emitted event
-    [:agent/instance-id {:optional true} uuid?]     ; OPTIONAL: specific agent instance
-    [:event/parent-id {:optional true} uuid?]       ; OPTIONAL: parent event ID (for causality)
-    [:message string?]]))  ; REQUIRED: human-readable message
+    [:map
+     [:event/type keyword?]              ; REQUIRED: event type identifier
+     [:event/id uuid?]                   ; REQUIRED: unique event ID
+     [:event/timestamp inst?]            ; REQUIRED: ISO-8601 timestamp
+     [:event/version string?]            ; REQUIRED: event schema version
+     [:event/sequence-number int?]       ; REQUIRED: monotonic sequence within workflow
+     [:workflow/id uuid?]                ; REQUIRED: workflow this event belongs to
+     [:workflow/phase {:optional true} keyword?]     ; OPTIONAL: current phase
+     [:agent/id {:optional true} keyword?]           ; OPTIONAL: agent that emitted event
+     [:agent/instance-id {:optional true} uuid?]     ; OPTIONAL: specific agent instance
+     [:event/parent-id {:optional true} uuid?]       ; OPTIONAL: parent event ID (for causality)
+     [:message string?]]))  ; REQUIRED: human-readable message
 
 ;; Workflow lifecycle event schemas
 (def ^{:stratum 2} WorkflowStarted
@@ -335,70 +338,70 @@
    routing path (operator-initiated runs, etc.) omit the field, and the
    correlator's heuristic-fallback path (§3.5 case 2) covers the absence."
   (with-identity
-   [:map
-      [:event/type [:= :workflow/started]]
-    [:event/id uuid?]
-    [:event/timestamp inst?]
-    [:event/version string?]
-    [:event/sequence-number int?]
-    [:workflow/id uuid?]
-    [:workflow/spec {:optional true} map?]
-    [:workflow/intent {:optional true} map?]
+    [:map
+     [:event/type [:= :workflow/started]]
+     [:event/id uuid?]
+     [:event/timestamp inst?]
+     [:event/version string?]
+     [:event/sequence-number int?]
+     [:workflow/id uuid?]
+     [:workflow/spec {:optional true} map?]
+     [:workflow/intent {:optional true} map?]
     ;; Plain `uuid?`, not `[:maybe uuid?]`: the producer-side contract
     ;; (`core/workflow-started`) explicitly omits this key when the value
     ;; is nil rather than emitting `{:routing/trigger-event-id nil}`. The
     ;; envelope is therefore EITHER a real uuid or the key is absent —
     ;; never a nil payload. Schema enforces that invariant.
-    [:routing/trigger-event-id {:optional true} uuid?]
-    [:message string?]]))
+     [:routing/trigger-event-id {:optional true} uuid?]
+     [:message string?]]))
 
 (def ^{:stratum 2} PhaseStarted
   "Schema for workflow/phase-started event."
   (with-identity
-   [:map
-      [:event/type [:= :workflow/phase-started]]
-    [:event/id uuid?]
-    [:event/timestamp inst?]
-    [:event/version string?]
-    [:event/sequence-number int?]
-    [:workflow/id uuid?]
-    [:workflow/phase keyword?]
-    [:phase/expected-agent {:optional true} keyword?]
-    [:phase/context {:optional true} map?]
-    [:message string?]]))
+    [:map
+     [:event/type [:= :workflow/phase-started]]
+     [:event/id uuid?]
+     [:event/timestamp inst?]
+     [:event/version string?]
+     [:event/sequence-number int?]
+     [:workflow/id uuid?]
+     [:workflow/phase keyword?]
+     [:phase/expected-agent {:optional true} keyword?]
+     [:phase/context {:optional true} map?]
+     [:message string?]]))
 
 (def ^{:stratum 2} PhaseCompleted
   "Schema for workflow/phase-completed event."
   (with-identity
-   [:map
-      [:event/type [:= :workflow/phase-completed]]
-    [:event/id uuid?]
-    [:event/timestamp inst?]
-    [:event/version string?]
-    [:event/sequence-number int?]
-    [:workflow/id uuid?]
-    [:workflow/phase keyword?]
-    [:phase/duration-ms {:optional true} int?]
+    [:map
+     [:event/type [:= :workflow/phase-completed]]
+     [:event/id uuid?]
+     [:event/timestamp inst?]
+     [:event/version string?]
+     [:event/sequence-number int?]
+     [:workflow/id uuid?]
+     [:workflow/phase keyword?]
+     [:phase/duration-ms {:optional true} int?]
     ;; `:phase/outcome` is the typed-act surface for a phase boundary on the
     ;; observed layer (stream + evidence). The internal phase-result `:status`
     ;; stays a 2-valued control flag for the FSM; this enum carries the full act.
     ;; INFORM → :success/:failure/:skipped; REFUSE → :blocked (+ :phase/blocked-reason);
     ;; REQUEST(redirect) → :redirected (+ :phase/transition-request).
-    [:phase/outcome {:optional true}
-     [:enum :success :failure :skipped :blocked :redirected]]
+     [:phase/outcome {:optional true}
+      [:enum :success :failure :skipped :blocked :redirected]]
     ;; Machine-readable cause, present when :phase/outcome is :blocked.
-    [:phase/blocked-reason {:optional true} RefusalReason]
+     [:phase/blocked-reason {:optional true} RefusalReason]
     ;; Review verdict, present only for the review phase. Carried so resume can
     ;; reconstruct a blocked review from events alone — the event is a writer of
     ;; this datum, one canonical location, no lossy reconstruction.
-    [:phase/review-decision {:optional true} keyword?]
-    [:phase/artifacts {:optional true} [:vector uuid?]]
-    [:phase/transition-request {:optional true} TransitionRequest]
-    [:phase/redirect-to {:optional true} keyword?]
-    [:phase/error {:optional true} map?]
-    [:phase/tokens {:optional true} int?]
-    [:phase/cost-usd {:optional true} number?]
-    [:message string?]]))
+     [:phase/review-decision {:optional true} keyword?]
+     [:phase/artifacts {:optional true} [:vector uuid?]]
+     [:phase/transition-request {:optional true} TransitionRequest]
+     [:phase/redirect-to {:optional true} keyword?]
+     [:phase/error {:optional true} map?]
+     [:phase/tokens {:optional true} int?]
+     [:phase/cost-usd {:optional true} number?]
+     [:message string?]]))
 
 (def ^{:stratum 2} WorkspacePersisted
   "Schema for workspace/persisted event.
@@ -407,52 +410,52 @@
    checkpoint. Carries enough provenance for the dashboard / evidence
    bundle to surface 'inspect or resume from this archive'."
   (with-identity
-   [:map
-      [:event/type [:= :workspace/persisted]]
-    [:event/id uuid?]
-    [:event/timestamp inst?]
-    [:event/version string?]
-    [:event/sequence-number int?]
-    [:workflow/id uuid?]
-    [:workspace/phase {:optional true} keyword?]
-    [:workspace/env-id {:optional true} string?]
-    [:workspace/branch {:optional true} string?]
-    [:workspace/commit-sha {:optional true} string?]
-    [:workspace/bundle-path {:optional true} string?]
-    [:workspace/tier {:optional true} [:enum :worktree :remote]]
-    [:message string?]]))
+    [:map
+     [:event/type [:= :workspace/persisted]]
+     [:event/id uuid?]
+     [:event/timestamp inst?]
+     [:event/version string?]
+     [:event/sequence-number int?]
+     [:workflow/id uuid?]
+     [:workspace/phase {:optional true} keyword?]
+     [:workspace/env-id {:optional true} string?]
+     [:workspace/branch {:optional true} string?]
+     [:workspace/commit-sha {:optional true} string?]
+     [:workspace/bundle-path {:optional true} string?]
+     [:workspace/tier {:optional true} [:enum :worktree :remote]]
+     [:message string?]]))
 
 (def ^{:stratum 2} WorkflowCompleted
   "Schema for workflow/completed event."
   (with-identity
-   [:map
-      [:event/type [:= :workflow/completed]]
-    [:event/id uuid?]
-    [:event/timestamp inst?]
-    [:event/version string?]
-    [:event/sequence-number int?]
-    [:workflow/id uuid?]
-    [:workflow/status [:enum :success :failure :cancelled]]
-    [:workflow/duration-ms {:optional true} int?]
-    [:workflow/evidence-bundle-id {:optional true} uuid?]
-    [:workflow/tokens {:optional true} int?]
-    [:workflow/cost-usd {:optional true} number?]
-    [:message string?]]))
+    [:map
+     [:event/type [:= :workflow/completed]]
+     [:event/id uuid?]
+     [:event/timestamp inst?]
+     [:event/version string?]
+     [:event/sequence-number int?]
+     [:workflow/id uuid?]
+     [:workflow/status [:enum :success :failure :cancelled]]
+     [:workflow/duration-ms {:optional true} int?]
+     [:workflow/evidence-bundle-id {:optional true} uuid?]
+     [:workflow/tokens {:optional true} int?]
+     [:workflow/cost-usd {:optional true} number?]
+     [:message string?]]))
 
 (def ^{:stratum 2} WorkflowFailed
   "Schema for workflow/failed event."
   (with-identity
-   [:map
-      [:event/type [:= :workflow/failed]]
-    [:event/id uuid?]
-    [:event/timestamp inst?]
-    [:event/version string?]
-    [:event/sequence-number int?]
-    [:workflow/id uuid?]
-    [:workflow/failure-phase {:optional true} keyword?]
-    [:workflow/failure-reason {:optional true} string?]
-    [:workflow/error-details {:optional true} map?]
-    [:message string?]]))
+    [:map
+     [:event/type [:= :workflow/failed]]
+     [:event/id uuid?]
+     [:event/timestamp inst?]
+     [:event/version string?]
+     [:event/sequence-number int?]
+     [:workflow/id uuid?]
+     [:workflow/failure-phase {:optional true} keyword?]
+     [:workflow/failure-reason {:optional true} string?]
+     [:workflow/error-details {:optional true} map?]
+     [:message string?]]))
 
 ;; PR lifecycle event schemas
 (def ^{:stratum 2} PRCreated
@@ -462,89 +465,89 @@
    should appear in the supervisory PR fleet. `:workflow/id` is the owning
    workflow run when one exists, and nil for operator-scoped train entries."
   (with-identity
-   [:map
-      [:event/type [:= :pr/created]]
-    [:event/id uuid?]
-    [:event/timestamp inst?]
-    [:event/version string?]
-    [:event/sequence-number int?]
-    [:workflow/id [:maybe uuid?]]
-    [:pr/repo string?]
-    [:pr/number int?]
-    [:pr/url string?]
-    [:pr/branch string?]
-    [:pr/title {:optional true} string?]
-    [:pr/author {:optional true} string?]
-    [:pr/merge-order {:optional true} int?]
-    [:message string?]]))
+    [:map
+     [:event/type [:= :pr/created]]
+     [:event/id uuid?]
+     [:event/timestamp inst?]
+     [:event/version string?]
+     [:event/sequence-number int?]
+     [:workflow/id [:maybe uuid?]]
+     [:pr/repo string?]
+     [:pr/number int?]
+     [:pr/url string?]
+     [:pr/branch string?]
+     [:pr/title {:optional true} string?]
+     [:pr/author {:optional true} string?]
+     [:pr/merge-order {:optional true} int?]
+     [:message string?]]))
 
 ;; Agent lifecycle event schemas
 (def ^{:stratum 2} AgentStarted
   "Schema for agent/started event."
   (with-identity
-   [:map
-      [:event/type [:= :agent/started]]
-    [:event/id uuid?]
-    [:event/timestamp inst?]
-    [:event/version string?]
-    [:event/sequence-number int?]
-    [:workflow/id uuid?]
-    [:workflow/phase {:optional true} keyword?]
-    [:agent/id keyword?]
-    [:agent/instance-id {:optional true} uuid?]
-    [:agent/context {:optional true} map?]
-    [:message string?]]))
+    [:map
+     [:event/type [:= :agent/started]]
+     [:event/id uuid?]
+     [:event/timestamp inst?]
+     [:event/version string?]
+     [:event/sequence-number int?]
+     [:workflow/id uuid?]
+     [:workflow/phase {:optional true} keyword?]
+     [:agent/id keyword?]
+     [:agent/instance-id {:optional true} uuid?]
+     [:agent/context {:optional true} map?]
+     [:message string?]]))
 
 (def ^{:stratum 2} AgentCompleted
   "Schema for agent/completed event."
   (with-identity
-   [:map
-      [:event/type [:= :agent/completed]]
-    [:event/id uuid?]
-    [:event/timestamp inst?]
-    [:event/version string?]
-    [:event/sequence-number int?]
-    [:workflow/id uuid?]
-    [:agent/id keyword?]
-    [:agent/instance-id {:optional true} uuid?]
-    [:agent/duration-ms {:optional true} int?]
-    [:agent/outcome {:optional true} [:enum :success :failure]]
-    [:agent/output {:optional true} map?]
-    [:agent/artifacts {:optional true} [:vector uuid?]]
-    [:message string?]]))
+    [:map
+     [:event/type [:= :agent/completed]]
+     [:event/id uuid?]
+     [:event/timestamp inst?]
+     [:event/version string?]
+     [:event/sequence-number int?]
+     [:workflow/id uuid?]
+     [:agent/id keyword?]
+     [:agent/instance-id {:optional true} uuid?]
+     [:agent/duration-ms {:optional true} int?]
+     [:agent/outcome {:optional true} [:enum :success :failure]]
+     [:agent/output {:optional true} map?]
+     [:agent/artifacts {:optional true} [:vector uuid?]]
+     [:message string?]]))
 
 (def ^{:stratum 2} AgentChunk
   "Schema for agent/chunk event (streaming output)."
   (with-identity
-   [:map
-      [:event/type [:= :agent/chunk]]
-    [:event/id uuid?]
-    [:event/timestamp inst?]
-    [:event/version string?]
-    [:event/sequence-number int?]
-    [:workflow/id uuid?]
-    [:agent/id keyword?]
-    [:chunk/delta string?]              ; The chunk of text
-    [:chunk/done? {:optional true} boolean?]
-    [:message string?]]))
+    [:map
+     [:event/type [:= :agent/chunk]]
+     [:event/id uuid?]
+     [:event/timestamp inst?]
+     [:event/version string?]
+     [:event/sequence-number int?]
+     [:workflow/id uuid?]
+     [:agent/id keyword?]
+     [:chunk/delta string?]              ; The chunk of text
+     [:chunk/done? {:optional true} boolean?]
+     [:message string?]]))
 
 (def ^{:stratum 2} AgentStatus
   "Schema for agent/status event (real-time progress)."
   (with-identity
-   [:map
-      [:event/type [:= :agent/status]]
-    [:event/id uuid?]
-    [:event/timestamp inst?]
-    [:event/version string?]
-    [:event/sequence-number int?]
-    [:workflow/id uuid?]
-    [:workflow/phase {:optional true} keyword?]
-    [:agent/id keyword?]
-    [:agent/instance-id {:optional true} uuid?]
-    [:status/type [:enum :reading :thinking :generating :validating :repairing :running :waiting :communicating]]
-    [:status/detail {:optional true} string?]
-    [:status/progress-percent {:optional true} int?]
-    [:message string?]]))
+    [:map
+     [:event/type [:= :agent/status]]
+     [:event/id uuid?]
+     [:event/timestamp inst?]
+     [:event/version string?]
+     [:event/sequence-number int?]
+     [:workflow/id uuid?]
+     [:workflow/phase {:optional true} keyword?]
+     [:agent/id keyword?]
+     [:agent/instance-id {:optional true} uuid?]
+     [:status/type [:enum :reading :thinking :generating :validating :repairing :running :waiting :communicating]]
+     [:status/detail {:optional true} string?]
+     [:status/progress-percent {:optional true} int?]
+     [:message string?]]))
 
 ;; Tool-call lifecycle and phase heartbeat schemas (GROUP 1+2 foundation)
 (def ^{:stratum 2} AgentToolCallStarted
@@ -555,19 +558,19 @@
    this event marks the precise start of execution for one call so
    latency and stuck-call detection are possible."
   (with-identity
-   [:map
-      [:event/type [:= :agent/tool-call-started]]
-    [:event/id uuid?]
-    [:event/timestamp inst?]
-    [:event/version string?]
-    [:event/sequence-number int?]
-    [:workflow/id uuid?]
-    [:tool/name {:optional true} string?]
-    [:tool/names {:optional true} [:vector string?]]
-    [:tool/args-digest {:optional true} DigestSummary]
-    [:tool/call-id {:optional true} string?]
-    [:agent/id keyword?]
-    [:message string?]]))
+    [:map
+     [:event/type [:= :agent/tool-call-started]]
+     [:event/id uuid?]
+     [:event/timestamp inst?]
+     [:event/version string?]
+     [:event/sequence-number int?]
+     [:workflow/id uuid?]
+     [:tool/name {:optional true} string?]
+     [:tool/names {:optional true} [:vector string?]]
+     [:tool/args-digest {:optional true} DigestSummary]
+     [:tool/call-id {:optional true} string?]
+     [:agent/id keyword?]
+     [:message string?]]))
 
 (def ^{:stratum 2} ToolCallCompleted
   "Schema for tool/call-completed event.
@@ -575,19 +578,19 @@
    Emitted when a tool call finishes (success or failure).  Pairs with
    :agent/tool-call-started via :tool/call-id to close the latency span."
   (with-identity
-   [:map
-      [:event/type [:= :tool/call-completed]]
-    [:event/id uuid?]
-    [:event/timestamp inst?]
-    [:event/version string?]
-    [:event/sequence-number int?]
-    [:workflow/id uuid?]
-    [:tool/call-id {:optional true} string?]
-    [:tool/result-digest {:optional true} DigestSummary]
-    [:tool/duration-ms {:optional true} int?]
-    [:tool/success? {:optional true} boolean?]
-    [:tool/error {:optional true} map?]
-    [:message string?]]))
+    [:map
+     [:event/type [:= :tool/call-completed]]
+     [:event/id uuid?]
+     [:event/timestamp inst?]
+     [:event/version string?]
+     [:event/sequence-number int?]
+     [:workflow/id uuid?]
+     [:tool/call-id {:optional true} string?]
+     [:tool/result-digest {:optional true} DigestSummary]
+     [:tool/duration-ms {:optional true} int?]
+     [:tool/success? {:optional true} boolean?]
+     [:tool/error {:optional true} map?]
+     [:message string?]]))
 
 (def ^{:stratum 2} PhaseHeartbeat
   "Schema for workflow/phase-heartbeat event.
@@ -597,214 +600,214 @@
    the time elapsed since the phase became active and the gap since
    the last substantive event, enabling gap-based alerting."
   (with-identity
-   [:map
-      [:event/type [:= :workflow/phase-heartbeat]]
-    [:event/id uuid?]
-    [:event/timestamp inst?]
-    [:event/version string?]
-    [:event/sequence-number int?]
-    [:workflow/id uuid?]
-    [:phase/active-since inst?]
-    [:phase/events-emitted int?]
-    [:phase/last-event-at inst?]
-    [:phase/gap-since-last-event-ms int?]
-    [:message string?]]))
+    [:map
+     [:event/type [:= :workflow/phase-heartbeat]]
+     [:event/id uuid?]
+     [:event/timestamp inst?]
+     [:event/version string?]
+     [:event/sequence-number int?]
+     [:workflow/id uuid?]
+     [:phase/active-since inst?]
+     [:phase/events-emitted int?]
+     [:phase/last-event-at inst?]
+     [:phase/gap-since-last-event-ms int?]
+     [:message string?]]))
 
 (def ^{:stratum 2} AgentStreamStalled
   "Schema for agent/stream-stalled event."
   (with-identity
-   [:map
-      [:event/type [:= :agent/stream-stalled]]
-    [:event/id uuid?]
-    [:event/timestamp inst?]
-    [:event/version string?]
-    [:event/sequence-number int?]
-    [:workflow/id uuid?]
-    [:workflow/phase keyword?]
-    [:stream/gap-duration-ms int?]
-    [:agent/backend keyword?]
-    [:message string?]]))
+    [:map
+     [:event/type [:= :agent/stream-stalled]]
+     [:event/id uuid?]
+     [:event/timestamp inst?]
+     [:event/version string?]
+     [:event/sequence-number int?]
+     [:workflow/id uuid?]
+     [:workflow/phase keyword?]
+     [:stream/gap-duration-ms int?]
+     [:agent/backend keyword?]
+     [:message string?]]))
 
 (def ^{:stratum 2} AgentSessionCaptured
   "Schema for agent/session-captured event."
   (with-identity
-   [:map
-      [:event/type [:= :agent/session-captured]]
-    [:event/id uuid?]
-    [:event/timestamp inst?]
-    [:event/version string?]
-    [:event/sequence-number int?]
-    [:workflow/id uuid?]
-    [:workflow/phase keyword?]
-    [:agent/backend keyword?]
-    [:agent/session-id string?]
-    [:message string?]]))
+    [:map
+     [:event/type [:= :agent/session-captured]]
+     [:event/id uuid?]
+     [:event/timestamp inst?]
+     [:event/version string?]
+     [:event/sequence-number int?]
+     [:workflow/id uuid?]
+     [:workflow/phase keyword?]
+     [:agent/backend keyword?]
+     [:agent/session-id string?]
+     [:message string?]]))
 
 ;; Self-healing event schemas
 (def ^{:stratum 2} WorkaroundApplied
   "Schema for self-healing/workaround-applied event."
   (with-identity
-   [:map
-      [:event/type [:= :self-healing/workaround-applied]]
-    [:event/id uuid?]
-    [:event/timestamp inst?]
-    [:event/version string?]
-    [:event/sequence-number int?]
-    [:workflow/id uuid?]
-    [:workaround-id {:optional true} keyword?]
-    [:pattern-id keyword?]
-    [:success? boolean?]
-    [:message string?]]))
+    [:map
+     [:event/type [:= :self-healing/workaround-applied]]
+     [:event/id uuid?]
+     [:event/timestamp inst?]
+     [:event/version string?]
+     [:event/sequence-number int?]
+     [:workflow/id uuid?]
+     [:workaround-id {:optional true} keyword?]
+     [:pattern-id keyword?]
+     [:success? boolean?]
+     [:message string?]]))
 
 (def ^{:stratum 2} BackendSwitched
   "Schema for self-healing/backend-switched event."
   (with-identity
-   [:map
-      [:event/type [:= :self-healing/backend-switched]]
-    [:event/id uuid?]
-    [:event/timestamp inst?]
-    [:event/version string?]
-    [:event/sequence-number int?]
-    [:workflow/id uuid?]
-    [:from keyword?]
-    [:to keyword?]
-    [:reason string?]
-    [:cooldown-until inst?]
-    [:message string?]]))
+    [:map
+     [:event/type [:= :self-healing/backend-switched]]
+     [:event/id uuid?]
+     [:event/timestamp inst?]
+     [:event/version string?]
+     [:event/sequence-number int?]
+     [:workflow/id uuid?]
+     [:from keyword?]
+     [:to keyword?]
+     [:reason string?]
+     [:cooldown-until inst?]
+     [:message string?]]))
 
 ;; LLM event schemas
 (def ^{:stratum 2} LLMRequest
   "Schema for llm/request event."
   (with-identity
-   [:map
-      [:event/type [:= :llm/request]]
-    [:event/id uuid?]
-    [:event/timestamp inst?]
-    [:event/version string?]
-    [:event/sequence-number int?]
-    [:workflow/id uuid?]
-    [:agent/id {:optional true} keyword?]
-    [:agent/instance-id {:optional true} uuid?]
-    [:llm/model string?]
-    [:llm/prompt-tokens {:optional true} int?]
-    [:llm/request-id uuid?]
-    [:message string?]]))
+    [:map
+     [:event/type [:= :llm/request]]
+     [:event/id uuid?]
+     [:event/timestamp inst?]
+     [:event/version string?]
+     [:event/sequence-number int?]
+     [:workflow/id uuid?]
+     [:agent/id {:optional true} keyword?]
+     [:agent/instance-id {:optional true} uuid?]
+     [:llm/model string?]
+     [:llm/prompt-tokens {:optional true} int?]
+     [:llm/request-id uuid?]
+     [:message string?]]))
 
 (def ^{:stratum 2} LLMResponse
   "Schema for llm/response event."
   (with-identity
-   [:map
-      [:event/type [:= :llm/response]]
-    [:event/id uuid?]
-    [:event/timestamp inst?]
-    [:event/version string?]
-    [:event/sequence-number int?]
-    [:workflow/id uuid?]
-    [:agent/id {:optional true} keyword?]
-    [:agent/instance-id {:optional true} uuid?]
-    [:llm/model string?]
-    [:llm/request-id uuid?]
-    [:llm/completion-tokens {:optional true} int?]
-    [:llm/total-tokens {:optional true} int?]
-    [:llm/duration-ms {:optional true} int?]
-    [:llm/cost-usd {:optional true} number?]
-    [:message string?]]))
+    [:map
+     [:event/type [:= :llm/response]]
+     [:event/id uuid?]
+     [:event/timestamp inst?]
+     [:event/version string?]
+     [:event/sequence-number int?]
+     [:workflow/id uuid?]
+     [:agent/id {:optional true} keyword?]
+     [:agent/instance-id {:optional true} uuid?]
+     [:llm/model string?]
+     [:llm/request-id uuid?]
+     [:llm/completion-tokens {:optional true} int?]
+     [:llm/total-tokens {:optional true} int?]
+     [:llm/duration-ms {:optional true} int?]
+     [:llm/cost-usd {:optional true} number?]
+     [:message string?]]))
 
 ;; Dependency health event schemas
 (def ^{:stratum 2} DependencyHealthUpdated
   "Schema for dependency/health-updated event."
   (with-identity
-   [:map
-      [:event/type [:= :dependency/health-updated]]
-    [:event/id uuid?]
-    [:event/timestamp inst?]
-    [:event/version string?]
-    [:event/sequence-number int?]
-    [:workflow/id {:optional true} [:maybe uuid?]]
-    [:dependency/id keyword?]
-    [:dependency/source keyword?]
-    [:dependency/kind keyword?]
-    [:dependency/status keyword?]
-    [:dependency/failure-count int?]
-    [:dependency/window-size int?]
-    [:dependency/incident-counts map?]
-    [:dependency/vendor {:optional true} keyword?]
-    [:dependency/class {:optional true} keyword?]
-    [:dependency/retryability {:optional true} keyword?]
-    [:failure/class {:optional true} keyword?]
-    [:dependency/previous-status {:optional true} keyword?]
-    [:dependency/last-observed-at {:optional true} inst?]
-    [:dependency/last-recovered-at {:optional true} inst?]
-    [:message string?]]))
+    [:map
+     [:event/type [:= :dependency/health-updated]]
+     [:event/id uuid?]
+     [:event/timestamp inst?]
+     [:event/version string?]
+     [:event/sequence-number int?]
+     [:workflow/id {:optional true} [:maybe uuid?]]
+     [:dependency/id keyword?]
+     [:dependency/source keyword?]
+     [:dependency/kind keyword?]
+     [:dependency/status keyword?]
+     [:dependency/failure-count int?]
+     [:dependency/window-size int?]
+     [:dependency/incident-counts map?]
+     [:dependency/vendor {:optional true} keyword?]
+     [:dependency/class {:optional true} keyword?]
+     [:dependency/retryability {:optional true} keyword?]
+     [:failure/class {:optional true} keyword?]
+     [:dependency/previous-status {:optional true} keyword?]
+     [:dependency/last-observed-at {:optional true} inst?]
+     [:dependency/last-recovered-at {:optional true} inst?]
+     [:message string?]]))
 
 (def ^{:stratum 2} DependencyRecovered
   "Schema for dependency/recovered event."
   (with-identity
-   [:map
-      [:event/type [:= :dependency/recovered]]
-    [:event/id uuid?]
-    [:event/timestamp inst?]
-    [:event/version string?]
-    [:event/sequence-number int?]
-    [:workflow/id {:optional true} [:maybe uuid?]]
-    [:dependency/id keyword?]
-    [:dependency/source keyword?]
-    [:dependency/kind keyword?]
-    [:dependency/status [:= :healthy]]
-    [:dependency/failure-count int?]
-    [:dependency/window-size int?]
-    [:dependency/incident-counts map?]
-    [:dependency/vendor {:optional true} keyword?]
-    [:dependency/class {:optional true} keyword?]
-    [:dependency/retryability {:optional true} keyword?]
-    [:failure/class {:optional true} keyword?]
-    [:dependency/previous-status {:optional true} keyword?]
-    [:dependency/last-observed-at {:optional true} inst?]
-    [:dependency/last-recovered-at {:optional true} inst?]
-    [:message string?]]))
+    [:map
+     [:event/type [:= :dependency/recovered]]
+     [:event/id uuid?]
+     [:event/timestamp inst?]
+     [:event/version string?]
+     [:event/sequence-number int?]
+     [:workflow/id {:optional true} [:maybe uuid?]]
+     [:dependency/id keyword?]
+     [:dependency/source keyword?]
+     [:dependency/kind keyword?]
+     [:dependency/status [:= :healthy]]
+     [:dependency/failure-count int?]
+     [:dependency/window-size int?]
+     [:dependency/incident-counts map?]
+     [:dependency/vendor {:optional true} keyword?]
+     [:dependency/class {:optional true} keyword?]
+     [:dependency/retryability {:optional true} keyword?]
+     [:failure/class {:optional true} keyword?]
+     [:dependency/previous-status {:optional true} keyword?]
+     [:dependency/last-observed-at {:optional true} inst?]
+     [:dependency/last-recovered-at {:optional true} inst?]
+     [:message string?]]))
 
 ;; Supervision event schema
 (def ^{:stratum 2} ToolUseEvaluated
   "Schema for supervision/tool-use-evaluated event."
   (with-identity
-   [:map
-      [:event/type [:= :supervision/tool-use-evaluated]]
-    [:event/id uuid?]
-    [:event/timestamp inst?]
-    [:event/version string?]
-    [:event/sequence-number int?]
-    [:workflow/id uuid?]
-    [:tool/name string?]
-    [:supervision/decision string?]
-    [:supervision/reasoning {:optional true} string?]
-    [:supervision/meta-eval? {:optional true} boolean?]
-    [:supervision/confidence {:optional true} number?]
-    [:workflow/phase {:optional true} keyword?]
-    [:message string?]]))
+    [:map
+     [:event/type [:= :supervision/tool-use-evaluated]]
+     [:event/id uuid?]
+     [:event/timestamp inst?]
+     [:event/version string?]
+     [:event/sequence-number int?]
+     [:workflow/id uuid?]
+     [:tool/name string?]
+     [:supervision/decision string?]
+     [:supervision/reasoning {:optional true} string?]
+     [:supervision/meta-eval? {:optional true} boolean?]
+     [:supervision/confidence {:optional true} number?]
+     [:workflow/phase {:optional true} keyword?]
+     [:message string?]]))
 
 (def ^{:stratum 2} InterventionRequested
   "Schema for supervisory/intervention-requested event."
   (with-identity
-   [:map
-      [:event/type [:= :supervisory/intervention-requested]]
-    [:event/id uuid?]
-    [:event/timestamp inst?]
-    [:event/version string?]
-    [:event/sequence-number int?]
-    [:workflow/id {:optional true} [:maybe uuid?]]
-    [:intervention/id uuid?]
-    [:intervention/type keyword?]
-    [:intervention/target-type keyword?]
-    [:intervention/target-id any?]
-    [:intervention/requested-by string?]
-    [:intervention/request-source keyword?]
-    [:intervention/state keyword?]
-    [:intervention/justification {:optional true} string?]
-    [:intervention/details {:optional true} map?]
-    [:intervention/approval-required? {:optional true} boolean?]
-    [:intervention/requested-at inst?]
-    [:intervention/updated-at inst?]
-    [:message string?]]))
+    [:map
+     [:event/type [:= :supervisory/intervention-requested]]
+     [:event/id uuid?]
+     [:event/timestamp inst?]
+     [:event/version string?]
+     [:event/sequence-number int?]
+     [:workflow/id {:optional true} [:maybe uuid?]]
+     [:intervention/id uuid?]
+     [:intervention/type keyword?]
+     [:intervention/target-type keyword?]
+     [:intervention/target-id any?]
+     [:intervention/requested-by string?]
+     [:intervention/request-source keyword?]
+     [:intervention/state keyword?]
+     [:intervention/justification {:optional true} string?]
+     [:intervention/details {:optional true} map?]
+     [:intervention/approval-required? {:optional true} boolean?]
+     [:intervention/requested-at inst?]
+     [:intervention/updated-at inst?]
+     [:message string?]]))
 
 (def ^{:stratum 2} InterventionDecision
   "Schema for `:supervisory/intervention-decision` — the operator's
@@ -816,59 +819,59 @@
    carries only the id being decided, the verdict, who decided, and an
    optional reason recorded on a rejection."
   (with-identity
-   [:map
-    [:event/type [:= :supervisory/intervention-decision]]
-    [:event/id uuid?]
-    [:event/timestamp inst?]
-    [:event/version string?]
-    [:event/sequence-number int?]
-    [:workflow/id {:optional true} [:maybe uuid?]]
-    [:intervention/id uuid?]
-    [:intervention/decision [:enum :approve :reject]]
-    [:intervention/decided-by string?]
-    [:intervention/reason {:optional true} string?]
-    [:message {:optional true} string?]]))
+    [:map
+     [:event/type [:= :supervisory/intervention-decision]]
+     [:event/id uuid?]
+     [:event/timestamp inst?]
+     [:event/version string?]
+     [:event/sequence-number int?]
+     [:workflow/id {:optional true} [:maybe uuid?]]
+     [:intervention/id uuid?]
+     [:intervention/decision [:enum :approve :reject]]
+     [:intervention/decided-by string?]
+     [:intervention/reason {:optional true} string?]
+     [:message {:optional true} string?]]))
 
 (def ^{:stratum 2} InterventionStateChanged
   "Schema for supervisory/intervention-state-changed event."
   (with-identity
-   [:map
-      [:event/type [:= :supervisory/intervention-state-changed]]
-    [:event/id uuid?]
-    [:event/timestamp inst?]
-    [:event/version string?]
-    [:event/sequence-number int?]
-    [:workflow/id {:optional true} [:maybe uuid?]]
-    [:intervention/id uuid?]
-    [:intervention/state keyword?]
-    [:intervention/from-state {:optional true} keyword?]
-    [:intervention/type {:optional true} keyword?]
-    [:intervention/target-type {:optional true} keyword?]
-    [:intervention/target-id {:optional true} any?]
-    [:intervention/requested-by {:optional true} string?]
-    [:intervention/request-source {:optional true} keyword?]
-    [:intervention/justification {:optional true} string?]
-    [:intervention/details {:optional true} map?]
-    [:intervention/reason {:optional true} string?]
-    [:intervention/outcome {:optional true} any?]
-    [:intervention/approval-required? {:optional true} boolean?]
-    [:intervention/requested-at {:optional true} inst?]
-    [:intervention/updated-at {:optional true} inst?]
-    [:message string?]]))
+    [:map
+     [:event/type [:= :supervisory/intervention-state-changed]]
+     [:event/id uuid?]
+     [:event/timestamp inst?]
+     [:event/version string?]
+     [:event/sequence-number int?]
+     [:workflow/id {:optional true} [:maybe uuid?]]
+     [:intervention/id uuid?]
+     [:intervention/state keyword?]
+     [:intervention/from-state {:optional true} keyword?]
+     [:intervention/type {:optional true} keyword?]
+     [:intervention/target-type {:optional true} keyword?]
+     [:intervention/target-id {:optional true} any?]
+     [:intervention/requested-by {:optional true} string?]
+     [:intervention/request-source {:optional true} keyword?]
+     [:intervention/justification {:optional true} string?]
+     [:intervention/details {:optional true} map?]
+     [:intervention/reason {:optional true} string?]
+     [:intervention/outcome {:optional true} any?]
+     [:intervention/approval-required? {:optional true} boolean?]
+     [:intervention/requested-at {:optional true} inst?]
+     [:intervention/updated-at {:optional true} inst?]
+     [:message string?]]))
 
 (def ^{:stratum 2} OperatorInterventionAnomaly
   "Schema for confidential operator-consumer anomaly events."
   (with-identity
-   [:map
-    [:event/type [:= :operator/intervention-anomaly]]
-    [:event/id uuid?]
-    [:event/timestamp inst?]
-    [:event/version string?]
-    [:event/sequence-number int?]
-    [:workflow/id {:optional true} [:maybe uuid?]]
-    [:source/file string?]
-    [:anomaly map?]
-    [:message string?]]))
+    [:map
+     [:event/type [:= :operator/intervention-anomaly]]
+     [:event/id uuid?]
+     [:event/timestamp inst?]
+     [:event/version string?]
+     [:event/sequence-number int?]
+     [:workflow/id {:optional true} [:maybe uuid?]]
+     [:source/file string?]
+     [:anomaly map?]
+     [:message string?]]))
 
 ;; Routing trigger event schemas (N5-delta-4 §4.2)
 ;;
@@ -904,18 +907,18 @@
    not workflow-scoped, so the value carries no information. Schema
    models that shape rather than dropping the key entirely."
   (with-identity
-   [:map
-    [:event/type [:= :pr-monitor/review-comments-arrived]]
-    [:event/id uuid?]
-    [:event/timestamp inst?]
-    [:event/version string?]
-    [:event/sequence-number int?]
-    [:workflow/id {:optional true} [:maybe uuid?]]
-    [:pr/repo string?]
-    [:pr/number int?]
-    [:comments/count int?]
-    [:comments/agent-session-id {:optional true} [:maybe uuid?]]
-    [:message string?]]))
+    [:map
+     [:event/type [:= :pr-monitor/review-comments-arrived]]
+     [:event/id uuid?]
+     [:event/timestamp inst?]
+     [:event/version string?]
+     [:event/sequence-number int?]
+     [:workflow/id {:optional true} [:maybe uuid?]]
+     [:pr/repo string?]
+     [:pr/number int?]
+     [:comments/count int?]
+     [:comments/agent-session-id {:optional true} [:maybe uuid?]]
+     [:message string?]]))
 
 (def ^{:stratum 2} PrMonitorCiFailed
   "Schema for `:pr-monitor/ci-failed` event (N5-delta-4 §4.2.2).
@@ -928,18 +931,18 @@
 
    `:workflow/id` — see PrMonitorReviewCommentsArrived docstring."
   (with-identity
-   [:map
-    [:event/type [:= :pr-monitor/ci-failed]]
-    [:event/id uuid?]
-    [:event/timestamp inst?]
-    [:event/version string?]
-    [:event/sequence-number int?]
-    [:workflow/id {:optional true} [:maybe uuid?]]
-    [:pr/repo string?]
-    [:pr/number int?]
-    [:ci/check-name string?]
-    [:ci/conclusion keyword?]
-    [:message string?]]))
+    [:map
+     [:event/type [:= :pr-monitor/ci-failed]]
+     [:event/id uuid?]
+     [:event/timestamp inst?]
+     [:event/version string?]
+     [:event/sequence-number int?]
+     [:workflow/id {:optional true} [:maybe uuid?]]
+     [:pr/repo string?]
+     [:pr/number int?]
+     [:ci/check-name string?]
+     [:ci/conclusion keyword?]
+     [:message string?]]))
 
 (def ^{:stratum 2} StandardsReviewPosted
   "Schema for `:standards-review/posted` event (N5-delta-4 §4.2.3).
@@ -952,18 +955,18 @@
 
    `:workflow/id` — see PrMonitorReviewCommentsArrived docstring."
   (with-identity
-   [:map
-    [:event/type [:= :standards-review/posted]]
-    [:event/id uuid?]
-    [:event/timestamp inst?]
-    [:event/version string?]
-    [:event/sequence-number int?]
-    [:workflow/id {:optional true} [:maybe uuid?]]
-    [:pr/repo string?]
-    [:pr/number int?]
-    [:affected/workflow-run-id {:optional true} [:maybe uuid?]]
-    [:review/severity keyword?]
-    [:message string?]]))
+    [:map
+     [:event/type [:= :standards-review/posted]]
+     [:event/id uuid?]
+     [:event/timestamp inst?]
+     [:event/version string?]
+     [:event/sequence-number int?]
+     [:workflow/id {:optional true} [:maybe uuid?]]
+     [:pr/repo string?]
+     [:pr/number int?]
+     [:affected/workflow-run-id {:optional true} [:maybe uuid?]]
+     [:review/severity keyword?]
+     [:message string?]]))
 
 ;; Automation-edge correlator emission (N5-delta-4 §4.1)
 ;;
@@ -982,12 +985,12 @@
    correlator is the sole producer; consumers (Rust core, native app) dedup
    on the entity's `:edge/id` so re-emission on replay is safe."
   (with-identity
-   [:map
-    [:event/type [:= :supervisory/automation-edge-upserted]]
-    [:event/id uuid?]
-    [:event/timestamp inst?]
-    [:event/version string?]
-    [:event/sequence-number int?]
+    [:map
+     [:event/type [:= :supervisory/automation-edge-upserted]]
+     [:event/id uuid?]
+     [:event/timestamp inst?]
+     [:event/version string?]
+     [:event/sequence-number int?]
     ;; `:workflow/id` is :optional/:maybe — its presence on the envelope
     ;; tracks the edge's correlation state, not the originating trigger
     ;; kind:
@@ -1003,40 +1006,40 @@
     ;;   entity; the producer threads that value into `create-envelope`
     ;;   so the envelope's `:workflow/id` is populated for downstream
     ;;   workflow-scoped filters.
-    [:workflow/id {:optional true} [:maybe uuid?]]
-    [:supervisory/entity map?]
-    [:message string?]]))
+     [:workflow/id {:optional true} [:maybe uuid?]]
+     [:supervisory/entity map?]
+     [:message string?]]))
 
 ;; OCI container event schemas
 (def ^{:stratum 2} ContainerStarted
   "Schema for oci/container-started event."
   (with-identity
-   [:map
-      [:event/type [:= :oci/container-started]]
-    [:event/id uuid?]
-    [:event/timestamp inst?]
-    [:event/version string?]
-    [:event/sequence-number int?]
-    [:workflow/id uuid?]
-    [:oci/container-id string?]
-    [:oci/image-digest {:optional true} string?]
-    [:oci/trust-level {:optional true} [:enum :untrusted :trusted :privileged]]
-    [:message string?]]))
+    [:map
+     [:event/type [:= :oci/container-started]]
+     [:event/id uuid?]
+     [:event/timestamp inst?]
+     [:event/version string?]
+     [:event/sequence-number int?]
+     [:workflow/id uuid?]
+     [:oci/container-id string?]
+     [:oci/image-digest {:optional true} string?]
+     [:oci/trust-level {:optional true} [:enum :untrusted :trusted :privileged]]
+     [:message string?]]))
 
 (def ^{:stratum 2} ContainerCompleted
   "Schema for oci/container-completed event."
   (with-identity
-   [:map
-      [:event/type [:= :oci/container-completed]]
-    [:event/id uuid?]
-    [:event/timestamp inst?]
-    [:event/version string?]
-    [:event/sequence-number int?]
-    [:workflow/id uuid?]
-    [:oci/container-id string?]
-    [:oci/exit-code int?]
-    [:oci/duration-ms {:optional true} int?]
-    [:message string?]]))
+    [:map
+     [:event/type [:= :oci/container-completed]]
+     [:event/id uuid?]
+     [:event/timestamp inst?]
+     [:event/version string?]
+     [:event/sequence-number int?]
+     [:workflow/id uuid?]
+     [:oci/container-id string?]
+     [:oci/exit-code int?]
+     [:oci/duration-ms {:optional true} int?]
+     [:message string?]]))
 
 ;; Reliability metric event schemas (RN-03, N3 §3.17)
 ;;
@@ -1054,19 +1057,19 @@
    range-constrained.  `:sli/tier` and `:sli/dimensions` are optional;
    single-tier deployments omit them."
   (with-identity
-   [:map
-    [:event/type [:= :reliability/sli-computed]]
-    [:event/id uuid?]
-    [:event/timestamp inst?]
-    [:event/version string?]
-    [:event/sequence-number int?]
-    [:workflow/id {:optional true} [:maybe uuid?]]
-    [:sli/name keyword?]
-    [:sli/value number?]
-    [:sli/window keyword?]
-    [:sli/tier {:optional true} keyword?]
-    [:sli/dimensions {:optional true} map?]
-    [:message string?]]))
+    [:map
+     [:event/type [:= :reliability/sli-computed]]
+     [:event/id uuid?]
+     [:event/timestamp inst?]
+     [:event/version string?]
+     [:event/sequence-number int?]
+     [:workflow/id {:optional true} [:maybe uuid?]]
+     [:sli/name keyword?]
+     [:sli/value number?]
+     [:sli/window keyword?]
+     [:sli/tier {:optional true} keyword?]
+     [:sli/dimensions {:optional true} map?]
+     [:message string?]]))
 
 (def ^{:stratum 2} SloBreach
   "Schema for :reliability/slo-breach event.
@@ -1077,19 +1080,19 @@
    native units (a ratio for rate-based SLIs, an absolute measure such as
    latency ms for others), so they are not range-constrained."
   (with-identity
-   [:map
-    [:event/type [:= :reliability/slo-breach]]
-    [:event/id uuid?]
-    [:event/timestamp inst?]
-    [:event/version string?]
-    [:event/sequence-number int?]
-    [:workflow/id {:optional true} [:maybe uuid?]]
-    [:slo/sli-name keyword?]
-    [:slo/target number?]
-    [:slo/actual number?]
-    [:slo/tier keyword?]
-    [:slo/window keyword?]
-    [:message string?]]))
+    [:map
+     [:event/type [:= :reliability/slo-breach]]
+     [:event/id uuid?]
+     [:event/timestamp inst?]
+     [:event/version string?]
+     [:event/sequence-number int?]
+     [:workflow/id {:optional true} [:maybe uuid?]]
+     [:slo/sli-name keyword?]
+     [:slo/target number?]
+     [:slo/actual number?]
+     [:slo/tier keyword?]
+     [:slo/window keyword?]
+     [:message string?]]))
 
 (def ^{:stratum 2} ErrorBudgetUpdate
   "Schema for :reliability/error-budget-update event.
@@ -1098,21 +1101,21 @@
    closes.  `:budget/remaining` is a ratio [0.0, 1.0]; `:budget/burn-rate`
    is a dimensionless multiplier (>1 = burning faster than replenished)."
   (with-identity
-   [:map
-    [:event/type [:= :reliability/error-budget-update]]
-    [:event/id uuid?]
-    [:event/timestamp inst?]
-    [:event/version string?]
-    [:event/sequence-number int?]
-    [:workflow/id {:optional true} [:maybe uuid?]]
-    [:budget/tier keyword?]
-    [:budget/sli keyword?]
+    [:map
+     [:event/type [:= :reliability/error-budget-update]]
+     [:event/id uuid?]
+     [:event/timestamp inst?]
+     [:event/version string?]
+     [:event/sequence-number int?]
+     [:workflow/id {:optional true} [:maybe uuid?]]
+     [:budget/tier keyword?]
+     [:budget/sli keyword?]
     ;; ratio in [0.0, 1.0]; burn-rate is a non-negative multiplier
     ;; (>1 = burning faster than replenished, 0 = not burning)
-    [:budget/remaining [:and number? [:>= 0] [:<= 1]]]
-    [:budget/burn-rate [:and number? [:>= 0]]]
-    [:budget/window keyword?]
-    [:message string?]]))
+     [:budget/remaining [:and number? [:>= 0] [:<= 1]]]
+     [:budget/burn-rate [:and number? [:>= 0]]]
+     [:budget/window keyword?]
+     [:message string?]]))
 
 (def ^{:stratum 2} DegradationModeChanged
   "Schema for :reliability/degradation-mode-changed event.
@@ -1121,17 +1124,17 @@
    N1 §5.5.5.  `:degradation/trigger` is a human-readable string
    describing the condition that caused the transition."
   (with-identity
-   [:map
-    [:event/type [:= :reliability/degradation-mode-changed]]
-    [:event/id uuid?]
-    [:event/timestamp inst?]
-    [:event/version string?]
-    [:event/sequence-number int?]
-    [:workflow/id {:optional true} [:maybe uuid?]]
-    [:degradation/from keyword?]
-    [:degradation/to keyword?]
-    [:degradation/trigger string?]
-    [:message string?]]))
+    [:map
+     [:event/type [:= :reliability/degradation-mode-changed]]
+     [:event/id uuid?]
+     [:event/timestamp inst?]
+     [:event/version string?]
+     [:event/sequence-number int?]
+     [:workflow/id {:optional true} [:maybe uuid?]]
+     [:degradation/from keyword?]
+     [:degradation/to keyword?]
+     [:degradation/trigger string?]
+     [:message string?]]))
 
 ;; Repository intelligence event schemas (RN-19/20)
 ;;
@@ -1148,21 +1151,21 @@
    `:index/measured-at` is optional (defaults to envelope timestamp
    when absent)."
   (with-identity
-   [:map
-    [:event/type [:= :repo-index/quality-measured]]
-    [:event/id uuid?]
-    [:event/timestamp inst?]
-    [:event/version string?]
-    [:event/sequence-number int?]
-    [:workflow/id {:optional true} [:maybe uuid?]]
-    [:index/id string?]
+    [:map
+     [:event/type [:= :repo-index/quality-measured]]
+     [:event/id uuid?]
+     [:event/timestamp inst?]
+     [:event/version string?]
+     [:event/sequence-number int?]
+     [:workflow/id {:optional true} [:maybe uuid?]]
+     [:index/id string?]
     ;; quality and coverage are ratios in [0.0, 1.0]; staleness is a
     ;; non-negative elapsed-ms value
-    [:index/quality-score [:and number? [:>= 0] [:<= 1]]]
-    [:index/coverage [:and number? [:>= 0] [:<= 1]]]
-    [:index/staleness-ms [:and int? [:>= 0]]]
-    [:index/measured-at {:optional true} inst?]
-    [:message string?]]))
+     [:index/quality-score [:and number? [:>= 0] [:<= 1]]]
+     [:index/coverage [:and number? [:>= 0] [:<= 1]]]
+     [:index/staleness-ms [:and int? [:>= 0]]]
+     [:index/measured-at {:optional true} inst?]
+     [:message string?]]))
 
 (def ^{:stratum 2} RepoIndexCoverageChanged
   "Schema for :repo-index/coverage-changed event.
@@ -1172,19 +1175,19 @@
    `:index/changed-files` is the count of files whose index state
    changed in this transition; optional (omit when not computable)."
   (with-identity
-   [:map
-    [:event/type [:= :repo-index/coverage-changed]]
-    [:event/id uuid?]
-    [:event/timestamp inst?]
-    [:event/version string?]
-    [:event/sequence-number int?]
-    [:workflow/id {:optional true} [:maybe uuid?]]
-    [:index/id string?]
+    [:map
+     [:event/type [:= :repo-index/coverage-changed]]
+     [:event/id uuid?]
+     [:event/timestamp inst?]
+     [:event/version string?]
+     [:event/sequence-number int?]
+     [:workflow/id {:optional true} [:maybe uuid?]]
+     [:index/id string?]
     ;; coverage ratios in [0.0, 1.0]; changed-files is a non-negative count
-    [:index/previous-coverage [:and number? [:>= 0] [:<= 1]]]
-    [:index/coverage [:and number? [:>= 0] [:<= 1]]]
-    [:index/changed-files {:optional true} [:and int? [:>= 0]]]
-    [:message string?]]))
+     [:index/previous-coverage [:and number? [:>= 0] [:<= 1]]]
+     [:index/coverage [:and number? [:>= 0] [:<= 1]]]
+     [:index/changed-files {:optional true} [:and int? [:>= 0]]]
+     [:message string?]]))
 
 ;; ----------------------------------------------------------------------------
 ;; Typed handoff acts
@@ -1204,19 +1207,19 @@
    another. `:message/type` is an open keyword — known values `:clarification-request`,
    `:clarification-response`, `:inform`, `:ack`; consumers MUST tolerate others."
   (with-identity
-   [:map
-    [:event/type [:= :agent/message-sent]]
-    [:event/id uuid?]
-    [:event/timestamp inst?]
-    [:event/version string?]
-    [:event/sequence-number int?]
-    [:workflow/id {:optional true} [:maybe uuid?]]
-    [:from-agent/id keyword?]
-    [:from-agent/instance-id {:optional true} uuid?]
-    [:to-agent/id keyword?]
-    [:message/type {:optional true} keyword?]
-    [:message/content {:optional true} string?]
-    [:message string?]]))
+    [:map
+     [:event/type [:= :agent/message-sent]]
+     [:event/id uuid?]
+     [:event/timestamp inst?]
+     [:event/version string?]
+     [:event/sequence-number int?]
+     [:workflow/id {:optional true} [:maybe uuid?]]
+     [:from-agent/id keyword?]
+     [:from-agent/instance-id {:optional true} uuid?]
+     [:to-agent/id keyword?]
+     [:message/type {:optional true} keyword?]
+     [:message/content {:optional true} string?]
+     [:message string?]]))
 
 (def ^{:stratum 2} AgentMessageReceived
   "Schema for `:agent/message-received` event (N3 §3.7).
@@ -1224,19 +1227,19 @@
    Emitted by `core/inter-agent-message-received`. See AgentMessageSent for the
    `:message/type` vocabulary note."
   (with-identity
-   [:map
-    [:event/type [:= :agent/message-received]]
-    [:event/id uuid?]
-    [:event/timestamp inst?]
-    [:event/version string?]
-    [:event/sequence-number int?]
-    [:workflow/id {:optional true} [:maybe uuid?]]
-    [:from-agent/id keyword?]
-    [:from-agent/instance-id {:optional true} uuid?]
-    [:to-agent/id keyword?]
-    [:message/type {:optional true} keyword?]
-    [:message/content {:optional true} string?]
-    [:message string?]]))
+    [:map
+     [:event/type [:= :agent/message-received]]
+     [:event/id uuid?]
+     [:event/timestamp inst?]
+     [:event/version string?]
+     [:event/sequence-number int?]
+     [:workflow/id {:optional true} [:maybe uuid?]]
+     [:from-agent/id keyword?]
+     [:from-agent/instance-id {:optional true} uuid?]
+     [:to-agent/id keyword?]
+     [:message/type {:optional true} keyword?]
+     [:message/content {:optional true} string?]
+     [:message string?]]))
 
 (def ^{:stratum 2} MetaLoopHaltRequested
   "Schema for `:meta-loop/halt-requested` event.
@@ -1247,18 +1250,18 @@
    this event makes the refusal first-class on the stream with a machine-readable
    cause (`:halt/reason-code`) alongside the halting agent and its free-text detail."
   (with-identity
-   [:map
-    [:event/type [:= :meta-loop/halt-requested]]
-    [:event/id uuid?]
-    [:event/timestamp inst?]
-    [:event/version string?]
-    [:event/sequence-number int?]
-    [:workflow/id uuid?]
-    [:workflow/phase {:optional true} keyword?]
-    [:halt/halting-agent keyword?]
-    [:halt/reason-code RefusalReason]
-    [:halt/detail {:optional true} string?]
-    [:message string?]]))
+    [:map
+     [:event/type [:= :meta-loop/halt-requested]]
+     [:event/id uuid?]
+     [:event/timestamp inst?]
+     [:event/version string?]
+     [:event/sequence-number int?]
+     [:workflow/id uuid?]
+     [:workflow/phase {:optional true} keyword?]
+     [:halt/halting-agent keyword?]
+     [:halt/reason-code RefusalReason]
+     [:halt/detail {:optional true} string?]
+     [:message string?]]))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

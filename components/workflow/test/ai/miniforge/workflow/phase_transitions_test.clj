@@ -127,7 +127,7 @@
    :failed via a sentinel key the assertions check for."
   [ctx]
   (assoc ctx :execution/status :failed
-             :test/transition-to-failed-called? true))
+         :test/transition-to-failed-called? true))
 
 ;; -------------------------------------------------------------------------- max-redirects guard semantics
 (deftest ^{:stratum 0} max-redirects-is-finite-and-positive

@@ -17,12 +17,12 @@
 
 (defn- ^{:stratum 0} admit! [stage defer! dispatch launch!]
   (try+ (dispatch launch!)
-    (catch Error error
-      (case @stage
-        ::submitted (defer! error)
-        ::starting nil
-        (reset! stage error))
-      (throw+ error))))
+        (catch Error error
+          (case @stage
+            ::submitted (defer! error)
+            ::starting nil
+            (reset! stage error))
+          (throw+ error))))
 
 (defn- ^{:stratum 0} with-permit! [stage prepared permit!]
   (let [owned (volatile! nil)

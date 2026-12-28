@@ -10,7 +10,7 @@
 
 (defn ^{:stratum 0} readiness! [runtime input]
   (anomaly/let-ok [ready (admission/readiness! runtime input)
-                  observed (ownership/observe! (:context ready) (dissoc input :effect/id))]
+                   observed (ownership/observe! (:context ready) (dissoc input :effect/id))]
     (if (= :present (:load/resource-state observed))
       (assoc ready :ownership/observation observed)
       (assoc-in (admission/refused) [:anomaly/data :load/observation] observed))))

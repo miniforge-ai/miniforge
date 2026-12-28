@@ -1,92 +1,159 @@
 ;; Reliability Nines — RN-13: Success Predicates
 ;; Tier 4 (Execution Contracts) — depends on RN-01, RN-06
 ;; No downstream blocks
+;;
+;; Version 2.0.0 follows N2 §13.6.5. Version 1.0.0 listed predicate types
+;; N2 does not define (:schema-valid, :metric-threshold, :composite), let
+;; :custom-fn run a form taken from the predicate, and wired evaluation into
+;; dag-executor's run-scheduler, which no production code calls. This
+;; version keeps N2's six types, resolves :custom-fn by name from a
+;; registry of functions, and evaluates the predicate where the workflow
+;; DAG turns a sub-workflow result into a task result.
 
-{:spec/title "RN-13: Configurable Success Predicates for DAG Nodes"
- :version "1.0.0"
- :type :feature
- :priority :medium
+{:spec/title "RN-13: N2 §13.6.5 success predicates for workflow DAG tasks"
+ :version "2.0.0"
 
  :spec/description
- "Add configurable success predicates to DAG nodes per N2 §13.6.5. Currently
-  nodes succeed/fail based on exception or result/ok? only. Add 6 predicate
-  types: :exit-code, :output-contains, :schema-valid, :metric-threshold,
-  :custom-fn, :composite.
+ "Implement N2 §13.6.5 success predicates for the tasks the workflow DAG
+  runs. A task that declares :cap/success-predicate counts as completed
+  only when its sub-workflow succeeded and the predicate passed.
 
-  Current state: Binary success/failure based on exception.
-  Target state: Configurable success criteria per node."
+  1. Predicate shape and evaluation, in dag-executor (a new namespace,
+     exported through dag-executor's interface). A predicate is
+     {:predicate/type keyword :predicate/args map
+      :predicate/description string}; all three keys are required. The
+     types and their args are exactly N2 §13.6.5's:
+       :output-contains {:key path :value any}: passes when the value at
+         path in the task output equals :value. A keyword :key is a
+         one-element path.
+       :exit-code {:expected int}: passes when the exit code equals
+         :expected.
+       :artifact-exists {:artifact-type keyword}: passes when the task
+         produced an artifact of that type.
+       :file-changed {:paths [string]}: passes when at least one listed
+         path was changed.
+       :test-passed {:suite keyword}: passes when the named suite's test
+         result passed.
+       :custom-fn {:fn-ref keyword}: passes when the registered function
+         named by :fn-ref returns truthy.
+     The evaluator takes the predicate and an evaluation input map the
+     caller builds: {:output map, :exit-code int or nil, :artifact-types
+     set of keywords, :changed-files set of repo-relative paths,
+     :test-results map of suite keyword to {:passed? boolean}}. It
+     returns an evaluation record {:predicate/definition the predicate,
+     :predicate/actual the input value it compared, :predicate/passed?
+     boolean}, plus :predicate/reason when the predicate failed. A
+     predicate whose input value is absent fails. An invalid predicate
+     (a missing required key, an unknown type, args of the wrong shape)
+     fails with a reason. The evaluator never throws for either.
+
+  2. :custom-fn. The caller passes a registry of predicate functions, a
+     map from qualified keyword to a function of the evaluation input.
+     :fn-ref is looked up in that map and nowhere else. No form, string
+     or symbol taken from a predicate is evaluated, read as code, or
+     resolved with resolve or requiring-resolve. A :fn-ref the registry
+     does not hold fails the predicate with a reason that names it. A
+     registered function that throws fails the predicate, with the
+     exception message as the reason.
+
+  3. Producers. A sub-workflow result does not hold every input today.
+     record-phase-artifacts (workflow execution_lifecycle.clj) keeps
+     only :status, :environment-id, :summary and :metrics of each phase
+     result, so :execution/artifacts has no :artifact/type and no file
+     paths. Implement's stored artifact (implement_result.clj
+     lightweight-curated-artifact, under the phase result's :artifact)
+     has :code/file-paths but no :artifact/type. Verify's stored result
+     has [:result :output :verify/tests-passed?] and test counts in
+     [:result :metrics], but not the test process's exit code: the two
+     test runners in verify.clj, run-tests! on the host and
+     run-tests-in-capsule! through an executor, each read it, and
+     parse-test-output (verify/output.clj) keeps it in its results only
+     for a run it could not count or read, never for one that passed.
+     So:
+     implement's stored artifact gets :artifact/type :code;
+     record-phase-artifacts also keeps the :artifact/type and
+     :code/file-paths of the phase result's :artifact, so the paths of
+     every implement round stay in :execution/artifacts
+     (:execution/phase-results keeps only each phase's latest round);
+     both test runners keep the exit code of a test process that exited
+     in their results, whatever parse-test-output reads; and verify puts
+     it in its result's :metrics under :exit-code.
+
+  4. Wiring, in the workflow component. A plan task's :task/capabilities
+     map is carried into its DAG task; dag_plan.clj plan-task->dag-task
+     drops it today. In dag_task_execution.clj, where a sub-workflow
+     result becomes the DAG task's result, a task whose sub-workflow
+     succeeded and whose :task/capabilities holds :cap/success-predicate
+     has the predicate evaluated first. The evaluation input comes from
+     the sub-workflow result: :output is the DAG task result data;
+     :artifact-types are the :artifact/type values in the run's
+     :execution/artifacts; :changed-files are the :code/file-paths of
+     those entries, together; :test-results holds :verify as {:passed?
+     the value at [:execution/phase-results :verify :result :output
+     :verify/tests-passed?]}; :exit-code is the value at
+     [:execution/phase-results :verify :result :metrics :exit-code]. An
+     input whose source is absent is left out, so a predicate on it fails.
+     The predicate-function registry is the run option
+     :dag/predicate-fns, read from [:execution/opts :dag/predicate-fns]
+     of the context the DAG task runs with (create-context keeps run
+     options there, as it does :repo-path); with none, every :custom-fn
+     predicate fails as unknown. A failed predicate makes the task a dag/err with
+     code :success-predicate-failed although the sub-workflow succeeded.
+
+  5. Evidence. The evaluation record goes on the task's result data under
+     :task/success-predicate-result: the dag/ok data when the predicate
+     passed, the dag/err data when it failed. The :dag/task-completed and
+     :dag/task-failed events then carry it in :dag/result.
+
+  A task with no :cap/success-predicate behaves as it does today."
 
  :spec/intent
  {:type :feature
-  :scope ["components/dag-executor/src/ai/miniforge/dag_executor"]}
+  :scope ["components/dag-executor/src/ai/miniforge/dag_executor/"
+          "components/dag-executor/test/ai/miniforge/dag_executor/"
+          "components/workflow/src/ai/miniforge/workflow/dag_plan.clj"
+          "components/workflow/src/ai/miniforge/workflow/dag_task_execution.clj"
+          "components/workflow/src/ai/miniforge/workflow/execution_lifecycle.clj"
+          "components/workflow/test/ai/miniforge/workflow/"
+          "components/phase-software-factory/src/ai/miniforge/phase_software_factory/implement_result.clj"
+          "components/phase-software-factory/src/ai/miniforge/phase_software_factory/verify.clj"
+          "components/phase-software-factory/test/ai/miniforge/phase_software_factory/"]}
 
  :normative-refs
  {:primary "N2 §13.6.5 — Success Predicates"
-  :secondary ["N2 §13.6.1 — Capability Contract"]}
+  :secondary ["N2 §13.6.1 — Capability Contract Schema"]}
 
  :gap-analysis-ref "gap-analysis-reliability-nines.md #9"
  :dag/id :rn-13
  :dag/depends-on [:rn-01 :rn-06]
  :dag/blocks []
 
- :implementation
- {:step-1-schema
-  {:title "Define success predicate schema"
-   :files-to-create
-   ["components/dag-executor/src/ai/miniforge/dag_executor/predicates.clj"]
-   :changes
-   ["SuccessPredicate Malli schema: {:predicate/type keyword :predicate/config map}"
-    "6 predicate types with config schemas"
-    "evaluate-predicate multimethod dispatching on :predicate/type"]}
-
-  :step-2-predicates
-  {:title "Implement 6 predicate types"
-   :changes
-   [":exit-code — check return code against expected value"
-    ":output-contains — regex/string match against output"
-    ":schema-valid — Malli schema validation of result"
-    ":metric-threshold — numeric comparison (latency, size, etc.)"
-    ":custom-fn — user-provided predicate function"
-    ":composite — AND/OR combination of other predicates"]}
-
-  :step-3-wire
-  {:title "Wire into node completion evaluation"
-   :files-to-modify
-   ["components/dag-executor/src/ai/miniforge/dag_executor/state.clj"
-    "components/dag-executor/src/ai/miniforge/dag_executor/core.clj"]
-   :changes
-   ["Add :cap/success-predicate to task state"
-    "After node execution: evaluate predicate if present"
-    "Predicate failure → node failure (not exception-based)"
-    "Record predicate result in evidence"]}}
-
  :spec/constraints
- ["No predicate = existing behavior (exception-based success)"
-  ":custom-fn predicates MUST be sandboxed (no side effects)"
-  ":composite predicates MUST support AND and OR"
-  "Predicate evaluation MUST be synchronous"
-  "Follow Polylith interface-only deps"]
-
- :testing-strategy
- {:unit-tests
-  ["Each of 6 predicate types with pass/fail cases"
-   "Composite AND: all must pass"
-   "Composite OR: any can pass"
-   "Missing predicate: fall back to exception-based"
-   "Predicate failure produces structured violation"]
-  :integration-tests
-  ["Node with :schema-valid predicate → validates output"
-   "Node with :metric-threshold → fails on slow execution"]}
+ ["Only the six predicate types N2 §13.6.5 defines, with its argument keys"
+  "No eval, read-string of code, resolve or requiring-resolve on anything taken from a predicate; :custom-fn looks up a registered function by name"
+  "The evaluator is pure and never throws; an invalid or unsatisfiable predicate is a failed evaluation record"
+  "A task with no :cap/success-predicate keeps today's completion behaviour"
+  "Follow Polylith interface-only deps: the workflow component calls the evaluator through dag-executor's interface"]
 
  :spec/acceptance-criteria
- [{:criterion "6 predicate types implemented"
-   :verification "Each type tested with pass and fail cases"}
-  {:criterion "Backward compatible"
-   :verification "Nodes without predicates behave as before"}
-  {:criterion "Composite predicates"
-   :verification "AND/OR composition works correctly"}
-  {:criterion "Structured failure on predicate violation"
-   :verification "Failure includes predicate type and details"}]
+ ["Each of the six predicate types has a test where it passes and a test where it fails, against an evaluation input built in the test"
+  "A predicate missing :predicate/description, or with an unknown :predicate/type, returns a failed record with a :predicate/reason and does not throw"
+  "A :custom-fn predicate whose :fn-ref is not in the registry fails with a reason naming the :fn-ref, and one whose registered function throws fails with the exception message"
+  "A predicate whose :custom-fn :fn-ref is a symbol or a list form does not cause any code to be evaluated or resolved"
+  "A workflow DAG task whose sub-workflow succeeds and whose :cap/success-predicate fails ends as a dag/err with code :success-predicate-failed, and its error data holds the evaluation record"
+  "A workflow DAG task whose predicate passes ends as dag/ok with the evaluation record under :task/success-predicate-result"
+  "A plan task's :task/capabilities reaches the DAG task that plan-task->dag-task builds"
+  "A workflow DAG task with no :cap/success-predicate gets the same result it gets on main"
+  "Verify's stored result holds :exit-code in its :metrics: 0 after a test run that passed, and the process's exit code after one that failed, for a run through run-tests! and for one through run-tests-in-capsule!"
+  "A :custom-fn predicate passes when its function is supplied in the runner options under :dag/predicate-fns and the context is built by create-context"
+  "A wiring test builds the sub-workflow result with process-phase-result from implement and verify phase results of the shapes those phases store, and :artifact-exists {:artifact-type :code}, :file-changed on a path implement wrote, :exit-code {:expected 0} and :test-passed {:suite :verify} each pass on it"]
 
- :estimated-effort "3-5 days"
- :workflow/type :simple}
+ :spec/priority
+ {:tier :medium
+  :axes #{:correctness}
+  :theme :reliability-taxonomy
+  :rationale "N2 §13.6.5 requires the executor to judge a task by its declared predicate; today a DAG task counts as done whenever its sub-workflow succeeds."
+  :blocks []
+  :blocked-by []}
+
+ :spec/workflow-type :canonical-sdlc}

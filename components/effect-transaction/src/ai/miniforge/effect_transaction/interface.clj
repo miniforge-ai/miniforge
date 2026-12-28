@@ -26,6 +26,7 @@
    [ai.miniforge.effect-transaction.envelope-signature :as envelope-signature]
    [ai.miniforge.effect-transaction.guarded-commit :as guarded]
    [ai.miniforge.effect-transaction.messages :as msg]
+   [ai.miniforge.effect-transaction.persistence :as persistence]
    [ai.miniforge.effect-transaction.record :as record]
    [ai.miniforge.effect-transaction.reconcile :as reconcile]
    [ai.miniforge.effect-transaction.schema :as schema]
@@ -80,6 +81,15 @@
   "Read one persisted record by UUID, nil, or an input/storage anomaly."
   store/read-record)
 
+(def ^{:stratum 0} confirm-unowned!
+  "Confirm the file and directory, then reread the exact expected effect.
+   Supply an absolute private directory and a trusted record returned by this
+   component. Hold exclusive operation ownership across publication and
+   confirmation. Refusals carry :reason and the valid :effect/id when known.
+   Correct the cause before retrying confirmation. Never repeat the effect.
+   Hosted records require their existing owner-specific protocol."
+  record/confirm-unowned!)
+
 (def ^{:stratum 0} list-records
   "Every persisted record under a directory, or a storage anomaly."
   store/list-records)
@@ -123,11 +133,25 @@
    (attempt-id basis n)."
   attempt/attempt-id)
 
+(def ^{:stratum 0} attempt-ids
+  "The id of every attempt an effect basis may have, first to last:
+   (attempt-ids basis)."
+  attempt/attempt-ids)
+
 (def ^{:stratum 0} free-attempt-id
   "The id of the first attempt at an effect basis with no record in a
    store: (free-attempt-id dir basis). Returns an anomaly when the store
    cannot be read or the attempts are exhausted."
   attempt/free-attempt-id)
+
+(def ^{:stratum 0} with-record-lock
+  "Call a function of no arguments while this process holds the file lock of
+   an id in a store: (with-record-lock dir id f). Returns what it returns, or
+   at once a :conflict anomaly when another process holds the lock, or a
+   storage anomaly. A dead process holds none. `f` must not change the record
+   with that id, which takes the same lock. On POSIX a second call for an id in
+   one JVM drops the first one's lock, so the caller keeps threads apart."
+  persistence/with-record-lock)
 
 (def ^{:stratum 0} propose!
   "Create a durable proposal without replacing an existing effect ID."

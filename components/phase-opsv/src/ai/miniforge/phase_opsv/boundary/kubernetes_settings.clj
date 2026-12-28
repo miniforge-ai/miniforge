@@ -26,7 +26,7 @@
 
 (defn ^{:stratum 0} defaults! []
   (try+ (config/load-config-resource "config/phase-opsv/kubernetes.edn")
-    (catch Object _ (cleanup/after-failure! (:throwable &throw-context) (constantly nil)))))
+        (catch Object _ (cleanup/after-failure! (:throwable &throw-context) (constantly nil)))))
 
 (defn- ^{:stratum 0} failed! [failure fallback]
   (if (cleanup/fatal-cause failure)
@@ -46,7 +46,7 @@
 
 (defn ^{:stratum 1} safe-defaults []
   (try+ (defaults!)
-    (catch Object _ (failed! (:throwable &throw-context) invalid))))
+        (catch Object _ (failed! (:throwable &throw-context) invalid))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

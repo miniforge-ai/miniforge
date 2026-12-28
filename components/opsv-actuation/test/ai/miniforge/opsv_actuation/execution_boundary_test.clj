@@ -105,7 +105,7 @@
   (let [{:keys [dir grant-dir candidate grant calls] :as context} (setup)
         proposed (propose! context)
         result (actuation/commit-pr! dir grant-dir (:effect/id candidate)
-                                    (:grant/id grant) clock (partial lost-response calls))]
+                                     (:grant/id grant) clock (partial lost-response calls))]
     (is (= :proposed (:effect/state proposed)))
     (is (= :unknown-outcome (:effect/state result)))
     (is (= "provider response lost" (:effect/failure result)))

@@ -26,17 +26,17 @@
 
 (deftest ^{:stratum 0} malformed-settings-never-leak-secrets
   (doseq [overrides [{:prometheus/base-url "https://user:secret@metrics.invalid"}
-                    {:prometheus/base-url "https://metrics.invalid?token=secret"}
-                    {:prometheus/base-url "https://metrics.invalid#secret"}
-                    {:prometheus/base-url "file:///secret"}
-                    {:prometheus/base-url "https://metrics.invalid:65536/prometheus/"}
-                    {:prometheus/base-url "https://metrics.invalid:0/prometheus/"}
-                    {:prometheus/base-url "http://metrics.invalid"
-                     :prometheus/bearer-token "secret"}
-                    {:prometheus/bearer-token "secret\r\nInjected: value"}
-                    {:prometheus/timeout-ms 0} {:prometheus/timeout-ms 2147483648}
-                    {:prometheus/max-response-bytes 2147483647}
-                    {:measurement/max-samples 1} {:unknown "secret"}]]
+                     {:prometheus/base-url "https://metrics.invalid?token=secret"}
+                     {:prometheus/base-url "https://metrics.invalid#secret"}
+                     {:prometheus/base-url "file:///secret"}
+                     {:prometheus/base-url "https://metrics.invalid:65536/prometheus/"}
+                     {:prometheus/base-url "https://metrics.invalid:0/prometheus/"}
+                     {:prometheus/base-url "http://metrics.invalid"
+                      :prometheus/bearer-token "secret"}
+                     {:prometheus/bearer-token "secret\r\nInjected: value"}
+                     {:prometheus/timeout-ms 0} {:prometheus/timeout-ms 2147483648}
+                     {:prometheus/max-response-bytes 2147483647}
+                     {:measurement/max-samples 1} {:unknown "secret"}]]
     (let [result (settings/load-settings (fixture/settings overrides))]
       (is (anomaly/anomaly? result))
       (is (not (re-find #"secret" (pr-str result)))))))
@@ -48,16 +48,16 @@
 (deftest ^{:stratum 0} test-bearer-credentials-follow-the-wire-grammar
   (doseq [token ["abc,def" "abc:xyz" "abc=def" "=" "" "token\u00e9"]]
     (is (anomaly/anomaly?
-          (settings/load-settings (fixture/settings {:prometheus/bearer-token token})))))
+         (settings/load-settings (fixture/settings {:prometheus/bearer-token token})))))
   (doseq [token ["AZaz09-._~+/" "token=" "token=="]]
     (is (= token (:prometheus/bearer-token
-                   (settings/load-settings (fixture/settings {:prometheus/bearer-token token})))))))
+                  (settings/load-settings (fixture/settings {:prometheus/bearer-token token})))))))
 
 (deftest ^{:stratum 0} test-case-insensitive-http-schemes-are-admitted-and-canonicalized
   (doseq [[overrides expected]
           [[{:prometheus/base-url "HTTP://metrics.invalid/"} "http://metrics.invalid/"]
            [{:prometheus/base-url "HTTPS://metrics.invalid/prom%2Ftenant/"
-              :prometheus/bearer-token "opaque-token"} "https://metrics.invalid/prom%2Ftenant/"]]]
+             :prometheus/bearer-token "opaque-token"} "https://metrics.invalid/prom%2Ftenant/"]]]
     (let [result (settings/load-settings (fixture/settings overrides))]
       (is (not (anomaly/anomaly? result)))
       (is (= expected (:prometheus/base-url result))))))

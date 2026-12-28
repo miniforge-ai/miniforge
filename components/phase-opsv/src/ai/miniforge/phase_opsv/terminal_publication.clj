@@ -35,9 +35,9 @@
 (defn ^{:stratum 2} publish! [ctx failure]
   (let [retained (model/retained-output failure)]
     (model/attach-evidence failure
-      (finalization/call-with-exception-handling retained
-        #(flow/continue (confirm-dispositions! ctx retained)
-                        (partial publish-terminal! ctx))))))
+                           (finalization/call-with-exception-handling retained
+                                                                      #(flow/continue (confirm-dispositions! ctx retained)
+                                                                                      (partial publish-terminal! ctx))))))
 
 (comment
   (model/retained-output {}))

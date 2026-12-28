@@ -1,4 +1,4 @@
-{:min-bb-version "1.12.215"
+{:min-bb-version "1.13.229"
 
  :deps {io.github.lispyclouds/bblgum {:git/sha "df647fb50f32e05b26e46e58d7249b4798e469e6"}
         ai.miniforge/bb-utils {:local/root "projects/bb-utils"}}
@@ -107,6 +107,21 @@
            (println "📝 Formatting all Markdown files...")
            (run! "markdownlint" "--fix" "."))}
 
+  fmt:clj
+  {:doc  "Format staged Clojure files with cljfmt (.cljfmt.edn) and re-stage them"
+   :requires ([fmt])
+   :task (some-> (fmt/clj-staged) (System/exit))}
+
+  fmt:clj:all
+  {:doc  "Format every tracked Clojure file with cljfmt"
+   :requires ([fmt])
+   :task (some-> (fmt/clj-all :fix) (System/exit))}
+
+  fmt:clj:check
+  {:doc  "Fail when a tracked Clojure file is not cljfmt-formatted (CI)"
+   :requires ([fmt])
+   :task (some-> (fmt/clj-all :check) (System/exit))}
+
   ;; ──────────────────────────────────────────────────────────────────────────
   ;; Commit budget — keep agent commits small + reviewable
   ;; ──────────────────────────────────────────────────────────────────────────
@@ -126,7 +141,7 @@
   ;; ──────────────────────────────────────────────────────────────────────────
 
   qualify
-  {:doc  "Run one qualification gate's scenario and write its report under target/qualification: bb qualify <gate-namespace/gate-name>. Gates are listed in resources/qualification/gates.edn."
+  {:doc  "Run one qualification gate's scenario and write its report under target/qualification: bb qualify <gate-namespace/gate-name> <arguments>. Gates are listed in resources/qualification/gates.edn."
    :requires ([ai.miniforge.bb-qualify.interface :as qualify])
    :task (System/exit (qualify/run! "resources/qualification/gates.edn" "." *command-line-args*))}
 
@@ -139,6 +154,11 @@
    :requires ([darwin-storage-test])
    :task (darwin-storage-test/run!)}
 
+  ci:storage-jdk
+  {:doc "Select the preinstalled Linux ARM64 JDK for subsequent storage checks"
+   :requires ([storage-guard-check])
+   :task (storage-guard-check/select-jdk! (first *command-line-args*) (System/getenv))}
+
   test:storage-guard
   {:doc "Exercise native launch exclusion against independent publication workers on Java and Babashka"
    :requires ([storage-guard-check])
@@ -150,10 +170,9 @@
    :task (stratum-lint-files-test/run!)}
 
   test
-  {:doc  "Run stable-derived changed-and-affected project tests"
-   :task (let [exit (run-stream! "bb" "scripts/test-since-stable.bb")]
-           (when-not (zero? exit)
-             (System/exit exit)))}
+  {:doc  "Run test:since-stable, then test:dev when a file it covers changed since the stable tag"
+   :requires ([changed-tests])
+   :task (changed-tests/run-changed!)}
 
   test:since-stable
   {:doc  "Run stable-derived changed-and-affected project tests"
@@ -277,7 +296,7 @@
 
   pre-commit
   {:doc     "Run pre-commit checks (commit budget, structure, lint, format, smoke tests, graalvm). Full test suite runs in CI."
-   :depends [commit-budget poly:check lint:clj lint:stratum fmt:md test:precommit test:graalvm]
+   :depends [commit-budget poly:check lint:clj lint:stratum fmt:clj fmt:md test:precommit test:graalvm]
    :task    (println "\n✅ ALL PRE-COMMIT CHECKS PASSED\n")}
 
   ;; ──────────────────────────────────────────────────────────────────────────
@@ -419,6 +438,11 @@
    :requires ([release])
    :task (release/stable!)}
 
+  release:notes-fit
+  {:doc  "Measure the notes GitHub would generate for TAG and write release.yml's fits/changes outputs to GITHUB_OUTPUT"
+   :requires ([release-notes])
+   :task (release-notes/check!)}
+
   stable:ci-tag
   {:doc  "Tag GITHUB_SHA stable after its main CI run passed every job (ci.yml's stable-tag job runs this)"
    :requires ([release])
@@ -488,6 +512,11 @@
   setup:podman-machine
   {:doc  "Initialise + start a default Podman machine on macOS (no-op on Linux)"
    :task (platform/init-podman-machine!)}
+
+  image:build-minimal
+  {:doc      "Build the :minimal task image from its Dockerfile with Podman, as CI does before the capsule tests"
+   :requires ([task-image])
+   :task     (task-image/build! :minimal)}
 
   install:deps
   {:doc     "Install all required dependencies"
@@ -638,17 +667,17 @@
    :task (apply bench/verify *command-line-args*)}
 
   dogfood:check
-  {:doc "Check dogfooding prerequisites"
+  {:doc "Check dogfooding prerequisites (usage: bb dogfood:check [spec-path [run-flags...]])"
    :requires ([dogfood])
    :task (apply dogfood/check *command-line-args*)}
 
   dogfood:dry-run
-  {:doc "Show the dogfood command that would run (usage: bb dogfood:dry-run [spec-path])"
+  {:doc "Show the dogfood command that would run (usage: bb dogfood:dry-run [spec-path [run-flags...]])"
    :requires ([dogfood])
    :task (apply dogfood/dry-run *command-line-args*)}
 
   dogfood
-  {:doc "Run dogfooding via the development CLI (usage: bb dogfood [spec-path])"
+  {:doc "Run dogfooding via the development CLI (usage: bb dogfood [spec-path [run-flags...]]; flags go to bb miniforge run)"
    :requires ([dogfood])
    :task (apply dogfood/run *command-line-args*)}
 
@@ -752,20 +781,6 @@
                                :unreadable-consultations (count (filter codex-gap/incomplete-read? consults))
                                :unreadable-ledgers (count (filter codex-gap/incomplete-read? reads))}))))}
 
-  mcp-context-server
-  {:doc     "Run MCP context server (JSON-RPC 2.0 over stdin/stdout)"
-   :extra-paths ["bases/mcp-context-server/src"
-                 "bases/mcp-context-server/resources"
-                 "components/codex/src"
-                 "components/codex/resources"
-                 "components/codex-gap/src"
-                 "components/codex-gap/resources"
-                 "components/messages/src"
-                 "components/messages/resources"]
-   :extra-deps {cheshire/cheshire {:mvn/version "5.13.0"}}
-   :requires ([ai.miniforge.mcp-context-server.main :as mcp])
-   :task    (apply mcp/-main *command-line-args*)}
-
   ;; ──────────────────────────────────────────────────────────────────────────
   ;; LSP-to-MCP Bridge
   ;; ──────────────────────────────────────────────────────────────────────────
@@ -839,6 +854,16 @@
   ;; ──────────────────────────────────────────────────────────────────────────
   ;; CLI Development
   ;; ──────────────────────────────────────────────────────────────────────────
+
+  catalog:isolated
+  {:doc "Run a disposable factory container with a file-only stratum lint socket"
+   :requires ([catalog-isolation])
+   :task (catalog-isolation/isolated! *command-line-args*)}
+
+  catalog:worker
+  {:doc "Configure disposable signing and execute the catalog request inside the worker"
+   :requires ([catalog-isolation])
+   :task (catalog-isolation/execute-worker! (System/getenv))}
 
   catalog:setup-factory
   {:doc "Install pinned factory tools and normal commit hooks"
@@ -953,6 +978,8 @@
                  "components/dag-primitives/src"
                  "components/dag-executor/src"
                  "components/dag-executor/resources"
+                 "components/model-gateway/src"
+                 "components/model-gateway/resources"
                  "components/subprocess/src"
                  "components/subprocess/resources"
                  "components/pr-lifecycle/src"
@@ -979,6 +1006,7 @@
                  "components/web-dashboard/resources"
                  "components/repo-index/src"
                  "components/repo-index/resources"
+                 "components/git-env/src"
                  "components/context-pack/src"
                  "components/context-pack/resources"
                  "bases/mcp-context-server/src"
@@ -1141,7 +1169,7 @@
                 clj-statecharts/clj-statecharts {:mvn/version "0.1.5"}
                 aero/aero        {:mvn/version "1.1.6"}
                 io.github.lispyclouds/bblgum {:git/sha "df647fb50f32e05b26e46e58d7249b4798e469e6"}
-                http-kit/http-kit {:mvn/version "2.8.0"}
+                http-kit/http-kit {:mvn/version "2.9.0"}
                 hiccup/hiccup     {:mvn/version "2.0.0-RC3"}
                 slingshot/slingshot {:mvn/version "0.12.2"}
                 org.clojure/data.json {:mvn/version "2.4.0"}}

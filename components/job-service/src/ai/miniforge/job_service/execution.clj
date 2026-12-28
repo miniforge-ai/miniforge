@@ -38,19 +38,19 @@
   [svc {:run/keys [id revision workflow attempt]} {:keys [inputs resources]}]
   (let [claimed-attempt (atom nil)]
     (cond-> {:launch/run-id id
-            :launch/workflow workflow
-            :launch/attempt (inc attempt)
-            :launch/inputs inputs
-            :launch/claim! (fn []
-                             (let [answer (outcome/claim! svc id revision)]
-                               (if (anomaly/anomaly? answer)
-                                 (report-failure! svc id :claim answer)
-                                 (when-some [saved (get-in answer [:job-store/run :run/attempt])]
-                                   (reset! claimed-attempt saved)
-                                   true))))
-            :launch/finish! (fn [target]
-                              (when-some [attempt @claimed-attempt]
-                                (report-failure! svc id :finish (outcome/record! svc id attempt target))))}
+             :launch/workflow workflow
+             :launch/attempt (inc attempt)
+             :launch/inputs inputs
+             :launch/claim! (fn []
+                              (let [answer (outcome/claim! svc id revision)]
+                                (if (anomaly/anomaly? answer)
+                                  (report-failure! svc id :claim answer)
+                                  (when-some [saved (get-in answer [:job-store/run :run/attempt])]
+                                    (reset! claimed-attempt saved)
+                                    true))))
+             :launch/finish! (fn [target]
+                               (when-some [attempt @claimed-attempt]
+                                 (report-failure! svc id :finish (outcome/record! svc id attempt target))))}
       (seq resources) (assoc :launch/resources resources))))
 
 (defn ^{:stratum 1} recover!
@@ -65,8 +65,8 @@
                                            (when (true? answer) (reset! claimed? true))
                                            answer))
                         :launch/finish! (fn [target]
-                                         (when @claimed?
-                                           (report-failure! svc id :finish (outcome/record! svc id attempt target))))}
+                                          (when @claimed?
+                                            (report-failure! svc id :finish (outcome/record! svc id attempt target))))}
                  (seq resources) (assoc :launch/resources resources))]
     (report-failure! svc id :recover (runner/recover! (:runner svc) launch))))
 

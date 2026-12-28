@@ -26,12 +26,15 @@
    [ai.miniforge.artifact.content-json :as content-json]
    [ai.miniforge.artifact.publication :as publication]
    [ai.miniforge.artifact.publication-boundary :as publication-boundary]
+   [ai.miniforge.artifact.publication-conformance :as publication-conformance]
+   [ai.miniforge.artifact.publication-conformance.trial :as publication-trial]
    [ai.miniforge.artifact.publication-directory :as publication-directory]
    [ai.miniforge.artifact.publication-identity :as publication-identity]
    [ai.miniforge.artifact.publication-inventory :as publication-inventory]
    [ai.miniforge.artifact.publication-memory :as publication-memory]
    [ai.miniforge.artifact.publication-read :as publication-read]
    [ai.miniforge.artifact.snapshot :as snapshot]
+   [ai.miniforge.artifact.store-conformance :as store-conformance]
    [ai.miniforge.schema.interface :as schema]
    [clojure.string :as str]
    [malli.core :as m]
@@ -88,6 +91,46 @@
   "Publication storage held in memory, for tests and fake-backed runs."
   publication-memory/create)
 
+(def ^{:stratum 0} publication-write-refused
+  "What a `run-publication-conformance` hook returns when the target refused
+   the write."
+  publication-trial/refused)
+
+(defn ^{:stratum 0} run-publication-conformance
+  "Run the checks every publication storage must pass. `:make-target` makes
+   a target for each check, a map. `:storage` is the adapter. Three optional
+   hooks: `:reopen` opens another storage over the same records, as after a
+   restart; racing callers then use both. `:disconnect!` makes the records
+   unreachable for every storage of the target. `:write-as-other!` takes an
+   id and a byte array and tries to store it, over a record that exists
+   too, as an identity that is not miniforge's. It returns
+   `publication-write-refused` when the target refused.
+   Returns one `{:check/id :check/outcome :check/detail}` per check. Only
+   `:check/passed` counts. A check whose hook the target lacks is
+   `:check/unrun`. No detail holds a record."
+  [opts]
+  (publication-conformance/run opts))
+
+(def ^{:stratum 0} save-refused
+  "What a `run-store-conformance` hook returns when the target refused the
+   save."
+  publication-trial/refused)
+
+(defn ^{:stratum 0} run-store-conformance
+  "Run the checks every ArtifactStore must pass. `:make-target` makes a
+   target for each check, a map. `:open` opens a store over the target's
+   artifacts, and opened again, another over the same ones, as after a
+   restart. The checks close each store before they open the next. Two
+   optional hooks. `:disconnect!` cuts the target's stores off from their
+   storage. `:save-as-other!` takes an artifact and tries to save it, over
+   one that exists too, as an identity that is not miniforge's. It returns
+   `save-refused` when the target refused.
+   Returns one `{:check/id :check/outcome :check/detail}` per check. Only
+   `:check/passed` counts. A check whose hook the target lacks is
+   `:check/unrun`. No detail holds an artifact."
+  [opts]
+  (store-conformance/run opts))
+
 (defn- ^{:stratum 0} target-storage
   "The publication storage `target` names: itself, or the directory at that
    path. Nil when it is neither."
@@ -112,9 +155,9 @@
 (defn- ^{:stratum 0} create-datalevin-store
   [opts]
   #?(:bb (throw (ex-info "Datalevin artifact store is JVM-only; use create-transit-store under Babashka"
-                        {:store :datalevin
-                         :runtime :bb
-                         :opts opts}))
+                         {:store :datalevin
+                          :runtime :bb
+                          :opts opts}))
      :default (datalevin-store/create-datalevin-store opts)))
 
 (defn ^{:stratum 0} create-transit-store

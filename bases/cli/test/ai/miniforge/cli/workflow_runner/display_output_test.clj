@@ -227,6 +227,26 @@
       (is (= 3 (count (remove str/blank? (str/split-lines output))))
           "Distinct events must each print once"))))
 
+(deftest ^{:stratum 0} start-progress-prints-open-egress-on-stderr-in-every-mode-test
+  (testing "an open-egress warning prints on stderr, never stdout, whether
+            the run is plain, --quiet or --json, which a run passes as quiet
+            (N11-delta-2 EG.41); quiet still hides progress, so --json's
+            stdout stays empty"
+    (doseq [[mode quiet?] [[:plain false] [:quiet true] [:json true]]]
+      (let [stream (es/create-event-stream {:sinks []})
+            wf-id  (random-uuid)
+            err    (java.io.StringWriter.)
+            out    (binding [*err* err]
+                     (with-out-str
+                       (let [cleanup (display/start-progress! stream quiet?)]
+                         (es/publish! stream (es/capsule-open-egress stream wf-id "miniforge-task-abcd1234" :open))
+                         (es/publish! stream (es/phase-started stream wf-id :plan))
+                         (cleanup))))]
+        (is (str/includes? (str err) "Warning: governed capsule miniforge-task-abcd1234") (name mode))
+        (is (= 1 (count (str/split-lines (str/trim (str err))))) (name mode))
+        (is (not (str/includes? out "miniforge-task-abcd1234")) (name mode))
+        (is (= quiet? (str/blank? out)) (name mode))))))
+
 ;; format-demo-line edge cases
 (deftest ^{:stratum 0} format-demo-line-nil-phase-test
   (testing "format-demo-line uses ? for nil phase"
@@ -331,7 +351,7 @@
 (deftest ^{:stratum 1} print-workflow-header-normal-test
   (testing "print-workflow-header prints header with workflow-id and version"
     (let [out (capture-stdout
-                #(display/print-workflow-header :my-workflow "1.0.0" false))]
+               #(display/print-workflow-header :my-workflow "1.0.0" false))]
       (is (not (str/blank? out))
           "Non-quiet mode should produce output")
       ;; Should contain ANSI codes (cyan, bold)
@@ -341,14 +361,14 @@
 (deftest ^{:stratum 1} print-workflow-header-quiet-test
   (testing "print-workflow-header produces no output when quiet"
     (let [out (capture-stdout
-                #(display/print-workflow-header :my-workflow "1.0.0" true))]
+               #(display/print-workflow-header :my-workflow "1.0.0" true))]
       (is (str/blank? out)
           "Quiet mode should produce no output"))))
 
 (deftest ^{:stratum 1} print-workflow-header-keyword-workflow-id-test
   (testing "print-workflow-header converts keyword workflow-id via name"
     (let [out (capture-stdout
-                #(display/print-workflow-header :feature-build "2.0.0" false))]
+               #(display/print-workflow-header :feature-build "2.0.0" false))]
       ;; The header renders (name :feature-build) = "feature-build"
       (is (not (str/blank? out))))))
 
@@ -498,7 +518,7 @@
   (testing "print-error-header renders error message, details, and cause"
     (let [cause (Exception. "root cause")
           out (capture-stdout
-                #(display/print-error-header "Something broke" {:key "val"} cause))]
+               #(display/print-error-header "Something broke" {:key "val"} cause))]
       (is (not (str/blank? out)))
       (is (str/includes? out "Something broke")
           "Should contain error message")
@@ -512,14 +532,14 @@
 (deftest ^{:stratum 1} print-error-header-nil-data-test
   (testing "print-error-header handles nil data gracefully"
     (let [out (capture-stdout
-                #(display/print-error-header "Error" nil nil))]
+               #(display/print-error-header "Error" nil nil))]
       (is (not (str/blank? out)))
       (is (str/includes? out "Error")))))
 
 (deftest ^{:stratum 1} print-error-header-nil-cause-test
   (testing "print-error-header handles nil cause gracefully"
     (let [out (capture-stdout
-                #(display/print-error-header "Error" {:x 1} nil))]
+               #(display/print-error-header "Error" {:x 1} nil))]
       (is (not (str/blank? out))))))
 
 (deftest ^{:stratum 1} print-namespace-resolution-help-test

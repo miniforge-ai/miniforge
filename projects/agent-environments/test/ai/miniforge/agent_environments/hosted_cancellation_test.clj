@@ -114,7 +114,7 @@
         spend (issue! root acting :effect/spend {:worker/tenant-id tenant :worker/run-id run-id :worker/task-id task} now)
         config {:config/worker :worker/codex :config/workdir "/work" :config/model (:model/id profile)}
         {:placement/keys [id request]} ((:begin-supervised-placement! authority) acting request 1 config (:grant/id spend)
-                                        {:prompt "fixture" :profile profile :gateway-url "https://fixture.invalid/v1"})
+                                                                                 {:prompt "fixture" :profile profile :gateway-url "https://fixture.invalid/v1"})
         lease (:environment/lease (env/acquire! environment acting provision request))
         binding (worker/bind acting lease spend config 1)
         intent {:intent/tenant-id tenant :intent/principal-id principal :intent/policy-revision "r1"
@@ -164,7 +164,7 @@
             closing-after (placement-evidence/read-attachment environment id)
             interrupted? (atom false)
             failed (with-redefs [env/cancel! no-reapply!
-                                  durability/publish-bytes! (fail-phase-ack ":placement/state :settled" interrupted? durability/publish-bytes!)]
+                                 durability/publish-bytes! (fail-phase-ack ":placement/state :settled" interrupted? durability/publish-bytes!)]
                      ((:read-control-proof! retry-ports) binding))]
         (is (= :pending (:placement/state pending)))
         (is (= lease (:placement/lease pending)))
