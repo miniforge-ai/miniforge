@@ -153,3 +153,25 @@
          (is (= 1 exit))
          (is (= "uncertain" (get-in body ["error" "code"])))
          (is (= {"operationId" (str id)} (get-in body ["error" "details"]))))))))
+
+(deftest ^{:stratum 2} recheck-the-offer-and-preserve-cancellation-during-replay
+  (exercise!
+   (fn [settings ports]
+     (let [id (random-uuid)
+           {:keys [snapshot pages]} (history! ports settings id)
+           first-reply {:status 200 :projection (pages nil)}
+           offer? (atom true)
+           opts (assoc settings :limit small-limit :offer-events? #(deref offer?))
+           withdraw! (fn [_] (reset! offer? false) first-reply)
+           [exit failure calls] (status! opts id snapshot withdraw!)]
+       (is (= [1 "uncertain" 5] [exit (get-in failure ["error" "code"]) calls]))
+       (is (= {"operationId" (str id)} (get-in failure ["error" "details"])))
+       (reset! offer? true)
+       (let [[code body n] (status! opts id (dissoc snapshot :environmentId) (constantly first-reply))]
+         (is (= [1 "uncertain" 2 nil] [code (get-in body ["error" "code"]) n (get body "result")])))
+       (let [cancel! (fn [_] (.interrupt (Thread/currentThread)) first-reply)
+             [code body n interrupted?] (status! opts id snapshot cancel!)]
+         (is interrupted?)
+         (is (= 130 code))
+         (is (= "interrupted" (get-in body ["error" "code"])))
+         (is (= 4 n)))))))
