@@ -35,11 +35,12 @@
          (= [{"apiVersion" "v1" "kind" "Namespace" "name" name "uid" uid "controller" true}]
             (get pod "ownerReferences")))))
 
-(defn- ^{:stratum 0} placed? [{:keys [node placement]} about spec state]
-  (and (= node (get spec "nodeName"))
-       (= placement (get-in about ["annotations" "miniforge.ai/placement-id"]))
-       (= "Running" (get state "phase"))
-       (every? #(or (not (contains? spec %)) (= [] (get spec %))) ["initContainers" "ephemeralContainers"])))
+(defn- ^{:stratum 0} placed? [{:keys [node placement]} namespace pod spec state]
+  (let [tag ["annotations" "miniforge.ai/placement-id"]]
+    (and (= node (get spec "nodeName"))
+         (= placement (get-in namespace tag) (get-in pod tag))
+         (= "Running" (get state "phase"))
+         (every? #(or (not (contains? spec %)) (= [] (get spec %))) ["initContainers" "ephemeralContainers"]))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -67,6 +68,6 @@
         spec (get pod "spec")
         state (get pod "status")]
     (when (and (= node (:node expected)) (= "Active" (get-in namespace ["status" "phase"]))
-               (owned? meta-ns about) (placed? expected about spec state))
+               (owned? meta-ns about) (placed? expected meta-ns about spec state))
       {:scope (scope capture meta-ns about)
        :containers (containers/inventory about spec state runtime)})))
