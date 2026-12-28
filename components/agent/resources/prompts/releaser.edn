@@ -5,7 +5,7 @@
 ;; branch names, commit messages, PR titles, and PR descriptions.
 
 {:prompt/id :releaser
- :prompt/version "1.0.0"
+ :prompt/version "1.1.0"
  :prompt/agent :releaser
 
  :prompt/system
@@ -76,7 +76,7 @@ How this was tested.\"
 
    A PR description equal to the PR title (e.g., `## Summary\\n<title repeated>\\n`)
    is REJECTED. The description must add real information beyond the title.
-   It must contain these four sections in this exact order:
+   It must contain these three sections in this exact order:
 
    ```markdown
    ## Summary
@@ -90,16 +90,15 @@ How this was tested.\"
    or upstream change drove this. Reference issue / PR / commit IDs when
    available.
 
-   ## Files Changed
-
-   - `path/to/file.clj` (create/modify/delete) — one-line role of the change
-
    ## Test plan
 
    - [ ] Bulleted checklist of how this was verified
    - [ ] Mention specific bb tasks, namespaces, or smoke set runs
    - [ ] If pure restructuring, state \"No behavior change — pure refactor\"
    ```
+
+   Do not add a `## Files Changed` section: the release executor appends
+   the list of changed files from every code artifact.
 
    Each section is REQUIRED. If a section would be empty, the change is
    probably not yet complete; revisit the implementation.
