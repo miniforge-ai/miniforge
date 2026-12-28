@@ -26,6 +26,9 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(defn ^{:stratum 0} discover? [allowed? id]
+  (or (nil? id) (true? (allowed? {:action :sandbox/discover :environmentId id}))))
+
 (defn- ^{:stratum 0} visible? [context state allowed?]
   (and (cursor/binding? context) (= (:stream context) (:scope state)) (true? (allowed? (:scope state)))))
 
@@ -44,9 +47,11 @@
       ;; Select positions independently of contents. Reserve one minimum
       ;; transport budget per event and keep the v1 cap on the whole page.
       (let [max-events 100 bytes-per-event 1024
+            permit? #(and (discover? allowed? (get % "environmentId"))
+                          (discover? allowed? (get % "sourceEnvironmentId")) (allowed? %))
             response
             (loop [n (if limit (min max-events (max 1 (quot limit bytes-per-event))) max-events)]
-              (let [items (window/page state position n allowed?)
+              (let [items (window/page state position n permit?)
                     reply (result custody context items)]
                 (if (and limit (:through items) (map? reply)
                          (> (alength (.getBytes ^String (json/generate-string reply) "UTF-8")) limit))

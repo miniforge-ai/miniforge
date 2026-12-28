@@ -84,9 +84,11 @@
 
 (deftest ^{:stratum 0} refuse-before-shrinking-a-restricted-page
   (let [long-ref (apply str (repeat 256 "a"))
-        event #(-> (fixture/next-event %) (assoc "producer" long-ref)
+        event #(-> (fixture/next-event %)
+                   (assoc "producer" long-ref "sourceEnvironmentId" "source" "environmentId" "destination")
                    (assoc-in ["payload" "from"] long-ref) (assoc-in ["payload" "to"] long-ref))
         state (reduce window/append fixture/stream (map event [1 2]))
         read! #(replay/page (signing/memory-custody) context state nil % 2048)]
     (is (= 1 (count (:events (read! fixture/allow)))))
+    (is (= :forbidden (read! #(not= {:action :sandbox/discover :environmentId "source"} %))))
     (is (= :forbidden (read! #(not= 2 (count (:events %))))))))

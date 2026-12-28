@@ -111,8 +111,7 @@
            snapshot (:projection (call! reader status))
            next-page (assoc-in events [:read :cursor] (:cursor snapshot))]
        (is (uuid? id))
-       (is (= {:status 202 :operation-id id} accepted))
-       (is (= accepted (call! settings command)))
+       (is (= {:status 202 :operation-id id} accepted (call! settings command)))
        (is (= {:status 503} (call! (dissoc reader :policy-project) status)))
        (is (= {:status 503} (call! (assoc settings :policy-project nil) status)))
        (is (= {:status 404} (call! reader (assoc-in command [:mutation :key] "new"))))
@@ -122,11 +121,11 @@
        (is (= [1 (str id) "admitted" false] ((juxt :position :operationId :state :cancellable) snapshot)))
        (is (= ["sandbox.requested"] (mapv #(get % "type") (get-in (call! reader events) [:projection :events]))))
        (is (= [] (get-in (call! reader next-page) [:projection :events])))
-       (is (= {:status 503} (call! (assoc-in reader [:journal :gate] (Semaphore. 0)) status)))
-       (doseq [offline [(assoc-in reader [:db :gate] (Semaphore. 0))
-                        (assoc-in reader [:db :expected] (get-in reader [:journal :expected]))]]
-         (is (= {:status 503} (call! offline status)))
-         (is (= {:status 503} (call! offline events))))
+       (doseq [offline [(assoc-in reader [:journal :gate] (Semaphore. 0))
+                        (assoc-in reader [:db :gate] (Semaphore. 0))
+                        (assoc-in reader [:db :expected] (get-in reader [:journal :expected]))]
+               request [status events]]
+         (is (= {:status 503} (call! offline request))))
        (doseq [extra [{:grant true} {:cursor (:cursor snapshot)}]]
          (is (= {:status 400} (call! reader (update status :read merge extra)))))
        (doseq [other [settings (assoc reader :epoch "other") (assoc-in reader [:context :snapshot :revision] 2)]]
