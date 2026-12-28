@@ -32,8 +32,10 @@ stage. This PR was split from #3023, with the recovery rules, to keep each under
       `{"Check" [:rule/id ...]}`. A stage is known by name, as its id may change from run to run. `:rule/ids`
       stays as it is.
    2. `outcomes?` says whether a value, which may come from a file, is a list of outcomes with no record twice.
-      A rejection in it must list at least one stage. Nothing calls it yet: the recovery rules do, to refuse a
-      damaged file.
+      A rejection in it must list its rules as a run leaves them: under `:rule/ids`, and by stage under
+      `:rule/stages`, where each stage has at least one rule and the stages have between them the rules of
+      `:rule/ids`, each as often. A record that was not rejected has neither list. Nothing calls it yet: the
+      recovery rules do, to refuse a damaged file.
 2. Stage names. A rejection is now listed by a validate stage's name, so that name has to stand for one stage,
    as a publish stage's does for deliveries.
    1. `pipeline/validate-pipeline` refuses a pipeline with a record id in which two validate stages share a
@@ -50,13 +52,14 @@ stage. This PR was split from #3023, with the recovery rules, to keep each under
 
 1. `record-outcomes-test`: a rejected outcome lists the rule under its stage. A stage that spawns a validate
    stage named as another fails; one that spawns a publish stage with a validate stage's name does not.
-   `outcomes?` refuses seven kinds of damage, among them a record twice, a rejection that names no stage, and
-   stages listed without their rules.
+   `outcomes?` refuses sixteen kinds of damage, among them a record twice, a rejection that names no stage or
+   no rule, a stage with no rule or with another rule than `:rule/ids` has, and rules on a record that was
+   not rejected. It accepts the outcomes of a run with a rejected record.
 2. `record-id-test`: two validate stages with one name are refused when the pipeline has a record id. Two
    names, no record id, or a publish stage with the name are not.
 3. The pipeline-output connector's tests check that it has the protocol.
-4. I broke the name checks, the outcome's stage list and `outcomes?` in turn, seven ways. Each time one of
-   these tests failed.
+4. I broke the name checks, the outcome's stage list and `outcomes?` in turn, seventeen ways. Each time one
+   of these tests failed.
 
 ## Deployment Plan
 

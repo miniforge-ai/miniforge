@@ -62,13 +62,22 @@
         rejected (assoc outcome :record/id "r" :record/verdict :rejected :rule/ids [:must-be-ok]
                         :rule/stages {"Check" [:must-be-ok]})]
     (is (true? (outcomes? [outcome rejected])))
-    (doseq [[why damaged] {"not a list"              outcome
-                           "a record twice"          [outcome outcome]
-                           "a blank id"              [(assoc outcome :record/id " ")]
-                           "a rejection by no stage" [(dissoc rejected :rule/stages)]
-                           "stages without rules"    [(assoc rejected :rule/stages ["Check"])]
-                           "an unknown delivery"     [(assoc outcome :record/deliveries {"Publish" :sent})]
-                           "a stage that is no name" [(assoc outcome :record/deliveries {:publish :delivered})]}]
+    (doseq [[why damaged] [["not a list"                  outcome]
+                           ["a record twice"              [outcome outcome]]
+                           ["a blank id"                  [(assoc outcome :record/id " ")]]
+                           ["a rejection by no stage"     [(dissoc rejected :rule/stages)]]
+                           ["a rejection by no rule"      [(dissoc rejected :rule/ids)]]
+                           ["a rejection with nothing"    [(assoc rejected :rule/ids [] :rule/stages {})]]
+                           ["stages without rules"        [(assoc rejected :rule/stages ["Check"])]]
+                           ["a stage with no rule"        [(assoc-in rejected [:rule/stages "Side"] [])]]
+                           ["a stage known by no name"    [(assoc rejected :rule/stages {:check [:must-be-ok]})]]
+                           ["a stage with another rule"   [(assoc rejected :rule/stages {"Check" [:another]})]]
+                           ["a rule more than the stages" [(update rejected :rule/ids conj :must-be-ok)]]
+                           ["rules that are no list"      [(assoc rejected :rule/ids #{:must-be-ok})]]
+                           ["rules without a rejection"   [(assoc outcome :rule/ids [:must-be-ok])]]
+                           ["stages without a rejection"  [(assoc outcome :rule/stages {"Check" [:must-be-ok]})]]
+                           ["an unknown delivery"         [(assoc outcome :record/deliveries {"Publish" :sent})]]
+                           ["a stage that is no name"     [(assoc outcome :record/deliveries {:publish :delivered})]]]]
       (is (false? (outcomes? damaged)) why))))
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -173,7 +182,8 @@
                :record/deliveries {"Publish" :failed}}
               {:record/id "d" :record/processing :processed :record/verdict :accepted
                :record/deliveries {"Publish" :unknown}}]
-             outcomes)))))
+             outcomes))
+      (is (true? (outcomes? outcomes)) "and they pass the check that outcomes from a file get"))))
 
 (deftest ^{:stratum 1} test-an-outcome-says-what-the-sink-said-went-wrong
   (testing "the sink refuses one of two records with a reason → that record's outcome has it, the other has none"
