@@ -82,7 +82,7 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(deftest ^{:stratum 2} observations
+(deftest ^{:stratum 2} test-reject-inconsistent-namespace-and-pod-observations
   (let [[expected capture] (example)
         ok? (fn [value] (inventory/matches? expected value))]
     (doseq [[path v] [[[:cluster-uid] (str (random-uuid))]
@@ -106,7 +106,7 @@
                       [[:pod "spec" "ephemeralContainers"] [{"name" "debug"}]]]]
       (is (false? (ok? (assoc-in capture path v))) (str path)))))
 
-(deftest ^{:stratum 2} active-containers
+(deftest ^{:stratum 2} test-check-all-three-running-containers
   (let [[expected capture] (example)
         ok? (fn [value] (inventory/matches? expected value))]
     (doseq [[path v] [[[:pod "spec" "containers" 1 "resources" "requests" "cpu"] "5"]
