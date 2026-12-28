@@ -44,12 +44,16 @@ skipped with a warning, and the stale-references gate passed. Some nonzero exits
    4. `regular-file-cat` exits 3 for a path that is not a regular file, and `file-text` reads exit 3 as that answer. A
       file that cannot be read exits as `cat` does and is noted.
    5. `unfinished-denial` sorts the endings by their text, since they are no longer all keywords.
+   6. `relative-path?` is a non-blank path that is not absolute and has no `..` segment, for a read that passes the
+      name as one argument and lists names NUL-delimited. `checkout-relative-path?`, which the capsule reads use, is
+      that and no line break, as before.
 4. `stale-references.repo`:
    1. `git` takes the caller's answer exits and runs by `git-change/answer-argv`.
    2. `referencing-files` and `first-hit` read `git grep`'s exit 1, given as 3, as no match.
    3. `before-content` asks `git ls-tree` whether the base holds a file at the path before `git show` reads it, so a
-      new file is an answer. A path that is not `git-change/checkout-relative-path?` (absolute, blank, or with a `..`
-      segment) is no file, with no git run. Git prints the name with empty and `.` segments dropped, so a listed blob
+      new file is an answer. A path that is not `git-change/relative-path?` (absolute, blank, or with a `..`
+      segment) is no file, with no git run; a name holding a carriage return or a line feed is read, since
+      `ls-tree -z` lists names NUL-delimited. Git prints the name with empty and `.` segments dropped, so a listed blob
       counts only when its printed name is the path so spelled (`./src/a.clj` names `src/a.clj`; the children
       listed for `src/` are not that file), and its content is read by the printed name.
    4. `check-stale-references`'s probe of the worktree (`rev-parse --git-dir`) denies when it fails. The branch that
@@ -90,8 +94,11 @@ skipped with a warning, and the stale-references gate passed. Some nonzero exits
    4. `test-stale-references-reads-take-their-answers`: a file the base does not hold gives no content and runs no
       `git show`; one it holds gives its content; `./src/a.clj` and `src//a.clj` give the content `git show` reads
       as `base:src/a.clj`; an absolute path, a path with a `..` segment and a blank path give nil, with nothing noted
-      and no git run; `src/` gives nil though git lists `src/a.clj` for it; `git grep`'s exit 1 finds nothing with
+      and no git run; `src/` gives nil though git lists `src/a.clj` for it; `src/producer\r.clj` and
+      `src/producer\n.clj` give the content `git show` reads by those names; `git grep`'s exit 1 finds nothing with
       nothing noted, and exit 128 or a bare exit 1 is noted.
+   5. `test-only-a-nul-listed-read-takes-a-line-break`: a name holding a carriage return or a line feed is
+      `relative-path?` and not `checkout-relative-path?`; an absolute path, a `..` path and a blank path are neither.
 2. `git-change-run-test/test-a-check-whose-call-did-not-exit-is-denied`: exit 0, and exit 1 where the caller reads it
    as an answer, keep the check's result; exit 128 and a call that could not start deny, marked unfinished, the reason
    named.
@@ -102,8 +109,10 @@ skipped with a warning, and the stale-references gate passed. Some nonzero exits
 4. `stale-references-test/test-a-worktree-that-is-not-a-git-repository-denies`: the gate as registered, on a
    directory that is not a git repository, denies with `:stale-references-git-unfinished`. It replaces the
    `check-guards` row that called the check directly and read the removed warning.
-5. `gate.git-change-integration-test/test-a-base-read-of-a-dot-slash-path-gives-the-file` (projects/miniforge/test,
-   real git): `src/a.clj` and `./src/a.clj` give the base's content, and `src/` gives none.
+5. `gate.git-change-integration-test` (projects/miniforge/test, real git):
+   `test-a-base-read-of-a-dot-slash-path-gives-the-file`: `src/a.clj` and `./src/a.clj` give the base's content, and
+   `src/` gives none. `test-a-removed-def-in-a-producer-named-with-a-line-break-denies` (new): a change that removes a
+   def from `src/producer\r.clj`, which an importer calls, is denied with that def as its error.
 6. `git-failed-read-test/test-a-base-read-that-exits-outside-its-answers-is-not-a-linter-that-cannot-run`, the
    `:lint` gate as registered with a linter run that names none of its files and fails the same way at the base: with
    every read done, the linter cannot run here; with one base listing exiting 128, or the base export exiting 1, the
@@ -111,12 +120,12 @@ skipped with a warning, and the stale-references gate passed. Some nonzero exits
 7. `lint.check-test/test-a-git-failure-never-passes-as-no-declaration` and
    `format-test/test-a-link-check-that-fails-denies`: the failed listing, declaration read, changed-files listing and
    link check deny as `:lint-git-unfinished` and `:format-git-unfinished`.
-8. The gate component's 44 test namespaces on the JVM, `*warn-on-reflection*` on: 455 tests, 2102 assertions, 2
-   failures, 0 errors; under Babashka 455 tests, 2101 assertions, 2 failures, 1 error. The failures are
+8. The gate component's 44 test namespaces on the JVM, `*warn-on-reflection*` on: 456 tests, 2113 assertions, 2
+   failures, 0 errors; under Babashka 457 tests, 2115 assertions, 2 failures, 1 error. The failures are
    `format-test/test-a-formatter-is-given-no-path-text-cannot-name`, whose file name APFS refuses on this machine; the
    error is a stack overflow under Babashka in `git-change-test`. Neither test changes here. The 13 test namespaces of
    the miniforge project and phase-software-factory that run these gates, `gate.git-change-integration-test` among
-   them, on the JVM: 74 tests, 282 assertions, 0 failures, 0 errors. No reflection warning names a file this PR
+   them, on the JVM: 75 tests, 283 assertions, 0 failures, 0 errors. No reflection warning names a file this PR
    changes.
 9. The new and changed tests at their best warm pass of six on the JVM: 48 ms for
    `git-answer-exits-test/test-answer-argv-gives-exit-1-as-3`, which runs sh; 292 ms for the new project test
@@ -126,20 +135,27 @@ skipped with a warning, and the stale-references gate passed. Some nonzero exits
    tests whose setup builds a git repository change here without new setup: 261 ms for
    `stale-references-test/check-guards`, which loses one row, 266 ms for
    `lint.check-test/test-a-git-failure-never-passes-as-no-declaration` and 494 ms for
-   `format-test/test-a-link-check-that-fails-denies`.
-10. Mutants: 25 of 26 killed. The survivor reads the probe's exit 128 as an answer; the gate still denies, because
-    the reads that then run fail and are noted.
+   `format-test/test-a-link-check-that-fails-denies`. The line-break tests were timed in a later run on a loaded
+   machine: 0 ms for `git-answer-exits-test/test-only-a-nul-listed-read-takes-a-line-break` and for the changed
+   `git-answer-exits-test/test-stale-references-reads-take-their-answers`, and 4501 ms for the new project test
+   `git-change-integration-test/test-a-removed-def-in-a-producer-named-with-a-line-break-denies`, which builds a
+   repository. The dot-slash project test above took 3652 ms in that run.
+10. Mutants: 29 of 30 killed. The survivor reads the probe's exit 128 as an answer; the gate still denies, because
+    the reads that then run fail and are noted. The four for the line-break fix: `before-content` back on
+    `checkout-relative-path?`, failing the project test and the stubbed reads; `relative-path?` refusing a line break;
+    `checkout-relative-path?` taking one.
 
 ## Size
 
-461 reportable lines from the merge base with main, under the 600-line budget, in six commits and a merge of main: 124
+501 reportable lines from the merge base with main, under the 600-line budget, in seven commits and a merge of main: 124
 (the base search, the regular-file script and the stale-references reads that tell a missing commit or file from a
 failed read), 199 (a read that cannot start or exits outside its answers is noted and denies), 21 (the stale-references
 branch the second commit left unreachable is removed), 128 (a capsule result with no exit code did not start, and base
 reads and stale-references searches no longer take a bare exit 1 as an answer), 48 (a stale-references base read names
-the file as git prints it) and 21 (the `:lint` gate's base reads that exit outside their answers, after the merge). The
-merge adds no lines to the count. The second changes ten lines the first wrote, the fourth changes lines the first and
-second wrote, and the fifth changes lines the first and fourth wrote.
+the file as git prints it), 21 (the `:lint` gate's base reads that exit outside their answers, after the merge) and 46
+(a base read takes a file whose name holds a line break). The merge adds no lines to the count. The second changes ten
+lines the first wrote, the fourth changes lines the first and second wrote, the fifth changes lines the first and fourth
+wrote, and the seventh changes lines the fifth wrote.
 
 ## Deployment Plan
 

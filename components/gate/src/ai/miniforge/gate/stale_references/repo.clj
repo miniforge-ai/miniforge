@@ -71,13 +71,14 @@
   "The content of `path` at `base`, or nil when `base` holds no file
    there: `git ls-tree` lists it first, so a new file is an answer, not a
    failed read. Nil, with no git run, for a path that is not
-   `git-change/checkout-relative-path?`. Git prints the name with empty
+   `git-change/relative-path?`; a line break in the name is read, since
+   the listing is NUL-delimited. Git prints the name with empty
    and `.` segments dropped, which is how `./src/a.clj` and `src//a.clj`
    name src/a.clj: the blob counts only when its printed name is `path`
    so spelled, which src's children, listed for `src/`, are not. Its
    content is read by the printed name."
   [ctx worktree base path]
-  (when (git-change/checkout-relative-path? path)
+  (when (git-change/relative-path? path)
     (let [spelled (str/join "/" (remove #{"" "."} (str/split path #"/")))]
       (when-let [file (some (fn [entry]
                               (let [[meta file] (str/split entry #"\t" 2)]

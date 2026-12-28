@@ -148,14 +148,15 @@
   (when (and (:ok? result) (= 0 (get-in result [:data :exit-code])))
     (get-in result [:data :stdout] "")))
 
-(defn ^{:stratum 0} checkout-relative-path?
+(defn ^{:stratum 0} relative-path?
   "True when PATH is a non-blank string naming a file under the checkout:
-   not absolute, with no `..` segment and no line break."
+   not absolute and with no `..` segment. A line break passes, as git
+   allows one in a name: for a read that passes the name as one argument
+   and lists names NUL-delimited."
   [path]
   (and (string? path)
        (not (str/blank? path))
        (not (str/starts-with? path "/"))
-       (not (re-find #"[\r\n]" path))
        (not-any? #{".."} (str/split path #"/"))))
 
 (defn ^{:stratum 0} checkout?
@@ -298,6 +299,12 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} checkout-relative-path?
+  "True when PATH is `relative-path?` and holds no line break."
+  [path]
+  (and (relative-path? path)
+       (not (re-find #"[\r\n]" path))))
+
 (defn ^{:stratum 1} touched-lines
   "The set of the new version's line numbers a zero-context unified DIFF
    touches (see `hunk-touched-lines`). A line of the new version not in
@@ -364,39 +371,6 @@
     (when (= 0 (:exit r))
       (str (:out r)))))
 
-(defn ^{:stratum 1} capsule-file-head
-  "At most MAX-BYTES plus one byte of PATH in a governed CTX's capsule
-   checkout: `checkout-file-script` with `head -c`, run through
-   :execution/execute-fn in :execution/capsule-workdir (the executor's
-   default when absent). Only a regular file that resolves inside the
-   checkout is read, and a large file never reaches the host whole; the
-   byte past the cap tells a caller a file it must cut from one that fits.
-   Nil, with nothing run, for a path that is not `checkout-relative-path?`;
-   nil when the read fails, exits nonzero, outlasts
-   `capsule-read-timeout-ms` or throws. Unlike `run`, an Error or an
-   interrupt propagates, even as an exception's cause (`capsule-exec`)."
-  [ctx path max-bytes]
-  (when (checkout-relative-path? path)
-    (let [script (checkout-file-script "head -c \"$2\"")]
-      (completed-stdout
-       (capsule-exec ctx (shell-quote/command-line ["sh" "-c" script "sh" path (str (inc max-bytes))])
-                     capsule-read-timeout-ms)))))
-
-(defn ^{:stratum 1} capsule-file-bytes
-  "`capsule-file-head`'s read of PATH as the bytes it holds: at most
-   MAX-BYTES plus one, sent as `base64-head` writes them, so a caller
-   counts the bytes read, not their decoded text. Nil when
-   `capsule-file-head` would be, or when the output, its line breaks
-   removed, is not strict base64: any other character refuses it. Base64
-   is a third longer, so a read past the exec's capture limit fails too."
-  [ctx path max-bytes]
-  (when (checkout-relative-path? path)
-    (some-> (completed-stdout
-             (capsule-exec ctx (shell-quote/command-line ["sh" "-c" (checkout-file-script base64-head)
-                                                          "sh" path (str (inc max-bytes))])
-                           capsule-read-timeout-ms))
-            decode-base64)))
-
 (defn ^{:stratum 1} base-text
   "PATH's content at BASE, or nil when BASE has no blob at PATH or git
    cannot read it. A CTX holding :execution/base-texts (path -> text),
@@ -438,6 +412,39 @@
       result)))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} capsule-file-head
+  "At most MAX-BYTES plus one byte of PATH in a governed CTX's capsule
+   checkout: `checkout-file-script` with `head -c`, run through
+   :execution/execute-fn in :execution/capsule-workdir (the executor's
+   default when absent). Only a regular file that resolves inside the
+   checkout is read, and a large file never reaches the host whole; the
+   byte past the cap tells a caller a file it must cut from one that fits.
+   Nil, with nothing run, for a path that is not `checkout-relative-path?`;
+   nil when the read fails, exits nonzero, outlasts
+   `capsule-read-timeout-ms` or throws. Unlike `run`, an Error or an
+   interrupt propagates, even as an exception's cause (`capsule-exec`)."
+  [ctx path max-bytes]
+  (when (checkout-relative-path? path)
+    (let [script (checkout-file-script "head -c \"$2\"")]
+      (completed-stdout
+       (capsule-exec ctx (shell-quote/command-line ["sh" "-c" script "sh" path (str (inc max-bytes))])
+                     capsule-read-timeout-ms)))))
+
+(defn ^{:stratum 2} capsule-file-bytes
+  "`capsule-file-head`'s read of PATH as the bytes it holds: at most
+   MAX-BYTES plus one, sent as `base64-head` writes them, so a caller
+   counts the bytes read, not their decoded text. Nil when
+   `capsule-file-head` would be, or when the output, its line breaks
+   removed, is not strict base64: any other character refuses it. Base64
+   is a third longer, so a read past the exec's capture limit fails too."
+  [ctx path max-bytes]
+  (when (checkout-relative-path? path)
+    (some-> (completed-stdout
+             (capsule-exec ctx (shell-quote/command-line ["sh" "-c" (checkout-file-script base64-head)
+                                                          "sh" path (str (inc max-bytes))])
+                           capsule-read-timeout-ms))
+            decode-base64)))
 
 (defn ^{:stratum 2} failing-closed
   "CHECK as a gate check (fn [artifact ctx]) that is `checked`: a check

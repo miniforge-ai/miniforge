@@ -19,9 +19,11 @@
   "The shared git helpers' base text, with a real repository: the caller's
    checked base texts, when it passes them, stand in for git's copy. The
    stale-references gate's base read of a path spelled with ./, which a
-   stub cannot show, as git lists it."
+   stub cannot show, as git lists it, and its check of a producer whose
+   name holds a carriage return."
   (:require [ai.miniforge.gate.git-change :as git-change]
             [ai.miniforge.gate.git-fixtures :refer [head-of temp-git-repo]]
+            [ai.miniforge.gate.stale-references.check :as check]
             [ai.miniforge.gate.stale-references.repo :as repo]
             [babashka.fs :as fs]
             [clojure.test :refer [deftest is testing]]))
@@ -47,4 +49,17 @@
       (try
         (is (= ["(ns a)\n" "(ns a)\n" nil]
                (map #(repo/before-content {} dir base %) ["src/a.clj" "./src/a.clj" "src/"])))
+        (finally (fs/delete-tree dir))))))
+
+(deftest ^{:stratum 0} test-a-removed-def-in-a-producer-named-with-a-line-break-denies
+  (testing "given a producer whose name holds a carriage return, and a change that removes a def an importer calls → the def is an error"
+    (let [producer     "src/producer\r.clj"
+          new-producer "(ns producer)\n(defn load-ledger [] {})"
+          dir          (temp-git-repo {producer           "(ns producer)\n(defn read-ledger [] {})"
+                                       "tasks/report.clj" "(ns report (:require [producer :as p]))\n(p/read-ledger)"})]
+      (try
+        (spit (str dir "/" producer) new-producer)
+        (let [result (check/check-stale-references {:code/files [{:path producer :content new-producer :action :modify}]}
+                                                   {:execution/worktree-path dir})]
+          (is (= [false ["read-ledger"]] [(:passed? result) (mapv :token (:errors result))])))
         (finally (fs/delete-tree dir))))))

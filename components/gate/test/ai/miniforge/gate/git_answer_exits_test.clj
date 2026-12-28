@@ -54,6 +54,13 @@
     (is (= [0 3 2 128] (map #(:exit (apply shell/sh (git-change/answer-argv ["sh" "-c" (str "exit " %)]))) [0 1 3 128])))
     (is (= "a b||$x|" (:out (apply shell/sh (git-change/answer-argv ["printf" "%s|" "a b" "" "$x"])))))))
 
+(deftest ^{:stratum 0} test-only-a-nul-listed-read-takes-a-line-break
+  (testing "given a name holding a carriage return or a line feed → relative-path? takes it, checkout-relative-path? refuses it; given an absolute, a .. or a blank path → both refuse it"
+    (doseq [path ["src/a\r.clj" "src/a\n.clj"]]
+      (is (= [true false] [(git-change/relative-path? path) (git-change/checkout-relative-path? path)]) path))
+    (doseq [path ["/w/src/a.clj" "src/../../a.clj" " "]]
+      (is (= [false false] [(boolean (git-change/relative-path? path)) (boolean (git-change/checkout-relative-path? path))]) path))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} test-a-base-search-takes-exit-1-as-no-commit
@@ -94,6 +101,13 @@
                                              #(repo/before-content % "/w" "base" path))]
         (is (= ["(ns a)\n" #{}] [content endings]) path)
         (is (= ["git" "-C" "/w" "show" "base:src/a.clj"] (take-last 5 (last argvs)))))))
+  (testing "given a name holding a carriage return or a line feed → the blob git lists by that name, read by it"
+    (doseq [path ["src/producer\r.clj" "src/producer\n.clj"]]
+      (let [[content endings argvs] (stubbed [["ls-tree" (exited 0 (str "100644 blob 0123abcd\t" path "\u0000"))]
+                                              ["show" (exited 0 "(ns producer)\n")]]
+                                             #(repo/before-content % "/w" "base" path))]
+        (is (= ["(ns producer)\n" #{}] [content endings]) path)
+        (is (= ["git" "-C" "/w" "show" (str "base:" path)] (take-last 5 (last argvs))) path))))
   (testing "given an absolute path, a path with a .. segment and a blank path → nil, nothing noted, no git run; given src/ → src's children are not the file"
     (doseq [path ["/w/src/a.clj" "src/../../a.clj" " "]]
       (is (= [nil #{} []] (stubbed [] #(repo/before-content % "/w" "base" path))) path))
