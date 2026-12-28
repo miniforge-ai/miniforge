@@ -364,7 +364,16 @@
         (with-redefs [subprocess/run-bounded (timing-out stopped?)]
           (is (= [[:lint-git-unfinished true]]
                  (mapv (juxt :type (comp string? :check/unfinished))
-                       (:errors (changed-linter-result declared-base script script))))))))))
+                       (:errors (changed-linter-result declared-base script script))))))))
+    (testing "given two edited files, and the base's listing of the first timing out → only the unfinished read denies"
+      (let [second-file "src/second.clj"
+            dir  (git-fixture/temp-git-repo (assoc declared-base "lint.sh" script second-file "(ns second)\n"))
+            base (git-fixture/head-of dir)]
+        (write! dir (assoc unrelated-edit second-file "(ns second)\n(def y 2)\n"))
+        (with-redefs [subprocess/run-bounded (timing-out #(and (some #{"ls-tree"} %) (some #{edited} %)))]
+          (is (= [[:lint-git-unfinished true]]
+                 (mapv (juxt :type (comp string? :check/unfinished))
+                       (:errors (check dir base))))))))))
 
 (deftest ^{:stratum 2} test-a-linter-that-cannot-run-and-a-new-finding-both-deny
   (let [broken {:id :broken :extensions ["clj"] :command ["sh" "broken.sh"]}

@@ -34,7 +34,9 @@ wrapper started and then exited non-zero, because the tool behind it is missing,
       and a base that holds none of the files.
    4. When the base could not be read, because the export or a file's listing returned nothing, that error is marked
       `:check/from-failed-read`, as a finding's error already is. If the read did not finish, `git-change/checked` then
-      reports the unfinished read alone, and no phase asks the implementer to fix the linter's output.
+      reports the unfinished read alone, and no phase asks the implementer to fix the linter's output. This holds when
+      only one file's listing returned nothing and the base run over the other files failed the same way. That run
+      read part of the base, so `outcome` does not take it as showing the linter cannot run.
    5. `run-dirs` gives the names a run's directory may be printed under: as given, without a `/` at its end, and for
       a run on the host its real path.
    6. The findings branch of `outcome` moved to `finding-entries`, unchanged. `line-key` moved to Layer 0, and its regex
@@ -71,13 +73,13 @@ The operator then repairs the host, and does not read the linter's output as fin
 
 ## Testing Plan
 
-1. `base-test`, `check-test` and `finding-test` pass: 45 tests, 175 assertions. The new tests cover these cases:
+1. `base-test`, `check-test` and `finding-test` pass: 45 tests, 177 assertions. The new tests cover these cases:
    1. The same failure at head and base gives one error with `:check/unfinished`. Its message holds the linter's
       output and its reason does not.
    2. A base run that prints another line, differs only in a digit, prints nothing, exits 0, timed out or was ended by
       a signal gives the plain error. So does a base that holds none of the files.
    3. A base whose listing git could not read, or whose tree could not be exported, gives the plain error marked
-      `:check/from-failed-read`.
+      `:check/from-failed-read`. So does a listing unread for one of two files, with the same failure at the base.
    4. Failures that differ only in each run's directory and UUID give `:check/unfinished`.
    5. So does a head run whose checkout is named `.` or by a symbolic link, and which prints the real path. With a
       checkout named `.`, lines that differ in a period give the plain error.
@@ -85,7 +87,7 @@ The operator then repairs the host, and does not read the linter's output as fin
    7. A run that names one of its files, on either stream and with or without `./`, gets no base run and no export.
    8. One linter that cannot run and one with a new finding give both errors. Only the first is unfinished.
    9. Through the registered gate, with the base's listing of the file or the export timing out: the one error is
-      `:lint-git-unfinished`.
+      `:lint-git-unfinished`. The same holds for two edited files when the listing of one times out.
 2. Mutants, each caught by a failing test:
    1. `failure-key` keeps UUIDs.
    2. `failure-key` keeps the directory.
@@ -97,6 +99,7 @@ The operator then repairs the host, and does not read the linter's output as fin
    8. `run-dirs` makes the path absolute without resolving links.
    9. `run-dirs` keeps the `/` at the end of a name.
    10. `run-dirs` takes the root as a name.
+   11. `outcome` takes a shared failure as its result after a failed read.
 3. The real gate, run on this branch's worktree on a Linux host with clj-kondo taken off `PATH`:
    1. With this change, the `:clj-kondo` error carries `:check/unfinished`, for the worktree's full path and for `.`.
    2. With `failure-key` returning each line unchanged, the same run gave an error without it.

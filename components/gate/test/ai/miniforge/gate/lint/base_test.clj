@@ -127,15 +127,18 @@
    `check-files` in `head-dir`, when the base run is ORIGINAL: its
    entries, whether it exported the base tree, and the paths each base
    run was given. LISTING is what git prints for each file at the base,
-   TREE what the export returns, and CHECKOUT the worktree path the
-   context names, when it is not `head-dir`."
-  [head original & {:keys [listing tree checkout] :or {listing regular-file tree {:tree base-tree} checkout head-dir}}]
-  (let [export (delay tree)
-        calls  (atom [])
-        ctx    {:execution/worktree-path checkout}]
-    (with-redefs [git-change/run     (constantly listing)
+   or a function of the file to that, TREE what the export returns,
+   CHECKOUT the worktree path the context names, when it is not
+   `head-dir`, and FILES the linter's files, when not `check-files`."
+  [head original & {:keys [listing tree checkout files]
+                    :or   {listing regular-file tree {:tree base-tree} checkout head-dir files check-files}}]
+  (let [export  (delay tree)
+        calls   (atom [])
+        ctx     {:execution/worktree-path checkout}
+        listed  (if (fn? listing) listing (constantly listing))]
+    (with-redefs [git-change/run     (fn [_ argv & _] (listed (last argv)))
                   command/run-linter (fn [_ _ paths] (swap! calls conj paths) original)]
-      {:entries   (base/outcome ctx "HEAD" export check-tool check-files head)
+      {:entries   (base/outcome ctx "HEAD" export check-tool files head)
        :exported? (realized? export)
        :calls     @calls})))
 
@@ -261,6 +264,14 @@
     (testing "given a base tree that could not be exported → the same mark, no base run"
       (is (= {:entries unread :exported? true :calls []}
              (compare-runs failed-run failed-run :tree nil))))
+    (testing "given two files, one whose base listing git could not read, and the same failure at the base → the same mark"
+      (let [files   (conj check-files "src/b.clj")
+            listing #(when (= "src/b.clj" %) regular-file)]
+        (is (= {:entries   [(assoc (finding/run-error finding/lint-kind check-tool files failed-run)
+                                   :check/from-failed-read true)]
+                :exported? true
+                :calls     [["src/b.clj"]]}
+               (compare-runs failed-run failed-run :files files :listing listing)))))
     (doseq [[given original] [["timed out" (assoc failed-run :outcome :timed-out)]
                               ["a signal ended" (assoc failed-run :exit finding/first-signal-exit)]
                               ["passed" (assoc failed-run :exit 0)]]]

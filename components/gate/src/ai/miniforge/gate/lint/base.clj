@@ -267,11 +267,12 @@
    but for the findings on files the base listing showed it lacks: no base
    run could excuse those, so they are an error of their own, unmarked.
    A RUN that ended on its own, printed lines and names none of FILES is
-   compared too: when the base run fails the same way (`shared-failure?`),
-   the linter cannot run here, and the error is one of
-   `finding/cannot-run-kind`, which carries :check/unfinished. Any other
-   such RUN keeps its plain error, marked :check/from-failed-read too when
-   the export or a `base-has?` read returned nil."
+   compared too: when every read returned and the base run fails the same
+   way (`shared-failure?`), the linter cannot run here, and the error is
+   one of `finding/cannot-run-kind`, which carries :check/unfinished. Any
+   other such RUN keeps its plain error, marked :check/from-failed-read
+   too when the export or a `base-has?` read returned nil: a base run
+   given only the files whose read returned settles nothing."
   [ctx base export linter files run]
   (let [head-key   (partial line-key (printed-paths files))
         lines      (output-lines run)
@@ -287,7 +288,7 @@
       findings?
       (finding-entries linter files run head-key lines compared)
 
-      (shared-failure? ctx export files lines base-ran)
+      (and (not failed?) (shared-failure? ctx export files lines base-ran))
       [(finding/run-error finding/cannot-run-kind linter files run)]
 
       :else

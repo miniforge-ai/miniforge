@@ -78,7 +78,9 @@
   read, because the export or a file's listing returned nothing, the
   plain error is marked :check/from-failed-read, as `outcome` marks a
   finding's error then: a read that did not finish is reported alone
-  (`git-change/checked`)."
+  (`git-change/checked`). That holds when one file's listing returned
+  nothing and the base run over the other files failed the same way: a
+  run over part of the base does not show that the linter cannot run."
 
  :spec/intent
  {:type :bugfix
