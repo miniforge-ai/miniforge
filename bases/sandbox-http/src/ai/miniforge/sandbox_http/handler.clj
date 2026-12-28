@@ -31,7 +31,7 @@
   ;; Slingshot selectors see thrown values, including maps.
   (not (instance? Error value)))
 
-(defn- ^{:stratum 0} dispatch! [{:keys [owner path limit perform!]} raw]
+(defn- ^{:stratum 0} dispatch! [{:keys [owner path limit response-limit perform!]} raw]
   (let [body (when (response/plain? raw) (:body raw))
         bytes (when (instance? InputStream body)
                 (.readNBytes ^InputStream body (int (inc limit))))
@@ -42,7 +42,12 @@
       (nil? bytes) (response/empty-reply 401)
       overflow? (response/empty-reply 413)
       (int? request) (response/empty-reply request)
-      :else (response/render request (perform! request)))))
+      :else
+      (let [target (get-in request [:read :path])
+            command (cond-> request
+                      (and response-limit target (.endsWith ^String target "/events"))
+                      (assoc-in [:read :response-limit] response-limit))]
+        (response/render request (perform! command))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

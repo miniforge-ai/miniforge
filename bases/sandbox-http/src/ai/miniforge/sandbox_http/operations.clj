@@ -75,10 +75,10 @@
       (= :conflict (:anomaly/type result)) {:status 409}
       :else {:status 503})))
 
-(defn- ^{:stratum 1} replay! [{:keys [db context journal allow?] :as ports} {:keys [path cursor]}]
+(defn- ^{:stratum 1} replay! [{:keys [db context journal allow?] :as ports} {:keys [path cursor response-limit]}]
   (let [[_ op events] (re-matches #"/v1/operations/([0-9a-f-]{36})(/events)?" path)
         id (some-> op parse-uuid)
-        query (if events {:cursor cursor} :snapshot)
+        query (if events (cond-> {:cursor cursor} response-limit (assoc :response-limit response-limit)) :snapshot)
         ;; Expiry is an internal marker. Authorize its complete wire body in reply.
         visible? (fn [item]
                    (or (and events (fields? item #{:expired}) (pos-int? (:expired item)))
@@ -91,6 +91,13 @@
         :readable (reply (operation/read! journal (binding-for ports op) query visible?) path allow?)
         :not-found {:status 404}
         {:status 503}))))
+
+(defn- ^{:stratum 1} valid-read? [read]
+  (let [fields (dissoc read :response-limit)]
+    (and (or (not (contains? read :response-limit))
+             (and (.endsWith ^String (:path read) "/events") (pos-int? (:response-limit read))))
+         (or (fields? fields #{:path :version})
+             (and (fields? fields #{:path :version :cursor}) (string? (:cursor fields)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -115,8 +122,7 @@
         (create! ports mutation)
         {:status 400})
       (and (response/plain? read) (string? (:path read)) (= "1.0" (:version read)))
-      (if (or (fields? read #{:path :version})
-              (and (fields? read #{:path :version :cursor}) (string? (:cursor read))))
+      (if (valid-read? read)
         (replay! ports read)
         {:status 400})
       :else {:status 404})))

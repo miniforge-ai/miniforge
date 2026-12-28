@@ -21,7 +21,8 @@
    each item or projection, and the complete response including derived fields."
   (:require
    [ai.miniforge.sandbox-lifecycle.cursor :as cursor]
-   [ai.miniforge.sandbox-lifecycle.window :as window]))
+   [ai.miniforge.sandbox-lifecycle.window :as window]
+   [cheshire.core :as json]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -37,16 +38,22 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} page [custody context state token allowed?]
-  (if (visible? context state allowed?)
-    (if-let [position (if (nil? token) 0 (cursor/verify custody context token))]
-      (let [response (result custody context (window/page state position 100 allowed?))]
-        (if (and (or (not (map? response)) (true? (allowed? response)))
-                 (visible? context state allowed?))
-          response
-          :forbidden))
-      :invalid)
-    :forbidden))
+(defn- ^{:stratum 1} bounded [custody context position page limit]
+  ;; A cursor is part of the encoded body. Never advance past a withheld
+  ;; event or return an empty page when the first event cannot fit.
+  (if (and limit (:through page))
+    (let [items (:events page)]
+      (loop [lo (min 1 (count items)) hi (count items) best :unavailable]
+        (if (> lo hi)
+          best
+          (let [n (quot (+ lo hi) 2)
+                reply (result custody context {:events (subvec items 0 n) :through (+ position n)})]
+            (cond
+              (not (map? reply)) :unavailable
+              (<= (alength (.getBytes ^String (json/generate-string reply) "UTF-8")) limit)
+              (recur (inc n) hi reply)
+              :else (recur lo (dec n) best))))))
+    (result custody context page)))
 
 (defn ^{:stratum 1} snapshot [custody context state projection allowed?]
   (if (and (visible? context state allowed?) (true? (allowed? projection)))
@@ -61,3 +68,20 @@
           :forbidden))
       :unavailable)
     :forbidden))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} page
+  ([custody context state token allowed?]
+   (page custody context state token allowed? nil))
+  ([custody context state token allowed? limit]
+   (if (visible? context state allowed?)
+     (if-let [position (if (nil? token) 0 (cursor/verify custody context token))]
+       (let [items (window/page state position 100 allowed?)
+             response (bounded custody context position items limit)]
+         (if (and (or (not (map? response)) (true? (allowed? response)))
+                  (visible? context state allowed?))
+           response
+           :forbidden))
+       :invalid)
+     :forbidden)))

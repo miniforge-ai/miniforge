@@ -32,7 +32,7 @@
       (anomaly/anomaly? row) :unavailable
       (= store/absent row) :missing
       (= :snapshot request) (replay/snapshot custody context state projection allowed?)
-      :else (replay/page custody context state (:cursor request) allowed?))))
+      :else (replay/page custody context state (:cursor request) allowed? (:response-limit request)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -42,7 +42,9 @@
       (not (true? (allowed? scope))) :forbidden
       (not (or (= request :snapshot)
                (and (map? request) (not (record? request)) (not (sorted? request))
-                    (= 1 (count request)) (contains? request :cursor)))) :invalid
+                    (contains? request :cursor)
+                    (or (= 1 (count request))
+                        (and (= 2 (count request)) (pos-int? (:response-limit request))))))) :invalid
       :else
       (let [db (open)
             row (if (anomaly/anomaly? db) db (audit/load! db custody scope))

@@ -20,6 +20,7 @@
    [ai.miniforge.ledger-store.interface :as ledger]
    [ai.miniforge.ledger-store.interface.protocol :as store]
    [ai.miniforge.runtime-signing.interface :as signing]
+   [ai.miniforge.sandbox-admission.interface :as admission]
    [ai.miniforge.sandbox-client.interface :as client]
    [ai.miniforge.sandbox-http.capabilities :as capabilities]
    [ai.miniforge.sandbox-http.handler :as handler]
@@ -154,13 +155,14 @@
            owner (update (:owner settings) :identity/tenant merge
                          {:tenant/kind :operator :tenant/display-name "Test" :tenant/created-at #inst "2026"})
            current (atom true)
+           limit (atom 1024)
            route! #(call! (assoc settings :owner owner) %)
            config {:owner owner :path path :current? #(and @current (= owner %))
                    :target {:id "installation" :name "Local"} :profiles [:isolation/shared-kernel]
                    :routes {:create route! :status route! :events route!}}
            send! (fn [cmd]
                    (let [raw (client/enrolled-request owner path (Instant/now) 4096 cmd)
-                         ports (assoc (capabilities/settings config) :limit 4096)
+                         ports (assoc (capabilities/settings config) :limit 4096 :response-limit @limit)
                          reply (handler/handle ports (update raw :body #(ByteArrayInputStream. %)))]
                      [(:status reply) (json/parse-string (String. ^bytes (:body reply) "UTF-8"))]))
            {:keys [key body]} (:mutation command)
@@ -181,5 +183,34 @@
              (is (= "sandbox.requested" (get-in history ["events" 0 "type"])))
              (is (= response (send! create)))
              (is (= 2 (count (records))))
+             (reset! limit 200)
+             (is (= [503 {}] (send! [:events id])))
              (reset! current false)
              (is (= 401 (first (send! [:status id])))))))))))
+
+(deftest ^{:stratum 1} bounded-provisioning-pages
+  (exercise!
+   (fn [call! settings _]
+     (let [id (:operation-id (call! settings command))
+           request {:key "sample_1" :version "1.0" :plan-ref "orders" :plan-digest (apply str (repeat 64 "a"))}
+           open (ledger/file-ledger (str (.getParent (java.io.File. (get-in settings [:journal :directory]))) "/admission"))
+           facts (admission/create-facts! (assoc (:db settings) :ledger open) context request id)
+           attempt (random-uuid)
+           args [(:journal settings) facts attempt ((:clock settings))]
+           events (assoc (dissoc command :mutation) :read {:path (str "/v1/operations/" id "/events") :version "1.0"})
+           read-page #(call! settings (assoc-in %2 [:read :response-limit] %1))
+           size #(alength ^bytes (.getBytes ^String (json/generate-string %) "UTF-8"))]
+       (is (= 2 (:ledger/revision (apply operation/record-provision-allow! args))))
+       (is (= 3 (:ledger/revision (apply operation/begin-provision! args))))
+       (let [full (:projection (read-page 4096 events))
+             first-page (:projection (read-page 1024 events))
+             resume (assoc-in events [:read :cursor] (:nextCursor first-page))
+             second-page (:projection (read-page 1024 resume))]
+         (is (< 1024 (size full)))
+         (is (<= (size first-page) 1024))
+         (is (<= (size second-page) 1024))
+         (is (= [1 2 3] (mapv #(get % "position") (concat (:events first-page) (:events second-page)))))
+         (is (= first-page (:projection (read-page (size first-page) events))))
+         (is (= {:status 503} (read-page (dec (size first-page)) events)))
+         (is (= {:status 404} (call! (assoc settings :allow? #(not= first-page %))
+                                     (assoc-in events [:read :response-limit] 1024)))))))))
