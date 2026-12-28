@@ -92,6 +92,13 @@
    stream (§5.8.7)."
   (* 1024 1024))
 
+(def ^{:stratum 0} default-drain-ms
+  "How long a stopped gateway waits for requests in flight when the
+   declaration gives no `:drain-ms`. The active value is the backend's
+   `:drain-ms` in backends.edn (§5.8.1). The gateway program has no value
+   of its own: `gateway-config` gives it this one."
+  5000)
+
 (defn ^{:stratum 0} sidecar-name-for
   "The gateway sidecar of the capsule named `container-name`, so release can
    name it from the environment id."
@@ -253,15 +260,22 @@
                     :upstream         upstream
                     :value            (constantly v)})))))
 
+(defn ^{:stratum 1} drain-ms
+  "The drain time the sidecar of `resolved` gets: the declaration's
+   `:drain-ms` (§5.8.1), else `default-drain-ms`."
+  [resolved]
+  (get-in resolved [:declaration :drain-ms] default-drain-ms))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} gateway-config
   "The non-secret configuration the gateway reads from its mounted file.
-   Its `:secret-wait-ms` is the declaration's (§5.8.1), else
-   `default-secret-wait-ms`."
-  [{:keys [declaration upstream]}]
+   Its `:drain-ms` is `drain-ms`'s, and its `:secret-wait-ms` the
+   declaration's (§5.8.1), else `default-secret-wait-ms`."
+  [{:keys [declaration upstream] :as resolved}]
   {:declaration    declaration
    :upstream       upstream
+   :drain-ms       (drain-ms resolved)
    :port           port
    :max-body       max-body
    :max-event      max-event
