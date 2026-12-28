@@ -47,7 +47,7 @@
             with-git-credentials workspace-exec-fn workspace-opts]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container
     :refer [container-git-count container-name-for copy-from-container copy-to-container create-container
-            exec-in-container inspect-container open-egress? remove-attempt-containers remove-container
+            exec-in-container inspect-container new-attempt open-egress? remove-attempt-containers remove-container
             stop-container]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.exec-args :refer [exec-args]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-acquire :as gateway-acquire]
@@ -134,15 +134,15 @@
         ;; gateway's refusals before either, and an env-config with the
         ;; gateway's URL and token in place of the credential, which the
         ;; gate checks and every later step uses.
-        (let [container-name (container-name-for task-id)
-              attempt (str (random-uuid))
+        (let [attempt (new-attempt)
+              container-name (container-name-for task-id attempt)
               prepared (gateway-acquire/prepare descriptor gateways container-name attempt
                                                 env-config (into {} (System/getenv)))
               env-config (get-in prepared [:data :env-config] env-config)
               built (result/and-then prepared (fn [_] (ensure-task-image! descriptor image)))
               session-config (when (result/ok? built)
                                (session-files/with-session-mount
-                                env-config (some-> session-root deref) (container-name-for task-id)))
+                                env-config (some-> session-root deref) container-name))
               gate-result (result/and-then built
                                            (fn [_] (security-gate-check descriptor image session-config
                                                                         resolve-image-digest! image-env)))]

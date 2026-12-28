@@ -18,11 +18,13 @@
 (ns ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli-test-support
   "Helpers the OCI-CLI executor tests share: private-var access across the
    oci-cli namespaces, the runtime kinds under test, the fake token and its
-   Basic header, env-file and git-config readers, an executor with a
+   Basic header, a fixed launch attempt and the capsule's name under it,
+   env-file and git-config readers, an executor with a
    recorded remote, and the stand-in runtime CLI (`with-fake-runtime`)."
   (:require
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli :as oci-cli]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container :as oci-ctr]
    [clojure.string]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -42,6 +44,16 @@
 
 ;; Phase 2: argument-construction tests run against every supported kind so
 ;; a Podman regression in flag shaping shows up at unit-test time.
+(def ^{:stratum 0} attempt
+  "A launch attempt UUID a test fixes for an acquire (`oci-ctr/new-attempt`),
+   so it can name the capsule that acquire makes."
+  "0f1e2d3c-4b5a-4978-8796-a5b4c3d2e1f0")
+
+(defn ^{:stratum 0} capsule-name
+  "The capsule's name for `task-id` under launch `attempt`."
+  [task-id attempt]
+  (oci-ctr/container-name-for task-id attempt))
+
 (def ^{:stratum 0} supported-kinds-under-test
   [:docker :podman])
 

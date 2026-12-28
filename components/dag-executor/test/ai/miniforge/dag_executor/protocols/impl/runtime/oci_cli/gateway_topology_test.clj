@@ -20,6 +20,7 @@
    refusals, and the capabilities each profile needs (§8.1)."
   (:require
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container :as oci-ctr]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-topology :as topology]
    [ai.miniforge.dag-executor.protocols.impl.runtime.registry :as registry]
    [clojure.string :as str]
@@ -39,6 +40,17 @@
 
 (deftest ^{:stratum 0} test-release-looks-for-every-name-a-gateway-can-have
   (is (= ["c-gateway" "c-net"] (topology/expected-names "c"))))
+
+(deftest ^{:stratum 0} test-every-name-is-a-dns-label-each-runtime-accepts
+  (let [uuid    "0f1e2d3c-4b5a-4978-8796-a5b4c3d2e1f0"
+        capsule (oci-ctr/container-name-for uuid uuid)
+        names   (cons capsule (topology/expected-names capsule))]
+    (testing "given a task id and an attempt → the capsule's and its gateway's names, the longest the sidecar's"
+      (is (= [32 40 36] (map count names))))
+    (testing "given those names → each a DNS label of at most 63 characters, as the base URL's host must be"
+      (is (every? #(re-matches #"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?" %) names)))
+    (testing "given those names → each matches Docker's, Podman's and nerdctl's name pattern"
+      (is (every? #(re-matches #"[a-zA-Z0-9][a-zA-Z0-9_.-]+" %) names)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

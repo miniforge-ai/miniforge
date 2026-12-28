@@ -43,13 +43,13 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} container-name-prefix
-  "Prefix for generated container names: <prefix><task-id-slice>."
+  "Prefix for generated container names: <prefix><task-id-slice>-<attempt-slice>."
   "miniforge-task-")
 
 (def ^{:stratum 0} container-name-uuid-slice
-  "Number of characters to take from the task UUID when constructing the
-   container name. Eight is enough collision space for a single-host
-   workflow."
+  "Number of characters to take from the task UUID, and from the launch
+   attempt's, when constructing the container name. Eight is enough
+   collision space for a single-host workflow."
   8)
 
 (defn- ^{:stratum 0} runtime-default-resources
@@ -238,6 +238,11 @@
    its value that attempt's id: what `remove-attempt-containers` finds."
   "ai.miniforge.launch-attempt")
 
+(defn ^{:stratum 0} new-attempt
+  "A new launch attempt's UUID, the acquisition's ownership id."
+  []
+  (str (random-uuid)))
+
 (defn ^{:stratum 0} container-git-count
   "The GIT_CONFIG_COUNT of the container's own environment: its image ENV
    and launch env as the runtime recorded them, which no process in the
@@ -287,9 +292,12 @@
                                         ids))})))
 
 (defn ^{:stratum 1} container-name-for
-  "The container a task's capsule runs in."
-  [task-id]
-  (str container-name-prefix (subs (str task-id) 0 container-name-uuid-slice)))
+  "The container a task's capsule runs in, for launch `attempt`. The attempt
+   is in the name, so no two acquisitions share a capsule's name, nor the
+   sidecar's and network's names derived from it (N11-delta-2 §5.8.9)."
+  [task-id attempt]
+  (str container-name-prefix (subs (str task-id) 0 container-name-uuid-slice)
+       "-" (subs (str attempt) 0 container-name-uuid-slice)))
 
 (defn ^{:stratum 1} open-egress?
   "True when a capsule launched from `execution-plan` has open egress: its
