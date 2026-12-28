@@ -142,7 +142,8 @@
 (defn ^{:stratum 0} run-bounded
   "Run `argv` in `:dir` (default: this process's directory) to its end
    within `:timeout-ms` (required), keeping at most `:max-bytes` of each
-   stream (default `max-captured-bytes`).
+   stream (default `max-captured-bytes`), with `:env` (a map) as its whole
+   environment (default: this process's).
    Returns `{:outcome :exited :exit n :out s :err s}`; `{:outcome o :out s
    :err s}` for `:timed-out`, `:overflowed` or `:interrupted`, each having
    stopped the process and its live descendants with `:grace-ms` per

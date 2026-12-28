@@ -45,6 +45,10 @@
 
 (def ^{:stratum 0} Profile "Pinned model, destination, policy revision and input limit." schema/profile)
 
+(def ^{:stratum 0} ReadinessWaitMs
+  "How long, in milliseconds, a caller may let the readiness probe take."
+  schema/readiness-wait-ms)
+
 (def ^{:stratum 0} Ports "Trusted authority, effect-store and provider ports." schema/ports)
 
 (def ^{:stratum 0} proposal

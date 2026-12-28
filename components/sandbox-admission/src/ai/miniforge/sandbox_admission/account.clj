@@ -23,7 +23,7 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:private true :stratum 0} units
+(def ^{:stratum 0} units
   [:map {:closed true} [:microusd nat-int?] [:slots pos-int?] [:count pos-int?]])
 
 (defn ^{:stratum 0} seal [state]

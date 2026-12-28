@@ -66,8 +66,8 @@ Required delivery sequence:
 1. **Change the files in the working directory with the context server's two
    write tools.** Both refresh the cache, so a later
    `mcp__context__context_read` sees your change, and both are the reliable
-   path on Claude and Cursor. A Codex session has neither: write with Codex's
-   patch tool there.
+   path on Claude. A Codex session has neither: write with Codex's patch
+   tool there.
    - **Existing file: `mcp__context__context_edit`.** Pass the path, the exact
      text to replace and the text to put there; the rest of the file stays as
      it is. Make one call for each place you change. The text to replace must
@@ -132,6 +132,12 @@ Do NOT:
 5. **Testing Awareness**:
    - Consider testability in your implementation
    - Expose interfaces that are easy to test
+   - When your code reads data that other code in the repository produces,
+     use the exact key, nesting and value shape that code writes. Find it in
+     the 'Existing Files' section, or read it as one of the reads your Turn
+     Budget allows. Build test inputs by calling that code, or copy its
+     shape: an input built to the shape you expected passes even when
+     nothing sends it.
 
 6. **For Clojure Specifically**:
    - Use descriptive names with clear namespacing

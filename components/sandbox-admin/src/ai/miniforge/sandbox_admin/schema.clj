@@ -29,6 +29,8 @@
   (try (some? (Instant/parse text))
        (catch DateTimeParseException _ false)))
 
+(def ^{:stratum 0} Text "Text with something to read in it." [:re #"(?U)\S"])
+
 (def ^{:stratum 0} Digest [:re #"\A[0-9a-f]{64}\z"])
 
 (def ^{:stratum 0} Cost
