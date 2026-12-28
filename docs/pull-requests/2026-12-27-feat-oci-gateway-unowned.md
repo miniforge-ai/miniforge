@@ -57,7 +57,7 @@ and #3265 waits for it.
       `oci-cli-gateway-test/test-a-launch-without-the-key-gets-no-gateway` check which releases run the check and with
       which names.
 2. 26 dag-executor test namespaces, the gateway's, the OCI executor's, `session-mount-test`, `executor-test`,
-   `interface-test` and the host executors': 362 tests, 2081 assertions, 0 failures. A wrapper around the runtime
+   `interface-test` and the host executors': 366 tests, 2101 assertions, 0 failures. A wrapper around the runtime
    runner recorded each of the check's listings that no test faked: none. Project tests `environment-deadline` and
    `oci-output`, on fake runtimes: 27 tests, 86 assertions, 0 failures. The slowest new test takes 8 ms.
 3. Mutants, each caught by a failing test:
