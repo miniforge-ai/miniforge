@@ -20,6 +20,7 @@
    function at a time: the refusals before anything exists, the env-config
    the gate checks, the record, the attach and the release result."
   (:require
+   [ai.miniforge.config.interface :as config]
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-acquire :as sut]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-fixtures :as fx]
@@ -28,6 +29,7 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.network :as network]
    [ai.miniforge.dag-executor.result :as result]
    [ai.miniforge.llm.interface :as llm]
+   [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -58,7 +60,12 @@
       (is (= {:released? true :evidence/model-gateway {:requests 1}}
              (get-in (sut/merged-release capsule-err gw-ok) [:error :data :model-gateway])))
       (is (= :egress/gateway-release-failed
-             (get-in (sut/merged-release capsule-err gw-err) [:error :data :model-gateway :code]))))))
+             (get-in (sut/merged-release capsule-err gw-err) [:error :data :model-gateway :code]))))
+    (testing "given a capsule the runtime did not remove → its :released? false, kept with either gateway outcome"
+      (let [kept (result/ok {:released? false})]
+        (is (= {:released? false :evidence/model-gateway {:requests 1}} (:data (sut/merged-release kept gw-ok))))
+        (is (= :egress/gateway-release-failed (fx/code (sut/merged-release kept gw-err))))
+        (is (= {:released? false} (get-in (sut/merged-release kept gw-err) [:error :data :capsule])))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -139,7 +146,7 @@
     (is (= :egress/gateway-unrecorded (fx/code (prepare nil fx/governed {})))))
   (testing "given a backend or credential the gateway cannot serve → not substitutable"
     (is (= :egress/credential-not-substitutable
-           (fx/code (prepare (atom {}) (assoc fx/governed :model-gateway/backend :codex) {}))))
+           (fx/code (prepare (atom {}) (assoc fx/governed :model-gateway/backend :codex :agent-backend :codex) {}))))
     (is (= :egress/credential-not-substitutable
            (fx/code (prepare (atom {}) (dissoc fx/governed :env) {"CLAUDE_CODE_OAUTH_TOKEN" "FAKE-oauth"})))))
   (testing "given :model-gateway/backend set to nil or false → refused first, not a launch without a gateway"
@@ -152,6 +159,27 @@
     (is (= :egress/profile-forbidden (fx/code (prepare (atom {}) (assoc fx/governed :network-profile :full) {})))))
   (testing "given a refused launch → its refusal carries no credential value"
     (is (not (fx/holds-value? (prepare (atom {}) (assoc fx/governed :network-profile :none) {}))))))
+
+(deftest ^{:stratum 2} test-a-gateway-of-another-backend-than-the-agents-is-refused
+  (let [mismatched (prepare (atom {}) (assoc fx/governed :agent-backend :codex) {})]
+    (testing "given :agent-backend :codex and a :claude gateway → refused, naming both backends and no value"
+      (is (= :egress/credential-not-substitutable (fx/code mismatched)))
+      (is (= {:backend :claude :agent-backend :codex} (get-in mismatched [:error :data])))
+      (is (every? #(str/includes? (get-in mismatched [:error :message]) %) [":claude" ":codex"]))
+      (is (not (fx/holds-value? mismatched)))))
+  (doseq [[configured ok?] [[:codex false] [:claude true]]]
+    (with-redefs [config/load-merged-config (constantly {:llm {:backend configured}})]
+      (testing (str "given no :agent-backend and a configured " configured " → the configured backend decides")
+        (is (= ok? (:ok? (prepare (atom {}) (dissoc fx/governed :agent-backend) {}))))))))
+
+(deftest ^{:stratum 2} test-a-backend-that-is-not-a-keyword-is-named-by-its-type
+  (let [given "sk-ant-api03-FAKE-BACKEND-VALUE-notarealkey0notarealkey0"
+        r     (prepare (atom {}) (assoc fx/governed :model-gateway/backend given) {})]
+    (testing "given a credential-like string as the backend → refused, naming its type and never the value"
+      (is (= :egress/credential-not-substitutable (fx/code r)))
+      (is (= {:backend-type "java.lang.String"} (get-in r [:error :data])))
+      (is (str/includes? (get-in r [:error :message]) "java.lang.String"))
+      (is (not (str/includes? (pr-str r) given))))))
 
 (deftest ^{:stratum 2} test-the-gate-sees-the-token-and-the-gateway-not-the-value
   (testing "given a governed launch → the plan names the gateway and the token, and no value"

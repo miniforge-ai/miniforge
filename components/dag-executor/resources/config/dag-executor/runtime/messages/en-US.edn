@@ -116,7 +116,10 @@
 
   ;; Model gateway (N11-delta-2 §5.8). Names only, never a value.
   :gateway/backend-unnamed
-  "The launch sets :model-gateway/backend to {backend}, which names no backend. Set it to a backends.edn key, or leave the key out for a launch without a model gateway."
+  "The launch sets :model-gateway/backend to a value of type {type}, which names no backend. Set it to a backends.edn key, or leave the key out for a launch without a model gateway."
+
+  :gateway/backend-mismatch
+  "The launch's model gateway serves {backend}, but its agent backend is {agent}, whose CLI would read a credential the gateway does not serve. Set :model-gateway/backend to the agent backend."
 
   :gateway/no-declaration
   "The {backend} backend declares no model gateway, so a governed capsule cannot receive its credential. Use a backend whose backends.edn entry has a :gateway map."

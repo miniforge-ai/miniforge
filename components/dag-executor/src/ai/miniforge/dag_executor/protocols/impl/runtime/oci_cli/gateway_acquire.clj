@@ -35,6 +35,7 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway :as gateway]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-sidecar :as sidecar]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-topology :as topology]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.launch :as launch]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.network :as network]
    [ai.miniforge.dag-executor.result :as result]
    [ai.miniforge.llm.interface :as llm]
@@ -50,6 +51,15 @@
   [process-env]
   (into {} (for [n ["NO_PROXY" "no_proxy"] :let [v (get process-env n)] :when v] [n v])))
 
+(defn ^{:stratum 0} backend-label
+  "How a refusal names `x`, a value given as a backend: a keyword as itself,
+   anything else by its type's name only, so a credential given by mistake
+   is never copied into the refusal."
+  [x]
+  (cond (keyword? x) x
+        (nil? x)     "nil"
+        :else        (.getName (class x))))
+
 (defn ^{:stratum 0} image-wait-ms
   "How long the gateway image build may hold the acquisition: its timeout,
    or `default-acquisition-timeout-ms` when env-config disables it."
@@ -62,7 +72,8 @@
    `gateway`, nil when it had none, or an acquire's failure (`capsule`)
    with its rollback's release of the gateway. Both released: the
    capsule's data with the gateway's evidence entry. A failed sidecar release is the result,
-   its data holding the entry. A failed capsule release stays the result,
+   its data holding the entry and the capsule's data, :released? included,
+   under :capsule. A failed capsule release stays the result,
    with the gateway's outcome under `[:error :data :model-gateway]`."
   [capsule gateway]
   (cond
@@ -70,7 +81,7 @@
     (not (result/ok? capsule))   (assoc-in capsule [:error :data :model-gateway]
                                            (if (result/ok? gateway) (:data gateway) (:error gateway)))
     (result/ok? gateway)         (result/ok (merge (:data capsule) (dissoc (:data gateway) :released?)))
-    :else                        gateway))
+    :else                        (assoc-in gateway [:error :data :capsule] (:data capsule))))
 
 (defn- ^{:stratum 0} keep-left-record!
   "Records `record`, what a failed start could not remove, under the
@@ -159,7 +170,9 @@
    `{:env-config e :launch l}`, `e` the env-config the security gate
    checks (`gateway-env-config`) and `l` what `start!` takes, with a new
    token; or the first refusal: a value that is not a backend's keyword,
-   an executor that keeps no gateway records,
+   an agent backend (`launch/agent-backend`) other than it, whose CLI would
+   read a credential the gateway does not serve, an executor that keeps no
+   gateway records,
    `resolve-gateway`'s, the profile's capabilities, then its topology.
    `process-env` is miniforge's own env."
   [descriptor gateways container-name attempt env-config process-env]
@@ -169,8 +182,15 @@
           named    (if (keyword? backend)
                      (result/ok nil)
                      (result/err :egress/credential-not-substitutable
-                                 (messages/t :gateway/backend-unnamed {:backend (pr-str backend)})
-                                 {:backend backend}))
+                                 (messages/t :gateway/backend-unnamed {:type (backend-label backend)})
+                                 {:backend-type (backend-label backend)}))
+          agent    (when (keyword? backend) (launch/agent-backend env-config))
+          matched  (if (or (not (keyword? backend)) (= backend agent))
+                     (result/ok nil)
+                     (result/err :egress/credential-not-substitutable
+                                 (messages/t :gateway/backend-mismatch
+                                             {:backend backend :agent (backend-label agent)})
+                                 {:backend backend :agent-backend (backend-label agent)}))
           store    (if gateways
                      (result/ok nil)
                      (result/err :egress/gateway-unrecorded
@@ -180,7 +200,7 @@
                                             (llm/backend-credential-env backend) env-config process-env)
           caps     (topology/check-capabilities descriptor profile)
           topo     (topology/topology profile container-name attempt backend)]
-      (or (first (remove result/ok? [named store resolved caps topo]))
+      (or (first (remove result/ok? [named matched store resolved caps topo]))
           (let [token   (gateway/new-token)
                 sidecar (gateway/sidecar-name-for container-name)]
             (result/ok {:env-config (gateway-env-config env-config
