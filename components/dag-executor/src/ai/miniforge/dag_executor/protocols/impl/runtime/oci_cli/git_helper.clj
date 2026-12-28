@@ -21,10 +21,13 @@
    It runs as a user other than the capsule's, on a network of its own
    (`network/create-network!`), with no mount, a pid namespace of its own,
    no ipc (no /dev/shm), and a read-only root with no implicit tmpfs, so
-   only /tmp is writable. It carries the capsule's launch-attempt label
-   and is removed by it (`remove!`), so a container a failed `run` left
-   goes too. Nothing launches it yet: the first change that runs a command
-   in it wires it into acquire and release.
+   only /tmp is writable, Podman's default /run/secrets mount covered,
+   and every proxy variable set empty. It carries the capsule's
+   launch-attempt label, as each container of that attempt does, and
+   `container/helper-attempt-label`, by which `remove!` removes it and
+   any helper container a failed `run` left, but not the capsule.
+   Nothing launches it yet: the first change that runs a command in it
+   wires it into acquire and release.
 
    Its settings are `oci-cli.git-helper-settings`. At launch the helper's
    git must be at least `git-version/floors` :bundle-fsck, or the helper
@@ -36,6 +39,7 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.acquisition :as acquisition]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container :as container]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.env :as env]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.git-helper-settings :as helper-settings]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.git-version :as git-version]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.image :as image]
@@ -94,18 +98,6 @@
                   (:anomaly/message decision)
                   {:security/findings (:security/findings decision)}))))
 
-(defn ^{:stratum 0} remove!
-  "Removes HELPER's container, and every other container left of its
-   launch attempt, by the attempt label (`container/remove-attempt-containers`),
-   then its network (`network/remove-network!`). A container or network
-   that is already gone counts as removed. Ok data :released? true only
-   when both are gone; a container that is not removed keeps its network."
-  [descriptor {:keys [network attempt]}]
-  (let [removed (container/remove-attempt-containers descriptor attempt)]
-    (if (get-in removed [:data :released?])
-      (network/remove-network! descriptor network attempt)
-      removed)))
-
 (defn ^{:stratum 0} removal-problem
   "nil when REMOVAL, the outcome of removing HELPER ({:value result} or
    {:thrown throwable}), is a result with :released? true. Else what did
@@ -121,6 +113,20 @@
       thrown       (assoc :thrown (str thrown))
       (nil? thrown) (assoc :result value))))
 
+(defn ^{:stratum 0} remove!
+  "Removes HELPER's container, and any other helper container left of its
+   launch attempt, by `container/helper-attempt-label`
+   (`container/remove-attempt-containers`), then its network
+   (`network/remove-network!`). The capsule of that attempt does not
+   carry the label and stays. A container or network that is already
+   gone counts as removed. Ok data :released? true only when both are
+   gone; a container that is not removed keeps its network."
+  [descriptor {:keys [network attempt]}]
+  (let [removed (container/remove-attempt-containers descriptor attempt container/helper-attempt-label)]
+    (if (get-in removed [:data :released?])
+      (network/remove-network! descriptor network attempt)
+      removed)))
+
 (defn ^{:stratum 0} run-argv
   "The `run` argv that starts HELPER for runtime KIND from image DIGEST,
    with the capsule's keep-alive for TIME-LIMIT-MS
@@ -129,7 +135,11 @@
    for a pid namespace of its own where the runtime's config could give
    the host's (registry :private-pid), no ipc namespace or /dev/shm
    (`--ipc=none`), and a read-only root with no tmpfs the runtime adds
-   (registry :no-implicit-tmpfs), so /tmp is its only writable path."
+   (registry :no-implicit-tmpfs), so /tmp is its only writable path, and
+   an empty read-only /run/secrets where the runtime would mount one
+   there from its mounts.conf (registry :default-mounts-mask). Each
+   proxy variable (`env/proxy-env-names`) is set empty, so the runtime
+   adds none from its client's config or its own environment."
   [kind settings helper digest time-limit-ms]
   (let [{:keys [uid gid home memory cpus pids-limit]} settings
         [entrypoint & args] (launch/keep-alive-command time-limit-ms)]
@@ -137,6 +147,7 @@
              (registry/flag kind :no-pull)
              "--name" (:container helper)
              "--label" (str container/attempt-label "=" (:attempt helper))
+             "--label" (str container/helper-attempt-label "=" (:attempt helper))
              "--network" (:network helper)
              "--ipc=none"
              "--security-opt=no-new-privileges"
@@ -144,10 +155,12 @@
              "--read-only"]
             (registry/flag kind :private-pid)
             (registry/flag kind :no-implicit-tmpfs)
+            (registry/flag kind :default-mounts-mask)
             ["--user" (str uid ":" gid)
              "--tmpfs" (str "/tmp:" (helper-settings/tmpfs-options kind settings))
-             "-e" (str "HOME=" home)
-             "--memory" memory
+             "-e" (str "HOME=" home)]
+            (mapcat #(vector "-e" (str % "=")) (sort env/proxy-env-names))
+            ["--memory" memory
              "--cpus" cpus
              "--pids-limit" (str pids-limit)
              "--entrypoint" entrypoint

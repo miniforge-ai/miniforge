@@ -36,6 +36,12 @@
 ;;                                          otherwise mounts writable tmpfs on
 ;;                                          /run, /tmp and /var/tmp
 ;;                                          (--read-only-tmpfs, default true)
+;;                   :default-mounts-mask   `run` options that cover, with an
+;;                                          empty read-only tmpfs, the mount
+;;                                          Podman adds to every container
+;;                                          from its mounts.conf's default
+;;                                          line (/run/secrets); none where
+;;                                          the runtime adds none
 ;;                   :isolated-network-create  Options after `network create` that
 ;;                                  make a routed network no outside container
 ;;                                  reaches (:network-modes/isolated,
@@ -113,6 +119,7 @@
                           :no-pull                 "--pull=never"
                           :private-pid             ["--pid=private"]
                           :no-implicit-tmpfs       ["--read-only-tmpfs=false"]
+                          :default-mounts-mask     ["--tmpfs" "/run/secrets:ro,nosuid,nodev,noexec,size=1k"]
                           :isolated-network-create ["--opt" "isolate=strict"]
                           :network-bridge-name     ["--interface-name"]
                           ;; Measured (Test Obligation 31) on one setup: the

@@ -1058,7 +1058,12 @@
       (is (= [listing] @calls)))
     (testing "given a removal fails → not released"
       (is (false? (removal {listing {:exit 0 :out "id1\n" :err ""}
-                            ["rm" "-f" "id1"] {:exit 1 :out "" :err "busy"}}))))))
+                            ["rm" "-f" "id1"] {:exit 1 :out "" :err "busy"}}))))
+    (testing "given a label → the attempt's containers carrying that label are listed and removed"
+      (reset! calls [])
+      (with-redefs [oci-run/run-runtime-timed (fn [_ _ & args] (swap! calls conj (vec args)) {:exit 0 :out "id3\n" :err ""})]
+        (is (true? (get-in (oci-ctr/remove-attempt-containers (docker-descriptor) "a-1" "x.helper") [:data :released?]))))
+      (is (= [["ps" "-a" "-q" "--filter" "label=x.helper=a-1"] ["rm" "-f" "id3"]] @calls)))))
 
 (deftest ^{:stratum 1} create-container-plan-env-replaces-legacy-env-test
   (testing "plan env is authoritative when present; partial plans retain legacy env"

@@ -239,6 +239,12 @@
    its value that attempt's id: what `remove-attempt-containers` finds."
   "ai.miniforge.launch-attempt")
 
+(def ^{:stratum 0} helper-attempt-label
+  "The label only the git helper's containers carry (`oci-cli.git-helper`),
+   its value their launch attempt: what the helper's removal finds, so it
+   leaves that attempt's capsule alone."
+  "ai.miniforge.git-helper-attempt")
+
 (defn ^{:stratum 0} container-git-count
   "The GIT_CONFIG_COUNT of the container's own environment: its image ENV
    and launch env as the runtime recorded them, which no process in the
@@ -270,19 +276,20 @@
 
 (defn ^{:stratum 1} remove-attempt-containers
   "Remove each container launch `attempt` made, found by its
-   `attempt-label`. A `run -d` that fails can leave the container it created,
-   since the runtime removes one whose start failed only with `--rm`. A
-   container of the same name that another attempt made has another label
-   and is left in place. :released? is true when the runtime lists none or
+   `attempt-label`, or by LABEL when given. A `run -d` that fails can
+   leave the container it created, since the runtime removes one whose
+   start failed only with `--rm`. A container of the same name that
+   another attempt made has another label and is left in place. :released? is true when the runtime lists none or
    removes each it lists, false when the list or a removal fails."
-  [descriptor attempt]
-  (let [listed (run-runtime-timed default-release-timeout-ms descriptor
-                                  "ps" "-a" "-q" "--filter" (str "label=" attempt-label "=" attempt))
-        ids    (remove str/blank? (str/split-lines (get listed :out "")))]
-    (result/ok {:released? (and (zero? (:exit listed))
-                                (every? #(zero? (:exit (run-runtime-timed default-release-timeout-ms
-                                                                          descriptor "rm" "-f" %)))
-                                        ids))})))
+  ([descriptor attempt] (remove-attempt-containers descriptor attempt attempt-label))
+  ([descriptor attempt label]
+   (let [listed (run-runtime-timed default-release-timeout-ms descriptor
+                                   "ps" "-a" "-q" "--filter" (str "label=" label "=" attempt))
+         ids    (remove str/blank? (str/split-lines (get listed :out "")))]
+     (result/ok {:released? (and (zero? (:exit listed))
+                                 (every? #(zero? (:exit (run-runtime-timed default-release-timeout-ms
+                                                                           descriptor "rm" "-f" %)))
+                                         ids))}))))
 
 (defn ^{:stratum 1} container-name-for
   "The container a task's capsule runs in."

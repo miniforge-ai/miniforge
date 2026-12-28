@@ -18,9 +18,9 @@
 (ns ai.miniforge.dag-executor.git-helper-image-integration-test
   "On a real Podman, the git helper launched from the image
    Dockerfile.git-helper builds (images.edn :git-helper): how it runs,
-   what the image holds, and that its git refuses a crafted bundle. It
-   runs only where Podman answers and the image is local, never builds or
-   pulls it, and removes the helper it launches."
+   what the image holds, what is mounted in it, and that its git refuses a
+   crafted bundle. It runs only where Podman answers and the image is
+   local, never builds or pulls it, and removes the helper it launches."
   (:require
    [ai.miniforge.config.interface :as config]
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
@@ -79,6 +79,22 @@
   (str "for d in / /etc /run /var/tmp /dev /dev/shm /tmp; do "
        "if ( : > \"$d/.mf-write-probe\" ) 2>/dev/null; then echo \"$d\"; fi; done"))
 
+(def ^{:stratum 0} kernel-mount-roots
+  "Where the runtime mounts the kernel's file systems and masks parts of
+   them, which differs by host (an SELinux host has /sys/fs/selinux)."
+  #{"/proc" "/sys" "/dev"})
+
+(def ^{:stratum 0} expected-mount-points
+  "The helper's mount points outside `kernel-mount-roots`: its root, the
+   files the runtime writes for its network and itself, the empty
+   /run/secrets that covers mounts.conf's default line, and /tmp."
+  #{"/" "/etc/hostname" "/etc/hosts" "/etc/resolv.conf" "/run/.containerenv" "/run/secrets" "/tmp"})
+
+(defn- ^{:stratum 0} mount-points
+  "The mount points of a /proc/self/mountinfo text, its fifth field."
+  [mountinfo]
+  (set (keep #(get (str/split (str/trim %) #" ") 4) (str/split-lines (str mountinfo)))))
+
 (defn- ^{:stratum 0} fetched
   "{branch [exit refs]} from `bundle-script`'s output OUT."
   [out]
@@ -87,6 +103,11 @@
              [branch [exit (str refs)]])))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} kernel-mount?
+  "True when mount point P is one of `kernel-mount-roots` or under one."
+  [p]
+  (some #(or (= % p) (str/starts-with? p (str % "/"))) kernel-mount-roots))
 
 (defn- ^{:stratum 1} runtime
   [& argv]
@@ -109,6 +130,12 @@
             (is (= (str "user=10001:10001 ro=true ipc=none pid=private caps=[] opts=[no-new-privileges] "
                         "mounts=0 nets=" (:network helper))
                    (str/trim (:out (runtime "inspect" "--format" confinement (:container helper)))))))
+          (testing "given the helper's mount table → outside /proc, /sys and /dev exactly its root, the runtime's
+                    network and container files, an empty /run/secrets and /tmp, so no mounts.conf line adds a path"
+            (let [points (mount-points (:out (exec "cat" "/proc/self/mountinfo")))]
+              (is (= expected-mount-points (set (remove kernel-mount? points))) (pr-str (sort points))))
+            (let [listing (exec "ls" "-A" "/run/secrets")]
+              (is (= [0 ""] [(:exit listing) (str/trim (str (:out listing)))]) (pr-str listing))))
           (testing "given a write in /, /etc, /run, /var/tmp, /dev, /dev/shm and /tmp, as the helper's user →
                     only /tmp's is made"
             (is (= "/tmp" (str/trim (:out (exec "sh" "-c" write-probe))))))
@@ -130,4 +157,6 @@
                 (is (not= "0" (first (get r b))) (pr-str r))
                 (is (= "" (second (get r b))) (pr-str r))))))
         (finally
-          (when helper (git-helper/remove! podman helper)))))))
+          (when helper
+            (let [removed (git-helper/remove! podman helper)]
+              (is (true? (get-in removed [:data :released?])) (pr-str removed)))))))))

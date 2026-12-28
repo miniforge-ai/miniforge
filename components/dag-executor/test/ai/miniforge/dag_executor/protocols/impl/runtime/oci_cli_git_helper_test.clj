@@ -22,6 +22,7 @@
    [ai.miniforge.config.interface :as config]
    [ai.miniforge.dag-executor.protocols.impl.runtime.images :as images]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container :as oci-ctr]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.env :as env]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.git-helper :as git-helper]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.git-helper-settings :as helper-settings]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.image :as oci-img]
@@ -63,6 +64,11 @@
   "The argument after FLAG in ARGV."
   [argv flag]
   (second (drop-while #(not= flag %) argv)))
+
+(defn- ^{:stratum 0} flag-values
+  "Each argument after FLAG in ARGV, a vector, in order."
+  [argv flag]
+  (vec (keep-indexed (fn [i a] (when (= flag (get argv (dec i))) a)) argv)))
 
 (defn- ^{:stratum 0} steps
   "The step names of CALLS."
@@ -126,7 +132,7 @@
                   network/create-network!        (fn [_ net _ _] (step! :network net) (result/ok {:network net}))
                   oci-run/run-runtime-timed      (fn [_ _ & argv] (step! :run (vec argv)) {:exit run-exit :err "boom"})
                   oci-ctr/exec-in-container      (fn [_ id cmd _ _] (step! :exec [id cmd]) (version-result version 0))
-                  oci-ctr/remove-attempt-containers (fn [_ attempt] (step! :remove attempt)
+                  oci-ctr/remove-attempt-containers (fn [_ attempt & [label]] (step! :remove [attempt label])
                                                       (result/ok {:released? true}))
                   network/remove-network!        (fn [_ net _] (step! :remove-network net)
                                                    (result/ok {:released? true}))]
@@ -158,26 +164,33 @@
   (doseq [kind [:podman :docker]]
     (let [s    helper-settings/default-settings
           argv (vec (git-helper/run-argv kind s helper digest 90000))]
-      (testing (str "given " (name kind) " → its own network and user, no ipc, nothing mounted")
+      (testing (str "given " (name kind) " → its own network, user and labels, no ipc, nothing mounted, an empty
+                    /run/secrets where the runtime has the mask, and each proxy variable set empty")
         (is (every? string? argv) "each argument is one string, as the runtime CLI takes it")
         (is (= "--pull=never" (nth argv 2)))
         (is (= "c1-git-net" (flag-value argv "--network")))
         (is (= "10001:10001" (flag-value argv "--user")))
-        (is (= "ai.miniforge.launch-attempt=a1" (flag-value argv "--label")))
+        (is (= ["ai.miniforge.launch-attempt=a1" "ai.miniforge.git-helper-attempt=a1"] (flag-values argv "--label")))
         (is (= ["--ipc=none"] (filter #(str/starts-with? % "--ipc") argv)))
         (is (every? (set argv) ["--read-only" "--cap-drop=ALL" "--security-opt=no-new-privileges"]))
         (is (= (registry/flag kind :private-pid) (seq (filter #(or (= "--pid" %) (str/starts-with? % "--pid=")) argv))))
         (is (= (registry/flag kind :no-implicit-tmpfs) (seq (filter #(str/starts-with? % "--read-only-") argv))))
         (is (not-any? #{"-v" "--volume" "--mount" "--volumes-from" "--privileged"} argv))
-        (is (str/starts-with? (flag-value argv "--tmpfs") "/tmp:rw,nosuid,nodev,noexec,size=768m,")))
+        (is (= (keep second [(registry/flag kind :default-mounts-mask)])
+               (filter #(str/starts-with? % "/run/") (flag-values argv "--tmpfs"))))
+        (is (some #(str/starts-with? % "/tmp:rw,nosuid,nodev,noexec,size=768m,") (flag-values argv "--tmpfs")))
+        (is (= (into #{"HOME=/tmp"} (map #(str % "=")) env/proxy-env-names) (set (flag-values argv "-e")))))
       (testing (str "given " (name kind) " and a 90 s limit → the capsule's keep-alive from the digest")
         (is (= ["--entrypoint" "/bin/sleep" digest "90"] (take-last 4 argv))))))
-  (testing "given Podman, whose config can default pid to the host's and adds tmpfs to a read-only root →
-            a private pid namespace and no added tmpfs; Docker → neither flag, which it does not need"
+  (testing "given Podman, whose config can default pid to the host's, adds tmpfs to a read-only root, and mounts
+            its mounts.conf's /run/secrets → a private pid namespace, no added tmpfs, and that path covered; Docker and
+            nerdctl → none of these flags, which they do not need"
     (is (= ["--pid=private"] (registry/flag :podman :private-pid)))
     (is (= ["--read-only-tmpfs=false"] (registry/flag :podman :no-implicit-tmpfs)))
-    (is (nil? (registry/flag :docker :private-pid)))
-    (is (nil? (registry/flag :docker :no-implicit-tmpfs))))
+    (is (= ["--tmpfs" "/run/secrets:ro,nosuid,nodev,noexec,size=1k"] (registry/flag :podman :default-mounts-mask)))
+    (doseq [kind [:docker :nerdctl]
+            k    [:private-pid :no-implicit-tmpfs :default-mounts-mask]]
+      (is (nil? (registry/flag kind k)) (str kind " " k))))
   (testing "given Docker → tmpfs owned by the helper's uid; Podman → mode 1777"
     (is (str/ends-with? (helper-settings/tmpfs-options :docker helper-settings/default-settings)
                         ",uid=10001,gid=10001"))
@@ -205,19 +218,22 @@
                    [:error :code])))))
 
 (deftest ^{:stratum 1} test-a-helper-whose-container-stays-keeps-its-network
-  (testing "given a container removal that fails → not released, and the network is not touched"
-    (let [touched (atom false)]
-      (with-redefs [oci-ctr/remove-attempt-containers (fn [_ _] (result/ok {:released? false}))
+  (testing "given a container removal that fails → not released, and the network is not touched; the removal finds
+            the attempt's containers by the helper's own label, which the capsule does not carry"
+    (let [touched (atom false)
+          label   (atom nil)]
+      (with-redefs [oci-ctr/remove-attempt-containers (fn [_ _ & [l]] (reset! label l) (result/ok {:released? false}))
                     network/remove-network!           (fn [& _] (reset! touched true) (result/ok {:released? true}))]
         (is (false? (get-in (git-helper/remove! descriptor helper) [:data :released?])))
-        (is (false? @touched))))))
+        (is (false? @touched))
+        (is (= oci-ctr/helper-attempt-label @label))))))
 
 (deftest ^{:stratum 1} test-a-start-stopped-by-a-throw-removes-what-it-made-and-rethrows
   (testing "given a run that throws, as an interrupt does → the container and network are removed, and the throw goes on"
     (let [calls (atom [])]
       (with-redefs [network/create-network!           (fn [_ net _ _] (swap! calls conj :network) (result/ok {:network net}))
                     oci-run/run-runtime-timed         (fn [& _] (throw (InterruptedException. "stopped")))
-                    oci-ctr/remove-attempt-containers (fn [_ attempt] (swap! calls conj [:remove attempt])
+                    oci-ctr/remove-attempt-containers (fn [_ attempt & _] (swap! calls conj [:remove attempt])
                                                         (result/ok {:released? true}))
                     network/remove-network!           (fn [_ net _] (swap! calls conj [:remove-network net])
                                                         (result/ok {:released? true}))]
@@ -298,7 +314,7 @@
     (let [[r calls] (launch-with nil 0 "git version 2.43.7\n")]
       (is (= :git-helper/git-too-old (get-in r [:error :code])))
       (is (= [:ensure :digest :network :run :exec :remove :remove-network] (steps calls)))
-      (is (= [[:remove "a1"] [:remove-network "c1-git-net"]] (take-last 2 calls)))))
+      (is (= [[:remove ["a1" oci-ctr/helper-attempt-label]] [:remove-network "c1-git-net"]] (take-last 2 calls)))))
   (testing "given a run that fails → removed, and its error names the container"
     (let [[r calls] (launch-with nil 125 "git version 2.56.1\n")]
       (is (= :git-helper/start-failed (get-in r [:error :code])))
