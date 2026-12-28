@@ -105,14 +105,30 @@
       (is (= ["git" "ls-files" "-z"] @args)))))
 
 (deftest ^{:stratum 0} test-a-failed-git-listing-throws-instead-of-listing-nothing
-  (testing "given git fails (no repository) → staged-files and tracked-files throw"
+  (testing "given git fails (no repository) → the staged, tracked and unstaged listings throw"
     (fs/with-temp-dir [dir {:prefix "fmt-test-no-repo-"}]
       (let [shell p/shell]
         (with-redefs [p/shell (fn [opts & args] (apply shell (assoc opts :dir (str dir) :err :string) args))]
           (is (thrown? clojure.lang.ExceptionInfo (fmt/staged-files)))
-          (is (thrown? clojure.lang.ExceptionInfo (fmt/tracked-files))))))))
+          (is (thrown? clojure.lang.ExceptionInfo (fmt/tracked-files)))
+          (is (thrown? clojure.lang.ExceptionInfo (lint/unstaged-files))))))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-restage-stages-the-path-named-and-not-a-glob-match
+  (testing "given a[1].clj to re-stage and an unstaged edit in a1.clj → only a[1].clj is staged"
+    (fs/with-temp-dir [repo {:prefix "fmt-test-repo-"}]
+      (git! repo "init" "-q")
+      (spit (str (fs/path repo "a1.clj")) "(ns a1)\n")
+      (spit (str (fs/path repo "a[1].clj")) "(ns b)\n")
+      (git! repo "add" "--" "a1.clj" "a[1].clj")
+      (git! repo "-c" "user.name=test" "-c" "user.email=test@example.invalid" "commit" "-q" "-m" "add both")
+      (spit (str (fs/path repo "a1.clj")) ";; unstaged\n" :append true)
+      (spit (str (fs/path repo "a[1].clj")) ";; formatted\n" :append true)
+      (let [shell p/shell]
+        (with-redefs [p/shell (fn [opts & args] (apply shell (assoc opts :dir (str repo)) args))]
+          (is (= 0 (fmt/restage ["a[1].clj"])))))
+      (is (= "a[1].clj\n" (:out (git! repo "diff" "--cached" "--name-only")))))))
 
 (deftest ^{:stratum 1} test-staged-files-lists-a-renamed-file-by-its-new-path
   (testing "given a file renamed and edited, both staged → listed by its new path"

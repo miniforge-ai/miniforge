@@ -107,8 +107,12 @@
   [mode paths]
   (run-batched (conj cljfmt-command (name mode) "--parallel") batch-files paths))
 
-(defn ^{:stratum 1} restage [paths]
-  (run-batched ["git" "add" "--"] batch-files paths))
+(defn ^{:stratum 1} restage
+  "Stage PATHS again. Each is a path, not a pattern: without
+   --literal-pathspecs, git reads `a[1].clj` as a glob that also matches
+   `a1.clj`, and would stage that file's unstaged changes too."
+  [paths]
+  (run-batched ["git" "--literal-pathspecs" "add" "--"] batch-files paths))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -164,6 +168,5 @@
           (when-not (zero? exit)
             (System/exit exit)))
         ;; Re-add the fixed files to staging
-        (doseq [f md-files]
-          (p/sh "git" "add" f)))
+        (restage md-files))
       (println "✓ No Markdown files to format"))))

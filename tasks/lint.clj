@@ -33,9 +33,12 @@
 
 (defn ^{:stratum 0} unstaged-files
   "Files with working-tree changes beyond what's staged — a partially
-   staged file (e.g. after `git add -p`) shows up here too."
+   staged file (e.g. after `git add -p`) shows up here too. Throws when
+   git fails: an empty listing would pass every partially staged file
+   off as fully staged, and fixing and re-staging one commits its
+   unstaged changes."
   []
-  (-> (p/sh "git" "diff" "--name-only")
+  (-> (p/shell {:out :string} "git" "diff" "--name-only")
       :out
       str/split-lines
       (->> (remove str/blank?))
