@@ -27,7 +27,7 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} recoverable? [value]
+(defn ^{:stratum 0} recoverable? [value]
   ;; Slingshot selectors see thrown values, including maps.
   (not (instance? Error value)))
 
