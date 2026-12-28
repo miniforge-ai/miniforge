@@ -1,0 +1,105 @@
+<!--
+  Title: Miniforge.ai
+  Author: Christopher Lester (christopher@miniforge.ai)
+  Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+-->
+
+# fix(gate): a linter that fails the same way on the base commit is reported as unable to run
+
+## Overview
+
+The `:lint` gate now tells a linter that cannot run on this host apart from one that reports findings. When a
+file-scoped linter fails and its output names none of its files, the gate runs it over the base commit too. If that
+run fails the same way, the gate's one error carries `:check/unfinished`, and no phase asks the implementer to fix it.
+
+## Motivation
+
+Dogfood run `da5b640c` (2026-12-27) ran on a host with no clj-kondo on `PATH` and no git credentials for stratum-lint's
+git dependency. Its first implement turn cost 1,302,192 tokens. The `:lint` gate then denied with both linters' errors,
+each worded by `:lint/failed`: "Fix every finding in its output". Implement started again, with a prompt that asked the
+agent to fix them. No edit to the task's files installs a program or supplies a credential.
+
+N4 §3.5.1 says a check that cannot run is a rule failure whose message names the execution failure, and that it is not
+auto-repairable. The gate already marks a linter that timed out or never started with `:check/unfinished`. One whose
+wrapper started and then exited non-zero, because the tool behind it is missing, was not marked.
+
+## Changes in Detail
+
+1. `lint/base.clj`:
+   1. `outcome` now compares a second kind of failed run with the base: one that ended on its own, printed lines and
+      names none of its files (`fileless-failure?`).
+   2. `shared-failure?` is true when the base run also exits non-zero, names none of the files and prints each line of
+      the head run at least as often. `outcome` then returns one error of `finding/cannot-run-kind`.
+   3. Every other such run keeps the error it had: a base run that passes, prints other lines, did not end on its own,
+      or was not made because the base holds none of the files or could not be exported.
+   4. The findings branch of `outcome` moved to `finding-entries`, unchanged. `line-key` moved to Layer 0, and its regex
+      moved to `finding.clj`. Without these moves `outcome` needs a fourth layer, and stratum-lint allows three.
+2. `lint/finding.clj`:
+   1. `cannot-run-kind` is `lint-kind` with `:exited` worded by `:lint/cannot-run` and counted as unfinished.
+   2. `failure-key` reads a failure line without its run's directory and without any UUID.
+   3. `positioned-key` holds the finding match that `line-key` used to do itself.
+3. `messages/en-US.edn`: the new `:lint/cannot-run`.
+4. `base_test.clj` and `check_test.clj`: new tests, listed under Testing Plan.
+5. `work/done/lint-linter-that-cannot-run.spec.edn`: the work spec this change carries out, filed as done.
+
+The new message tells the operator that the check cannot run on this host and that it fails without the change too.
+The operator then repairs the host, and does not read the linter's output as findings in the code.
+
+### Decisions
+
+1. The base run must print the head run's lines; failing is not enough. A linter may print findings without the path it
+   was given, such as a bare file name. Its failed run then names none of its files. With old findings at the base and
+   new ones at the head, the count of lines keeps the new findings a plain error.
+2. Lines are compared without each run's own directory and without UUIDs. The head run happens in the checkout and the
+   base run in an exported tree. In run `da5b640c`, babashka printed the task file's full path and a namespace named
+   `user-<uuid>` when clj-kondo could not start. Compared unchanged, those lines never match, and the gate would miss
+   the failure this change is for (Testing Plan, 3).
+3. Digits are not left out. A digit may be part of a name: `cannot load version2/interface` is not the base's
+   `cannot load version1/interface`. `repository-outcome` compares a repository-wide linter's lines the same way.
+
+## Testing Plan
+
+1. `base-test`, `check-test` and `finding-test` pass: 43 tests, 168 assertions. The new tests cover these cases:
+   1. The same failure at head and base gives one error with `:check/unfinished`. Its message holds the linter's
+      output and its reason does not.
+   2. A base run that prints another line, differs only in a digit, prints nothing, exits 0, timed out or was ended by
+      a signal gives the plain error. So does a base that holds none of the files, and one that cannot be exported.
+   3. Failures that differ only in each run's directory and UUID give `:check/unfinished`.
+   4. A run that names one of its files, on either stream and with or without `./`, gets no base run and no export.
+   5. One linter that cannot run and one with a new finding give both errors. Only the first is unfinished.
+2. Mutants, each caught by a failing test:
+   1. `failure-key` keeps UUIDs.
+   2. `failure-key` keeps the directory.
+   3. `shared-failure?` accepts a base run that names a file.
+   4. `shared-failure?` accepts a base run that passes.
+3. The real gate, run on this branch's worktree on a Linux host with clj-kondo taken off `PATH`:
+   1. With this change, the `:clj-kondo` error carries `:check/unfinished`.
+   2. With `failure-key` returning each line unchanged, the same run gives an error without it.
+
+## Known Limits
+
+1. A failure whose output differs between two runs in another way keeps the plain error. Examples are a timing, a
+   process id and a temp file's name.
+2. A governed run whose context has no `:execution/capsule-workdir` keeps the capsule's directory in its lines. A
+   failure that prints that directory keeps the plain error.
+3. `repository-outcome` is unchanged. A linter declared `:scope :repository` still has its lines compared unchanged.
+
+## Deployment Plan
+
+No config change. The change takes effect with the next run.
+
+## Related Issues/PRs
+
+1. [#3588](https://github.com/miniforge-ai/miniforge/pull/3588) held the work spec. It is closed in favour of this PR,
+   which files the spec under `work/done/` with the comparison in Decisions, 2.
+2. Dogfood run `3e390a29` wrote the first version of this change from that spec. It stopped in its verify phase on host
+   test failures that this change does not cause. The comparison in Decisions, 2 and the layout of the tests were
+   changed by hand in review.
+3. `specs/normative/N4-policy-packs.md` §3.5.1.
+
+## Checklist
+
+1. [x] The gate still denies: a linter that cannot run is never a pass or a warning.
+2. [x] A run that names one of its files gets the result it had before.
+3. [x] The new wording is a catalog message, read through `messages/t`.
+4. [x] The tests run no real linter and reach no network.

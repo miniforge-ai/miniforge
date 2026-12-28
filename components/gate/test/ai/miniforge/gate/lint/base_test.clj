@@ -19,8 +19,11 @@
   "Reading a linter's findings, and exporting the base tree they are
    compared with. The export tests are integration tests: they write
    temp git repos and read the exported files back."
-  (:require [ai.miniforge.gate.git-fixtures :as git-fixture]
+  (:require [ai.miniforge.gate.git-change :as git-change]
+            [ai.miniforge.gate.git-fixtures :as git-fixture]
             [ai.miniforge.gate.lint.base :as base]
+            [ai.miniforge.gate.lint.command :as command]
+            [ai.miniforge.gate.lint.finding :as finding]
             [clojure.java.io :as io]
             [clojure.java.shell :as shell]
             [clojure.test :refer [deftest is testing]]))
@@ -64,7 +67,66 @@
       (base/remove! ctx export)
       (is (not (.exists (io/file (:dir export))))))))
 
+(def ^{:stratum 0} check-files
+  "The files a stand-in linter is given."
+  ["src/a.clj"])
+
+(def ^{:stratum 0} check-tool
+  "A file-scoped linter whose runs the tests supply."
+  {:id :stand-in :command ["stand-in"]})
+
+(def ^{:stratum 0} failed-run
+  "A run that ended on its own, exited non-zero and names none of
+   `check-files`."
+  {:outcome :exited :exit 1 :out "missing 12" :err ""})
+
+(def ^{:stratum 0} head-dir
+  "The checkout the head run happens in."
+  "/work/task-79ac7742")
+
+(def ^{:stratum 0} base-tree
+  "The exported base tree the base run happens in."
+  "/tmp/base.Xk2/tree")
+
+(def ^{:stratum 0} regular-file
+  "The mode `git ls-tree` prints first for a regular file."
+  "100644")
+
+(def ^{:stratum 0} symlink
+  "The mode `git ls-tree` prints first for a symlink."
+  "120000")
+
+(defn ^{:stratum 0} task-failure
+  "Lines babashka prints when a task cannot start its program, as dogfood
+   run da5b640c recorded them: the task file under DIR, the directory of
+   the run, and a namespace named for TASK-ID, that run's own UUID."
+  [dir task-id]
+  (str "Message:  Cannot run program \"clj-kondo\": Exec failed, error: 2 (No such file or directory)\n"
+       "Location: " dir "/tasks/lint.clj:92:9\n"
+       "user-" task-id " - NO_SOURCE_PATH:38:14"))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} compare-runs
+  "`base/outcome` for HEAD, the failed run of `check-tool` over
+   `check-files` in `head-dir`, when the base run is ORIGINAL: its
+   entries, whether it exported the base tree, and the paths each base
+   run was given. LISTING is what git prints for each file at the base,
+   and TREE what the export returns."
+  [head original & {:keys [listing tree] :or {listing regular-file tree {:tree base-tree}}}]
+  (let [export (delay tree)
+        calls  (atom [])
+        ctx    {:execution/worktree-path head-dir}]
+    (with-redefs [git-change/run     (constantly listing)
+                  command/run-linter (fn [_ _ paths] (swap! calls conj paths) original)]
+      {:entries   (base/outcome ctx "HEAD" export check-tool check-files head)
+       :exported? (realized? export)
+       :calls     @calls})))
+
+(defn ^{:stratum 1} plain-error
+  "The error RUN gets when nothing shows the base shares its failure."
+  [run]
+  (finding/run-error finding/lint-kind check-tool check-files run))
 
 (deftest ^{:stratum 1} line-key-reads-path-and-message-test
   (testing "given path:line:column: message → [path message], position left out"
@@ -109,3 +171,61 @@
       (is (not (.exists (io/file (:dir export))))))
     (testing "given a commit git cannot read → nil"
       (is (nil? (base/export! ctx unreadable-commit))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} shared-failure-counts-lines-test
+  (let [head     (assoc failed-run :err "offline\nmissing 12")
+        original (assoc failed-run :out "extra\nmissing 12\nmissing 12\noffline")
+        result   (compare-runs head original)
+        [error]  (:entries result)]
+    (testing "given a base run that fails with each head line as often → one unfinished error, after one base run"
+      (is (= [check-files] (:calls result)))
+      (is (= 1 (count (:entries result))))
+      (is (seq (:check/unfinished error))))
+    (testing "given that error → its message is the reason, then the head run's output"
+      (is (= (str (:check/unfinished error) "\nmissing 12\noffline\nmissing 12") (:message error))))
+    (testing "given a base run with one of two equal head lines → the plain error"
+      (is (= [(plain-error head)]
+             (:entries (compare-runs head (assoc failed-run :err "offline"))))))
+    (testing "given base lines that differ only in a digit → the plain error"
+      (is (= [(plain-error head)]
+             (:entries (compare-runs head (assoc failed-run :out "missing 13\nmissing 13\noffline"))))))))
+
+(deftest ^{:stratum 2} shared-failure-reads-past-the-run-directory-and-uuids-test
+  (let [head     (assoc failed-run :out (task-failure head-dir "6d458d64-97ee-4b84-aae5-7a31a715d1df"))
+        original #(assoc failed-run :out (task-failure % "0b6f8a1e-3c2d-4e5f-9a7b-1c2d3e4f5a6b"))]
+    (testing "given failures that differ only in each run's directory and UUID → unfinished"
+      (is (seq (:check/unfinished (first (:entries (compare-runs head (original base-tree))))))))
+    (testing "given a base failure in a task file elsewhere in its tree → the plain error"
+      (is (= [(plain-error head)]
+             (:entries (compare-runs head (original (str base-tree "/vendor")))))))))
+
+(deftest ^{:stratum 2} named-file-keeps-plain-error-test
+  (doseq [stream [:out :err]
+          prefix ["" "./"]]
+    (let [named (update failed-run stream str "\nfailed [" prefix (first check-files) "]")]
+      (testing (str "given a head run naming " prefix "path on " (name stream) " → the plain error, no base run or export")
+        (is (= {:entries [(plain-error named)] :exported? false :calls []}
+               (compare-runs named named))))
+      (testing (str "given a base run naming " prefix "path on " (name stream) " → the plain error")
+        (is (= [(plain-error failed-run)] (:entries (compare-runs failed-run named))))))))
+
+(deftest ^{:stratum 2} inconclusive-base-keeps-plain-error-test
+  (let [plain [(plain-error failed-run)]
+        blank (assoc failed-run :out " \n" :err "\t")]
+    (testing "given a head run that printed only blank lines → the plain error, no base run or export"
+      (is (= {:entries [(plain-error blank)] :exported? false :calls []}
+             (compare-runs blank blank))))
+    (doseq [[given listing] [["no entry for the file" ""] ["a symlink" symlink] ["a listing git could not read" nil]]]
+      (testing (str "given a base with " given " → the plain error, no base run or export")
+        (is (= {:entries plain :exported? false :calls []}
+               (compare-runs failed-run failed-run :listing listing)))))
+    (testing "given a base tree that could not be exported → the plain error, no base run"
+      (is (= {:entries plain :exported? true :calls []}
+             (compare-runs failed-run failed-run :tree nil))))
+    (doseq [[given original] [["timed out" (assoc failed-run :outcome :timed-out)]
+                              ["a signal ended" (assoc failed-run :exit finding/first-signal-exit)]
+                              ["passed" (assoc failed-run :exit 0)]]]
+      (testing (str "given a base run that " given " → the plain error")
+        (is (= plain (:entries (compare-runs failed-run original))))))))
