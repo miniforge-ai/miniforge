@@ -488,6 +488,9 @@ On the tree merged with main c9aa09b48a:
        index hook's and the index flags', take 163–192 ms and 247–253 ms.
     3. Mutants 55–58 each fail tests: 55, 1 failure; 56, 4; 57, 1; 58, 4. With the source restored, 0 failures.
     4. stratum-lint: no finding and no relabel. clj-kondo: no finding.
+    5. Merged with main 8cf252aefa in d3a2e20a87: the same 49 namespaces, 493 tests, 2575 assertions, no failure.
+       `poly check`: no error; warning 207 is main's. `git show --remerge-diff` of the merge prints nothing, and
+       cljfmt changes no line of this PR's Clojure files.
 
 ## Deployment Plan
 
@@ -527,7 +530,8 @@ checkouts probed again after the scan (PRRT_kwDOQ8eOgc7JNoUM). After the merge w
 lowers the count from 1107 to 1088: `--no-replace-objects` in the host's git replaces the replacement-ref check
 and its tests (PRRT_kwDOQ8eOgc7JKi1r and PRRT_kwDOQ8eOgc7JMIMW). The merges with main 95763cf77b and 0674a64f7b
 change no line of this PR. Then its findings on 0f6a278c21, 75 lines with their tests: the capsule's index entries
-counted in the capsule (PRRT_kwDOQ8eOgc7JlnmJ), and what the byte check compares (PRRT_kwDOQ8eOgc7Jlnmo).
+counted in the capsule (PRRT_kwDOQ8eOgc7JlnmJ), and what the byte check compares (PRRT_kwDOQ8eOgc7Jlnmo). The
+merge with main 8cf252aefa changes no line of this PR.
 
 ## Related Issues/PRs
 
