@@ -18,6 +18,7 @@
 (ns ai.miniforge.sandbox-lifecycle.confirmation
   "Compare authenticated, decoded replies against the closed local create history."
   (:require
+   [ai.miniforge.sandbox-lifecycle.page :as page]
    [ai.miniforge.sandbox-lifecycle.start :as start]
    [ai.miniforge.sandbox-lifecycle.verification :as verification]))
 
@@ -26,7 +27,26 @@
 (defn- ^{:stratum 0} id [s]
   (when (and (string? s) (= 36 (count s))) (parse-uuid s)))
 
+(defn- ^{:stratum 0} frame [scope limit after token entry]
+  (when (and (map? entry) (not (sorted? entry)) (not (record? entry))
+             (= #{:cursor :body} (set (keys entry))) (= token (:cursor entry))
+             (bytes? (:body entry)) (<= (alength ^bytes (:body entry)) limit))
+    (page/decode scope after (:body entry))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} history [scope limit data]
+  ;; Every page must advance. A complete initial create has exactly seven events.
+  (let [pages (if (bytes? data) [{:cursor nil :body data}] data)]
+    (when (and (vector? pages) (<= 1 (count pages) 7))
+      (loop [remaining pages all [] token nil seen #{}]
+        (if-let [entries (seq remaining)]
+          (let [{:strs [events nextCursor]} (frame scope limit (count all) token (first entries))]
+            (when (and (seq events) (<= (+ (count all) (count events)) 7)
+                       (not (contains? seen nextCursor)))
+              (recur (next entries) (into all events) nextCursor (conj seen nextCursor))))
+          (when (= 7 (count all) (count (set (map #(get % "eventId") all))))
+            {"events" all "nextCursor" token}))))))
 
 (defn ^{:stratum 1} confirmed? [scope snapshot {:strs [events nextCursor]}]
   (let [{:strs [action state environmentId requestedAt changedAt cursor position operationRevision]} snapshot

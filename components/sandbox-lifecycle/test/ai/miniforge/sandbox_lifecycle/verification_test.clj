@@ -144,6 +144,25 @@
           (let [view (read! :snapshot)
                 page (read! {:cursor nil})]
             (is (matches? view page))
+            (let [check #(verification/confirmed? (:tenant facts) (:operation facts) 1024 (encode view) %)
+                  frames (mapv (fn [i event]
+                                 {:cursor (when (pos? i) (str "after" i))
+                                  :body (encode {:events [event]
+                                                 :nextCursor (if (= i 6) (:cursor view) (str "after" (inc i)))})})
+                               (range) (:events page))
+                  replace-body (fn [i value] (assoc-in frames [i :body] (encode value)))]
+              (is (not (check (encode page))))
+              (is (check frames))
+              (doseq [bad [nil [] (pop frames) (subvec frames 1) (conj frames (peek frames))
+                           (assoc frames 1 (first frames)) (assoc-in frames [3 :cursor] "wrong")
+                           (assoc-in frames [0 :cursor] "foreign") (assoc-in frames [0 :extra] true)
+                           (assoc-in frames [4 :body] (byte-array 1025))
+                           (replace-body 1 {:events [] :nextCursor "after2"})
+                           (replace-body 2 {:events [(first (:events page))] :nextCursor "after3"})
+                           (replace-body 6 {:events [(peek (:events page))] :nextCursor "stale"})
+                           (-> (replace-body 1 {:events [(second (:events page))] :nextCursor "after1"})
+                               (assoc-in [2 :cursor] "after1"))]]
+                (is (not (check bad)))))
             (doseq [bad [pending (assoc view :environmentId (str (random-uuid)))
                          (assoc view :position 6) (assoc view :operationRevision 7)
                          (assoc view :cursor "other") (assoc view :action "reset")]]
