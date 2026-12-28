@@ -21,7 +21,7 @@
    (ai.miniforge.codex.render-test/pin-entry-builds-a-prompt-ready-file);
    these cover the phase-side skip conditions."
   (:require [ai.miniforge.codex.interface :as codex]
-   [ai.miniforge.phase-software-factory.codex-pin :as codex-pin]
+            [ai.miniforge.phase-software-factory.codex-pin :as codex-pin]
             [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -83,25 +83,25 @@
       (is (nil? (:pin-read? (codex-pin/consultation-summary pinned nil)))))
     (testing "reads log without the pin path means false"
       (is (false? (:pin-read? (codex-pin/consultation-summary
-                                pinned [(context-read "src/a.clj" :cache)])))))
+                               pinned [(context-read "src/a.clj" :cache)])))))
     (testing "reads log with the pin path means true"
       (is (true? (:pin-read? (codex-pin/consultation-summary
-                               pinned [(context-read codex-pin/pin-path :cache)])))))
+                              pinned [(context-read codex-pin/pin-path :cache)])))))
     (testing "a pin lookup that resolved :absent is not a read"
       (is (false? (:pin-read? (codex-pin/consultation-summary
-                                pinned [(context-read codex-pin/pin-path :absent)])))
+                               pinned [(context-read codex-pin/pin-path :absent)])))
           "the agent asked for the pin and got nothing — it never saw it"))
     (testing "every content-bearing source counts as a read"
       (doseq [source [:cache :filesystem :refresh]]
         (is (true? (:pin-read? (codex-pin/consultation-summary
-                                 pinned [(context-read codex-pin/pin-path :absent)
-                                         (context-read codex-pin/pin-path source)])))
+                                pinned [(context-read codex-pin/pin-path :absent)
+                                        (context-read codex-pin/pin-path source)])))
             (str source " after an earlier :absent lookup is still a read"))))
     (testing "skipped consultation carries its anomaly"
       (is (= {:pinned? false :status :skipped :anomaly :codex-unreadable
               :situation nil :pegs nil :pin-read? nil :answer-log :absent}
              (dissoc (codex-pin/consultation-summary
-                       {:entry nil :status :skipped :anomaly :codex-unreadable} nil)
+                      {:entry nil :status :skipped :anomaly :codex-unreadable} nil)
                      :consultation-id))))))
 
 (deftest ^{:stratum 0} consultation-summary-answer-log-marker
@@ -122,7 +122,7 @@
     (testing "nil marker derives from the answers arg for legacy callers"
       (is (= :recorded
              (:answer-log (codex-pin/consultation-summary
-                            outcome nil [{:peg-id "peg-a" :answer "yes"}]))))
+                           outcome nil [{:peg-id "peg-a" :answer "yes"}]))))
       (is (= :absent
              (:answer-log (codex-pin/consultation-summary outcome nil)))))))
 
@@ -139,7 +139,7 @@
            (:pegs (codex-pin/consultation-summary outcome nil))))
     (testing "no pegs presented records nil, not an empty claim"
       (is (nil? (:pegs (codex-pin/consultation-summary
-                         (assoc outcome :pegs []) nil)))))))
+                        (assoc outcome :pegs []) nil)))))))
 
 (deftest ^{:stratum 0} consultation-summary-fills-answers-from-the-recorded-log
   ;; SPEC §7.7.2: the session's answer_peg log fills :answer per presented

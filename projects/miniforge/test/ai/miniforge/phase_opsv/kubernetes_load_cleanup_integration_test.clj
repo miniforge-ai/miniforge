@@ -38,7 +38,7 @@
     (is (= "DeleteOptions" (get-in payload [:body "kind"])))
     (is (= "Orphan" (get-in payload [:body "propagationPolicy"])))
     (is (= {"uid" (get metadata "uid") "resourceVersion" (get metadata "resourceVersion")}
-            (get-in payload [:body "preconditions"])))
+           (get-in payload [:body "preconditions"])))
     (is (= (get metadata "uid") (get-in scope [:opsv/resources 0 :uid])))
     (is (= (get-in request [:recovery/input :recovery/duration-ms]) (:opsv/duration-ms scope)))
     (is (= record (effect/read-record (:effects-directory runtime) (:effect/id record))))
@@ -52,7 +52,7 @@
 
 (defn- ^{:stratum 0} check-current-approval [{:keys [pod] :as fixture}]
   (let [changed (assoc-in fixture [:ctx :execution/opts :opsv/recovery-plan-admission
-                                  :recovery/approved-plan-hashes] #{})
+                                   :recovery/approved-plan-hashes] #{})
         [result calls] (cleanup/prepare changed pod)]
     (is (anomaly/anomaly? result))
     (is (empty? calls))))

@@ -50,8 +50,8 @@
     (let [m (-> (util/fresh-model)
                 (assoc :view :evidence)
                 (assoc-in [:detail :phases]
-                  [{:phase :plan :status :success}
-                   {:phase :implement :status :running}])
+                          [{:phase :plan :status :success}
+                           {:phase :implement :status :running}])
                 (assoc :mode :search :command-buf "/plan")
                 mode/compute-search-results)]
       (is (pos? (count (:search-matches m))))

@@ -27,8 +27,8 @@
    :discovery/kubernetes (target/settings)
    :discovery/prometheus (wire/settings)
    :discovery/metric-labels {:cluster "cluster"
-                           :namespace "namespace"
-                           :service "service"}
+                             :namespace "namespace"
+                             :service "service"}
    :discovery/queries {:cpu (metric/request {:prometheus/query "cpu_usage"})
                        :backlog (metric/request {:prometheus/query "queue_depth"})}})
 

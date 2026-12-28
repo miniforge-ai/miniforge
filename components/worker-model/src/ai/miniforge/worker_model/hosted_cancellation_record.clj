@@ -37,8 +37,8 @@
    :stop/placement-id (:placement/id handoff) :stop/worker-attempt (:placement/attempt handoff)
    :stop/admission (if (= :failed (:placement/outcome handoff)) :continuation-stopped :cancelled-outcome)
    :stop/target-digest (hash/content-hash
-                       (select-keys handoff [:placement/id :placement/acting :placement/request
-                                             :placement/lease :placement/binding]))})
+                        (select-keys handoff [:placement/id :placement/acting :placement/request
+                                              :placement/lease :placement/binding]))})
 
 (defn ^{:stratum 0} not-dispatched []
   (binding/refused :not-found :anomalies.job-control/not-dispatched))

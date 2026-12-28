@@ -57,8 +57,8 @@
 (defn- ^{:stratum 0} preparation-request [payloads pin]
   (let [bound (get-in pin [:comparison/contract :comparison/binding])]
     (assoc payloads :verification/id (:verification/id bound)
-                   :runtime/target (:runtime/target bound)
-                   :comparison/pin pin)))
+           :runtime/target (:runtime/target bound)
+           :comparison/pin pin)))
 
 (defn- ^{:stratum 0} capture [calls captured settings declared]
   (swap! calls conj [settings declared])
@@ -141,7 +141,7 @@
      :comparison/baseline baseline
      :comparison/changes {}
      :comparison/replica-contract {:candidate candidate
-                                 :rollback rollback}}))
+                                   :rollback rollback}}))
 
 (defn ^{:stratum 1} observe [input]
   (let [calls (atom [])]

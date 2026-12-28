@@ -56,7 +56,7 @@
                    admitted (when identity (admission/credential-admitted? options identity))]
     (let [{:model/keys [profile acting binding]} identity]
       (when (and admitted (= (dissoc gateway-profile :model/policy-revision)
-                              (dissoc profile :model/policy-revision)))
+                             (dissoc profile :model/policy-revision)))
         (let [scope (context/scope binding profile input)]
           (anomaly/let-ok [approved (context/approved options scope)
                            environment (when approved (lease-authority/environment-for options identity))
@@ -79,9 +79,9 @@
                          fresh (context/approved options scope)]
           (when (and session fresh (= auth (context/authenticated auth fresh)))
             (let [ceiling (first (sort [(:grant/expires-at session) (:credential/expires-at current)
-                                       invocation-expiry]))]
+                                        invocation-expiry]))]
               (anomaly/let-ok [deadline (when (pos? (compare ceiling (clock)))
-                                           (check-provision! provision ceiling))]
+                                          (check-provision! provision ceiling))]
                 (when (and deadline (current?))
                   {:admission/expires-at deadline
                    :admission/backend backend
@@ -120,8 +120,8 @@
                                     (grant/with-model-admission! authority-store ids
                                       (fn [locks-current?]
                                         (anomaly/let-ok [current (authority/resolve-grant current-grant!
-                                                                                         (:acting/principal-id acting)
-                                                                                         (:effect/id scope) invocation-grant-id)]
+                                                                                          (:acting/principal-id acting)
+                                                                                          (:effect/id scope) invocation-grant-id)]
                                           (claim! current (partial permit #(and (current?) (locks-current?))
                                                                    (:grant/expires-at current)))))))]
                       (call-result (commit! guarded))))

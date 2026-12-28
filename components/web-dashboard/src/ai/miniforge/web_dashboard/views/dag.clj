@@ -122,16 +122,16 @@
   [filter-id scope value count cloud?]
   (let [raw-value (option-raw-value value)
         display-value (option-display-value value)]
-  [:label {:class (str "filter-option" (when cloud? " filter-option-cloud"))
-           :key (str filter-id "-" value)}
-   [:input {:type "checkbox"
-            :class "filter-checkbox"
-            :name (str "filter-" (name filter-id))
-            :value raw-value
-            :data-filter-id (name filter-id)
-            :data-scope scope
-            :data-action "toggle-filter"}]
-   [:span (str display-value (when count (str " (" count ")")))]]))
+    [:label {:class (str "filter-option" (when cloud? " filter-option-cloud"))
+             :key (str filter-id "-" value)}
+     [:input {:type "checkbox"
+              :class "filter-checkbox"
+              :name (str "filter-" (name filter-id))
+              :value raw-value
+              :data-filter-id (name filter-id)
+              :data-scope scope
+              :data-action "toggle-filter"}]
+     [:span (str display-value (when count (str " (" count ")")))]]))
 
 (defn ^{:stratum 1} cloud-option
   [filter-id scope value count]

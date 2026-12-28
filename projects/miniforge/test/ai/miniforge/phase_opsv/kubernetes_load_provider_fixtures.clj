@@ -64,13 +64,13 @@
   ([f] (with-input identity f))
   ([transform f]
    (load/with-input
-    (fn [{:keys [ctx input directory] :as fixture}]
-      (let [input (transform input)
-            proposal (phase/prepare-governed-kubernetes-load-proposal! ctx input)
-            captured (atom nil)
-            _ (run-current! (str directory "/capture") proposal (partial capture! captured))]
-        (f (assoc fixture :input input :proposal proposal :record @captured :runtime (replica/settings)
-                  :authority-directory (str directory "/commit"))))))))
+     (fn [{:keys [ctx input directory] :as fixture}]
+       (let [input (transform input)
+             proposal (phase/prepare-governed-kubernetes-load-proposal! ctx input)
+             captured (atom nil)
+             _ (run-current! (str directory "/capture") proposal (partial capture! captured))]
+         (f (assoc fixture :input input :proposal proposal :record @captured :runtime (replica/settings)
+                   :authority-directory (str directory "/commit"))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -83,6 +83,6 @@
 (defn ^{:stratum 2} commit! [input pending dispatch]
   (with-transport pending
     #(run-current! (:authority-directory input) (:proposal input)
-                    (fn [record] (phase/create-kubernetes-load-pod! (:runtime input) record dispatch)))))
+                   (fn [record] (phase/create-kubernetes-load-pod! (:runtime input) record dispatch)))))
 
 (comment ::real-retained-original-root-issuance-and-six-arity-current-commit-only-http-is-simulated)

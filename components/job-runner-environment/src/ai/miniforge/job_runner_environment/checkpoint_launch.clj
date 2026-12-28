@@ -21,12 +21,12 @@
         (boolean (:ledger/revision record))))))
 
 (defn- ^{:stratum 0} reserve! [{:keys [authority model-profile gateway-url]}
-                              {:keys [acting request attempt config provision-grant spend-grant prompt]} predecessor]
+                               {:keys [acting request attempt config provision-grant spend-grant prompt]} predecessor]
   ((:reserve-successor! authority) predecessor acting request attempt config (:grant/id provision-grant) (:grant/id spend-grant)
-   {:prompt prompt :profile model-profile :gateway-url gateway-url}))
+                                   {:prompt prompt :profile model-profile :gateway-url gateway-url}))
 
 (defn- ^{:stratum 0} prepare-launch! [{:keys [environment authority model-profile gateway-url]}
-                                     {:keys [acting config prompt]} handoff binding lease ports restore!]
+                                      {:keys [acting config prompt]} handoff binding lease ports restore!]
   (let [id (:placement/id handoff)
         candidate (get-in handoff [:placement/accepted-checkpoint :checkpoint/candidate])
         submission {:submission/binding binding :submission/config config :submission/prompt prompt}
@@ -41,7 +41,7 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} start-in-lease! [{:keys [environment authority model-profile gateway-url] :as runtime}
-                                       {:keys [acting spend-grant config attempt] :as plan} handoff lease ports restore!]
+                                      {:keys [acting spend-grant config attempt] :as plan} handoff lease ports restore!]
   (anomaly/let-ok [binding (worker/bind acting lease spend-grant config attempt)
                    live (env/active-lease environment acting lease)
                    attached (when (= lease (:environment/lease live)) (attach! authority handoff binding lease))

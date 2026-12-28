@@ -52,9 +52,9 @@
       (is (= revision (get-in (store/append-event! store run-id 0 {:event/dimension :execution :event/to :running :event/at (Instant/now)})
                               [:job-store/run :run/revision]))))
     (is (= :queued (:state (service/queue-control! svc owner run-id
-                                                 (contract/write-value contract/ControlRequest
-                                                                       {:api-version "1.0" :control-id control-id :kind :cancel
-                                                                        :payload {} :expected {:job-revision revision}})))))
+                                                   (contract/write-value contract/ControlRequest
+                                                                         {:api-version "1.0" :control-id control-id :kind :cancel
+                                                                          :payload {} :expected {:job-revision revision}})))))
     {:scope (:job-store/scope (store/read-run store run-id)) :run-id run-id :control-id control-id}))
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -68,8 +68,8 @@
                      :confirm-control-target! (constantly true)
                      :write-fence! (fn [commit! _] (locking gate (commit!)))}
      :runner-factory (fn [_] (reify runner/JobRunner
-                              (start! [_ launch] {:job-runner/run-id (:launch/run-id launch)})
-                              (shutdown! [_] {:job-runner/dropped #{} :job-runner/unfinished #{}})))
+                               (start! [_ launch] {:job-runner/run-id (:launch/run-id launch)})
+                               (shutdown! [_] {:job-runner/dropped #{} :job-runner/unfinished #{}})))
      :recovery {:interval-ms 10 :page-size 2 :shutdown-wait-ms wait-ms
                 :authorize! (constantly false)
                 :read-page! (fn [position _]

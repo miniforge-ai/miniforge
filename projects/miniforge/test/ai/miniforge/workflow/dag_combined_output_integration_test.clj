@@ -155,7 +155,7 @@
     (testing "a caller that does not land the output gets none, and no merge runs"
       (is (= {:success? true}
              (combined/with-combined-output {:success? true} {:pre-completed-ids #{:a}}
-                                            tasks #{:a :b :c}))))))
+               tasks #{:a :b :c}))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

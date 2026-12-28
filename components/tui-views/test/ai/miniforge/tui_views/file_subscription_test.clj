@@ -66,7 +66,7 @@
   (testing "skips unparseable lines gracefully"
     (let [msgs (atom [])]
       (file-sub/parse-and-dispatch! ["not valid edn {{{"]
-        #(swap! msgs conj %))
+                                    #(swap! msgs conj %))
       (is (= 0 (count @msgs)))))
 
   (testing "tolerates #object tags via safe-read-edn"
@@ -84,7 +84,7 @@
   (testing "subscribe-to-files! returns a callable cleanup function"
     (let [msgs (atom [])
           cleanup (file-sub/subscribe-to-files! #(swap! msgs conj %)
-                    {:poll-ms 50 :scan-ms 200 :hydrate-existing? false})]
+                                                {:poll-ms 50 :scan-ms 200 :hydrate-existing? false})]
       (is (fn? cleanup))
       (cleanup)
       ;; Give thread time to stop
@@ -210,14 +210,14 @@
               msgs (atom [])]
           ;; Write first file and track it
           (write-event-file! dir "a.edn"
-            [{:event/type :workflow/started :workflow/id (random-uuid)
-              :workflow/spec {:name "A"}}])
+                             [{:event/type :workflow/started :workflow/id (random-uuid)
+                               :workflow/spec {:name "A"}}])
           (file-sub/scan-for-new-files! dir tracked #(swap! msgs conj %))
           (is (= 1 (count @tracked)))
           ;; Write second file
           (write-event-file! dir "b.edn"
-            [{:event/type :workflow/started :workflow/id (random-uuid)
-              :workflow/spec {:name "B"}}])
+                             [{:event/type :workflow/started :workflow/id (random-uuid)
+                               :workflow/spec {:name "B"}}])
           (file-sub/scan-for-new-files! dir tracked #(swap! msgs conj %))
           (is (= 2 (count @tracked))))
         (finally (cleanup! dir))))))
@@ -230,7 +230,7 @@
           dir (temp-dir)
           dispatch-fn (fn [_])
           thread (Thread.
-                   #(file-sub/poll-loop running? tracked dispatch-fn dir 50 500))]
+                  #(file-sub/poll-loop running? tracked dispatch-fn dir 50 500))]
       (try
         (.start thread)
         (Thread/sleep 100)

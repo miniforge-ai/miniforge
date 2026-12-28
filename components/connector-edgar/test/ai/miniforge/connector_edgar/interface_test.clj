@@ -27,8 +27,8 @@
     (is (thrown? Exception (impl/do-connect {} nil)))
     (is (thrown? Exception (impl/do-connect {:edgar/form-type "4"} nil)))
     (is (thrown? Exception
-                (impl/do-connect {:edgar/form-type "4"
-                                  :edgar/user-agent "Test/1.0"} nil)))))
+                 (impl/do-connect {:edgar/form-type "4"
+                                   :edgar/user-agent "Test/1.0"} nil)))))
 
 (deftest ^{:stratum 0} connect-close-lifecycle-test
   (testing "connect and close work"

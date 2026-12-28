@@ -124,9 +124,9 @@
                 :rule/detection {:type :diff-analysis
                                  :pattern "^-"}}
           result (detection/detect-diff-analysis
-                    rule
-                    {:artifact/path "test.tf"}
-                    {:diff "- removed line\n+ added line"})]
+                  rule
+                  {:artifact/path "test.tf"}
+                  {:diff "- removed line\n+ added line"})]
       (is (some? result))))
 
   (testing "No match in diff"

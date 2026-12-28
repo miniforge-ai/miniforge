@@ -42,13 +42,13 @@
   (-> experiment/Limits
       (mu/assoc :opsv/traffic-destinations [:vector {:min 1 :max 1} [:and :string [:fn traffic-uri?]]])
       (mu/assoc :opsv/duration-ms [:and [:int {:min experiment/millis-per-second :max experiment/maximum-duration-ms}]
-                                  [:fn whole-seconds?]])
+                                   [:fn whole-seconds?]])
       (mu/assoc :opsv/load-limits [:and
-                                  [:map {:closed true}
-                                   [:load/max-requests pos-int?]
-                                   [:load/max-concurrency pos-int?]
-                                   [:load/max-rate-per-second pos-int?]]
-                                  [:fn count-covers-workers?]])))
+                                   [:map {:closed true}
+                                    [:load/max-requests pos-int?]
+                                    [:load/max-concurrency pos-int?]
+                                    [:load/max-rate-per-second pos-int?]]
+                                   [:fn count-covers-workers?]])))
 
 ;------------------------------------------------------------------------------ Layer 2
 

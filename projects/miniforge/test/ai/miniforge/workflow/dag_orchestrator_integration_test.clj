@@ -109,7 +109,7 @@
                 :on-task-complete #(swap! completed conj [%1 %2])}
           executor (task-runner/create-task-executor-fn context opts)
           dag-context {:run-state {:run/tasks {:task-1 {:task/id :task-1
-                                                         :task/description "Test"}}}}
+                                                        :task/description "Test"}}}}
           result (executor :task-1 dag-context)]
       (is (= [:task-1] @started))
       (is (= 1 (count @completed)))

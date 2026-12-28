@@ -21,22 +21,22 @@
 
 (deftest ^{:stratum 0} pre-dispatch-failure-revokes-newly-issued-authority-test
   (doseq [port [#'actuation/propose-pr! #'actuation/commit-pr!]]
-   (let [{:keys [ctx runtime calls]} (fixture/setup)
-        refused (anomaly/anomaly :unavailable "proposal store failed" {})
-        result (with-redefs-fn {port (constantly refused)} #(phase/actuate ctx))
-        issued (grant/current (:authority-directory runtime) (get-in result [:anomaly/data :grant/id]))]
-    (is (= (:anomaly/message refused) (:anomaly/message result)))
-    (is (= :revocation/superseded (:grant/revocation-reason issued)))
-    (when (= port #'actuation/commit-pr!)
-      (is (= :proposed (get-in result [:anomaly/data :effect/transaction :effect/state]))))
-    (is (empty? @calls)))))
+    (let [{:keys [ctx runtime calls]} (fixture/setup)
+          refused (anomaly/anomaly :unavailable "proposal store failed" {})
+          result (with-redefs-fn {port (constantly refused)} #(phase/actuate ctx))
+          issued (grant/current (:authority-directory runtime) (get-in result [:anomaly/data :grant/id]))]
+      (is (= (:anomaly/message refused) (:anomaly/message result)))
+      (is (= :revocation/superseded (:grant/revocation-reason issued)))
+      (when (= port #'actuation/commit-pr!)
+        (is (= :proposed (get-in result [:anomaly/data :effect/transaction :effect/state]))))
+      (is (empty? @calls)))))
 
 (deftest ^{:stratum 0} uncertain-registration-revokes-any-written-authority-test
   (let [{:keys [ctx runtime calls]} (fixture/setup)
         register grant/register!
         result (with-redefs [grant/register! (fn [directory issued]
-                                              (register directory issued)
-                                              (anomaly/anomaly :unavailable "registration unconfirmed" {}))]
+                                               (register directory issued)
+                                               (anomaly/anomaly :unavailable "registration unconfirmed" {}))]
                  (phase/actuate ctx))
         issued (grant/current (:authority-directory runtime) (get-in result [:anomaly/data :grant/id]))]
     (is (= :unavailable (:anomaly/type result)))
@@ -47,7 +47,7 @@
   (let [{:keys [ctx calls]} (fixture/setup)
         cleanup (anomaly/anomaly :unavailable "revocation unconfirmed" {})
         result (with-redefs [actuation/propose-pr! (constantly (anomaly/anomaly :fault "proposal failed" {}))
-                            grant/revoke-stored! (constantly cleanup)]
+                             grant/revoke-stored! (constantly cleanup)]
                  (phase/actuate ctx))]
     (is (= :fault (:anomaly/type result)))
     (is (uuid? (get-in result [:anomaly/data :grant/id])))
@@ -56,20 +56,20 @@
 
 (deftest ^{:stratum 0} stop-cleanup-failure-keeps-actual-provider-disposition-test
   (doseq [[method state url] [["GET" :failed nil] ["POST" :succeeded "https://github.com/example/opsv/pull/17"]]]
-   (let [{:keys [ctx runtime calls]} (fixture/setup)
-        command (fn [options args]
-                  (when (= method (nth args 6)) (actuation/stop-mutations! (:fence runtime)))
-                  (fixture/command calls options args))
-        result (with-redefs [grant/revoke-stored!
-                            (constantly (anomaly/anomaly :unavailable "revocation unconfirmed" {}))]
-                 (phase/actuate (assoc-in ctx [:execution/opts :opsv/pr-execution :provider :run-command]
-                                         command)))
-        transaction (or (first (:opsv/effect-transactions result))
-                        (get-in result [:anomaly/data :effect/transaction]))]
-    (is (= state (:effect/state transaction)))
-    (is (= url (get-in transaction [:effect/observed :pr/url])))
-    (is (= "revocation unconfirmed" (get-in transaction [:effect/observed :grant/revocation-failure])))
-    (is (string? (:effect/failure transaction))))))
+    (let [{:keys [ctx runtime calls]} (fixture/setup)
+          command (fn [options args]
+                    (when (= method (nth args 6)) (actuation/stop-mutations! (:fence runtime)))
+                    (fixture/command calls options args))
+          result (with-redefs [grant/revoke-stored!
+                               (constantly (anomaly/anomaly :unavailable "revocation unconfirmed" {}))]
+                   (phase/actuate (assoc-in ctx [:execution/opts :opsv/pr-execution :provider :run-command]
+                                            command)))
+          transaction (or (first (:opsv/effect-transactions result))
+                          (get-in result [:anomaly/data :effect/transaction]))]
+      (is (= state (:effect/state transaction)))
+      (is (= url (get-in transaction [:effect/observed :pr/url])))
+      (is (= "revocation unconfirmed" (get-in transaction [:effect/observed :grant/revocation-failure])))
+      (is (string? (:effect/failure transaction))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

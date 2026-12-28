@@ -65,7 +65,7 @@
             :let [reply (assoc (replies/provider-reply 0 "secret-provider-output") :reason reason)]]
       (with-redefs [command/run! (constantly reply)]
         (is (= {:reason expected} (get-in (creation/create! "unused" job fixtures/budget-ms)
-                                         [:error :data])))))))
+                                          [:error :data])))))))
 
 (deftest ^{:stratum 1} test-expiry-or-cancellation-during-receipt-parsing-refuses-admission
   (let [job (fixtures/job "λ")

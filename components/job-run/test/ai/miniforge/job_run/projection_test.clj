@@ -179,7 +179,7 @@
     (is (not= (:run/history-hash run) (:run/history-hash (f/run-through [control]))))
     (is (= (job-run/event-record control) (job-run/event-record queued)))
     (is (= (job-run/job (f/run-through [control])) (assoc (job-run/job run)
-                                                         :history-hash (:run/history-hash (f/run-through [control])))))
+                                                          :history-hash (:run/history-hash (f/run-through [control])))))
     (doseq [expected [{:job-revision 1} {:job-revision 0 :policy-revision "policy-r0"}
                       {:job-revision 0 :candidate-hash (apply str (repeat 64 "a"))}]]
       (let [event (assoc-in queued [:event/control-intent :intent/request :expected] expected)]

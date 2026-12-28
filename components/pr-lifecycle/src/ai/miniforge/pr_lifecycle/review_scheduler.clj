@@ -133,7 +133,7 @@
       (let [joined (str/replace (:output (:data result)) #"\]\s*\[" ",")]
         (try
           (let [items (if (str/blank? joined) []
-                        (json/parse-string-strict joined true))]
+                          (json/parse-string-strict joined true))]
             (if (review-list? items)
               (dag/ok (into #{}
                             (comp

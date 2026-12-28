@@ -284,7 +284,7 @@
 (deftest ^{:stratum 2} test-a-buffered-body-cut-short-gets-502-and-none-of-the-body
   (doseq [framing [{"content-length" ["100"]} {"transfer-encoding" ["chunked"]}]]
     (let [[out sends] (relay (ctx {:status 200 :headers (assoc framing "content-type" ["application/json"])
-                              :body (chunks-stream ["{\"partial\":" "true"] true)}))]
+                                   :body (chunks-stream ["{\"partial\":" "true"] true)}))]
       (is (= {:status 502 :reason :upstream-interrupted} out))
       (is (= 1 (count sends)))
       (is (not (str/includes? (str (:body (ffirst sends))) "partial"))))))
@@ -292,14 +292,14 @@
 (deftest ^{:stratum 2} test-buffered-bodies-are-sent-whole-or-refused
   (testing "an error body arrives whole, redacted, with no framing headers"
     (let [[out [[r close?]]] (relay (ctx {:status 401 :headers {"content-length" ["40"]}
-                                     :body (chunks-stream [(str "{\"bad\":\"" value "\"}")] false)}))]
+                                          :body (chunks-stream [(str "{\"bad\":\"" value "\"}")] false)}))]
       (is (= {:status 401 :reason nil} out))
       (is (= [401 {} (str "{\"bad\":\"" fixture/token "\"}") true]
              [(:status r) (:headers r) (text (:body r)) close?]))))
   (testing "a body over the limit"
     (is (= :response-too-large
            (:reason (first (relay (ctx {:status 200 :headers {}
-                                   :body (chunks-stream [(apply str (repeat 5000 "x"))] false)}))))))))
+                                        :body (chunks-stream [(apply str (repeat 5000 "x"))] false)}))))))))
 
 (deftest ^{:stratum 2} test-each-content-coding-is-decoded-and-redacted-or-refused
   (doseq [coding ["gzip" "deflate"]]

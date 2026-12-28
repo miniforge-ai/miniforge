@@ -23,7 +23,7 @@
                         [[:effect/proposal :opsv/experiment :opsv/resources 0 :uid] "unproven"]
                         [[:effect/proposal :opsv/experiment :opsv/payload-hash] (hash/content-hash :foreign)]]]
     (let [[result calls] (fixtures/apply! input (assoc-in (:record input) path value)
-                                         (fixtures/response input) dispatch/dispatch!)]
+                                          (fixtures/response input) dispatch/dispatch!)]
       (is (= :invalid-input (:anomaly/type result)))
       (is (empty? calls)))))
 

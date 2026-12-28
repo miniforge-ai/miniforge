@@ -36,19 +36,19 @@
 
 (deftest ^{:stratum 0} test-local-object-references-cannot-acquire-optional-semantics
   (let [pods (assoc-in (fixture/api-pods false) ["items" 0 "spec" "imagePullSecrets"]
-                      [{"name" "registry" "optional" true}])]
+                       [{"name" "registry" "optional" true}])]
     (is (not (m/validate schema/PodList pods)))))
 
 (deftest ^{:stratum 0} test-unmodelled-dependency-surfaces-are-refused
   (doseq [[path value] [[["containers" 0 "env" 0 "valueFrom"] {"unmodelledRef" {"name" "outside"}}]
-                      [["volumes"] [{"name" "disk" "persistentVolumeClaim" {"claimName" "outside"}}]]
-                      [["volumes"] [{"name" "roots" "projected" {"sources" [{"clusterTrustBundle" {"name" "outside" "path" "roots.pem"}}]}}]]]]
+                        [["volumes"] [{"name" "disk" "persistentVolumeClaim" {"claimName" "outside"}}]]
+                        [["volumes"] [{"name" "roots" "projected" {"sources" [{"clusterTrustBundle" {"name" "outside" "path" "roots.pem"}}]}}]]]]
     (let [pods (assoc-in (fixture/api-pods false) (into ["items" 0 "spec"] path) value)]
       (is (not (m/validate schema/PodList pods))))))
 
 (deftest ^{:stratum 0} test-native-image-pull-local-reference-is-admitted
   (let [pods (assoc-in (fixture/api-pods false) ["items" 0 "spec" "imagePullSecrets"]
-                      [(fixture/local-reference "registry")])]
+                       [(fixture/local-reference "registry")])]
     (is (m/validate schema/PodList pods))))
 
 ;------------------------------------------------------------------------------ Layer 1

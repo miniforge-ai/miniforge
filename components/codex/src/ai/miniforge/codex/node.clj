@@ -59,28 +59,28 @@
   [text]
   (when-let [[_ fm body] (re-matches frontmatter-re text)]
     (let [meta (reduce
-                 (fn [{:keys [meta current]} line]
-                   (cond
-                     (and current (str/starts-with? line "  - "))
-                     {:meta (update meta current (fnil conj []) (parse-list-item line))
-                      :current current}
+                (fn [{:keys [meta current]} line]
+                  (cond
+                    (and current (str/starts-with? line "  - "))
+                    {:meta (update meta current (fnil conj []) (parse-list-item line))
+                     :current current}
 
-                     (and (not (str/starts-with? line " "))
-                          (str/includes? line ":"))
-                     (let [[k v] (str/split line #":" 2)
-                           k (keyword (str/trim k))
-                           v (str/trim v)]
-                       (cond
+                    (and (not (str/starts-with? line " "))
+                         (str/includes? line ":"))
+                    (let [[k v] (str/split line #":" 2)
+                          k (keyword (str/trim k))
+                          v (str/trim v)]
+                      (cond
                          ;; `key:` opens a list; following `  - ` lines append
-                         (str/blank? v) {:meta (assoc meta k []) :current k}
+                        (str/blank? v) {:meta (assoc meta k []) :current k}
                          ;; `key: []` is an inline empty list, not the string "[]"
-                         (= v "[]")     {:meta (assoc meta k []) :current nil}
-                         :else          {:meta (assoc meta k (str/replace v #"^\"|\"$" ""))
-                                         :current nil}))
+                        (= v "[]")     {:meta (assoc meta k []) :current nil}
+                        :else          {:meta (assoc meta k (str/replace v #"^\"|\"$" ""))
+                                        :current nil}))
 
-                     :else {:meta meta :current current}))
-                 {:meta {} :current nil}
-                 (str/split-lines fm))]
+                    :else {:meta meta :current current}))
+                {:meta {} :current nil}
+                (str/split-lines fm))]
       {:meta (:meta meta) :body body})))
 
 ;------------------------------------------------------------------------------ Layer 2

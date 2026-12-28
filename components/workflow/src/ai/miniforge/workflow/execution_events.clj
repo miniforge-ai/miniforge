@@ -98,12 +98,12 @@
   (when-let [stream (resolve-event-stream ctx)]
     (try
       (let [event (merge
-                    {:event/type :workflow/dag-considered
-                     :event/timestamp (str (java.time.Instant/now))
-                     :workflow/id (resolve-workflow-id ctx)
-                     :dag/outcome outcome
-                     :dag/reason reason}
-                    extra)]
+                   {:event/type :workflow/dag-considered
+                    :event/timestamp (str (java.time.Instant/now))
+                    :workflow/id (resolve-workflow-id ctx)
+                    :dag/outcome outcome
+                    :dag/reason reason}
+                   extra)]
         (events/publish! stream event))
       (catch Exception _ nil))))
 

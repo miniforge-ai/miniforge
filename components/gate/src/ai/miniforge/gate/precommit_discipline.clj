@@ -97,10 +97,10 @@
   [message]
   (let [manual-section (re-find #"Manual validation:\s*([\s\S]*?)(?=\n\n|\Z)" message)
         validation-lines (when manual-section
-                          (->> (str/split (second manual-section) #"\n")
-                               (map str/trim)
-                               (filter #(str/starts-with? % "-"))
-                               (mapv #(str/replace % #"^-\s*" ""))))]
+                           (->> (str/split (second manual-section) #"\n")
+                                (map str/trim)
+                                (filter #(str/starts-with? % "-"))
+                                (mapv #(str/replace % #"^-\s*" ""))))]
     {:documented? (boolean (seq validation-lines))
      :steps (or validation-lines [])}))
 
@@ -186,7 +186,7 @@
         manual-validation (check-manual-validation message)
         has-root-cause? (re-find #"Root cause:" message)
         has-why-bypass? (re-find #"Why bypass:" message)
-        
+
         violations (cond-> []
                      ;; Critical: No bypass documentation
                      (nil? bypass-reason)
@@ -194,7 +194,7 @@
                             :message (messages/t :precommit/bypass-undocumented)
                             :commit-hash (:hash commit)
                             :commit-subject (:subject commit)})
-                     
+
                      ;; Critical: No manual validation documented
                      (and bypass-reason (not (:documented? manual-validation)))
                      (conj {:severity :error
@@ -202,21 +202,21 @@
                             :commit-hash (:hash commit)
                             :commit-subject (:subject commit)
                             :help (messages/t :precommit/manual-validation-help)})
-                     
+
                      ;; Warning: Incomplete bypass justification
                      (and bypass-reason (not has-root-cause?))
                      (conj {:severity :warning
                             :message (messages/t :precommit/no-root-cause)
                             :commit-hash (:hash commit)
                             :commit-subject (:subject commit)})
-                     
+
                      ;; Warning: Missing explanation of why bypass was necessary
                      (and bypass-reason (not has-why-bypass?))
                      (conj {:severity :warning
                             :message (messages/t :precommit/no-why-bypass)
                             :commit-hash (:hash commit)
                             :commit-subject (:subject commit)}))]
-    
+
     {:valid? (empty? (filter #(= :error (:severity %)) violations))
      :violations violations}))
 
@@ -242,46 +242,46 @@
         commits-to-check (get config :commits-to-check 50)
         branch (get config :branch "HEAD")
         fail-on-warning? (get config :fail-on-warning false)
-        
+
         ;; Get recent commits
         commits (get-recent-commits :limit commits-to-check :branch branch)
-        
+
         ;; Find commits that bypassed hooks
         bypassed-commits (filter check-no-verify-in-history? commits)
-        
+
         ;; Validate each bypassed commit
         validations (map validate-bypass-commit bypassed-commits)
-        
+
         ;; Collect all violations
         all-violations (mapcat :violations validations)
         errors (filter #(= :error (:severity %)) all-violations)
         warnings (filter #(= :warning (:severity %)) all-violations)
-        
+
         ;; Build result
         has-errors? (seq errors)
         has-warnings? (seq warnings)
         passed? (and (not has-errors?)
-                    (or (not fail-on-warning?) (not has-warnings?)))]
-    
+                     (or (not fail-on-warning?) (not has-warnings?)))]
+
     (cond-> {:passed? passed?}
       has-errors?
       (assoc :errors (mapv (fn [v]
-                            {:type :precommit-discipline-violation
-                             :message (:message v)
-                             :location {:commit (:commit-hash v)
-                                       :subject (:commit-subject v)}
-                             :help (:help v)})
-                          errors))
-      
+                             {:type :precommit-discipline-violation
+                              :message (:message v)
+                              :location {:commit (:commit-hash v)
+                                         :subject (:commit-subject v)}
+                              :help (:help v)})
+                           errors))
+
       has-warnings?
       (assoc :warnings (mapv (fn [v]
-                              {:type :precommit-discipline-warning
-                               :message (:message v)
-                               :location {:commit (:commit-hash v)
-                                         :subject (:commit-subject v)}
-                               :help (:help v)})
-                            warnings))
-      
+                               {:type :precommit-discipline-warning
+                                :message (:message v)
+                                :location {:commit (:commit-hash v)
+                                           :subject (:commit-subject v)}
+                                :help (:help v)})
+                             warnings))
+
       (seq bypassed-commits)
       (assoc :metadata {:bypassed-commits-found (count bypassed-commits)
                         :total-commits-checked (count commits)}))))
@@ -302,25 +302,25 @@
 (comment
   ;; Check recent commits for pre-commit discipline
   (check-precommit-discipline {} {:config {:commits-to-check 10}})
-  
+
   ;; Get recent commits
   (get-recent-commits :limit 5)
-  
+
   ;; Check if a commit bypassed hooks
-  (check-no-verify-in-history? 
+  (check-no-verify-in-history?
    {:message "fix: emergency hotfix\n\n[BYPASS-HOOKS: EMERGENCY]\nProduction down..."})
-  
+
   ;; Parse bypass reason
   (parse-bypass-reason "fix: something\n\n[BYPASS-HOOKS: environmental issue]\n...")
-  
+
   ;; Check manual validation
-  (check-manual-validation 
+  (check-manual-validation
    "fix: thing\n\nManual validation:\n- Tests passed: yes\n- Linting passed: yes")
-  
+
   ;; Validate a bypassed commit
   (validate-bypass-commit
    {:hash "abc123"
     :subject "fix: emergency fix"
     :message "fix: emergency fix\n\n[BYPASS-HOOKS: emergency]\n\nManual validation:\n- Tests passed"})
-  
+
   :leave-this-here)

@@ -35,8 +35,8 @@
                 (-> model
                     (update :messages conj msg)
                     (cond->
-                      (= msg [:input :key/j]) (update :count inc)
-                      (= msg [:input :key/k]) (update :count dec))))
+                     (= msg [:input :key/j]) (update :count inc)
+                     (= msg [:input :key/k]) (update :count dec))))
       :view   (fn [model [cols rows]]
                 (layout/text [cols rows]
                              (str "Count: " (:count model))))
@@ -161,7 +161,7 @@
                 :update (fn [model msg]
                           (case (first msg)
                             :trigger (assoc model :side-effect {:type :test-fx}
-                                                  :value "triggered")
+                                            :value "triggered")
                             :fx-done (assoc model :value (:result (second msg)))
                             model))
                 :view   (fn [model [cols rows]]
@@ -191,7 +191,7 @@
                {:init   (fn [] {:value "init"})
                 :update (fn [model _]
                           (assoc model :side-effect {:type :ignored}
-                                       :value "set"))
+                                 :value "set"))
                 :view   (fn [model [cols rows]]
                           (layout/text [cols rows] (:value model)))
                 :screen mock})]

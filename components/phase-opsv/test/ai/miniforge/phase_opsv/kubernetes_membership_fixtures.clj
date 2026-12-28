@@ -40,7 +40,7 @@
            :kubernetes/deployment (deployment)
            :kubernetes/replica-sets [old replacement]
            :kubernetes/pods (kube/resource-list "PodList"
-                              [(pod "catalog-old-a" "old-pod-uid" old)
-                               (pod "catalog-new-a" "new-pod-uid" replacement)]))))
+                                                [(pod "catalog-old-a" "old-pod-uid" old)
+                                                 (pod "catalog-new-a" "new-pod-uid" replacement)]))))
 
 (comment ::independently-declared-target-and-captured-controller-objects)

@@ -30,7 +30,7 @@
   (io/make-parents target)
   (let [written (durability/write-new-text! tmp encoded)]
     (if (anomaly/anomaly? written) (on-error)
-      (link-record! target tmp record on-error))))
+        (link-record! target tmp record on-error))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

@@ -29,7 +29,7 @@
   (let [events (atom [])]
     {:events events
      :stream (core/create-event-stream
-               {:sinks [(fn [event] (swap! events conj event))]})}))
+              {:sinks [(fn [event] (swap! events conj event))]})}))
 
 (defn- ^{:stratum 0} wait-for-events [events n]
   (let [deadline (+ (System/currentTimeMillis) 500)]

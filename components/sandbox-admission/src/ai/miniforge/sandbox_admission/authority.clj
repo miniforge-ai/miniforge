@@ -30,7 +30,7 @@
    [:map {:closed true} [:ledger :any] [:expected [:fn intent/plain?]]
     [:gate [:fn #(instance? java.util.concurrent.Semaphore %)]]
     [:directory [:and :string [:fn #(and (.isAbsolute (java.io.File. ^String %))
-                                          (neg? (.indexOf ^String % (int 0))))]]]
+                                         (neg? (.indexOf ^String % (int 0))))]]]
     [:clock fn?]]])
 
 (def ^{:stratum 0} Locator

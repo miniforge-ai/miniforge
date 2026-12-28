@@ -57,10 +57,10 @@
       (let [search-index (try (repo-index/build-search-index index)
                               (catch Exception _ nil))
             pack (context-pack/build-pack :implement index
-                   {:files-in-scope files-in-scope
-                    :search-index search-index
-                    :search-query (when (seq files-in-scope)
-                                    (first files-in-scope))})]
+                                          {:files-in-scope files-in-scope
+                                           :search-index search-index
+                                           :search-query (when (seq files-in-scope)
+                                                           (first files-in-scope))})]
         (context-pack/->pack-context index pack)))
     (catch Exception _e
       nil)))

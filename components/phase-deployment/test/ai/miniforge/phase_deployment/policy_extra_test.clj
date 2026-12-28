@@ -30,9 +30,9 @@
 (deftest check-resource-count-default-limit-test
   (testing "When :max-resources is omitted, the documented default of 20 applies"
     (is (some? (sut/check-resource-count
-                 {:steps (vec (repeat 21 {:op "create"}))} {})))
+                {:steps (vec (repeat 21 {:op "create"}))} {})))
     (is (nil? (sut/check-resource-count
-                {:steps (vec (repeat 20 {:op "create"}))} {})))))
+               {:steps (vec (repeat 20 {:op "create"}))} {})))))
 
 (deftest check-resource-count-counts-only-creates-test
   (testing "Non-create operations (update, delete, etc.) don't count toward the limit"
@@ -45,12 +45,12 @@
   (testing "Pulumi-capitalized :Steps and :Op keys are recognized"
     (let [creates (vec (repeat 25 {:Op "create" :type "gcp:compute:Instance"}))]
       (is (some? (sut/check-resource-count
-                   {:Steps creates} {:max-resources 10}))))))
+                  {:Steps creates} {:max-resources 10}))))))
 
 (deftest check-resource-count-parses-json-string-test
   (testing "When the preview content is a JSON string, it's parsed and counted"
     (let [json-content (json/generate-string
-                         {:steps (repeat 25 {:op "create"})})]
+                        {:steps (repeat 25 {:op "create"})})]
       (is (some? (sut/check-resource-count json-content {:max-resources 10}))))))
 
 (deftest check-resource-count-malformed-json-yields-no-violation-test
@@ -60,8 +60,8 @@
 (deftest check-resource-count-violation-fields-test
   (testing "Violation record carries documented :violation/* fields"
     (let [r (sut/check-resource-count
-              {:steps (vec (repeat 5 {:op "create"}))}
-              {:max-resources 2})]
+             {:steps (vec (repeat 5 {:op "create"}))}
+             {:max-resources 2})]
       (is (= :deploy/resource-count-limit (:violation/rule-id r)))
       (is (keyword? (:violation/severity r)))
       (is (string? (:violation/message r)))
@@ -75,9 +75,9 @@
     (let [pools (vec (repeat 11 {:op "create" :type "gcp:container/nodePool:NodePool"}))]
       (is (some? (sut/check-gke-node-limit {:steps pools} {})))
       (is (nil? (sut/check-gke-node-limit
-                  {:steps (vec (repeat 10 {:op "create"
-                                           :type "gcp:container/nodePool:NodePool"}))}
-                  {}))))))
+                 {:steps (vec (repeat 10 {:op "create"
+                                          :type "gcp:container/nodePool:NodePool"}))}
+                 {}))))))
 
 (deftest check-gke-node-limit-ignores-non-nodepool-creates-test
   (testing "Non-NodePool creates don't count toward the node-pool limit"
@@ -91,9 +91,9 @@
 (deftest check-gke-node-limit-violation-fields-test
   (testing "Violation record carries documented :violation/* fields"
     (let [r (sut/check-gke-node-limit
-              {:steps (vec (repeat 5 {:op "create"
-                                      :type "gcp:container/nodePool:NodePool"}))}
-              {:max-nodes 2})]
+             {:steps (vec (repeat 5 {:op "create"
+                                     :type "gcp:container/nodePool:NodePool"}))}
+             {:max-nodes 2})]
       (is (= :deploy/gke-node-limit (:violation/rule-id r)))
       (is (= 5 (get-in r [:violation/data :node-pools])))
       (is (= 2 (get-in r [:violation/data :limit]))))))

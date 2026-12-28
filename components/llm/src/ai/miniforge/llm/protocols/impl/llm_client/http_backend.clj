@@ -197,22 +197,22 @@
     (cond
       (nil? provider-entry)
       (responses/llm-error :anomalies/unsupported "unsupported_backend"
-                 (msg/t :http-provider.system/unsupported-backend
-                        {:provider provider}))
+                           (msg/t :http-provider.system/unsupported-backend
+                                  {:provider provider}))
 
       (and api-key-env
            (not (:optional-api-key? backend-config))
            (str/blank? (str api-key)))
       (responses/llm-error :anomalies/incorrect "missing_api_key"
-                 (msg/t :http-provider.system/missing-api-key
-                        {:provider provider :env-var api-key-env}))
+                           (msg/t :http-provider.system/missing-api-key
+                                  {:provider provider :env-var api-key-env}))
 
       ;; Fail closed before any request rather than formatting a nil
       ;; model into the URL (Gemini) or body (Anthropic/OpenAI).
       (and requires-model? (str/blank? (str (:model request))))
       (responses/llm-error :anomalies/incorrect "missing_model"
-                 (msg/t :http-provider.system/missing-model
-                        {:provider provider}))
+                           (msg/t :http-provider.system/missing-model
+                                  {:provider provider}))
 
       :else
       (-> (parse-fn (http-post-request (request-endpoint backend-config request

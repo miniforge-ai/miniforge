@@ -71,7 +71,7 @@
     (is (true?  (workflow-quiesced? stream (evt :x wid-a))))
     (is (false? (boolean (workflow-quiesced? stream (evt :x wid-b)))))
     (is (false? (boolean (workflow-quiesced? stream {:event/type :x}))))
-        "missing :workflow/id is treated as not-quiesced — there's nothing to fence"))
+    "missing :workflow/id is treated as not-quiesced — there's nothing to fence"))
 
 ;------------------------------------------------------------------------------ rejection-result
 (deftest ^{:stratum 1} rejection-result-shape-is-stable

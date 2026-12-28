@@ -441,7 +441,7 @@
 (def ^{:stratum 1} ^:private compute-workflow-rows-memo
   "Memoized workflow row computation. Only recomputes when workflows or filter changes."
   (helpers/memoize-by compute-workflow-rows
-              (fn [m] [(:workflows m) (:filtered-indices m)])))
+                      (fn [m] [(:workflows m) (:filtered-indices m)])))
 
 (defn ^{:stratum 1} project-pr-row
   "Project a single PR into a table row map.
@@ -555,8 +555,8 @@
                            k             (get row :key "")
                            key-str       (if (> (count k) 12) (subs k 0 12) k)
                            label         (str glyph " " key-str "  "
-                                             (when-let [ph (:phase row)] (str ph "  "))
-                                             (get row :duration ""))
+                                              (when-let [ph (:phase row)] (str ph "  "))
+                                              (get row :duration ""))
                            main-node     (trees/tree-node label 0 false color)
                            msg           (:agent-msg row)]
                        (if (and msg (not (str/blank? msg)))
@@ -568,26 +568,26 @@
   "Registry of context functions: keyword -> (model -> string).
    Memoized by input signals — only recompute when relevant data changes."
   {:ctx/workflow-count         (helpers/memoize-by ctx-workflow-count
-                                 (fn [m] [(:workflows m) (:last-updated m)]))
+                                                   (fn [m] [(:workflows m) (:last-updated m)]))
    :ctx/pr-fleet-summary       (helpers/memoize-by ctx-pr-fleet-summary
-                                 (fn [m] [(:pr-items m) (:pr-filter-state m)]))
+                                                   (fn [m] [(:pr-items m) (:pr-filter-state m)]))
    :ctx/pr-detail-title        (helpers/memoize-by ctx-pr-detail-title
-                                 (fn [m] (get-in m [:detail :selected-pr])))
+                                                   (fn [m] (get-in m [:detail :selected-pr])))
    :ctx/train-title            (helpers/memoize-by ctx-train-title
-                                 (fn [m] (get-in m [:detail :selected-train])))
+                                                   (fn [m] (get-in m [:detail :selected-train])))
    :ctx/evidence-title         (helpers/memoize-by ctx-evidence-title
-                                 (fn [m] [(:detail m) (:workflows m)]))
+                                                   (fn [m] [(:detail m) (:workflows m)]))
    :ctx/artifact-title         (helpers/memoize-by ctx-artifact-title
-                                 (fn [m] [(:detail m) (:workflows m)]))
+                                                   (fn [m] [(:detail m) (:workflows m)]))
    :ctx/artifact-box-title     (helpers/memoize-by ctx-artifact-box-title
-                                 (fn [m] (get-in m [:detail :artifacts])))
+                                                   (fn [m] (get-in m [:detail :artifacts])))
    :ctx/repo-manager-title     (helpers/memoize-by ctx-repo-manager-title
-                                 (fn [m] (:fleet-repos m)))
+                                                   (fn [m] (:fleet-repos m)))
    :ctx/workflow-detail-title  (helpers/memoize-by ctx-workflow-detail-title
-                                 (fn [m] [(:detail m) (:workflows m)]))
+                                                   (fn [m] [(:detail m) (:workflows m)]))
    :ctx/monitor-summary        (helpers/memoize-by ctx-monitor-summary
-                                 (fn [m] [(:workflows m) (:pr-items m) (:attention-items m)
-                                          (:subscription/status m)]))})
+                                                   (fn [m] [(:workflows m) (:pr-items m) (:attention-items m)
+                                                            (:subscription/status m)]))})
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -625,40 +625,40 @@
    when the model keys they depend on actually change (re-frame style)."
   {:project/workflows      project-workflows ;; already memoized internally
    :project/pr-items       (helpers/memoize-by project-pr-items
-                             (fn [m] [(:pr-items m) (:filtered-indices m) (:agent-risk m)]))
+                                               (fn [m] [(:pr-items m) (:filtered-indices m) (:agent-risk m)]))
    :project/pr-summary     (helpers/memoize-by trees/project-pr-summary
-                             (fn [m] [(get-in m [:detail :selected-pr]) (:workflows m)]))
+                                               (fn [m] [(get-in m [:detail :selected-pr]) (:workflows m)]))
    :project/readiness-tree (helpers/memoize-by trees/project-readiness-tree
-                             (fn [m] (get-in m [:detail :selected-pr])))
+                                               (fn [m] (get-in m [:detail :selected-pr])))
    :project/risk-tree      (helpers/memoize-by trees/project-risk-tree
-                             (fn [m] [(get-in m [:detail :selected-pr])
-                                      (:agent-risk m)]))
+                                               (fn [m] [(get-in m [:detail :selected-pr])
+                                                        (:agent-risk m)]))
    :project/gate-list      (helpers/memoize-by trees/project-gate-list
-                             (fn [m] (get-in m [:detail :selected-pr])))
+                                               (fn [m] (get-in m [:detail :selected-pr])))
    :project/train-prs      (helpers/memoize-by project-train-prs
-                             (fn [m] (get-in m [:detail :selected-train])))
+                                               (fn [m] (get-in m [:detail :selected-train])))
    :project/evidence-tree  (helpers/memoize-by trees/project-evidence-tree
-                             (fn [m] [(:detail m) (:workflows m)]))
+                                               (fn [m] [(:detail m) (:workflows m)]))
    :project/artifacts      (helpers/memoize-by project-artifacts
-                             (fn [m] (get-in m [:detail :artifacts])))
+                                               (fn [m] (get-in m [:detail :artifacts])))
    :project/kanban-columns (helpers/memoize-by project-kanban-columns
-                             (fn [m] (:workflows m)))
+                                               (fn [m] (:workflows m)))
    :project/repo-list      (let [cached (helpers/memoize-by project-repo-list
-                                         (fn [m] [(:repo-manager-source m)
-                                                  (:fleet-repos m)
-                                                  (:browse-repos m)
-                                                  (:pr-items m)]))]
+                                                            (fn [m] [(:repo-manager-source m)
+                                                                     (:fleet-repos m)
+                                                                     (:browse-repos m)
+                                                                     (:pr-items m)]))]
                              (fn [m]
                                ;; Bypass cache during loading so sayings rotate
                                (if (:browse-repos-loading? m)
                                  (project-repo-list m)
                                  (cached m))))
    :project/phase-tree     (helpers/memoize-by trees/project-phase-tree
-                             (fn [m] [(:detail m) (:workflows m)]))
+                                               (fn [m] [(:detail m) (:workflows m)]))
    :project/agent-output   (helpers/memoize-by project-agent-output
-                             (fn [m] (:detail m)))
+                                               (fn [m] (:detail m)))
    :project/chat-messages  (let [cached (helpers/memoize-by trees/project-chat-messages
-                                        (fn [m] [(:chat m) (:chat-active-key m) (:_panel-cols m)]))]
+                                                            (fn [m] [(:chat m) (:chat-active-key m) (:_panel-cols m)]))]
                              (fn [m]
                                ;; Bypass cache while pending so spinner/elapsed updates
                                (if (get-in m [:chat :pending?])
@@ -667,13 +667,13 @@
 
    ;; Monitor zone projections (N5-delta §5)
    :project/monitor-attention     (helpers/memoize-by project-monitor-attention
-                                    (fn [m] [(:workflows m) (:pr-items m) (:attention-items m)]))
+                                                      (fn [m] [(:workflows m) (:pr-items m) (:attention-items m)]))
    :project/monitor-ticker        (helpers/memoize-by project-monitor-ticker
-                                    (fn [m] (:workflows m)))
+                                                      (fn [m] (:workflows m)))
    :project/monitor-pr-train      (helpers/memoize-by project-monitor-pr-train
-                                    (fn [m] [(:pr-items m) (:trains m) (:active-train-id m)]))
+                                                      (fn [m] [(:pr-items m) (:trains m) (:active-train-id m)]))
    :project/monitor-policy-health (helpers/memoize-by project-monitor-policy-health
-                                    (fn [m] [(:pr-items m) (:policy-evaluations m) (:waivers m)]))})
+                                                      (fn [m] [(:pr-items m) (:policy-evaluations m) (:waivers m)]))})
 
 ;------------------------------------------------------------------------------ Layer 4
 

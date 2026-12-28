@@ -72,7 +72,7 @@
           (let [{:keys [fail error]} (apply clojure.test/run-tests suites)]
             (when-not (zero? (+ fail error))
               (throw (ex-info "Native storage fixtures failed." {:fail fail
-                                                               :error error})))))
+                                                                 :error error})))))
         (finally (shutdown-agents))))))
 
 (defn- ^{:stratum 0} component-paths [workspace directory]

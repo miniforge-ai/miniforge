@@ -25,8 +25,8 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} pins {:pins/pack-revision "pack-r1"
-           :pins/rule-ids [:rule/no-secrets]
-           :pins/event-watermark 42})
+                         :pins/rule-ids [:rule/no-secrets]
+                         :pins/event-watermark 42})
 
 (deftest ^{:stratum 0} derivation-table-test
   (testing "deny-class reasons force :deny"
