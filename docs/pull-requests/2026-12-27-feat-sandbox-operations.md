@@ -26,7 +26,8 @@ Persist the original request time with admission. Until the first observation ar
 return an authorized snapshot at position zero with a cursor that resumes at one.
 Confirm the request time and event facts together from the same admission row.
 Check the stream and the polling reference before returning an operation ID, including on retry.
-Keep a failed ledger confirmation distinct from a missing entry.
+Hide both matching and conflicting retries when either check fails. Only a visible conflict may return 409.
+Keep a failed ledger read or confirmation distinct from a missing entry during replay.
 Select up to one position per KiB of response budget, with at least one for a nonempty page.
 Refuse the whole page if any selected event is restricted. Check the encoded reply and cursor before delivery.
 Return a small 503 for oversized snapshots, expiry notices and other replies.
@@ -35,6 +36,7 @@ Return a small 503 for oversized snapshots, expiry notices and other replies.
 
 Use private ledgers to exercise denial, a journal outage after admission, recovery, key reuse,
 permission changes and expiry. Send a signed create through the installed routes.
+Fail reads and confirmations separately at both admission keys while keeping the store identity valid.
 Use the returned ID to read its snapshot and events. Withdraw the session and repeat the read.
 Run project integration tests, discovery, focused checks and the stable suite.
 

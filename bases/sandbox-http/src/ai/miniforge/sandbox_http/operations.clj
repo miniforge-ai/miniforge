@@ -43,20 +43,26 @@
   (and (map? project) (fn? checker) (pos-int? revision) (= revision (:mapping-revision snapshot))
        (#{:allow :deny} (checker snapshot principal :sandbox/discover project))))
 
-(defn- ^{:stratum 0} checked [checker]
-  (fn [snapshot principal action target]
-    (let [decision (checker snapshot principal action target)]
-      (if (= :indeterminate decision) (throw+ {:type ::unavailable}) decision))))
+(defn- ^{:stratum 0} visible-reference? [allow? {:keys [tenant id]}]
+  (and (true? (allow? {"version" "1.0" "tenantId" (str tenant) "operationId" (str id)}))
+       (true? (allow? {"operationId" (str id) "operationUrl" (str "/v1/operations/" id)}))))
 
-(defn- ^{:stratum 0} observe! [{:keys [db context journal clock allow?]} request id]
+(defn- ^{:stratum 0} check-access [checker reference? snapshot principal action target]
+  (let [decision (checker snapshot principal action target)
+        operation? (and (= :sandbox/read action) (= :sandbox/operation (:kind target)))]
+    (cond
+      (= :indeterminate decision) (throw+ {:type ::unavailable})
+      ;; Check visibility before admission distinguishes a retry from a conflict.
+      (and (= :allow decision) reference? operation? (not (reference? target))) :deny
+      :else decision)))
+
+(defn- ^{:stratum 0} observe! [{:keys [db context journal clock]} request id reference?]
   (let [{:keys [facts requested-at]} (admission/create-observation! db context request id)
         recorded (when (= id (:operation facts))
                    (operation/start-create! journal facts (some-> requested-at Instant/parse) (clock)))]
     (cond
       (not (pos-int? (:ledger/revision recorded))) {:status 503}
-      (and (true? (allow? {"version" "1.0" "tenantId" (str (:tenant facts)) "operationId" (str id)}))
-           (true? (allow? {"operationId" (str id) "operationUrl" (str "/v1/operations/" id)})))
-      {:status 202 :operation-id id}
+      (reference? {:tenant (:tenant facts) :id id}) {:status 202 :operation-id id}
       :else {:status 404})))
 
 (defn- ^{:stratum 0} binding-for [{:keys [context epoch]} op]
@@ -78,14 +84,22 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} create! [{:keys [db context] :as ports} {:keys [key body]}]
+(defn- ^{:stratum 1} checked [checker reference?]
+  (partial check-access checker reference?))
+
+(defn- ^{:stratum 1} valid-create? [{:keys [body] :as mutation}]
+  (and (fields? mutation #{:path :key :body})
+       (fields? body #{"version" "arguments"})
+       (fields? (get body "arguments") #{"planRef" "planDigest"})))
+
+(defn- ^{:stratum 1} create! [{:keys [db context] :as ports} {:keys [key body]} reference?]
   (let [request {:key key :version (get body "version")
                  :plan-ref (get-in body ["arguments" "planRef"])
                  :plan-digest (get-in body ["arguments" "planDigest"])}
         result (admission/accept-create! db (assoc context :requested-at ((:clock ports))) request)
         id (:operation-id result)]
     (cond
-      (uuid? id) (observe! ports request id)
+      (uuid? id) (observe! ports request id reference?)
       (= :not-found (:anomaly/type result)) {:status 404}
       (= :conflict (:anomaly/type result)) {:status 409}
       :else {:status 503})))
@@ -128,7 +142,7 @@
   (let [{:keys [epoch allow? clock policy-revision context]} (when (response/plain? ports) ports)
         project (get ports :policy-project (get-in context [:targets :project]))
         {:keys [principal read mutation]} (when (response/plain? command) command)
-        body (when (response/plain? mutation) (:body mutation))]
+        reference? (partial visible-reference? allow?)]
     (try+
       (cond
         (not (and principal (enrolled? ports command))) {:status 401}
@@ -136,14 +150,14 @@
         (not (policy-ready? context policy-revision project)) {:status 503}
         (not= 4 (count command)) {:status 400}
         (and (response/plain? mutation) (= "/v1/environments" (:path mutation)))
-        (if (and (fields? mutation #{:path :key :body})
-                 (fields? body #{"version" "arguments"})
-                 (fields? (get body "arguments") #{"planRef" "planDigest"}))
-          (create! (update-in ports [:context :checker] checked) mutation)
+        (if (valid-create? mutation)
+          (create! (update-in ports [:context :checker] checked reference?) mutation reference?)
           {:status 400})
         (and (response/plain? read) (string? (:path read)) (= "1.0" (:version read)))
         (if (valid-read? read)
-          (replay! (update-in ports [:context :checker] checked) read)
+          (replay! (update-in ports [:context :checker] checked nil) read)
           {:status 400})
         :else {:status 404})
       (catch [:type ::unavailable] _ {:status 503}))))
+
+(comment (perform! {} {}))

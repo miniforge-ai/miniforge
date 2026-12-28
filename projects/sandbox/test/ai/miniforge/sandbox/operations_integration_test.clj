@@ -17,6 +17,7 @@
 ;; limitations under the License.
 (ns ai.miniforge.sandbox.operations-integration-test
   (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.ledger-store.interface :as ledger]
    [ai.miniforge.ledger-store.interface.protocol :as store]
    [ai.miniforge.relation-checker.interface :as relation]
@@ -56,6 +57,25 @@
                settings #(store/entries (open))))
       (finally (doseq [f (reverse (file-seq root))] (Files/delete (.toPath f)))))))
 
+(defn- ^{:stratum 0} failing-pin [pin expected domain fault db identity]
+  (let [backing (pin db identity)
+        failed (anomaly/anomaly :fault "private" {})]
+    (if (not= identity expected)
+      backing
+      (reify
+        store/PinnedStore
+        (store-identity! [_ create?] (store/store-identity! backing create?))
+        (probe-pinned! [_] (store/probe-pinned! backing))
+        store/LedgerStore
+        (read-entry [_ k]
+          (if (and (= :read fault) (= domain (first k))) failed (store/read-entry backing k)))
+        store/ConfirmEntry
+        (confirm-entry! [_ k row]
+          (if (and (= :confirm fault) (= domain (first k))) failed (store/confirm-entry! backing k row)))))))
+
+(defn- ^{:stratum 0} read-command [id suffix]
+  (assoc (dissoc command :mutation) :read {:path (str "/v1/operations/" id suffix) :version "1.0"}))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} refuse-before-admission
@@ -70,10 +90,22 @@
        (is (= {:status 401} (call! bad command))))
      (doseq [field [:allow? :epoch]] (is (= {:status 503} (call! (dissoc settings field) command))))
      (is (= {:status 404} (call! (assoc-in settings [:context :snapshot] (permissions [])) command)))
+     (is (= {:status 404} (call! (assoc settings :allow? (constantly false)) command)))
      (is (= {:status 400} (call! settings (assoc command :read {}))))
      (doseq [path [[:mutation :actor] [:mutation :body "grant"] [:mutation :body "arguments" "tenant"]]]
        (is (= {:status 400} (call! settings (assoc-in command path "extra")))))
      (is (empty? (records))))))
+
+(defn- ^{:stratum 1} check-admission-faults! [call! settings _]
+  (let [id (:operation-id (call! settings command))
+        expected (get-in settings [:db :expected])]
+    (is (uuid? id))
+    (doseq [suffix ["" "/events"]]
+      (is (= 200 (:status (call! settings (read-command id suffix)))))
+      (is (= {:status 404} (call! settings (read-command (random-uuid) suffix))))
+      (doseq [domain [:sandbox/standalone :sandbox/create-lookup] fault [:read :confirm]]
+        (with-redefs [ledger/pin-store (partial failing-pin ledger/pin-store expected domain fault)]
+          (is (= {:status 503} (call! settings (read-command id suffix)))))))))
 
 (deftest ^{:stratum 1} lost-store-generation-during-replay
   (exercise!
@@ -114,6 +146,10 @@
        (is (= {:status 202 :operation-id id} accepted (call! settings command)))
        (is (= {:status 404} (call! reader (assoc-in command [:mutation :key] "new"))))
        (is (= {:status 409} (call! reader changed)))
+       (doseq [field ["tenantId" "operationUrl"] request [changed command]]
+         (let [denied (assoc reader :allow? #(not (contains? % field)))]
+           (is (= {:status 404} (call! denied request)))
+           (is (= {:status 404} (call! (assoc-in denied [:journal :gate] (Semaphore. 0)) request)))))
        (doseq [request [changed command status events next-page]]
          (is (= {:status 404} (call! hidden request))))
        (is (= [1 (str id) "admitted" false] ((juxt :position :operationId :state :cancellable) snapshot)))
@@ -129,7 +165,7 @@
          (is (= {:status 400} (call! reader (update status :read merge extra)))))
        (doseq [other [settings (assoc reader :epoch "other") (assoc-in reader [:context :snapshot :revision] 2)]]
          (is (= {:status 400} (call! other next-page))))
-       (doseq [[field request] [["tenantId" command] ["operationUrl" command] ["eventId" events] [:nextCursor events] [:cursor status]]]
+       (doseq [[field request] [["eventId" events] [:nextCursor events] [:cursor status]]]
          (is (= {:status 404} (call! (assoc reader :allow? #(not (contains? % field))) request))))
        (let [stream {"tenantId" (str tenant) "operationId" (str id) "version" "1.0"}]
          (is (= {:ledger/revision 2}
@@ -231,6 +267,8 @@
        (is (= 404 (:status (call! (assoc later :allow? #(not (contains? % :cursor))) status))))
        (is (= 404 (:status (call! later (assoc-in status [:read :path] (str "/v1/operations/" (random-uuid)))))))
        (is (= {:status 202 :operation-id id} (call! later command)))
+       (is (= {:status 202 :operation-id id}
+              (call! (assoc later :clock #(Instant/parse "2025-12-31T23:59:59Z")) command)))
        (is (= (:requestedAt snapshot) (get-in (call! later status) [:projection :requestedAt])))
        (is (= [[1 (:requestedAt snapshot) (str ((:clock later)))]]
               (mapv (juxt #(get % "position") #(get % "occurredAt") #(get % "recordedAt"))
@@ -266,3 +304,10 @@
                                          [#(not (:nextCursor %)) events 10] [#(not (:nextCursor %)) events 1024]
                                          [#(not= first-page %) events 1024]]]
            (is (= {:status 404} (call! (assoc settings :allow? allow?) (limited request limit))))))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} unavailable-admission-entry-during-replay
+  (exercise! check-admission-faults!))
+
+(comment (unavailable-admission-entry-during-replay))
