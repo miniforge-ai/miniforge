@@ -28,9 +28,10 @@
 
 (defn ^{:stratum 0} staged-files
   "Staged paths that are added, copied, modified or renamed: a rename is
-   listed by its new path, which may carry edits too."
+   listed by its new path, which may carry edits too. Throws when git
+   fails, so a failed listing fails the task instead of listing nothing."
   []
-  (-> (p/sh "git" "diff" "--cached" "--name-only" "--diff-filter=ACMR")
+  (-> (p/shell {:out :string} "git" "diff" "--cached" "--name-only" "--diff-filter=ACMR")
       :out
       str/split-lines
       (->> (remove str/blank?))))
@@ -38,9 +39,9 @@
 (defn ^{:stratum 0} tracked-files
   "Every tracked path, listed NUL-separated: a line-separated listing
    quotes a path with non-ASCII characters, and no file pattern matches
-   the quoted form."
+   the quoted form. Throws when git fails, as `staged-files` does."
   []
-  (-> (p/sh "git" "ls-files" "-z")
+  (-> (p/shell {:out :string} "git" "ls-files" "-z")
       :out
       (str/split #"\u0000")
       (->> (remove str/blank?))))

@@ -100,9 +100,17 @@
 (deftest ^{:stratum 0} test-tracked-files-reads-the-listing-nul-separated
   (testing "given a non-ASCII path → listed as it is, not quoted"
     (let [args (atom nil)]
-      (with-redefs [p/sh (fn [& a] (reset! args a) {:out "src/caf\u00e9.clj\u0000a.clj\u0000"})]
+      (with-redefs [p/shell (fn [_opts & a] (reset! args a) {:out "src/caf\u00e9.clj\u0000a.clj\u0000"})]
         (is (= ["src/caf\u00e9.clj" "a.clj"] (fmt/tracked-files))))
       (is (= ["git" "ls-files" "-z"] @args)))))
+
+(deftest ^{:stratum 0} test-a-failed-git-listing-throws-instead-of-listing-nothing
+  (testing "given git fails (no repository) → staged-files and tracked-files throw"
+    (fs/with-temp-dir [dir {:prefix "fmt-test-no-repo-"}]
+      (let [shell p/shell]
+        (with-redefs [p/shell (fn [opts & args] (apply shell (assoc opts :dir (str dir) :err :string) args))]
+          (is (thrown? clojure.lang.ExceptionInfo (fmt/staged-files)))
+          (is (thrown? clojure.lang.ExceptionInfo (fmt/tracked-files))))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -116,8 +124,8 @@
       (git! repo "mv" "a.clj" "b.clj")
       (spit (str (fs/path repo "b.clj")) "(defn h [z]\n(str z))\n" :append true)
       (git! repo "add" "b.clj")
-      (let [sh p/sh]
-        (with-redefs [p/sh (fn [& args] (apply sh {:dir (str repo)} args))]
+      (let [shell p/shell]
+        (with-redefs [p/shell (fn [opts & args] (apply shell (assoc opts :dir (str repo)) args))]
           (is (= ["b.clj"] (fmt/staged-files))))))))
 
 (deftest ^{:stratum 1} test-copy-index-copies-staged-content-not-the-working-tree
