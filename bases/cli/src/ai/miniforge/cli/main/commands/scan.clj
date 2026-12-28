@@ -195,69 +195,69 @@
       no-rules (do (display/print-error (:anomaly/message no-rules)) no-rules)
       :else (do
     ;; Phase 1: Policy pack scan
-    (display/print-info (messages/t :scan/banner {:path repo-path}))
-    (when-let [pack-name (options/empty-pack-name opts repo-config (get scan-opts :pack))]
-      (display/print-info (messages/t :scan/pack-empty {:pack pack-name})))
-    (let [scan-result     (-> (scanner/scan repo-path standards scan-opts)
-                              print-scan-summary)
-          policy-viols    (:violations scan-result)
+              (display/print-info (messages/t :scan/banner {:path repo-path}))
+              (when-let [pack-name (options/empty-pack-name opts repo-config (get scan-opts :pack))]
+                (display/print-info (messages/t :scan/pack-empty {:pack pack-name})))
+              (let [scan-result     (-> (scanner/scan repo-path standards scan-opts)
+                                        print-scan-summary)
+                    policy-viols    (:violations scan-result)
 
           ;; Phase 1b: Linter scan
-          linter-viols    (when-not no-lint?
-                            (when repo-config
-                              (display/print-info (messages/t :scan/running-linters))
-                              (run-linters repo-path repo-config)))
+                    linter-viols    (when-not no-lint?
+                                      (when repo-config
+                                        (display/print-info (messages/t :scan/running-linters))
+                                        (run-linters repo-path repo-config)))
 
           ;; Phase 1c: Semantic analysis (LLM-as-judge)
-          semantic-result (when semantic?
-                            (display/print-info (messages/t :scan/semantic-banner))
-                            (semantic-pass/run-semantic-analysis repo-path standards))
-          semantic-viols  (:violations semantic-result)
+                    semantic-result (when semantic?
+                                      (display/print-info (messages/t :scan/semantic-banner))
+                                      (semantic-pass/run-semantic-analysis repo-path standards))
+                    semantic-viols  (:violations semantic-result)
 
           ;; Merge violations
-          all-violations  (vec (concat policy-viols
-                                       (or linter-viols [])
-                                       (or semantic-viols [])))
-          breakdown       (if (or (seq linter-viols) (seq semantic-viols))
-                            (messages/t :scan/total-breakdown
-                                        {:policy   (count policy-viols)
-                                         :linter   (if (seq linter-viols)
-                                                     (messages/t :scan/total-linter
-                                                                 {:count (count linter-viols)})
-                                                     "")
-                                         :semantic (if (seq semantic-viols)
-                                                     (messages/t :scan/total-semantic
-                                                                 {:count (count semantic-viols)})
-                                                     "")})
-                            "")]
+                    all-violations  (vec (concat policy-viols
+                                                 (or linter-viols [])
+                                                 (or semantic-viols [])))
+                    breakdown       (if (or (seq linter-viols) (seq semantic-viols))
+                                      (messages/t :scan/total-breakdown
+                                                  {:policy   (count policy-viols)
+                                                   :linter   (if (seq linter-viols)
+                                                               (messages/t :scan/total-linter
+                                                                           {:count (count linter-viols)})
+                                                               "")
+                                                   :semantic (if (seq semantic-viols)
+                                                               (messages/t :scan/total-semantic
+                                                                           {:count (count semantic-viols)})
+                                                               "")})
+                                      "")]
 
-      (display/print-info
-       (messages/t :scan/total-line
-                   {:count (count all-violations) :breakdown breakdown}))
+                (display/print-info
+                 (messages/t :scan/total-line
+                             {:count (count all-violations) :breakdown breakdown}))
 
-      (let [stranded
-            (when (seq all-violations)
-              (let [classified  (classify-and-report all-violations)
-                    plan-result (plan-and-print classified repo-path report?)]
+                (let [stranded
+                      (when (seq all-violations)
+                        (let [classified  (classify-and-report all-violations)
+                              plan-result (plan-and-print classified repo-path report?)]
 
                 ;; Execute: policy auto-fixes first, each committed on its own
                 ;; branch, which returns the repo to where it started; then the
                 ;; linter fixes, left there uncommitted as `--fix` leaves them
-                (when execute?
-                  (let [exec-result (execute-if-requested plan-result repo-path true)
-                        stranded    (some #(when (scanner/return-failed? %) %) (:files-refused exec-result))]
-                    (when (and repo-config (not no-lint?))
-                      (if stranded
-                        (display/print-error (messages/t :scan/linter-fix-skipped))
-                        (do (display/print-info (messages/t :scan/linter-fix-banner))
-                            (run-linter-fixes! repo-path repo-config))))
-                    stranded))))]
+                          (when execute?
+                            (let [exec-result (execute-if-requested plan-result repo-path true)
+                                  stranded    (some #(when (scanner/return-failed? %) %) (:files-refused exec-result))]
+                              (when (and repo-config (not no-lint?))
+                                (if stranded
+                                  (display/print-error (messages/t :scan/linter-fix-skipped))
+                                  (do (display/print-info (messages/t :scan/linter-fix-banner))
+                                      (run-linter-fixes! repo-path repo-config))))
+                              stranded))))]
 
         ;; A refused rule was not run: the scan is incomplete, however clean.
         ;; A repo left off where it started fails the run too.
-        (or (refusals/report-incomplete-scan!
-             (concat (:rules-refused scan-result) (:rules-refused semantic-result)))
-            stranded)))))))
+                  (or (refusals/report-incomplete-scan!
+                       (concat (:rules-refused scan-result) (:rules-refused semantic-result)))
+                      stranded)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -284,7 +284,7 @@
           (when (anomaly/anomaly? result)
             (case (:anomaly/subtype result)
               (:anomalies.scan/rules-refused :anomalies.scan/standards-not-found
-               :anomalies.scan/standards-empty) nil
+                                             :anomalies.scan/standards-empty) nil
               (when-not (scanner/return-failed? result)
                 (display/print-error (options/refusal-message result))))
             (shared/exit! 1)))

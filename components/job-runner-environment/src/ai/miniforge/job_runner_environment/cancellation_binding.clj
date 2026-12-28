@@ -47,7 +47,7 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} target-for [{:control/keys [scope run-id attempt] :as identity}
-                              {:placement/keys [id acting request lease binding stop-fence] :as handoff}]
+                                {:placement/keys [id acting request lease binding stop-fence] :as handoff}]
   (let [target (select-keys handoff [:placement/id :placement/acting :placement/request :placement/lease :placement/binding])
         worker-attempt (if stop-fence (:stop/worker-attempt stop-fence) attempt)]
     (when (and (string? id) (= id (:environment/placement-id request))

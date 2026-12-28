@@ -33,7 +33,7 @@
     (is (not (anomaly/anomaly? stream)))
     (when-not (anomaly/anomaly? stream)
       (try+ (is (= [receipt] (events/get-events stream)))
-        (finally (events/close-current-event-stream! stream))))))
+            (finally (events/close-current-event-stream! stream))))))
 
 (def ^{:stratum 0} ^:private cli-cancellation
   {:cancel/requested-by "op@example.invalid" :cancel/source :cli})
@@ -114,16 +114,16 @@
   (doseq [[error expected]
           (concat
            [[(Exception.) {:workflow/failure-reason (str Exception)
-                          :workflow/anomaly-code :anomalies/fault :workflow/retryable? false}]
-           [(anomaly/sub-anomaly :unavailable :anomalies.llm/timeout "fixture timeout" {})
-            {:workflow/failure-reason "fixture timeout"
-             :workflow/anomaly-code :anomalies.llm/timeout :workflow/retryable? true}]
-           [(response/make-anomaly :anomalies.llm/timeout "fixture timeout")
-            {:workflow/failure-reason "fixture timeout"
-             :workflow/anomaly-code :anomalies.llm/timeout :workflow/retryable? true}]
-           [(anomaly/anomaly :fault "fixture failure" {})
-            {:workflow/failure-reason "fixture failure"
-             :workflow/anomaly-code :fault :workflow/retryable? false}]]
+                           :workflow/anomaly-code :anomalies/fault :workflow/retryable? false}]
+            [(anomaly/sub-anomaly :unavailable :anomalies.llm/timeout "fixture timeout" {})
+             {:workflow/failure-reason "fixture timeout"
+              :workflow/anomaly-code :anomalies.llm/timeout :workflow/retryable? true}]
+            [(response/make-anomaly :anomalies.llm/timeout "fixture timeout")
+             {:workflow/failure-reason "fixture timeout"
+              :workflow/anomaly-code :anomalies.llm/timeout :workflow/retryable? true}]
+            [(anomaly/anomaly :fault "fixture failure" {})
+             {:workflow/failure-reason "fixture failure"
+              :workflow/anomaly-code :fault :workflow/retryable? false}]]
            (for [type [:unavailable :timeout]]
              [(anomaly/anomaly type "fixture transient" {})
               {:workflow/failure-reason "fixture transient"

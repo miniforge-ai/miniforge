@@ -28,10 +28,10 @@
 
 (defn- ^{:stratum 0} claimed? [claim!]
   (try+
-   (let [answer (claim!)]
-     (and answer (not (anomaly/anomaly? answer))))
-   (catch Object _
-     (refusal/on-throw &throw-context (constantly false)))))
+    (let [answer (claim!)]
+      (and answer (not (anomaly/anomaly? answer))))
+    (catch Object _
+      (refusal/on-throw &throw-context (constantly false)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -46,8 +46,8 @@
       (if (and loaded (not (anomaly/anomaly? loaded)))
         (let [answer (cond
                        run-claimed-workflow! (if attempt
-                                              (run-claimed-workflow! loaded run-id inputs resources attempt)
-                                              :failed)
+                                               (run-claimed-workflow! loaded run-id inputs resources attempt)
+                                               :failed)
                        (seq resources) (run-limited-workflow! loaded run-id inputs resources)
                        :else (run-workflow! loaded run-id inputs))]
           (if (and recover-workflow! (= :pending answer)) :pending (get outcomes answer :failed)))
@@ -62,10 +62,10 @@
   (when (claimed? claim!)
     (let [outcome (volatile! (if (or recovery-attempt (:recover-workflow! driver)) :pending :failed))]
       (try+
-       (vreset! outcome (execute! driver launch))
-       (catch Object _
-         (refusal/on-throw &throw-context (constantly nil)))
-       (finally (when (contains? outcomes @outcome) (finish! @outcome)))))))
+        (vreset! outcome (execute! driver launch))
+        (catch Object _
+          (refusal/on-throw &throw-context (constantly nil)))
+        (finally (when (contains? outcomes @outcome) (finish! @outcome)))))))
 
 (comment
   (run-claimed! {} {:launch/claim! (constantly false)}))

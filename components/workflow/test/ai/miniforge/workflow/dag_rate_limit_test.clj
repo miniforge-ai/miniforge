@@ -16,11 +16,15 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.workflow.dag-rate-limit-test
-  "Tests for handle-rate-limit-in-batch's paused-result artifact rollup."
+  "Tests for handle-rate-limit-in-batch's paused-result artifact rollup,
+   and for the pause events it publishes only for a run still going on."
   (:require
    [clojure.test :refer [deftest testing is]]
+   [ai.miniforge.clock.interface :as clock]
    [ai.miniforge.dag-executor.interface :as dag]
-   [ai.miniforge.workflow.dag-rate-limit :as dag-rate-limit]))
+   [ai.miniforge.event-stream.interface :as events]
+   [ai.miniforge.workflow.dag-rate-limit :as dag-rate-limit]
+   [ai.miniforge.workflow.dag-resilience :as resilience]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -28,6 +32,23 @@
   "Forces handle-rate-limited-batch straight to pause-with-reason: no
    reset time in the batch's messages, and backend failover disabled."
   {:execution/opts {:self-healing {:backend-auto-switch false}}})
+
+(def ^{:stratum 0} ^:private decision-ms
+  "The fake clock when the batch's rate-limit decision starts."
+  1000000)
+
+(def ^{:stratum 0} ^:private deadline-ms
+  "The run's deadline, 1 ms after `decision-ms`."
+  1000001)
+
+(def ^{:stratum 0} ^:private cooldown-ms
+  "The rate limit's remaining wait, as the decision reports it."
+  (* 45 60 1000))
+
+(def ^{:stratum 0} ^:private rate-limited-batch
+  "A batch with one completed task and one rate-limited task."
+  {:task-a (dag/ok {:artifacts ["artifact-a"]})
+   :task-b (dag/err :rate-limited "429 too many requests")})
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -57,3 +78,35 @@
       (is (= :pause (:action decision)))
       (is (= #{"artifact-z" "artifact-a"}
              (set (get-in decision [:result :artifacts])))))))
+
+(defn- ^{:stratum 1} pause-events-published
+  "The event types handle-rate-limit-in-batch publishes for a run with a
+   deadline, when its pause decision leaves the clock at AFTER-MS. The
+   decision is the real one, with a known reset time added, so a run
+   still going on gets both pause events."
+  [after-ms]
+  (let [now       (atom decision-ms)
+        published (atom [])
+        decide    resilience/handle-rate-limited-batch]
+    (with-redefs [clock/now-ms   (fn [] @now)
+                  events/publish! (fn [_stream event] (swap! published conj (:event/type event)))
+                  resilience/handle-rate-limited-batch
+                  (fn [& args]
+                    (let [decision (apply decide args)]
+                      (reset! now after-ms)
+                      (assoc decision
+                             :action :checkpoint-and-resume
+                             :reset-at (java.time.Instant/ofEpochMilli (+ decision-ms cooldown-ms))
+                             :wait-ms cooldown-ms)))]
+      (dag-rate-limit/handle-rate-limit-in-batch
+       (assoc no-failover-context :execution/time-limit {:deadline-ms deadline-ms})
+       #{:task-b} #{:task-a} #{} {} rate-limited-batch ::event-stream ::workflow nil)
+      @published)))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-a-pause-decided-past-the-deadline-publishes-no-pause-events
+  (testing "given a pause decided before the deadline → :dag/paused, then :dag/resume-hint"
+    (is (= [:dag/paused :dag/resume-hint] (pause-events-published decision-ms))))
+  (testing "given a decision that moves the clock past the deadline → neither event"
+    (is (empty? (pause-events-published deadline-ms)))))

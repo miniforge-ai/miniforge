@@ -18,6 +18,6 @@
 
 (defn ^{:stratum 1} dependency-pods [captured]
   (let [controllers (cons (:kubernetes/deployment captured)
-                         (get-in captured [:kubernetes/replica-set-inventory "items"]))]
+                          (get-in captured [:kubernetes/replica-set-inventory "items"]))]
     (into (get-in captured [:kubernetes/pod-inventory "items"])
           (map template-pod) controllers)))

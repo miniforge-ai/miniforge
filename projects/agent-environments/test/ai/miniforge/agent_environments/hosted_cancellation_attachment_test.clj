@@ -64,9 +64,9 @@
 
 (defn- ^{:stratum 0} attached-service [options authority environment receipt-store receipt-pin & [factory successor-fencing?]]
   (anomaly/let-ok [composed (composition/attach options {:cancellation-ports! (or factory cancellation/ports)
-                                                        :authority authority :environment environment
-                                                        :successor-fencing? successor-fencing?
-                                                        :receipt-store receipt-store :receipt-store-pin receipt-pin})
+                                                         :authority authority :environment environment
+                                                         :successor-fencing? successor-fencing?
+                                                         :receipt-store receipt-store :receipt-store-pin receipt-pin})
                    store (job-store/ledger-backed-store (:ledger composed))
                    svc (service/service (assoc (:service-ports composed) :store store))]
     {:svc svc :reconcile! (partial (get-in composed [:recovery :reconcile-control!]) svc)}))
@@ -115,7 +115,7 @@
         spend (fixture/issue! root acting :effect/spend (select-keys binding [:worker/tenant-id :worker/run-id :worker/task-id]) now)
         config {:config/worker :worker/codex :config/workdir "/work" :config/model (:model/id fixture/profile)}
         intent ((:reserve-successor! authority) id acting (dissoc request :environment/placement-id) 2 config
-                 (:grant/id provision) (:grant/id spend) {:prompt "fixture" :profile fixture/profile :gateway-url "https://fixture.invalid/v1"})
+                                                (:grant/id provision) (:grant/id spend) {:prompt "fixture" :profile fixture/profile :gateway-url "https://fixture.invalid/v1"})
         lease (:environment/lease (env/acquire! environment acting provision (:placement/request intent)))
         worker (worker/bind acting lease spend config 2)]
     (is (:ledger/revision ((:record-placement-lease! authority) (:placement/id intent) lease worker)))
@@ -152,7 +152,7 @@
         (is (not (true? (env/placement-deleted? environment acting lease))))
         (is (anomaly/anomaly? ((:renew-placement-credential! authority) id acting binding fixture/profile (:credential/id credential))))
         (is (anomaly/anomaly? ((:with-worker-record! authority) id binding
-                               (fn [& _] (throw (AssertionError. "Worker operation admitted after cancellation"))))))
+                                                                (fn [& _] (throw (AssertionError. "Worker operation admitted after cancellation"))))))
         (with-redefs [env/cancel! fixture/no-reapply!]
           (is (anomaly/anomaly? (reconcile! scope run-id control-id))))
         (is (= :queued (:state (service/inspect-control svc owner run-id control-id))))
@@ -185,8 +185,8 @@
                                     (is (true? ((:record-placement-outcome! authority) id :completed)))
                                     (is (true? (hosted-runner/recover-placement! environment authority handoff)))
                                     (is (= 3 (get-in (job-store/append-event! job-store (:environment/run-id request) 2
-                                                                            {:event/dimension :execution :event/to :completed
-                                                                             :event/at (Instant/now)})
+                                                                              {:event/dimension :execution :event/to :completed
+                                                                               :event/at (Instant/now)})
                                                      [:job-store/run :run/revision])))
                                     (effect! handoff)))))))
             {:keys [svc reconcile!]} (attached-service (service-options job-ledger) authority environment receipt-store receipt-pin factory)
@@ -218,8 +218,8 @@
         (is (string? (:credential/token credential)))
         (is (= :queued (:state (service/queue-control! svc owner run-id request))))
         (with-redefs [env/cancel! (fn [controller acting target]
-                                   (swap! stops conj target)
-                                   (cancel! controller acting target))]
+                                    (swap! stops conj target)
+                                    (cancel! controller acting target))]
           (is (= :applied (:state (reconcile! scope run-id control-id))))
           (is (= :verified (:state (reconcile! scope run-id control-id)))))
         (is (= [lease] @stops))
@@ -253,7 +253,7 @@
         (is (true? ((:record-placement-outcome! authority) id :failed)))
         (is (true? (hosted-runner/recover-placement! environment authority leaf)))
         (is (= 3 (get-in (job-store/append-event! job-store run-id 2 {:event/dimension :execution :event/to :failed
-                                                                    :event/at (Instant/now)}) [:job-store/run :run/revision])))
+                                                                      :event/at (Instant/now)}) [:job-store/run :run/revision])))
         (with-redefs [env/cancel! fixture/no-reapply!]
           (is (= :refused (:state (reconcile! scope run-id control-id)))))
         (is (= :failed (get-in (service/inspect svc owner run-id) [:execution :state])))
@@ -275,7 +275,7 @@
         (is (= :queued (:state (service/queue-control! svc owner run-id request))))
         (is (anomaly/anomaly? (reconcile! scope run-id control-id)))
         (is (= 3 (get-in (job-store/append-event! job-store run-id 2 {:event/dimension :execution :event/to :failed
-                                                                    :event/at (Instant/now)}) [:job-store/run :run/revision])))
+                                                                      :event/at (Instant/now)}) [:job-store/run :run/revision])))
         (doseq [directory [(io/file root "receipts") placements]]
           (let [moved (io/file (.getParentFile directory) (str "unavailable-" (random-uuid)))]
             (is (.renameTo directory moved))

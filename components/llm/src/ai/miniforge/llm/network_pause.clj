@@ -28,7 +28,7 @@
 (defn- ^{:stratum 0} log-proxy-auth-required!
   [logger probe-url]
   (let [proxy (or (nh/probe-proxy-host probe-url (System/getenv))
-                  (msg/t :network-monitor.system/unknown-proxy))
+                (msg/t :network-monitor.system/unknown-proxy))
         data {:proxy proxy
               :probe-url probe-url}
         message (msg/t :network-monitor.system/proxy-auth-required data)]

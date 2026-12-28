@@ -48,7 +48,7 @@
   (with-redefs [events/workflow-completed constructor-exception
                 events/workflow-failed constructor-exception]
     (is (anomaly/any-anomaly?
-          (publishers/publish-workflow-completed! stream (assoc (context) :execution/status status))))
+         (publishers/publish-workflow-completed! stream (assoc (context) :execution/status status))))
     (is (empty? (events/get-events stream)))))
 
 (defn- ^{:stratum 1} verify-refusal [stream _options]
@@ -75,7 +75,7 @@
   (is (nil? (publishers/publish-workflow-completed! nil (context))))
   (with-redefs [events/workflow-completed constructor-exception]
     (is (nil? (publishers/publish-workflow-completed!
-                (events/create-event-stream {:sinks []}) (context))))))
+               (events/create-event-stream {:sinks []}) (context))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

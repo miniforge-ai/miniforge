@@ -35,24 +35,24 @@
   {:workflow/id workflow-id
    :workflow/status status
    :workflow/metrics {:tokens tokens
-                     :cost-usd cost
-                     :duration-ms duration}
+                      :cost-usd cost
+                      :duration-ms duration}
    :workflow/history [{:from-phase :start
-                      :to-phase :implement
-                      :timestamp (java.util.Date.)}]
+                       :to-phase :implement
+                       :timestamp (java.util.Date.)}]
    :dependency-health dependency-health
    :workflow/error failure-attribution
    :workflow/errors (when (= status :failed)
-                     [{:phase :test :error "Test failed"}])})
+                      [{:phase :test :error "Test failed"}])})
 
 (defn ^{:stratum 0} sample-phase-result
   "Create a sample phase result for testing."
   [success? & {:keys [tokens cost duration errors]
-              :or {tokens 500 cost 0.05 duration 2000 errors []}}]
+               :or {tokens 500 cost 0.05 duration 2000 errors []}}]
   {:success? success?
    :metrics {:tokens tokens
-            :cost-usd cost
-            :duration-ms duration}
+             :cost-usd cost
+             :duration-ms duration}
    :errors errors
    :artifacts []})
 
@@ -171,11 +171,11 @@
 
       ;; Collect phase metrics
       (observer/collect-phase-metrics obs workflow-id :implement
-                                     (sample-phase-result true))
+                                      (sample-phase-result true))
 
       ;; Collect workflow metrics to get phases
       (observer/collect-workflow-metrics obs workflow-id
-                                        (sample-workflow-state workflow-id :completed))
+                                         (sample-workflow-state workflow-id :completed))
 
       ;; Verify phase metrics were collected
       (let [metrics (observer/get-workflow-metrics obs workflow-id)
@@ -195,7 +195,7 @@
       ;; Collect metrics for multiple workflows
       (doseq [wf-id workflow-ids]
         (observer/collect-workflow-metrics obs wf-id
-                                          (sample-workflow-state wf-id :completed)))
+                                           (sample-workflow-state wf-id :completed)))
 
       ;; Get all metrics
       (let [all-metrics (observer/get-all-metrics obs {})]
@@ -207,7 +207,7 @@
 
       (doseq [wf-id workflow-ids]
         (observer/collect-workflow-metrics obs wf-id
-                                          (sample-workflow-state wf-id :completed)))
+                                           (sample-workflow-state wf-id :completed)))
 
       (let [limited-metrics (observer/get-all-metrics obs {:limit 5})]
         (is (= 5 (count limited-metrics)) "Should respect limit"))))
@@ -219,11 +219,11 @@
 
       (doseq [wf-id completed-ids]
         (observer/collect-workflow-metrics obs wf-id
-                                          (sample-workflow-state wf-id :completed)))
+                                           (sample-workflow-state wf-id :completed)))
 
       (doseq [wf-id failed-ids]
         (observer/collect-workflow-metrics obs wf-id
-                                          (sample-workflow-state wf-id :failed)))
+                                           (sample-workflow-state wf-id :failed)))
 
       (let [completed-metrics (observer/get-all-metrics obs {:status :completed})
             failed-metrics (observer/get-all-metrics obs {:status :failed})]
@@ -241,8 +241,8 @@
       ;; Collect metrics with different durations
       (doseq [duration durations]
         (observer/collect-workflow-metrics obs (random-uuid)
-                                          (sample-workflow-state (random-uuid) :completed
-                                                                :duration duration)))
+                                           (sample-workflow-state (random-uuid) :completed
+                                                                  :duration duration)))
 
       ;; Analyze duration stats
       (let [analysis (observer/analyze-metrics obs :duration-stats {})]
@@ -264,8 +264,8 @@
 
       (doseq [cost costs]
         (observer/collect-workflow-metrics obs (random-uuid)
-                                          (sample-workflow-state (random-uuid) :completed
-                                                                :cost cost)))
+                                           (sample-workflow-state (random-uuid) :completed
+                                                                  :cost cost)))
 
       (let [analysis (observer/analyze-metrics obs :cost-stats {})]
         (is (= :cost-stats (:analysis-type analysis)) "Analysis type should match")
@@ -282,8 +282,8 @@
 
       (doseq [token-count tokens]
         (observer/collect-workflow-metrics obs (random-uuid)
-                                          (sample-workflow-state (random-uuid) :completed
-                                                                :tokens token-count)))
+                                           (sample-workflow-state (random-uuid) :completed
+                                                                  :tokens token-count)))
 
       (let [analysis (observer/analyze-metrics obs :token-stats {})]
         (is (= :token-stats (:analysis-type analysis)) "Analysis type should match")
@@ -300,15 +300,15 @@
 
       ;; Collect phase metrics
       (observer/collect-phase-metrics obs workflow-id :implement
-                                     (sample-phase-result true :duration 2000))
+                                      (sample-phase-result true :duration 2000))
       (observer/collect-phase-metrics obs workflow-id :test
-                                     (sample-phase-result true :duration 3000))
+                                      (sample-phase-result true :duration 3000))
       (observer/collect-phase-metrics obs workflow-id :deploy
-                                     (sample-phase-result false :duration 1000))
+                                      (sample-phase-result false :duration 1000))
 
       ;; Collect workflow metrics
       (observer/collect-workflow-metrics obs workflow-id
-                                        (sample-workflow-state workflow-id :completed))
+                                         (sample-workflow-state workflow-id :completed))
 
       (let [analysis (observer/analyze-metrics obs :phase-stats {})]
         (is (= :phase-stats (:analysis-type analysis)) "Analysis type should match")
@@ -331,10 +331,10 @@
       ;; Collect mix of successful and failed workflows
       (dotimes [_ 7]
         (observer/collect-workflow-metrics obs (random-uuid)
-                                          (sample-workflow-state (random-uuid) :completed)))
+                                           (sample-workflow-state (random-uuid) :completed)))
       (dotimes [_ 3]
         (observer/collect-workflow-metrics obs (random-uuid)
-                                          (sample-workflow-state (random-uuid) :failed)))
+                                           (sample-workflow-state (random-uuid) :failed)))
 
       (let [analysis (observer/analyze-metrics obs :failure-patterns {})]
         (is (= :failure-patterns (:analysis-type analysis)) "Analysis type should match")
@@ -371,8 +371,8 @@
       ;; Simulate improving performance over time
       (dotimes [i 10]
         (observer/collect-workflow-metrics obs (random-uuid)
-                                          (sample-workflow-state (random-uuid) :completed
-                                                                :duration (- 10000 (* i 500)))))
+                                           (sample-workflow-state (random-uuid) :completed
+                                                                  :duration (- 10000 (* i 500)))))
 
       (let [analysis (observer/analyze-metrics obs :trends {})]
         (is (= :trends (:analysis-type analysis)) "Analysis type should match")
@@ -389,7 +389,7 @@
       ;; Collect some metrics
       (dotimes [_ 5]
         (observer/collect-workflow-metrics obs (random-uuid)
-                                          (sample-workflow-state (random-uuid) :completed)))
+                                           (sample-workflow-state (random-uuid) :completed)))
 
       (observer/collect-workflow-metrics
        obs
@@ -415,7 +415,7 @@
 
       (dotimes [_ 5]
         (observer/collect-workflow-metrics obs (random-uuid)
-                                          (sample-workflow-state (random-uuid) :completed)))
+                                           (sample-workflow-state (random-uuid) :completed)))
 
       (let [report (observer/generate-report obs :summary {:format :edn})]
         (is (map? report) "Report should be a map")
@@ -430,7 +430,7 @@
 
       (dotimes [_ 3]
         (observer/collect-workflow-metrics obs (random-uuid)
-                                          (sample-workflow-state (random-uuid) :completed)))
+                                           (sample-workflow-state (random-uuid) :completed)))
 
       (let [report (observer/generate-report obs :detailed {:format :edn})]
         (is (map? report) "Report should be a map")
@@ -444,7 +444,7 @@
       ;; Create some failure scenarios
       (dotimes [_ 5]
         (observer/collect-workflow-metrics obs (random-uuid)
-                                          (sample-workflow-state (random-uuid) :failed)))
+                                           (sample-workflow-state (random-uuid) :failed)))
 
       (let [report (observer/generate-report obs :recommendations {:format :edn})]
         (is (map? report) "Report should be a map")
@@ -461,7 +461,7 @@
       ;; Collect some metrics
       (dotimes [_ 10]
         (observer/collect-workflow-metrics obs (random-uuid)
-                                          (sample-workflow-state (random-uuid) :completed)))
+                                           (sample-workflow-state (random-uuid) :completed)))
 
       (let [artifact (observer/create-telemetry-artifact obs nil)]
         (is (some? artifact) "Artifact should be created")

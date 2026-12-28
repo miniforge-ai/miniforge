@@ -31,12 +31,12 @@
 
 (defn ^{:stratum 2} project [capture bounds]
   (anomaly/let-ok [outside (outside/project capture)
-                  controllers (controllers/project {:kubernetes/inventory (:kubernetes/inventory capture)
+                   controllers (controllers/project {:kubernetes/inventory (:kubernetes/inventory capture)
                                                      :comparison/bounds bounds})
-                  replicas (replicas/project (select-keys capture [:kubernetes/inventory :kubernetes/nodes
-                                                                   :kubernetes/node-pool-label]))
-                  replicas (admitted-lifecycle replicas)
-                  lifecycles (lifecycle/project replicas)]
+                   replicas (replicas/project (select-keys capture [:kubernetes/inventory :kubernetes/nodes
+                                                                    :kubernetes/node-pool-label]))
+                   replicas (admitted-lifecycle replicas)
+                   lifecycles (lifecycle/project replicas)]
     (complete (fingerprint/project capture outside controllers replicas lifecycles))))
 
 (comment (project nil nil))

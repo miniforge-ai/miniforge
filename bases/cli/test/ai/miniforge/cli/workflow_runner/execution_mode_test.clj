@@ -24,6 +24,7 @@
    [clojure.test :refer [deftest is testing]]
    [ai.miniforge.config.interface :as config-interface]
    [ai.miniforge.cli.main.commands.pr :as pr]
+   [ai.miniforge.cli.main.commands.pr-checkout :as pr-checkout]
    [ai.miniforge.cli.main.commands.shared :as shared]
    [ai.miniforge.cli.workflow-runner :as workflow-runner]
    [ai.miniforge.cli.workflow-runner.execution-mode :as sut]
@@ -46,8 +47,8 @@
   (let [checkouts (atom 0)
         exit      (atom nil)]
     (with-redefs [config-interface/user-config-requires-governed? (constantly required?)
-                  pr/checkout-pr!    (fn [_] (swap! checkouts inc) nil)
-                  pr/gh-pr-cross-repository (constantly false)
+                  pr-checkout/checkout-pr!            (fn [_ _ _] (swap! checkouts inc) nil)
+                  pr-checkout/gh-pr-head              (fn [_ _] {:branch "feature" :commit "abc" :fork? false})
                   shared/exit!       (fn [code] (reset! exit code) (throw (ex-info "exit" {::exit code})))]
       (try (with-out-str (pr/pr-respond-cmd (merge {:url "https://github.com/o/r/pull/7"} opts)))
            (catch clojure.lang.ExceptionInfo _ nil)))

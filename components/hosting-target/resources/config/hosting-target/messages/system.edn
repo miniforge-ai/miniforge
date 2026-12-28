@@ -1,0 +1,6 @@
+;; Title: Miniforge.ai
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;; Licensed under the Apache License, Version 2.0.
+
+{:hosting-target/system
+ {:registry/answer-too-long "The registry's answer is longer than {limit} bytes"}}

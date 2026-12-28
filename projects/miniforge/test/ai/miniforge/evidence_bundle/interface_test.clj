@@ -55,17 +55,17 @@
                    :description "Import RDS instance"
                    :business-reason "Enable IaC management"}
    :workflow/phases {:plan {:agent :planner
-                           :started-at (java.time.Instant/now)
-                           :completed-at (java.time.Instant/now)
-                           :duration-ms 1000
-                           :output {:plan "Test plan"}
-                           :artifacts []}
+                            :started-at (java.time.Instant/now)
+                            :completed-at (java.time.Instant/now)
+                            :duration-ms 1000
+                            :output {:plan "Test plan"}
+                            :artifacts []}
                      :implement {:agent :implementer
-                                :started-at (java.time.Instant/now)
-                                :completed-at (java.time.Instant/now)
-                                :duration-ms 2000
-                                :output {:implementation "Test impl"}
-                                :artifacts []}}
+                                 :started-at (java.time.Instant/now)
+                                 :completed-at (java.time.Instant/now)
+                                 :duration-ms 2000
+                                 :output {:implementation "Test impl"}
+                                 :artifacts []}}
    :workflow/gate-results []
    :workflow/tool-invocations tool-invocations
    :dependency-health dependency-health

@@ -23,7 +23,7 @@
     (if-not (valid-arguments? [ctx input])
       (anomaly/anomaly :invalid-input (msg/ts :load/invalid-stop-request) {})
       (anomaly/let-ok [admitted (retained/read! ctx (:recovery/input input) (:recovery/artifact-ref input))
-                      owned (ownership/read! (:ownership/runtime input) (:recovery/plan admitted))]
+                       owned (ownership/read! (:ownership/runtime input) (:recovery/plan admitted))]
         (model/prepare ctx input (:recovery/plan admitted) owned)))))
 
 (comment ::no-provider-mutation-grant-issuance-or-old-admission-envelope-reuse)

@@ -36,15 +36,15 @@
 
 (defn ^{:stratum 0} render-title-bar [train [cols rows]]
   (layout/text [cols rows]
-    (msg/t :train/title
-           {:name (get train :train/name (msg/t :train/name-fallback))
-            :progress ""})
-    {:fg palette/status-info :bold? true}))
+               (msg/t :train/title
+                      {:name (get train :train/name (msg/t :train/name-fallback))
+                       :progress ""})
+               {:fg palette/status-info :bold? true}))
 
 (defn ^{:stratum 0} render-footer [[cols rows]]
   (layout/text [cols rows]
-    (msg/t :train/footer)
-    {:fg :default}))
+               (msg/t :train/footer)
+               {:fg :default}))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -57,13 +57,13 @@
                    (if (<= (inc sel) visible-count) 0
                        (inc (- sel visible-count))))]
       (layout/table [cols rows]
-        {:columns [{:key :order :header "#" :width 4}
-                   {:key :title :header (msg/t :fleet/col-title) :width (max 10 (- cols 30))}
-                   {:key :readiness :header (msg/t :train/col-ready) :width 8}]
-         :data (mapv format-pr-row
-                 (sort-by :pr/merge-order prs))
-         :selected-row selected
-         :offset offset}))))
+                    {:columns [{:key :order :header "#" :width 4}
+                               {:key :title :header (msg/t :fleet/col-title) :width (max 10 (- cols 30))}
+                               {:key :readiness :header (msg/t :train/col-ready) :width 8}]
+                     :data (mapv format-pr-row
+                                 (sort-by :pr/merge-order prs))
+                     :selected-row selected
+                     :offset offset}))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -76,8 +76,8 @@
         prs (get train :train/prs [])
         selected (:selected-idx model)]
     (layout/split-v [cols rows] (/ 2.0 rows)
-      (fn [size] (render-title-bar train size))
-      (fn [[c r]]
-        (layout/split-v [c r] (/ (- r 2.0) r)
-          (fn [size] (render-table prs selected size))
-          render-footer)))))
+                    (fn [size] (render-title-bar train size))
+                    (fn [[c r]]
+                      (layout/split-v [c r] (/ (- r 2.0) r)
+                                      (fn [size] (render-table prs selected size))
+                                      render-footer)))))

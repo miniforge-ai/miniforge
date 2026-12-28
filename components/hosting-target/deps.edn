@@ -1,10 +1,13 @@
 {:paths ["src" "resources"]
- :deps {ai.miniforge/anomaly {:local/root "../anomaly"}
+ :deps {ai.miniforge/agent-environment {:local/root "../agent-environment"}
+        ai.miniforge/agent-environment-kubernetes {:local/root "../agent-environment-kubernetes"}
+        ai.miniforge/anomaly {:local/root "../anomaly"}
         ai.miniforge/artifact {:local/root "../artifact"}
         ai.miniforge/audit-sink {:local/root "../audit-sink"}
         ai.miniforge/ledger-store {:local/root "../ledger-store"}
         ai.miniforge/messages {:local/root "../messages"}
         ai.miniforge/qualification {:local/root "../qualification"}
+        ai.miniforge/registry-scope {:local/root "../registry-scope"}
         ai.miniforge/runtime-signing {:local/root "../runtime-signing"}
         babashka/fs {:mvn/version "0.5.34"}
         metosin/malli {:mvn/version "0.16.4"}}

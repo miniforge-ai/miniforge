@@ -124,14 +124,14 @@
   (testing "handles multiple mixed status lines"
     (with-redefs [clojure.java.shell/sh
                   (fn [& _] {:exit 0
-                              :out (str "?? new1.clj\n"
-                                        "?? new2.clj\n"
-                                        " M mod1.clj\n"
-                                        "M  mod2.clj\n"
-                                        "D  del1.clj\n"
-                                        "A  add1.clj\n"
-                                        "R  old.clj -> renamed.clj\n")
-                              :err ""})]
+                             :out (str "?? new1.clj\n"
+                                       "?? new2.clj\n"
+                                       " M mod1.clj\n"
+                                       "M  mod2.clj\n"
+                                       "D  del1.clj\n"
+                                       "A  add1.clj\n"
+                                       "R  old.clj -> renamed.clj\n")
+                             :err ""})]
       (let [snap (sut/snapshot-working-dir "/tmp")]
         (is (= #{"new1.clj" "new2.clj"} (:untracked snap)))
         (is (contains? (:modified snap) "mod1.clj"))

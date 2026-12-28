@@ -14,7 +14,7 @@
   (let [record (:opsv/actuation-record output)
         projected (model/outcome record transaction)
         unconfirmed (assoc record :effective-actuation-mode :none
-                                  :governed-effects [(model/governed-effect transaction)])]
+                           :governed-effects [(model/governed-effect transaction)])]
     (cond
       (not (effect/valid? transaction)) (assoc-in output [:opsv/actuation-record :effective-actuation-mode] :none)
       (not (anomaly/anomaly? projected)) (merge output projected)

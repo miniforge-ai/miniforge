@@ -47,7 +47,7 @@
         stream (support/stream ports)
         observed (atom [])]
     (is (= failure (publication/publish! stream [:workflow (random-uuid)] (drafts/draft)
-                                        (partial support/record! observed))))
+                                         (partial support/record! observed))))
     (is (empty? (:events @stream)))
     (is (empty? @observed))
     (is (nil? (state/pending @stream)))))

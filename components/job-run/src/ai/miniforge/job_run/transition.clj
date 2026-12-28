@@ -82,7 +82,7 @@
   "A control event for a control the run lacks queues it when it names the
    control machine's initial state."
   [model run {:event/keys [dimension to at kind decision control-intent
-                          cancel-before-start? acceptance-protocol acceptance-proof provider-control?] :as event}]
+                           cancel-before-start? acceptance-protocol acceptance-proof provider-control?] :as event}]
   (let [path (instance-path event)
         current (get-in run path)
         machine (get-in model [:machines dimension])
@@ -100,11 +100,11 @@
       (refusal/refusal :conflict :anomalies.job-run/stale-control-intent {:run/id (:run/id run)})
       queues? (assoc-in run path
                         (state/enter (cond-> {:kind kind}
-                                 decision (assoc :decision decision)
-                                 control-intent (assoc :intent control-intent)
-                                 acceptance-protocol (assoc :acceptance-protocol acceptance-protocol)
-                                 provider-control? (assoc :provider-attempt (:run/attempt run)))
-                               to at))
+                                       decision (assoc :decision decision)
+                                       control-intent (assoc :intent control-intent)
+                                       acceptance-protocol (assoc :acceptance-protocol acceptance-protocol)
+                                       provider-control? (assoc :provider-attempt (:run/attempt run)))
+                                     to at))
       (nil? current) (refusal/refusal :not-found :anomalies.job-run/unknown-control refused)
       (nil? state) (refusal/refusal :conflict :anomalies.job-run/transition-refused refused)
       (and cancel-before-start? (nil? prestart-state))

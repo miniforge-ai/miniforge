@@ -138,8 +138,8 @@
           occurred   (at-ms 1000)
           [state e]  (sut/apply-trigger sut/empty-state
                                         (classified-trigger
-                                          tid
-                                          :trigger/occurred-at occurred))]
+                                         tid
+                                         :trigger/occurred-at occurred))]
       (is (= :observed (:edge/status e)))
       (is (= tid (:edge/trigger-event-id e)))
       (is (= (sut/edge-id-for tid) (:edge/id e)))
@@ -158,8 +158,8 @@
           ;; Second observation uses a later timestamp — but state is unchanged
           ;; and the returned edge is byte-identical with the original.
           [s2 e2] (sut/apply-trigger
-                    s1
-                    (classified-trigger tid :trigger/occurred-at (at-ms 9999)))]
+                   s1
+                   (classified-trigger tid :trigger/occurred-at (at-ms 9999)))]
       (is (= e1 e2)
           "second observation returns byte-identical edge (per §2.3 / §3.6)")
       (is (= s1 s2)
@@ -171,12 +171,12 @@
           [s1 _ wf]  (observe+start tid)
           ;; Drive the edge terminal via :handled.
           [s2 _]     (sut/apply-workflow-completed
-                       s1 (workflow-terminal wf (at-ms 2000)))
+                      s1 (workflow-terminal wf (at-ms 2000)))
           terminal   (get-in s2 [:terminal tid])
           _          (is (= :handled (:edge/status terminal)))
           ;; Now replay or duplicate the original trigger event.
           [s3 e]     (sut/apply-trigger
-                       s2 (classified-trigger tid :trigger/occurred-at (at-ms 1000)))]
+                      s2 (classified-trigger tid :trigger/occurred-at (at-ms 1000)))]
       (is (= terminal e)
           (str "post-terminal re-observation MUST return the terminal edge, "
                "not a fresh :observed — otherwise the consumer's projection "
@@ -189,10 +189,10 @@
     (let [tid       (random-uuid)
           agent-id  (random-uuid)
           [_ e]     (sut/apply-trigger
-                      sut/empty-state
-                      (classified-trigger
-                        tid
-                        :trigger/affected-agent-session-ids [agent-id]))]
+                     sut/empty-state
+                     (classified-trigger
+                      tid
+                      :trigger/affected-agent-session-ids [agent-id]))]
       (is (= [synthetic-pr] (:edge/affected-pr-ids e)))
       (is (= [agent-id] (:edge/affected-agent-session-ids e))))))
 
@@ -204,15 +204,15 @@
     (let [tid    (random-uuid)
           wf-id  (random-uuid)
           [s _]  (sut/apply-workflow-started
-                   sut/empty-state (workflow-started wf-id tid))]
+                  sut/empty-state (workflow-started wf-id tid))]
       (is (= tid (get-in s [:workflow-index wf-id]))))))
 
 (deftest apply-workflow-started-without-routing-id-is-noop
   (testing "operator-initiated workflows (no :routing/trigger-event-id) are NOT indexed"
     (let [wf-id (random-uuid)
           [s _] (sut/apply-workflow-started
-                  sut/empty-state
-                  {:workflow/id wf-id :event/timestamp (at-ms 1000)})]
+                 sut/empty-state
+                 {:workflow/id wf-id :event/timestamp (at-ms 1000)})]
       (is (= sut/empty-state s)))))
 
 (deftest apply-workflow-started-tolerates-out-of-order
@@ -220,7 +220,7 @@
     (let [tid    (random-uuid)
           wf-id  (random-uuid)
           [s1 _] (sut/apply-workflow-started
-                   sut/empty-state (workflow-started wf-id tid))
+                  sut/empty-state (workflow-started wf-id tid))
           [s2 e] (sut/apply-trigger s1 (classified-trigger tid))]
       (is (= tid (get-in s2 [:workflow-index wf-id])))
       (is (= :observed (:edge/status e))))))
@@ -362,7 +362,7 @@
     (let [tid          (random-uuid)
           [s1 _ wf]    (observe+start tid)
           [s2 _]       (sut/apply-workflow-completed
-                         s1 (workflow-terminal wf (at-ms 2000)))
+                        s1 (workflow-terminal wf (at-ms 2000)))
           interv       {:edge/trigger-event-id tid
                         :event/timestamp       (at-ms 3000)}
           [s3 edge]    (sut/apply-suppress s2 interv)]
@@ -378,10 +378,10 @@
     (let [tid          (random-uuid)
           [s1 _ wf]    (observe+start tid)
           [s2 _]       (sut/apply-workflow-failed
-                         s1 (workflow-terminal wf (at-ms 2000)))
+                        s1 (workflow-terminal wf (at-ms 2000)))
           [_  edge]    (sut/apply-suppress
-                         s2 {:edge/trigger-event-id tid
-                             :event/timestamp       (at-ms 3000)})]
+                        s2 {:edge/trigger-event-id tid
+                            :event/timestamp       (at-ms 3000)})]
       (is (= :suppressed (:edge/status edge)))
       (is (= wf (:edge/handled-by-workflow-run-id edge))))))
 
@@ -391,8 +391,8 @@
           [s1 _]       (observe tid (at-ms 1000))
           [s2 _]       (sut/expire-pending s1 (at-ms 301001) suppression-window-ms)
           [_  edge]    (sut/apply-suppress
-                         s2 {:edge/trigger-event-id tid
-                             :event/timestamp       (at-ms 400000)})]
+                        s2 {:edge/trigger-event-id tid
+                            :event/timestamp       (at-ms 400000)})]
       (is (= :suppressed (:edge/status edge)))
       (is (= (at-ms 400000) (:edge/updated-at edge))))))
 

@@ -143,12 +143,12 @@
           (let [recovering? (and retained (not committed))
                 writer (if recovering? (ledger/file-ledger dir) @shared)]
             (anomaly/let-ok [pending (if recovering? (store/confirm-entry! writer fence before)
-                                          (anomaly/let-ok [current (store/read-entry writer key)]
-                                            (if (= revision (:ledger/revision current))
-                                              (store/write-entry! writer fence (:ledger/revision before) intent)
-                                              (revision-conflict))))]
+                                         (anomaly/let-ok [current (store/read-entry writer key)]
+                                           (if (= revision (:ledger/revision current))
+                                             (store/write-entry! writer fence (:ledger/revision before) intent)
+                                             (revision-conflict))))]
               (let [result (if recovering? (resume-value! writer key intent entry)
-                             (store/write-entry! writer key revision entry))]
+                               (store/write-entry! writer key revision entry))]
                 (if (and (anomaly/anomaly? result) (or recovering? (get-in result [:anomaly/data :ledger/undo])))
                   result
                   (let [published (release-fence! writer fence pending retained intent result)]
@@ -172,8 +172,8 @@
 
             (= base revision)
             (let [receipt (when revision {:publication/revision (when (> revision 1) (dec revision))
-                                         :publication/digest (hash/content-hash (:ledger/entry current))
-                                         :publication/committed-revision revision})]
+                                          :publication/digest (hash/content-hash (:ledger/entry current))
+                                          :publication/committed-revision revision})]
               (anomaly/let-ok [_ (when revision (store/confirm-entry! shared key current))
                                _ (store/write-entry! shared fence-key (:ledger/revision fence) receipt)]
                 current))
@@ -202,90 +202,90 @@
                                                  done (publish! dir reopened key (:publication/revision base) entry)]
                                   (reset! shared @reopened)
                                   done))))))))]
-    (reify store/LedgerStore
-      (read-entry [_ key]
-        (grant/with-model-controls! owner #(read-acknowledged @shared key)))
-      (write-entry! [_ key revision entry]
-        (with-publication-lock! owner key
-          (fn []
-            (let [before @shared
-                  result (publish! dir shared key revision entry)]
+     (reify store/LedgerStore
+       (read-entry [_ key]
+         (grant/with-model-controls! owner #(read-acknowledged @shared key)))
+       (write-entry! [_ key revision entry]
+         (with-publication-lock! owner key
+           (fn []
+             (let [before @shared
+                   result (publish! dir shared key revision entry)]
               ;; A peer may recover the shared fence while the file ledger's
               ;; local refusal would otherwise last until process restart.
-              (when (get-in result [:anomaly/data :ledger/undo])
-                (compare-and-set! shared before (ledger/file-ledger dir)))
-              result))))
-      (entries [_]
-        (grant/with-model-controls! owner
-          #(anomaly/let-ok [records (store/entries @shared)]
-             (let [keys (remove (fn [key] (= ::publication (first key))) (map :ledger/key records))
-                   checked (mapv (fn [key] (anomaly/let-ok [row (read-acknowledged @shared key)]
+               (when (get-in result [:anomaly/data :ledger/undo])
+                 (compare-and-set! shared before (ledger/file-ledger dir)))
+               result))))
+       (entries [_]
+         (grant/with-model-controls! owner
+           #(anomaly/let-ok [records (store/entries @shared)]
+              (let [keys (remove (fn [key] (= ::publication (first key))) (map :ledger/key records))
+                    checked (mapv (fn [key] (anomaly/let-ok [row (read-acknowledged @shared key)]
                                               (assoc row :ledger/key key))) keys)]
-               (or (some (fn [row] (when (anomaly/anomaly? row) row)) checked) checked)))))
-      store/WriteProbe
-      (probe-write! [_ key]
-        (with-publication-lock! owner key
-          (fn []
-            (let [reopened (atom (ledger/file-ledger dir))
-                  before (read-acknowledged @reopened key)]
-              (if (anomaly/anomaly? before)
-                (anomaly/let-ok [fence (store/read-entry @reopened (fence-key key))]
-                  (let [intent (:ledger/entry fence)]
-                    (and (= (:publication/digest intent) (hash/content-hash {}))
-                         (integer? (:ledger/revision (publish! dir reopened key (:publication/revision intent) {}))))))
-                (let [written (publish! dir reopened key (:ledger/revision before) {})]
-                  (and (integer? (:ledger/revision written))
-                       (> (:ledger/revision written) (or (:ledger/revision before) 0)))))))))
-      ScopedEntries
-      (entries-for [_ prefix]
-        (grant/with-model-controls! owner
-          (fn []
-            (let [reader (ledger/file-ledger dir)]
-              (anomaly/let-ok [rows (store/entries reader)]
-                (let [keys (into #{} (comp (map :ledger/key)
-                                           (map #(if (= ::publication (first %)) (subvec % 1) %))
-                                           (filter #(= prefix (first %)))) rows)]
-                  (mapv (fn [key]
-                          (let [row (read-acknowledged reader key)]
-                            (if (anomaly/anomaly? row)
-                              {:ledger/key key :ledger/anomaly row}
-                              (assoc row :ledger/key key)))) keys)))))))
-      WorkerRecordRecovery
-      (recover-worker-record! [_ key]
-        (if (= worker-record-prefix (first key))
-          (with-publication-lock! owner key
-            (fn []
-              (let [reader (ledger/file-ledger dir)]
-                (anomaly/let-ok [recovered (recover-worker! reader key)]
-                  (reset! shared reader)
-                  recovered))))
-          (unresolved)))
-      PendingPublication
-      (resume-pending! [_ key entry]
-        (with-publication-lock! owner key
-          (fn []
-            (let [reopened (atom (ledger/file-ledger dir))]
-              (anomaly/let-ok [fence (store/read-entry @reopened (fence-key key))]
-                (when-let [intent (:ledger/entry fence)]
-                  (when (= (:publication/digest intent) (hash/content-hash entry))
-                    (anomaly/let-ok [done (publish! dir reopened key (:publication/revision intent) entry)]
-                      (reset! shared @reopened)
-                      done))))))))
-      (resume-unconfirmed-create! [_ key entry]
-        (with-publication-lock! owner key
-          (fn []
-            (let [reopened (atom (ledger/file-ledger dir))]
-              (anomaly/let-ok [fence (store/read-entry @reopened (fence-key key))]
-                (let [intent (:ledger/entry fence)]
-                  (when (and intent (nil? (:publication/revision intent))
-                             (nil? (:publication/committed-revision intent))
-                             (= (:publication/digest intent) (hash/content-hash entry)))
-                    (anomaly/let-ok [done (publish! dir reopened key nil entry)]
-                      (reset! shared @reopened)
-                      done))))))))
-      (replace-pending-create! [_ key entry]
-        (replace! key entry replacement-base))
-      (replace-pending-update! [_ key entry]
-        (replace! key entry update-base))))))
+                (or (some (fn [row] (when (anomaly/anomaly? row) row)) checked) checked)))))
+       store/WriteProbe
+       (probe-write! [_ key]
+         (with-publication-lock! owner key
+           (fn []
+             (let [reopened (atom (ledger/file-ledger dir))
+                   before (read-acknowledged @reopened key)]
+               (if (anomaly/anomaly? before)
+                 (anomaly/let-ok [fence (store/read-entry @reopened (fence-key key))]
+                   (let [intent (:ledger/entry fence)]
+                     (and (= (:publication/digest intent) (hash/content-hash {}))
+                          (integer? (:ledger/revision (publish! dir reopened key (:publication/revision intent) {}))))))
+                 (let [written (publish! dir reopened key (:ledger/revision before) {})]
+                   (and (integer? (:ledger/revision written))
+                        (> (:ledger/revision written) (or (:ledger/revision before) 0)))))))))
+       ScopedEntries
+       (entries-for [_ prefix]
+         (grant/with-model-controls! owner
+           (fn []
+             (let [reader (ledger/file-ledger dir)]
+               (anomaly/let-ok [rows (store/entries reader)]
+                 (let [keys (into #{} (comp (map :ledger/key)
+                                            (map #(if (= ::publication (first %)) (subvec % 1) %))
+                                            (filter #(= prefix (first %)))) rows)]
+                   (mapv (fn [key]
+                           (let [row (read-acknowledged reader key)]
+                             (if (anomaly/anomaly? row)
+                               {:ledger/key key :ledger/anomaly row}
+                               (assoc row :ledger/key key)))) keys)))))))
+       WorkerRecordRecovery
+       (recover-worker-record! [_ key]
+         (if (= worker-record-prefix (first key))
+           (with-publication-lock! owner key
+             (fn []
+               (let [reader (ledger/file-ledger dir)]
+                 (anomaly/let-ok [recovered (recover-worker! reader key)]
+                   (reset! shared reader)
+                   recovered))))
+           (unresolved)))
+       PendingPublication
+       (resume-pending! [_ key entry]
+         (with-publication-lock! owner key
+           (fn []
+             (let [reopened (atom (ledger/file-ledger dir))]
+               (anomaly/let-ok [fence (store/read-entry @reopened (fence-key key))]
+                 (when-let [intent (:ledger/entry fence)]
+                   (when (= (:publication/digest intent) (hash/content-hash entry))
+                     (anomaly/let-ok [done (publish! dir reopened key (:publication/revision intent) entry)]
+                       (reset! shared @reopened)
+                       done))))))))
+       (resume-unconfirmed-create! [_ key entry]
+         (with-publication-lock! owner key
+           (fn []
+             (let [reopened (atom (ledger/file-ledger dir))]
+               (anomaly/let-ok [fence (store/read-entry @reopened (fence-key key))]
+                 (let [intent (:ledger/entry fence)]
+                   (when (and intent (nil? (:publication/revision intent))
+                              (nil? (:publication/committed-revision intent))
+                              (= (:publication/digest intent) (hash/content-hash entry)))
+                     (anomaly/let-ok [done (publish! dir reopened key nil entry)]
+                       (reset! shared @reopened)
+                       done))))))))
+       (replace-pending-create! [_ key entry]
+         (replace! key entry replacement-base))
+       (replace-pending-update! [_ key entry]
+         (replace! key entry update-base))))))
 
 (comment ::shared-model-authority)

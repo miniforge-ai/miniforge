@@ -217,8 +217,8 @@
   (testing "two consecutive failed gate-only reviews fire stagnation"
     (let [det    (sut/make-repair-loop-detector)
           review {:review/gate-results [{:gate-id :syntax
-                                          :passed? false
-                                          :errors [{:message "bad paren"}]}]}
+                                         :passed? false
+                                         :errors [{:message "bad paren"}]}]}
           state  (-> (proto/init det {})
                      (#(proto/observe det % (review-event review 1)))
                      (#(proto/observe det % (review-event review 2))))]

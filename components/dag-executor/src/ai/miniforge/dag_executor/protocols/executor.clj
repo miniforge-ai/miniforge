@@ -181,15 +181,15 @@
 ;; Environment Record
 ;; ============================================================================
 (defrecord ^{:stratum 0} ExecutionEnvironment
-  [environment-id
-   executor-type
-   task-id
-   workdir
-   repo-url
-   branch
-   created-at
-   status
-   metadata])
+           [environment-id
+            executor-type
+            task-id
+            workdir
+            repo-url
+            branch
+            created-at
+            status
+            metadata])
 
 ;------------------------------------------------------------------------------ Layer 1
 

@@ -198,7 +198,7 @@
 (deftest workflow-metadata-present
   (testing "Test workflows have proper metadata"
     (doseq [[wf-id version] [[:simple-test "1.0.0"]
-                              [:minimal-test "1.0.0"]]]
+                             [:minimal-test "1.0.0"]]]
       (let [workflow (load-workflow-edn wf-id version)]
         (is (contains? workflow :workflow/id)
             "Should have workflow ID")
@@ -237,7 +237,7 @@
 (deftest phase-transitions-valid
   (testing "Phase transitions reference existing phases"
     (doseq [[wf-id version] [[:simple-test "1.0.0"]
-                              [:minimal-test "1.0.0"]]]
+                             [:minimal-test "1.0.0"]]]
       (let [workflow (load-workflow-edn wf-id version)
             phases (:workflow/phases workflow)
             phase-ids (set (map :phase/id phases))]

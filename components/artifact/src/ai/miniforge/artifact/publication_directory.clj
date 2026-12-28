@@ -52,10 +52,10 @@
     (let [file (files/target directory id)
           temporary (files/temporary (io/file directory))]
       (boundary/store-with-cleanup id
-        #(if (anomaly/anomaly? (files/write! temporary record))
-           (failure :unavailable :publication/unconfirmed id)
-           (confirmed id file (link! file temporary)))
-        #(files/delete-temporary! temporary)))
+                                   #(if (anomaly/anomaly? (files/write! temporary record))
+                                      (failure :unavailable :publication/unconfirmed id)
+                                      (confirmed id file (link! file temporary)))
+                                   #(files/delete-temporary! temporary)))
     (failure :invalid-input :publication/unsafe-path id)))
 
 (defn- ^{:stratum 1} read-file [directory id]

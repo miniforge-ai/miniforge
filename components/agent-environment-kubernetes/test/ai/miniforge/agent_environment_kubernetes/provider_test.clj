@@ -323,7 +323,7 @@
                                      json/generate-string))
                         namespace)
             pod-result (fx/result 0 (json/generate-string
-                                    (cond-> pod (= :pod terminating) (assoc-in [:metadata :deletionTimestamp] stamp))))
+                                     (cond-> pod (= :pod terminating) (assoc-in [:metadata :deletionTimestamp] stamp))))
             p (provider (atom []) (into [[["get" "namespace"] ns-result] [["get" "pod"] pod-result]] healthy))]
         (is (= {:observed/uid (:target/uid fx/target)
                 :observed/generation fx/generation :observed/ready? false}
@@ -395,12 +395,31 @@
 
 (deftest ^{:stratum 1} test-provision-binds-the-uid-to-the-cluster-and-records-the-profile
   (let [calls (atom [])
-        provisioned (protocol/provision! (provider calls (into [[["get" "namespace"] fx/absent-read]] healthy)) fx/target fx/request)
+        runtime (provider calls (into [[["get" "namespace"] fx/absent-read]] healthy))
+        provisioned (protocol/provision! runtime fx/target fx/request)
         namespace-create (some #(when (= "create" (first (:args %))) (json/parse-string (:stdin %))) @calls)]
     (is (= (:target/uid fx/target) (:provision/uid provisioned)))
     (is (= "Namespace" (get namespace-create "kind")))
     (is (= (handle/profile-hash (fx/settings) :isolation/dedicated-kernel)
+           (kubernetes/expected-profile runtime :isolation/dedicated-kernel)
            (get-in namespace-create ["metadata" "annotations" handle/profile-annotation])))))
+
+(deftest ^{:stratum 1} test-expected-profile-uses-the-configured-provider-without-probing
+  (let [calls (atom [])
+        make #(kubernetes/create-provider % (fx/provider-runner calls []))
+        level :isolation/shared-kernel
+        runtime (make serviced-settings)
+        profile (kubernetes/expected-profile runtime level)
+        changed (assoc-in serviced-settings [:kubernetes/services 0 :service/env "A_USER"] "other")]
+    (is (re-matches #"[0-9a-f]{64}" profile))
+    (is (= profile (handle/profile-hash serviced-settings level)))
+    (is (not= profile (kubernetes/expected-profile (make changed) level)))
+    (is (nil? (kubernetes/expected-profile runtime :isolation/unmapped)))
+    (is (nil? (kubernetes/expected-profile runtime "shared-kernel")))
+    (is (nil? (kubernetes/expected-profile {:settings serviced-settings} level)))
+    (is (nil? (kubernetes/expected-profile (make {}) level)))
+    (is (nil? (kubernetes/expected-profile (update runtime :settings dissoc :kubernetes/context) level)))
+    (is (empty? @calls))))
 
 (defn- ^{:stratum 1} recorded
   "The kubectl calls `operation` makes through a provider on a healthy

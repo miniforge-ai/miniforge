@@ -41,7 +41,7 @@
     (is (anomaly/anomaly? (model/record {} output [:metric-snapshot :telemetry :opsv/ramp-steps])))
     (is (zero? @realized)))
   (is (anomaly/anomaly? (adapter/ramp-shape-anomaly
-                        {:steps (map identity [1 2]) :environment-fingerprint {:runtime :test}} true))))
+                         {:steps (map identity [1 2]) :environment-fingerprint {:runtime :test}} true))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

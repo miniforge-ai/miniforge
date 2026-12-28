@@ -43,7 +43,7 @@
 (defn ^{:stratum 1} routes []
   (let [spec (get-in (references/api-pods false) ["items" 0 "spec"])
         nodes (assoc (kube/resource-list "NodeList" [(kube/node)])
-                      "metadata" {"resourceVersion" "42"})]
+                     "metadata" {"resourceVersion" "42"})]
     (-> (merge (wire/routes false) (inventory/routes))
         (assoc nodes-path nodes)
         (update inventory/deployment-path (partial with-template spec))

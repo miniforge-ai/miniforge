@@ -34,7 +34,7 @@
   (let [value (artifact/read-published (get-in ctx [:execution/opts :opsv/artifact-directory]) id)
         _interruption (check-interruption!)
         assembly (evidence/get-opsv-assembly (:opsv/evidence-assembly-store ctx)
-                                            (get-in ctx [:execution/input :opsv/evidence-bundle-id]))]
+                                             (get-in ctx [:execution/input :opsv/evidence-bundle-id]))]
     (cond
       (= :fatal (:anomaly/type value)) (refused :fatal)
       (or (nil? value) (anomaly/anomaly? value)) (refused :unavailable)

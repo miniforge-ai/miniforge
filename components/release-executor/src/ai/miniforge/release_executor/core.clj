@@ -1,3 +1,20 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
 (ns ai.miniforge.release-executor.core
   "Release phase executor — orchestrates the release pipeline.
 
@@ -189,12 +206,14 @@
              (str "\n\n" findings))))
     "_No review artifacts available._"))
 
-(defn- ^{:stratum 0} looks-like-structured-pr-body?
-  "True when a string already starts with the canonical PR-body shape
-   (a `## Summary` header at top, possibly after a blank line)."
-  [s]
-  (and (string? s)
-       (boolean (re-find #"(?m)\A\s*##\s+Summary\b" s))))
+(defn- ^{:stratum 0} summary-section
+  "The summary section for `body`: `body` itself when it already opens with
+   a `## Summary` heading, as the releaser prompt asks the agent's PR
+   description to; otherwise `body` under one."
+  [body]
+  (if (and (string? body) (re-find #"(?m)\A\s*##\s+Summary\b" body))
+    (str body "\n\n")
+    (str "## Summary\n\n" body "\n\n")))
 
 (defn- ^{:stratum 0} non-blank-section
   "Render `(str header body \"\\n\\n\")` only when `body` is a non-blank string."
@@ -733,8 +752,7 @@
          (when pr-url
            (str "**PR:** [#" pr-number "](" pr-url ")\n"
                 "**Branch:** `" branch "`\n\n"))
-         "## Summary\n\n"
-         (or pr-description "_No summary available._") "\n\n"
+         (summary-section (or pr-description "_No summary available._"))
          "## Files Changed\n\n"
          files-md "\n\n"
          "## Test Results\n\n"
@@ -798,12 +816,8 @@
         files-md         (format-files-changed code-artifacts)
         review-md        (when (seq review-artifacts) (format-review-decision review-artifacts))
         tests-md         (when (seq test-artifacts)   (format-test-results test-artifacts))
-        structured?      (looks-like-structured-pr-body? pr-description)
-        summary-body     (if-not (str/blank? pr-description) pr-description pr-title)
-        summary-block    (if structured?
-                           (str summary-body "\n\n")
-                           (str "## Summary\n\n" summary-body "\n\n"))]
-    (str summary-block
+        summary-body     (if-not (str/blank? pr-description) pr-description pr-title)]
+    (str (summary-section summary-body)
          (non-blank-section "## Files Changed\n\n" files-md)
          (non-blank-section "## Test Results\n\n"  tests-md)
          (non-blank-section "## Review\n\n"        review-md)

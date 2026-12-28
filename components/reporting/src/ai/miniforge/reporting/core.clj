@@ -150,12 +150,12 @@
 
 ;; ReportingService implementation
 (defrecord ^{:stratum 2} ReportingServiceImpl [workflow-component
-                                  orchestrator-component
-                                  operator-component
-                                  artifact-store
-                                  logger
-                                  subscriptions
-                                  config]
+                                               orchestrator-component
+                                               operator-component
+                                               artifact-store
+                                               logger
+                                               subscriptions
+                                               config]
   proto/ReportingService
 
   (get-system-status [_this]

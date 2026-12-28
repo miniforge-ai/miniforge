@@ -131,7 +131,7 @@
           credential ((:issue-credential! authority) acting binding profile)]
       (publish-controls! r tenant
                          #(assoc % :policy {:policy/revision (:model/policy-revision profile)
-                                         :policy/destinations {[:openai/responses (:model/id profile)] #{:fixture/public}}}))
+                                            :policy/destinations {[:openai/responses (:model/id profile)] #{:fixture/public}}}))
       (is (string? (:credential/token credential)))
       {:lease lease :binding binding :acting acting :credential credential :spend spend :provision provision :request request
        :target {:target/namespace (:environment/namespace acquired) :target/uid (:lease/environment-uid lease)
@@ -266,11 +266,11 @@
               outage (anomaly/anomaly :fault "fixture policy publication could not be confirmed" {})]
           (is (= 403 (:status (peer (request)))))
           (with-redefs [durability/publish-bytes! (fn [tmp bytes place!]
-                                                   (let [step (swap! steps inc)]
-                                                     (cond
-                                                       (= failure-step step) (do (publish! tmp bytes place!) outage)
-                                                       (= (inc failure-step) step) outage
-                                                       :else (publish! tmp bytes place!))))]
+                                                    (let [step (swap! steps inc)]
+                                                      (cond
+                                                        (= failure-step step) (do (publish! tmp bytes place!) outage)
+                                                        (= (inc failure-step) step) outage
+                                                        :else (publish! tmp bytes place!))))]
             (let [failed ((:write-controls! authority) tenant revision allowed)]
               (is (some? (get-in failed [:anomaly/data :ledger/undo])))))
           (let [raw (ledger/file-ledger (control-dir directory))
@@ -348,10 +348,10 @@
             steps (atom 0)
             outage (anomaly/anomaly :fault "fixture completion confirmation failed" {})]
         (with-redefs [durability/publish-bytes! (fn [tmp bytes place!]
-                                                 (case (swap! steps inc)
-                                                   3 (do (publish! tmp bytes place!) outage)
-                                                   4 outage
-                                                   (publish! tmp bytes place!)))]
+                                                  (case (swap! steps inc)
+                                                    3 (do (publish! tmp bytes place!) outage)
+                                                    4 outage
+                                                    (publish! tmp bytes place!)))]
           (let [failed ((:write-controls! authority) tenant revision allowed)]
             (is (= (inc revision) (get-in failed [:anomaly/data :publication/committed-revision])))))
         (with-redefs [durability/confirm! (constantly outage)]
@@ -390,10 +390,10 @@
             steps (atom 0)
             outage (anomaly/anomaly :fault "fixture credential revocation sync failed" {})]
         (with-redefs [durability/publish-bytes! (fn [tmp bytes place!]
-                                                 (case (swap! steps inc)
-                                                   2 (do (publish! tmp bytes place!) outage)
-                                                   3 outage
-                                                   (publish! tmp bytes place!)))]
+                                                  (case (swap! steps inc)
+                                                    2 (do (publish! tmp bytes place!) outage)
+                                                    3 outage
+                                                    (publish! tmp bytes place!)))]
           (is (some? (get-in ((:revoke-credential! authority) id) [:anomaly/data :ledger/undo]))))
         (let [peer (model/hosted-authority options)
               handler (gateway/hosted-handler peer profile)]
@@ -493,7 +493,7 @@
             first-scope (approve! r a fixture/turn #{:fixture/public})]
         (is (= 200 (:status (handler (fixture/post (:credential/token credential) fixture/turn)))))
         (publish-controls! r (:acting/tenant-id acting)
-                         #(assoc-in % [:policy :policy/revision] "fixture-r2"))
+                           #(assoc-in % [:policy :policy/revision] "fixture-r2"))
         (let [refreshed ((:issue-credential! authority) acting binding v2)
               token (:credential/token refreshed)
               retry-scope (approve! r a v2 fixture/turn #{:fixture/public})]
@@ -584,13 +584,13 @@
           (case hook
             :final-read (reset! before-read! (fn [_] (when (= 3 (swap! reads inc)) (delete!))))
             :lease-read (reset! before-read!
-                          (fn [_]
-                            (when (= 3 (swap! reads inc))
-                              (reset! on-lease-read! (fn [_] (delete!))))))
+                                (fn [_]
+                                  (when (= 3 (swap! reads inc))
+                                    (reset! on-lease-read! (fn [_] (delete!))))))
             :lease-write (reset! on-lease-write!
-                           (fn [entry]
-                             (when (some #(= :checking (:admission/spend-state %)) (vals (:entry/admissions entry)))
-                               (delete!)))))
+                                 (fn [entry]
+                                   (when (some #(= :checking (:admission/spend-state %)) (vals (:entry/admissions entry)))
+                                     (delete!)))))
           (is (= 403 (:status (handler (fixture/post (:credential/token credential) fixture/turn)))))
           (is (= :proposed (:effect/state (effect/read-record (effect-dir directory) (:effect/id scope)))))
           (is (empty? @calls)))))))
@@ -787,11 +787,11 @@
             confirm! durability/confirm!
             spend-file (io/file (effect-dir directory) (str id ".edn"))]
         (with-redefs [durability/confirm! (fn [file]
-                                           (let [result (confirm! file)]
-                                             (when (and (= spend-file file)
-                                                        (= :committing (:effect/state (effect/read-record (effect-dir directory) id))))
-                                               (swap! now #(.plusSeconds ^Instant % 6)))
-                                             result))]
+                                            (let [result (confirm! file)]
+                                              (when (and (= spend-file file)
+                                                         (= :committing (:effect/state (effect/read-record (effect-dir directory) id))))
+                                                (swap! now #(.plusSeconds ^Instant % 6)))
+                                              result))]
           (is (= 403 (:status (handler (fixture/post (:credential/token credential) fixture/turn))))))
         (is (= :failed (:effect/state (effect/read-record (effect-dir directory) id))))
         (let [renewed ((:issue-credential! authority) acting binding profile)
@@ -830,7 +830,7 @@
         (is (= 502 (:status (handler (fixture/post (:credential/token credential) fixture/turn)))))
         (is (= 0 @probes))
         (let [away (model/hosted-authority
-                     (assoc-in options [:environment :controller/model-authority :store/lock-domain] (random-uuid)))]
+                    (assoc-in options [:environment :controller/model-authority :store/lock-domain] (random-uuid)))]
           (is (= :unavailable (:anomaly/type ((:reconcile! away) id probe! @now))))
           (is (= 0 @probes)))
         (let [settled (reconcile! id probe! @now)]
@@ -852,10 +852,10 @@
             spend-file (io/file (effect-dir directory) (str id ".edn"))
             probe! (fn [_] (throw (ex-info "provider answer is already stored" {})))]
         (with-redefs [durability/confirm! (fn [file]
-                                           (if (and (= spend-file file)
-                                                    (= :succeeded (:effect/state (effect/read-record (effect-dir directory) id))))
-                                             (anomaly/anomaly :fault "fixture confirmation unavailable" {})
-                                             (confirm! file)))]
+                                            (if (and (= spend-file file)
+                                                     (= :succeeded (:effect/state (effect/read-record (effect-dir directory) id))))
+                                              (anomaly/anomaly :fault "fixture confirmation unavailable" {})
+                                              (confirm! file)))]
           (let [response (handler (fixture/post (:credential/token credential) fixture/turn))]
             (is (= 502 (:status response)))
             (is (= (str id) (get-in response [:headers "x-miniforge-effect-id"])))))
@@ -875,10 +875,10 @@
               spend-dir (io/file (effect-dir directory))
               fail! #(throw (ex-info "fixture claim sync failure" {}))]
           (with-redefs [durability/publish-bytes! (fn [file bytes place!]
-                                                   (if (and (= spend-dir (.getParentFile ^java.io.File file))
-                                                            (str/includes? (String. ^bytes bytes "UTF-8") ":effect/state :committing"))
-                                                     (publish! file bytes #(do (when placed? (place!)) (fail!)))
-                                                     (publish! file bytes place!)))]
+                                                    (if (and (= spend-dir (.getParentFile ^java.io.File file))
+                                                             (str/includes? (String. ^bytes bytes "UTF-8") ":effect/state :committing"))
+                                                      (publish! file bytes #(do (when placed? (place!)) (fail!)))
+                                                      (publish! file bytes place!)))]
             (let [response (handler (request))]
               (is (= (if placed? 403 503) (:status response)))
               (when placed? (is (= (str id) (get-in response [:headers "x-miniforge-effect-id"]))))))
@@ -896,12 +896,12 @@
               confirm! durability/confirm!
               spend-file (io/file (effect-dir directory) (str id ".edn"))]
           (with-redefs [durability/confirm! (fn [file]
-                                             (let [result (confirm! file)]
-                                               (when (and (= spend-file file)
-                                                          (= state (:effect/state (effect/read-record (effect-dir directory) id))))
-                                                 (spit file (str/replace (slurp file) (str ":effect/state " state)
-                                                                         ":effect/state :unknown-outcome")))
-                                               result))]
+                                              (let [result (confirm! file)]
+                                                (when (and (= spend-file file)
+                                                           (= state (:effect/state (effect/read-record (effect-dir directory) id))))
+                                                  (spit file (str/replace (slurp file) (str ":effect/state " state)
+                                                                          ":effect/state :unknown-outcome")))
+                                                result))]
             (let [response (handler (fixture/post (:credential/token credential) fixture/turn))]
               (is (= 502 (:status response)))
               (is (= (str id) (get-in response [:headers "x-miniforge-effect-id"])))))
@@ -922,9 +922,9 @@
         ((:prepare! authority) token profile input)
         (let [{:effect/keys [grant-id envelope-id envelope proposal]} (effect/read-record (effect-dir directory) id)]
           (is (= id (:effect/id (effect/save-signed-proposal! source nil
-                                   {:effect-id id :effect-class :effect/spend :grant-id grant-id
-                                    :owner-store-id (random-uuid) :envelope-id envelope-id
-                                    :envelope envelope :proposal proposal} @now)))))
+                                                              {:effect-id id :effect-class :effect/spend :grant-id grant-id
+                                                               :owner-store-id (random-uuid) :envelope-id envelope-id
+                                                               :envelope envelope :proposal proposal} @now)))))
         (io/copy (io/file source filename) (io/file (effect-dir directory) filename))
         (is (= 403 (:status (handler (fixture/post token fixture/turn)))))
         (is (nil? ((get-in authority [:ports :authenticate!]) token id)))
