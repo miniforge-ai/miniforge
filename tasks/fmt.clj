@@ -17,6 +17,7 @@
 ;; limitations under the License.
 (ns fmt
   (:require
+   [babashka.fs :as fs]
    [babashka.process :as p]
    [clojure.string :as str]
    [fmt-wrap]
@@ -31,11 +32,25 @@
       str/split-lines
       (->> (remove str/blank?))))
 
-(defn ^{:stratum 0} tracked-files []
-  (-> (p/sh "git" "ls-files")
+(defn ^{:stratum 0} tracked-files
+  "Every tracked path, listed NUL-separated: a line-separated listing
+   quotes a path with non-ASCII characters, and no file pattern matches
+   the quoted form."
+  []
+  (-> (p/sh "git" "ls-files" "-z")
       :out
-      str/split-lines
+      (str/split #"\u0000")
       (->> (remove str/blank?))))
+
+(defn ^{:stratum 0} copy-index
+  "Copy the staged content of PATHS in the repository at REPO into DIR,
+   under the same relative paths, and return the copies' paths. Neither
+   the index nor the working tree changes."
+  [repo dir paths]
+  (when (seq paths)
+    (p/shell {:in (str/join "\u0000" paths)}
+             "git" "-C" repo "checkout-index" (str "--prefix=" (fs/unixify dir) "/") "-z" "--stdin"))
+  (mapv #(str (fs/path dir %)) paths))
 
 (def ^{:stratum 0} cljfmt-command
   "cljfmt's CLI, with the release pinned in tasks/fmt/cljfmt.edn read in
@@ -96,9 +111,10 @@
 (defn ^{:stratum 2} clj-staged
   "Format the staged Clojure files with cljfmt and re-stage them. Returns
    nil, or the exit to fail the commit with. A file with unstaged changes
-   is only checked: fixing rewrites the working-tree file, and staging
-   that would commit the changes left out of the commit.
-   `lint/stratum-staged` treats such a file the same way."
+   is not fixed: fixing rewrites the working-tree file, and staging that
+   would commit the changes left out of the commit. `lint/stratum-staged`
+   leaves such a file unfixed too. Its staged content is checked instead,
+   from a copy of the index."
   []
   (let [dirty                     (lint/unstaged-files)
         files                     (clj-sources (staged-files))
@@ -107,7 +123,10 @@
     (when (seq partly)
       (println (msg/t :severity/warning) (msg/t :fmt/partially-staged-check-only)
                (str/join (msg/t :list/separator) partly)))
-    (let [exit (max (cljfmt :fix whole) (restage whole) (cljfmt :check partly))]
+    (let [exit (max (cljfmt :fix whole)
+                    (restage whole)
+                    (fs/with-temp-dir [dir {:prefix "fmt-staged-"}]
+                      (cljfmt :check (copy-index "." dir partly))))]
       (when (pos? exit)
         (println (msg/t :severity/error) (msg/t :fmt/clj-staged-failed {:exit exit}))
         exit))))

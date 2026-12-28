@@ -70,6 +70,19 @@
     (swap! calls conj [:restage (vec paths)])
     0))
 
+(defn ^{:stratum 0} ^:private recording-copy-index
+  "A `fmt/copy-index` stand-in: records [:copy-index paths] in CALLS and
+   returns each path under index/."
+  [calls]
+  (fn [_repo _dir paths]
+    (swap! calls conj [:copy-index (vec paths)])
+    (mapv #(str "index/" %) paths)))
+
+(defn ^{:stratum 0} ^:private git!
+  "Run git in REPO with ARGS; throws when it fails."
+  [repo & args]
+  (apply p/shell {:dir (str repo) :out :string} "git" args))
+
 (defn ^{:stratum 0} ^:private returned-and-printed
   "Call F; return what it returned, as :result, and what it printed, as :out."
   [f]
@@ -84,7 +97,28 @@
                              ".cljfmt.edn" ".clj-kondo/hooks/h.clj"
                              ".clj-kondo/imports/lib/hooks.clj"])))))
 
+(deftest ^{:stratum 0} test-tracked-files-reads-the-listing-nul-separated
+  (testing "given a non-ASCII path → listed as it is, not quoted"
+    (let [args (atom nil)]
+      (with-redefs [p/sh (fn [& a] (reset! args a) {:out "src/caf\u00e9.clj\u0000a.clj\u0000"})]
+        (is (= ["src/caf\u00e9.clj" "a.clj"] (fmt/tracked-files))))
+      (is (= ["git" "ls-files" "-z"] @args)))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-copy-index-copies-staged-content-not-the-working-tree
+  (testing "given a file changed after staging → the copy holds the staged content, under the same path"
+    (fs/with-temp-dir [repo {:prefix "fmt-test-repo-"}]
+      (fs/with-temp-dir [out {:prefix "fmt-test-index-"}]
+        (git! repo "init" "-q")
+        (fs/create-dirs (fs/path repo "sub"))
+        (spit (str (fs/path repo "sub/s.clj")) "(ns staged)\n")
+        (git! repo "add" "sub/s.clj")
+        (spit (str (fs/path repo "sub/s.clj")) "(ns working-tree)\n")
+        (let [copies (fmt/copy-index (str repo) out ["sub/s.clj"])]
+          (is (= [(str (fs/path out "sub/s.clj"))] copies))
+          (is (= "(ns staged)\n" (slurp (first copies))))
+          (is (= "(ns working-tree)\n" (slurp (str (fs/path repo "sub/s.clj"))))))))))
 
 (defn ^{:stratum 1} ^:private staged-run
   "Run `fmt/clj-staged` over STAGED, of which DIRTY also have unstaged
@@ -95,7 +129,8 @@
     (with-redefs [fmt/staged-files    (constantly staged)
                   lint/unstaged-files (constantly (set dirty))
                   fmt/cljfmt          (recording-cljfmt calls exits)
-                  fmt/restage         (recording-restage calls)]
+                  fmt/restage         (recording-restage calls)
+                  fmt/copy-index      (recording-copy-index calls)]
       (assoc (returned-and-printed fmt/clj-staged) :calls @calls))))
 
 (deftest ^{:stratum 1} test-run-batched-splits-paths-and-keeps-the-worst-exit
@@ -134,10 +169,12 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-clj-staged-fixes-whole-files-and-checks-partly-staged-ones
-  (testing "given a fully and a partly staged file → the first is fixed and re-staged, the second only checked"
+  (testing "given a fully and a partly staged file → the first is fixed and re-staged, the second's staged content only checked"
     (let [{:keys [result calls out]} (staged-run ["whole.clj" "partly.clj" "notes.md"] ["partly.clj"] {})]
       (is (nil? result))
-      (is (= [[:fix ["whole.clj"]] [:restage ["whole.clj"]] [:check ["partly.clj"]]] calls))
+      (is (= [[:fix ["whole.clj"]] [:restage ["whole.clj"]]
+              [:copy-index ["partly.clj"]] [:check ["index/partly.clj"]]]
+             calls))
       (is (str/includes? out (msg/t :fmt/partially-staged-check-only))))))
 
 (deftest ^{:stratum 2} test-clj-staged-fails-the-commit-on-an-unformatted-partly-staged-file

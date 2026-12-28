@@ -39,9 +39,14 @@ to the line before, and come back as 166 lines.
 ### Commit 1: cljfmt tasks (`tasks/fmt.clj`)
 
 - `fmt/clj-staged` formats the staged Clojure and Babashka sources and re-stages them. A file that also has unstaged
-  changes is only checked, because fixing it would rewrite the working-tree file and re-staging it would commit the
-  changes left out. `lint/stratum-staged` handles such a file the same way. An unformatted partially staged file
-  fails the commit.
+  changes is not fixed, because fixing it would rewrite the working-tree file and re-staging it would commit the
+  changes left out; `lint/stratum-staged` does not fix one either. `fmt/copy-index` copies its staged content out of
+  the index (`git checkout-index`) into a temporary directory, and cljfmt checks the copy, so the check covers what
+  the commit holds. An unformatted one fails the commit.
+- The staged listing stays line-separated, so it matches `lint/unstaged-files`. A path git quotes there (non-ASCII
+  characters) is skipped by the hook and caught by CI: `fmt/tracked-files` reads `git ls-files -z`. Reading only the
+  staged listing NUL-separated would mistake a quoted partially staged path for a fully staged one, and fixing and
+  re-staging it would commit its unstaged changes.
 - Merge commits are not exempt, unlike `bb commit-budget` and `bb lint:stratum`. Those exemptions keep incoming
   files that were already gated from blocking a merge. CI keeps `main` formatted, so incoming files pass cljfmt
   unchanged; what it changes in a merge is the branch's own lines, in files both sides changed.
@@ -56,8 +61,10 @@ to the line before, and come back as 166 lines.
 - `.cljfmt.edn` keeps cljfmt's defaults and adds `:extra-indents` for `try+`, `let-ok`, `when-let-ok` and the test
   guards `when-docker`, `when-task-runner`, `when-clojure-image` and `when-k8s`, indenting them like `try`, `let`,
   `when-let` and `when`. Editors that format with cljfmt read the same file.
-- `development/test/fmt_test.clj` pins the file selection, the batching, the fix-or-check split, the failing exit,
-  and that the pinned cljfmt reads `.cljfmt.edn` (a `try+`/`let-ok` sample passes the check only with it).
+- `development/test/fmt_test.clj` pins the file selection, the NUL-separated tracked listing, the batching, the
+  fix-or-check split, that the index copy holds the staged content and not the working tree's (in a temporary
+  repository), the failing exit, and that the pinned cljfmt reads `.cljfmt.edn` (a `try+`/`let-ok` sample passes the
+  check only with it).
 
 How the configuration was chosen. These measurements were taken on `main` at `303de88`.
 
@@ -121,7 +128,7 @@ Behavior: commit 3 is whitespace only, checked file by file against its parent i
 
 The new code:
 
-- `fmt-test` (6 tests) and `task-messages-test` pass, including the run of the real pinned cljfmt.
+- `fmt-test` (8 tests) and `task-messages-test` pass, including the run of the real pinned cljfmt.
 - `bb test:dev` ran 190 tests. Three failed in this session's container for reasons outside this PR: two because the
   JVM's locale was not UTF-8, so paths with non-ASCII names could not be made, and one because
   `ssh-keygen` was not installed. Run again with `LC_ALL=C.UTF-8` and `ssh-keygen` installed, their namespaces pass.

@@ -603,8 +603,8 @@ These guidelines are enforced through:
    - Stratified layout (`bb lint:stratum`): `stratum-lint --fix` regroups the defs of fully staged `.clj` and `.cljc`
      files under regenerated Layer headings and re-stages them. A finding it cannot fix fails the commit.
    - Clojure formatting (`bb fmt:clj`): cljfmt, configured in `.cljfmt.edn`, formats staged Clojure and Babashka
-     sources (except under `.clj-kondo/imports/`) and re-stages them. A file that also has unstaged changes is only
-     checked, and fails the commit if cljfmt would change it.
+     sources (except under `.clj-kondo/imports/`) and re-stages them. A file that also has unstaged changes is not
+     fixed: its staged content is checked, and fails the commit if cljfmt would change it.
    - Markdown formatting (`bb fmt:md`): wraps long prose lines in staged Markdown files (except under
      `test-resources/` or `fixtures/`), then runs `markdownlint --fix` on them
    - Curated smoke tests and GraalVM/Babashka compatibility checks
