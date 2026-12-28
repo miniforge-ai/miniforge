@@ -439,7 +439,7 @@
           prepared    (core/prepare-release (make-workflow-state) context
                                             {:release-meta test-release-meta})
           published   (pipeline/publish-release (assoc-in (:prepared prepared) [:commit-sha] "other")
-                                            context)]
+                                                context)]
       (is (not (:success? published)))
       (is (= :worktree-moved (-> published :errors first :type)))
       (is (not-any? #(clojure.string/includes? % "git push") @cmds)))))

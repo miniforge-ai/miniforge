@@ -20,14 +20,14 @@
 
 (defn ^{:stratum 0} with-directory [f]
   (let [root (.getCanonicalFile (.toFile (Files/createTempDirectory "event-journal-"
-                                                                 (make-array FileAttribute 0))))]
+                                                                    (make-array FileAttribute 0))))]
     (try (f (.getPath root))
          (finally (doseq [file (reverse (file-seq root))] (io/delete-file file))))))
 
 (defn ^{:stratum 0} draft []
   (assoc (support/draft) :data {:instant (Instant/parse "2026-10-02T00:00:00.123456789Z")
-                               :list '(one two)
-                               :set #{:a :b}}))
+                                :list '(one two)
+                                :set #{:a :b}}))
 
 ;------------------------------------------------------------------------------ Layer 1
 

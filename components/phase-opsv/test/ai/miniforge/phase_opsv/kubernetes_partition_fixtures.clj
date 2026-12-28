@@ -9,7 +9,7 @@
 
 (defn ^{:stratum 0} outside-resources []
   (let [parent (-> (membership/replica-set "outside" "outside-rs")
-                  (assoc-in ["metadata" "ownerReferences" 0 "uid"] "outside-deployment"))]
+                   (assoc-in ["metadata" "ownerReferences" 0 "uid"] "outside-deployment"))]
     [parent (membership/pod "outside-pod" "outside-pod-uid" parent)]))
 
 (defn ^{:stratum 0} observation []
@@ -27,8 +27,8 @@
 
 (defn ^{:stratum 0} capture-lists! [raw]
   (let [routes (assoc (inventory/routes)
-                     inventory/replica-sets-path (:kubernetes/replica-set-inventory raw)
-                     inventory/pods-path (:kubernetes/pod-inventory raw))]
+                      inventory/replica-sets-path (:kubernetes/replica-set-inventory raw)
+                      inventory/pods-path (:kubernetes/pod-inventory raw))]
     (inventory/capture! routes {})))
 
 ;------------------------------------------------------------------------------ Layer 1

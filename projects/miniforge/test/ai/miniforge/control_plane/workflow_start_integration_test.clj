@@ -126,9 +126,9 @@
                                       (is (bytes? (signing/canonical-bytes snapshot)))
                                       (assoc-in (resolution input principal) [:inputs (:field sample)] snapshot))))
                  :sensitive (assoc-in host [:controller :resolve-inputs]
-                                    (fn [input principal]
-                                      (assoc-in (resolution input principal)
-                                                [:inputs (:field sample) :password] "sensitive")))
+                                      (fn [input principal]
+                                        (assoc-in (resolution input principal)
+                                                  [:inputs (:field sample) :password] "sensitive")))
                  :revoked (assoc host :authorize-start? (fn [_ _] (nil? @recorded)))
                  :corrupt (assoc host :consume-start! (fn [_] (reset! copies {}) true))
                  :lost (assoc host :retain-start! (fn [owner receipt] (reset! recorded [owner receipt]) nil))
@@ -148,14 +148,14 @@
 
 (deftest ^{:stratum 2 :integration true} start-before-handoff
   (native/call-with-root
-    (fn [root]
-      (support/with-directory (fn [dir] (check-start! (scenario root dir) dir)))
-      (support/with-directory (fn [dir] (check-receipt-budget! (scenario root dir))))
-      (doseq [field [:workflow/spec :workflow/intent]
-              fault [:sensitive :depth :artifact-depth]]
-        (support/with-directory
-          (fn [dir] (check-refusal! (assoc (scenario root dir) :field field) fault))))
-      (doseq [fault [:unqualified :mismatched :unsupported :journal :corrupt :revoked :lost :stop]]
-        (support/with-directory (fn [dir] (check-refusal! (scenario root dir) fault)))))))
+   (fn [root]
+     (support/with-directory (fn [dir] (check-start! (scenario root dir) dir)))
+     (support/with-directory (fn [dir] (check-receipt-budget! (scenario root dir))))
+     (doseq [field [:workflow/spec :workflow/intent]
+             fault [:sensitive :depth :artifact-depth]]
+       (support/with-directory
+         (fn [dir] (check-refusal! (assoc (scenario root dir) :field field) fault))))
+     (doseq [fault [:unqualified :mismatched :unsupported :journal :corrupt :revoked :lost :stop]]
+       (support/with-directory (fn [dir] (check-refusal! (scenario root dir) fault)))))))
 
 (comment ::controller-qualification)

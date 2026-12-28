@@ -95,6 +95,6 @@
     (is (nil? (dispatch/resolve-orders basis approval input nil)))
     (is (nil? (dispatch/resolve-orders basis approval nil now)))
     (is (= Instant/MAX (:expires-at (dispatch/resolve-orders
-                                    basis (assoc approval :admitted-at (.minusSeconds Instant/MAX 2)
-                                                 :expires-at Instant/MAX)
-                                    input (.minusSeconds Instant/MAX 1)))))))
+                                     basis (assoc approval :admitted-at (.minusSeconds Instant/MAX 2)
+                                                  :expires-at Instant/MAX)
+                                     input (.minusSeconds Instant/MAX 1)))))))

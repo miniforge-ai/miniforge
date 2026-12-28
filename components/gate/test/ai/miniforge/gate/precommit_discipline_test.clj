@@ -28,11 +28,11 @@
     (is (= "environmental issue"
            (discipline/parse-bypass-reason
             "fix: something\n\n[BYPASS-HOOKS: environmental issue]\n...")))
-    
+
     (is (= "EMERGENCY"
            (discipline/parse-bypass-reason
             "hotfix: production down\n\n[BYPASS-HOOKS: EMERGENCY]\n..."))))
-  
+
   (testing "Returns nil when no bypass marker found"
     (is (nil? (discipline/parse-bypass-reason
                "fix: normal commit\n\nNo bypass here")))))
@@ -44,7 +44,7 @@
       (is (:documented? result))
       (is (= 2 (count (:steps result))))
       (is (= "Tests passed: clojure -M:poly test" (first (:steps result))))))
-  
+
   (testing "Returns false when no manual validation documented"
     (let [message "fix: thing\n\nSome other content"
           result (discipline/check-manual-validation message)]
@@ -55,13 +55,13 @@
   (testing "Detects bypass markers in commit messages"
     (is (true? (discipline/check-no-verify-in-history?
                 {:message "fix: thing\n\n[BYPASS-HOOKS: reason]"})))
-    
+
     (is (true? (discipline/check-no-verify-in-history?
                 {:message "fix: thing using --no-verify"})))
-    
+
     (is (true? (discipline/check-no-verify-in-history?
                 {:message "fix: had to skip hooks due to..."}))))
-  
+
   (testing "Returns false for normal commits"
     (is (false? (discipline/check-no-verify-in-history?
                  {:message "fix: normal commit\n\nJust a regular fix"})))))
@@ -74,7 +74,7 @@
           result (discipline/validate-bypass-commit commit)]
       (is (:valid? result))
       (is (empty? (filter #(= :error (:severity %)) (:violations result))))))
-  
+
   (testing "Bypassed commit without [BYPASS-HOOKS:] marker fails"
     (let [commit {:hash "abc123"
                   :subject "fix: bypassed hooks"
@@ -84,7 +84,7 @@
       (is (some #(and (= :error (:severity %))
                       (re-find #"without \[BYPASS-HOOKS: reason\]" (:message %)))
                 (:violations result)))))
-  
+
   (testing "Bypassed commit without manual validation fails"
     (let [commit {:hash "abc123"
                   :subject "fix: thing"
@@ -94,7 +94,7 @@
       (is (some #(and (= :error (:severity %))
                       (re-find #"missing manual validation" (:message %)))
                 (:violations result)))))
-  
+
   (testing "Bypassed commit without root cause generates warning"
     (let [commit {:hash "abc123"
                   :subject "fix: thing"
@@ -120,8 +120,8 @@
     (let [result (discipline/check-precommit-discipline
                   {}
                   {:config {:commits-to-check 10
-                           :branch "HEAD"
-                           :fail-on-warning true}})]
+                            :branch "HEAD"
+                            :fail-on-warning true}})]
       (is (contains? result :passed?)))))
 
 ;------------------------------------------------------------------------------ Layer 1

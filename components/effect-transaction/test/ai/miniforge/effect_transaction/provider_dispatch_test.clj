@@ -96,7 +96,7 @@
     (doseq [dispatch [nil false {}]]
       (is (= :invalid-input (:anomaly/type (effect/call-with-provider-dispatch! dispatch operation)))))
     (doseq [invalid [nil false {} (assoc messages :extra true)
-                    (assoc messages :dispatch/unconfirmed-message " ")]]
+                     (assoc messages :dispatch/unconfirmed-message " ")]]
       (is (= :invalid-input (:anomaly/type (effect/call-with-provider-dispatch! fixtures/dispatch! operation invalid)))))
     (is (= :invalid-input (:anomaly/type (effect/call-with-provider-dispatch! fixtures/dispatch! nil))))
     (is (zero? @calls))))

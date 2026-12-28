@@ -82,8 +82,8 @@
 (deftest ^{:stratum 1} pr-opened-constructor-test
   (testing "pr-opened creates event with all PR fields"
     (let [event (events/pr-opened dag-id run-id task-id 123
-                                   "https://example.com/pr/123"
-                                   "feat/foo" "abc123")]
+                                  "https://example.com/pr/123"
+                                  "feat/foo" "abc123")]
       (is (= :pr/opened (:event/type event)))
       (is (= dag-id (:dag/id event)))
       (is (= run-id (:run/id event)))
@@ -185,7 +185,7 @@
           received (atom [])
           event (events/ci-passed dag-id run-id task-id 123 "sha")]
       (events/subscribe! bus :test-sub
-                          (fn [e] (swap! received conj e)))
+                         (fn [e] (swap! received conj e)))
       (events/publish! bus event nil)
       (is (= 1 (count @received)))
       (is (= :pr/ci-passed (:event/type (first @received))))))
@@ -196,8 +196,8 @@
           ci-event (events/ci-passed dag-id run-id task-id 123 "sha")
           review-event (events/review-approved dag-id run-id task-id 123 ["alice"])]
       (events/subscribe! bus :ci-only
-                          (fn [e] (swap! received conj e))
-                          (fn [e] (= :pr/ci-passed (:event/type e))))
+                         (fn [e] (swap! received conj e))
+                         (fn [e] (= :pr/ci-passed (:event/type e))))
       (events/publish! bus ci-event nil)
       (events/publish! bus review-event nil)
       (is (= 1 (count @received))

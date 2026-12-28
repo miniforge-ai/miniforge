@@ -104,8 +104,8 @@
   (is (= expected-default-resources (resources/build-resource-spec nil)))
   (is (= expected-default-resources (resources/build-resource-spec {})))
   (is (= (-> expected-default-resources
-              (assoc-in [:limits :memory] custom-memory)
-              (assoc-in [:limits :cpu] (str custom-cpu)))
+             (assoc-in [:limits :memory] custom-memory)
+             (assoc-in [:limits :cpu] (str custom-cpu)))
          (resources/build-resource-spec (resource-override custom-memory custom-cpu))))
   (is (= (assoc expected-default-resources :limits {})
          (resources/build-resource-spec (resource-override nil false)))))
@@ -146,7 +146,7 @@
                     (pods/ready)]]
     (try+
       (let [reply (acquisition/acquire! accepted-job (partial interrupted-observation observed)
-                                         refuse-provider! refuse-provider!)
+                                        refuse-provider! refuse-provider!)
             interrupted? (Thread/interrupted)]
         (is (= :pod-interrupted (get-in reply [:error :code])))
         (is interrupted?))

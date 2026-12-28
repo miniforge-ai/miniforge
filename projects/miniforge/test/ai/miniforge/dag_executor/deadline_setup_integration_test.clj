@@ -33,8 +33,8 @@
           cancel! (partial fixtures/record-cancel! cancelled)]
       (try
         (let [reply (with-redefs-fn {#'command/start! start!
-                                    #'process/drain-stream drain!
-                                    #'process/cancel-drain! cancel!}
+                                     #'process/drain-stream drain!
+                                     #'process/cancel-drain! cancel!}
                       #(command/run! (deadline/after-ms command-budget-ms) fixtures/long-lived-command))]
           (is (= :command-error (:reason reply)))
           (is (not (.isAlive ^Process @started)))

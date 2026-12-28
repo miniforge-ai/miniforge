@@ -137,7 +137,7 @@
                                    (= :anomalies.job-runner/already-started refused))
                           (reset! refused-duplicate launch))
                         (when (breaks ({:anomalies.job-runner/queue-full :runs-overflow
-                                       :anomalies.job-runner/shut-down :runs-after-shutdown} refused))
+                                        :anomalies.job-runner/shut-down :runs-after-shutdown} refused))
                           ((:observe! script) run-id inputs))
                         (refusal/refusal :unavailable refused {}))
             :else (do (when-not (:running before) (if (breaks :runs-in-start) (work) (future (work))))

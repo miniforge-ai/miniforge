@@ -29,11 +29,11 @@
                    :artifact/type type :artifact/version artifact-version})]
     (anomaly/let-ok [digest (artifact/content-digest [workflow-id bundle-id kind bound])]
       (artifact/build-artifact
-        {:id (UUID/nameUUIDFromBytes (.getBytes ^String digest StandardCharsets/UTF_8))
-         :type type :version artifact-version :content content
-         :metadata (merge protection {:workflow/id workflow-id
-                                      :opsv/evidence-bundle-id bundle-id
-                                      :opsv/material-kind kind :content/hash digest})}))))
+       {:id (UUID/nameUUIDFromBytes (.getBytes ^String digest StandardCharsets/UTF_8))
+        :type type :version artifact-version :content content
+        :metadata (merge protection {:workflow/id workflow-id
+                                     :opsv/evidence-bundle-id bundle-id
+                                     :opsv/material-kind kind :content/hash digest})}))))
 
 (defn- ^{:stratum 1} protection [value]
   (apply dissoc (:artifact/metadata value) binding-fields))
@@ -48,4 +48,4 @@
     (and (if legacy? (and (redaction/supported? value) (redaction/clean? value))
              (evidence/valid-protected-artifact-content? protected))
          (= value (record ctx (get-in value [:artifact/metadata :opsv/material-kind])
-                            (:artifact/type value) content (when-not legacy? metadata))))))
+                          (:artifact/type value) content (when-not legacy? metadata))))))

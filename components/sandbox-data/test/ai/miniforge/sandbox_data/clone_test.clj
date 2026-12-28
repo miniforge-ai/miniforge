@@ -45,12 +45,12 @@
         read! (fn [challenge] (assoc (select-keys target [:tenant :environment])
                                      :revision 1 :challenge challenge :orders sample/joined))]
     (fixture/with-test-ledger
-     (fn [source]
-       (is (= {:revision 1} (seed/deliver! (source) original sample/plan (constantly {:revision 1}))))
-       (is (= 2 (:ledger/revision (data/pay-order! (:ledger (source)) (scope original) 4281 1))))
-       (fixture/with-test-ledger
-        (fn [dest]
-          (check! {:source (source) :destination (dest) :authorized? (constantly true)} request read!)))))))
+      (fn [source]
+        (is (= {:revision 1} (seed/deliver! (source) original sample/plan (constantly {:revision 1}))))
+        (is (= 2 (:ledger/revision (data/pay-order! (:ledger (source)) (scope original) 4281 1))))
+        (fixture/with-test-ledger
+          (fn [dest]
+            (check! {:source (source) :destination (dest) :authorized? (constantly true)} request read!)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

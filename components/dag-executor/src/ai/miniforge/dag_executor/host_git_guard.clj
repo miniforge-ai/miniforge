@@ -61,6 +61,7 @@
    This detects; it does not prevent. Only a sandbox that does not share a
    common dir (a clone rather than a linked worktree) prevents."
   (:require
+   [ai.miniforge.dag-executor.command-config :as command-config]
    [ai.miniforge.dag-executor.host-git-guard.messages :as msg]
    [ai.miniforge.dag-executor.result :as result]
    [clojure.java.shell :as shell]
@@ -87,53 +88,19 @@
   "^(remote\\..*url|url\\..*insteadof)$")
 
 (def ^{:stratum 0} command-config-pattern
-  "Config keys that make git run a program (hooks, fsmonitor, gc and
+  "One anchored regex of `command-config/key-patterns`, the config keys
+   that make git run a program (hooks, fsmonitor, gc and
    pack-objects hooks, ssh, pager, editor, credential helper, filter, diff
    and merge drivers, archive filters, signing, remote helpers, man and web
    viewers, gui tools, trailer commands, send-email and imap-send helpers,
-   aliases), or load config that can (`include.path`, `includeIf.*.path`).
-   Taken from the keys the git 2.48.1 man pages document. Lowercase for the
-   same reason as `redirect-config-pattern`.
+   configured hooks, aliases), or load config that can (`include.path`,
+   `includeIf.*.path`). Lowercase for the same reason as
+   `redirect-config-pattern`.
 
    `submodule.<name>.update` is left out although its `!command` form runs
    a shell command: `git submodule init` copies it from `.gitmodules`, so
    an ordinary submodule checkout sets it."
-  (let [key-patterns
-        [;; core programs and hooks
-         "core\\.(hookspath|fsmonitor|sshcommand|askpass|gitproxy|pager|editor|alternaterefscommand)"
-         "gc\\.recentobjectshook"
-         "uploadpack\\.packobjectshook"
-         ;; config that loads more config
-         "include\\.path"
-         "includeif\\..*\\.path"
-         ;; editors, pagers, and aliases
-         "sequence\\.editor"
-         "pager\\..*"
-         "alias\\..*"
-         "interactive\\.difffilter"
-         ;; credentials and signing
-         "credential\\.(.*\\.)?helper"
-         "gpg\\.(.*\\.)?program"
-         "gpg\\.ssh\\.defaultkeycommand"
-         ;; content drivers
-         "filter\\..*\\.(clean|smudge|process)"
-         "diff\\.external"
-         "diff\\..*\\.(command|textconv)"
-         "merge\\..*\\.driver"
-         "(difftool|mergetool)\\..*\\.(cmd|path)"
-         "tar\\..*\\.command"
-         ;; transport
-         "remote\\..*\\.(uploadpack|receivepack|vcs)"
-         ;; viewers and other tools
-         "man\\.viewer"
-         "(man|browser)\\..*\\.(cmd|path)"
-         "(web|help|instaweb)\\.browser"
-         "instaweb\\.httpd"
-         "guitool\\..*\\.cmd"
-         "trailer\\..*\\.(command|cmd)"
-         "imap\\.tunnel"
-         "sendemail\\.(.*\\.)?(tocmd|cccmd|headercmd|sendmailcmd|smtpserver)"]]
-    (str "^(" (str/join "|" key-patterns) ")$")))
+  (str "^(" (str/join "|" command-config/key-patterns) ")$"))
 
 (def ^{:stratum 0} remote-ref-namespace
   "Ref namespace holding remote-tracking refs. `refs/remotes/origin/main`

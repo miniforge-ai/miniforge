@@ -37,12 +37,12 @@
 
 (defn ^{:stratum 1} current [root id digest]
   (anomaly/let-ok [observed (storage/observe! root id)
-                  record (exact-identity id digest (:authority/record observed))]
+                   record (exact-identity id digest (:authority/record observed))]
     (or record (storage/failure id :unauthorized :run/not-registered))))
 
 (defn- ^{:stratum 1} registered [id digest reply]
   (anomaly/let-ok [retained (storage/decode id reply)
-                  record (exact-identity id digest retained)]
+                   record (exact-identity id digest retained)]
     (if (stopped? record) (storage/failure id :unauthorized :run/stopped) record)))
 
 (defn- ^{:stratum 1} publish! [root record observed]
@@ -50,7 +50,7 @@
         expected (get observed :record/checksum :absent)
         operation (if (stopped? record) :compare-and-write :compare-bound)]
     (anomaly/let-ok [content (storage/encode record)
-                    reply (storage/compare-and-write! root id expected content operation)]
+                     reply (storage/compare-and-write! root id expected content operation)]
       (acknowledged record :written content reply))))
 
 (defn- ^{:stratum 1} successor [id record expected]
@@ -68,7 +68,7 @@
 (defn ^{:stratum 2} register! [root id digest now]
   (let [record (codec/normalize (active-record id digest now))]
     (anomaly/let-ok [content (storage/encode record)
-                    reply (storage/reserve! root id content)]
+                     reply (storage/reserve! root id content)]
       (case (:record/status reply)
         :created (acknowledged record :created content reply)
         :observed (registered id digest reply)
@@ -83,7 +83,7 @@
 
 (defn ^{:stratum 2} stop! [root {:keys [workflow-run/id workflow/identity-digest] :as request}]
   (anomaly/let-ok [observed (storage/observe! root id)
-                  record (exact-identity id identity-digest (:authority/record observed))]
+                   record (exact-identity id identity-digest (:authority/record observed))]
     (if (stopped? record)
       record
       (publish! root (tombstone request record) observed))))

@@ -269,18 +269,18 @@
               ;; hand them to the consultation summary.
               (cond->
                (if (result-boundary/usable-content? normalized)
-                (let [parsed (result-boundary/authoritative-payload normalized)]
-                  (if parsed
-                    (let [release-with-meta (-> parsed
-                                                (update :release/id #(or % (random-uuid)))
-                                                (assoc :release/created-at (java.util.Date.)))]
-                      (response/success release-with-meta {:metrics metrics}))
+                 (let [parsed (result-boundary/authoritative-payload normalized)]
+                   (if parsed
+                     (let [release-with-meta (-> parsed
+                                                 (update :release/id #(or % (random-uuid)))
+                                                 (assoc :release/created-at (java.util.Date.)))]
+                       (response/success release-with-meta {:metrics metrics}))
                     ;; LLM returned content but no parseable release artifact — fail explicitly
-                    (response/error "LLM response could not be parsed as release artifact"
-                                    {:metrics metrics})))
-                (result-boundary/error-response normalized "LLM call failed"))
-               (some? codex-answers) (assoc :codex-answers codex-answers)
-               (some? codex-answer-log) (assoc :codex-answer-log codex-answer-log)))
+                     (response/error "LLM response could not be parsed as release artifact"
+                                     {:metrics metrics})))
+                 (result-boundary/error-response normalized "LLM call failed"))
+                (some? codex-answers) (assoc :codex-answers codex-answers)
+                (some? codex-answer-log) (assoc :codex-answer-log codex-answer-log)))
             ;; No LLM client — fail explicitly
             (response/error "No LLM backend provided"))))
 

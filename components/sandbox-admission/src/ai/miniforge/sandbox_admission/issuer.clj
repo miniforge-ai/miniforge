@@ -50,7 +50,7 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} prepare! [{:keys [ledger directory clock] :as ports}
-                             {:keys [context request operation-id expires-at] :as live}]
+                              {:keys [context request operation-id expires-at] :as live}]
   (let [key [:sandbox/root operation-id]
         intent-key (intent/key-for context request)
         row (store/read-entry ledger intent-key)

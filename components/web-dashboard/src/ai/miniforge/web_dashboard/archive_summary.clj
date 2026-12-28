@@ -72,7 +72,7 @@
   (let [wf-id (extract-wf-id first-event)]
     (when wf-id
       (let [terminal    (find-by-type #{:workflow/completed :workflow/failed :workflow/cancelled}
-                                     tail-events)
+                                      tail-events)
             phase-event (find-by-type #{:workflow/phase-started :workflow/phase-completed} tail-events)]
         {:id           wf-id
          :name         (extract-wf-name first-event wf-id)

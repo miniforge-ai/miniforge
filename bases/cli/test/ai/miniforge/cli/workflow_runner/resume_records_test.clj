@@ -99,43 +99,43 @@
 
 (deftest ^{:stratum 1} a-launch-without-a-live-pid-test
   (posix/on-posix-host with-temp-home
-    (fn []
-      (let [now (System/currentTimeMillis)
-            dead-pid (let [p (.start (ProcessBuilder. ^java.util.List ["true"]))] (.waitFor p) (.pid p))
-            launch (sut/start! {:resume/workflow-id (str (random-uuid)) :resume/intervention-id (random-uuid)}
-                               (constantly dead-pid))]
-        (testing "no pid recorded: in flight until the start timeout has passed"
-          (is (sut/launch-running? {:resume/launched-at-ms now} 60000))
-          (is (not (sut/launch-running? {:resume/launched-at-ms (- now 61000)} 60000))))
-        (testing "a pid with no start instant to check it by: the same window"
-          (is (sut/launch-running? {:resume/pid this-pid :resume/launched-at-ms now} 60000))
-          (is (not (sut/launch-running? {:resume/pid this-pid :resume/launched-at-ms (- now 61000)} 60000))))
-        (testing "a record with no launch time has no window, and does not throw"
-          (is (not (sut/launch-running? {:resume/intervention-id "i"} 60000))))
-        (testing "a child gone before it was recorded is recorded as exited, never running"
-          (is (:resume/exited? launch))
-          (is (not (sut/launch-running? launch 60000))))))))
+                       (fn []
+                         (let [now (System/currentTimeMillis)
+                               dead-pid (let [p (.start (ProcessBuilder. ^java.util.List ["true"]))] (.waitFor p) (.pid p))
+                               launch (sut/start! {:resume/workflow-id (str (random-uuid)) :resume/intervention-id (random-uuid)}
+                                                  (constantly dead-pid))]
+                           (testing "no pid recorded: in flight until the start timeout has passed"
+                             (is (sut/launch-running? {:resume/launched-at-ms now} 60000))
+                             (is (not (sut/launch-running? {:resume/launched-at-ms (- now 61000)} 60000))))
+                           (testing "a pid with no start instant to check it by: the same window"
+                             (is (sut/launch-running? {:resume/pid this-pid :resume/launched-at-ms now} 60000))
+                             (is (not (sut/launch-running? {:resume/pid this-pid :resume/launched-at-ms (- now 61000)} 60000))))
+                           (testing "a record with no launch time has no window, and does not throw"
+                             (is (not (sut/launch-running? {:resume/intervention-id "i"} 60000))))
+                           (testing "a child gone before it was recorded is recorded as exited, never running"
+                             (is (:resume/exited? launch))
+                             (is (not (sut/launch-running? launch 60000))))))))
 
 (deftest ^{:stratum 1} a-pid-needs-its-start-instant-test
   (posix/on-posix-host with-temp-home
-    (fn []
-      (let [child (.exec (Runtime/getRuntime) (into-array String ["/bin/sleep" "30"]))
-            pid (.pid child)
-            started (sut/start-instant (sut/process-handle pid))]
-        (try
-          (testing "a live pid is running only as the process started at the recorded instant"
-            (is (sut/process-running? pid started))
-            (is (not (sut/process-running? pid nil)) "a pid alone is no evidence")
-            (is (not (sut/process-running? pid "1970-01-01T00:00:00Z"))))
-          (testing "it is destroyed only by that pair"
-            (sut/destroy-process! pid nil)
-            (sut/destroy-process! pid "1970-01-01T00:00:00Z")
-            (Thread/sleep 100)
-            (is (.isAlive child))
-            (sut/destroy-process! pid started)
-            (is (.waitFor child 5 java.util.concurrent.TimeUnit/SECONDS))
-            (is (not (.isAlive child))))
-          (finally (.destroy child)))))))
+                       (fn []
+                         (let [child (.exec (Runtime/getRuntime) (into-array String ["/bin/sleep" "30"]))
+                               pid (.pid child)
+                               started (sut/start-instant (sut/process-handle pid))]
+                           (try
+                             (testing "a live pid is running only as the process started at the recorded instant"
+                               (is (sut/process-running? pid started))
+                               (is (not (sut/process-running? pid nil)) "a pid alone is no evidence")
+                               (is (not (sut/process-running? pid "1970-01-01T00:00:00Z"))))
+                             (testing "it is destroyed only by that pair"
+                               (sut/destroy-process! pid nil)
+                               (sut/destroy-process! pid "1970-01-01T00:00:00Z")
+                               (Thread/sleep 100)
+                               (is (.isAlive child))
+                               (sut/destroy-process! pid started)
+                               (is (.waitFor child 5 java.util.concurrent.TimeUnit/SECONDS))
+                               (is (not (.isAlive child))))
+                             (finally (.destroy child)))))))
 
 (deftest ^{:stratum 1} a-live-target-test
   (with-temp-home
@@ -208,47 +208,47 @@
 
 (deftest ^{:stratum 1} settling-a-launch-settles-its-lineage-record-test
   (posix/on-posix-host with-temp-home
-    (fn []
-      (let [root (str (random-uuid))
-            child (.exec (Runtime/getRuntime) (into-array String ["/bin/sleep" "30"]))
-            plan {:resume/workflow-id "attempt-1" :resume/root root
-                  :resume/intervention-id (random-uuid) :resume/intervention {:intervention/id 1}}]
-        (try
-          (try (sut/start! plan (fn [_run-id _log pid-file]
-                                  (spit (doto (io/file pid-file) io/make-parents) (str (.pid child)))
-                                  (throw (ex-info "the launcher died here" {}))))
-               (catch clojure.lang.ExceptionInfo _ nil))
-          (let [pre-spawn (sut/launch-record root)]
-            (is (nil? (:resume/pid pre-spawn)))
-            (sut/settle! pre-spawn {:intervention/state :verified})
-            (let [settled (sut/launch-record root)]
-              (is (= :verified (:resume/settled settled)) "the record is the lineage's, under its root")
-              (is (= (.pid child) (:resume/pid settled)) "the pid the child wrote is kept")
-              (is (not (.exists (io/file (:resume/pid-file settled)))) "and its pid file removed")
-              (is (sut/launch-running? settled 60000))))
-          (finally (.destroy child)))))))
+                       (fn []
+                         (let [root (str (random-uuid))
+                               child (.exec (Runtime/getRuntime) (into-array String ["/bin/sleep" "30"]))
+                               plan {:resume/workflow-id "attempt-1" :resume/root root
+                                     :resume/intervention-id (random-uuid) :resume/intervention {:intervention/id 1}}]
+                           (try
+                             (try (sut/start! plan (fn [_run-id _log pid-file]
+                                                     (spit (doto (io/file pid-file) io/make-parents) (str (.pid child)))
+                                                     (throw (ex-info "the launcher died here" {}))))
+                                  (catch clojure.lang.ExceptionInfo _ nil))
+                             (let [pre-spawn (sut/launch-record root)]
+                               (is (nil? (:resume/pid pre-spawn)))
+                               (sut/settle! pre-spawn {:intervention/state :verified})
+                               (let [settled (sut/launch-record root)]
+                                 (is (= :verified (:resume/settled settled)) "the record is the lineage's, under its root")
+                                 (is (= (.pid child) (:resume/pid settled)) "the pid the child wrote is kept")
+                                 (is (not (.exists (io/file (:resume/pid-file settled)))) "and its pid file removed")
+                                 (is (sut/launch-running? settled 60000))))
+                             (finally (.destroy child)))))))
 
 (deftest ^{:stratum 1} a-launch-without-a-recorded-pid-is-found-by-its-pid-file-test
   (posix/on-posix-host with-temp-home
-    (fn []
-      (let [record {:resume/intervention-id "i"
-                    :resume/pid-file (str (io/file (app-config/logs-dir) "resume-x.pid"))
-                    :resume/launched-at-ms (System/currentTimeMillis)}
-            child (.exec (Runtime/getRuntime) (into-array String ["/bin/sleep" "30"]))
-            pid-file! #(spit (doto (io/file (:resume/pid-file record)) io/make-parents) %)]
-        (try
-          (is (= record (sut/with-child-pid record)) "no pid file yet: nothing is known")
-          (is (sut/launch-running? record 60000) "so in flight while its start window lasts")
-          (is (not (sut/launch-running? (update record :resume/launched-at-ms - 61000) 60000)))
-          (pid-file! "")
-          (is (= record (sut/with-child-pid record)) "a pid file still being written")
-          (pid-file! (str (.pid child) "\n"))
-          (is (= (.pid child) (:resume/pid (sut/with-child-pid record))))
-          (is (sut/launch-running? record 60000))
-          (pid-file! (str this-pid "\n"))
-          (is (:resume/exited? (sut/with-child-pid record)) "a process older than the launch is not its child")
-          (is (not (sut/launch-running? record 60000)))
-          (finally (.destroy child)))))))
+                       (fn []
+                         (let [record {:resume/intervention-id "i"
+                                       :resume/pid-file (str (io/file (app-config/logs-dir) "resume-x.pid"))
+                                       :resume/launched-at-ms (System/currentTimeMillis)}
+                               child (.exec (Runtime/getRuntime) (into-array String ["/bin/sleep" "30"]))
+                               pid-file! #(spit (doto (io/file (:resume/pid-file record)) io/make-parents) %)]
+                           (try
+                             (is (= record (sut/with-child-pid record)) "no pid file yet: nothing is known")
+                             (is (sut/launch-running? record 60000) "so in flight while its start window lasts")
+                             (is (not (sut/launch-running? (update record :resume/launched-at-ms - 61000) 60000)))
+                             (pid-file! "")
+                             (is (= record (sut/with-child-pid record)) "a pid file still being written")
+                             (pid-file! (str (.pid child) "\n"))
+                             (is (= (.pid child) (:resume/pid (sut/with-child-pid record))))
+                             (is (sut/launch-running? record 60000))
+                             (pid-file! (str this-pid "\n"))
+                             (is (:resume/exited? (sut/with-child-pid record)) "a process older than the launch is not its child")
+                             (is (not (sut/launch-running? record 60000)))
+                             (finally (.destroy child)))))))
 
 (deftest ^{:stratum 1} write-edn-concurrent-writers-test
   (with-temp-home

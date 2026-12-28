@@ -119,9 +119,9 @@
             result   (evaluation/compiled-check-result packs phase artifact context)]
         (when (:compiled? result)
           (checks/emit-rule-evidence! ctx phase
-                               (checks/classify-rules packs phase artifact context
-                                               (:violations result))
-                               (get-in result [:envelope :envelope/id])))
+                                      (checks/classify-rules packs phase artifact context
+                                                             (:violations result))
+                                      (get-in result [:envelope :envelope/id])))
         (cond-> {:passed?  (:passed? result)
                  :errors   (vec (concat (:blocking result)
                                         (:require-approval result)))

@@ -27,9 +27,9 @@
 
 (defn ^{:stratum 0} paused-state [{:keys [state-id paused-state-id]}]
   [paused-state-id {:on {:resume state-id
-                        :cancel :cancelled
-                        :fail :failed
-                        :complete :completed}}])
+                         :cancel :cancelled
+                         :fail :failed
+                         :complete :completed}}])
 
 ;------------------------------------------------------------------------------ Layer 1
 

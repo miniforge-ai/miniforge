@@ -76,8 +76,8 @@
                :total (limits 1000 2048 4096)}}
      {:target (:target scope) :operation (:operation scope) :challenge (:challenge scope)
       :cluster-uid cluster :namespace {"metadata" {"uid" namespace-uid "name" ns-name "labels" labels
-                                                  "annotations" {"miniforge.ai/profile-hash" profile}}
-                                      "status" {"phase" "Active"}}
+                                                   "annotations" {"miniforge.ai/profile-hash" profile}}
+                                       "status" {"phase" "Active"}}
       :node "target-a" :pod pod :runtime (mapv (partial runtime pod-name (:pod scope) ns-name) roles ids)}]))
 
 ;------------------------------------------------------------------------------ Layer 2

@@ -72,7 +72,7 @@
         id (random-uuid)]
     (is (thrown? clojure.lang.ExceptionInfo
                  (persistence/with-record-lock
-                  dir id #(throw (ex-info "application failure" {})))))
+                   dir id #(throw (ex-info "application failure" {})))))
     (is (= :released
            (persistence/with-record-lock dir id (constantly :released))))))
 

@@ -44,7 +44,7 @@
 
 (defn- ^{:stratum 1} confirm! [declaration settings until captured cluster]
   (anomaly/let-ok [confirmed (inventory/roots declaration settings until)
-                  observed-cluster (cluster! settings until)]
+                   observed-cluster (cluster! settings until)]
     (if (and (observation/roots-unchanged? captured confirmed) (= cluster observed-cluster))
       captured
       (membership/mismatch))))
@@ -53,14 +53,14 @@
 
 (defn ^{:stratum 2} capture! [declaration settings until]
   (anomaly/let-ok [captured (original-inventory! declaration settings until)
-                  remaining (inventory/reserve settings (plan/used-resources captured))
-                  planned (dependency-plan captured)
-                  cluster (cluster! settings until)
-                  nodes (lists/read! (dissoc remaining :kubernetes/namespace) until [nodes-path list-schema/CompleteNodeList])
-                  remaining (update remaining :kubernetes/max-resources - (count (get nodes "items")))
-                  planned (admit-budget remaining planned)
-                  configuration (capture/read-many! settings until planned)
-                  confirmed (confirm! declaration settings until captured cluster)]
+                   remaining (inventory/reserve settings (plan/used-resources captured))
+                   planned (dependency-plan captured)
+                   cluster (cluster! settings until)
+                   nodes (lists/read! (dissoc remaining :kubernetes/namespace) until [nodes-path list-schema/CompleteNodeList])
+                   remaining (update remaining :kubernetes/max-resources - (count (get nodes "items")))
+                   planned (admit-budget remaining planned)
+                   configuration (capture/read-many! settings until planned)
+                   confirmed (confirm! declaration settings until captured cluster)]
     {:kubernetes/inventory confirmed
      :kubernetes/cluster cluster
      :kubernetes/nodes nodes

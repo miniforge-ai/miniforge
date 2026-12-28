@@ -85,9 +85,9 @@
   (let [legacy-calls (atom [])
         runtime-calls (atom [])
         legacy (phase/functional-adapter identity identity
-                 (partial measured legacy-calls support/verification-measurements))
+                                         (partial measured legacy-calls support/verification-measurements))
         runtime (phase/functional-adapter identity identity
-                  (partial measured runtime-calls support/verification-measurements))
+                                          (partial measured runtime-calls support/verification-measurements))
         ctx (-> (synthesized-context)
                 (update :execution/opts dissoc :opsv/adapter)
                 (assoc-in [:execution/input :opsv/adapter] legacy))]
@@ -101,12 +101,12 @@
         calls (atom [])]
     (doseq [declared [{:foo nil} {:criteria [{:criterion/id "foo" :criterion/expected nil}]}]]
       (let [configured (assoc-in ctx [:execution/phase-results :opsv/synthesize :result :output
-                                     :opsv/experiment-pack :experiment-pack/success-criteria] declared)
+                                      :opsv/experiment-pack :experiment-pack/success-criteria] declared)
             missing (assoc support/verification-measurements :observations {"unrelated" nil})
             observed (assoc missing :observations {"foo" nil})]
         (is (anomaly/anomaly? (verify-with configured (partial measured calls missing))))
         (is (true? (get-in (verify-with configured (partial measured calls observed))
-                          [:opsv/verification-result :passed?])))))))
+                           [:opsv/verification-result :passed?])))))))
 
 (deftest ^{:stratum 1} malformed-explicit-criteria-fail-closed-test
   (let [ctx (synthesized-context)
@@ -114,7 +114,7 @@
         callback (partial measured calls support/verification-measurements)]
     (doseq [declared [:invalid nil "invalid" {} #{} '() [:invalid] [nil] [{}]]]
       (let [configured (assoc-in ctx [:execution/phase-results :opsv/synthesize :result :output
-                                     :opsv/experiment-pack :experiment-pack/success-criteria]
+                                      :opsv/experiment-pack :experiment-pack/success-criteria]
                                  {:criteria declared})]
         (is (= :invalid-input (:anomaly/type (verify-with configured callback))))))))
 

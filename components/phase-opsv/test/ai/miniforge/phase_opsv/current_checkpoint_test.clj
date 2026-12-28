@@ -23,7 +23,7 @@
       (is (not (anomaly/anomaly? stream)) (pr-str stream))
       (when-not (anomaly/anomaly? stream)
         (try+ (operation (assoc ctx :event-stream stream) options)
-          (finally (events/close-current-event-stream! stream)))))))
+              (finally (events/close-current-event-stream! stream)))))))
 
 (defn- ^{:stratum 0} verify-reopened-retry [ctx options expected]
   (let [stream (events/create-current-event-stream options)
@@ -59,7 +59,7 @@
     (doseq [path [[:event-stream] [:execution/event-stream] [:execution/opts :event-stream]]]
       (with-redefs [events/get-events (constantly failure)]
         (is (= failure (get-in (runtime/persist (assoc-in (dissoc restored :event-stream) path stream))
-                              [:execution/input :opsv/evidence-snapshot])))))
+                               [:execution/input :opsv/evidence-snapshot])))))
     (events/close-current-event-stream! stream)
     (verify-reopened-retry restored options (conj records foreign-receipt))))
 

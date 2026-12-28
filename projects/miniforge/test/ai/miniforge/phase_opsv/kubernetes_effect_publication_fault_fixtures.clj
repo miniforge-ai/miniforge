@@ -16,7 +16,7 @@
   (let [raw (#'readiness/content operation ready record)
         result (retain! operation ready record)]
     (reset! captured {:raw raw
-                     :result result})
+                      :result result})
     result))
 
 ;------------------------------------------------------------------------------ Layer 1

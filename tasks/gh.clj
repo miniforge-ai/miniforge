@@ -123,7 +123,7 @@
 
 (defn- state-label [s]
   (case s "APPROVED" "✓ APPROVED" "CHANGES_REQUESTED" "✗ CHANGES_REQUESTED"
-    "COMMENTED" "· COMMENTED" "DISMISSED" "– DISMISSED" (str s)))
+        "COMMENTED" "· COMMENTED" "DISMISSED" "– DISMISSED" (str s)))
 
 (defn- print-pr-header [pr repo]
   (println (str "==> PR #" (:number pr) ": " (:title pr)))

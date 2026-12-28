@@ -168,7 +168,7 @@
             name        (container/container-name-for task-id)
             start-ms    (System/currentTimeMillis)
             acquired    (proto/acquire-environment! executor task-id {:workdir "/workspace" :trust-level :trusted
-                                                                     :deadline-ms (+ start-ms limit-ms)})
+                                                                      :deadline-ms (+ start-ms limit-ms)})
             acquired-ms (System/currentTimeMillis)
             env-id      (get-in acquired [:data :environment-id])]
         (try

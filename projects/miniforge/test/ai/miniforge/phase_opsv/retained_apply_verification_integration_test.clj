@@ -51,7 +51,7 @@
         measure (partial verification/measure calls directory
                          (verification/observations (merge baseline (environment/changes))))
         ready (assoc-in ctx [:execution/opts :opsv/adapter]
-                         (phase/functional-adapter identity identity prepare measure))
+                        (phase/functional-adapter identity identity prepare measure))
         verified (storage/step ready [:opsv/verify phase/verify])
         ids (:opsv/phase-artifact-ids (support/phase-output verified :opsv/verify))
         report (artifact/read-published directory (:verification-lineage ids))

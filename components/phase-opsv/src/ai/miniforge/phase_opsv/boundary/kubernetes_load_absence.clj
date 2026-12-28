@@ -22,10 +22,10 @@
 
 (defn- ^{:stratum 0} from-retained! [ctx input]
   (anomaly/let-ok [admitted (retained/read! ctx (:recovery/input input) (:recovery/artifact-ref input))
-                  baseline (original/read! ctx (get-in input [:recovery/input :load :request])
-                                           (get-in admitted [:recovery/plan :comparison/artifact-ref]))
-                  owned (ownership/admit! (:ownership/runtime input) (:recovery/plan admitted))
-                  roots (target/original baseline (get-in admitted [:recovery/plan :recovery/binding :runtime/target]))]
+                   baseline (original/read! ctx (get-in input [:recovery/input :load :request])
+                                            (get-in admitted [:recovery/plan :comparison/artifact-ref]))
+                   owned (ownership/admit! (:ownership/runtime input) (:recovery/plan admitted))
+                   roots (target/original baseline (get-in admitted [:recovery/plan :recovery/binding :runtime/target]))]
     (observation/observe! (:settings owned) (:load/creation-record owned) roots)))
 
 ;------------------------------------------------------------------------------ Layer 1

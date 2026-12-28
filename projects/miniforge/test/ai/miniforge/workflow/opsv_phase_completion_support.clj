@@ -17,7 +17,7 @@
 
 (defn- ^{:stratum 0} publish-native-phase [stream ctx [phase-key :as handler]]
   (let [started (publishers/publish-phase-started! stream ctx phase-key
-                                                 {:phase/expected-agent :agent/none})
+                                                   {:phase/expected-agent :agent/none})
         completed (material/step ctx handler)
         phase (:phase completed)
         receipt (publishers/publish-phase-completed! stream completed phase-key phase)]

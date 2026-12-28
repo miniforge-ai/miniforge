@@ -84,7 +84,7 @@
   (when (= claimed-provider-pod-read (fixtures/pod-reads fixture calls))
     (let [grant-id (get-in (first (fixtures/dispositions fixture)) [:opsv/governed-effect :evidence/grant-id])]
       (grant/revoke-stored! (get-in fixture [:host/runtime :authority-directory]) grant-id
-                             :revocation/operator clock/now))))
+                            :revocation/operator clock/now))))
 
 (defn- ^{:stratum 1} expire! [fixture calls _options]
   (when (= claimed-provider-pod-read (fixtures/pod-reads fixture calls))

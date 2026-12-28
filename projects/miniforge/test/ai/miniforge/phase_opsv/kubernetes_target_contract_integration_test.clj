@@ -20,8 +20,8 @@
       (let [changed (assoc identity field invalid)]
         (is (not (m/validate target/Target changed)))
         (is (not (m/validate phase/KubernetesDeploymentInventoryTarget
-                            (assoc declared :runtime/target changed))))))
+                             (assoc declared :runtime/target changed))))))
     (is (not (m/validate phase/KubernetesDeploymentInventoryTarget
-                        (assoc-in declared [:runtime/target :unknown] true))))))
+                         (assoc-in declared [:runtime/target :unknown] true))))))
 
 (comment (clojure.test/run-tests 'ai.miniforge.phase-opsv.kubernetes-target-contract-integration-test))

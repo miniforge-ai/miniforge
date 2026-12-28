@@ -102,7 +102,7 @@
        (is (= [200 {"position" 42}] (answer status {:status 200 :projection {:position 42}})))
        (is (= [410 {"operationUrl" path "oldestAvailable" 7}] (answer stream {:status 410 :projection {"operationUrl" path "oldestAvailable" 7}})))
        (is (= [503 {}] (invoke! (assoc settings :response-limit 32) stream
-                               (constantly {:status 410 :projection {"operationUrl" path "oldestAvailable" 7}}))))
+                                (constantly {:status 410 :projection {"operationUrl" path "oldestAvailable" 7}}))))
        (is (= [406 {}] (answer (update status :headers pop) {:status 200 :projection {}})))
        (doseq [code [401 403 404 409 422 503]]
          (is (= [code {}] (answer mutation {:status code}))))

@@ -33,7 +33,7 @@
       (is (= :div.fleet-sync-status (first result)))
       ;; Should contain 'No sync run yet' somewhere in the structure
       (is (some #(and (string? %) (str/includes? % "No sync"))
-               (flatten (tree-seq coll? seq result)))))))
+                (flatten (tree-seq coll? seq result)))))))
 
 (deftest ^{:stratum 0} sync-status-fragment-success-test
   (testing "Success sync renders success badge and counts"
@@ -45,7 +45,7 @@
       (is (vector? result))
       ;; Should contain 'success' somewhere
       (is (some #(and (string? %) (str/includes? % "success"))
-               (flatten (tree-seq coll? seq result)))))))
+                (flatten (tree-seq coll? seq result)))))))
 
 (deftest ^{:stratum 0} sync-status-fragment-with-failures-test
   (testing "Failures render with error details and action hints"
@@ -147,7 +147,7 @@
     (let [layout (fn [_pane title body] [:html [:head [:title title]] [:body body]])
           result (sut/train-detail-view layout {:error "Train not found"})]
       (is (some #(and (string? %) (str/includes? % "Train not found"))
-               (flatten (tree-seq coll? seq result)))))))
+                (flatten (tree-seq coll? seq result)))))))
 
 (deftest ^{:stratum 0} train-detail-view-renders-prs-test
   (testing "Train detail renders PR cards with readiness info"
