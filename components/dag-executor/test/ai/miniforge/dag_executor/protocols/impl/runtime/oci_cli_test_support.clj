@@ -20,13 +20,14 @@
    oci-cli namespaces, the runtime kinds under test, the fake token and its
    Basic header, env-file and git-config readers, an executor with a
    recorded remote and a clean listing of its workspace config
-   (`after-clean-listing`), and the stand-in runtime CLI
-   (`with-fake-runtime`)."
+   (`after-clean-listing`), the stand-in runtime CLI (`with-fake-runtime`),
+   and a small capture limit with its drain (`small-capture-drain`)."
   (:require
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli :as oci-cli]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.capsule-config :as capsule-config]
    [ai.miniforge.dag-executor.result :as result]
+   [ai.miniforge.subprocess.interface :as subprocess]
    [clojure.string]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -50,6 +51,15 @@
   [:docker :podman])
 
 (def ^{:stratum 0} fake-token "tok-FAKE-0123456789")
+
+(def ^{:stratum 0} small-capture-bytes
+  "A capture limit a writer that never stops passes with its first writes."
+  1024)
+
+(def ^{:stratum 0} stop-deadline-ms
+  "Deadline for such a writer. It passes the small limit within
+   milliseconds, so reaching this (exit 124) means it was never stopped."
+  10000)
 
 (defn ^{:stratum 0} basic-auth [user token]
   (.encodeToString (java.util.Base64/getEncoder)
@@ -106,6 +116,13 @@
                    :stdout    (str "local\u0000remote.origin.url\n" clone-url "\u0000")
                    :stderr    ""})
        (exec descriptor container-id command opts started)))))
+
+(defn ^{:stratum 1} small-capture-drain
+  "A drain with `small-capture-bytes` as its limit, for a test to put in
+   place of `runtime-process/drain-stream`. Calls the subprocess component
+   directly, since the name it stands in for is redefined."
+  [stream opts]
+  (subprocess/drain-stream stream (assoc opts :max-bytes small-capture-bytes)))
 
 (defn- ^{:stratum 1} parse-fake-runtime-log [lines]
   (->> lines
