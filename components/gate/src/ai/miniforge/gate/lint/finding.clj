@@ -99,12 +99,11 @@
 
 (defn ^{:stratum 1} failure-key
   "LINE of a failed run as runs in two directories compare it: without
-   DIR, the directory its run happened in, and without any UUID. Both
-   change from run to run and say nothing about why it failed."
-  [dir line]
-  (-> line
-      (str/replace (str dir) "")
-      (str/replace uuid-text "")))
+   any of DIRS, the names of the directory its run happened in, and
+   without any UUID. Both change from run to run and say nothing about
+   why it failed."
+  [dirs line]
+  (str/replace (reduce (fn [text dir] (str/replace text dir "")) line dirs) uuid-text ""))
 
 (def ^{:stratum 1} cannot-run-kind
   "`lint-kind` for a linter that cannot run here: its run exits non-zero

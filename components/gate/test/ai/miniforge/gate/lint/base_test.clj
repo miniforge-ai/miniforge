@@ -26,7 +26,9 @@
             [ai.miniforge.gate.lint.finding :as finding]
             [clojure.java.io :as io]
             [clojure.java.shell :as shell]
-            [clojure.test :refer [deftest is testing]]))
+            [clojure.test :refer [deftest is testing]])
+  (:import (java.nio.file Files)
+           (java.nio.file.attribute FileAttribute)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -96,6 +98,19 @@
   "The mode `git ls-tree` prints first for a symlink."
   "120000")
 
+(defn ^{:stratum 0} real-path
+  "DIR as a program run in it is told where it is: with relative parts
+   and symbolic links resolved."
+  [dir]
+  (.getCanonicalPath (io/file dir)))
+
+(defn ^{:stratum 0} link-to
+  "A new symbolic link to DIR beside it, as a string."
+  [dir]
+  (str (Files/createSymbolicLink (.toPath (io/file (str dir "-link")))
+                                 (.toPath (io/file dir))
+                                 (make-array FileAttribute 0))))
+
 (defn ^{:stratum 0} task-failure
   "Lines babashka prints when a task cannot start its program, as dogfood
    run da5b640c recorded them: the task file under DIR, the directory of
@@ -112,11 +127,12 @@
    `check-files` in `head-dir`, when the base run is ORIGINAL: its
    entries, whether it exported the base tree, and the paths each base
    run was given. LISTING is what git prints for each file at the base,
-   and TREE what the export returns."
-  [head original & {:keys [listing tree] :or {listing regular-file tree {:tree base-tree}}}]
+   TREE what the export returns, and CHECKOUT the worktree path the
+   context names, when it is not `head-dir`."
+  [head original & {:keys [listing tree checkout] :or {listing regular-file tree {:tree base-tree} checkout head-dir}}]
   (let [export (delay tree)
         calls  (atom [])
-        ctx    {:execution/worktree-path head-dir}]
+        ctx    {:execution/worktree-path checkout}]
     (with-redefs [git-change/run     (constantly listing)
                   command/run-linter (fn [_ _ paths] (swap! calls conj paths) original)]
       {:entries   (base/outcome ctx "HEAD" export check-tool check-files head)
@@ -201,6 +217,18 @@
       (is (= [(plain-error head)]
              (:entries (compare-runs head (original (str base-tree "/vendor")))))))))
 
+(deftest ^{:stratum 2} shared-failure-reads-the-run-directory-by-its-real-path-test
+  (let [real     (git-fixture/temp-git-repo {"src/a.clj" "(ns a)\n"})
+        head     #(assoc failed-run :out (task-failure (real-path %) "6d458d64-97ee-4b84-aae5-7a31a715d1df"))
+        original (assoc failed-run :out (task-failure base-tree "0b6f8a1e-3c2d-4e5f-9a7b-1c2d3e4f5a6b"))]
+    (doseq [[given checkout] [["a relative path" "."] ["a symbolic link" (link-to real)]]]
+      (testing (str "given a checkout named by " given " and a head run that prints its real path → unfinished")
+        (is (seq (:check/unfinished (first (:entries (compare-runs (head checkout) original :checkout checkout))))))))
+    (testing "given a relative checkout and lines that differ in a period → the plain error"
+      (let [dotted (assoc failed-run :out "cannot load v1.2")]
+        (is (= [(plain-error dotted)]
+               (:entries (compare-runs dotted (assoc failed-run :out "cannot load v12") :checkout "."))))))))
+
 (deftest ^{:stratum 2} named-file-keeps-plain-error-test
   (doseq [stream [:out :err]
           prefix ["" "./"]]
@@ -212,17 +240,21 @@
         (is (= [(plain-error failed-run)] (:entries (compare-runs failed-run named))))))))
 
 (deftest ^{:stratum 2} inconclusive-base-keeps-plain-error-test
-  (let [plain [(plain-error failed-run)]
-        blank (assoc failed-run :out " \n" :err "\t")]
+  (let [plain  [(plain-error failed-run)]
+        unread [(assoc (plain-error failed-run) :check/from-failed-read true)]
+        blank  (assoc failed-run :out " \n" :err "\t")]
     (testing "given a head run that printed only blank lines → the plain error, no base run or export"
       (is (= {:entries [(plain-error blank)] :exported? false :calls []}
              (compare-runs blank blank))))
-    (doseq [[given listing] [["no entry for the file" ""] ["a symlink" symlink] ["a listing git could not read" nil]]]
+    (doseq [[given listing] [["no entry for the file" ""] ["a symlink" symlink]]]
       (testing (str "given a base with " given " → the plain error, no base run or export")
         (is (= {:entries plain :exported? false :calls []}
                (compare-runs failed-run failed-run :listing listing)))))
-    (testing "given a base tree that could not be exported → the plain error, no base run"
-      (is (= {:entries plain :exported? true :calls []}
+    (testing "given a base listing git could not read → the plain error, marked as from a failed read"
+      (is (= {:entries unread :exported? false :calls []}
+             (compare-runs failed-run failed-run :listing nil))))
+    (testing "given a base tree that could not be exported → the same mark, no base run"
+      (is (= {:entries unread :exported? true :calls []}
              (compare-runs failed-run failed-run :tree nil))))
     (doseq [[given original] [["timed out" (assoc failed-run :outcome :timed-out)]
                               ["a signal ended" (assoc failed-run :exit finding/first-signal-exit)]

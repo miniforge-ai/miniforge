@@ -24,6 +24,7 @@
   (:require [ai.miniforge.gate.git-fixtures :as git-fixture]
             [ai.miniforge.gate.interface :as gate]
             [ai.miniforge.gate.lint.finding :as finding]
+            [ai.miniforge.subprocess.interface :as subprocess]
             [clojure.edn :as edn]
             [clojure.java.shell :as shell]
             [clojure.string :as str]
@@ -169,6 +170,16 @@
   ([status] (exits-printing status nil))
   ([status line]
    (str (when line (str "echo " line " >&2\n")) "exit " status "\n")))
+
+(defn ^{:stratum 0} timing-out
+  "`subprocess/run-bounded` as it is, but for a call whose argv STOPPED?
+   accepts: that call is stopped at its deadline, having read nothing."
+  [stopped?]
+  (let [run subprocess/run-bounded]
+    (fn [argv opts]
+      (if (stopped? argv)
+        (git-fixture/ended :timed-out)
+        (run argv opts)))))
 
 (deftest ^{:stratum 0} test-nowhere-to-run-skips-with-a-warning
   (let [result (gate/check-gate :lint {:code/base-refs ["HEAD"]} {})]
@@ -343,6 +354,17 @@
           (is (= [false :lint-failed nil] (outcome result)))
           (is (= 1 (count (:errors result))))
           (is (not (contains? (first (:errors result)) :check/unfinished))))))))
+
+(deftest ^{:stratum 2} test-a-base-read-that-does-not-finish-is-the-only-denial
+  (let [script (exits-printing 1 tool-missing-line)
+        edited (key (first unrelated-edit))]
+    (doseq [[given stopped?] [["the base's listing of the file" #(and (some #{"ls-tree"} %) (some #{edited} %))]
+                              ["the base tree's export" #(= ["sh" "-c"] (take 2 %))]]]
+      (testing (str "given a linter that names no file, and " given " timing out → only the unfinished read denies")
+        (with-redefs [subprocess/run-bounded (timing-out stopped?)]
+          (is (= [[:lint-git-unfinished true]]
+                 (mapv (juxt :type (comp string? :check/unfinished))
+                       (:errors (changed-linter-result declared-base script script))))))))))
 
 (deftest ^{:stratum 2} test-a-linter-that-cannot-run-and-a-new-finding-both-deny
   (let [broken {:id :broken :extensions ["clj"] :command ["sh" "broken.sh"]}

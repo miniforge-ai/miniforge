@@ -36,6 +36,7 @@
             [ai.miniforge.gate.messages :as messages]
             [ai.miniforge.gate.shell-quote :as shell-quote]
             [ai.miniforge.resource-cleanup.interface :as resource-cleanup]
+            [clojure.java.io :as io]
             [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -93,6 +94,21 @@
   "CTX with the base TREE as the checkout a linter runs in."
   [ctx tree]
   (assoc ctx :execution/worktree-path tree :execution/capsule-workdir tree))
+
+(defn- ^{:stratum 0} run-dirs
+  "The names a linter run in DIR may print for it, longest first: DIR as
+   given, and for a run on CTX's host its real path, with relative parts
+   and symbolic links resolved, which is what a program that asks where
+   it runs is told. Only a name that starts at the root is one: a
+   relative one is not what a program prints. A capsule's directory is
+   not the host's to resolve."
+  [ctx dir]
+  (let [given (str dir)
+        real  (when-not (get ctx :execution/execute-fn) (.getCanonicalPath (io/file given)))]
+    (->> [given real]
+         (filter #(some-> % (str/starts-with? "/")))
+         distinct
+         (sort-by count >))))
 
 (defn ^{:stratum 0} split-by-base
   "LINES as {:kept [..] :excused [..]}, in order. A line is excused while
@@ -187,12 +203,13 @@
   "True when BASE-RAN, the linter's run in EXPORT's tree, failed, names
    none of FILES and printed each of LINES, the run's in CTX's checkout,
    at least as often. Lines are compared as `finding/failure-key` reads
-   them, each without its own run's directory. A digit that differs
-   tells two failures apart: it may be part of a name."
+   them, each without its own run's directory under any of its names
+   (`run-dirs`). A digit that differs tells two failures apart: it may
+   be part of a name."
   [ctx export files lines base-ran]
   (when base-ran
-    (let [head-key   (partial finding/failure-key (git-change/checkout-path ctx))
-          base-key   (partial finding/failure-key (get @export :tree))
+    (let [head-key   (partial finding/failure-key (run-dirs ctx (git-change/checkout-path ctx)))
+          base-key   (partial finding/failure-key (run-dirs ctx (get @export :tree)))
           base-lines (output-lines base-ran)]
       (and (not (finding/passed? base-ran))
            (not (names-file? files base-lines))
@@ -252,7 +269,8 @@
    compared too: when the base run fails the same way (`shared-failure?`),
    the linter cannot run here, and the error is one of
    `finding/cannot-run-kind`, which carries :check/unfinished. Any other
-   such RUN keeps its plain error."
+   such RUN keeps its plain error, marked :check/from-failed-read too when
+   the export or a `base-has?` read returned nil."
   [ctx base export linter files run]
   (let [head-key   (partial line-key (printed-paths files))
         lines      (output-lines run)
@@ -272,7 +290,8 @@
       [(finding/run-error finding/cannot-run-kind linter files run)]
 
       :else
-      [(finding/run-error finding/lint-kind linter files run)])))
+      [(cond-> (finding/run-error finding/lint-kind linter files run)
+         failed? (assoc :check/from-failed-read true))])))
 
 (defn ^{:stratum 2} repository-outcome
   "The gate entry for the failed RUN of a LINTER declared `:scope

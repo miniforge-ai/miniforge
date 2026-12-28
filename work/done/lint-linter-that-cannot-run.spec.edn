@@ -52,7 +52,10 @@
   full path and a namespace named `user-<uuid>` when clj-kondo could not
   start. So `split-by-base` counts the lines as a new
   `finding/failure-key` reads them: without the directory of the line's
-  own run, and without any UUID. Nothing else is left out.
+  own run, and without any UUID. The directory is left out as the run
+  was given it and, for a run on the host, as its real path: a program
+  told where it runs gets the path with relative parts and symbolic
+  links resolved. Nothing else is left out.
 
   Two failures that print different lines need not share a cause. The
   change may break the linter's configuration on a host where the base
@@ -69,9 +72,12 @@
   result.
 
   Every other case keeps today's result as well: a base run that passes
-  (the change broke the linter), a base that holds none of the files, a
-  base tree that could not be exported, and a base run that did not end
-  on its own."
+  (the change broke the linter), a base that holds none of the files,
+  and a base run that did not end on its own. When the base could not be
+  read, because the export or a file's listing returned nothing, the
+  plain error is marked :check/from-failed-read, as `outcome` marks a
+  finding's error then: a read that did not finish is reported alone
+  (`git-change/checked`)."
 
  :spec/intent
  {:type :bugfix
@@ -98,7 +104,9 @@
   "A lint test: the same head run with a base run that exits 0 denies with one error that carries no :check/unfinished"
   "A lint test: the same head run when the base holds none of the files denies with one error that carries no :check/unfinished"
   "A lint test: the error for a linter that cannot run holds the linter's output in :message and not in :check/unfinished"
-  "A lint test: with one linter that cannot run and one that reports a finding on a changed file, the denial holds both errors and only the first carries :check/unfinished"]
+  "A lint test: with one linter that cannot run and one that reports a finding on a changed file, the denial holds both errors and only the first carries :check/unfinished"
+  "A lint test: a head run whose checkout is named by a relative path or by a symbolic link, and which prints that directory's real path, denies with one error that carries :check/unfinished when the base fails the same way"
+  "A lint test: when the base's listing of the file, or the export of the base tree, does not finish, the gate's one error is :lint-git-unfinished"]
 
  :spec/priority
  {:tier :high
