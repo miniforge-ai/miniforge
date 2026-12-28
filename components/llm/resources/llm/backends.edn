@@ -100,6 +100,9 @@
                                 {:method "HEAD" :path "/api/hello" :local {:status 204}}]
            ;; How long a started gateway waits for its secret (§5.8.4).
            :secret-wait-ms     30000
+           ;; How long a stopped gateway waits for the requests in flight
+           ;; (§5.8.10).
+           :drain-ms           5000
            ;; Anthropic's own streaming error form. The leading blank
            ;; lines end an event the cut left open.
            :stream-interrupted {:event "error"

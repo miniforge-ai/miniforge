@@ -447,7 +447,7 @@ gateway program and the executor contain no backend-specific code.
 | `:routes` | see below | The requests the gateway accepts |
 | `:stream-interrupted` | `{:event "error" :data {:type "error" :error {:type "api_error"}}}` | The event that ends a stream the upstream cut (§5.8.7) |
 | `:provider-env` | see below | The capsule variables that take the CLI off the gateway |
-| `:drain-ms` | `5000` | How long a stopped gateway waits for requests in flight to write their lines (§5.8.10) |
+| `:drain-ms` | `5000` | How long a stopped gateway waits for requests in flight to write their lines (§5.8.10); `5000` when absent |
 | `:secret-wait-ms` | `30000` | How long a started gateway waits for its secret (§5.8.4); `30000` when absent |
 
 `:routes` is a vector of `{:method :path}` maps, matched exactly. A `:local` entry, always `{:status 204}`, is
@@ -1708,9 +1708,10 @@ PR. Paths are under `components/dag-executor/src/ai/miniforge/dag_executor/` unl
   holds the sidecar's plan as data, and nothing but its tests requires it: `resolve-gateway` gives §5.8.1's refusals,
   or the gateway a launch of a backend gets, from a map of the `:gateway` shape; `new-token` makes a token from 32
   CSPRNG bytes as base64url (§5.8.3); `capsule-env` and `sidecar-run-args` build the capsule's gateway env and the
-  sidecar's `run` arguments; `secret-bytes` and `deliver-args` deliver the secret on the sidecar's stdin; and `ready?`
-  and `evidence` read its stdout. `create-network!`, `check-isolated` and `remove-network!` (`oci_cli/network.clj`)
-  create a capsule's
+  sidecar's `run` arguments; `secret-bytes` and `deliver-args` deliver the secret on the sidecar's stdin;
+  `gateway-config` builds the gateway's config, whose drain time is the declaration's `:drain-ms`, else
+  `default-drain-ms`, 5000 (`drain-ms`); and `ready?` and `evidence` read its stdout. `create-network!`,
+  `check-isolated` and `remove-network!` (`oci_cli/network.clj`) create a capsule's
   isolated network, check the runtime's qualification for it (§8.1) and remove it; nothing but their tests calls
   them. `components/model-gateway` holds the gateway's request checks (`request.clj`), response rules
   (`response.clj`), redaction (`redact.clj`), the relay (`http/relay.clj`, with `sse.clj`'s event framing), which
@@ -1721,8 +1722,10 @@ PR. Paths are under `components/dag-executor/src/ai/miniforge/dag_executor/` unl
   (`main.clj`), which reads and deletes the secret file before it listens and then prints its ready line. The server's
   own error and warning lines name only an exception's class, never a request's method or path (§5.8.10). No sidecar
   runs the program yet. The miniforge project lists the component, and no brick requires it.
-  `backends.edn` declares the `:claude` backend's `:gateway` map (§5.8.1), for `ANTHROPIC_API_KEY`, and no code
-  reads it yet; `request.clj` and `resolve-gateway` take a map of its shape. The map has no `:drain-ms` field yet.
+  `backends.edn` declares the `:claude` backend's `:gateway` map (§5.8.1), for `ANTHROPIC_API_KEY`.
+  `load-backend-data` (`components/llm/src/ai/miniforge/llm/protocols/impl/llm_client/settings.clj`) validates it as
+  the file loads, and nothing but tests uses its values yet; `request.clj` and `resolve-gateway` take a map of its
+  shape. Its `:drain-ms` is 5000.
   `images.edn`
   declares the gateway image, `:gateway`, built from `Dockerfile.task-gateway`: the eclipse-temurin 21 JDK base
   and babashka 1.13.231, both pinned. Like the task images, it is never pulled; `task-runner-images` lists it, so

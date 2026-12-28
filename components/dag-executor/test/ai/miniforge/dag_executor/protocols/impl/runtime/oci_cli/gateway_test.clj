@@ -242,3 +242,10 @@
       (is (= gateway/default-secret-wait-ms (:secret-wait-ms (gateway/gateway-config g)))))
     (testing "given a declaration with :secret-wait-ms 45000 → the gateway's config holds 45000"
       (is (= 45000 (:secret-wait-ms (gateway/gateway-config (assoc-in g [:declaration :secret-wait-ms] 45000))))))))
+
+(deftest ^{:stratum 2} test-the-gateway-config-carries-the-declarations-drain-time
+  (let [g (:data (resolve-with {"ANTHROPIC_API_KEY" fake-value}))]
+    (testing "given a declaration without :drain-ms → the gateway's config holds the fallback"
+      (is (= gateway/default-drain-ms (:drain-ms (gateway/gateway-config g)))))
+    (testing "given a declaration with :drain-ms 12500 → the gateway's config holds 12500"
+      (is (= 12500 (:drain-ms (gateway/gateway-config (assoc-in g [:declaration :drain-ms] 12500))))))))
