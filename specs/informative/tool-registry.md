@@ -237,7 +237,7 @@ Agents discover tools via context, filtered by capabilities and role.
 ### Phase 4: Dashboard [TODO]
 
 - [ ] Web panel in `cli/web.clj`
-- [ ] TUI panel in `cli/tui.clj`
+- [ ] TUI panel in `components/tui-views`
 - [ ] API endpoints
 - [ ] CLI commands
 
