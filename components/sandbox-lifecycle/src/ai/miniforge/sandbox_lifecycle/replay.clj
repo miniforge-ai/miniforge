@@ -81,9 +81,12 @@
   ([custody context state token allowed? limit]
    (if (visible? context state allowed?)
      (if-let [position (if (nil? token) 0 (cursor/verify custody context token))]
-       (let [items (window/page state position max-events allowed?)
-             response (bounded custody context position items limit)]
-         (if (and (or (not (map? response)) (true? (allowed? response)))
+       ;; Validate the contiguous window privately. Only the fitted prefix is a candidate for delivery.
+       (let [items (window/page state position max-events (constantly true))
+             response (bounded custody context position items limit)
+             candidates (if (= :unavailable response) (take 1 (:events items)) (:events response))]
+         (if (and (every? #(true? (allowed? %)) candidates)
+                  (or (not (map? response)) (true? (allowed? response)))
                   (visible? context state allowed?))
            response
            :forbidden))

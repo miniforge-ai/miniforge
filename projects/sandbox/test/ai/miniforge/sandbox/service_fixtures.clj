@@ -48,9 +48,9 @@
     {:principal principal :caller "operator" :session (random-uuid)
      :snapshot (permissions [:sandbox/read :sandbox/create :sandbox/plan :sandbox/use])
      :checker (fn [snapshot who action object]
-                (when (and (= who principal) (= tenant (:tenant object)) (= project (:project object))
+                (if (and (= who principal) (= tenant (:tenant object)) (= project (:project object))
                            (contains? (:actions snapshot) action))
-                  :allow))
+                  :allow :deny))
      :targets (into {:plan (assoc objects :plan-ref "orders" :plan-digest digest)}
                     (for [[kind id] objects]
                       [kind {:kind (keyword "sandbox" (name kind)) :tenant tenant :project project :id id}]))}))

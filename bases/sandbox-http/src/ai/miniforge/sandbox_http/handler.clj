@@ -46,8 +46,11 @@
       (let [target (get-in request [:read :path])
             command (cond-> request
                       (and response-limit target (.endsWith ^String target "/events"))
-                      (assoc-in [:read :response-limit] response-limit))]
-        (response/render request (perform! command))))))
+                      (assoc-in [:read :response-limit] response-limit))
+            reply (response/render request (perform! command))]
+        (if (and response-limit (> (alength ^bytes (:body reply)) response-limit))
+          (response/empty-reply 503)
+          reply)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

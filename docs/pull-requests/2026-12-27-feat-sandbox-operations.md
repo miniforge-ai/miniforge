@@ -24,7 +24,9 @@ Authorize reads again and bind cursors to the login and policy revisions.
 Check access to each item and the whole response. Report expired history to authorized readers.
 Persist the original request time with admission. Until the first observation arrives,
 return an authorized snapshot at position zero with a cursor that resumes at one.
-Size each page with its encoded cursor and return 503 if the next event cannot fit.
+Size each page with its encoded cursor before checking access to the events it contains.
+If the first event cannot fit, check access to it before reporting a size failure.
+Return a small 503 for oversized snapshots, expiry notices and other replies.
 
 ## Testing Plan
 
@@ -37,7 +39,8 @@ Run project integration tests, discovery, focused checks and the stable suite.
 
 Keep the service opt-in. Supply the current enrollment, policy epoch, object checks and clock.
 Pin the activated checker's revision in `:policy-revision` under the same lock.
-An unavailable policy returns 503 before any operation lookup.
+Pass the trusted project target for a discovery check against the whole snapshot.
+An unavailable policy returns 503 before any operation lookup. Each object still needs its own check.
 Existing admissions without a timestamp need a journal observation before a snapshot is available.
 Serialize changes to authority through response delivery. Protect the ledgers and cursor keys.
 The handler queues work. Provider dispatch requires a separate grant and fresh checks.

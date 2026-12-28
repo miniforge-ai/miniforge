@@ -19,6 +19,7 @@
   (:require
    [ai.miniforge.ledger-store.interface :as ledger]
    [ai.miniforge.ledger-store.interface.protocol :as store]
+   [ai.miniforge.relation-checker.interface :as relation]
    [ai.miniforge.runtime-signing.interface :as signing]
    [ai.miniforge.sandbox-admission.interface :as admission]
    [ai.miniforge.sandbox-client.interface :as client]
@@ -185,6 +186,7 @@
              (is (= 2 (count (records))))
              (reset! limit 200)
              (is (= [503 {}] (send! [:events id])))
+             (is (= [503 {}] (send! [:status id])))
              (reset! current false)
              (is (= 401 (first (send! [:status id])))))))))))
 
@@ -194,8 +196,14 @@
      (let [id (:operation-id (call! settings command))
            status (assoc (dissoc command :mutation) :read {:path (str "/v1/operations/" id) :version "1.0"})
            events (update-in status [:read :path] str "/events")
-           fresh (assoc-in command [:mutation :key] "new")]
-       (doseq [offline [(assoc settings :policy-revision 2) (dissoc settings :policy-revision)
+           fresh (assoc-in command [:mutation :key] "new")
+           checker (relation/activate {:revision 1 :limits {:work 1 :depth 1 :fan-out 1} :sets {} :bindings {}})
+           overloaded (-> settings
+                          (assoc-in [:context :checker] checker)
+                          (assoc-in [:context :snapshot] (-> (permissions []) (dissoc :actions)
+                                                             (assoc :tenant tenant :assignments {[:tenant actor] #{}}))))]
+       (is (fn? checker))
+       (doseq [offline [overloaded (assoc settings :policy-revision 2) (dissoc settings :policy-revision)
                         (assoc-in settings [:context :snapshot :mapping-revision] 2)]
                request [command fresh status events (assoc-in status [:read :path] (str "/v1/operations/" (random-uuid)))]]
          (is (= {:status 503}
@@ -252,6 +260,11 @@
          (is (<= (size first-page) 1024))
          (is (<= (size second-page) 1024))
          (is (= [1 2 3] (mapv #(get % "position") (concat (:events first-page) (:events second-page)))))
+         (let [hide #(assoc settings :allow? (fn [item] (not= % (get item "position"))))
+               limited (assoc-in events [:read :response-limit] 1024)]
+           (is (= first-page (:projection (call! (hide 2) limited))))
+           (is (= {:status 404} (call! (hide 2) (assoc-in resume [:read :response-limit] 1024))))
+           (is (= {:status 404} (call! (hide 1) (assoc-in events [:read :response-limit] 10)))))
          (is (= first-page (:projection (read-page (size first-page) events))))
          (is (= {:status 503} (read-page (dec (size first-page)) events)))
          (is (= {:status 404} (call! (assoc settings :allow? #(not= first-page %))
