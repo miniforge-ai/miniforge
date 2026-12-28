@@ -110,8 +110,8 @@
    cannot be listed (an I/O failure, or no such directory)."
   [dir]
   (some->> (.listFiles (io/file dir))
-       (filter file-ms)
-       (sort-by (juxt file-ms file-name))))
+           (filter file-ms)
+           (sort-by (juxt file-ms file-name))))
 
 (defn ^{:stratum 1} workflow-dirs
   "The workflow directories under the live and archived roots, live

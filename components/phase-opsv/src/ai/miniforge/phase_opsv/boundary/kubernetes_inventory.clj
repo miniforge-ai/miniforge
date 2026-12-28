@@ -49,27 +49,27 @@
 (defn ^{:stratum 1} roots [declaration settings until]
   (let [{:keys [namespace namespace-uid workload-uid]} (:runtime/target declaration)]
     (anomaly/let-ok [observed-namespace (read-uid! settings until
-                                        [namespace-uid (requests/request "Namespace" nil false namespace)])
-                    deployment (read-uid! settings until
-                                 [workload-uid (requests/request "Deployment" namespace false
-                                                                 (:kubernetes/deployment-name declaration))])]
+                                                   [namespace-uid (requests/request "Namespace" nil false namespace)])
+                     deployment (read-uid! settings until
+                                           [workload-uid (requests/request "Deployment" namespace false
+                                                                           (:kubernetes/deployment-name declaration))])]
       {:kubernetes/namespace observed-namespace :kubernetes/deployment deployment})))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} capture-with-roots! [declaration settings until]
   (anomaly/let-ok [_settings (admit-settings declaration settings)
-                  budget (reserve settings root-resource-count)
-                  root (roots declaration settings until)
-                  replica-sets (lists/read! budget until
-                                 [(requests/replica-sets-path (:kubernetes/namespace settings)) schema/ReplicaSetList])
-                  budget (reserve budget (count (get replica-sets "items")))
-                  pods (lists/read! budget until
-                         [(requests/pods-path (:kubernetes/namespace settings)) schema/PodList])]
+                   budget (reserve settings root-resource-count)
+                   root (roots declaration settings until)
+                   replica-sets (lists/read! budget until
+                                             [(requests/replica-sets-path (:kubernetes/namespace settings)) schema/ReplicaSetList])
+                   budget (reserve budget (count (get replica-sets "items")))
+                   pods (lists/read! budget until
+                                     [(requests/pods-path (:kubernetes/namespace settings)) schema/PodList])]
     (let [observed (assoc root :runtime/target (:runtime/target declaration)
-                              :kubernetes/cluster-id (:kubernetes/cluster-id settings)
-                              :kubernetes/replica-set-inventory replica-sets
-                              :kubernetes/pod-inventory pods)]
+                          :kubernetes/cluster-id (:kubernetes/cluster-id settings)
+                          :kubernetes/replica-set-inventory replica-sets
+                          :kubernetes/pod-inventory pods)]
       (if-not (inventory/unique-identities? observed)
         (membership/mismatch)
         (anomaly/let-ok [confirmed (roots declaration settings until)]

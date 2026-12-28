@@ -201,7 +201,7 @@
    :kind "Namespace"
    :metadata {:generateName "miniforge-agent-environment-probe-"
               :labels (merge {"app.kubernetes.io/managed-by" manifests/managed-by label "true"
-                               "miniforge.ai/namespace-key" "true"}
+                              "miniforge.ai/namespace-key" "true"}
                              manifests/pod-security-labels)}})
 
 (defn ^{:stratum 1} access-binding

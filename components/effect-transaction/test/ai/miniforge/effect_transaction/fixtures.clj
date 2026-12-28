@@ -118,7 +118,7 @@
   ([dir g] (propose-merge! dir g merge-proposal))
   ([dir g proposal]
    (let [envelope (fx/sign-envelope {:envelope/id (random-uuid)
-                                      :envelope/decision :allow})]
+                                     :envelope/decision :allow})]
      (fx/propose! dir
                   {:effect-id (get-in g [:grant/scope :effect/id])
                    :effect-class :effect/merge

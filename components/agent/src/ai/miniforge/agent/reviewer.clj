@@ -79,10 +79,9 @@
                                  :prompt/enumeration-retry-max-turns
                                  6)}
                      monitor (assoc :progress-monitor monitor))]
-    (or (artifact-session/cursor-allowlist-refusal nil llm-client retry-opts)
-        (if on-chunk
-          (llm/chat-stream llm-client retry-prompt on-chunk retry-opts)
-          (llm/chat llm-client retry-prompt retry-opts)))))
+    (if on-chunk
+      (llm/chat-stream llm-client retry-prompt on-chunk retry-opts)
+      (llm/chat llm-client retry-prompt retry-opts))))
 
 (defn- ^{:stratum 0} invoke-reviewer-sessions
   [context llm-client user-prompt on-chunk systems monitor budget-usd max-turns]
@@ -187,8 +186,8 @@
 
           ;; Phase lifecycle: mark review entry
           (artifact/enter-review logger {:artifact-id artifact-id
-                                :gate-count (count gates)
-                                :llm? (boolean llm-client)})
+                                         :gate-count (count gates)
+                                         :llm? (boolean llm-client)})
 
           (log/info logger :reviewer :reviewer/review-start
                     {:data {:artifact-id artifact-id
@@ -315,11 +314,11 @@
                     ;; re-asks once; if the retry yields no usable review
                     ;; either, the parse-failure exit below reports a
                     ;; reviewer failure.
-                    ;; A refused Cursor run gets no enumeration retry, which
-                    ;; would run Cursor outside the session.
+                    ;; A refused session gets no enumeration retry, which
+                    ;; would run the agent CLI outside the session.
                     initial-llm-decision (cond
                                            (or backend-timeout? context-overflow?
-                                               (artifact-session/allowlist-refused? response)) nil
+                                               (artifact-session/session-refused? response)) nil
                                            parse-failed? :rejected
                                            llm-review (issues/normalize-llm-decision (:review/decision llm-review)))
                     ;; Resolve the task's scope once; partitioning happens
@@ -336,17 +335,17 @@
                     initial-llm-strengths (get llm-review :review/strengths [])
                     initial-llm-summary   (:review/summary llm-review)
                     initial-llm-out-of-scope (into
-                                               (issues/sanitize-review-issues
-                                                 (get llm-review :review/out-of-scope-observations))
-                                               initial-issues-filtered-out)
+                                              (issues/sanitize-review-issues
+                                               (get llm-review :review/out-of-scope-observations))
+                                              initial-issues-filtered-out)
                     _ (when (seq initial-issues-filtered-out)
                         (log/info logger :reviewer
                                   :reviewer/scope-filter-applied
                                   (scope/filter-applied-event
-                                    {:scope          review-scope
-                                     :filtered-count (count initial-issues-filtered-out)
-                                     :kept-count     (count initial-llm-issues)
-                                     :retry-path     :initial})))
+                                   {:scope          review-scope
+                                    :filtered-count (count initial-issues-filtered-out)
+                                    :kept-count     (count initial-llm-issues)
+                                    :retry-path     :initial})))
 
                     ;; Only a :blocking issue blocks: a rejection whose
                     ;; issues are all warnings and nits is a conditional
@@ -403,10 +402,10 @@
                         (log/info logger :reviewer
                                   :reviewer/scope-filter-applied
                                   (scope/filter-applied-event
-                                    {:scope          review-scope
-                                     :filtered-count (count recovered-issues-filtered-out)
-                                     :kept-count     (count recovered-llm-issues)
-                                     :retry-path     :recovered})))
+                                   {:scope          review-scope
+                                    :filtered-count (count recovered-issues-filtered-out)
+                                    :kept-count     (count recovered-llm-issues)
+                                    :retry-path     :recovered})))
                     llm-issues    (if recovered-review
                                     recovered-llm-issues
                                     initial-llm-issues)
@@ -418,14 +417,16 @@
                                     initial-llm-summary)
                     llm-out-of-scope (if recovered-review
                                        (into
-                                         (issues/sanitize-review-issues
-                                           (get recovered-review :review/out-of-scope-observations))
-                                         recovered-issues-filtered-out)
+                                        (issues/sanitize-review-issues
+                                         (get recovered-review :review/out-of-scope-observations))
+                                        recovered-issues-filtered-out)
                                        initial-llm-out-of-scope)
 
-                    supported-decision (if warnings-only?
-                                         :conditionally-approved
-                                         llm-decision)
+                    supported-decision (cond
+                                         warnings-only? :conditionally-approved
+                                         (llm-response/blocking-approval? llm-decision llm-issues)
+                                         :changes-requested
+                                         :else llm-decision)
 
                     ;; Merge decisions: gates can override LLM
                     final-decision (if supported-decision
@@ -463,22 +464,22 @@
                 ;; consultation must not be ledgered as unanswered.
                 (cond->
                  (cond
-                  context-overflow?
-                  (artifact/context-overflow-error-result
-                   logger normalized gate-result counts duration overflow-message)
+                   context-overflow?
+                   (artifact/context-overflow-error-result
+                    logger normalized gate-result counts duration overflow-message)
 
-                  backend-timeout?
-                  (artifact/timeout-only-error-result
-                   logger normalized llm-review gate-result counts duration tokens cost-usd
-                   timeout-failure-message)
+                   backend-timeout?
+                   (artifact/timeout-only-error-result
+                    logger normalized llm-review gate-result counts duration tokens cost-usd
+                    timeout-failure-message)
 
-                  parse-failed?
-                  (artifact/parse-failure-error-result
-                   logger normalized gate-result counts duration tokens cost-usd
-                   parse-failure-message)
+                   parse-failed?
+                   (artifact/parse-failure-error-result
+                    logger normalized gate-result counts duration tokens cost-usd
+                    parse-failure-message)
 
-                  :else
-                  (do
+                   :else
+                   (do
                     ;; Observability — when the deterministic gates flip
                     ;; the LLM's verdict, the operator needs to know
                     ;; which gate(s) caused it. Without this, the
@@ -487,42 +488,42 @@
                     ;; surfaced LLM :approved → final :rejected with no
                     ;; signal in the event log about which internal gate
                     ;; produced the override.
-                    (let [failing-gate-ids (->> gate-feedbacks
-                                                (remove :passed?)
-                                                (mapv :gate-id))
-                          gate-overrode-llm? (and (some? supported-decision)
-                                                  (not= supported-decision final-decision))]
-                      (log/info logger :reviewer :reviewer/review-complete
-                                {:data {:decision final-decision
-                                        :llm-decision llm-decision
-                                        :supported-decision supported-decision
-                                        :timeout-only-review? timeout-only-review?
-                                        :backend-adaptive-timeout? backend-adaptive-timeout?
-                                        :gates-passed (:passed counts)
-                                        :gates-failed (:failed counts)
-                                        :failing-gate-ids failing-gate-ids
-                                        :gate-overrode-llm? gate-overrode-llm?
-                                        :llm-issues (count llm-issues)
-                                        :duration-ms duration}})
-                      (when gate-overrode-llm?
-                        (log/warn logger :reviewer :reviewer/gate-overrode-llm
-                                  {:data {:llm-decision llm-decision
-                                          :final-decision final-decision
-                                          :failing-gate-ids failing-gate-ids
-                                          :artifact-id artifact-id}})))
+                     (let [failing-gate-ids (->> gate-feedbacks
+                                                 (remove :passed?)
+                                                 (mapv :gate-id))
+                           gate-overrode-llm? (and (some? supported-decision)
+                                                   (not= supported-decision final-decision))]
+                       (log/info logger :reviewer :reviewer/review-complete
+                                 {:data {:decision final-decision
+                                         :llm-decision llm-decision
+                                         :supported-decision supported-decision
+                                         :timeout-only-review? timeout-only-review?
+                                         :backend-adaptive-timeout? backend-adaptive-timeout?
+                                         :gates-passed (:passed counts)
+                                         :gates-failed (:failed counts)
+                                         :failing-gate-ids failing-gate-ids
+                                         :gate-overrode-llm? gate-overrode-llm?
+                                         :llm-issues (count llm-issues)
+                                         :duration-ms duration}})
+                       (when gate-overrode-llm?
+                         (log/warn logger :reviewer :reviewer/gate-overrode-llm
+                                   {:data {:llm-decision llm-decision
+                                           :final-decision final-decision
+                                           :failing-gate-ids failing-gate-ids
+                                           :artifact-id artifact-id}})))
 
                     ;; Phase lifecycle: mark review exit with decision
-                    (artifact/leave-review logger {:review/decision final-decision
-                                          :duration-ms duration
-                                          :gates-passed (:passed counts)
-                                          :gates-failed (:failed counts)
-                                          :llm? true})
+                     (artifact/leave-review logger {:review/decision final-decision
+                                                    :duration-ms duration
+                                                    :gates-passed (:passed counts)
+                                                    :gates-failed (:failed counts)
+                                                    :llm? true})
 
-                    (artifact/build-review-result review counts duration tokens spent)))
-                 (some? (:codex-answers normalized))
-                 (assoc :codex-answers (:codex-answers normalized))
-                 (some? (:codex-answer-log normalized))
-                 (assoc :codex-answer-log (:codex-answer-log normalized)))))
+                     (artifact/build-review-result review counts duration tokens spent)))
+                  (some? (:codex-answers normalized))
+                  (assoc :codex-answers (:codex-answers normalized))
+                  (some? (:codex-answer-log normalized))
+                  (assoc :codex-answer-log (:codex-answer-log normalized)))))
 
             ;; No LLM — gate-only fallback
             (let [gate-feedbacks (gates/run-gates-on-artifact gates artifact context logger)
@@ -540,10 +541,10 @@
 
               ;; Phase lifecycle: mark review exit with decision
               (artifact/leave-review logger {:review/decision decision
-                                    :duration-ms duration
-                                    :gates-passed (:passed counts)
-                                    :gates-failed (:failed counts)
-                                    :llm? false})
+                                             :duration-ms duration
+                                             :gates-passed (:passed counts)
+                                             :gates-failed (:failed counts)
+                                             :llm? false})
 
               (artifact/build-review-result review counts duration 0)))))
 
@@ -561,8 +562,8 @@
 
   ;; Create a reviewer with custom gates
   (def strict-reviewer (create-reviewer {:gates [(loop/syntax-gate)
-                                                  (loop/lint-gate)
-                                                  (loop/policy-gate :security {:policies [:no-secrets :no-todos]})]
+                                                 (loop/lint-gate)
+                                                 (loop/policy-gate :security {:policies [:no-secrets :no-todos]})]
                                          :strict true}))
 
   ;; Invoke via protocol (works because FunctionalAgent implements Agent)

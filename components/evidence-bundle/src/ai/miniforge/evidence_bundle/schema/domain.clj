@@ -182,7 +182,7 @@
 
 (defn- ^{:stratum 1} failed-rule-ids [value]
   (let [failed (semantic/failed-rules (:semantic-validation/declared-intent value)
-                                     (resource-counts value))]
+                                      (resource-counts value))]
     (set (map semantic/rule-ids failed))))
 
 (def ^{:stratum 1} phase-evidence-schema

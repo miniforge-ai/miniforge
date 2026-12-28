@@ -38,8 +38,8 @@
 
 (defn ^{:stratum 0} current-copilot-review [pr]
   (last (filter #(and (= "copilot-pull-request-reviewer" (get-in % [:author :login]))
-              (= (:headRefOid pr) (get-in % [:commit :oid]))
-              (= "COMMENTED" (:state %))) (:reviews pr))))
+                      (= (:headRefOid pr) (get-in % [:commit :oid]))
+                      (= "COMMENTED" (:state %))) (:reviews pr))))
 
 (defn ^{:stratum 0} green? [required pr]
   (let [passed (filter #(= "SUCCESS" (:conclusion %)) (:statusCheckRollup pr))
@@ -53,9 +53,9 @@
 
 (defn ^{:stratum 0} in-repository [config operation]
   (binding [process/*defaults* (-> process/*defaults*
-                                  (assoc :env (release/local-git-env))
-                                  (update :extra-env #(assoc (release/without-repository-env %) "GH_REPO" (:target-repo config)
-                                                            "GH_HOST" state/github-host)))]
+                                   (assoc :env (release/local-git-env))
+                                   (update :extra-env #(assoc (release/without-repository-env %) "GH_REPO" (:target-repo config)
+                                                              "GH_HOST" state/github-host)))]
     (operation)))
 
 (defn ^{:stratum 0} request-review! [directory config record]
@@ -68,8 +68,8 @@
 (defn ^{:stratum 1} merge! [directory config record]
   (state/verify-source! directory config)
   (in-repository config #(lifecycle/attempt-merge directory (:pr_number record) (:merge-policy config)
-                                                {:run-id (UUID/fromString (:id record))
-                                                 :expected-head-sha (:head_commit record)})))
+                                                  {:run-id (UUID/fromString (:id record))
+                                                   :expected-head-sha (:head_commit record)})))
 
 (defn ^{:stratum 1} current-copilot-review? [pr]
   (some? (current-copilot-review pr)))
@@ -81,7 +81,7 @@
 
 (defn ^{:stratum 1} read-pr [directory config record]
   (let [pr (json/parse-string (state/execute! directory "gh" "pr" "view" (str (:pr_number record))
-                                             "--repo" (:target-repo config) "--json" pr-fields) true)
+                                              "--repo" (:target-repo config) "--json" pr-fields) true)
         repo (state/execute! directory "gh" "api" (str "repos/" (:target-repo config) "/pulls/" (:number pr))
                              "--jq" ".base.repo.full_name")]
     (assoc pr :repository {:nameWithOwner repo})))
@@ -108,5 +108,5 @@
 
 (defn ^{:stratum 2} find-pr [directory config branch]
   (when-let [pr (first (json/parse-string (state/execute! directory "gh" "pr" "list" "--repo" (:target-repo config)
-                                                         "--head" branch "--state" "all" "--json" "number" "--limit" "1") true))]
+                                                          "--head" branch "--state" "all" "--json" "number" "--limit" "1") true))]
     (read-pr directory config {:pr_number (:number pr)})))

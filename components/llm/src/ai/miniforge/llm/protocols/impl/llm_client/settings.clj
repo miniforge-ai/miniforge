@@ -24,6 +24,8 @@
    [clojure.edn :as edn]
    [clojure.java.io :as io]
    [clojure.string :as str]
+   [ai.miniforge.llm.messages :as messages]
+   [ai.miniforge.llm.protocols.impl.llm-client.backend-schema :as backend-schema]
    [ai.miniforge.response.interface :as response]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -41,9 +43,18 @@
 ;; because they reference the parser and arg-builder fns. The two are
 ;; merged per backend there to form `backends`.
 (defn- ^{:stratum 0} load-backend-data
+  "The data in `llm/backends.edn`, validated against
+   `backend-schema`'s schema as it loads: a file the schema refuses
+   fails the load with an `:anomalies/incorrect` anomaly that names the
+   refused value's path (`:backends/path`)."
   []
   (if-let [resource (io/resource "llm/backends.edn")]
-    (edn/read-string (slurp resource))
+    (let [data (edn/read-string (slurp resource))]
+      (if-let [path (backend-schema/invalid-path data)]
+        (response/throw-anomaly! :anomalies/incorrect
+                                 (messages/t :backends.system/invalid {:path (pr-str path)})
+                                 {:backends/path path})
+        data))
     (response/throw-anomaly! :anomalies/not-found
                              "Missing llm/backends.edn resource")))
 

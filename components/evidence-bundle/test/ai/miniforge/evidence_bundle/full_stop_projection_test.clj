@@ -68,6 +68,6 @@
     (is (= (mapv :event/id observations) (mapv :action/execution-event-id (butlast saved))))
     (is (not (contains? (last saved) :action/execution-event-id)))
     (is (not= saved (projection/from-events [a b c]
-                      (assoc-in observations [1 :event/parent-id] (:event/id b)))))))
+                                            (assoc-in observations [1 :event/parent-id] (:event/id b)))))))
 
 (comment (clojure.test/run-tests 'ai.miniforge.evidence-bundle.full-stop-projection-test))

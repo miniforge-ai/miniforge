@@ -22,7 +22,8 @@
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
             [ai.miniforge.dag-executor.interface :as dag]
-            [ai.miniforge.pr-lifecycle.github :as github]))
+            [ai.miniforge.pr-lifecycle.github :as github]
+            [ai.miniforge.release-executor.interface :as release]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -35,6 +36,18 @@
   (fn [opts & args]
     (swap! calls-atom conj {:opts opts :args (vec args)})
     result))
+
+(defn- ^{:stratum 0} capture-run-bounded
+  "A stub for `release/run-bounded` that records [args opts] into
+   `calls-atom` and returns `result`."
+  [calls-atom result]
+  (fn [args opts]
+    (swap! calls-atom conj [args opts])
+    result))
+
+(def ^{:stratum 0} ^:private deadline-exit
+  "The :exit `release/run-bounded` gives a call its deadline ended."
+  124)
 
 (def ^{:stratum 0} ^:private fake-review-success
   (json/generate-string
@@ -86,7 +99,31 @@
       (is (not (str/includes? (get-in result [:error :message])
                               "secret-token"))))))
 
+(deftest ^{:stratum 0} test-a-gh-that-cannot-start-comes-back-as-data
+  (testing "given a gh that cannot start → :gh-exception, returned rather than thrown"
+    (with-redefs [release/run-bounded (fn [& _] (throw (java.io.IOException. "Cannot run program \"gh\"")))]
+      (is (= :gh-exception (get-in (github/run-gh-command ["gh" "api" "x"] "/repo") [:error :code]))))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-gh-runs-bounded-in-the-worktree
+  (testing "given a gh call → run-bounded runs it in the worktree, and its output comes back trimmed"
+    (let [calls (atom [])]
+      (with-redefs [release/run-bounded (capture-run-bounded calls {:exit 0 :out " out \n" :err ""})]
+        (is (= {:output "out"} (:data (github/run-gh-command '("gh" "api" "x") "/repo")))))
+      (is (= [[["gh" "api" "x"] {:dir "/repo" :no-trace? true}]] @calls)
+          "run-bounded's default deadline, in the worktree, with git's trace variables dropped"))))
+
+(deftest ^{:stratum 1} test-a-gh-deadline-or-interrupt-comes-back-as-a-failure
+  (testing "given gh stopped by the deadline or an interrupt → :gh-command-failed, with run-bounded's flag"
+    (doseq [[result flag] [[{:exit deadline-exit :out "" :err "timed out" :timed-out? true} :timed-out?]
+                           [{:exit release/interrupted-exit-code :out "" :err "interrupted" :interrupted? true}
+                            :interrupted?]]]
+      (with-redefs [release/run-bounded (constantly result)]
+        (let [r (github/run-gh-command ["gh" "api" "x"] "/repo")]
+          (is (= :gh-command-failed (get-in r [:error :code])))
+          (is (= (:exit result) (get-in r [:error :data :exit-code])))
+          (is (true? (get-in r [:error :data flag])) (name flag)))))))
 
 (deftest ^{:stratum 1} unresolved-review-threads-rejects-incomplete-readback
   (with-redefs [github/run-gh-command
@@ -128,6 +165,20 @@
         (is (= {:owner "acme" :repo "repo.with-dots" :pr 1703}
                (first @requests)))))))
 
+(deftest ^{:stratum 1} unresolved-review-threads-reads-every-form-of-origins-url
+  (doseq [url ["https://github.com/acme/repo" "https://github.com/acme/repo.git"
+               "https://GitHub.com/acme/repo.git" "https://github.com/acme/repo.GIT"
+               "ssh://git@ssh.github.com:443/acme/repo.git" "git@github.com:acme/repo.git"
+               "git@GitHub.com:acme/repo.git" "git@github.com:/acme/repo.git/"]]
+    (testing (str "given " url " → the threads of acme/repo")
+      (let [asked (atom nil)]
+        (with-redefs [github/run-gh-command (fn [_ _] (dag/ok {:output (str url "\n")}))
+                      github/graphql-query  (fn [_ _ & {:keys [variables]}]
+                                              (reset! asked (select-keys variables [:owner :repo]))
+                                              (review-thread-page [] false nil))]
+          (is (dag/ok? (github/unresolved-review-threads "/repo" 1703)))
+          (is (= {:owner "acme" :repo "repo"} @asked)))))))
+
 (deftest ^{:stratum 1} unresolved-review-threads-rejects-missing-page-cursor
   (with-redefs [github/run-gh-command
                 (fn [_ _] github-origin-result)
@@ -156,7 +207,7 @@
                 [(review-thread-node "target" 10 false)] false nil)]]
     (with-redefs [github/run-gh-command
                   (fn [args _]
-                  (if (= ["git" "config" "--get" "remote.origin.url"] args)
+                    (if (= "git" (first args))
                       github-origin-result
                       (dag/ok {:output (json/generate-string
                                         {:id 99 :in_reply_to_id 10})})))

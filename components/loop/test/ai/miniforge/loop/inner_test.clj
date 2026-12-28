@@ -210,7 +210,7 @@
 
   (testing "budget exhausted triggers termination"
     (let [loop-state (-> (inner/create-inner-loop test-task
-                                                   {:budget {:max-tokens 100}})
+                                                  {:budget {:max-tokens 100}})
                          (assoc-in [:loop/metrics :tokens] 100))]
       (is (:terminate? (inner/should-terminate? loop-state)))
       (is (= :budget-exhausted (:reason (inner/should-terminate? loop-state))))))

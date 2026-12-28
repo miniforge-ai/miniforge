@@ -22,14 +22,14 @@
 
 (deftest ^{:stratum 0} leave-and-error-capture-the-current-callbacks
   (let [interceptor (with-redefs [verify/leave-verify identity
-                                verify/error-verify vector]
+                                  verify/error-verify vector]
                       (phase/get-phase-interceptor-method {:phase :verify}))]
     (is (identical? identity (:leave interceptor)))
     (is (identical? vector (:error interceptor)))))
 
 (deftest ^{:stratum 0} explicit-config-overrides-registered-defaults
   (let [interceptor (phase/get-phase-interceptor-method {:phase :verify
-                                                        :timeout-ms 123})
+                                                         :timeout-ms 123})
         config (:config interceptor)]
     (is (= ::verify/verify (:name interceptor)))
     (is (= 123 (:timeout-ms config)))

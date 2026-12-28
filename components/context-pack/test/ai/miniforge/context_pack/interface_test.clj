@@ -39,7 +39,7 @@
     (let [idx (repo-index/build-index ".")
           ;; Use small files that fit within budget
           pack (ctx/build-pack :implement idx
-                 {:files-in-scope ["workspace.edn" "claude.md"]})]
+                               {:files-in-scope ["workspace.edn" "claude.md"]})]
       (is (some? pack))
       (is (= :implement (:phase pack)))
       (is (= 100000 (:budget pack)))
@@ -52,7 +52,7 @@
   (testing "pack conforms to ContextPack schema"
     (let [idx (repo-index/build-index ".")
           pack (ctx/build-pack :implement idx
-                 {:files-in-scope ["workspace.edn"]})]
+                               {:files-in-scope ["workspace.edn"]})]
       (is (m/validate schema/ContextPack pack)
           (str "ContextPack schema mismatch: "
                (m/explain schema/ContextPack pack))))))
@@ -62,9 +62,9 @@
     (let [idx (repo-index/build-index ".")
           si (repo-index/build-search-index idx)
           pack (ctx/build-pack :implement idx
-                 {:files-in-scope ["workspace.edn"]
-                  :search-index si
-                  :search-query "implement phase interceptor"})]
+                               {:files-in-scope ["workspace.edn"]
+                                :search-index si
+                                :search-query "implement phase interceptor"})]
       (is (pos? (count (:search-results pack))))
       (is (pos? (:tokens-used pack))))))
 
@@ -73,8 +73,8 @@
     (let [idx (repo-index/build-index ".")
           ;; Very small budget should truncate
           pack (ctx/build-pack :implement idx
-                 {:files-in-scope ["deps.edn" "workspace.edn" "bb.edn"]
-                  :budget 100})]
+                               {:files-in-scope ["deps.edn" "workspace.edn" "bb.edn"]
+                                :budget 100})]
       ;; With only 100 tokens, can't fit much
       (is (<= (:tokens-used pack) 200)
           "should stay near budget (with one item overshoot possible)"))))
@@ -83,9 +83,9 @@
   (testing "pack marks exhausted when budget exceeded"
     (let [idx (repo-index/build-index ".")
           pack (ctx/build-pack :implement idx
-                 {:files-in-scope ["deps.edn" "workspace.edn" "bb.edn"
-                                   "build.clj" "agents.md"]
-                  :budget 50})]
+                               {:files-in-scope ["deps.edn" "workspace.edn" "bb.edn"
+                                                 "build.clj" "agents.md"]
+                                :budget 50})]
       ;; 50 tokens is too small for repo-map + files
       (is (:exhausted? pack)))))
 
@@ -93,7 +93,7 @@
   (testing "audit returns budget snapshot"
     (let [idx (repo-index/build-index ".")
           pack (ctx/build-pack :implement idx
-                 {:files-in-scope ["workspace.edn"]})
+                               {:files-in-scope ["workspace.edn"]})
           a (ctx/audit pack)]
       (is (= :implement (:phase a)))
       (is (= 100000 (:budget a)))
@@ -118,7 +118,7 @@
           pack (ctx/build-pack :implement idx {:files-in-scope ["workspace.edn"]})
           initial-tokens (:tokens-used pack)
           extended (ctx/extend-pack pack idx
-                     {:files-in-scope ["claude.md"]})]
+                                    {:files-in-scope ["claude.md"]})]
       (is (> (:tokens-used extended) initial-tokens))
       (is (> (count (:files extended)) (count (:files pack)))))))
 
@@ -133,5 +133,5 @@
   (testing "duplicate files are not double-counted"
     (let [idx (repo-index/build-index ".")
           pack (ctx/build-pack :implement idx
-                 {:files-in-scope ["workspace.edn" "workspace.edn" "workspace.edn"]})]
+                               {:files-in-scope ["workspace.edn" "workspace.edn" "workspace.edn"]})]
       (is (= 1 (count (:files pack)))))))

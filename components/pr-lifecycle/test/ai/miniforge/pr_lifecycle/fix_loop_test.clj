@@ -143,7 +143,7 @@
                       (dag/ok {:reply-posted true :resolved false}))]
         (let [ctx {:fix/comment-id 789 :fix/parent-pr-number 123}
               result (fix/resolve-comment-thread "/tmp" ctx 456 nil
-                                                  :auto-resolve false)]
+                                                 :auto-resolve false)]
           (is (dag/ok? result))
           (is (= [:auto-resolve false] (take-last 2 @call))))))))
 
@@ -192,7 +192,7 @@
     (let [failure {:type :ci-failure :summary "test failures"}
           prev [{:attempt 1 :error "first try failed"}]
           ctx (fix/create-fix-context test-task test-pr-info failure
-                                       :previous-fixes prev)]
+                                      :previous-fixes prev)]
       (is (= prev (:fix/previous-fixes ctx))))))
 
 (deftest ^{:stratum 1} create-fix-context-comment-metadata-test
@@ -348,6 +348,30 @@
           (is (= "b" (slurp (str (fs/path worktree "src" "b.clj")))))
           (is (not (fs/exists? (fs/path worktree "gone.txt")))))
         (finally (fs/delete-tree base))))))
+
+(deftest ^{:stratum 1} a-file-replaced-by-a-folder-is-put-back-test
+  (doseq [[given add! outcome]
+          [["" (constantly nil) {:lib "orig"}]
+           [" and another process a file in it" #(spit (str (fs/path % "lib" "other.txt")) "theirs") {:other "theirs"}]
+           [" and another process a link in it" #(fs/create-sym-link (fs/path % "lib" "docs") (fs/path % "docs")) {:linked true}]]]
+    (testing (str "given a fix that puts a folder where a file was," given " → taking it back restores the file, unless that would delete something the fix did not write")
+      (let [{:keys [base worktree]} (temp-layout)
+            [lib other linked] (map (partial fs/path worktree "lib") ["" "other.txt" "docs"])
+            files {:code/files [{:path "lib" :action :delete}
+                                {:path "lib/deep/new.clj" :content "n" :action :create}]}]
+        (try
+          (fs/create-dirs (fs/path worktree "docs" "empty"))
+          (spit (str lib) "orig")
+          (let [before (fix/fix-file-bytes worktree files)]
+            (is (dag/ok? (fix/apply-fix-to-worktree worktree files nil)))
+            (add! worktree)
+            (fix/take-back-fix! worktree before)
+            (is (= outcome (cond-> {}
+                             (fs/regular-file? lib) (assoc :lib (slurp (str lib)))
+                             (fs/regular-file? other) (assoc :other (slurp (str other)))
+                             (fs/sym-link? linked) (assoc :linked true))))
+            (is (fs/directory? (fs/path worktree "docs" "empty"))))
+          (finally (fs/delete-tree base)))))))
 
 (deftest ^{:stratum 1} apply-fix-to-worktree-refuses-the-git-dir-test
   (let [{:keys [base worktree]} (temp-layout)

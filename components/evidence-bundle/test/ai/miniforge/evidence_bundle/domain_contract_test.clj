@@ -20,7 +20,7 @@
                   {:creates 2 :updates 1 :destroys 1}]]
     (let [report (semantic/build intent counts #inst "2026-10-01")
           value (set/rename-keys report {:passed? :semantic-validation/passed?
-                                        :violations :semantic-validation/violations})]
+                                         :violations :semantic-validation/violations})]
       (is (domain/consistent-semantic-conclusion? value))
       (is (not (domain/consistent-semantic-conclusion? (update value :semantic-validation/passed? not)))))))
 

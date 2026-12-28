@@ -138,27 +138,27 @@
 
 (deftest ^{:stratum 2} unrequested-execution-extensions-cannot-be-adopted-when-releasing-the-gate-test
   (doseq [[path value] [[["spec" "containers" 0 "env"] [{"name" "HTTP_PROXY"
-                                                        "value" "https://foreign.invalid"}]]
-                       [["spec" "containers" 0 "envFrom"] [{"secretRef" {"name" "foreign-secret"}}]]
-                       [["spec" "containers" 0 "lifecycle"] {"postStart" {"exec" {"command" ["/foreign-hook"]}}}]
-                       [["spec" "containers" 0 "volumeMounts"] [{"name" "foreign-volume"
-                                                                 "mountPath" "/credentials"}]]
-                       [["spec" "containers" 0 "securityContext" "privileged"] true]
-                       [["spec" "hostNetwork"] true]
-                       [["spec" "hostPID"] true]
-                       [["spec" "futureExecutionExtension"] true]
-                       [["metadata" "labels" "access"] "unrequested-network-policy"]
-                       [["metadata" "annotations"] {"container.apparmor.security.beta.kubernetes.io/load" "unconfined"}]
-                       [["metadata" "finalizers"] ["foreign-controller/finalizer"]]
-                       [["metadata" "ownerReferences"] [{"apiVersion" "apps/v1"
+                                                         "value" "https://foreign.invalid"}]]
+                        [["spec" "containers" 0 "envFrom"] [{"secretRef" {"name" "foreign-secret"}}]]
+                        [["spec" "containers" 0 "lifecycle"] {"postStart" {"exec" {"command" ["/foreign-hook"]}}}]
+                        [["spec" "containers" 0 "volumeMounts"] [{"name" "foreign-volume"
+                                                                  "mountPath" "/credentials"}]]
+                        [["spec" "containers" 0 "securityContext" "privileged"] true]
+                        [["spec" "hostNetwork"] true]
+                        [["spec" "hostPID"] true]
+                        [["spec" "futureExecutionExtension"] true]
+                        [["metadata" "labels" "access"] "unrequested-network-policy"]
+                        [["metadata" "annotations"] {"container.apparmor.security.beta.kubernetes.io/load" "unconfined"}]
+                        [["metadata" "finalizers"] ["foreign-controller/finalizer"]]
+                        [["metadata" "ownerReferences"] [{"apiVersion" "apps/v1"
                                                           "kind" "ReplicaSet"
                                                           "name" "foreign-controller"
                                                           "uid" "foreign-controller-uid"
                                                           "controller" true}]]
-                       [["spec" "dnsPolicy"] "None"]
-                       [["spec" "schedulerName"] "foreign-scheduler"]
-                       [["spec" "serviceAccountName"] "foreign-account"]
-                       [["spec" "containers" 0 "terminationMessagePolicy"] "FallbackToLogsOnError"]]]
+                        [["spec" "dnsPolicy"] "None"]
+                        [["spec" "schedulerName"] "foreign-scheduler"]
+                        [["spec" "serviceAccountName"] "foreign-account"]
+                        [["spec" "containers" 0 "terminationMessagePolicy"] "FallbackToLogsOnError"]]]
     (creation/with-created (partial check-refused #(assoc-in % path value)))))
 
 (deftest ^{:stratum 2} creation-effect-identity-cannot-be-reused-for-forward-gate-release-test

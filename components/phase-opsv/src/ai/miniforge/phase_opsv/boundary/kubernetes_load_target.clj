@@ -18,7 +18,7 @@
 
 (defn- ^{:stratum 0} read-same! [settings until expected]
   (anomaly/let-ok [value (reads/read! settings until
-                                   (requests/request "Namespace" nil false (resource/name-of expected)))]
+                                      (requests/request "Namespace" nil false (resource/name-of expected)))]
     (if (= (resource/uid expected) (resource/uid value)) value (response/invalid-response))))
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -36,7 +36,7 @@
 
 (defn ^{:stratum 1} observe! [settings until [cluster namespace]]
   (anomaly/let-ok [current-cluster (read-same! settings until cluster)
-                  current-namespace (read-same! settings until namespace)]
+                   current-namespace (read-same! settings until namespace)]
     {:kubernetes/cluster-uid (resource/uid current-cluster)
      :kubernetes/namespace-uid (resource/uid current-namespace)}))
 

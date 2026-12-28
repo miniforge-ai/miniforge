@@ -130,6 +130,6 @@
             records (mapv #(history/observe context % runtime) attempts)]
         (is (every? some? records))
         (is (= valid? (some? (history/verified-fields
-                             (assoc context :owners attempts :observations records)))))))))
+                              (assoc context :owners attempts :observations records)))))))))
 
 (comment (fixture))

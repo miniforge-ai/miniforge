@@ -61,10 +61,10 @@
         errors (or (seq (check-result/errors result)) [nil])]
     (mapv (fn [error]
             (reason/create :reason/gate-check-failed
-                          (msg/system-t :decide/gate-failed
-                                        {:gate gate
-                                         :message (or (:message error)
-                                                      (msg/system-t :decide/check-failed))})))
+                           (msg/system-t :decide/gate-failed
+                                         {:gate gate
+                                          :message (or (:message error)
+                                                       (msg/system-t :decide/check-failed))})))
           errors)))
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -102,17 +102,17 @@
   ([checks artifact-nil?] (gates->envelope checks artifact-nil? nil))
   ([{:keys [results]} artifact-nil? runtime-pins]
    (let [gate-envs (keep :envelope results)
-        mech-failures (remove :envelope (remove check-result/passed? results))
-        pins (or runtime-pins (:envelope/pins (first gate-envs))
-                 {:pins/pack-revision nil
-                  :pins/rule-ids []
-                  :pins/event-watermark nil})]
-    (env/envelope
-     (concat (mapcat :envelope/reasons gate-envs)
-             (mapcat mechanical-failure-reasons mech-failures)
-             (when artifact-nil? [(missing-artifact-reason)]))
-     (mapcat :envelope/obligations gate-envs)
-     pins))))
+         mech-failures (remove :envelope (remove check-result/passed? results))
+         pins (or runtime-pins (:envelope/pins (first gate-envs))
+                  {:pins/pack-revision nil
+                   :pins/rule-ids []
+                   :pins/event-watermark nil})]
+     (env/envelope
+      (concat (mapcat :envelope/reasons gate-envs)
+              (mapcat mechanical-failure-reasons mech-failures)
+              (when artifact-nil? [(missing-artifact-reason)]))
+      (mapcat :envelope/obligations gate-envs)
+      pins))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

@@ -36,10 +36,10 @@
    fault naming `port` when it throws."
   [port f & args]
   (try+
-   (apply f args)
-   (catch refusal/caught? _
-     (let [data {:port port :cause (:message &throw-context)}]
-       (refusal/refusal :fault :anomalies.job-service/port-failed data)))))
+    (apply f args)
+    (catch refusal/caught? _
+      (let [data {:port port :cause (:message &throw-context)}]
+        (refusal/refusal :fault :anomalies.job-service/port-failed data)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

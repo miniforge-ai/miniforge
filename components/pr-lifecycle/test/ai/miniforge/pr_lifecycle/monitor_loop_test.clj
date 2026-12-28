@@ -323,7 +323,7 @@
       ;; PR number).
       (let [iter-events (->> (:events @bus)
                              (filter #(and (= :pr-monitor/cycle-completed (:event/type %))
-                                          (nil? (:pr/id %)))))]
+                                           (nil? (:pr/id %)))))]
         (is (= n-iters (count iter-events))
             "one heartbeat per iteration")
         (is (= (vec (range 1 (inc n-iters))) (mapv :iteration iter-events))

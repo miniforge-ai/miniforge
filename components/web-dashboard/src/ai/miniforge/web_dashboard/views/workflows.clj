@@ -114,51 +114,51 @@
   "Workflows list page view."
   [layout workflows]
   (layout :workflows (msg/t :layout/nav-workflows)
-   [:div.workflows-page
-    [:section.workflows-section
-     [:div.workflows-header.aggregate-header
-      [:div.workflows-title-group
-       [:h2 (msg/t :workflow/runs-heading)]
-       [:p.subtitle (msg/t :workflow/runs-subtitle)]
-       [:span.workflows-count
-        (msg/t (if (= 1 (count workflows))
-                 :workflow/count-one
-                 :workflow/count-many)
-               {:count (count workflows)})]]
-      [:div.pane-filter-toolbar
-       [:div#filter-chips.filter-chips]
-       [:div.filter-actions
-        [:button.btn.btn-sm.btn-ghost.filter-add
-         {:hx-get "/api/filter-fields?scope=local&pane=workflows"
-          :hx-target "#filter-modal-container"
-          :hx-swap "innerHTML"
-          :title (msg/t :filter/add-pane-title)}
-         (msg/t :action/filter)]]]]
+          [:div.workflows-page
+           [:section.workflows-section
+            [:div.workflows-header.aggregate-header
+             [:div.workflows-title-group
+              [:h2 (msg/t :workflow/runs-heading)]
+              [:p.subtitle (msg/t :workflow/runs-subtitle)]
+              [:span.workflows-count
+               (msg/t (if (= 1 (count workflows))
+                        :workflow/count-one
+                        :workflow/count-many)
+                      {:count (count workflows)})]]
+             [:div.pane-filter-toolbar
+              [:div#filter-chips.filter-chips]
+              [:div.filter-actions
+               [:button.btn.btn-sm.btn-ghost.filter-add
+                {:hx-get "/api/filter-fields?scope=local&pane=workflows"
+                 :hx-target "#filter-modal-container"
+                 :hx-swap "innerHTML"
+                 :title (msg/t :filter/add-pane-title)}
+                (msg/t :action/filter)]]]]
      ;; Refresh on WebSocket push. app.js skips the refresh while one of this
      ;; panel's cards is open, so the swap does not close it.
-     [:div#workflows-content
-      {:hx-get            "/api/workflows"
-       :hx-trigger        "refresh from:body"
-       :hx-swap           "innerHTML"
-       :data-hold-refresh ""}
-      (workflow-list-fragment workflows)]]
+            [:div#workflows-content
+             {:hx-get            "/api/workflows"
+              :hx-trigger        "refresh from:body"
+              :hx-swap           "innerHTML"
+              :data-hold-refresh ""}
+             (workflow-list-fragment workflows)]]
 
     ;; Archived section — loads in background, static data
-    [:section.archived-section
-     [:div.archived-header
-      [:h3 (msg/t :workflow/archived-heading)]
-      [:button.btn.btn-sm.btn-ghost
-       {:hx-post "/api/archive/retention"
-        :hx-vals "{\"max_age_days\": 30}"
-        :hx-confirm (msg/t :workflow/archived-confirm)
-        :hx-target "#archived-content"
-        :hx-swap "innerHTML"}
-       (msg/t :workflow/archived-cleanup)]]
-     [:div#archived-content
-      {:hx-get "/api/archived-workflows"
-       :hx-trigger "load"
-       :hx-swap "innerHTML"}
-      [:div.loading-spinner (msg/t :archived/scanning)]]]]))
+           [:section.archived-section
+            [:div.archived-header
+             [:h3 (msg/t :workflow/archived-heading)]
+             [:button.btn.btn-sm.btn-ghost
+              {:hx-post "/api/archive/retention"
+               :hx-vals "{\"max_age_days\": 30}"
+               :hx-confirm (msg/t :workflow/archived-confirm)
+               :hx-target "#archived-content"
+               :hx-swap "innerHTML"}
+              (msg/t :workflow/archived-cleanup)]]
+            [:div#archived-content
+             {:hx-get "/api/archived-workflows"
+              :hx-trigger "load"
+              :hx-swap "innerHTML"}
+             [:div.loading-spinner (msg/t :archived/scanning)]]]]))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -169,10 +169,10 @@
   (if (:error workflow)
     (layout :workflows (msg/t :status/error) [:div.error (:error workflow)])
     (layout :workflows (msg/t :workflow/detail-title {:name (:name workflow)})
-     [:div.workflow-detail
-      [:div.workflow-header
-       [:a.back-link {:href "/workflows"} (msg/t :workflow/back-link)]
-       [:h2 (:name workflow)]]
-      [:div#workflow-detail-panel
-       {:data-workflow-id (str (:id workflow))}
-       (workflow-detail-panel workflow events)]])))
+            [:div.workflow-detail
+             [:div.workflow-header
+              [:a.back-link {:href "/workflows"} (msg/t :workflow/back-link)]
+              [:h2 (:name workflow)]]
+             [:div#workflow-detail-panel
+              {:data-workflow-id (str (:id workflow))}
+              (workflow-detail-panel workflow events)]])))

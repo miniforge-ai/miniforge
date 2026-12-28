@@ -22,11 +22,11 @@
 
 (defn- ^{:stratum 0} protect [key operation & args]
   (try+ (apply operation args)
-    (catch Object failure
-      (when-let [fatal (critical/cause (:throwable &throw-context))]
-        (critical/propagate! fatal))
-      (if (anomaly/any-anomaly? failure) failure
-          (anomaly/anomaly :fault (msg/system key) {})))))
+        (catch Object failure
+          (when-let [fatal (critical/cause (:throwable &throw-context))]
+            (critical/propagate! fatal))
+          (if (anomaly/any-anomaly? failure) failure
+              (anomaly/anomaly :fault (msg/system key) {})))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -36,7 +36,7 @@
     (get-in @event-stream [:publication :closed?])
     (anomaly/anomaly :unavailable (msg/system :heartbeat/closed-stream) {})
     :else (current/start! event-stream workflow-id phase
-                         (merge {:interval-ms legacy/default-interval-ms :progress-sources :unknown} opts))))
+                          (merge {:interval-ms legacy/default-interval-ms :progress-sources :unknown} opts))))
 
 (defn- ^{:stratum 1} stop-current! [handle opts]
   (if (and (valid-handle? handle) (m/validate spec/StopOptions opts))

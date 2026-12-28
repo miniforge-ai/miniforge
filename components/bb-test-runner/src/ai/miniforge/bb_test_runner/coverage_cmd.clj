@@ -63,8 +63,8 @@
   "Build the JVM command argv for a Cloverage run over the repo at the
    given deps config."
   [deps-config-map {:keys [output-dir fail-threshold] :as opts
-                     :or {output-dir default-coverage-output
-                          fail-threshold 0}}]
+                    :or {output-dir default-coverage-output
+                         fail-threshold 0}}]
   (let [sdeps (build-coverage-sdeps deps-config-map opts)
         {:keys [source-paths test-paths]}
         (coverage-paths/classify-coverage-paths (get sdeps :paths))

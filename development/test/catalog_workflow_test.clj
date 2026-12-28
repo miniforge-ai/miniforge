@@ -27,6 +27,17 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(def ^{:stratum 0} ^:private unusable-signer-config
+  "Global Git configuration that names a signing program that does not exist. A host's signing
+   helper can sign commits but cannot check signatures, so the bundle check must not rely on it."
+  "[gpg \"ssh\"]\n\tprogram = miniforge-no-such-signer\n")
+
+(defn- ^{:stratum 0} under-global-config
+  "Returns shell with every command it runs reading config-path as the host's global Git configuration."
+  [shell config-path]
+  (fn [options & argv]
+    (apply shell (assoc-in options [:extra-env "GIT_CONFIG_GLOBAL"] config-path) argv)))
+
 (deftest ^{:stratum 0} recovery-is-explicit-and-enters-the-trusted-cycle-as-data
   (let [workflow (yaml/parse-string (slurp ".github/workflows/oss-improvement.yml"))
         turn (first (filter #(= "turn" (:id %)) (get-in workflow [:jobs :cycle :steps])))]
@@ -74,58 +85,6 @@
       (is (not= "true" (get-in step [:with :factory])))
       (is (not (re-find #"catalog\s+execute|catalog:experiment" (get step :run "")))))))
 
-(deftest ^{:stratum 0 :integration true} test-disposable-worker-signs-after-key-deletion-and-cleans-up-on-load-failure
-  (doseq [fail? [false true]]
-    (fs/with-temp-dir [root {:prefix "mf-key-"}]
-      (let [dir (str (fs/create-dir (fs/path root "job")))
-            key (operations/signing-key dir)
-            issued (atom nil)
-            pid (atom nil)
-            shell process/shell
-            run (fn [& args]
-                  (when (and fail? (some #{"ssh-add"} args))
-                    (is (fs/regular-file? key))
-                    (throw (ex-info "Simulated ssh-add failure" {})))
-                  (let [result (apply shell args)]
-                    (when (some #{"ssh-agent"} args)
-                      (reset! pid (second (re-find #"SSH_AGENT_PID=(\d+);" (:out result)))))
-                    result))]
-        (try
-          (operations/command! dir "git" "init" "-q" "-b" "fixture")
-          (operations/configure-repository! dir "Fixture" operations/factory-email)
-          (operations/issue-key! dir)
-          (with-redefs [process/shell run]
-            (if fail?
-              (is (thrown-with-msg? Exception #"Simulated ssh-add" (operations/worker-signing! dir dir)))
-              (reset! issued (operations/worker-signing! dir dir))))
-          (is (not (fs/exists? key)))
-          (if fail?
-            (is (nil? @issued))
-            (let [socket @issued
-                  opts {:dir dir :out :string :err :string
-                        :extra-env {"SSH_AUTH_SOCK" socket "GIT_CONFIG_GLOBAL" (str (fs/path root "isolated"))}}]
-              (is (= (str key ".sock") socket))
-              (is (zero? (:exit (shell opts "git" "commit" "--allow-empty" "-m" "Worker fixture"))))
-              (is (zero? (:exit (shell opts "git" "verify-commit" "HEAD"))))
-              (let [repo (str (fs/create-dir (fs/path root "host")))
-                    bundle (str (fs/path root "change.bundle"))
-                    sha (str/trim (:out (shell opts "git" "rev-parse" "HEAD")))
-                    anchor (operations/trusted-signers dir)
-                    verify! #(operations/verify-bundle! repo % bundle anchor)]
-                (operations/command! repo "git" "init" "-q" "-b" "trusted")
-                (shell opts "git" "bundle" "create" bundle "HEAD")
-                (spit (str key ".allowed") "")
-                (is (seq (verify! sha)))
-                (is (thrown? Exception (verify! (str/reverse sha))))
-                (spit anchor "")
-                (is (thrown? Exception (verify! sha))))))
-          (finally
-            (is (some? @pid))
-            (when @pid
-              (shell {:extra-env {"SSH_AGENT_PID" @pid} :out :string} "ssh-agent" "-k")
-              ;; The agent unlinks asynchronously. Finish that unlink before with-temp-dir walks the tree.
-              (fs/delete-if-exists (str key ".sock")))))))))
-
 (deftest ^{:stratum 0} only-a-prepared-worker-result-can-supply-a-commit-for-verification
   (let [sha (apply str (repeat 40 "a"))
         calls (atom [])]
@@ -162,8 +121,8 @@
 (deftest ^{:stratum 0} independent-receipt-artifacts-are-extracted-into-separate-directories
   (let [workflow (yaml/parse-string (slurp ".github/workflows/oss-improvement.yml"))
         downloads (into {} (keep (fn [step]
-                                  (when (str/starts-with? (get step :uses "") "actions/download-artifact@")
-                                    [(get-in step [:with :name]) (get-in step [:with :path])])))
+                                   (when (str/starts-with? (get step :uses "") "actions/download-artifact@")
+                                     [(get-in step [:with :name]) (get-in step [:with :path])])))
                         (get-in workflow [:jobs :publish :steps]))]
     (is (= "receipts/baseline" (get downloads "catalog-experiment-baseline")))
     (is (= "receipts/candidate" (get downloads "catalog-experiment-candidate")))))
@@ -198,6 +157,61 @@
   (merge {:id "current" :status status} fields))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1 :integration true} test-disposable-worker-signs-after-key-deletion-and-cleans-up-on-load-failure
+  (doseq [fail? [false true]]
+    (fs/with-temp-dir [root {:prefix "mf-key-"}]
+      (let [dir (str (fs/create-dir (fs/path root "job")))
+            key (operations/signing-key dir)
+            issued (atom nil)
+            pid (atom nil)
+            shell process/shell
+            run (fn [& args]
+                  (when (and fail? (some #{"ssh-add"} args))
+                    (is (fs/regular-file? key))
+                    (throw (ex-info "Simulated ssh-add failure" {})))
+                  (let [result (apply shell args)]
+                    (when (some #{"ssh-agent"} args)
+                      (reset! pid (second (re-find #"SSH_AGENT_PID=(\d+);" (:out result)))))
+                    result))]
+        (try
+          (operations/command! dir "git" "init" "-q" "-b" "fixture")
+          (operations/configure-repository! dir "Fixture" operations/factory-email)
+          (operations/issue-key! dir)
+          (with-redefs [process/shell run]
+            (if fail?
+              (is (thrown-with-msg? Exception #"Simulated ssh-add" (operations/worker-signing! dir dir)))
+              (reset! issued (operations/worker-signing! dir dir))))
+          (is (not (fs/exists? key)))
+          (if fail?
+            (is (nil? @issued))
+            (let [socket @issued
+                  opts {:dir dir :out :string :err :string
+                        :extra-env {"SSH_AUTH_SOCK" socket "GIT_CONFIG_GLOBAL" (str (fs/path root "isolated"))}}]
+              (is (= (str key ".sock") socket))
+              (is (zero? (:exit (shell opts "git" "commit" "--allow-empty" "-m" "Worker fixture"))))
+              (is (zero? (:exit (shell opts "git" "verify-commit" "HEAD"))))
+              (let [repo (str (fs/create-dir (fs/path root "host")))
+                    bundle (str (fs/path root "change.bundle"))
+                    sha (str/trim (:out (shell opts "git" "rev-parse" "HEAD")))
+                    anchor (operations/trusted-signers dir)
+                    host-config (str (fs/path root "host.gitconfig"))
+                    host-shell (under-global-config shell host-config)
+                    verify! #(with-redefs [process/shell host-shell] (operations/verify-bundle! repo % bundle anchor))]
+                (spit host-config unusable-signer-config)
+                (operations/command! repo "git" "init" "-q" "-b" "trusted")
+                (shell opts "git" "bundle" "create" bundle "HEAD")
+                (spit (str key ".allowed") "")
+                (is (seq (verify! sha)))
+                (is (thrown? Exception (verify! (str/reverse sha))))
+                (spit anchor "")
+                (is (thrown? Exception (verify! sha))))))
+          (finally
+            (is (some? @pid))
+            (when @pid
+              (shell {:extra-env {"SSH_AGENT_PID" @pid} :out :string} "ssh-agent" "-k")
+              ;; The agent unlinks asynchronously. Finish that unlink before with-temp-dir walks the tree.
+              (fs/delete-if-exists (str key ".sock")))))))))
 
 (deftest ^{:stratum 1} test-check-current-attempt
   (let [failed (attempt "failed")

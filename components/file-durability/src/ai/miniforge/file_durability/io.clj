@@ -22,7 +22,7 @@
 
 (defn ^{:stratum 0} write-temporary-bytes! [file bytes]
   (channel/write-buffer! file (ByteBuffer/wrap bytes)
-                 [StandardOpenOption/WRITE LinkOption/NOFOLLOW_LINKS]))
+                         [StandardOpenOption/WRITE LinkOption/NOFOLLOW_LINKS]))
 
 (defn ^{:stratum 0} sync-ancestry! [^File directory]
   (ancestry/sync! directory))

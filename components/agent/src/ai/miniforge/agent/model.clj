@@ -33,13 +33,13 @@
 
    A backend missing here gets no model from miniforge, so its own default
    applies: the codex CLI uses its built-in default (miniforge runs it with
-   --ignore-user-config, so ~/.codex/config.toml is not read), the cursor
-   CLI its own default, and ollama codellama. The HTTP APIs that need a model
+   --ignore-user-config, so ~/.codex/config.toml is not read), and ollama
+   codellama. The HTTP APIs that need a model
    (openai-api, gemini-api, openrouter, openai-compat) fail the call with a
    missing-model error until llm.model is set.
 
    Thinking uses Claude because non-Claude CLI backends (codex,
-   cursor-agent, gh-copilot, etc.) don't yet ship structured plans back
+   gh-copilot, etc.) don't yet ship structured plans back
    through their stream parsers. Tracked in
    work/multi-backend-cli-parity.spec.edn."
   {:opencode      {:thinking  "anthropic/claude-opus-4-6"

@@ -40,7 +40,7 @@
                                                 :limits/ephemeral-storage-mib 1024}}]
     (testing "given the declaration absent or a boolean → valid"
       (is (every? #(m/validate env/Capabilities %) [capabilities (assoc capabilities :capabilities/namespace-key? true)
-                                                       (assoc capabilities :capabilities/namespace-key? false)])))
+                                                    (assoc capabilities :capabilities/namespace-key? false)])))
     (testing "given anything but a boolean → invalid"
       (is (not (m/validate env/Capabilities (assoc capabilities :capabilities/namespace-key? "true")))))))
 
@@ -73,7 +73,7 @@
 (deftest ^{:stratum 2} test-the-namespace-key-is-an-optional-boolean
   (testing "given the key absent, true or false → valid"
     (is (every? #(m/validate env/Request %) [(request) (request :environment/namespace-key? true)
-                                              (request :environment/namespace-key? false)])))
+                                             (request :environment/namespace-key? false)])))
   (testing "given anything but a boolean → invalid"
     (is (not (m/validate env/Request (request :environment/namespace-key? "true"))))
     (is (not (m/validate env/Request (request :environment/namespace-key? nil))))))

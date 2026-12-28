@@ -67,7 +67,7 @@
         create! (comp (partial vreset! witness) @create-witness)
         start! (partial fixtures/replace-before-open! witness @open-stream)]
     (with-redefs-fn {create-witness create!
-                    open-stream start!}
+                     open-stream start!}
       #(verify-refusal! root))
     (is (empty? (fs/list-dir root)))))
 
@@ -83,7 +83,7 @@
         remove! (comp resources/reject-io! (partial vreset! witness))]
     (try
       (with-redefs-fn {open-stream start!
-                      remove-witness remove!}
+                       remove-witness remove!}
         #(is (thrown? IOException (fixtures/open! root))))
       (is (thrown-with-msg? IllegalStateException #"closed" (.iterator ^Iterable @stream)))
       (is (fs/exists? @witness))

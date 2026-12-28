@@ -105,14 +105,14 @@
       (and (= :owner-unreadable missing) (str/includes? script "/owner'; while [ ! -e")) (assoc ok :exec/exit 1)
       (str/includes? script "while [ ! -e") (if (and (= :stream-present missing) (str/includes? script "out.jsonl")) not-found ok)
       (str/includes? script "; then p=$(") (case missing
-                                        :pid ok
-                                        :pid-exit (assoc ok :exec/exit 137)
-                                        :claimed (assoc ok :exec/stdout (str harness-pid " claimed\n"))
-                                        (assoc ok :exec/stdout (str harness-pid "\n")))
+                                             :pid ok
+                                             :pid-exit (assoc ok :exec/exit 137)
+                                             :claimed (assoc ok :exec/stdout (str harness-pid " claimed\n"))
+                                             (assoc ok :exec/stdout (str harness-pid "\n")))
       (str/starts-with? script "[ -d /proc/self/task ]") (case missing
-                                                   :status (anomaly/anomaly :timeout "status exec timed out" {})
-                                                   :status-exit {:exec/exit 2 :exec/stdout "" :exec/stderr "sh: cannot read /proc"}
-                                                   (assoc ok :exec/stdout completed-exit))
+                                                           :status (anomaly/anomaly :timeout "status exec timed out" {})
+                                                           :status-exit {:exec/exit 2 :exec/stdout "" :exec/stderr "sh: cannot read /proc"}
+                                                           (assoc ok :exec/stdout completed-exit))
       :else ok)))
 
 (defn ^{:stratum 1} launched-scripts

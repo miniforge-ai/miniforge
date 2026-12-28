@@ -29,7 +29,7 @@
         probe-timeout-ms 35000
         shutdown-timeout-ms (:lock/exit-timeout-ms peer-runtime/limits)]
     {:qualification/pin-limits {:pin/exit-timeout-ms shutdown-timeout-ms
-                               :pin/timeout-ms pin-acquisition-timeout-ms}
+                                :pin/timeout-ms pin-acquisition-timeout-ms}
      :qualification/lock-limits peer-runtime/limits
      :qualification/probe-limits {:probe/timeout-ms probe-timeout-ms
                                   :probe/exit-timeout-ms shutdown-timeout-ms}}))

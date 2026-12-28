@@ -37,7 +37,7 @@
    ;; Pack enrichment
    :auto-fixable-default true
    :exclude-contexts [{:path-contains "server/"}
-                       {:current-contains [":type" ":priority" ":status" ";; JSON"]}]})
+                      {:current-contains [":type" ":priority" ":status" ";; JSON"]}]})
 
 (def ^{:stratum 0} ^:private base-730
   {:rule/id       :std/datever
