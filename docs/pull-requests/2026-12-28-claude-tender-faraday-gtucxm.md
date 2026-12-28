@@ -14,12 +14,14 @@ formatted, and one commit formats the whole tree so that check starts green.
 
 **Base branch**: `main` (`f40d702`). **Depends on**: nothing.
 
-Four commits, meant to be read separately:
+Five commits, meant to be read separately:
 
 1. `feat(fmt)`: the cljfmt tasks, their configuration and tests.
 2. `build`: the `bb` tasks, the pre-commit step, the CI step and the docs.
 3. `style`: the output of `bb fmt:clj:all`, whitespace only.
 4. `docs(pull-requests)`: this file.
+5. `fix(fmt)`: Copilot's review findings, described under commit 1 below: a partially staged file's staged content is
+   checked, not its working tree, and tracked paths are read with `git ls-files -z`.
 
 The operator asked for the change as one PR. It also cannot be split along `pr-layering` (dewey 722) lines and merge
 in order: with commit 2 and without commit 3, CI's new check fails on every PR; with commit 3 and without the check,
@@ -103,7 +105,7 @@ result.
 
 ## Pre-commit on the reformat commit
 
-Commits 1 and 2 passed `bb pre-commit`, run by hand because this clone has no hooks installed.
+Commits 1, 2, 4 and 5 passed `bb pre-commit`, run by hand because this clone has no hooks installed.
 
 Commit 3 ran each `bb pre-commit` step separately: `commit-budget` (overridden, with the rationale in
 `MINIFORGE_COMMIT_BUDGET_OVERRIDE`), `poly:check`, `lint:clj`, `fmt:clj`, `fmt:md`, `test:precommit` and
