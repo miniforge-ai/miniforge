@@ -121,12 +121,17 @@ skipped with a warning, and the stale-references gate passed. Some nonzero exits
    `format-test/test-a-link-check-that-fails-denies`: the failed listing, declaration read, changed-files listing and
    link check deny as `:lint-git-unfinished` and `:format-git-unfinished`.
 8. The gate component's 44 test namespaces on the JVM, `*warn-on-reflection*` on: 456 tests, 2113 assertions, 2
-   failures, 0 errors; under Babashka 457 tests, 2115 assertions, 2 failures, 1 error. The failures are
-   `format-test/test-a-formatter-is-given-no-path-text-cannot-name`, whose file name APFS refuses on this machine; the
-   error is a stack overflow under Babashka in `git-change-test`. Neither test changes here. The 13 test namespaces of
-   the miniforge project and phase-software-factory that run these gates, `gate.git-change-integration-test` among
-   them, on the JVM: 75 tests, 283 assertions, 0 failures, 0 errors. No reflection warning names a file this PR
-   changes.
+   failures, 0 errors. Under Babashka, with `gate.git-change-integration-test` as well: 459 tests, 2118 assertions, 2
+   failures, 1 error. Neither result is this PR's, and neither test changes here:
+   1. The 2 failures are the two rows of `format-test/test-a-formatter-is-given-no-path-text-cannot-name`, which fail
+      the same way on this macOS host on main at e6e3eab235: the file named with byte 0xff reads back empty.
+   2. The error is Babashka's alone: its native image refuses to construct a `StackOverflowError` in
+      `git-change-test/test-a-capsule-read-passes-on-an-interrupt-or-error-an-exec-carries`. On the JVM that test
+      passes.
+
+   The 13 test namespaces of the miniforge project and phase-software-factory that run these gates,
+   `gate.git-change-integration-test` among them, on the JVM: 75 tests, 283 assertions, 0 failures, 0 errors. No
+   reflection warning names a file this PR changes.
 9. The new and changed tests at their best warm pass of six on the JVM: 48 ms for
    `git-answer-exits-test/test-answer-argv-gives-exit-1-as-3`, which runs sh; 292 ms for the new project test
    `git-change-integration-test/test-a-base-read-of-a-dot-slash-path-gives-the-file`; 27 ms for
@@ -147,15 +152,17 @@ skipped with a warning, and the stale-references gate passed. Some nonzero exits
 
 ## Size
 
-501 reportable lines from the merge base with main, under the 600-line budget, in seven commits and a merge of main: 124
-(the base search, the regular-file script and the stale-references reads that tell a missing commit or file from a
+563 reportable lines from the merge base with main, under the 600-line budget, in seven commits and merges of main:
+124 (the base search, the regular-file script and the stale-references reads that tell a missing commit or file from a
 failed read), 199 (a read that cannot start or exits outside its answers is noted and denies), 21 (the stale-references
 branch the second commit left unreachable is removed), 128 (a capsule result with no exit code did not start, and base
 reads and stale-references searches no longer take a bare exit 1 as an answer), 48 (a stale-references base read names
-the file as git prints it), 21 (the `:lint` gate's base reads that exit outside their answers, after the merge) and 46
-(a base read takes a file whose name holds a line break). The merge adds no lines to the count. The second changes ten
-lines the first wrote, the fourth changes lines the first and second wrote, the fifth changes lines the first and fourth
-wrote, and the seventh changes lines the fifth wrote.
+the file as git prints it), 21 (the `:lint` gate's base reads that exit outside their answers, after the merge) and 108
+(a base read takes a file whose name holds a line break). In the seventh, the commit hook's stratum lint moved
+`checkout-relative-path?` to layer 1 and `capsule-file-head` and `capsule-file-bytes` to layer 2, and the count takes
+each moved line as removed and added. The merges add no lines to the count. The second commit changes ten lines the
+first wrote, the fourth changes lines the first and second wrote, the fifth changes lines the first and fourth wrote,
+and the seventh changes lines the fifth wrote.
 
 ## Deployment Plan
 
