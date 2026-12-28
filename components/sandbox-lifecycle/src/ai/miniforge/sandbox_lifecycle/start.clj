@@ -33,21 +33,23 @@
        [:producer ref-id] [:policy ref-id]
        [:digest [:and :string [:re #"\A[0-9a-f]{64}\z"]]]]])))
 
-(defn ^{:stratum 0} requested [scope {:keys [event request producer policy digest]} at]
+(defn ^{:stratum 0} requested [scope {:keys [event request producer policy digest]} at recorded]
   (assoc scope "eventId" (str event) "type" "sandbox.requested" "position" 1
-         "producer" producer "occurredAt" at "recordedAt" at
+         "producer" producer "occurredAt" at "recordedAt" recorded
          "payload" {"action" "create" "requestRef" (str request)
                     "policyRevision" policy "intentDigest" digest}))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} create! [ports {:keys [tenant operation] :as facts} now]
+(defn ^{:stratum 1} create! [ports {:keys [tenant operation] :as facts} admitted now]
   (let [scope {"tenantId" (str tenant) "operationId" (str operation) "version" "1.0"}]
-    (service/change! ports scope
-                     (fn [db custody row]
-                       ;; An exact replay must reproduce the first event digest,
-                       ;; even after a transition or retention of only the digest.
-                       (let [prior (get-in row [:ledger/entry :projection])
-                             at (if prior (:requestedAt prior) (str now))
-                             initial {:action "create" :state "admitted" :requestedAt at :changedAt at}]
-                         (audit/save! db custody scope row (requested scope facts at) (or prior initial)))))))
+    (service/change!
+     ports scope
+     (fn [db custody row]
+       (let [{:keys [projection state]} (:ledger/entry row)
+             at (or (some-> admitted str) (:requestedAt projection) (str now))
+             ;; A retry reproduces the signed event even after payload expiry.
+             recorded (if projection (:request-recorded-at state (:requestedAt projection)) (str now))
+             initial {:action "create" :state "admitted" :requestedAt at :changedAt at}]
+         (when (or (nil? projection) (= at (:requestedAt projection)))
+           (audit/save! db custody scope row (requested scope facts at recorded) (or projection initial))))))))

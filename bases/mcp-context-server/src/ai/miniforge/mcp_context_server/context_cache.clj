@@ -90,10 +90,6 @@
   "Alias of `text/glob-matches?`."
   text/glob-matches?)
 
-(def ^{:stratum 0} grep-file
-  "Alias of `text/grep-file`."
-  text/grep-file)
-
 (def ^{:stratum 0} load-cache!
   "Alias of `read-write/load-cache!`."
   read-write/load-cache!)
@@ -128,13 +124,21 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} grep-response
-  "Build MCP response from grep results. Returns formatted matches or
-   a no-matches message when empty."
-  [results]
+  "Build MCP response from a grep's {:matches :total}: the formatted
+   matches, and a line saying how many there were when not all are shown,
+   or a no-matches message when there are none."
+  [{:keys [matches total]}]
   (text-response
-    (if (seq results)
-      (text/format-grep-results results)
-      (msg/t :context/no-grep-matches))))
+    (cond
+      (empty? matches)
+      (msg/t :context/no-grep-matches)
+
+      (< (count matches) total)
+      (str (text/format-grep-results matches) "\n"
+           (msg/t :context/grep-matches-capped {:shown (count matches) :total total}))
+
+      :else
+      (text/format-grep-results matches))))
 
 ;; `handle-submit` (the artifact.edn metadata channel) removed: the artifact is
 ;; the worktree/container diff (promotion); the curator derives the summary.
@@ -242,6 +246,6 @@
   "Handler for context_grep MCP tool."
   [params]
   (grep-response
-    (search/grep-with-fallback (get params "pattern")
-                        (get params "path")
-                        (get params "glob"))))
+    (search/grep-with-union (get params "pattern")
+                            (get params "path")
+                            (get params "glob"))))

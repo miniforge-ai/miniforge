@@ -69,6 +69,15 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} provision-input!
+  "For the trusted issuer under the live authorization fence. Resolve
+   the original environment identifiers and request by operation ID.
+   Never return these fields to clients or use them as a grant."
+  [db context id]
+  (if (and (uuid? id) (context? context) (= :human (get-in context [:principal :principal/kind])))
+    (with-store! db #(lookup/provision-input! % context id))
+    (registry/refusal :invalid-input :invalid)))
+
 (defn ^{:stratum 1} readable-create?
   "Recheck operation read access for the current authenticated principal.
    Hold the scope fence through delivery. Authorize event contents separately."
@@ -132,6 +141,15 @@
   (if (m/validate [:tuple authority/Ports authority/Prepared fn? fn? fn?]
                   [ports prepared inspect! start! observe!])
     (with-store! ports #(dispatch/commit! (assoc ports :ledger %) prepared inspect! start! observe!))
+    (registry/refusal :invalid-input :invalid)))
+
+(defn ^{:stratum 1} recover-acquisition!
+  "Trusted controller recovery only. Supply the protected tenant, operation
+   and configured provider target. Use an independent read-only probe.
+   Never expose the receipt to a client or infer present access from it."
+  [ports locator probe!]
+  (if (m/validate [:tuple authority/Ports authority/Locator fn?] [ports locator probe!])
+    (with-store! ports #(dispatch/recover! (assoc ports :ledger %) locator probe!))
     (registry/refusal :invalid-input :invalid)))
 
 (defn ^{:stratum 1} reconcile-provision!

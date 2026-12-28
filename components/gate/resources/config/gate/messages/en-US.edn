@@ -59,6 +59,10 @@
   :lint/failed
   "The repository's {linter} check (`{command}`) failed on files this change touches. Fix every finding in its output:\n{output}"
 
+  ;; Lint gate — a declared linter fails the same way on the base commit, so no edit to the change repairs it
+  :lint/cannot-run
+  "The repository's {linter} check (`{command}`) cannot run here. It fails the same way on the base commit, and its output names none of the files it was given.\n{output}"
+
   ;; Lint gate — a declared linter outlived its deadline
   :lint/timed-out
   "The repository's {linter} check (`{command}`) did not finish within {timeout-ms} ms and was stopped.\n{output}"
