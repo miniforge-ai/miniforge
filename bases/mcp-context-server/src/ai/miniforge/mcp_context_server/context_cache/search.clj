@@ -64,10 +64,13 @@
    compiles: ripgrep reads some patterns Java rejects, such as
    `(?P<name>...)`, and compiling is the only way Java offers to tell. It
    must hold no POSIX class such as `[:digit:]`, which ripgrep reads inside
-   a bracket and Java reads as the characters it is spelled with."
+   a bracket and Java reads as the characters it is spelled with. It must
+   not turn on case-insensitive matching, as `(?i)` and `(?mi:...)` do:
+   Java folds `İ` and `ı` to `i`, and ripgrep folds neither."
   [pattern-str]
   (and (string? pattern-str)
        (not (re-find #"\[:\^?[a-z]+:\]" pattern-str))
+       (not (re-find #"\(\?[a-zA-Z]*i" pattern-str))
        (try
          (some? (text/compile-pattern pattern-str))
          (catch java.util.regex.PatternSyntaxException _e false))))

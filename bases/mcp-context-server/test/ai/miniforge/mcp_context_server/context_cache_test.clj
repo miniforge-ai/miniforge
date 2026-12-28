@@ -284,6 +284,11 @@
    place of a line."
   "(:task/key m)\u0000\n")
 
+(def ^{:stratum 0} dotted-and-dotless-i
+  "Lines `i`, `İ` and `ı`. Java's case-insensitive matching folds the last
+   two to `i`; ripgrep's folds neither."
+  "i\n\u0130\n\u0131\n")
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} nested-reader-file
@@ -710,6 +715,19 @@
             (is (contains? (:files @cache/cache-state) reader-file)
                 "the first search cached the file")
             (is (= expected (grep-lines args)))))))))
+
+(deftest ^{:stratum 2} handle-context-grep-repeats-a-case-insensitive-pattern-test
+  (testing "given (?i) and lines Java folds to i and ripgrep does not → a repeated search finds only i"
+    (cache/reset-state!)
+    (with-source-root
+      (fn [dir]
+        (let [args     {"pattern" "(?i)^i$"}
+              expected [(first-line-match reader-file "i")]]
+          (spit-file dir reader-file dotted-and-dotless-i)
+          (is (= expected (grep-lines args)))
+          (is (contains? (:files @cache/cache-state) reader-file)
+              "the first search cached the file")
+          (is (= expected (grep-lines args))))))))
 
 (deftest ^{:stratum 2} handle-context-grep-finds-a-line-on-disk-and-in-the-cache-test
   (doseq [[file content pattern] cache-and-disk-cases]

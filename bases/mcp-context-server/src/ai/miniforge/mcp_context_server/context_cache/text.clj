@@ -58,10 +58,10 @@
     (boolean (re-matches regex path))))
 
 (defn ^{:stratum 0} compile-pattern
-  "`pattern-str` as a Java regex whose classes and case-insensitive
-   matching cover Unicode, as ripgrep's do: `\\d` matches any decimal
-   digit, not only 0-9. Throws PatternSyntaxException when Java cannot
-   compile it."
+  "`pattern-str` as a Java regex whose classes cover Unicode, as ripgrep's
+   do: `\\d` matches any decimal digit, not only 0-9. Its case-insensitive
+   matching folds some letters ripgrep's does not, such as `İ` and `ı`.
+   Throws PatternSyntaxException when Java cannot compile it."
   [pattern-str]
   (java.util.regex.Pattern/compile pattern-str java.util.regex.Pattern/UNICODE_CHARACTER_CLASS))
 
