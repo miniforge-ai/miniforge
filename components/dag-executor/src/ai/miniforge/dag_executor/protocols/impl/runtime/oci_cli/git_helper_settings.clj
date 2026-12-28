@@ -45,7 +45,8 @@
    :cpus               "0.5"
    :pids-limit         256
    :start-timeout-ms   120000
-   :version-timeout-ms 30000})
+   :version-timeout-ms 30000
+   :prepare-timeout-ms 120000})
 
 (def ^{:stratum 0} Settings
   "The helper's settings."
@@ -59,7 +60,8 @@
    [:cpus [:re #"^[0-9]+(?:\.[0-9]+)?$"]]
    [:pids-limit pos-int?]
    [:start-timeout-ms pos-int?]
-   [:version-timeout-ms pos-int?]])
+   [:version-timeout-ms pos-int?]
+   [:prepare-timeout-ms pos-int?]])
 
 (defn ^{:stratum 0} tmpfs-options
   "The options of the helper's /tmp tmpfs for runtime KIND. noexec:

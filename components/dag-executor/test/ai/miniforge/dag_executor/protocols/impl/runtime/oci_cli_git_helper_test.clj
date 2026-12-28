@@ -241,6 +241,46 @@
                      (git-helper/start! descriptor helper-settings/default-settings helper digest 90000)))
         (is (= [:network [:remove "a1"] [:remove-network "c1-git-net"]] @calls))))))
 
+(deftest ^{:stratum 1} test-an-interrupt-during-the-preflight-is-thrown
+  (testing "given an interrupt while Podman `info` or the image's preparation runs, whose runtime command fails with
+            the interrupt set → InterruptedException with the interrupt set, and no network or container is made"
+    (doseq [[case facts prepare] [["info" (fn [_] (.interrupt (Thread/currentThread)) nil)
+                                   (fn [_ _] (result/ok {:digest digest}))]
+                                  ["image" (fn [_] qualified-facts)
+                                   (fn [_ _] (.interrupt (Thread/currentThread)) (result/err :stopped "stopped"))]]]
+      (let [calls (atom [])]
+        (with-redefs [network/runtime-facts     facts
+                      git-helper/prepare-image! prepare
+                      network/create-network!   (fn [& _] (swap! calls conj :network) (result/ok {}))]
+          (let [[r thrown]   (try+ [(git-helper/launch! descriptor "c1" "a1" 90000 nil)]
+                                   (catch Object _ [nil (:throwable &throw-context)]))
+                interrupted? (Thread/interrupted)]
+            (is (instance? InterruptedException thrown) case)
+            (is (true? interrupted?) case)
+            (is (nil? r) case)
+            (is (= [] @calls) case)))))))
+
+(deftest ^{:stratum 1} test-an-image-preparation-past-its-bound-fails-and-is-stopped
+  (testing "given an image build that does not finish within :prepare-timeout-ms → :timeout naming the image, the
+            build is interrupted, and no network or container is made"
+    (let [stopped (promise)
+          calls   (atom [])]
+      (with-redefs [network/runtime-facts             (fn [_] qualified-facts)
+                    oci-img/ensure-image!             (fn [& _] (try+ (Thread/sleep 3000) (result/ok {})
+                                                                      (catch InterruptedException _
+                                                                        (deliver stopped true)
+                                                                        (result/err :stopped "stopped"))))
+                    oci-img/resolve-image-digest!     (fn [& _] digest)
+                    network/create-network!           (fn [& _] (swap! calls conj :network) (result/ok {}))
+                    oci-run/run-runtime-timed         (fn [& _] (swap! calls conj :run) {:exit 125 :err "no"})
+                    oci-ctr/remove-attempt-containers (fn [& _] (result/ok {:released? true}))
+                    network/remove-network!           (fn [& _] (result/ok {:released? true}))]
+        (let [r (git-helper/launch! descriptor "c1" "a1" 90000 {:prepare-timeout-ms 50})]
+          (is (= :timeout (get-in r [:error :code])))
+          (is (str/includes? (str (get-in r [:error :message])) (images/image :git-helper)))
+          (is (true? (deref stopped 5000 false)))
+          (is (= [] @calls)))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-an-interrupt-during-the-launch-removes-the-helper-and-throws
@@ -296,6 +336,41 @@
         (is (= "run boom" (ex-message thrown)) case)
         (is (= 1 (count (.getSuppressed ^Throwable thrown))) case)
         (is (= 1 removals) case)))))
+
+(deftest ^{:stratum 2} test-an-interrupt-during-a-failed-launchs-removal-is-thrown
+  (testing "given a git older than the floor, and an interrupt while the removal runs → InterruptedException with the
+            interrupt set, and a removal that does not finish suppressed on it; one removal"
+    (doseq [[case removal suppressed] [["finishes" (result/ok {:released? true}) 0]
+                                       ["leaves the container" (result/ok {:released? false}) 1]]]
+      (let [caller (Thread/currentThread)
+            {:keys [result thrown interrupted? removals]}
+            (start-with {:run    (constantly {:exit 0 :out "" :err ""})
+                         :exec   (constantly (version-result "git version 2.43.7\n" 0))
+                         :remove #(do (.interrupt caller) removal)})]
+        (is (instance? InterruptedException thrown) case)
+        (is (true? interrupted?) case)
+        (is (nil? result) case)
+        (is (= suppressed (count (some-> ^Throwable thrown .getSuppressed))) case)
+        (is (= 1 removals) case)))))
+
+(deftest ^{:stratum 2} test-an-error-the-removal-throws-ends-the-launch
+  (testing "given a git older than the floor, and a removal that throws an Error → that Error; one removal"
+    (let [{:keys [result thrown removals]}
+          (start-with {:run    (constantly {:exit 0 :out "" :err ""})
+                       :exec   (constantly (version-result "git version 2.43.7\n" 0))
+                       :remove #(throw (AssertionError. "removal error"))})]
+      (is (instance? AssertionError thrown))
+      (is (nil? result))
+      (is (= 1 removals))))
+  (testing "given a run that throws, and a removal that throws an Error → that Error, with the run's exception
+            suppressed on it"
+    (let [{:keys [thrown removals]}
+          (start-with {:run    #(throw (IllegalStateException. "run boom"))
+                       :exec   (constantly (version-result "" 0))
+                       :remove #(throw (AssertionError. "removal error"))})]
+      (is (instance? AssertionError thrown))
+      (is (= ["run boom"] (map ex-message (some-> ^Throwable thrown .getSuppressed))))
+      (is (= 1 removals)))))
 
 (deftest ^{:stratum 2} test-a-launch-starts-the-helper-and-checks-its-git
   (testing "given a git that checks bundles → network, run, version check; ok with the helper"

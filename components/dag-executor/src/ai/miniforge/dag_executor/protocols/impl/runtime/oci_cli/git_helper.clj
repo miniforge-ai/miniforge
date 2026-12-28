@@ -48,6 +48,7 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process :as process]
    [ai.miniforge.dag-executor.protocols.impl.runtime.registry :as registry]
    [ai.miniforge.dag-executor.result :as result]
+   [ai.miniforge.resource-cleanup.interface :as cleanup]
    [ai.miniforge.response.interface :as response]
    [clojure.string :as str]
    [slingshot.slingshot :refer [try+]]))
@@ -67,6 +68,18 @@
     {:container container-name
      :network   (network/network-name-for container-name)
      :attempt   attempt}))
+
+(defn ^{:stratum 0} interrupted
+  "An InterruptedException naming HELPER when this thread has an interrupt
+   pending, else nil. The flag stays set."
+  [helper]
+  (when (.isInterrupted (Thread/currentThread))
+    (InterruptedException. (messages/t :oci/git-helper-interrupted {:name (:container helper)}))))
+
+(defn ^{:stratum 0} not-error?
+  "True when THROWN, what a try+ caught, is not a java.lang.Error."
+  [thrown]
+  (not (instance? Error thrown)))
 
 (defn ^{:stratum 0} version-refusal
   "nil when VERSION-RESULT, the exec result of the helper's
@@ -112,6 +125,36 @@
                                     {:name (:container helper) :network (:network helper)})}
       thrown       (assoc :thrown (str thrown))
       (nil? thrown) (assoc :result value))))
+
+(defn ^{:stratum 0} prepare-image!
+  "The helper's image, SETTINGS' :image-key, built when missing and never
+   pulled (`image/ensure-image!`), and its digest resolved, within
+   :prepare-timeout-ms (`acquisition/with-acquisition-timeout`): past it
+   the step running is interrupted, which stops its runtime command, and
+   the result is a :timeout failure naming the image. An image a build
+   finishes after that is left, as one built in time is. An interrupt of
+   this thread while it waits is thrown as InterruptedException with the
+   flag set, and the step then running goes on until it ends. Ok data:
+   {:digest digest}."
+  [descriptor {:keys [image-key prepare-timeout-ms]}]
+  (let [image-ref (images/image image-key)
+        r         (try+
+                    (acquisition/with-acquisition-timeout
+                      prepare-timeout-ms
+                      #(result/and-then
+                        (image/ensure-image! descriptor image-key)
+                        (fn [_]
+                          (if-let [digest (image/resolve-image-digest! descriptor image-ref)]
+                            (result/ok {:digest digest})
+                            (result/err :git-helper/image-not-local
+                                        (messages/t :oci/git-helper-image-not-local {:image image-ref})))))
+                      (constantly nil))
+                    (catch InterruptedException _ (cleanup/propagate! (:throwable &throw-context))))]
+    (if (= :timeout (get-in r [:error :code]))
+      (result/err :timeout
+                  (messages/t :oci/git-helper-prepare-timeout {:image image-ref :ms prepare-timeout-ms})
+                  {:timeout-ms prepare-timeout-ms :image image-ref})
+      r)))
 
 (defn ^{:stratum 0} remove!
   "Removes HELPER's container, and any other helper container left of its
@@ -175,9 +218,13 @@
    with no interrupt pending, what was made is removed (`remove!`), once
    and out of reach of an interrupt, and then a failure is returned, a
    throw rethrown, and a pending interrupt (a runtime command answers one
-   with exit 130 and sets it again) thrown as InterruptedException. A
-   removal that does not finish (`removal-problem`) goes in the failure's
-   data as :git-helper/removal, or on the throw as a suppressed exception."
+   with exit 130 and sets it again), one that came during the removal
+   included, thrown as InterruptedException. A removal that does not
+   finish (`removal-problem`) goes in the failure's data as
+   :git-helper/removal, or on the throw as a suppressed exception, as a
+   removal that throws does (`cleanup/after-failure!`). An Error or
+   interrupt is thrown first: an Error the removal throws after a failure
+   or a throw that is neither is thrown, with that one suppressed on it."
   [descriptor settings helper digest time-limit-ms]
   (let [kind    (descriptor/kind descriptor)
         outcome (try+
@@ -200,20 +247,28 @@
                                                                 (System/nanoTime)))
                                   (result/ok helper)))})
                   (catch Object _ {:thrown (:throwable &throw-context)}))
-        thrown  (or (:thrown outcome)
-                    (when (.isInterrupted (Thread/currentThread))
-                      (InterruptedException. (messages/t :oci/git-helper-interrupted {:name (:container helper)}))))]
-    (if (and (nil? thrown) (result/ok? (:value outcome)))
+        thrown  (or (:thrown outcome) (interrupted helper))
+        undo!   #(acquisition/without-interrupt (fn [] (remove! descriptor helper)))
+        ;; What a removal outcome did not finish, as a throwable to suppress.
+        failure (fn [removal problem] (or (:thrown removal) (ex-info (:message problem) problem)))]
+    (cond
+      (and (nil? thrown) (result/ok? (:value outcome)))
       (:value outcome)
-      (let [removal (try+ {:value (acquisition/without-interrupt #(remove! descriptor helper))}
-                          (catch Object _ {:thrown (:throwable &throw-context)}))
+
+      thrown
+      (cleanup/after-failure! thrown #(let [removal {:value (undo!)}]
+                                        (when-let [problem (removal-problem helper removal)]
+                                          (throw (failure removal problem)))))
+
+      :else
+      ;; An Error the removal throws is not caught: it ends the launch.
+      (let [removal (try+ {:value (undo!)}
+                          (catch not-error? _ {:thrown (:throwable &throw-context)}))
             problem (removal-problem helper removal)]
-        (cond
-          (and thrown problem)
-          (throw (doto ^Throwable thrown (.addSuppressed (or (:thrown removal) (ex-info (:message problem) problem)))))
-          thrown  (throw thrown)
-          problem (assoc-in (:value outcome) [:error :data :git-helper/removal] problem)
-          :else   (:value outcome))))))
+        (if-let [late (interrupted helper)]
+          (cleanup/after-failure! late #(when problem (throw (failure removal problem))))
+          (cond-> (:value outcome)
+            problem (assoc-in [:error :data :git-helper/removal] problem)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -224,28 +279,26 @@
    settings' uid must not be the capsule's, a runtime that passes options
    to make the helper's network isolated must be qualified for them on
    every fact the registry names (`network/check-isolated` on its
-   `network/runtime-facts`), the image is built
-   when missing and never pulled (`image/ensure-image!`), its digest
-   resolved and the plan gated (`gate-refusal`). Ok data: the helper
-   (`helper-for`)."
+   `network/runtime-facts`), the image is built when missing, never
+   pulled, and its digest resolved, in bounded time (`prepare-image!`),
+   and the plan gated (`gate-refusal`). An interrupt pending after the
+   runtime check or the image's preparation, whose runtime commands fail
+   when one stops them, is thrown as InterruptedException instead of
+   their failure. Ok data: the helper (`helper-for`)."
   [descriptor capsule-name attempt time-limit-ms packaged]
   (result/and-then
    (helper-settings/settings packaged)
    (fn [s]
-     (let [kind      (descriptor/kind descriptor)
-           image-key (:image-key s)]
+     (let [kind     (descriptor/kind descriptor)
+           helper   (helper-for capsule-name attempt)
+           settled  (fn [r] (if-let [late (interrupted helper)] (throw late) r))]
        (or (when (= (registry/default kind :uid) (:uid s))
              (result/err :git-helper/shared-uid (messages/t :oci/git-helper-shared-uid {:uid (:uid s)})))
            (when (registry/flag kind :isolated-network-create)
-             (let [qualified (network/check-isolated descriptor (network/runtime-facts descriptor))]
+             (let [qualified (settled (network/check-isolated descriptor (network/runtime-facts descriptor)))]
                (when (result/err? qualified) qualified)))
            (result/and-then
-            (image/ensure-image! descriptor image-key)
-            (fn [_]
-              (let [image-ref (images/image image-key)
-                    digest    (image/resolve-image-digest! descriptor image-ref)]
-                (if (nil? digest)
-                  (result/err :git-helper/image-not-local
-                              (messages/t :oci/git-helper-image-not-local {:image image-ref}))
-                  (or (gate-refusal descriptor digest (launch/keep-alive-command time-limit-ms))
-                      (start! descriptor s (helper-for capsule-name attempt) digest time-limit-ms)))))))))))
+            (settled (prepare-image! descriptor s))
+            (fn [{:keys [digest]}]
+              (or (gate-refusal descriptor digest (launch/keep-alive-command time-limit-ms))
+                  (start! descriptor s helper digest time-limit-ms)))))))))
