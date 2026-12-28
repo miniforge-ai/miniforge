@@ -33,7 +33,8 @@
    the same way on the base commit and names none of its files: it cannot
    run here (`cannot-run-kind`)."
   (:require [ai.miniforge.gate.messages :as messages]
-            [clojure.string :as str]))
+            [clojure.string :as str])
+  (:import (java.util.regex Pattern)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -101,9 +102,12 @@
   "LINE of a failed run as runs in two directories compare it: without
    any of DIRS, the names of the directory its run happened in, and
    without any UUID. Both change from run to run and say nothing about
-   why it failed."
+   why it failed. A name is taken out where a path names that directory,
+   not where a longer name starts with it: `/ws/app-tools`, a directory
+   beside `/ws/app`, is another one, and both runs print it alike."
   [dirs line]
-  (str/replace (reduce (fn [text dir] (str/replace text dir "")) line dirs) uuid-text ""))
+  (let [without #(str/replace %1 (re-pattern (str (Pattern/quote %2) "(?![\\w-])")) "")]
+    (str/replace (reduce without line dirs) uuid-text "")))
 
 (def ^{:stratum 1} cannot-run-kind
   "`lint-kind` for a linter that cannot run here: its run exits non-zero

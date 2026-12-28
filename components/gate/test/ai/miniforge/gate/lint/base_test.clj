@@ -221,6 +221,13 @@
     (testing "given a checkout at the root, whose run prints paths from there → unfinished"
       (let [at-root (assoc failed-run :out (task-failure "" "6d458d64-97ee-4b84-aae5-7a31a715d1df"))]
         (is (seq (:check/unfinished (first (:entries (compare-runs at-root (original base-tree) :checkout "/"))))))))
+    (doseq [[given ending] [["the end of a line" ""] ["a period" "."] ["a quote" "\""]]]
+      (testing (str "given each run's directory before " given " → unfinished")
+        (let [named #(assoc failed-run :out (str "cannot start in " % ending))]
+          (is (seq (:check/unfinished (first (:entries (compare-runs (named head-dir) (named base-tree))))))))))
+    (testing "given both runs naming a directory beside the checkout, whose name starts with the checkout's → unfinished"
+      (let [beside (assoc failed-run :out (str "cannot run " head-dir "-tools/bin/clj-kondo"))]
+        (is (seq (:check/unfinished (first (:entries (compare-runs beside beside))))))))
     (testing "given a base failure in a task file elsewhere in its tree → the plain error"
       (is (= [(plain-error head)]
              (:entries (compare-runs head (original (str base-tree "/vendor")))))))))

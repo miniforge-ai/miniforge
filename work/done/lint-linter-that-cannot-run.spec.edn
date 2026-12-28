@@ -56,7 +56,9 @@
   was given it, without a `/` at its end, and, for a run on the host, as
   its real path: a program told where it runs gets the path with
   relative parts and symbolic links resolved. A relative name and the
-  root are never taken out. Nothing else is left out.
+  root are never taken out. A name is taken out where a path names the
+  directory, not where a longer name starts with it. Nothing else is
+  left out.
 
   Two failures that print different lines need not share a cause. The
   change may break the linter's configuration on a host where the base

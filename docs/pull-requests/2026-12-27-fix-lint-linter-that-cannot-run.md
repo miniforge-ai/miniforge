@@ -44,7 +44,7 @@ wrapper started and then exited non-zero, because the tool behind it is missing,
 2. `lint/finding.clj`:
    1. `cannot-run-kind` is `lint-kind` with `:exited` worded by `:lint/cannot-run` and counted as unfinished.
    2. `failure-key` reads a failure line without its run's directory, under each name `run-dirs` gives, and without any
-      UUID.
+      UUID. A name is taken out where a path names the directory, not where a longer name starts with it.
    3. `positioned-key` holds the finding match that `line-key` used to do itself.
 3. `messages/en-US.edn`: the new `:lint/cannot-run`.
 4. `base_test.clj` and `check_test.clj`: new tests, listed under Testing Plan.
@@ -68,12 +68,15 @@ The operator then repairs the host, and does not read the linter's output as fin
    path under `/var`, a link to `/private/var`. A relative name is never taken out of a line: `.` would take out every
    period. Nor is the root, which would take out every `/`. A name given with a `/` at its end loses it first, or the
    path after it would lose the `/` it starts with.
-4. Digits are not left out. A digit may be part of a name: `cannot load version2/interface` is not the base's
+4. A name is taken out only when no letter, digit, `_` or `-` follows it. `/ws/app-tools` is a directory beside
+   `/ws/app`, and both runs print it alike. Taken out of the head run's line alone, `/ws/app` would leave lines that
+   no longer match.
+5. Digits are not left out. A digit may be part of a name: `cannot load version2/interface` is not the base's
    `cannot load version1/interface`. `repository-outcome` compares a repository-wide linter's lines the same way.
 
 ## Testing Plan
 
-1. `base-test`, `check-test` and `finding-test` pass: 45 tests, 177 assertions. The new tests cover these cases:
+1. `base-test`, `check-test` and `finding-test` pass: 45 tests, 181 assertions. The new tests cover these cases:
    1. The same failure at head and base gives one error with `:check/unfinished`. Its message holds the linter's
       output and its reason does not.
    2. A base run that prints another line, differs only in a digit, prints nothing, exits 0, timed out or was ended by
@@ -84,10 +87,12 @@ The operator then repairs the host, and does not read the linter's output as fin
    5. So does a head run whose checkout is named `.` or by a symbolic link, and which prints the real path. With a
       checkout named `.`, lines that differ in a period give the plain error.
    6. So does a checkout named with a `/` at its end, and one at the root.
-   7. A run that names one of its files, on either stream and with or without `./`, gets no base run and no export.
-   8. One linter that cannot run and one with a new finding give both errors. Only the first is unfinished.
-   9. Through the registered gate, with the base's listing of the file or the export timing out: the one error is
-      `:lint-git-unfinished`. The same holds for two edited files when the listing of one times out.
+   7. So does a directory printed at the end of a line, before a period or before a quote. So do two runs that both
+      name a directory beside the checkout whose name starts with the checkout's.
+   8. A run that names one of its files, on either stream and with or without `./`, gets no base run and no export.
+   9. One linter that cannot run and one with a new finding give both errors. Only the first is unfinished.
+   10. Through the registered gate, with the base's listing of the file or the export timing out: the one error is
+       `:lint-git-unfinished`. The same holds for two edited files when the listing of one times out.
 2. Mutants, each caught by a failing test:
    1. `failure-key` keeps UUIDs.
    2. `failure-key` keeps the directory.
@@ -100,6 +105,8 @@ The operator then repairs the host, and does not read the linter's output as fin
    9. `run-dirs` keeps the `/` at the end of a name.
    10. `run-dirs` takes the root as a name.
    11. `outcome` takes a shared failure as its result after a failed read.
+   12. `failure-key` takes a name out of a longer name that starts with it.
+   13. `failure-key` reads a period after a name as part of a longer name.
 3. The real gate, run on this branch's worktree on a Linux host with clj-kondo taken off `PATH`:
    1. With this change, the `:clj-kondo` error carries `:check/unfinished`, for the worktree's full path and for `.`.
    2. With `failure-key` returning each line unchanged, the same run gave an error without it.
