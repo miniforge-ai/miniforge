@@ -107,6 +107,11 @@
    of the cancelling interrupt, which can still land after the body
    returns: `without-interrupt`) to release what it acquired.
 
+   An interrupt of the calling thread while it waits ends the wait as the
+   deadline does: the body is cancelled, a result it still returns goes to
+   `abandon!`, as does one it returned just then, and the caller gets the
+   InterruptedException with its interrupt flag set again.
+
    `timeout-ms` of `nil` or `<= 0` disables the timeout (tests that
    pre-mock the executor wholesale rely on this escape hatch).
 
@@ -130,7 +135,13 @@
                   (when-not (compare-and-set! state :running :finished)
                     (without-interrupt #(abandon! r)))
                   {::ok r}))
-          deref-result (deref fut timeout-ms ::timeout)]
+          deref-result (try+ (deref fut timeout-ms ::timeout)
+                             (catch InterruptedException _
+                               (if (compare-and-set! state :running :abandoned)
+                                 (future-cancel fut)
+                                 (without-interrupt #(abandon! (::ok @fut))))
+                               (.interrupt (Thread/currentThread))
+                               (throw (:throwable &throw-context))))]
       (cond
         (not= ::timeout deref-result)
         (::ok deref-result)
