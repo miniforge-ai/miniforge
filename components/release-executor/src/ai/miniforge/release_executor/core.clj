@@ -513,7 +513,9 @@
    host-mode release that opens a PR fails here when origin's URL names
    none, and a release that reads origin fails when its
    :target-repository is set and is not that one, ignoring case, so gh
-   never starts against another.
+   never starts against another. A sandbox release with a
+   :target-repository fails too: only the host's gh PR commands run
+   against :pr-repository.
 
    A token that is an anomaly, as the release phase gives a refused one,
    fails the release with its text and its :type, else the anomaly's own
@@ -552,6 +554,9 @@
 
         (and (:host-mode? state) (:create-pr? state) (nil? repository))
         (fail state :pr-repository-unknown (msg/t :scope/origin-repository-unknown))
+
+        (and target (not (:host-mode? state)))
+        (fail state :pr-repository-unpinned (msg/t :scope/target-repository-sandbox {:target target}))
 
         (and target (not= (str/lower-case target) (str/lower-case (str repository))))
         (fail state :pr-repository-differs (msg/t :scope/target-repository-differs

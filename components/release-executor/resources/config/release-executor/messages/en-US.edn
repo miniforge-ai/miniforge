@@ -25,6 +25,7 @@
   ;; repository: host-mode gh runs only against origin's
   :scope/origin-repository-unknown "origin's URL names no <host>/<owner>/<repo> gh can run against (an SSH address must be on github.com), so no PR is opened; an https origin such as https://github.com/<owner>/<repo>.git works"
   :scope/target-repository-differs "the release is for {target}, but origin is {origin}, the only repository gh runs against, so no PR is opened"
+  :scope/target-repository-sandbox "the release is for {target}, which only a host release checks against origin, so no PR is opened"
 
   ;; pr creation
   :pr/create-unconfirmed "gh pr create reported success but printed no PR URL — cannot confirm a PR was opened (output: {output})"
@@ -48,6 +49,7 @@
   :push/probe-destination-differs "origin pushes somewhere other than its single fetch URL, so git ls-remote cannot confirm the push"
   :pr/unresolved "Whether a PR was opened for branch {branch} is unknown and GitHub could not confirm it: {detail}"
   :pr/recorded-not-found "A PR for branch {branch} is recorded as opened, but GitHub lists none"
+  :pr/recorded-elsewhere "A PR for branch {branch} is recorded as opened at {pr-url}, which is not in {repository}, the repository gh runs against, so it is not reused"
 
   ;; release branch
   :branch/diverged "Release branch {branch} already exists and does not contain HEAD; not reusing it"

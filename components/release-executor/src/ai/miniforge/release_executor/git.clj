@@ -1055,8 +1055,11 @@
                                        {:pr-url nil :pr-number nil}))
 
                (pr-already-exists? (get result :err ""))
+               ;; gh pr view reads a selector of digits as a PR number, so such
+               ;; a branch is looked up by name instead.
                (reuse-existing-pr! worktree-path
-                                   {:head-branch head-branch :head head :repository head-repository :base base
+                                   {:head-branch (or head-branch (when (re-matches #"\d+" (str branch)) branch))
+                                    :head head :repository head-repository :base base
                                     :pr-repository repository
                                     :selector (when (and repository head) (view-selector repository head))}
                                    github-token)

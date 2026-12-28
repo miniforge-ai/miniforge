@@ -27,11 +27,22 @@
    [ai.miniforge.release-executor.effects :as effects]
    [ai.miniforge.release-executor.git :as git]
    [ai.miniforge.release-executor.messages :as msg]
+   [ai.miniforge.release-executor.push-auth :as push-auth]
    [ai.miniforge.release-executor.result :as result]
    [ai.miniforge.release-executor.sandbox :as sandbox]
    [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} url-names-repository?
+  "True when PR-URL, https://<host>/<owner>/<repo>/pull/<n>, is a PR in
+   REPOSITORY, `<host>/<owner>/<repo>` (`push-auth/url-repository`),
+   ignoring case as GitHub does."
+  [repository pr-url]
+  (let [named (some-> (re-matches #"(https://[^/]+/[^/]+/[^/]+)/pull/\d+/?" (str pr-url))
+                      second
+                      push-auth/url-repository)]
+    (boolean (and named (.equalsIgnoreCase ^String named (str repository))))))
 
 (defn ^{:stratum 0} with-provenance
   "Prepend the provenance frontmatter to a PR body. Idempotent: a body that
@@ -59,7 +70,9 @@
    With a run id, opening the PR is an effect transaction keyed on the run
    and the branch (see effects). A creation an earlier attempt left
    mid-effect is settled by the lookup: a listed PR is judged as above,
-   none means it never opened and it is opened now. (GitHub keeps one open
+   none means it never opened and it is opened now. On the host, a PR the
+   record names outside :pr-repository fails the release instead of being
+   reused: its number names another PR in that repository. (GitHub keeps one open
    PR per head branch, and create-pr! reuses it on \"already exists\", so
    a lookup that lags a real creation cannot produce a second PR.)"
   [state]
@@ -88,6 +101,14 @@
                        (and (= "MERGED" (:pr-state pr)) (not= commit-sha (:pr-head-sha pr)))
                        (core/fail state :pr-merged (msg/t :pr/merged-other {:branch branch
                                                                        :pr-url (:pr-url pr)}))))
+          ;; A PR an earlier attempt recorded outside the repository host
+          ;; gh commands run against: its number names another PR there.
+          elsewhere (fn [pr]
+                      (when (and host-mode? (:pr-repository state)
+                                 (not (url-names-repository? (:pr-repository state) (:pr-url pr))))
+                        (core/fail state :pr-repository-differs
+                                   (msg/t :pr/recorded-elsewhere {:branch branch :pr-url (:pr-url pr)
+                                                                  :repository (:pr-repository state)}))))
           reuse    (fn [pr] (assoc state
                                    :pr-number  (:pr-number pr)
                                    :pr-url     (:pr-url pr)
@@ -139,7 +160,7 @@
             (and (= :done outcome) (:pr/url observed))
             (let [pr {:pr-number (:pr/number observed) :pr-url (:pr/url observed)
                       :pr-state (:pr/state observed) :pr-head-sha (:pr/head-sha observed)}]
-              (or (refusal pr) (reuse pr)))
+              (or (elsewhere pr) (refusal pr) (reuse pr)))
 
             ;; Recorded as opened, yet nothing names the PR: do not claim it.
             (= :done outcome)

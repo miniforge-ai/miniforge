@@ -21,10 +21,13 @@
    whatever other remotes the worktree has (`push-auth/url-repository`,
    `core/step-scope-github-token`, git.clj's gh calls)."
   (:require
+   [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.release-executor.core :as core]
+   [ai.miniforge.release-executor.effects :as effects]
    [ai.miniforge.release-executor.git :as git]
    [ai.miniforge.release-executor.pipeline :as pipeline]
    [ai.miniforge.release-executor.push-auth :as push-auth]
+   [ai.miniforge.release-executor.sandbox :as sandbox]
    [ai.miniforge.release-executor.shell :as shell]
    [clojure.test :refer [deftest is testing]]))
 
@@ -78,7 +81,8 @@
             ssh.github.com read as github.com"
     (doseq [[url repository] [["https://github.com/me/r.git" "github.com/me/r"] ["git@github.com:me/r.git" "github.com/me/r"]
                               ["github.com:me/r" "github.com/me/r"] ["ssh://git@ssh.github.com:443/me/r.git" "github.com/me/r"]
-                              ["https://tenant.ghe.com/me/r/" "tenant.ghe.com/me/r"]]]
+                              ["https://tenant.ghe.com/me/r/" "tenant.ghe.com/me/r"]
+                              ["https://github.com/me_emu/r.git" "github.com/me_emu/r"]]]
       (is (= repository (push-auth/url-repository url)) url)))
   (testing "given a local path, an SSH address off github.com, a path that is not <owner>/<repo>, a query, or a
             remote-helper address → nil"
@@ -91,12 +95,13 @@
 
 (defn- ^{:stratum 1} create-existing
   "git/create-pr! against origin's repository, with PR-OPTS merged in, from
-   a worktree on feat/x pushing to PUSH-URL, where gh reports the PR exists
-   and its lookup prints LOOKED-UP. Returns the result and each [argv opts]
-   gh ran with."
-  [push-url pr-opts looked-up]
+   a worktree on feat/x, or on BRANCH when given, pushing to PUSH-URL,
+   where gh reports the PR exists and its lookup prints LOOKED-UP. Returns
+   the result and each [argv opts] gh ran with."
+  [push-url pr-opts looked-up & [branch]]
   (let [calls (atom [])
-        git   (on-feat-x push-url)]
+        git   (cond-> (on-feat-x push-url)
+                branch (assoc ["git" "branch" "--show-current"] (str branch "\n")))]
     (with-redefs [shell/run-bounded (fn [argv opts]
                                       (cond
                                         (= "git" (first argv)) {:exit 0 :out (get git argv "") :err ""}
@@ -130,6 +135,56 @@
                                  (merge {:worktree-path "/tmp/wt" :create-pr? true :github-token "tok-4242"}
                                         context))
        @calls])))
+
+(deftest ^{:stratum 1} test-a-sandbox-release-with-a-target-repository-fails-before-gh-runs
+  (testing "given a sandbox release whose :target-repository is origin's own → it fails naming the target, and
+            the executor runs no gh command"
+    (let [commands (atom [])
+          exec     (reify dag/TaskExecutor
+                     (executor-type [_] :mock)
+                     (execute! [_ _env-id command _opts]
+                       (swap! commands conj (str command))
+                       (dag/ok {:exit-code 0 :stderr ""
+                                :stdout (if (= "git remote -v" (str command)) (listing [["origin" origin]]) origin)})))
+          state    (core/step-scope-github-token {:executor exec :environment-id "env" :create-pr? true
+                                                  :github-token "tok-4242" :target-repository origin-repository})]
+      (is (= :pr-repository-unpinned (get-in state [:failure :type])))
+      (is (re-find #"github.com/me/r" (get-in state [:failure :message])))
+      (is (not-any? #(re-find #"^gh " %) @commands)))))
+
+(deftest ^{:stratum 1} test-a-pr-recorded-outside-origin-s-repository-is-not-reused
+  ;; The PR step of a release on feat/x with a run id, on the host unless
+  ;; SANDBOX?, whose lookup lists no PR, and whose creation record from an
+  ;; earlier attempt names RECORDED: the state and each argv gh ran.
+  (let [resumed (fn [recorded & [sandbox?]]
+                  (let [calls (atom [])]
+                    (with-redefs [git/find-pr!      (fn [& _] {:success? true :pr nil})
+                                  sandbox/find-pr!  (fn [& _] {:success? true :pr nil})
+                                  effects/transact! (fn [& _] {:outcome :done :ran? false
+                                                               :observed {:pr/number 7 :pr/url recorded}})
+                                  shell/run-bounded (fn [argv _] (swap! calls conj argv) {:exit 0 :out "" :err ""})]
+                      [(pipeline/step-create-pr {:host-mode? (not sandbox?) :create-pr? true :worktree-path "/tmp/wt"
+                                                 :branch "feat/x" :base-branch "main"
+                                                 :pr-repository origin-repository :release-meta {}
+                                                 :provenance {:origin "run-1"}
+                                                 :context {:effect-store-dir "/tmp/effects"}})
+                       @calls])))]
+    (testing "given the record naming a PR in another repository → the release fails naming it, no PR number is
+              kept, and gh does not run"
+      (let [[state calls] (resumed "https://github.com/up/r/pull/7")]
+        (is (= :pr-repository-differs (get-in state [:failure :type])))
+        (is (re-find #"github.com/up/r/pull/7" (get-in state [:failure :message])))
+        (is (nil? (:pr-number state)))
+        (is (empty? calls))))
+    (testing "given the record naming a PR in origin's repository, in another case → it is reused"
+      (let [[state] (resumed "https://github.com/ME/r/pull/7")]
+        (is (not (core/failed? state)))
+        (is (= 7 (:pr-number state)))))
+    (testing "given a sandbox release whose record names a PR in another repository → it is reused: the
+              sandbox's gh, which opened it, edits it"
+      (let [[state] (resumed "https://github.com/up/r/pull/7" true)]
+        (is (not (core/failed? state)))
+        (is (= 7 (:pr-number state)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -184,6 +239,12 @@
         (is (= 7 (:pr-number r)) push-url)
         (is (= ["gh" "pr" "view" "-R" origin-repository selector] (subvec argv 0 6)) push-url)
         (is (= pinned-env (select-keys (:extra-env opts) ["GH_REPO" "GH_HOST"])) push-url))))
+  (testing "given a checked-out branch of digits → gh lists the open PRs from it in origin's repository, since
+            gh pr view would read it as a PR number"
+    (let [[r calls] (create-existing origin {} "https://github.com/me/r/pull/7\tme\tr\tfalse\n" "123")]
+      (is (= 7 (:pr-number r)))
+      (is (= ["gh" "pr" "list" "-R" origin-repository "--head" "123"] (subvec (first (gh-call calls "list")) 0 7)))
+      (is (nil? (gh-call calls "view")))))
   (testing "given a head branch named to create-pr! → gh lists the open PRs from it in origin's repository"
     (let [[r calls]   (create-existing origin {:head-branch "feat/x"} "https://github.com/me/r/pull/7\tme\tr\tfalse\n")
           [argv opts] (gh-call calls "list")]
