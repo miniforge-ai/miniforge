@@ -189,6 +189,28 @@
       (is (not (contains? result :combined/files)))
       (is (nil? (repo-file added-path))))))
 
+(deftest ^{:stratum 2} test-a-listed-name-holding-u-fffd-is-refused-before-anything-lands
+  (testing "given a listing that names added-path with U+FFFD, as git's output read as UTF-8 names a
+            Latin-1 file name → the landing is refused naming it, no apply runs, and the checkout is as it was"
+    ;; A name that is not UTF-8 cannot be made on APFS, so the listing is rewritten instead.
+    (let [lossy   (str/replace added-path "ï" "\uFFFD")
+          argvs   (atom [])
+          stopped (atom false)
+          run-git merge-git/run-git
+          result  (with-redefs [merge-git/run-git
+                                (fn [dir & args]
+                                  (swap! argvs conj (vec args))
+                                  (cond-> (apply run-git dir args)
+                                    (some #{"--raw"} args) (update :out str/replace added-path lossy)))]
+                    (land-stopped-by #(reset! stopped true)))]
+      (is (= :unsupported (:anomaly/type result)))
+      (is (= [lossy] (get-in result [:anomaly/data :combined/unreadable-paths])))
+      (is (str/includes? (:anomaly/message result) lossy))
+      (is (not-any? #(some #{"apply"} %) @argvs))
+      (is (false? @stopped))
+      (is (= "initial\n" (repo-file "README.md")))
+      (is (nil? (repo-file added-path))))))
+
 (use-fixtures :each repo-fixture)
 
 (comment

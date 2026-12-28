@@ -135,6 +135,19 @@
                      (messages/t :dag/combined-submodule-change {:paths (str/join ", " paths)})
                      {:combined/submodules (vec paths)})))
 
+(defn ^{:stratum 0} unreadable-path
+  "The anomaly for ENTRIES, `raw-entries`, whose path holds U+FFFD, or nil.
+   `merge-git/run-git` reads git's output as UTF-8, which puts U+FFFD in
+   place of bytes that are not UTF-8, so such a path names another file:
+   the snapshot would record it, not the file the patch changes, and a
+   stopped apply could not be put back. A name that really holds U+FFFD is
+   refused too, as its listing reads the same."
+  [entries]
+  (when-let [paths (seq (keep #(when (str/includes? (:path %) "\uFFFD") (:path %)) entries))]
+    (anomaly/anomaly :unsupported
+                     (messages/t :dag/combined-unreadable-path {:paths (str/join ", " paths)})
+                     {:combined/unreadable-paths (vec paths)})))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} combine!
@@ -178,9 +191,10 @@
 (defn ^{:stratum 1} land!
   "Apply the changes COMBINED's commit made since its common ancestor with
    WORKTREE's HEAD to WORKTREE, uncommitted. All or nothing: when the
-   changes do not apply, or change a submodule's revision, the checkout is
-   left as it was, and when the apply stops part-way, as at the deadline,
-   the paths it changed are put back (`dag-landing-snapshot`). Returns
+   changes do not apply, change a submodule's revision, or name a path
+   holding U+FFFD (`unreadable-path`), the checkout is left as it was,
+   and when the apply stops part-way, as at the deadline, the paths it
+   changed are put back (`dag-landing-snapshot`). Returns
    `{:combined/files paths}`, with `:combined/one-task? true` when
    `one-task/verified-tree?` holds, or an anomaly: `partial-landing`'s
    when a path could not be put back. Its git steps, the one-task probes
@@ -200,7 +214,7 @@
                 raw     (apply merge-git/run-git worktree "diff" "--raw" "-z" "--no-renames"
                                (conj config-proof-diff-args from sha))
                 entries (raw-entries (:out raw))
-                blocked (submodule-change entries)
+                blocked (or (submodule-change entries) (unreadable-path entries))
                 patch   (apply merge-git/run-git worktree "diff" "--binary" "--no-color" "--no-ext-diff"
                                "--src-prefix=a/" "--dst-prefix=b/" (str "--output=" patch-file)
                                (conj config-proof-diff-args from sha))]

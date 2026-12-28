@@ -105,6 +105,16 @@ only the read-only session mount, and a Kubernetes task pod only
 permissions, so a swap gains it nothing. `land!`'s docstring states
 that assumption.
 
+Its review of 9a79f67b89 found one more (thread 5072052895).
+`merge-git/run-git` reads git's output as UTF-8, so the `--raw -z`
+listing gives a file name that is not UTF-8 with U+FFFD in place of its
+bytes. The snapshot then recorded another path while the patch changed
+the real file, so a stopped apply left that file changed and named
+nothing. `land!` now refuses combined changes that name a path holding
+U+FFFD (`unreadable-path`), before the `--check` and the apply, and
+leaves the checkout as it was. A name that really holds U+FFFD is
+refused too, as its listing reads the same.
+
 ## Motivation
 
 A git step that hangs, in the combined merge or its landing, held the
@@ -198,6 +208,12 @@ finishes, outside that binding.
     the release-executor interface. `git-output` starts no git when that
     leaves no time. `git-output` moves to Layer 1 and `verified-tree?` to
     Layer 2.
+13. `dag-combined-output/unreadable-path` is the `:unsupported` anomaly,
+    with the new `:dag/combined-unreadable-path` message and
+    `:combined/unreadable-paths`, when a listed path holds U+FFFD.
+    `land!` checks it with `submodule-change`, before the `--check`, the
+    snapshot and the apply. The one-task probes read no file names, so
+    the listing is the only place a name from git becomes a path.
 
 ### Known limit
 
@@ -399,10 +415,28 @@ For the review of 92b1666438:
    close, and with one there, removing it changed no test result.
 4. clj-kondo: 0 errors, 0 warnings.
 
+For the review of 9a79f67b89:
+
+1. `dag-combined-output-deadline-integration-test`'s new
+   `test-a-listed-name-holding-u-fffd-is-refused-before-anything-lands`
+   rewrites the `--raw` listing's name of a file the landing adds, as
+   git's output read as UTF-8 names a Latin-1 file name. APFS cannot
+   hold a name that is not UTF-8, so the test stubs the listing instead
+   of making such a file. The landing is refused naming that path, no
+   `git apply` runs, and the checkout is as it was. With
+   `dag-combined-output-integration-test`, the 37 tests pass with 0
+   failures and 0 errors over three runs.
+2. Each mutant was caught: `unreadable-path` left out of `land!`,
+   5 failures; its predicate inverted, 46. With each restored, 0
+   failures.
+3. clj-kondo: 0 errors, 0 warnings.
+
 ### Size
 
-This PR is 1020 reportable lines against #3338, over the 600-line
-budget. It was 891 before the review of 92b1666438. Its restore fix for
+This PR is 1055 reportable lines against #3338, over the 600-line
+budget. It was 1020 before the review of 9a79f67b89, whose refusal of a
+name holding U+FFFD and its test add 35. It was 891 before the
+review of 92b1666438. Its restore fix for
 an interrupted apply adds 48, and the probes' deadline 81, each with its
 tests. It was 757 before the reviews of aa323c07d2 and 7b2c2cc3af,
 whose four restore fixes and their tests add 134. It was 724 before the
@@ -416,7 +450,7 @@ the review of fb81b1443e, whose fixes added 101: the directories above
 each path, no read or write through a link, and their tests. They fix
 the restore this PR adds, so they stay with it.
 
-MINIFORGE_PR_BUDGET_OVERRIDE: review fixes to the restore and the landing's deadline this PR adds, and their tests
+MINIFORGE_PR_BUDGET_OVERRIDE: review fixes to the landing and its restore this PR adds, and their tests
 
 ## Deployment Plan
 
