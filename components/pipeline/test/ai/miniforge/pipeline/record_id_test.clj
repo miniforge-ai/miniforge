@@ -29,13 +29,28 @@
 
 (def ^{:stratum 0} ^:private dataset-id #uuid "2f3e4d5c-6b7a-4899-8a9b-0c1d2e3f4a5b")
 
+(defn- ^{:stratum 0} following
+  "A stage that takes `dataset` from the stage `upstream`: a publish stage
+   named `named`, or for [:validate name] a validate stage."
+  [dataset upstream named]
+  (let [[family stage-name] (if (vector? named) named [:publish named])
+        publish?            (= :publish family)
+        outputs             (if publish? [] [dataset])]
+    (cond-> {:stage/id              (random-uuid)
+             :stage/name            stage-name
+             :stage/family          family
+             :stage/input-datasets  [dataset]
+             :stage/output-datasets outputs
+             :stage/dependencies    [upstream]}
+      publish? (assoc :stage/connector-ref :sink))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} validated
   "Validate a pipeline that declares `record-id` and `publication`, and has
-   an ingest stage and, after it, a publish stage with each of
-   `publish-names`."
-  [record-id & [publication & publish-names]]
+   an ingest stage and, after it, a stage for each of `stages`: a publish
+   stage with that name, or for [:validate name] a validate stage."
+  [record-id & [publication & stages]]
   (pipeline/validate-pipeline
    {:pipeline/id              #uuid "0d1c2b3a-4f5e-4a6b-8c7d-9e0f1a2b3c4d"
     :pipeline/publication     publication
@@ -50,15 +65,8 @@
                                       :stage/input-datasets  []
                                       :stage/output-datasets [dataset-id]
                                       :stage/dependencies    []}]
-                                    (map (fn [publish-name]
-                                           {:stage/id              (random-uuid)
-                                            :stage/name            publish-name
-                                            :stage/family          :publish
-                                            :stage/connector-ref   :sink
-                                            :stage/input-datasets  [dataset-id]
-                                            :stage/output-datasets []
-                                            :stage/dependencies    [ingest-id]}))
-                                    publish-names)
+                                    (map (partial following dataset-id ingest-id))
+                                    stages)
     :pipeline/input-datasets  []
     :pipeline/output-datasets []}))
 
@@ -95,3 +103,14 @@
   (testing "two names, or no record id → valid"
     (is (= {:success? true} (validated :id nil "Publish" "Archive")))
     (is (= {:success? true} (validated nil nil "Publish" "Publish")))))
+
+(deftest ^{:stratum 2} test-validate-stages-have-their-own-names-when-records-have-ids
+  (testing "two validate stages named Check and a record id → refused, with the name, since a rejection is listed by it"
+    (let [{:keys [success? errors]} (validated :id nil [:validate "Check"] [:validate "Check"])]
+      (is (false? success?))
+      (is (= 1 (count errors)))
+      (is (str/includes? (first errors) "validate stages are named [\"Check\"]"))))
+  (testing "two names, no record id, or a publish stage with the name → valid"
+    (is (= {:success? true} (validated :id nil [:validate "Check"] [:validate "Check again"])))
+    (is (= {:success? true} (validated nil nil [:validate "Check"] [:validate "Check"])))
+    (is (= {:success? true} (validated :id nil [:validate "Check"] "Check")))))
