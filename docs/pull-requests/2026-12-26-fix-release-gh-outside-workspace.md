@@ -23,14 +23,16 @@ recorded.
       credential, makes a fresh directory. The command runs there with
       `GIT_CEILING_DIRECTORIES=/tmp`, so git's repository search stops at
       `/tmp`. `rm -rf` removes the directory afterwards, with no
-      credential, even when gh fails or throws. A directory that cannot
+      credential, even when gh fails or throws, and with an interrupt
+      pending, which is cleared while rm runs and set again after. A directory that cannot
       be made fails the call, and the command does not run
       (`:gh-temp-dir-unusable`).
    2. `sandbox/gh.clj` runs a gh command there when the opts say gh
       runs outside the workspace, without the gh keys in its opts. A
       command about one repository names it with `-R`. With no recorded
-      repository, or one that is not a `host/owner/repo` name, the call
-      fails before any command runs (`:gh-repository-unknown`).
+      repository, or one that is not a `host/owner/repo` name as the
+      acquire records them, the call fails before any command runs
+      (`:gh-repository-unknown`).
 3. `check-gh-auth!`, `find-pr!`, `create-pr!`, the reuse of an existing
    PR and `edit-pr-body!` run through `sandbox/gh.clj`.
 4. `step-create-pr` gives sandbox `create-pr!` the release branch as
@@ -71,6 +73,7 @@ from the workspace's remotes.
 | `core.clj` | New `gh-opts`; `release-state` takes the gh keys from the context; the gh auth check and the merged-PR lookup use `gh-opts`. |
 | `pipeline.clj` | `step-create-pr` and `step-update-pr-body` use `gh-opts`; sandbox `create-pr!` gets `:head-branch`. |
 | `messages/en-US.edn` | Three messages. |
+| `deps.edn` | Lists `resource-cleanup`, whose `holding-interrupt` `sandbox/temp_dir.clj` uses. |
 | `phase-software-factory/release_publish.clj` | `build-publish-context` copies the gh keys from the environment metadata. |
 | Tests | New `sandbox_temp_dir_test.clj`, `sandbox_gh_test.clj` and their shared `sandbox_gh_support.clj`; new tests in `release_publish_test.clj` and `runner_preparation_test.clj`; `sandbox_test.clj` reads the reuse lookup's argv. |
 
@@ -85,12 +88,15 @@ Run with a temporary `MINIFORGE_HOME` and a CI-like git config
    deadline; the command gets the directory, its env and
    `GIT_CEILING_DIRECTORIES=/tmp`; the directory is removed after a
    failing or throwing command; a failed or stopped mktemp, or one
-   printing another path, runs neither the command nor rm.
+   printing another path, runs neither the command nor rm; after a
+   command that returns with the thread's interrupt set, rm runs with
+   the flag clear, and the flag is set again after.
 2. `sandbox_gh_test.clj` (new):
    1. A command in the workspace runs once with its opts.
    2. Outside it, gh runs in a fresh directory without the gh keys.
    3. `-R` for a string and an argv command; a missing or malformed
-      repository runs no command.
+      repository, `.` and `..` among them, runs no command; a repository
+      starting with `.` or `-` is named with `-R`.
    4. `create-pr!` outside the workspace: `--head` and `-R`, no
       workspace reads; refused without a head branch; an existing PR
       found with `gh pr list` against the repository.
@@ -157,6 +163,23 @@ Run with a temporary `MINIFORGE_HOME` and a CI-like git config
    bounded.
    `capsule-config-integration-test` and `capsule-path-integration-test`
    need a task image, which is not present here, and skipped.
+6. For the review of 5260c0d069: `core-pipeline-test` 71,
+   `sandbox-test` 49, `core-sandbox-test` 25, `sandbox-gh-test` 10,
+   `step-update-pr-body-test` 9, `pr-lookup-test` 6 and
+   `sandbox-temp-dir-test` 3 ran 173 tests and 572 assertions, with 0
+   failures and 0 errors; the new tests take 1 ms or less. Three
+   mutants were each caught and restored: the repository again required
+   to start with a letter, digit or `_`; `.` and `..` accepted; and `rm`
+   run with the interrupt pending.
+
+### Review of 5260c0d069
+
+1. `repository-name` accepts the names `capsule-git/remote-repository`
+   records at acquire: the repository may start with `.` or `-`, as
+   `github.com/o/.github` does, and is not `.` or `..`.
+2. `run-in-fresh-dir` runs its `rm -rf` through
+   `cleanup/holding-interrupt`, so a gh command that returns with the
+   thread's interrupt set still has its directory removed.
 
 ### Merge with main
 
@@ -171,14 +194,15 @@ repository to the reuse lookup, and a new test checks it.
 
 ### Size
 
-`bb pr-budget` counts 607 reportable lines against PR #3496's head, over
-its 600 line limit. The PR counted 578 before the merge with main. The
-merge adds 15: 14 in `sandbox.clj`, where this PR's sandbox gh path
+`bb pr-budget` counts 637 reportable lines against PR #3496's head, over
+its 600 line limit. The PR counted 578 before the merge with main, and
+607 before the review of 5260c0d069, whose two fixes add 30, 24 of them
+tests. The merge adds 15: 14 in `sandbox.clj`, where this PR's sandbox gh path
 takes main's choice of PR by origin's push repository, and 1 in
 `git.clj`, whose `open-pr-lookup`, which this PR removes, has one more
 docstring line on main. The test of that reuse adds 14.
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 29 lines adapt this change to main's choice of PR by origin's push repository, with a test.
+MINIFORGE_PR_BUDGET_OVERRIDE: 29 lines adapt to main's choice of PR by push repository; 30 fix review findings.
 
 ## Deployment Plan
 
