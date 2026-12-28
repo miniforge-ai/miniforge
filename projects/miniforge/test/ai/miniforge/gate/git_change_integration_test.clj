@@ -17,11 +17,14 @@
 ;; limitations under the License.
 (ns ai.miniforge.gate.git-change-integration-test
   "The shared git helpers' base text, with a real repository: the caller's
-   checked base texts, when it passes them, stand in for git's copy."
+   checked base texts, when it passes them, stand in for git's copy. The
+   stale-references gate's base read of a path spelled with ./, which a
+   stub cannot show, as git lists it."
   (:require [ai.miniforge.gate.git-change :as git-change]
             [ai.miniforge.gate.git-fixtures :refer [head-of temp-git-repo]]
+            [ai.miniforge.gate.stale-references.repo :as repo]
             [babashka.fs :as fs]
-            [clojure.test :refer [deftest is]]))
+            [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -36,3 +39,12 @@
       (is (nil? (git-change/base-text (assoc ctx :execution/base-texts {}) base "a.clj"))
           "nil for a path the map does not hold, though git has it")
       (finally (fs/delete-tree dir)))))
+
+(deftest ^{:stratum 0} test-a-base-read-of-a-dot-slash-path-gives-the-file
+  (testing "given src/a.clj in the base, read as ./src/a.clj and as src/ → its content, and no file for src/"
+    (let [dir (temp-git-repo {"src/a.clj" "(ns a)\n"})
+          base (head-of dir)]
+      (try
+        (is (= ["(ns a)\n" "(ns a)\n" nil]
+               (map #(repo/before-content {} dir base %) ["src/a.clj" "./src/a.clj" "src/"])))
+        (finally (fs/delete-tree dir))))))

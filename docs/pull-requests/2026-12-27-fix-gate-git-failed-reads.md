@@ -48,7 +48,10 @@ skipped with a warning, and the stale-references gate passed. Some nonzero exits
    1. `git` takes the caller's answer exits and runs by `git-change/answer-argv`.
    2. `referencing-files` and `first-hit` read `git grep`'s exit 1, given as 3, as no match.
    3. `before-content` asks `git ls-tree` whether the base holds a file at the path before `git show` reads it, so a
-      new file is an answer.
+      new file is an answer. A path that is not `git-change/checkout-relative-path?` (absolute, blank, or with a `..`
+      segment) is no file, with no git run. Git prints the name with empty and `.` segments dropped, so a listed blob
+      counts only when its printed name is the path so spelled (`./src/a.clj` names `src/a.clj`; the children
+      listed for `src/` are not that file), and its content is read by the printed name.
    4. `check-stale-references`'s probe of the worktree (`rev-parse --git-dir`) denies when it fails. The branch that
       passed with a warning after a failed probe is removed: `failing-closed` replaces that result with its denial.
 5. `config/gate/messages/en-US.edn`: `:lint/git-unfinished`, `:format/git-unfinished` and
@@ -66,9 +69,9 @@ skipped with a warning, and the stale-references gate passed. Some nonzero exits
    not start.
 4. A base read or a stale-references search that comes back with exit 1 denies; git's own exit 1 comes back as 3. A
    base read that gives no answer ends the search, so no later candidate becomes the base.
-5. The `:syntax`, `:no-secrets` and policy-pack gates do not run under `failing-closed`. When their base search gives
-   no base under item 4, the syntax and no-secrets gates deny as unable to read the checkout, and the policy-pack gate
-   judges each changed file whole.
+5. The `:syntax`, `:no-secrets` and policy-pack gates share the base search. When it gives no base under item 4, the
+   syntax and no-secrets gates deny as unable to read the checkout, and the policy-pack gate judges each changed file
+   whole.
 
 ## Testing Plan
 
@@ -81,8 +84,10 @@ skipped with a warning, and the stale-references gate passed. Some nonzero exits
       noted, and the next candidate is not read.
    3. `test-a-file-that-is-not-regular-is-an-answer`: exit 3 is nil with nothing noted; exit 1 is noted.
    4. `test-stale-references-reads-take-their-answers`: a file the base does not hold gives no content and runs no
-      `git show`; one it holds gives its content; `git grep`'s exit 1 finds nothing with nothing noted, and exit 128
-      or a bare exit 1 is noted.
+      `git show`; one it holds gives its content; `./src/a.clj` and `src//a.clj` give the content `git show` reads
+      as `base:src/a.clj`; an absolute path, a path with a `..` segment and a blank path give nil, with nothing noted
+      and no git run; `src/` gives nil though git lists `src/a.clj` for it; `git grep`'s exit 1 finds nothing with
+      nothing noted, and exit 128 or a bare exit 1 is noted.
 2. `git-change-run-test/test-a-check-whose-call-did-not-exit-is-denied`: exit 0, and exit 1 where the caller reads it
    as an answer, keep the check's result; exit 128 and a call that could not start deny, marked unfinished, the reason
    named.
@@ -93,35 +98,39 @@ skipped with a warning, and the stale-references gate passed. Some nonzero exits
 4. `stale-references-test/test-a-worktree-that-is-not-a-git-repository-denies`: the gate as registered, on a
    directory that is not a git repository, denies with `:stale-references-git-unfinished`. It replaces the
    `check-guards` row that called the check directly and read the removed warning.
-5. `lint.check-test/test-a-git-failure-never-passes-as-no-declaration` and
+5. `gate.git-change-integration-test/test-a-base-read-of-a-dot-slash-path-gives-the-file` (projects/miniforge/test,
+   real git): `src/a.clj` and `./src/a.clj` give the base's content, and `src/` gives none.
+6. `lint.check-test/test-a-git-failure-never-passes-as-no-declaration` and
    `format-test/test-a-link-check-that-fails-denies`: the failed listing, declaration read, changed-files listing and
    link check deny as `:lint-git-unfinished` and `:format-git-unfinished`.
-6. The gate component's 45 test namespaces on the JVM, `*warn-on-reflection*` on: 441 tests, 2012 assertions, 2
-   failures, 0 errors; under Babashka 441 tests, 2011 assertions, 2 failures, 1 error. The failures are
+7. The gate component's 44 test namespaces on the JVM, `*warn-on-reflection*` on: 445 tests, 2037 assertions, 2
+   failures, 0 errors; under Babashka 445 tests, 2036 assertions, 2 failures, 1 error. The failures are
    `format-test/test-a-formatter-is-given-no-path-text-cannot-name`, whose file name APFS refuses on this machine; the
    error is a stack overflow under Babashka in `git-change-test`. Neither test changes here. The 13 test namespaces of
    the miniforge project and phase-software-factory that run these gates, `gate.git-change-integration-test` among
-   them, on the JVM: 73 tests, 281 assertions, 0 failures, 0 errors. No reflection warning names a file this PR
+   them, on the JVM: 74 tests, 282 assertions, 0 failures, 0 errors. No reflection warning names a file this PR
    changes.
-7. The new and changed tests at their best warm pass of six on the JVM: 51 ms for
-   `git-answer-exits-test/test-answer-argv-gives-exit-1-as-3`, which runs sh; 27 ms for
+8. The new and changed tests at their best warm pass of six on the JVM: 48 ms for
+   `git-answer-exits-test/test-answer-argv-gives-exit-1-as-3`, which runs sh; 292 ms for the new project test
+   `git-change-integration-test/test-a-base-read-of-a-dot-slash-path-gives-the-file`; 27 ms for
    `stale-references-test/test-a-worktree-that-is-not-a-git-repository-denies`; 0 ms for the rest of
    `git-answer-exits-test`, `git-change-run-test`, `git-failed-read-test` and `git-unfinished-gates-test`. Three older
    tests whose setup builds a git repository change here without new setup: 261 ms for
    `stale-references-test/check-guards`, which loses one row, 266 ms for
    `lint.check-test/test-a-git-failure-never-passes-as-no-declaration` and 494 ms for
    `format-test/test-a-link-check-that-fails-denies`.
-8. Mutants: 17 of 18 killed. The survivor reads the probe's exit 128 as an answer; the gate still denies, because the
+9. Mutants: 22 of 23 killed. The survivor reads the probe's exit 128 as an answer; the gate still denies, because the
    reads that then run fail and are noted.
 
 ## Size
 
-406 reportable lines, under the 600-line budget, in four commits: 124 (the base search, the regular-file script and
+440 reportable lines, under the 600-line budget, in five commits: 124 (the base search, the regular-file script and
 the stale-references reads that tell a missing commit or file from a failed read), 199 (a read that cannot start or
 exits outside its answers is noted and denies), 21 (the stale-references branch the second commit left unreachable is
-removed) and 128 (a capsule result with no exit code did not start, and base reads and stale-references searches no
-longer take a bare exit 1 as an answer). The second changes ten lines the first wrote, and the fourth changes lines
-the first and second wrote.
+removed), 128 (a capsule result with no exit code did not start, and base reads and stale-references searches no
+longer take a bare exit 1 as an answer) and 48 (a stale-references base read names the file as git prints it). The
+second changes ten lines the first wrote, the fourth changes lines the first and second wrote, and the fifth changes
+lines the first and fourth wrote.
 
 ## Deployment Plan
 
@@ -129,8 +138,7 @@ No migration. A run whose worktree git cannot read now stops at these three gate
 
 ## Related Issues/PRs
 
-Follows PR #3406, which gave the gates' git calls a deadline and made a read that does not finish deny these gates. A
-later PR brings the `:syntax` and `:no-secrets` gates under `failing-closed`.
+Follows PR #3406, which gave the gates' git calls a deadline and made a read that does not finish deny these gates.
 
 ## Checklist
 

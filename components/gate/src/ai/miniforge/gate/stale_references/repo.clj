@@ -70,14 +70,21 @@
 (defn ^{:stratum 1} before-content
   "The content of `path` at `base`, or nil when `base` holds no file
    there: `git ls-tree` lists it first, so a new file is an answer, not a
-   failed read."
+   failed read. Nil, with no git run, for a path that is not
+   `git-change/checkout-relative-path?`. Git prints the name with empty
+   and `.` segments dropped, which is how `./src/a.clj` and `src//a.clj`
+   name src/a.clj: the blob counts only when its printed name is `path`
+   so spelled, which src's children, listed for `src/`, are not. Its
+   content is read by the printed name."
   [ctx worktree base path]
-  (when (some (fn [entry]
-                (let [[meta file] (str/split entry #"\t" 2)]
-                  (and (= path file) (= "blob" (second (str/split meta #" "))))))
-              (some-> (git ctx worktree #{0} "--literal-pathspecs" "ls-tree" "-z" base "--" path)
-                      (str/split #"\u0000")))
-    (git ctx worktree #{0} "show" (str base ":" path))))
+  (when (git-change/checkout-relative-path? path)
+    (let [spelled (str/join "/" (remove #{"" "."} (str/split path #"/")))]
+      (when-let [file (some (fn [entry]
+                              (let [[meta file] (str/split entry #"\t" 2)]
+                                (when (and (= spelled file) (= "blob" (second (str/split meta #" ")))) file)))
+                            (some-> (git ctx worktree #{0} "--literal-pathspecs" "ls-tree" "-z" base "--" path)
+                                    (str/split #"\u0000")))]
+        (git ctx worktree #{0} "show" (str base ":" file))))))
 
 (defn ^{:stratum 1} worktree-changed-paths
   "Every path the worktree has changed against `base`: committed and

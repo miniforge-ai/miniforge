@@ -87,6 +87,18 @@
     (is (= "(ns a)\n"
            (first (stubbed [["ls-tree" (exited 0 "100644 blob 0123abcd\tsrc/a.clj\u0000")] ["show" (exited 0 "(ns a)\n")]]
                            #(repo/before-content % "/w" "base" "src/a.clj"))))))
+  (testing "given a path spelled with ./ or // → the blob git prints as src/a.clj, read by that name"
+    (doseq [path ["./src/a.clj" "src//a.clj"]]
+      (let [[content endings argvs] (stubbed [["ls-tree" (exited 0 "100644 blob 0123abcd\tsrc/a.clj\u0000")]
+                                              ["show base:src/a.clj" (exited 0 "(ns a)\n")] ["show" (exited 128 "")]]
+                                             #(repo/before-content % "/w" "base" path))]
+        (is (= ["(ns a)\n" #{}] [content endings]) path)
+        (is (= ["git" "-C" "/w" "show" "base:src/a.clj"] (take-last 5 (last argvs)))))))
+  (testing "given an absolute path, a path with a .. segment and a blank path → nil, nothing noted, no git run; given src/ → src's children are not the file"
+    (doseq [path ["/w/src/a.clj" "src/../../a.clj" " "]]
+      (is (= [nil #{} []] (stubbed [] #(repo/before-content % "/w" "base" path))) path))
+    (is (= [nil #{}] (take 2 (stubbed [["ls-tree" (exited 0 "100644 blob 0123abcd\tsrc/a.clj\u0000")]]
+                                      #(repo/before-content % "/w" "base" "src/"))))))
   (testing "given a search that matches no file (git grep's exit 1) → nothing found, with no failed read"
     (is (= [[] #{}] (take 2 (stubbed [["grep" (exited 3 "")]] #(repo/referencing-files % "/w" [] "a.core")))))
     (is (= [nil #{}] (take 2 (stubbed [["grep" (exited 3 "")]] #(repo/first-hit % "/w" "a.core" "src/b.clj"))))))
