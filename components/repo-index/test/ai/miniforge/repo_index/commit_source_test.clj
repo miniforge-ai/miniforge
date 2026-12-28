@@ -16,14 +16,20 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.repo-index.commit-source-test
-  "The commit source's blob reads give what the disk reads give for the
-   same bytes. They run no git."
-  (:require [ai.miniforge.repo-index.blob-content :as blob-content]
+  "The commit source's parts that run no git: blob reads give what the
+   disk reads give for the same bytes, the batch header, tree records and
+   the search index's anomaly. The integration test in projects/miniforge
+   runs git."
+  (:require [ai.miniforge.anomaly.interface :as anomaly]
+            [ai.miniforge.repo-index.blob-content :as blob-content]
+            [ai.miniforge.repo-index.factory :as factory]
             [ai.miniforge.repo-index.interface :as repo-index]
             [ai.miniforge.repo-index.scanner :as scanner]
+            [ai.miniforge.repo-index.scanner-git :as scanner-git]
             [clojure.java.io :as io]
             [clojure.test :refer [deftest is testing]])
-  (:import (java.nio.file Files)
+  (:import (java.io ByteArrayInputStream)
+           (java.nio.file Files)
            (java.nio.file.attribute FileAttribute)))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -63,6 +69,40 @@
     (let [rf (blob-content/first-lines 1)
           bs (.getBytes "a\nb\nc")]
       (is (reduced? (rf (rf) bs (alength bs)))))))
+
+(deftest ^{:stratum 0} test-the-batch-header-names-the-asked-blob-and-its-size
+  (let [id (apply str (repeat 40 "a"))]
+    (testing "given a header for the blob asked for → its size"
+      (is (= 12 (#'scanner-git/blob-size id (str id " blob 12")))))
+    (testing "given `missing`, another id, another kind or no header → nil"
+      (doseq [header [(str id " missing") (str (apply str (repeat 40 "b")) " blob 12") (str id " tree 12") nil]]
+        (is (nil? (#'scanner-git/blob-size id header)) (pr-str header))))
+    (testing "given a line → it without its line feed; given no line feed or a line past the cap → nil"
+      (let [read #(#'scanner-git/read-header (ByteArrayInputStream. (.getBytes ^String %)) 8)]
+        (is (= "abc" (read "abc\nrest")))
+        (is (nil? (read "abc")))
+        (is (nil? (read "abcdefghijk\n")))))))
+
+(deftest ^{:stratum 0} test-a-tree-record-is-read-only-with-its-type-s-size
+  (let [sha    (apply str (repeat 40 "a"))
+        record #(#'scanner-git/parse-ls-tree-line (str % "\tp"))]
+    (testing "given a blob with a size in digits and a submodule with `-` → both records"
+      (is (= ["blob" "commit"] (map (comp :type record) [(str "100644 blob " sha " 2") (str "160000 commit " sha " -")]))))
+    (testing "given a blob with `-` or `BAD`, or a submodule with digits → nil, as main's parser gave"
+      (is (every? nil? (map record [(str "100644 blob " sha " -") (str "100644 blob " sha " BAD") (str "160000 commit " sha " 2")]))))))
+
+(deftest ^{:stratum 0} test-a-commit-index-has-an-anomaly-in-place-of-a-search-index
+  (let [index (factory/->repo-index "abc1234" "/no/such/repo" [] {})]
+    (testing "given an index read from disk with no files → a search index with no documents"
+      (let [search (repo-index/build-search-index index)]
+        (is (not (anomaly/anomaly? search)))
+        (is (zero? (:doc-count search)))))
+    (testing "given the same index from the commit source → the unsupported anomaly, with catalog text"
+      (let [search (repo-index/build-search-index (assoc index :source :commit))]
+        (is (anomaly/anomaly? search))
+        (is (= :unsupported (:anomaly/type search)))
+        (is (= :anomalies.repo-index/search-commit-unsupported (anomaly/subtype search)))
+        (is (= (repo-index/t :anomalies.repo-index/search-commit-unsupported) (:anomaly/message search)))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

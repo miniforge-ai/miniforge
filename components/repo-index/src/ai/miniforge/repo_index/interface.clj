@@ -23,7 +23,8 @@
    Layer 0: Schema re-exports, index/map/search building, and index lookups
    Layer 1: Single-file retrieval and repo-map text convenience
    Layer 2: Batch file retrieval"
-  (:require [ai.miniforge.repo-index.messages :as messages]
+  (:require [ai.miniforge.anomaly.interface :as anomaly]
+            [ai.miniforge.repo-index.messages :as messages]
             [ai.miniforge.repo-index.schema :as schema]
             [ai.miniforge.repo-index.factory :as factory]
             [ai.miniforge.repo-index.scanner :as scanner]
@@ -115,13 +116,22 @@
    Should be called once after build-index; the result is reusable for
    multiple queries within the same session.
 
+   An index with `:source :commit` gets an `:unsupported` anomaly, subtype
+   `:anomalies.repo-index/search-commit-unsupported`, since the search
+   index reads files on disk; `anomaly/anomaly?` tells it from a search
+   index with no documents.
+
    Arguments:
    - repo-index - RepoIndex map from build-index
 
    Returns:
-   - SearchIndex map (opaque, pass to search-lex)"
+   - SearchIndex map (opaque, pass to search-lex), or that anomaly"
   [repo-index]
-  (search-lex/build-search-index repo-index))
+  (if (= :commit (:source repo-index))
+    (anomaly/sub-anomaly :unsupported :anomalies.repo-index/search-commit-unsupported
+                         (messages/t :anomalies.repo-index/search-commit-unsupported)
+                         {:repo-index/source :commit})
+    (search-lex/build-search-index repo-index)))
 
 (defn ^{:stratum 0} search-lex
   "Search the codebase by keyword using BM25 ranking.
