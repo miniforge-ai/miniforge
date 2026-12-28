@@ -26,8 +26,12 @@
    Whatever git cannot say counts as no."
   (:require
    [ai.miniforge.phase.interface.boundary-commit :as boundary-commit]
-   [ai.miniforge.workflow.dag-merge-git :as merge-git]
-   [clojure.string :as str]))
+   [ai.miniforge.pr-lifecycle.interface :as pr-lifecycle]
+   [ai.miniforge.release-executor.interface :as release-executor]
+   [ai.miniforge.resource-cleanup.interface :as cleanup]
+   [ai.miniforge.workflow.dag-one-task-config :as probes-config]
+   [clojure.string :as str]
+   [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -49,6 +53,13 @@
    in submodules too, after a letter for its state in the index."
   ["-c" "core.fsmonitor=false" "ls-files" "-v" "--recurse-submodules"])
 
+(def ^{:stratum 0} replace-refs-args
+  "The `git for-each-ref` that prints a replacement ref, if there is one.
+   With one, git reads another commit's objects for an id, both in the
+   probes and in `land!`, so the tree that lands is not the one the task's
+   checks ran on."
+  ["for-each-ref" "--count=1" "refs/replace/"])
+
 (defn ^{:stratum 0} phases-args
   "The `git log` that prints the phases whose work SHA holds, from its
    phase trailers, joined by commas. An empty line without one."
@@ -61,6 +72,12 @@
   "What `phases-args` prints for a commit that holds implement's work and no
    other phase's."
   (name :implement))
+
+(defn ^{:stratum 0} process-env
+  "This process's environment, which `land!`'s git inherits
+   (`dag-merge-git/run-git`). A function so tests can supply one."
+  []
+  (System/getenv))
 
 (defn ^{:stratum 0} clean-commit
   "The commit a checkout is at, read from STATUS, the output of
@@ -79,21 +96,49 @@
   (boolean (re-find #"(?m)^[a-zS] " index)))
 
 (defn ^{:stratum 0} git-output
-  "What git printed for ARGS in WORKTREE, or nil when it failed."
+  "What git printed for ARGS in WORKTREE, or nil when it exits non-zero,
+   runs past :dag/one-task-git-timeout-ms or cannot start. An interrupt is
+   rethrown. git runs with `release-executor/run-bounded`, the hooks
+   directory's hooks off (`pr-lifecycle/hooks-disabled-git-args`), and
+   `release-executor/local-git-env`: a git hook exports GIT_DIR and
+   GIT_WORK_TREE, and a git that inherits them reads the hook's repository
+   instead. GIT_OPTIONAL_LOCKS=0 keeps `status` from writing the refreshed
+   index, which would run a post-index-change hook."
   [worktree args]
-  (let [{:keys [exit out]} (apply merge-git/run-git worktree args)]
-    (when (zero? exit) out)))
+  (try+
+    (let [{:keys [exit out]}
+          (release-executor/run-bounded (into ["git" "-C" (str worktree)]
+                                              (concat pr-lifecycle/hooks-disabled-git-args args))
+                                        {:env        (release-executor/local-git-env)
+                                         :extra-env  {"GIT_OPTIONAL_LOCKS" "0"}
+                                         :timeout-ms (:dag/one-task-git-timeout-ms probes-config/probes)})]
+      ;; run-bounded sets the thread's flag for an interrupt, and an
+      ;; interrupt during its cleanup after the deadline sets it on the
+      ;; timed-out result too.
+      (when (.isInterrupted (Thread/currentThread))
+        (cleanup/propagate! (InterruptedException.)))
+      (when (zero? exit) out))
+    (catch Object _
+      (when-let [fatal (cleanup/fatal-cause (:throwable &throw-context))]
+        (cleanup/propagate! fatal))
+      nil)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} verified-tree?
   "True when landing COMMIT-SHA in WORKTREE gives the tree one task's checks
    ran on. BASE is the merge base of that commit and the checkout; when they
-   are the same commit, the tasks changed nothing."
+   are the same commit, the tasks changed nothing. The probes run without
+   `release-executor/repository-env-vars` and `land!`'s git inherits
+   `process-env`, so one of them in it counts as no: the two could then read
+   different repositories or objects. So does a replacement ref
+   (`replace-refs-args`)."
   [worktree commit-sha base]
   (boolean
-   (and (= base (some-> (git-output worktree status-args) clean-commit))
+   (and (not-any? (set (keys (into {} (process-env)))) release-executor/repository-env-vars)
+        (= base (some-> (git-output worktree status-args) clean-commit))
         (false? (some-> (git-output worktree index-args) hides-file?))
+        (= "" (git-output worktree replace-refs-args))
         (or (= base commit-sha)
             (= implement-phases (some-> (git-output worktree (phases-args commit-sha)) str/trim))))))
 

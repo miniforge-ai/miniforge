@@ -25,16 +25,9 @@
    [ai.miniforge.messages.interface :as messages]
    [ai.miniforge.runtime-signing.interface :as signing]
    [ai.miniforge.sandbox-lifecycle.window :as window]
-   [malli.core :as m]))
+   [ai.miniforge.sandbox-lifecycle.projection :as display]))
 
 ;------------------------------------------------------------------------------ Layer 0
-
-(def ^{:private true :stratum 0} projection?
-  (m/validator
-   [:and [:fn #(and (map? %) (not (record? %)) (not (sorted? %)))]
-    [:map {:closed true}
-     [:state [:and :string [:re #"\A[a-z][a-z0-9-]{0,63}\z"]]]
-     [:environmentId {:optional true} [:and :string [:re #"\A[A-Za-z0-9_-]{1,256}\z"]]]]]))
 
 (defn- ^{:stratum 0} key-for [scope]
   [:sandbox/replay-v1 (get scope "tenantId") (get scope "operationId") (get scope "version")])
@@ -43,9 +36,7 @@
   (let [translate (messages/create-translator "config/sandbox-lifecycle/messages/audit.edn" :sandbox-lifecycle/messages)]
     (fn [] (anomaly/anomaly :conflict (translate :unavailable) {}))))
 
-;------------------------------------------------------------------------------ Layer 1
-
-(defn- ^{:stratum 1} intact? [custody scope {:ledger/keys [revision entry]}]
+(defn- ^{:stratum 0} intact? [custody scope {:ledger/keys [revision entry]}]
   (and (pos-int? revision) (map? entry) (not (sorted? entry))
        (= #{:signature :state :projection} (set (keys entry)))
        (map? (:state entry)) (not (sorted? (:state entry)))
@@ -53,9 +44,11 @@
        (= #{:signature/key-id :signature/value} (set (keys (:signature entry))))
        (not (sorted? (get-in entry [:state :scope])))
        (= scope (get-in entry [:state :scope]))
-       (projection? (:projection entry))
+       (display/valid? (:projection entry))
        (pos-int? (get-in entry [:state :revision]))
        (signing/signed? custody [:sandbox/record-v1 revision (dissoc entry :signature)] (:signature entry))))
+
+;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} write! [db custody scope row value]
   (let [k (key-for scope)
@@ -82,7 +75,7 @@
 
 (defn ^{:stratum 2} save! [db custody scope row event projection]
   (let [fresh? (= store/absent row)]
-    (if (and (projection? projection) (or fresh? (intact? custody scope row)))
+    (if (and (display/valid? projection) (or fresh? (intact? custody scope row)))
       (let [before (if fresh? (window/open scope) (get-in row [:ledger/entry :state]))
             after (window/append before event)
             prior (get-in row [:ledger/entry :projection])
@@ -94,6 +87,7 @@
             (refuse)
             (anomaly/let-ok [confirmed (confirm! db scope row)]
               (select-keys confirmed [:ledger/revision])))
+          (not (display/follows? prior projection event)) (refuse)
           (not= (:environmentId projection) (get event "environmentId")) (refuse)
           (and (:environmentId prior) (not= (:environmentId prior) (:environmentId projection))) (refuse)
           :else

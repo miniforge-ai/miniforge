@@ -1,0 +1,51 @@
+{:spec/title "A run adds its judge verdicts to the ledger"
+
+ :spec/description
+ "A run's policy gates judge every file the run changes, whole, and find
+  violations in old code on the way. The answers are in the atom
+  `:execution/judge-verdicts`, which `context/returned-context` drops when the
+  run ends.
+
+  Record them in the repository's verdict ledger first. The scan then does not
+  pay for these files again once the change is merged, and the hygiene pass sees
+  the findings the gate did not block on. The design is in
+  `docs/design/strict-mode-and-hygiene-loop.md`."
+
+ :spec/intent
+ {:type :feature
+  :scope ["components/workflow/src/ai/miniforge/workflow/runner_outcome.clj"
+          "components/workflow/src/ai/miniforge/workflow/configurable.clj"
+          "components/workflow/src/ai/miniforge/workflow/verdict_record.clj"
+          "components/workflow/deps.edn"
+          "components/workflow/test/ai/miniforge/workflow/**"
+          "projects/**/deps.edn"]}
+
+ :spec/constraints
+ ["This is one task: plan exactly one"
+  "Both callers of `context/returned-context` record the verdicts just before it, through one function in a new namespace. A DAG task's run is such a run and records its own"
+  "The ledger's directory is the one the scan uses: `ledger-dir` of dag-executor's `repo-key`, for the repository that `dag-merge-git/host-repo-path` names. When it is no Git repository, record nothing"
+  "Record a run's verdicts however it ended: a failed run judged its files too"
+  "A ledger that cannot be written never changes the run's result. Log a warning on `:execution/logger`"
+  "No gate reads the ledger, and a resumed run still starts with an empty atom"
+  "A file has at most three layers of definitions, tests included. The lint gate refuses a fourth, and changing a layer label cannot repair it"]
+
+ :spec/acceptance-criteria
+ ["After a run whose judge answered for a file, the ledger holds that verdict, findings included"
+  "The same holds after a run that failed"
+  "With a ledger directory that cannot be written, the run returns the same result and logs one warning"
+  "A run without a judge answer writes no file"
+  "A finding placed in the ledger beforehand has no effect on a run's gate decision"]
+
+ ;; The JVM queue on the development host counts towards both limits.
+ :spec/test-timeout-ms 7200000
+ :spec/load-timeout-ms 7200000
+
+ :spec/priority
+ {:tier :medium
+  :axes #{:token-conservation :observation}
+  :theme :policy-enforcement
+  :rationale "Each run already pays for verdicts on whole files and throws them away."
+  :blocks []
+  :blocked-by ["scan-judges-the-repo.spec.edn"]}
+
+ :spec/workflow-type :canonical-sdlc}

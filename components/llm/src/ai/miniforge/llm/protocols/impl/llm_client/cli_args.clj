@@ -16,8 +16,8 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.llm.protocols.impl.llm-client.cli-args
-  "Argument builders for the agent CLI backends (Claude, Codex, Cursor,
-   OpenCode, echo)."
+  "Argument builders for the agent CLI backends (Claude, Codex, OpenCode,
+   echo)."
   (:require
    [clojure.string :as str]
    [cheshire.core :as json]
@@ -110,33 +110,6 @@
            ["enabled_tools" tools]
            ["default_tools_approval_mode" "approve"]
            ["required" true]]))
-
-(defn ^{:stratum 0} cursor-args
-  "Build CLI arguments for the Cursor backend (binary `agent`).
-
-   Flags follow https://cursor.com/docs/cli/reference/parameters:
-
-     -p / --print  non-interactive run with tool access
-     --force       the CLI approves every tool call that no `deny` rule
-                   blocks, shell commands, MCP calls, web search and
-                   fetch included, and skips its own protected-path
-                   checks (read from the installed CLI bundle,
-                   2026.01.23-916f423; not run live)
-
-   Tool restriction is enforced out-of-band by the `deny` rules in the
-   .cursor/cli.json the agent session writes (see
-   artifact-session/write-cursor-permissions!), not via CLI flags. Under
-   --force the file's `allow` list narrows nothing. We do not pass
-   --approve-mcps (which would blanket-approve every MCP server). Without
-   it the bundle skips an MCP server its approvals file does not list, so
-   the session's MCP server likely never loads (inferred, not run live).
-   Cursor exposes no system-prompt flag, so `system` is prepended to the
-   user prompt."
-  [{:keys [prompt system model]}]
-  (let [prompt (if system (str system "\n\n" prompt) prompt)]
-    (cond-> ["-p" "--force"]
-      model (into ["--model" model])
-      true  (conj prompt))))
 
 (def ^{:stratum 0} ^:private policy-agent
   "The OpenCode agent every call selects. Its permissions come from the
@@ -384,7 +357,9 @@
 
    The system prompt goes in `developer_instructions`, which Codex sends
    as a developer message after its own instructions. Codex exits at once
-   on a `-c` setting it does not know."
+   on a `-c` setting it does not know. On the host, a system prompt over
+   the OS's limit on one argument arrives in the prompt instead
+   (`system-prompt/call-with-system-prompt`)."
   [{:keys [prompt model system prompt-via network-access? effort]
     :or {prompt-via :stdin} :as request}]
   (let [stdin? (= prompt-via :stdin)]

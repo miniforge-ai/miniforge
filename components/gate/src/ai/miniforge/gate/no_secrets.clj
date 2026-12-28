@@ -37,11 +37,11 @@
       the same way against their path's base text (`git-change/base-text`).
 
    Git calls are built and run by `git-change` (its namespace docstring
-   gives the argv defaults and where git runs), where a nonzero exit or an
-   executor error reads as nil. Findings beat unreadability: any secret
-   found anywhere fails the gate with every finding; only when none is
-   found and something could not be read is the result
-   :worktree-uninspectable.
+   gives the argv defaults and where git runs), where a nonzero exit, an
+   executor error, the deadline, the capture limit or an interrupt reads
+   as nil. Findings beat unreadability: any secret found anywhere fails
+   the gate with every finding; only when none is found and something
+   could not be read is the result :worktree-uninspectable.
 
    The base is `git-change/base-or-head`: the first resolvable of
    `git-change/base-candidates`, then HEAD. With neither an executor nor a
@@ -52,6 +52,7 @@
   (:require [ai.miniforge.gate.git-change :as git-change :refer [git-argv run]]
             [ai.miniforge.gate.messages :as msg]
             [ai.miniforge.redaction.interface :as redaction]
+            [ai.miniforge.resource-cleanup.interface :as resource-cleanup]
             [babashka.fs :as fs]
             [clojure.string :as str]))
 
@@ -121,7 +122,9 @@
    index (so force-staged ignored files and index flags carry over, as
    they do for persistence's `git add -A`), then `git add -A` into it and
    `git write-tree`. Nil when git cannot build it. The copy lives in the
-   git dir and is removed."
+   git dir and is removed, with the lock file a killed `git add` can leave
+   beside it, and with a pending interrupt held off so that the removal
+   still runs after one."
   [ctx]
   (when-let [git-dir (some-> (run ctx (git-argv "rev-parse" "--absolute-git-dir")) str/trim not-empty)]
     (let [index (str git-dir "/" scratch-prefix (random-uuid) ".index")
@@ -133,7 +136,7 @@
                    (run ctx (with-index "add" "-A")))
           (some-> (run ctx (with-index "write-tree")) str/trim not-empty))
         (finally
-          (run ctx ["rm" "-f" "--" index]))))))
+          (resource-cleanup/holding-interrupt (partial run ctx ["rm" "-f" "--" index (str index ".lock")])))))))
 
 (defn- ^{:stratum 1} artifact-version-findings
   "Findings in TEXT, the artifact's version of PATH, against PATH's blob

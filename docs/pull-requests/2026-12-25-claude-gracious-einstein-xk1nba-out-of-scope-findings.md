@@ -96,7 +96,8 @@ file should show it in that PR's doc.
 
 - #2719: reviewer judges every file a task changes (option (a)).
 - #1037, #1039: the scope-bound verdict, unchanged here.
-- Follow-up candidate: a reviewer reply of `:approved` that lists a `:blocking` issue still approves.
+- Follow-up candidate: a reviewer reply of `:approved` that lists a `:blocking` issue still approves. Fixed later;
+  see `2026-12-26-claude-gracious-einstein-xk1nba-approval-blocker.md`.
 
 ## Checklist
 

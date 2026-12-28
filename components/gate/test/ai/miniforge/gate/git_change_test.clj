@@ -127,6 +127,17 @@
         (is (nil? (without-blocking fifo #(git-change/capsule-file-head ctx "pipe.clj" 3)))))
       (finally (fs/delete-tree dir)))))
 
+(deftest ^{:stratum 0} test-a-capsule-byte-read-gives-the-bytes-base64-carried
+  (let [answer (fn [stdout] (assoc (capsule-ctx "/workspace") :execution/execute-fn
+                                   (fn [& _] {:ok? true :data {:exit-code 0 :stdout stdout}})))]
+    (testing "given base64 wrapped over lines → the bytes it encodes"
+      (is (= [-1 -2 0 97] (vec (git-change/capsule-file-bytes (answer "//4A\nYQ==\n") "a.bin" 10)))))
+    (testing "given output that is not base64 → nil, not an empty file"
+      (is (nil? (git-change/capsule-file-bytes (answer "YQ=") "a.bin" 10))))
+    (testing "given base64 with a character outside its alphabet → nil, not the bytes of the rest"
+      (is (nil? (git-change/capsule-file-bytes (answer "!!!!") "a.bin" 10)))
+      (is (nil? (git-change/capsule-file-bytes (answer "Y!Q==") "a.bin" 10))))))
+
 (deftest ^{:stratum 0} test-the-capsule-read-deadline-comes-from-the-config
   (testing "given the shipped timeouts.edn → its deadline is the one each capsule read gets"
     (let [seen (atom nil)

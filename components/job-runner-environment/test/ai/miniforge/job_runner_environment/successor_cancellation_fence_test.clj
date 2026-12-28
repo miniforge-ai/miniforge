@@ -38,7 +38,7 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn ^{:stratum 0} authority-for [options]
-  (model/hosted-authority (select-keys options [:environment :generate! :credential-ttl-seconds])))
+  (model/hosted-authority (fixture/authority-options options)))
 
 (defn ^{:stratum 0} root-for [plan]
   {:stop/scope (mapv str ((juxt :acting/tenant-id :acting/principal-id) (:acting plan)))
@@ -123,14 +123,14 @@
         (with-redefs [durability/publish-bytes! (fn [tmp bytes place!]
                                                  (when (str/includes? (String. ^bytes bytes "UTF-8") ":stop/target-digest")
                                                    (deliver entered true)
-                                                   (deref release 5000 false))
+                                                   (deref release fixture/deref-wait-ms false))
                                                  (publish! tmp bytes place!))]
           (let [stop (future (fence/fence! environment job))]
             (try
-              (is (true? (deref entered 5000 false)))
+              (is (true? (deref entered fixture/deref-wait-ms false)))
               (is (anomaly/anomaly? (reserve! (authority-for options) source next-plan options)))
               (finally (deliver release true)))
-            (is (= (:placement/id source) (:placement/id (deref stop 5000 nil))))))
+            (is (= (:placement/id source) (:placement/id (deref stop fixture/deref-wait-ms nil))))))
         (is (anomaly/anomaly? (reserve! authority source next-plan options)))
         (is (= {:placement/absent? true} ((:successor-placement! authority) (:placement/id source))))
         (is (= (:placement/id source) (:placement/id (fence/read-fence! environment job))))))))

@@ -25,6 +25,7 @@
    [ai.miniforge.ledger-store.interface.protocol :as store]
    [ai.miniforge.sandbox-data.dataset :as dataset]
    [ai.miniforge.sandbox-data.orders :as orders]
+   [ai.miniforge.sandbox-data.placement :as placement]
    [ai.miniforge.sandbox-data.readiness :as readiness]
    [ai.miniforge.sandbox-data.storage :as storage]
    [ai.miniforge.sandbox-definition.interface :as definition]))
@@ -114,3 +115,23 @@
                      baseline (orders-baseline plan)]
       (readiness/verify! db scope baseline revision read!))
     (dataset/invalid :verification)))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} local-orders
+  "Resolve the private local orders fixture for operator review. For dispatch
+   supply the approved digest and fresh target observations. The workspace
+   limit excludes both services. Require independent preflight, current
+   authority and fresh per-environment credentials before allocation."
+  ([input]
+   (if (placement/compatible? input)
+     (let [{:keys [image text limits target]} input
+           {:keys [services catalog]} (placement/inputs image)]
+       (anomaly/let-ok [result (resolve-orders-plan limits text catalog target)]
+         (if-let [workspace (placement/workspace (:plan result) services)]
+           (assoc result :workspace workspace :services services)
+           (dataset/invalid :placement))))
+     (dataset/invalid :placement)))
+  ([input approved]
+   (anomaly/let-ok [review (local-orders input)]
+     (if (= approved (:digest review)) review (dataset/invalid :placement)))))
