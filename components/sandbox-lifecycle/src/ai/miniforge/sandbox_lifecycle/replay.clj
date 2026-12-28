@@ -26,6 +26,10 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(def ^{:private true :stratum 0} max-events
+  "The v1 reader accepts up to 100 events per page, subject to the transport byte limit."
+  100)
+
 (defn- ^{:stratum 0} visible? [context state allowed?]
   (and (cursor/binding? context) (= (:stream context) (:scope state)) (true? (allowed? (:scope state)))))
 
@@ -77,7 +81,7 @@
   ([custody context state token allowed? limit]
    (if (visible? context state allowed?)
      (if-let [position (if (nil? token) 0 (cursor/verify custody context token))]
-       (let [items (window/page state position 100 allowed?)
+       (let [items (window/page state position max-events allowed?)
              response (bounded custody context position items limit)]
          (if (and (or (not (map? response)) (true? (allowed? response)))
                   (visible? context state allowed?))

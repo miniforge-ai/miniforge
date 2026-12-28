@@ -169,12 +169,6 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} create-access!
-  "Only :readable authorizes a read. An unavailable store or failed pin is retryable."
-  [db context id]
-  (let [view (create-view! db context id)]
-    (if (map? view) :readable view)))
-
 (defn ^{:stratum 2} readable-create?
   "Recheck operation read access for the current authenticated principal.
    Hold the scope fence through delivery. Authorize event contents separately."

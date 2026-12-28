@@ -29,8 +29,8 @@
    [ai.miniforge.sandbox-lifecycle.recording :as audit]
    [ai.miniforge.sandbox-lifecycle.replay :as replay]
    [ai.miniforge.sandbox-lifecycle.service :as service]
-   [ai.miniforge.sandbox-lifecycle.window :as window]
    [ai.miniforge.sandbox-lifecycle.start :as start]
+   [ai.miniforge.sandbox-lifecycle.window :as window]
    [malli.core :as m])
   (:import (java.time Instant)))
 
@@ -51,6 +51,15 @@
     (service/fetch! ports context request allowed?)
     :forbidden))
 
+(defn- ^{:stratum 0} admitted [custody context request allowed? requested-at]
+  (let [state (assoc (window/open (:stream context)) :revision 1)
+        view {:action "create" :state "admitted" :requestedAt requested-at :changedAt requested-at}]
+    (cond
+      (not= :snapshot request)
+      (replay/page custody context state (:cursor request) allowed? (:response-limit request))
+      (display/valid? view) (replay/snapshot custody context state view allowed?)
+      :else :unavailable)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} read-create!
@@ -61,13 +70,7 @@
   (if (and (uuid? operation-id) (= (str operation-id) (get-in context [:stream "operationId"])))
     (let [result (read! ports context request allowed?)]
       (if (= :missing result)
-        (let [state (assoc (window/open (:stream context)) :revision 1)
-              view {:action "create" :state "admitted" :requestedAt requested-at :changedAt requested-at}]
-          (cond
-            (not= :snapshot request)
-            (replay/page (:custody ports) context state (:cursor request) allowed? (:response-limit request))
-            (display/valid? view) (replay/snapshot (:custody ports) context state view allowed?)
-            :else :unavailable))
+        (admitted (:custody ports) context request allowed? requested-at)
         result))
     :forbidden))
 
