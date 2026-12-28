@@ -122,6 +122,14 @@ anomaly. This PR handles both first, so neither ever reaches a header.
 | `release_executor/push_auth.clj` (third) | New `withheld-token-env`: `GH_TOKEN` and `GITHUB_TOKEN` set empty, with `cleared-repo-env`. |
 | `release-executor/messages/en-US.edn` (third) | `:scope/origin-repository-unknown` adds that an https origin on github.com works. |
 | `push_token_check_test.clj` (new) | An origin a hook repoints after the scope step: the three pushes and the `ls-remote` run with `GH_TOKEN` and `GITHUB_TOKEN` empty. An origin repointed during a failed push: no retry. |
+| `release_executor/push_auth.clj` (fourth) | `url-repository` accepts `_` in the owner. `retry-plan` gives a token only when `url-host`, as well as `https-url`, reads github.com for the push target. |
+| `release_executor/shell.clj` (again) | `run-bounded` takes `:ignore-defaults-env?`: only with it does it pass an empty `:extra-env`, so an `:extra-env` bound in `babashka.process/*defaults*` adds nothing. Without it that binding is merged over `:env`, as a caller binding `GH_REPO` and `GH_HOST` there expects. |
+| `release_executor/git.clj` (fourth) | `gh-shell-opts`, `bounded-exec!` and `config-hooks-failure`'s listing pass `:ignore-defaults-env?`. `create-pr!` looks an existing PR up by name, with `gh pr list --head`, when the branch is all digits, which `gh pr view` reads as a PR number. |
+| `release_executor/core.clj` (third) | `step-scope-github-token` fails a sandbox release with a `:target-repository` as `:pr-repository-unpinned`: only the host's gh PR commands run against `:pr-repository`. |
+| `release_executor/pipeline.clj` (third) | New `url-names-repository?`. On the host, `step-create-pr` fails the release as `:pr-repository-differs` when the recorded PR's URL names a repository other than `:pr-repository`, ignoring case, instead of reusing it. |
+| `release-executor/messages/en-US.edn` (fourth) | `:scope/target-repository-sandbox`, `:pr/recorded-elsewhere`. |
+| `gh_repository_pin_test.clj`, `push_token_check_test.clj`, `shell_test.clj` (again) | An owner with `_`; a branch of digits; a sandbox release with a target; a PR recorded in another repository; an origin repointed to `https://tenant.ghe.com?@github.com/me/r.git`; a `*defaults*` `:extra-env` applied unless ignored. |
+| `git_process_defaults_integration_test.clj` (new, project test) | A `GIT_DIR` bound in `*defaults*` moves neither a config read, the hook check nor a push to another repository. It runs real git, which takes over 100 ms. |
 | `git_test.clj` (third) | The push tests' `run-bounded` stubs answer the check's reads: `force-push-injects-token-test` with a github.com origin, the retry and retry-scope tests by origin, and the interrupt test counts the pushes and the create among its calls. The retry test checks that the first push carries the token. |
 
 ### Behaviour change
@@ -150,6 +158,11 @@ other than github.com. The catalog's publish fails, as
 `:pr-repository-differs`, when its target repository is not origin's. gh on the host, with or without
 the token, and gh in the sandbox with it, no longer read an inherited
 `GH_REPO`.
+
+A sandbox release with a `:target-repository` fails before gh runs, as
+`:pr-repository-unpinned`. On the host, a release whose earlier
+attempt recorded a PR in another repository fails, as
+`:pr-repository-differs`, where it reused that PR before.
 
 ### Known limits
 
@@ -353,6 +366,29 @@ Copilot's review of 3f45be3abd:
    release with a catalog message naming the command and whether it
    timed out or was interrupted, for both reads (`stop-message`).
 
+Copilot's review of d75d346dad:
+
+1. Thread 5068732691: a sandbox release with a `:target-repository`
+   fails as `:pr-repository-unpinned` before gh runs, since only the
+   host's gh PR commands run against `:pr-repository`.
+2. Thread 5068732712: `retry-plan` gives a token only when `url-host`,
+   as well as `https-url`, reads github.com for the push target, so
+   `https://tenant.ghe.com?@github.com/o/r` gets none.
+3. Thread 5068732732: no change. Each caller that passes `git-args`
+   passes no token, and the one that passes a token passes no
+   `git-args`.
+4. Thread 5068732754: a branch of digits, which `gh pr view` reads as a
+   PR number, is looked up by name with `gh pr list --head`.
+5. Thread 5068732773: on the host, a PR the record names outside
+   `:pr-repository` fails the release as `:pr-repository-differs`
+   instead of being reused.
+6. Thread 5068732789: `run-bounded` drops a `*defaults*` `:extra-env`
+   only when its caller passes `:ignore-defaults-env?`, as release's own
+   git and gh calls do. Other callers, pr-lifecycle's gh runner under
+   the catalog's `in-repository` binding among them, get that binding's
+   `GH_REPO` and `GH_HOST` again.
+7. Thread 5068732808: `url-repository` accepts `_` in the owner.
+
 ### Merge with main
 
 The merge of main 4cd53933f7 took in #3449 and #3519, which look a PR
@@ -368,12 +404,18 @@ branch whose open PR is listed in origin's repository.
 `phase-software-factory/deps.edn` takes main's, which lists `config`
 once.
 
+The merge of main 752119ad97 took in #3569, which moved
+`repository-env-vars` and `without-repository-env` from `shell.clj` to
+the `git-env` component. `run-bounded`'s docstring keeps this branch's
+`:ignore-defaults-env?` and names `git-env/repository-env-vars`.
+
 ### Size
 
-`bb pr-budget` counts 1757 reportable lines against main 4cd53933f7,
+`bb pr-budget` counts 1915 reportable lines against main 752119ad97,
 over its 600 line limit. The PR counted 529 before the reviews of
-50d28a1ed9 and e5dee03706, 890 before the review of 3f45be3abd, and
-1518 before the merge with main. 989 lines fix review findings in
+50d28a1ed9 and e5dee03706, 890 before the review of 3f45be3abd, 1518
+before the merge with main 4cd53933f7, and 1757 before the review of
+d75d346dad. 989 lines fix review findings in
 this PR's own change: 361 from the reviews of 50d28a1ed9, e5dee03706
 and 58697a295d, about two thirds of them tests, and 628 from the
 review of 3f45be3abd: 321 pin host gh PR commands to origin's
@@ -384,9 +426,10 @@ main's are tests in another place in the file, not changed tests; 15
 in `gh_repository_pin_test.clj`; 7 in `git.clj`; and one fewer in
 `deps.edn`. The configuration docs' text on the pinned `gh pr`
 commands adds 3, and the two `core.clj` docstrings that name where a
-host `gh pr` command gets GH_REPO add 9.
+host `gh pr` command gets GH_REPO add 9. The review of d75d346dad adds
+155, 98 of them tests, and the merge with main 752119ad97 adds 3.
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 989 lines fix review findings in this PR's own change, and 227 come from the merge with main.
+MINIFORGE_PR_BUDGET_OVERRIDE: 1144 lines fix review findings in this PR's change; 230 come from merges with main.
 
 ## Testing Plan
 
@@ -559,7 +602,7 @@ Run with a temporary `MINIFORGE_HOME`:
     as SSH; the scp form not read as SSH. Each must be caught.
 27. For Copilot's review of 3f45be3abd:
     `test-an-extra-env-bound-in-the-process-defaults-is-not-applied`
-    (new, `shell-test`): `*defaults*` binding `GH_REPO` and another
+    (new, `shell-test`, replaced in item 29): `*defaults*` binding `GH_REPO` and another
     variable in `:extra-env` reaches no child, and a caller's cleared
     `GH_REPO` stays cleared. In `github-token-scope-test`:
     `test-a-listing-row-with-whitespace-drops-the-token` (new),
@@ -586,7 +629,7 @@ Run with a temporary `MINIFORGE_HOME`:
     `test-the-push-s-token-retry-checks-origin-again-right-before-it`:
     origin repointed while the first push fails gives no retry.
 28. Source mutants for item 27, each run and restored: `*defaults*`'s
-    `:extra-env` applied; a whitespace row read; a helper address given
+    `:extra-env` applied (replaced in item 30); a whitespace row read; a helper address given
     a host; a blank stop error kept; the stop error ignored; the stop
     kind ignored; `pr create`, `pr list`, `pr edit` and `pr view` each
     not pinned; `repo-env` empty; `GH_HOST` unset; the stacked base
@@ -598,6 +641,31 @@ Run with a temporary `MINIFORGE_HOME`:
     the retry reusing the first push's check; the `ls-remote` not
     checked; either check read through the unbounded `exec!`; `withheld-token-env` keeping `GH_TOKEN`, or keeping
     `GITHUB_TOKEN`. Each must be caught.
+29. For Copilot's review of d75d346dad: in `shell-test`,
+    `test-an-extra-env-bound-in-the-process-defaults-applies-unless-ignored`
+    (new, replacing item 27's): a child sees a `*defaults*` `:extra-env`,
+    and with `:ignore-defaults-env?` does not.
+    `git-process-defaults-integration-test` (new, project test):
+    with `*defaults*` binding `GIT_DIR` to another repository whose
+    config defines a hook, `bounded-exec!`, `config-hooks-failure` and
+    `push-branch!` act on the worktree. In `gh-repository-pin-test`:
+    `https://github.com/me_emu/r.git`; a branch `123` listed with
+    `gh pr list -R <origin's> --head 123` and no `gh pr view`;
+    `test-a-sandbox-release-with-a-target-repository-fails-before-gh-runs`
+    (new); `test-a-pr-recorded-outside-origin-s-repository-is-not-reused`
+    (new): on the host a recorded upstream PR fails the release with no
+    gh command, origin's repository in another case is reused, and a
+    sandbox release reuses the record. In `push-token-check-test`: a hook
+    repointing origin to `https://tenant.ghe.com?@github.com/me/r.git`,
+    after which the three pushes and the `ls-remote` run with `GH_TOKEN`
+    and `GITHUB_TOKEN` empty.
+30. Source mutants for item 29, each run and restored: an owner with
+    `_` refused; the retry's `url-host` not checked; the defaults always
+    ignored, or never; `gh-shell-opts`, `bounded-exec!` or the hook
+    check's listing applying the defaults; a digit branch viewed; a
+    sandbox target allowed; a recorded PR elsewhere reused; the
+    repository compared with case; the record checked in the sandbox
+    too. Each must be caught.
 
 Results: the two namespaces ran 19 tests and 39 assertions, with 0
 failures and 0 errors. The new test takes under 1 ms. The source mutant
@@ -766,6 +834,34 @@ of item 28 and three for the merge, the `gh pr view` selector not
 passed to `open-pr-lookup`, and the pin shadowed by the head's
 repository in `create-pr!` and in `find-pr!`. The tests over 1 s, the
 longest `push-fallback-retry-scope-test` at 5.8 s, are main's.
+
+For the review of d75d346dad (items 29 and 30), 41 namespaces ran 613
+tests and 2715 assertions on the merge with main 752119ad97, with 0
+failures and 0 errors. Tests per namespace: `core-pipeline-test` 71,
+`metadata-comprehensive-test` 66, pr-lifecycle's `controller-test` 53,
+`sandbox-test` 48, `release-test` 35, `git-test` 32,
+`core-sandbox-test` 25, the catalog's `execution-test` 23,
+`github-token-scope-test` 21, `merge-test` 21, `github-test` 20,
+`release-committed-work-test` 19, `metadata-test` 18,
+`pr-checkout-integration-test` 17, `release-file-scan-test` 16,
+`file-writing-test` 15, `release-retry-test` 11, `crash-matrix-test`
+11, `step-update-pr-body-test` 9, `shell-test` 8,
+`gh-repository-pin-test` 8, `pr-lookup-test` 6, `pr-body-test` 6,
+`release-publish-test` 6, `release-write-redaction-test` 5,
+`files-test` 5, `job-test` 5, `push-config-integration-test` 4,
+`interrupt-integration-test` 3, `bounded-git-test` 3,
+`bounded-git-config-test` 3, the catalog's `publication-test` 3, and
+2 each in `timeouts-config-test`, `push-token-check-test`,
+`push-objects-integration-test`, `publication-test`,
+`pr-redaction-test`, `git-env-test` and `gate-before-publish-test`,
+and 1 each in `git-process-defaults-integration-test` and
+`merge-readiness-test`.
+All 42 mutants were caught and restored: the 31 of the merge above, less
+item 28's `*defaults*` mutant, and the 12 of item 30. The new unit tests
+take 24 ms or less; the project test, which runs real git, took 392 ms
+in the component and moved. clj-kondo: 0 errors, 0 warnings.
+`bb lint:stratum-files` passes on the changed files; it moved
+`retry-plan` to stratum 2, since it now calls `url-host`.
 
 ## Deployment Plan
 
