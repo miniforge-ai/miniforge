@@ -35,10 +35,12 @@
          (= [{"apiVersion" "v1" "kind" "Namespace" "name" name "uid" uid "controller" true}]
             (get pod "ownerReferences")))))
 
-(defn- ^{:stratum 0} placed? [{:keys [node placement]} namespace pod spec state]
-  (let [tag ["annotations" "miniforge.ai/placement-id"]]
+(defn- ^{:stratum 0} placed? [{:keys [node profile]} namespace pod spec state]
+  (let [annotations (get pod "annotations" {})]
     (and (= node (get spec "nodeName"))
-         (= placement (get-in namespace tag) (get-in pod tag))
+         (= profile (get-in namespace ["annotations" "miniforge.ai/profile-hash"]))
+         (map? annotations)
+         (not-any? #(contains? % "miniforge.ai/placement-id") [(get namespace "annotations") annotations])
          (= "Running" (get state "phase"))
          (every? #(or (not (contains? spec %)) (= [] (get spec %))) ["initContainers" "ephemeralContainers"]))))
 

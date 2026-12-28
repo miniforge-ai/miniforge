@@ -60,23 +60,23 @@
                :tenant (random-uuid) :run (random-uuid) :environment (random-uuid)
                :generation 1 :uid (str cluster "/" namespace-uid) :pod (random-uuid)}
         ns-name "mf-env-test"
-        placement (apply str (repeat 64 "d"))
+        profile (apply str (repeat 64 "d"))
         pod-name (str "workload-" namespace-uid)
         labels (labels (:tenant scope) (:run scope) (:environment scope))
         ids (mapv #(apply str (repeat 64 %)) ["a" "b" "c"])
         roles ["workload" "api" "db"]
         service (limits 100 96 64)
         owner {"kind" "Namespace" "name" ns-name "uid" namespace-uid "apiVersion" "v1" "controller" true}
-        pod {"metadata" {"name" pod-name "annotations" {"miniforge.ai/placement-id" placement}
+        pod {"metadata" {"name" pod-name
                          "namespace" ns-name "uid" (str (:pod scope)) "labels" labels "ownerReferences" [owner]}
              "spec" {"nodeName" "target-a" "containers" (mapv spec roles)}
              "status" {"phase" "Running" "containerStatuses" (mapv status roles ids)}}]
-    [{:node "target-a" :placement placement
+    [{:node "target-a" :profile profile
       :budget {:scope scope :limits {:workload (limits 800 1856 3968) :db service :api service}
                :total (limits 1000 2048 4096)}}
      {:target (:target scope) :operation (:operation scope) :challenge (:challenge scope)
       :cluster-uid cluster :namespace {"metadata" {"uid" namespace-uid "name" ns-name "labels" labels
-                                                  "annotations" {"miniforge.ai/placement-id" placement}}
+                                                  "annotations" {"miniforge.ai/profile-hash" profile}}
                                       "status" {"phase" "Active"}}
       :node "target-a" :pod pod :runtime (mapv (partial runtime pod-name (:pod scope) ns-name) roles ids)}]))
 
@@ -89,6 +89,9 @@
                       [[:node] "other"]
                       [[:challenge] (random-uuid)]
                       [[:pod "metadata" "ownerReferences" 0 "controller"] false]
+                      [[:namespace "metadata" "annotations" "miniforge.ai/profile-hash"] (apply str (repeat 64 "f"))]
+                      [[:namespace "metadata" "annotations"] {}]
+                      [[:pod "metadata" "annotations"] ["bad"]]
                       [[:namespace "metadata" "annotations" "miniforge.ai/placement-id"] (apply str (repeat 64 "f"))]
                       [[:pod "metadata" "annotations" "miniforge.ai/placement-id"] (apply str (repeat 64 "f"))]
                       [[:runtime 0 "status" "labels" "io.kubernetes.pod.name"] "wrong"]

@@ -19,8 +19,9 @@ cannot identify which running container owns each limit.
 
 ## Changes in Detail
 
-Require the approved node and placement ID on an active namespace and its
-running pod. Compare the owner, tenant, task, run, isolation and generation.
+Match the active namespace to the provider profile hash and the running
+pod to the approved node and original workload UID. Reject dedicated
+worker placement tags on either resource. Compare the owner, tenant, task, run, isolation and generation.
 Refuse sidecars, missing containers and ambiguous identities. Join each
 ready status to a running runtime record by full container ID and verify
 the pod name, namespace and UID.
@@ -31,7 +32,7 @@ Ephemeral storage here covers the assigned limit only.
 
 ## Testing Plan
 
-Reorder runtime records. Change a placement annotation, change identity
+Reorder runtime records. Change the profile hash, change identity
 labels, mark the namespace terminating and introduce a stale container.
 Check resource mismatches and unsupported units.
 
@@ -52,4 +53,4 @@ keep that refusal in place until an equivalent observer is available.
 ## Checklist
 
 - [x] Join by full runtime identity.
-- [x] Match both placement annotations.
+- [x] Check the local profile and reject hosted placement tags.

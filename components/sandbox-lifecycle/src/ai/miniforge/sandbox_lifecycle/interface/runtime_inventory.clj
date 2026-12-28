@@ -31,7 +31,7 @@
     (m/validator
      [:tuple
       [:and plain [:map {:closed true} [:node node] [:budget plain]
-                   [:placement [:and :string [:re #"\A[a-f0-9]{64}\z"]]]]]
+                   [:profile [:and :string [:re #"\A[a-f0-9]{64}\z"]]]]]
       [:and plain [:map {:closed true} [:target :uuid] [:operation :uuid] [:challenge :uuid]
                    [:cluster-uid :string] [:namespace plain] [:node node] [:pod plain]
                    [:runtime [:vector {:min 3 :max 3} plain]]]]])))
@@ -39,7 +39,7 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} matches?
-  "Supply the approved node, placement ID and budget for this challenge.
+  "Supply the approved node, provider profile hash and budget for this challenge.
    The trusted observer must authenticate the capture, bind the runtime
    to that node and decode bounded JSON with unique string keys. Check
    image, storage enforcement, isolation and authority separately."
