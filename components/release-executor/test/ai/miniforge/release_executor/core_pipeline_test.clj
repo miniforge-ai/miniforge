@@ -56,6 +56,23 @@
    :release/pr-description "## Summary\nTest change"
    :release/pr-body "## Summary\nTest change"})
 
+(def ^{:stratum 0} agent-release-meta
+  "Release metadata as the releaser agent returns it: its PR description has
+   the sections the releaser prompt asks for (Summary, Why, Files Changed and
+   Test plan, in that order)."
+  {:release/pr-title       "feat: add y"
+   :release/commit-message "feat: add y"
+   :release/pr-description "## Summary\n\n- Adds Y\n\n## Why\n\nBecause X.\n\n## Files Changed\n\n- `src/y.clj` (create) — adds Y\n\n## Test plan\n\n- [x] ran tests"})
+
+(def ^{:stratum 0} y-code-artifacts
+  "The code artifacts of a change that creates src/y.clj."
+  [{:code/files [{:path "src/y.clj" :action :create}]}])
+
+(defn ^{:stratum 0} heading-count
+  "How many `## <heading>` lines `md` has."
+  [heading md]
+  (count (re-seq (re-pattern (str "(?m)^##\\s+" heading "\\b")) md)))
+
 (defn ^{:stratum 0} make-code-artifact
   "Create a minimal code artifact with files."
   [files]
@@ -903,3 +920,19 @@
           result (sut/step-build-artifact state)]
       (is (not (sut/failed? result)))
       (is (some? (:release-artifact result))))))
+
+(deftest ^{:stratum 1} test-pr-body-lists-the-agents-files-once
+  (testing "given an agent description with its own ## Files Changed → the PR body has one, the agent's"
+    (let [body (#'sut/render-pr-body-fallback agent-release-meta y-code-artifacts {})]
+      (is (= 1 (heading-count "Files Changed" body)))
+      (is (str/includes? body "- `src/y.clj` (create) — adds Y")))))
+
+(deftest ^{:stratum 1} test-pr-doc-keeps-the-agents-summary-and-files-once
+  (testing "given an agent description with its own ## Summary and ## Files Changed → the PR doc has one of each"
+    (let [doc (#'sut/render-pr-doc-full agent-release-meta
+                                        {:pr-number 42 :pr-url nil :branch "mf/feat-add-y"}
+                                        y-code-artifacts
+                                        {})]
+      (is (= 1 (heading-count "Summary" doc)))
+      (is (= 1 (heading-count "Files Changed" doc)))
+      (is (str/includes? doc "## Why")))))
