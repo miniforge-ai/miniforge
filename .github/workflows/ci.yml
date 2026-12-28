@@ -214,9 +214,8 @@ jobs:
       - name: Cache Clojure dependencies
         uses: ./.github/actions/cache-clojure-deps
 
-      # mcp-context-server's context_grep falls back to ripgrep for files
-      # outside its cache, and its tests search through it. The runner
-      # image does not ship rg.
+      # mcp-context-server's context_grep searches with ripgrep, and its
+      # tests search through it. The runner image does not ship rg.
       - name: Install ripgrep
         run: bb install:ripgrep:apt
 

@@ -464,7 +464,7 @@
    ;; Run command. The spec declares every option run-cmd or its delegates
    ;; read: the spec workflow, the plan executor (--quiet) and, with
    ;; --resume, resume-workflow (--quiet, --run-id, --correlation-id,
-   ;; --from-phase), the same flags `resume` declares.
+   ;; --from-phase, --no-pr), the same flags `resume` declares.
    {:cmds ["run"]
     :fn run-cmd
     :args->opts [:spec]
@@ -489,6 +489,7 @@
     :spec {:workflow-id {:alias :w}
            :resume      {:alias :r}
            :pin         {:coerce :boolean}
+           :no-pr       {:coerce :boolean}
            :quiet       {:coerce :boolean :alias :q}
            :run-id      {}
            :correlation-id {}
