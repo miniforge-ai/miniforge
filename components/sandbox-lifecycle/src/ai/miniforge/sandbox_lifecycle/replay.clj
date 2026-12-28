@@ -40,6 +40,13 @@
       :unavailable)
     page))
 
+(defn- ^{:stratum 0} prefix [page allowed?]
+  ;; Stop before the first withheld event. Its size must not influence the reply.
+  (if (seq (:events page))
+    (let [visible (vec (take-while #(true? (allowed? %)) (:events page)))]
+      (if (seq visible) {:events visible :through (get (peek visible) "position")} :forbidden))
+    page))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} bounded [custody context position page limit]
@@ -81,12 +88,10 @@
   ([custody context state token allowed? limit]
    (if (visible? context state allowed?)
      (if-let [position (if (nil? token) 0 (cursor/verify custody context token))]
-       ;; Validate the contiguous window privately. Only the fitted prefix is a candidate for delivery.
-       (let [items (window/page state position max-events (constantly true))
-             response (bounded custody context position items limit)
-             candidates (if (= :unavailable response) (take 1 (:events items)) (:events response))]
-         (if (and (every? #(true? (allowed? %)) candidates)
-                  (or (not (map? response)) (true? (allowed? response)))
+       (let [items (window/page state position max-events (if limit (constantly true) allowed?))
+             candidate (if limit (prefix items allowed?) items)
+             response (bounded custody context position candidate limit)]
+         (if (and (or (not (map? response)) (true? (allowed? response)))
                   (visible? context state allowed?))
            response
            :forbidden))

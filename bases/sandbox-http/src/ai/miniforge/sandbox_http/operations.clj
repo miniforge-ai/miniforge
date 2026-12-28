@@ -38,10 +38,10 @@
          (string? caller) (= caller (:caller context) (:identity/caller owner))
          (uuid? tenant) (= tenant (:principal/tenant-id identity) (get-in owner [:identity/tenant :tenant/id])))))
 
-(defn- ^{:stratum 0} policy-ready? [{:keys [checker snapshot principal targets]} revision]
+(defn- ^{:stratum 0} policy-ready? [{:keys [checker snapshot principal]} revision project]
   ;; Probe the active mapping before any key or ID lookup. Discovery grants no operation access.
-  (and (fn? checker) (pos-int? revision) (= revision (:mapping-revision snapshot))
-       (#{:allow :deny} (checker snapshot principal :sandbox/discover (:project targets)))))
+  (and (map? project) (fn? checker) (pos-int? revision) (= revision (:mapping-revision snapshot))
+       (#{:allow :deny} (checker snapshot principal :sandbox/discover project))))
 
 (defn- ^{:stratum 0} checked [checker]
   (fn [snapshot principal action target]
@@ -123,17 +123,19 @@
    this enrollment to the same caller and tenant, hold current authority
    stable through delivery and serialize all transitions. Supply a policy
    epoch bound to the installation, the activated checker's :policy-revision
-   and the current project target, plus an item and response authorizer. Only the transport sets the byte limit.
+   and an item and response authorizer. Keep :policy-project available
+   after withdrawing the plan. Only the transport sets the byte limit.
    No result here permits a launch."
   [ports command]
   (let [{:keys [epoch allow? clock policy-revision context]} (when (response/plain? ports) ports)
+        project (get ports :policy-project (get-in context [:targets :project]))
         {:keys [principal read mutation]} (when (response/plain? command) command)
         body (when (response/plain? mutation) (:body mutation))]
     (try+
       (cond
         (not (and principal (enrolled? ports command))) {:status 401}
         (not (and (fn? allow?) (fn? clock) (string? epoch) (re-matches #"[A-Za-z0-9_-]{1,256}" epoch))) {:status 503}
-        (not (policy-ready? context policy-revision)) {:status 503}
+        (not (policy-ready? context policy-revision project)) {:status 503}
         (not= 4 (count command)) {:status 400}
         (and (response/plain? mutation) (= "/v1/environments" (:path mutation)))
         (if (and (fields? mutation #{:path :key :body})

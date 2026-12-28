@@ -101,7 +101,8 @@
    (fn [call! settings records]
      (is (= {:status 503} (call! (assoc-in settings [:journal :gate] (Semaphore. 0)) command)))
      (is (= 2 (count (records))))
-     (let [reader (-> settings (assoc-in [:context :session] (random-uuid))
+     (let [reader (-> settings (assoc :policy-project (get-in context [:targets :project]))
+                      (update :context dissoc :targets) (assoc-in [:context :session] (random-uuid))
                       (assoc-in [:context :snapshot] (permissions [:sandbox/read])))
            hidden (assoc-in settings [:context :snapshot] (permissions []))
            accepted (call! reader command)
@@ -115,6 +116,9 @@
        (is (uuid? id))
        (is (= {:status 202 :operation-id id} accepted))
        (is (= accepted (call! settings command)))
+       (is (= {:status 503} (call! (dissoc reader :policy-project) status)))
+       (is (= {:status 503} (call! (assoc settings :policy-project nil) status)))
+       (is (= {:status 404} (call! reader (assoc-in command [:mutation :key] "new"))))
        (is (= {:status 409} (call! reader changed)))
        (doseq [request [changed command status events next-page]]
          (is (= {:status 404} (call! hidden request))))
@@ -263,6 +267,7 @@
          (let [hide #(assoc settings :allow? (fn [item] (not= % (get item "position"))))
                limited (assoc-in events [:read :response-limit] 1024)]
            (is (= first-page (:projection (call! (hide 2) limited))))
+           (is (= first-page (:projection (call! (hide 2) (assoc-in events [:read :response-limit] 4096)))))
            (is (= {:status 404} (call! (hide 2) (assoc-in resume [:read :response-limit] 1024))))
            (is (= {:status 404} (call! (hide 1) (assoc-in events [:read :response-limit] 10)))))
          (is (= first-page (:projection (read-page (size first-page) events))))
