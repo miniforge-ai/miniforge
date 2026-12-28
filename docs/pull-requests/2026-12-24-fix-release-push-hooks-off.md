@@ -22,7 +22,14 @@ each command it gives an `:env`.
 
 Before such a command, `execute!` refuses an env that sets `GIT_DIR`,
 `GIT_COMMON_DIR` or `GIT_CONFIG_SYSTEM` (`selector-env-failure`), since
-git would then read another config than the one checked. It then runs
+git would then read another config than the one checked. It then checks
+the capsule's git version on every such command: `git --version`, run
+with the listing's opts (`capsule-config/version-argv`), must name git
+2.31 or newer, else the command is refused as `:git-too-old`; a read
+that exits non-zero or names no version is refused as
+`:git-version-unreadable`, a read the deadline or an interrupt stopped
+returns that stop, and one that did not run its error
+(`git-version-failure`). It then runs
 `git config --list --show-scope -z` in the workspace, within the call's
 deadline, with only the env of `capsule-git-config.edn` and not the
 command's own. `capsule-config/workspace-config-failure` reads the
@@ -91,13 +98,14 @@ gets the check, whichever caller runs it.
 |------|--------|
 | `runtime/capsule-git-config.edn` (new) | The allowlist, the trusted scopes, the locks, the protocols, the refused selector variables and the env, `PATH` included. |
 | `runtime/oci_cli/capsule_config_rules.clj` (new) | Reads capsule-git-config.edn and checks it against its Malli schema (`checked`). |
-| `runtime/oci_cli/capsule_config.clj` (new) | `listing-argv`, `parse-listing`, `listing-opts`, `stopped-listing`, `selector-env-failure`, `workspace-config-failure`, `locked-env`. |
-| `runtime/oci_cli.clj` | `execute!` refuses a selector env, then runs the listing and the check before a credentialed command, after #3379's token refusal. |
+| `runtime/oci_cli/capsule_config.clj` (new) | `listing-argv`, `parse-listing`, `version-argv`, `listing-opts`, `stopped-listing`, `git-version-failure`, `selector-env-failure`, `workspace-config-failure`, `locked-env`. |
+| `runtime/oci_cli.clj` | `execute!` refuses a selector env, then checks the git version, then runs the listing and the check before a credentialed command, after #3379's token refusal. |
+| `runtime/oci_cli/git_version.clj` | New `at-least?`; `below?` and it read the version through one private `version`. |
 | `protocols/executor.clj` | `credentialed?`; `execute!`'s docstring names `:credential-env?`. |
 | `runtime/oci_cli/git_credentials.clj` | `git-config-env` is public, for `lock-entries`. |
 | `runtime/messages/en-US.edn` | Catalog text for each refusal. |
 | `oci_cli_capsule_config_test.clj` (new) | The parse, the allowlist, the URL check, the locks and the wiring. |
-| `oci_cli_test_support.clj` | `after-clean-listing` answers the listing for tests of a credentialed command. |
+| `oci_cli_test_support.clj` | `after-clean-listing` answers the git version read and the listing for tests of a credentialed command. |
 | `oci_cli_test.clj`, `oci_cli_safe_workdir_test.clj`, `oci_cli_fake_runtime_test.clj` | See below. |
 | `environment_deadline_integration_test.clj` (project test) | `execute-with-credentials` answers the listing. |
 | `capsule_path_integration_test.clj` (new, project test) | On Podman, in each task image: a git placed first in the capsule's `PATH` is not run by the listing or by a credentialed command. |
@@ -144,12 +152,13 @@ before review. The fix for Copilot's thread 5058763981 added
 92. The trusted `PATH` and its tests, for thread 5061819885, added 99.
 The merge with main 20dee4998b added 3: `oci_cli_test_support.clj`
 holds this PR's `after-clean-listing` and main's capture-limit helpers,
-and `oci_cli_test.clj` refers to both.
+and `oci_cli_test.clj` refers to both. The git version check, for
+thread 5071641626, added 101, 43 of them tests.
 It is one change: the config check, its locks, and a test for each
 config it refuses. Moving the tests or the review fixes to another PR
 would leave this one's code untested or with the findings open.
 
-MINIFORGE_PR_BUDGET_OVERRIDE: one config check and its tests; review fixes took it to 812, and the merge with main to 815.
+MINIFORGE_PR_BUDGET_OVERRIDE: one config check and its tests; review fixes and the merge with main took it to 916.
 
 ## Testing Plan
 
@@ -205,6 +214,37 @@ Results on this PR's tree:
    assertions with 0 failures. A mutant that runs the listing before
    the token refusal failed 1 assertion, in #3379's
    `test-a-refused-token-fails-a-credentialed-command-before-it-runs`.
+
+### The git version
+
+Copilot's review of eb598a7288:
+
+1. Thread 5071641626: each credentialed `execute!` reads the capsule's
+   git version before the listing and refuses the command below 2.31,
+   or when the version cannot be read. An exec with no credential runs
+   no version read.
+
+Tests, in `oci-cli-capsule-config-test`:
+
+1. `test-a-credentialed-command-runs-only-on-git-2-31-or-newer` (new):
+   git 2.30.9 with either flag is refused as `:git-too-old`; output
+   with no version and a non-zero exit as `:git-version-unreadable`; a
+   read that did not run gives its error; a read the deadline stopped
+   gives that stop with none of its output. In each, only the read
+   ran. Git 2.31.0 goes on to the listing and the command.
+2. The tests through `execute!` expect the version read before the
+   listing, with the listing's opts.
+
+Results: `oci-cli-test` 80, `oci-cli-security-gate-test` 37,
+`executor-test` 26, `environment-deadline-integration-test` 24,
+`oci-cli-capsule-config-test` 21, `capsule-merge-test` 15,
+`oci-cli-fake-runtime-test` 9, `oci-cli-safe-workdir-test` 3,
+`oci-cli-git-version-test` 2 and `capsule-path-integration-test` 1 ran
+218 tests and 1097 assertions, with 0 failures and 0 errors. The new
+test takes 1 ms. Five mutants were each caught and restored: the
+version check dropped, the comparison flipped, an unreadable version
+passed, a non-zero version exit passed, and a stopped version read
+refused as unreadable.
 
 ### Three more locks
 
