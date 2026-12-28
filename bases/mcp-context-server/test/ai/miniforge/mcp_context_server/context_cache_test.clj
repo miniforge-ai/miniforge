@@ -266,6 +266,24 @@
   [path text]
   (str path ":1:" text))
 
+(def ^{:stratum 0} cache-and-disk-cases
+  "Files ripgrep and Java's regex engine read alike only as the cache
+   configures them: a name, its content and a pattern matching its first
+   line. A digit outside ASCII, a line ended by CR LF, a name with a colon."
+  [["src/digit.clj" "(:task/key \u0663)\n" "key \\d"]
+   ["src/crlf.clj" "(:task/key m)\r\n" "key m\\)$"]
+   ["src/a:b.clj" "(:task/key m)\n" ":task/key"]])
+
+(def ^{:stratum 0} binary-file
+  "A file the context_grep tests write `binary-content` to."
+  "src/blob.bin")
+
+(def ^{:stratum 0} binary-content
+  "Content ripgrep reads as binary: a line matching `key-pattern`, then a
+   NUL byte. Searched by name, rg prints a note that the file matched in
+   place of a line."
+  "(:task/key m)\u0000\n")
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} nested-reader-file
@@ -692,6 +710,28 @@
             (is (contains? (:files @cache/cache-state) reader-file)
                 "the first search cached the file")
             (is (= expected (grep-lines args)))))))))
+
+(deftest ^{:stratum 2} handle-context-grep-finds-a-line-on-disk-and-in-the-cache-test
+  (doseq [[file content pattern] cache-and-disk-cases]
+    (testing (str "given " file " → its first line is found on disk, then in the cache")
+      (cache/reset-state!)
+      (with-source-root
+        (fn [dir]
+          (let [args     {"pattern" pattern}
+                expected [(first-line-match file (first (str/split-lines content)))]]
+            (spit-file dir file content)
+            (is (= expected (grep-lines args)) "searched on disk")
+            (is (contains? (:files @cache/cache-state) file)
+                "the first search cached the file")
+            (is (= expected (grep-lines args)) "searched in the cache")))))))
+
+(deftest ^{:stratum 2} handle-context-grep-of-a-binary-file-test
+  (testing "given a path naming a binary file → no matches, not ripgrep's note that it matched"
+    (with-source-root
+      (fn [dir]
+        (spit-file dir binary-file binary-content)
+        (is (re-find no-matches (read-text (cache/handle-context-grep {"pattern" key-pattern
+                                                                       "path"    binary-file}))))))))
 
 (deftest ^{:stratum 2} handle-context-grep-without-a-pattern-test
   (testing "given no pattern → no matches, as before the cache was checked for Java patterns"

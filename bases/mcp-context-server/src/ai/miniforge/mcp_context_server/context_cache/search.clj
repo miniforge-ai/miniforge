@@ -69,7 +69,7 @@
   (and (string? pattern-str)
        (not (re-find #"\[:\^?[a-z]+:\]" pattern-str))
        (try
-         (some? (re-pattern pattern-str))
+         (some? (text/compile-pattern pattern-str))
          (catch java.util.regex.PatternSyntaxException _e false))))
 
 (defn- ^{:stratum 0} search-cached-files
@@ -78,33 +78,18 @@
   [files-map pattern-str]
   (into [] (mapcat (fn [[path content]] (text/grep-file path content pattern-str))) files-map))
 
-(defn ^{:stratum 0} shell-grep
-  "Search source-root with ripgrep. The pattern goes in after
-   `-e` and the path after `--`, so neither is ever read as an rg flag
-   (`--pre=<cmd>` would run a program on every file); a path outside
-   source-root is refused. With no path, `.` is passed explicitly: rg
-   given no path searches stdin when it is a pipe, which it is under
-   shell/sh. `-H` prints the file's name for a search of one file, which rg
-   otherwise leaves out. Returns vector of {:path :line-number :text} or nil."
-  [pattern-str target-path glob-filter]
-  (try
-    (when (or (nil? target-path) (state/confined-path (state/source-root) target-path))
-      (let [args (cond-> ["rg" "--no-heading" "-H" "-n" "-e" pattern-str]
-                   glob-filter (into ["--glob" glob-filter])
-                   true        (conj "--" (or target-path ".")))
-            {:keys [out]} (apply shell/sh (concat args [:dir (state/source-root)]))]
-      (when-not (str/blank? out)
-        (->> (str/split-lines out)
-             (map (fn [line]
-                    (let [[file-part & rest-parts] (str/split line #":" 3)]
-                      (when (>= (count rest-parts) 1)
-                        {:path (str/replace-first file-part #"^\./" "")
-                         :line-number (try (Integer/parseInt (first rest-parts))
-                                           (catch Exception _ 0))
-                         :text (str/join ":" (rest rest-parts))}))))
-             (filter some?)
-             vec))))
-    (catch Exception _e nil)))
+(defn- ^{:stratum 0} rg-match
+  "One line of `rg --null -n` output as {:path :line-number :text}: the
+   name ends at the NUL byte, and the line number and text are split at
+   the next colon. Nil for a line without a line number, such as rg's
+   note that a file it was given is binary."
+  [line]
+  (let [[file-part numbered] (str/split line #"\x00" 2)
+        [number text]        (some-> numbered (str/split #":" 2))
+        line-number          (some-> number parse-long)
+        path                 (str/replace-first file-part #"^\./" "")]
+    (when (and line-number text)
+      {:path path :line-number line-number :text text})))
 
 (defn ^{:stratum 0} shell-glob
   "Fall back to filesystem glob by walking source-root.
@@ -144,6 +129,27 @@
       (catch Exception _ nil))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} shell-grep
+  "Search source-root with ripgrep. The pattern goes in after
+   `-e` and the path after `--`, so neither is ever read as an rg flag
+   (`--pre=<cmd>` would run a program on every file); a path outside
+   source-root is refused. With no path, `.` is passed explicitly: rg
+   given no path searches stdin when it is a pipe, which it is under
+   shell/sh. `-H` prints the file's name for a search of one file, which rg
+   otherwise leaves out. `--null` ends each name with a NUL byte, so a
+   name holding a colon is read whole. `--crlf` ends a line before CR LF,
+   as the cache's search does. Returns vector of `rg-match` maps or nil."
+  [pattern-str target-path glob-filter]
+  (try
+    (when (or (nil? target-path) (state/confined-path (state/source-root) target-path))
+      (let [args (cond-> ["rg" "--no-heading" "--null" "--crlf" "-H" "-n" "-e" pattern-str]
+                   glob-filter (into ["--glob" glob-filter])
+                   true        (conj "--" (or target-path ".")))
+            {:keys [out]} (apply shell/sh (concat args [:dir (state/source-root)]))]
+      (when-not (str/blank? out)
+        (into [] (keep rg-match) (str/split-lines out)))))
+    (catch Exception _e nil)))
 
 (defn ^{:stratum 1} filter-cached-files
   "Select the cached files a search covers, as a {path → content} map. A
