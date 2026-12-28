@@ -72,6 +72,10 @@ skipped with a warning, and the stale-references gate passed. Some nonzero exits
 5. The `:syntax`, `:no-secrets` and policy-pack gates share the base search. When it gives no base under item 4, the
    syntax and no-secrets gates deny as unable to read the checkout, and the policy-pack gate judges each changed file
    whole.
+6. The `:lint` gate's export of the base tree and its base listing of each file (`lint.base`) are reads of item 1.
+   When one exits outside its answers, the gate gives the unfinished denial, with only the errors whose reads
+   completed, such as a finding on a file the base lacks. It does not report the linter's own error, and it does not
+   report that the linter cannot run here (`:lint/cannot-run`), which needs every base read to have returned.
 
 ## Testing Plan
 
@@ -100,17 +104,21 @@ skipped with a warning, and the stale-references gate passed. Some nonzero exits
    `check-guards` row that called the check directly and read the removed warning.
 5. `gate.git-change-integration-test/test-a-base-read-of-a-dot-slash-path-gives-the-file` (projects/miniforge/test,
    real git): `src/a.clj` and `./src/a.clj` give the base's content, and `src/` gives none.
-6. `lint.check-test/test-a-git-failure-never-passes-as-no-declaration` and
+6. `git-failed-read-test/test-a-base-read-that-exits-outside-its-answers-is-not-a-linter-that-cannot-run`, the
+   `:lint` gate as registered with a linter run that names none of its files and fails the same way at the base: with
+   every read done, the linter cannot run here; with one base listing exiting 128, or the base export exiting 1, the
+   unfinished error alone.
+7. `lint.check-test/test-a-git-failure-never-passes-as-no-declaration` and
    `format-test/test-a-link-check-that-fails-denies`: the failed listing, declaration read, changed-files listing and
    link check deny as `:lint-git-unfinished` and `:format-git-unfinished`.
-7. The gate component's 44 test namespaces on the JVM, `*warn-on-reflection*` on: 445 tests, 2037 assertions, 2
-   failures, 0 errors; under Babashka 445 tests, 2036 assertions, 2 failures, 1 error. The failures are
+8. The gate component's 44 test namespaces on the JVM, `*warn-on-reflection*` on: 455 tests, 2102 assertions, 2
+   failures, 0 errors; under Babashka 455 tests, 2101 assertions, 2 failures, 1 error. The failures are
    `format-test/test-a-formatter-is-given-no-path-text-cannot-name`, whose file name APFS refuses on this machine; the
    error is a stack overflow under Babashka in `git-change-test`. Neither test changes here. The 13 test namespaces of
    the miniforge project and phase-software-factory that run these gates, `gate.git-change-integration-test` among
    them, on the JVM: 74 tests, 282 assertions, 0 failures, 0 errors. No reflection warning names a file this PR
    changes.
-8. The new and changed tests at their best warm pass of six on the JVM: 48 ms for
+9. The new and changed tests at their best warm pass of six on the JVM: 48 ms for
    `git-answer-exits-test/test-answer-argv-gives-exit-1-as-3`, which runs sh; 292 ms for the new project test
    `git-change-integration-test/test-a-base-read-of-a-dot-slash-path-gives-the-file`; 27 ms for
    `stale-references-test/test-a-worktree-that-is-not-a-git-repository-denies`; 0 ms for the rest of
@@ -119,18 +127,19 @@ skipped with a warning, and the stale-references gate passed. Some nonzero exits
    `stale-references-test/check-guards`, which loses one row, 266 ms for
    `lint.check-test/test-a-git-failure-never-passes-as-no-declaration` and 494 ms for
    `format-test/test-a-link-check-that-fails-denies`.
-9. Mutants: 22 of 23 killed. The survivor reads the probe's exit 128 as an answer; the gate still denies, because the
-   reads that then run fail and are noted.
+10. Mutants: 25 of 26 killed. The survivor reads the probe's exit 128 as an answer; the gate still denies, because
+    the reads that then run fail and are noted.
 
 ## Size
 
-440 reportable lines, under the 600-line budget, in five commits: 124 (the base search, the regular-file script and
-the stale-references reads that tell a missing commit or file from a failed read), 199 (a read that cannot start or
-exits outside its answers is noted and denies), 21 (the stale-references branch the second commit left unreachable is
-removed), 128 (a capsule result with no exit code did not start, and base reads and stale-references searches no
-longer take a bare exit 1 as an answer) and 48 (a stale-references base read names the file as git prints it). The
-second changes ten lines the first wrote, the fourth changes lines the first and second wrote, and the fifth changes
-lines the first and fourth wrote.
+461 reportable lines from the merge base with main, under the 600-line budget, in six commits and a merge of main: 124
+(the base search, the regular-file script and the stale-references reads that tell a missing commit or file from a
+failed read), 199 (a read that cannot start or exits outside its answers is noted and denies), 21 (the stale-references
+branch the second commit left unreachable is removed), 128 (a capsule result with no exit code did not start, and base
+reads and stale-references searches no longer take a bare exit 1 as an answer), 48 (a stale-references base read names
+the file as git prints it) and 21 (the `:lint` gate's base reads that exit outside their answers, after the merge). The
+merge adds no lines to the count. The second changes ten lines the first wrote, the fourth changes lines the first and
+second wrote, and the fifth changes lines the first and fourth wrote.
 
 ## Deployment Plan
 
@@ -139,6 +148,8 @@ No migration. A run whose worktree git cannot read now stops at these three gate
 ## Related Issues/PRs
 
 Follows PR #3406, which gave the gates' git calls a deadline and made a read that does not finish deny these gates.
+Main is merged in, with PR #3593: its `:lint` comparison with the base reads the base by an export and a listing,
+the reads behavior change 6 covers.
 
 ## Checklist
 
