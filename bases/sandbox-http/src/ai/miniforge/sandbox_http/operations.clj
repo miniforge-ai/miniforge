@@ -51,7 +51,7 @@
 (defn- ^{:stratum 0} observe! [{:keys [db context journal clock]} request id]
   (let [{:keys [facts requested-at]} (admission/create-observation! db context request id)
         recorded (when (= id (:operation facts))
-                   (operation/start-create! journal facts (if requested-at (Instant/parse requested-at) (clock))))]
+                   (operation/start-create! journal facts (some-> requested-at Instant/parse) (clock)))]
     (if (pos-int? (:ledger/revision recorded))
       {:status 202 :operation-id id}
       {:status 503})))
@@ -122,7 +122,8 @@
    epoch bound to the installation, the activated checker's :policy-revision
    and an item and response authorizer. Keep :policy-project available
    after withdrawing the plan. Only the transport sets the byte limit.
-   No result here permits a launch."
+   Have :allow? check {:action :sandbox/discover :environmentId id}
+   separately from visibility of the operation. No result permits launch."
   [ports command]
   (let [{:keys [epoch allow? clock policy-revision context]} (when (response/plain? ports) ports)
         project (get ports :policy-project (get-in context [:targets :project]))

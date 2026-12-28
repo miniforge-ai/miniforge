@@ -38,17 +38,29 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} authorized-page [custody context state position allowed? limit]
-  ;; Start with the v1 page cap and reserve one minimum transport budget per event.
-  ;; Select positions before checking access. Refuse the entire selection on any denial.
-  (let [max-events 100 bytes-per-event 1024]
-    (loop [n (if limit (min max-events (max 1 (quot limit bytes-per-event))) max-events)]
-      (let [page (window/page state position n allowed?)
-            reply (result custody context page)]
-        (if (and limit (:through page) (map? reply)
-                 (> (alength (.getBytes ^String (json/generate-string reply) "UTF-8")) limit))
-          (if (> n 1) (recur (quot n 2)) :unavailable)
-          reply)))))
+(defn ^{:stratum 1} page [custody context state token allowed? & [limit]]
+  (if (visible? context state allowed?)
+    (if-let [position (if (nil? token) 0 (cursor/verify custody context token))]
+      ;; Select positions independently of contents. Reserve one minimum
+      ;; transport budget per event and keep the v1 cap on the whole page.
+      (let [max-events 100 bytes-per-event 1024
+            response
+            (loop [n (if limit (min max-events (max 1 (quot limit bytes-per-event))) max-events)]
+              (let [items (window/page state position n allowed?)
+                    reply (result custody context items)]
+                (if (and limit (:through items) (map? reply)
+                         (> (alength (.getBytes ^String (json/generate-string reply) "UTF-8")) limit))
+                  (cond
+                    (> n 1) (recur (quot n 2))
+                    (true? (allowed? reply)) :unavailable
+                    :else :forbidden)
+                  reply)))]
+        (if (and (or (not (map? response)) (true? (allowed? response)))
+                 (visible? context state allowed?))
+          response
+          :forbidden))
+      :invalid)
+    :forbidden))
 
 (defn ^{:stratum 1} snapshot [custody context state projection allowed?]
   (if (and (visible? context state allowed?) (true? (allowed? projection)))
@@ -63,19 +75,3 @@
           :forbidden))
       :unavailable)
     :forbidden))
-
-;------------------------------------------------------------------------------ Layer 2
-
-(defn ^{:stratum 2} page
-  ([custody context state token allowed?]
-   (page custody context state token allowed? nil))
-  ([custody context state token allowed? limit]
-   (if (visible? context state allowed?)
-     (if-let [position (if (nil? token) 0 (cursor/verify custody context token))]
-       (let [response (authorized-page custody context state position allowed? limit)]
-         (if (and (or (not (map? response)) (true? (allowed? response)))
-                  (visible? context state allowed?))
-           response
-           :forbidden))
-       :invalid)
-     :forbidden)))

@@ -240,7 +240,10 @@
        (is (= 404 (:status (call! later (assoc-in status [:read :path] (str "/v1/operations/" (random-uuid)))))))
        (is (= {:status 202 :operation-id id} (call! later command)))
        (is (= (:requestedAt snapshot) (get-in (call! later status) [:projection :requestedAt])))
-       (is (= [1] (mapv #(get % "position") (get-in (call! later resume) [:projection :events]))))))))
+       (let [items (get-in (call! later resume) [:projection :events])]
+         (is (= [1] (mapv #(get % "position") items)))
+         (is (= (:requestedAt snapshot) (get (first items) "occurredAt")))
+         (is (= (str ((:clock later))) (get (first items) "recordedAt"))))))))
 
 (deftest ^{:stratum 1} bounded-provisioning-pages
   (exercise!
@@ -274,5 +277,8 @@
            (is (= {:status 404} (call! (hide 1) (assoc-in events [:read :response-limit] 10)))))
          (is (= first-page (:projection (read-page (size first-page) events))))
          (is (= {:status 503} (read-page (dec (size first-page)) events)))
+         (doseq [limit [10 1024]]
+           (is (= {:status 404} (call! (assoc settings :allow? #(not (:nextCursor %)))
+                                       (assoc-in events [:read :response-limit] limit)))))
          (is (= {:status 404} (call! (assoc settings :allow? #(not= first-page %))
                                      (assoc-in events [:read :response-limit] 1024)))))))))

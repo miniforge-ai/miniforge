@@ -45,7 +45,9 @@
 (defn ^{:stratum 0} read!
   "Supply :snapshot or {:cursor token}, with nil for the initial page.
    Hold the current authorization read lock through delivery. Rebuild the
-   context on every request. Authorize scope, items and complete response."
+   context on every request. Authorize scope, items and complete response.
+   For an allocated target, approve {:action :sandbox/discover :environmentId id}
+   explicitly to include its ID in the snapshot."
   [ports context request allowed?]
   (if (fn? allowed?)
     (service/fetch! ports context request allowed?)

@@ -31,7 +31,10 @@
     (cond
       (anomaly/anomaly? row) :unavailable
       (= store/absent row) :missing
-      (= :snapshot request) (replay/snapshot custody context state projection allowed?)
+      (= :snapshot request)
+      (let [id (:environmentId projection)
+            discover? (or (nil? id) (true? (allowed? {:action :sandbox/discover :environmentId id})))]
+        (replay/snapshot custody context state (if discover? projection (dissoc projection :environmentId)) allowed?))
       :else (replay/page custody context state (:cursor request) allowed? (:response-limit request)))))
 
 ;------------------------------------------------------------------------------ Layer 1
