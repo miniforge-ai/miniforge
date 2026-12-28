@@ -21,7 +21,8 @@
   (:require
    [ai.miniforge.connector.interface :as conn]
    [ai.miniforge.pipeline-runner.record-fixtures
-    :refer [allow-partial checked-stages quality-pack result-after run sink stage unreachable-sink]]
+    :refer [allow-partial checked-stages fragile-pack lenient-pack quality-pack result-after run sink stage
+            unreachable-sink]]
    [ai.miniforge.schema.interface :as schema]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]))
@@ -30,6 +31,61 @@
 
 (def ^{:stratum 0} ^:private records
   [{:id "a"} {:id "b" :ok? false} {:id "c"} {:id "d"}])
+
+(def ^{:stratum 0} ^:private one-rejected
+  "Two records, of which the rules keep out the second."
+  [{:id "a"} {:id "b" :ok? false}])
+
+(def ^{:stratum 0} ^:private one-unanswered
+  "The same two, when the second makes a fragile check or transform throw."
+  [{:id "a"} {:id "b" :boom? true}])
+
+(def ^{:stratum 0} ^:private require-complete
+  "What a pipeline declares to give its records ids. It then publishes only
+   when it leaves none out: the policy when it names no other."
+  {:pipeline/record-id :id})
+
+(def ^{:stratum 0} ^:private fragile-stages
+  "Ingest, a check that may give no answer, and a publish."
+  [(stage "Ingest" :ingest {} [])
+   (stage "Check" :validate {:stage/quality-pack fragile-pack} ["Ingest"])
+   (stage "Publish" :publish {} ["Check"])])
+
+(def ^{:stratum 0} ^:private twice-checked-stages
+  "Ingest, a check that keeps nothing out, one that may give no answer, and
+   a publish."
+  [(stage "Ingest" :ingest {} [])
+   (stage "CheckA" :validate {:stage/quality-pack lenient-pack} ["Ingest"])
+   (stage "CheckB" :validate {:stage/quality-pack fragile-pack} ["CheckA"])
+   (stage "Publish" :publish {} ["CheckB"])])
+
+(def ^{:stratum 0} ^:private filtered-stages
+  "Ingest, a transform that drops a record with :skip?, a check and a
+   publish."
+  [(stage "Ingest" :ingest {} [])
+   (stage "Filter" :transform {:stage/transform {:transform/type :unskipped}} ["Ingest"])
+   (stage "Check" :validate {:stage/quality-pack quality-pack} ["Filter"])
+   (stage "Publish" :publish {} ["Check"])])
+
+(def ^{:stratum 0} ^:private branch-stages
+  "Two branches: one publishes what it reads, the other only checks it."
+  [(stage "SourceA" :ingest {} [])
+   (stage "PublishA" :publish {} ["SourceA"])
+   (stage "SourceB" :ingest {} [])
+   (stage "CheckB" :validate {:stage/quality-pack quality-pack} ["SourceB"])])
+
+(def ^{:stratum 0} ^:private shaped-stages
+  "Ingest, a transform that fails on a record with :boom?, and a publish."
+  [(stage "Ingest" :ingest {} [])
+   (stage "Shape" :transform {:stage/transform {:transform/type :fragile}} ["Ingest"])
+   (stage "Publish" :publish {} ["Shape"])])
+
+(defn- ^{:stratum 0} side-checked
+  "Ingest, then a publish stage with `config` and a check side by side."
+  [config]
+  [(stage "Ingest" :ingest {} [])
+   (stage "Publish" :publish config ["Ingest"])
+   (stage "Check" :validate {:stage/quality-pack quality-pack} ["Ingest"])])
 
 (defn- ^{:stratum 0} column
   "The value of `k` in each of the run's outcomes, by record id."
@@ -48,15 +104,11 @@
   (let [given (atom [])]
     [(:pipeline-run (result-after earlier declared stages records (sink given statuses))) @given]))
 
-(def ^{:stratum 0} ^:private fragile-pack
-  "Keeps out a record whose :ok? is false, and throws on one with :boom?, as
-   a validator does that gives no answer."
-  {:pack/id    :fragile-pack
-   :pack/rules [{:rule/id       :must-be-ok
-                 :rule/severity :error
-                 :rule/check-fn (fn [{:keys [ok? boom?]}]
-                                  (when boom? (throw (ex-info "no answer" {})))
-                                  {:valid? (not (false? ok?)) :message "not ok"})}]})
+(defn- ^{:stratum 0} rejected-at
+  "The run `earlier`, as if the stage `stage-name` had made its rejections."
+  [stage-name earlier]
+  (let [moved #(cond-> % (:rule/ids %) (assoc :rule/stages {stage-name (:rule/ids %)}))]
+    (update earlier :pipeline-run/record-outcomes (partial mapv moved))))
 
 (defrecord ^{:stratum 0} WholeSink [given]
   conn/Connector
@@ -71,6 +123,16 @@
   conn/WholeOutputSink
   (whole-output? [_] true))
 
+(defrecord ^{:stratum 0} ReadingSink [seen]
+  conn/Connector
+  (connect [_ _config _auth] {:connection/handle :sink :connector/status :connected})
+  (close [_ _handle] {:connector/status :closed})
+
+  conn/SinkConnector
+  (publish [_ _handle _schema-name records {:publish/keys [record-ids datasets]}]
+    (reset! seen [records datasets])
+    (conn/acknowledge-all record-ids)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} ^:private left-open
@@ -80,11 +142,26 @@
 
 (deftest ^{:stratum 1} test-a-sink-with-nothing-due-is-not-opened
   (testing "everything open is unknown and may not be repeated → the sink that cannot be reached is never asked"
-    (let [earlier  (run allow-partial checked-stages [{:id "a"} {:id "d"}] (sink (atom []) {"d" :unknown}))
-          finished (:pipeline-run (result-after earlier allow-partial checked-stages
-                                                [{:id "a"} {:id "d"}] (unreachable-sink)))]
+    (let [read     [{:id "a"} {:id "d"}]
+          earlier  (run allow-partial checked-stages read (sink (atom []) {"d" :unknown}))
+          finished (:pipeline-run (result-after earlier allow-partial checked-stages read (unreachable-sink)))]
       (is (= :partial (:pipeline-run/status finished)))
-      (is (= {"a" {"Publish" :delivered} "d" {"Publish" :unknown}} (column :record/deliveries finished))))))
+      (is (= {"a" {"Publish" :delivered} "d" {"Publish" :unknown}} (column :record/deliveries finished)))))
+  (testing "the same under :require-complete → the stage fails on the unknown one that stands, and asks no sink"
+    (let [read     [{:id "a"} {:id "d"}]
+          earlier  (run require-complete checked-stages read (sink (atom []) {"d" :unknown}))
+          finished (:pipeline-run (result-after earlier require-complete checked-stages read (unreachable-sink)))]
+      (is (= [:failed :delivery] ((juxt :status :error-kind) (peek (:pipeline-run/stage-runs finished))))))))
+
+(deftest ^{:stratum 1} test-deliveries-that-stand-count-as-the-stage's-own
+  (let [read    [{:id "a"} {:id "c"} {:id "d"}]
+        earlier (run require-complete checked-stages read (sink (atom []) {"c" :failed "d" :unknown}))
+        publish #(peek (:pipeline-run/stage-runs (first (go-on earlier require-complete checked-stages read %))))
+        told    (juxt :status :error-kind (comp frequencies (partial map :record/delivery) :publish/deliveries))]
+    (testing "the sink takes the one that is due, beside one that stays unknown → the stage fails as on its own"
+      (is (= [:failed :delivery {:delivered 2 :unknown 1}] (told (publish {})))))
+    (testing "the sink gives no account of the one that is due → the stage still lists the deliveries that stand"
+      (is (= [:failed :receipts {:delivered 1 :unknown 2}] (told (publish {"c" :lost})))))))
 
 (deftest ^{:stratum 1} test-a-recovery-with-nothing-published-fails
   (testing "the one earlier record was rejected and is gone → the run fails, and no sink is asked"
@@ -93,92 +170,90 @@
       (is (= [:failed []] [(:pipeline-run/status finished) given]))
       (is (= {"b" :rejected} (column :record/verdict finished)))))
   (testing "the earlier run published a record beside it → :partial, though this one reads only the rejected one"
-    (let [records          [{:id "a"} {:id "b" :ok? false}]
-          earlier          (run allow-partial checked-stages records (sink (atom []) {}))
-          [finished given] (go-on earlier allow-partial checked-stages (rest records) {})]
+    (let [earlier          (run allow-partial checked-stages one-rejected (sink (atom []) {}))
+          [finished given] (go-on earlier allow-partial checked-stages (rest one-rejected) {})]
       (is (= [:partial []] [(:pipeline-run/status finished) given]))
       (is (= {"a" {"Publish" :delivered} "b" {}} (column :record/deliveries finished))))))
 
 (deftest ^{:stratum 1} test-a-rejection-holds-until-its-record-is-read-again
-  (let [declared {:pipeline/record-id :id}
-        earlier  (run declared checked-stages [{:id "a"} {:id "b" :ok? false}] (sink (atom []) {}))]
+  (let [earlier (run require-complete checked-stages one-rejected (sink (atom []) {}))]
     (testing "the rejected record is gone from the source → still nothing is published, and the run fails"
-      (let [[finished given] (go-on earlier declared checked-stages [{:id "a"}] {})]
+      (let [[finished given] (go-on earlier require-complete checked-stages [{:id "a"}] {})]
         (is (= :failed (:pipeline-run/status finished)))
         (is (= [] given))
         (is (= {"a" :accepted "b" :rejected} (column :record/verdict finished)))))
     (testing "the source has it corrected → both are published"
-      (is (= [:completed [["a" "b"]]]
-             (update (go-on earlier declared checked-stages [{:id "a"} {:id "b"}] {}) 0 :pipeline-run/status))))
+      (let [[finished given] (go-on earlier require-complete checked-stages [{:id "a"} {:id "b"}] {})]
+        (is (= [:completed [["a" "b"]]] [(:pipeline-run/status finished) given]))))
     (testing "it was rejected beside a publish stage that was given it → that stage is not held back"
-      (let [stages  [(stage "Ingest" :ingest {} [])
-                     (stage "Publish" :publish {} ["Ingest"])
-                     (stage "Check" :validate {:stage/quality-pack quality-pack} ["Ingest"])]
-            earlier (run allow-partial stages [{:id "a"} {:id "b" :ok? false}] (sink (atom []) {"a" :failed}))]
-        (is (= [["a"]] (second (go-on earlier declared stages [{:id "a"}] {}))))))))
+      (let [stages  (side-checked {})
+            earlier (run allow-partial stages one-rejected (sink (atom []) {"a" :failed}))]
+        (is (= [["a"]] (second (go-on earlier require-complete stages [{:id "a"}] {}))))))))
 
 (deftest ^{:stratum 1} test-a-rejection-outlives-a-check-that-fails
   (testing "the record is read again but its check fails, then it is gone → its rejection holds, and nothing is sent"
-    (let [declared      {:pipeline/record-id :id}
-          stages        [(stage "Ingest" :ingest {} [])
-                         (stage "Check" :validate {:stage/quality-pack fragile-pack} ["Ingest"])
-                         (stage "Publish" :publish {} ["Check"])]
-          earlier       (run declared stages [{:id "a"} {:id "b" :ok? false}] (sink (atom []) {}))
-          [again _]     (go-on earlier declared stages [{:id "a"} {:id "b" :boom? true}] {})
-          [third given] (go-on again declared stages [{:id "a"}] {})]
+    (let [earlier       (run require-complete fragile-stages one-rejected (sink (atom []) {}))
+          [again _]     (go-on earlier require-complete fragile-stages one-unanswered {})
+          [third given] (go-on again require-complete fragile-stages [{:id "a"}] {})]
       (is (= {"a" :failed "b" :failed} (column :record/processing again)))
       (is (= [{"a" :unchecked "b" :rejected} {"a" nil "b" [:must-be-ok]}]
              [(column :record/verdict again) (column :rule/ids again)]))
       (is (= [:failed []] [(:pipeline-run/status third) given]))
       (is (= {"a" :accepted "b" :rejected} (column :record/verdict third)))))
+  (testing "the second of two checks rejected it, then gives no answer while the first accepts it → the same"
+    (let [earlier       (run require-complete twice-checked-stages one-rejected (sink (atom []) {}))
+          [again _]     (go-on earlier require-complete twice-checked-stages one-unanswered {})
+          [third given] (go-on again require-complete twice-checked-stages [{:id "a"}] {})]
+      (is (= {"CheckB" [:must-be-ok]} (get (column :rule/stages again) "b")))
+      (is (= [:failed []] [(:pipeline-run/status third) given]))
+      (is (= {"a" :accepted "b" :rejected} (column :record/verdict third)))))
   (testing "the stage that rejected the record is not in this run, as a spawned one may not be → its rejection holds"
-    (let [declared {:pipeline/record-id :id}
-          earlier  (run declared checked-stages [{:id "a"} {:id "b" :ok? false}] (sink (atom []) {}))
-          gone     (update earlier :pipeline-run/record-outcomes
-                           (partial mapv #(cond-> % (:rule/stages %) (assoc :rule/stages ["Page 1"]))))]
-      (is (= [:failed []] (update (go-on gone declared checked-stages [{:id "a"}] {}) 0 :pipeline-run/status))))))
+    (let [earlier          (run require-complete checked-stages one-rejected (sink (atom []) {}))
+          gone             (rejected-at "Page 1" earlier)
+          [finished given] (go-on gone require-complete checked-stages [{:id "a"}] {})]
+      (is (= [:failed []] [(:pipeline-run/status finished) given])))))
+
+(deftest ^{:stratum 1} test-a-rejection-holds-while-its-check-does-not-see-the-record
+  (testing "a transform drops the record before its check reads it again → its rejection holds, and nothing is sent"
+    (let [earlier          (run require-complete filtered-stages one-rejected (sink (atom []) {}))
+          read             [{:id "a"} {:id "b" :skip? true}]
+          [finished given] (go-on earlier require-complete filtered-stages read {})]
+      (is (= [:failed []] [(:pipeline-run/status finished) given]))
+      (is (= {"a" :accepted "b" :rejected} (column :record/verdict finished))))))
 
 (deftest ^{:stratum 1} test-a-rejection-holds-back-only-the-stages-after-its-rule
   (testing "a rule on a branch of its own rejected a record that is gone → the other branch's publish stage retries"
-    (let [stages           [(stage "SourceA" :ingest {} [])
-                            (stage "PublishA" :publish {} ["SourceA"])
-                            (stage "SourceB" :ingest {} [])
-                            (stage "CheckB" :validate {:stage/quality-pack quality-pack} ["SourceB"])]
-          read-a           {"SourceA" [{:id "a1"} {:id "a2"}]}
-          earlier          (run allow-partial stages (assoc read-a "SourceB" [{:id "b1" :ok? false}])
-                                (sink (atom []) {"a1" :failed}))
-          [finished given] (go-on earlier {:pipeline/record-id :id} stages (assoc read-a "SourceB" []) {})]
+    (let [read-a           {"SourceA" [{:id "a1"} {:id "a2"}]}
+          read-both        (assoc read-a "SourceB" [{:id "b1" :ok? false}])
+          earlier          (run allow-partial branch-stages read-both (sink (atom []) {"a1" :failed}))
+          [finished given] (go-on earlier require-complete branch-stages (assoc read-a "SourceB" []) {})]
       (is (= [:completed [["a1"]]] [(:pipeline-run/status finished) given]))
       (is (= :rejected (get (column :record/verdict finished) "b1"))))))
 
 (deftest ^{:stratum 1} test-a-record-no-stage-finished-holds-a-recovery-open
   (testing "a transform failed on the record, which the source no longer returns → the recovery does not complete"
-    (let [stages  [(stage "Ingest" :ingest {} [])
-                   (stage "Shape" :transform {:stage/transform {:transform/type :fragile}} ["Ingest"])
-                   (stage "Publish" :publish {} ["Shape"])]
-          earlier (run allow-partial stages [{:id "a"} {:id "b" :boom? true}] (sink (atom []) {}))]
-      (doseq [[declared status] [[{:pipeline/record-id :id} :failed] [allow-partial :partial]]]
-        (let [[finished given] (go-on earlier declared stages [{:id "a"}] {})]
+    (let [earlier (run allow-partial shaped-stages one-unanswered (sink (atom []) {}))]
+      (doseq [[declared status] [[require-complete :failed] [allow-partial :partial]]]
+        (let [[finished given] (go-on earlier declared shaped-stages [{:id "a"}] {})]
           (is (= [status [["a"]]] [(:pipeline-run/status finished) given]))
           (is (= {"a" :processed "b" :failed} (column :record/processing finished))))))))
 
 (deftest ^{:stratum 1} test-a-complete-policy-completes-only-when-all-are-delivered
-  (let [declared {:pipeline/record-id :id}
-        records  [{:id "a"} {:id "c"}]
-        earlier  (run declared checked-stages records (sink (atom []) {"c" :failed}))]
+  (let [read    [{:id "a"} {:id "c"}]
+        earlier (run require-complete checked-stages read (sink (atom []) {"c" :failed}))]
     (testing "the one failed delivery succeeds → :completed"
-      (is (= [:completed [["c"]]]
-             (update (go-on earlier declared checked-stages records {}) 0 :pipeline-run/status))))
+      (let [[finished given] (go-on earlier require-complete checked-stages read {})]
+        (is (= [:completed [["c"]]] [(:pipeline-run/status finished) given]))))
     (testing "the record that failed is no longer read → it is still accounted for, and the run fails"
-      (let [[finished given] (go-on earlier declared checked-stages [{:id "a"}] {})]
+      (let [[finished given] (go-on earlier require-complete checked-stages [{:id "a"}] {})]
         (is (= [] given))
         (is (= :failed (:pipeline-run/status finished)))
         (is (= {"a" {"Publish" :delivered} "c" {"Publish" :failed}} (column :record/deliveries finished)))))))
 
 (deftest ^{:stratum 1} test-a-publish-stage-that-is-not-spawned-again
   (testing "its record failed and is gone from the source, so nothing spawns the stage → the run fails and names it"
-    (doseq [declared [{:pipeline/record-id :id} allow-partial]]
-      (let [stages  [(stage "Ingest" :ingest {:stage/spawn-fn :one-publish :child/name "Archive"} [])]
+    (doseq [declared [require-complete allow-partial]]
+      (let [stages  [(stage "Ingest" :ingest {:stage/spawn-fn :one-child :child/name "Archive"} [])]
             earlier (run declared stages [{:id "a"}] (sink (atom []) {"a" :failed}))
             result  (result-after earlier declared stages [] (sink (atom []) {}))]
         (is (schema/failed? result))
