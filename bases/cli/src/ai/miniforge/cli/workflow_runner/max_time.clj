@@ -16,11 +16,12 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.cli.workflow-runner.max-time
-  "`mf run --max-time`: the time limit of one governed run, which it, the
-   runs it starts and its capsule stop at (N11 §2.2). It takes the place
-   of the workflow's [:workflow/config :max-total-time-seconds] and of the
-   runner default (`workflow/with-run-time-limit`). A run that is not
-   governed has no time limit, so --max-time is refused there."
+  "`mf run --max-time`: the time limit of one governed run, which it and
+   its capsule stop at, and the runs it starts stop no later than (N11
+   §2.2). It takes the place of the workflow's
+   [:workflow/config :max-total-time-seconds] and of the runner default
+   (`workflow/with-run-time-limit`). A run that is not governed has no
+   time limit, so --max-time is refused there."
   (:require
    [ai.miniforge.cli.messages :as messages]
    [ai.miniforge.response.interface :as response]))

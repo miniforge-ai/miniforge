@@ -177,7 +177,8 @@ The limits that do apply live in shipped resources:
    definition.
 3. A governed run's time limit: 6 hours, `:governed-time-limit-seconds`
    in `components/workflow/resources/config/workflow/runner/defaults.edn`.
-   The run, the DAG task runs it starts and its capsule stop at it.
+   The run and its capsule stop at it, and the DAG task runs it starts
+   stop no later.
    `:max-total-time-seconds` in a workflow's `:workflow/config` sets it for
    that workflow, and `mf run --max-time` for one run: seconds, or minutes
    or hours with `m` or `h`, such as `90m`. The flag wins. A local run has

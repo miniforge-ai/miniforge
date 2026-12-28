@@ -49,9 +49,11 @@ in the runner's defaults.edn, from #3328):
 2. The flag wins over the workflow's
    `[:workflow/config :max-total-time-seconds]`, which wins over the
    default (`runner-time-limit/with-run-time-limit`).
-3. It applies where a run has a deadline: a governed run, the DAG task
-   runs it starts, and a sandboxed run's capsule. A child run inherits its
-   parent's deadline exactly (#3338), so it ends when the parent does.
+3. It applies where a run has a deadline: a governed run and a
+   sandboxed run's capsule. --max-time sets only the run it is given. A
+   DAG task run that run starts stops no later than its parent's deadline
+   (#3338), and sooner when its own limit ends first: its workflow's
+   `:max-total-time-seconds`, else 6 hours from its own start.
 4. A local run, sandboxed or not, has no time limit, so the
    flag is refused there (`:run/max-time-governed-only`). So are
    `mf run --resume` (`:run/max-time-resume`) and a plan or DAG file
@@ -132,6 +134,14 @@ which `run-workflow-from-spec!` reads. This PR changes how that path's
 capsule gets the deadline, and adds no flag, so its text now names the
 spec's setting.
 
+Its review of 599907915e found that this PR said a child run inherits
+its parent's deadline exactly (thread 5078969652). A DAG task run gets
+the parent's deadline as an upper bound: `with-run-time-limit` takes the
+earlier of it and the task's own limit, and `task-sub-opts` does not
+pass `--max-time` on. The overview, docs/configuration.md, the
+`max-time` namespace docstring and `:status/pipeline-timeout` now say
+that the task runs stop no later than the parent's deadline.
+
 ## Changes in Detail
 
 | File | Change |
@@ -162,6 +172,9 @@ spec's setting.
 1. `prepare-sandbox` called on its own still throws the run's timeout
    when the deadline has passed. `setup-sandbox-context` turns that into
    the run's timeout result.
+2. A DAG task run whose workflow sets no limit of its own stops 6 hours
+   after its own start, the default, even when `--max-time` gives its
+   parent a later deadline.
 
 ## Testing Plan
 
