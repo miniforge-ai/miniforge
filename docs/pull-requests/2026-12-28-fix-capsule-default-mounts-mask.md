@@ -38,7 +38,9 @@ no such flag, so its capsules are unchanged.
    `:default`) with an untrusted plan and no network. In the capsule, the topmost mount at `/run/secrets` in
    `/proc/self/mountinfo` is a tmpfs mounted `ro`, and `ls -A /run/secrets` prints nothing. The test runs only where
    Podman answers and the image is local, never builds or pulls it, gives the capsule a ten-minute limit, and
-   removes the capsule it starts.
+   removes the capsule it starts. `create-container` runs `run` with no deadline of its own, so the test starts
+   the capsule under `acquisition/with-acquisition-timeout` with its 60 s bound, which also removes a capsule that
+   starts after the bound.
 3. Results, on Podman 5.8.3 (linux/arm64): the live test and six dag-executor namespaces around the capsule's run
    arguments (`executor-runtime-selection-test`, `executor-test`, `session-mount-test`, `oci-cli-fake-runtime-test`,
    `oci-cli-git-helper-test`, `oci-cli-test`) ran 147 tests and 670 assertions with 0 failures and 0 errors. The
@@ -47,6 +49,8 @@ no such flag, so its capsules are unchanged.
 4. All 59 dag-executor component test namespaces: 725 tests, 4065 assertions, 0 failures, 0 errors.
 5. Mutant, in memory: with the registry answering nothing for `:default-mounts-mask`, the unit rows and the live
    test both fail (2 failures in 8 tests).
+6. The bounded start, checked in memory: with the start made to outlive a 300 ms bound and create the capsule
+   afterwards, the live test fails with the timeout in about 3 s, and no capsule is left.
 
 ## Deployment Plan
 
