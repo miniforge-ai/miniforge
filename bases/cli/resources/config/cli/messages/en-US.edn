@@ -168,6 +168,7 @@
   :runtime/info-selection "Selected by:    {selection}"
   :runtime/info-probed "Probed:         {probed}"
   :runtime/error-no-runtime "No usable container runtime: {code} — {message}"
+  :workflow-history/unverified "Unverified history. This view cannot confirm the admitted mode or the actual runtime."
   :status/workflow "Status for workflow: {workflow-id}"
   :status/all-workflows "All workflows:"
   ;; Workflow-status field labels emitted by `print-workflow-status` and

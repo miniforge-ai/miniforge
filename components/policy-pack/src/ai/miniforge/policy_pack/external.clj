@@ -27,9 +27,12 @@
    namespace measured 5 real layers, max 3). This namespace keeps pack
    selection and the top-level evaluation entry point.
 
-   Layer 0: select-applicable-packs (over matching/pack-applies?)
-   Layer 1: evaluate-external-pr (over diff/parse-pr-diff + select-applicable-packs)"
+   Layer 0: select-applicable-packs (over matching/pack-applies?),
+            findings (over check/violation-with-rule)
+   Layer 1: evaluate-external-pr (over diff/parse-pr-diff + select-applicable-packs
+            + findings)"
   (:require
+   [ai.miniforge.policy-pack.compiler.check :as check]
    [ai.miniforge.policy-pack.core :as core]
    [ai.miniforge.policy-pack.external.diff :as diff]
    [ai.miniforge.policy-pack.external.matching :as matching]))
@@ -47,6 +50,13 @@
   [packs pr-meta]
   (let [changed-files (get pr-meta :changed-files [])]
     (filterv (partial matching/pack-applies? changed-files) packs)))
+
+(defn- ^{:stratum 0} findings
+  "Every violation `check-results` hold, each as a finding in
+   `check/violation-with-rule`'s shape."
+  [check-results]
+  (mapv (fn [{:keys [rule violation]}] (check/violation-with-rule rule violation))
+        (mapcat :violations check-results)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -66,10 +76,15 @@
 
    Returns:
    {:evaluation/passed? bool
-    :evaluation/violations [{:rule-id kw :severity kw :message str :path str}]
+    :evaluation/violations [{:rule-id kw :severity kw :message str ...}]
     :evaluation/summary {:critical int :high int :medium int :low int :info int :total int}
     :evaluation/artifacts-checked int
-    :evaluation/packs-applied [string]}"
+    :evaluation/packs-applied [string]}
+
+   Each violation is a finding in `check/violation-with-rule`'s shape: the
+   detector's keys (a content scan adds `:type`, `:matches` and
+   `:artifact-path`) with the rule's `:rule-id` and `:severity`. The
+   summary counts violations by that `:severity`."
   [packs pr-data]
   (let [packs-vec (if (vector? packs) packs [packs])
         applicable (select-applicable-packs packs-vec pr-data)
@@ -83,14 +98,12 @@
         results (mapv (fn [artifact]
                         (core/check-artifact applicable artifact context))
                       artifacts)
-        ;; Aggregate violations
-        all-violations (mapcat :violations results)
+        all-violations (findings results)
         severity-counts (merge {:critical 0 :high 0 :medium 0 :low 0 :info 0}
                                (frequencies (map :severity all-violations)))
-        total (count all-violations)
-        has-blocking? (some (comp seq :blocking) results)]
-    {:evaluation/passed? (not has-blocking?)
-     :evaluation/violations (vec all-violations)
+        total (count all-violations)]
+    {:evaluation/passed? (every? :passed? results)
+     :evaluation/violations all-violations
      :evaluation/summary (assoc severity-counts :total total)
      :evaluation/artifacts-checked (count artifacts)
      :evaluation/packs-applied (mapv :pack/id applicable)}))

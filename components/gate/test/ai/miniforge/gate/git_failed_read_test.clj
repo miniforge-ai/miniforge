@@ -27,6 +27,7 @@
             [ai.miniforge.gate.lint.check :as check]
             [ai.miniforge.gate.lint.command :as command]
             [ai.miniforge.gate.lint.declaration :as declaration]
+            [ai.miniforge.gate.lint.path-check :as path-check]
             [ai.miniforge.gate.registry :as registry]
             [ai.miniforge.gate.stale-references.check :as stale]
             [ai.miniforge.subprocess.interface :as subprocess]
@@ -46,6 +47,13 @@
   "The types of RESULT's errors, in order."
   [result]
   (mapv :type (:errors result)))
+
+(defn- ^{:stratum 0} all-in-place
+  "A stand-in for `path-check/in-place`: every changed path is a regular,
+   singly linked file where it is named, so the linter is given them all
+   and no stubbed command checks them."
+  [_ctx paths]
+  paths)
 
 (def ^{:stratum 0} uncovered {:type :lint-uncovered :files ["b.txt"]})
 
@@ -119,6 +127,7 @@
       (with-redefs [git-change/resolve-base (constantly "base")
                     declaration/declaration (constantly {:status :declared :linters [kondo]})
                     declaration/changed-paths (constantly ["src/held.clj" "src/failed.clj"])
+                    path-check/in-place all-in-place
                     command/run-linter (fn [ctx _ _] (if (= "/x/tree" (:execution/worktree-path ctx))
                                                        (exited 0 "")
                                                        (exited 1 head-out)))
@@ -138,6 +147,7 @@
                    (with-redefs [git-change/resolve-base (constantly "base")
                                  declaration/declaration (constantly {:status :declared :linters [repository-linter]})
                                  declaration/changed-paths (constantly ["src/a.clj" "src/b.clj"])
+                                 path-check/in-place all-in-place
                                  declaration/deleted-paths (constantly [])
                                  command/run-linter (fn [ctx _ _] (if (= "/x/tree" (:execution/worktree-path ctx))
                                                                     (exited 0 "")
@@ -161,6 +171,7 @@
                    (with-redefs [git-change/resolve-base (constantly "base")
                                  declaration/declaration (constantly {:status :declared :linters [kondo]})
                                  declaration/changed-paths (constantly ["src/a.clj" "src/b.clj"])
+                                 path-check/in-place all-in-place
                                  declaration/deleted-paths (constantly [])
                                  command/run-linter (constantly (exited 1 "could not load the linter's config"))
                                  subprocess/run-bounded (fn [argv _] (git argv))]
@@ -192,6 +203,7 @@
       (with-redefs [git-change/resolve-base (constantly "base")
                     declaration/declaration (constantly {:status :declared :linters [kondo]})
                     declaration/changed-paths (constantly ["src/old.clj" "src/new.clj"])
+                    path-check/in-place all-in-place
                     command/run-linter (constantly (exited 1 "src/old.clj:1:1: old finding\nsrc/new.clj:2:1: new finding"))
                     subprocess/run-bounded (fn [argv _] (if (some #{"src/old.clj"} argv) (ended :timed-out) (exited 0 "")))]
         (let [result ((:check (registry/get-gate :lint)) {} host-ctx)]
@@ -221,6 +233,7 @@
     (with-redefs [declaration/declaration (constantly {:status :declared :linters [kondo]})
                   declaration/deleted-paths (constantly [])
                   declaration/changed-paths (constantly ["src/new.clj"])
+                  path-check/in-place all-in-place
                   command/run-linter (constantly (exited 1 "src/new.clj:2:1: new finding"))
                   subprocess/run-bounded (fn [argv _]
                                            (cond (some #{"task-base^{commit}"} argv)  (ended :timed-out)

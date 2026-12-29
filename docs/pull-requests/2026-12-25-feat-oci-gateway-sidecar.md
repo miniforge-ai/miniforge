@@ -14,12 +14,12 @@ the secret's delivery and the ready line. Release reads the gateway's evidence l
 networks and the program directory, each only when it carries the acquisition's ownership label. `oci-cli.dir-trust`
 checks that no user but this one and root can change the temp root or any directory above it before the program
 directory is made there, and that the entry made is a directory this user owns and alone can write.
-`network/create-network!` now takes the registry option keys the topology names. Stacked on #3342. Nothing calls
+`network/create-network!` now takes the registry option keys the topology names. Nothing calls
 `start!` or `release!` yet: the next PR wires them into acquire and release.
 
 ### Size
 
-This PR is 1409 reportable lines against #3342, 809 over the 600-line budget. 825 of them are tests. The
+This PR is 1409 reportable lines against main, 809 over the 600-line budget. 825 of them are tests. The
 excess comes from review fixes to `start!` and `release!` and from their record:
 
 1. Rollback on a throw or an interrupt, and release out of reach of an interrupt.
@@ -208,7 +208,11 @@ same name from another acquisition stays.
 3. `dir-trust-id-integration-test`, in projects/miniforge since it starts processes: a stand-in `id` sees no
    `HOME`, so `id` runs with an empty environment, and one that has not exited within the bound gives no uid.
 4. `network-test`: the options follow the keys, in order. 44 tests, 343 assertions with `gateway-sidecar-test`,
-   `dir-trust-test` and `dir-trust-id-integration-test`, on the JVM. These mutants each failed the tests: no
+   `dir-trust-test` and `dir-trust-id-integration-test`, on the JVM. Six passes of `gateway-sidecar-test` in one
+   JVM put two rows near the 100 ms that moves a test to projects/miniforge. Their best of passes 2 to 6 is under
+   it: `test-a-failed-start-removes-what-it-made` 72.9 ms, and
+   `test-unreadable-evidence-is-marked-missing-and-release-still-removes-everything` 70.1 ms. Their first passes
+   took 104.6 ms and 95.8 ms. These mutants each failed the tests: no
    rollback on a throw, `release!` within
    reach of an interrupt, a failed release after a throw dropped, a directory failure thrown or dropped, a failed
    release without the evidence,
@@ -266,7 +270,7 @@ it.
 1. #3315: the N11-delta-2 §5.8 spec.
 2. #3359, merged: the spec of the evidence marker, and Annex A on main. Each gateway PR updates Annex A for what it
    adds.
-3. #3342: the gateway image. This PR is stacked on it.
+3. #3342, merged: the gateway image. This PR was stacked on it.
 4. #3334, #3331: the topology, the gate and the launch plan this PR runs.
 5. #3325, #3329 and #3330: the gateway program the sidecar runs.
 6. #3265: runs the agent CLI in the capsule. The gateway supplies its credential.
