@@ -67,7 +67,11 @@ step fails the release with either when origin is on github.com, where
 the token would be used, so `gh auth status` is never given it and
 nothing is pushed. For any other origin it is dropped, as any token is.
 No token at all goes on as before. A release that opens no PR
-(`--no-pr`) resolves no token: it neither pushes nor runs gh.
+(`--no-pr`) resolves no token: it neither pushes nor runs gh. The
+release phase and the scope step use one rule for a token,
+`push-auth/usable-token?`, so a token a caller of the executor passes
+that breaks it also fails as `:release/invalid-token`, where it would
+be kept.
 
 ## Motivation
 
@@ -128,6 +132,14 @@ anomaly. This PR handles both first, so neither ever reaches a header.
 | `release_executor/core.clj` (third) | `step-scope-github-token` fails a sandbox release with a `:target-repository` as `:pr-repository-unpinned`: only the host's gh PR commands run against `:pr-repository`. |
 | `release_executor/pipeline.clj` (third) | New `url-names-repository?`. On the host, `step-create-pr` fails the release as `:pr-repository-differs` when the recorded PR's URL names a repository other than `:pr-repository`, ignoring case, instead of reusing it. |
 | `release-executor/messages/en-US.edn` (fourth) | `:scope/target-repository-sandbox`, `:pr/recorded-elsewhere`. |
+| `config/profile.clj` (review of 87c2d45c2d) | `gh-cli-token` reads gh's output up to its first LF, at most 4096 characters (`read-first-line`), and gives a token only when nothing follows it and no CR, LF or NUL is left (`output-token`). |
+| `release_executor/pr_lookup.clj` (review of 87c2d45c2d) | `lookup-argv` takes the release's base and lists with `--base`, main when none is given. `url-repository` reads no repository from an address that holds a `%`. |
+| `release_executor/git.clj`, `sandbox.clj`, `pipeline.clj`, `core.clj` (review of 87c2d45c2d) | `find-pr!` takes the base; `step-create-pr` and the merged-PR check in `step-stage-dirty-files` pass the release's. |
+| `release_executor/push_auth.clj` (review of 87c2d45c2d) | New `usable-token?`: a string, not blank, with no NUL, CR or LF. New `percent-encoded?`; `url-host` reads no host from such an address. |
+| `release_executor/core.clj` (review of 87c2d45c2d, again) | `prepared-release` carries `:pr-repository`. `step-scope-github-token` fails an origin with a `%` as `:origin-percent-encoded`, a state whose `:pr-repository` origin no longer names as `:pr-repository-differs`, and a kept token that is not `usable-token?` as `:release/invalid-token`. |
+| `release_executor/interface.clj`, `release_publish.clj` (review of 87c2d45c2d) | The interface exposes `usable-token?`; `resolve-github-token` uses it in place of its own check. |
+| `release-executor/messages/en-US.edn` (review of 87c2d45c2d) | `:gh/auth-login-host-hint` names `GH_TOKEN` for a subdomain of ghe.com and `GH_ENTERPRISE_TOKEN` for any other host. New `:scope/origin-percent-encoded`, `:scope/origin-moved`, `:scope/token-unusable`. |
+| `gh_repository_pin_test.clj`, `pr_lookup_test.clj`, `github_token_scope_test.clj`, `push_token_check_test.clj`, `core_sandbox_test.clj`, `profile_test.clj`, `git_test.clj`, `sandbox_test.clj` (review of 87c2d45c2d) | A stacked release beside the branch's PR into main; origins with a `%`; an origin moved between preparation and publication; the token rule's rows; gh output with a CR, more lines or past the bound; the new `find-pr!` arity. |
 | `gh_repository_pin_test.clj`, `push_token_check_test.clj`, `shell_test.clj` (again) | An owner with `_`; a branch of digits; a sandbox release with a target; a PR recorded in another repository; an origin repointed to `https://tenant.ghe.com?@github.com/me/r.git`; a `*defaults*` `:extra-env` applied unless ignored. |
 | `git_process_defaults_integration_test.clj` (new, project test) | A `GIT_DIR` bound in `*defaults*` moves neither a config read, the hook check nor a push to another repository. It runs real git, which takes over 100 ms. |
 | `git_test.clj` (third) | The push tests' `run-bounded` stubs answer the check's reads: `force-push-injects-token-test` with a github.com origin, the retry and retry-scope tests by origin, and the interrupt test counts the pushes and the create among its calls. The retry test checks that the first push carries the token. |
@@ -164,6 +176,13 @@ A sandbox release with a `:target-repository` fails before gh runs, as
 attempt recorded a PR in another repository fails, as
 `:pr-repository-differs`, where it reused that PR before.
 
+A release looks its PR up among the PRs into its base only, so a
+release stacked on a parent branch opens its own PR there instead of
+taking the branch's PR into main. Main's lookup lists by head alone
+too. An origin URL that holds a `%` fails the release as
+`:origin-percent-encoded`. A publication whose origin no longer names
+the repository its preparation read fails as `:pr-repository-differs`.
+
 ### Known limits
 
 A profile `:tokens {:github false}` is skipped, not refused, until the
@@ -186,6 +205,12 @@ A sandbox release that the worktree executor runs, with no token, runs
 gh with the miniforge process's `GH_REPO`: that executor's commands
 inherit the host's environment, and only a command carrying the token
 clears it.
+
+The comparison with the prepared repository applies when the prepared
+map holds `:pr-repository`. A sandbox preparation whose origin names no
+repository `url-repository` reads carries none, and
+`publish-committed-release`, which has no prepared map, compares
+nothing.
 
 `gh api` takes its host from gh's default host (`GH_HOST`, else its
 saved logins), not from the repository. The release runs no `gh api`;
@@ -410,6 +435,22 @@ Copilot's review of 320692788a:
    call with an empty success and sets the interrupt only on the push or
    on `gh pr create`.
 
+Copilot's review of 87c2d45c2d:
+
+1. Thread 5081567885: `prepared-release` carries `:pr-repository`, and
+   publication fails as `:pr-repository-differs` when origin no longer
+   names it, before the push.
+2. Thread 5081567923: `gh-cli-token` reads up to the first LF itself,
+   so a CR left in the token gives no token.
+3. Thread 5081567948: the login hint names `GH_TOKEN` for a subdomain
+   of ghe.com and `GH_ENTERPRISE_TOKEN` for any other host, as gh
+   2.107.0 reads them.
+4. Thread 5081567980: the scope step applies `usable-token?`, the
+   rule the release phase now shares, where the token would be kept.
+5. Thread 5081567998: the PR lookups list with `--base`.
+6. Thread 5081568034: an origin URL with a `%` fails the release as
+   `:origin-percent-encoded`.
+
 ### Merge with main
 
 The merge of main 4cd53933f7 took in #3449 and #3519, which look a PR
@@ -438,7 +479,7 @@ catalog's `:target-repository`, the `--hostname` argument and the
 
 ### Size
 
-`bb pr-budget` counts 1947 reportable lines against main 46ffd07f0e,
+`bb pr-budget` counts 2268 reportable lines against main 46ffd07f0e,
 over its 600 line limit. The PR counted 529 before the reviews of
 50d28a1ed9 and e5dee03706, 890 before the review of 3f45be3abd, 1518
 before the merge with main 4cd53933f7, and 1757 before the review of
@@ -456,9 +497,13 @@ commands adds 3, and the two `core.clj` docstrings that name where a
 host `gh pr` command gets GH_REPO add 9. The review of d75d346dad adds
 155, 98 of them tests, and the merge with main 752119ad97 adds 3.
 The review of 320692788a adds 32, and the merges with main 37111f655d
-and 46ffd07f0e add none.
+and 46ffd07f0e add none. The review of 87c2d45c2d adds 321: 137 in
+source, 4 in the configuration docs and 180 in tests, 30 of them in
+`sandbox_test.clj`, where `bb lint:stratum-files` moves
+`find-pr-bounds-its-read-of-origin-test` to stratum 0 and each moved
+line counts once removed and once added.
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 1176 lines fix review findings in this PR's change; 230 come from merges with main.
+MINIFORGE_PR_BUDGET_OVERRIDE: 1497 lines fix review findings in this PR's change; 230 come from merges with main.
 
 ## Testing Plan
 
@@ -715,6 +760,27 @@ Run with a temporary `MINIFORGE_HOME`:
     gh token followed by more output accepted; the target compared
     with `lower-case` in the default locale; the push's stop data
     dropped from its failure. Each must be caught.
+33. For Copilot's review of 87c2d45c2d: in `profile-test`,
+    `test-gh-s-output-is-a-token-only-without-another-line-break-or-nul`
+    (new). In `gh-repository-pin-test`,
+    `test-a-stacked-release-does-not-take-the-branch-s-pr-into-another-base`
+    and
+    `test-a-host-publication-whose-origin-moved-since-preparation-fails-before-gh-runs`
+    (new), and `%` rows for `url-host` and `url-repository`. In
+    `core-sandbox-test`,
+    `publish-release-refuses-an-origin-moved-since-preparation-test`
+    (new). In `github-token-scope-test`,
+    `test-an-origin-that-holds-a-percent-sign-fails-the-release`,
+    `test-a-token-the-release-cannot-set-fails-only-where-it-would-be-kept`
+    and `test-a-usable-token-is-a-non-blank-string-with-no-nul-cr-or-lf`
+    (new), and the login hint's variables. In `push-token-check-test`,
+    `test-a-blank-token-is-refused-while-a-withheld-token-s-blank-env-still-pushes`
+    (new). In `pr-lookup-test`, the `--base` argument and `%` push URLs.
+34. Source mutants for item 33, each run and restored: a CR kept in
+    gh's token; the 4096-character bound dropped; the old login hint;
+    the `%` check skipped; `--base` dropped from `lookup-argv`; the
+    prepared repository not compared; the token rule skipped in the
+    scope step. Each must be caught.
 
 Results: the two namespaces ran 19 tests and 39 assertions, with 0
 failures and 0 errors. The new test takes under 1 ms. The source mutant
@@ -923,6 +989,18 @@ The new unit tests take 23 ms or less; `git-process-defaults-integration-test`,
 a project test, took 748 ms. clj-kondo: 0 errors, 0 warnings, and
 cljfmt reports every changed file formatted.
 
+For the review of 87c2d45c2d (items 33 and 34), the same 42 namespaces
+ran 640 tests and 2884 assertions on 87c2d45c2d with the six
+fixes, with 0 failures and 0 errors. Counts that changed:
+`core-sandbox-test` 26, `github-token-scope-test` 24, `profile-test`
+19, `gh-repository-pin-test` 10 and `push-token-check-test` 3. All seven
+mutants of item 34 were caught and restored: the CR kept, 2 failures;
+the bound dropped, 1; the old hint, 1; the `%` check skipped, 16
+failures and 5 errors; `--base` dropped, 5; the prepared repository not
+compared, 5 failures and 2 errors; the token rule skipped, 30. The new
+tests take 1 ms or less. clj-kondo: 0 errors, 0 warnings, and cljfmt
+reports every changed file formatted.
+
 ## Deployment Plan
 
 None.
@@ -947,7 +1025,8 @@ None.
 - [x] User-facing text in the message catalog (`:release/invalid-token`,
       `:gh/auth-login-host-hint`, `:scope/origin-read-timed-out`,
       `:scope/origin-read-interrupted`, `:scope/origin-repository-unknown`,
-      `:scope/target-repository-differs`)
+      `:scope/target-repository-differs`, `:scope/origin-percent-encoded`,
+      `:scope/origin-moved`, `:scope/token-unusable`)
 - [x] `bb lint:stratum-files` passes without warn mode
 - [x] clj-kondo clean on changed files
 - [x] New component tests take under 100 ms; the 261 ms release phase
