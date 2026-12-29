@@ -308,12 +308,13 @@
    outcome gives `capsule-head`:
    1. 0: no hidden entry, so the capsule's status decides.
    2. A number above 0: a hidden entry, so no commit and no map.
-   3. A git that exits non-zero, after part of the listing too: a line
-      `! git failed` is counted, so the number is above 0, and no map.
+   3. A git that exits non-zero, after part of the listing too, even part
+      of a line: a line feed, then a line `! git failed`, which is counted,
+      so the number is above 0, and no map.
    4. A grep that is missing or fails (exit 2 or above): `test` fails, the
       command exits non-zero, `capsule-git` gives nil, and no map."
   [listing]
-  (str "{ " listing " || echo " (agent/shell-quote "! git failed") "; }"
+  (str "{ " listing " || { echo; echo " (agent/shell-quote "! git failed") "; }; }"
        " | LC_ALL=C grep -c -e " (agent/shell-quote "^[a-zS] ") " -e " (agent/shell-quote "^! ")
        "; test $? -le 1"))
 

@@ -27,6 +27,7 @@
    projects/miniforge reads a real host repository and runs the reader's
    script."
   (:require
+   [clojure.java.shell :as shell]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing use-fixtures]]
    [ai.miniforge.agent.interface :as agent]
@@ -142,6 +143,14 @@
     (is (= ["src/a.clj" "src/b.clj"]
            (impl-context/pack-paths {:context-pack {:files [{:path "src/a.clj"}]
                                                     :search-results [{:path "src/b.clj"} {:path "src/a.clj"}]}})))))
+
+(deftest ^{:stratum 0} test-a-listing-that-fails-mid-line-is-counted
+  (testing "given the index probe's command, run by `sh -c` as the capsule runs it, over a
+            listing that prints part of an `ls-files -v` line and exits 1 → a count above 0"
+    (let [listing (str "sh -c " (agent/shell-quote "printf 'H src/pa'; exit 1"))]
+      (is (= {:exit 0 :out "1"} (-> (shell/sh "sh" "-c" (impl-context/hidden-count-command listing))
+                                    (select-keys [:exit :out])
+                                    (update :out str/trim)))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
