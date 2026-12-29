@@ -24,13 +24,14 @@
    whichever CLI asked. The rules follow the hook's (`agent.tool-policy/path-refusal` and
    pr-lifecycle's `git-dir`). The protected paths come from the same file,
    config/agent/tool-policy.edn; the code is written again here, because
-   the server starts without those components' dependencies."
-  (:require [clojure.edn :as edn]
+   the server starts without those components' dependencies. Where a write
+   lands and where git keeps the metadata come from `git-dirs`."
+  (:require [ai.miniforge.mcp-context-server.context-cache.git-dirs :as git-dirs]
+            [clojure.edn :as edn]
             [clojure.java.io :as io]
             [clojure.string :as str])
   (:import (java.io File)
-           (java.nio.file Files Path)
-           (java.util.concurrent TimeUnit)))
+           (java.nio.file Files Path)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -44,31 +45,11 @@
           (edn/read-string (slurp (io/resource "config/agent/tool-policy.edn")))]
       {:patterns (mapv re-pattern protected-paths) :paths managed-config-paths})))
 
-(def ^{:stratum 0} ^:private max-links
-  "How many links `landing` follows on one path: the kernel's own limit,
-   which stops a loop of links."
-  40)
-
 (def ^{:stratum 0} ^:private max-protected-dirs
   "How many directories `linked-config?` reads below names that are
    protected whole. miniforge's session directory has a handful, so a tree
    past this is a link to somewhere else, and is not read to its end."
   1000)
-
-(def ^{:stratum 0} ^:private git-deadline-ms
-  "How long git has to answer `git-dir-args`. It takes milliseconds, but the
-   config it reads can be a FIFO no process writes, and git waits on that
-   with no end, as would each request after this one."
-  10000)
-
-(def ^{:stratum 0} ^:private git-dir-args
-  "git command printing the git dir, the common dir and the hooks dir, one
-   per line."
-  ["git" "rev-parse" "--absolute-git-dir" "--git-common-dir" "--git-path" "hooks"])
-
-(def ^{:stratum 0} ^:private git-dir-count
-  "The lines a complete answer to `git-dir-args` has."
-  3)
 
 (def ^{:stratum 0} ^:private git-dir-marks
   "Sets of entries that mark a git dir. Git takes no directory for one
@@ -81,10 +62,6 @@
         ["HEAD" "config" "hooks" "info" "logs" "packed-refs" "worktrees" "objects/info" "objects/pack"
          "refs/heads" "refs/notes" "refs/remotes" "refs/stash" "refs/tags"]))
 
-(def ^{:stratum 0} ^:private repository-env-vars
-  "The variables that would make git answer for another repository."
-  ["GIT_DIR" "GIT_WORK_TREE" "GIT_COMMON_DIR" "GIT_CONFIG" "GIT_CONFIG_PARAMETERS" "GIT_CONFIG_COUNT"])
-
 (defn- ^{:stratum 0} canonical ^Path [path]
   (.toPath (.getCanonicalFile (io/file (str path)))))
 
@@ -94,62 +71,7 @@
   (when (.startsWith path root)
     (str/replace (str (.relativize root path)) "\\" "/")))
 
-(defn- ^{:stratum 0} landing
-  "The canonical path a write to `path` reaches, with each symbolic link on
-   it followed whether or not its target exists. `getCanonicalFile` alone
-   stops at a dangling link, so it does not show the file a write to the
-   link's target would create."
-  ^Path [path]
-  (let [absolute (.toAbsolutePath (.toPath (io/file (str path))))]
-    (loop [cur (.getRoot absolute), parts (map str absolute), hops 0]
-      (cond
-        (and (Files/isSymbolicLink cur) (< hops max-links))
-        (let [target (Files/readSymbolicLink cur)]
-          (recur (if (.isAbsolute target) (.getRoot target) (.getParent cur))
-                 (concat (map str target) parts)
-                 (inc hops)))
-        (seq parts)
-        (recur (case (first parts)
-                 ("" ".") cur
-                 ".."     (or (.getParent cur) cur)
-                 (.resolve cur ^String (first parts)))
-               (rest parts)
-               hops)
-        :else (.toPath (.getCanonicalFile (.toFile cur)))))))
-
-(defn- ^{:stratum 0} in-repository?
-  "True when `root` or a directory above it has a `.git` entry, a link to
-   nothing included."
-  [^Path root]
-  (let [entry? (fn [^Path dir]
-                 (let [git (.resolve dir ".git")]
-                   (or (Files/isSymbolicLink git) (.exists (io/file (str git))))))]
-    (boolean (some entry? (take-while some? (iterate #(.getParent ^Path %) root))))))
-
 ;------------------------------------------------------------------------------ Layer 1
-
-(defn- ^{:stratum 1} git-lines
-  "The lines `git-dir-args` prints in `root`, or nil when git fails, cannot
-   start or is not done by `git-deadline-ms`, when it is killed."
-  [root]
-  (let [builder (doto (ProcessBuilder. ^java.util.List git-dir-args)
-                  (.directory (io/file (str root))))]
-    (run! #(.remove (.environment builder) %) repository-env-vars)
-    (when-let [^Process git (try (.start builder) (catch java.io.IOException _ nil))]
-      (try
-        (when (and (.waitFor git git-deadline-ms TimeUnit/MILLISECONDS) (zero? (.exitValue git)))
-          (str/split-lines (slurp (.getInputStream git))))
-        (finally (.destroyForcibly git))))))
-
-(defn- ^{:stratum 1} git-dirs
-  "Where the git dir, common dir and hooks dir of the repository at `root`
-   lead (`landing`), as git prints them, since a `.git` file, a linked
-   worktree and core.hooksPath each move one. [] outside a repository, nil
-   when git cannot answer inside one."
-  [^Path root]
-  (let [lines (git-lines root)]
-    (when (or (= git-dir-count (count lines)) (not (in-repository? root)))
-      (mapv #(landing (.resolve root ^String %)) lines))))
 
 (defn- ^{:stratum 1} in-a-git-dir?
   "True when `reached`, a canonical path in `root`, is where the `.git` of a
@@ -165,7 +87,7 @@
                 has?    #(or (str/starts-with? written (str (str/lower-case %) "/"))
                              (.exists (io/file (str dir) %))
                              (Files/isSymbolicLink (.resolve ^Path dir ^String %)))]
-            (or (below (landing (io/file (str dir) ".git")) reached)
+            (or (below (git-dirs/landing (io/file (str dir) ".git")) reached)
                 (some #(every? has? %) git-dir-marks))))
         (take-while #(below root %) (iterate #(.getParent ^Path %) reached))))
 
@@ -173,7 +95,7 @@
   "True when one of the policy's config paths in `root` leads to `reached`,
    a canonical path, by a name a protected pattern matches. Each of those
    paths, in any letter case, and each entry of one that is a directory, is
-   followed (`landing`); when that leads to `reached` or to a directory
+   followed (`git-dirs/landing`); when that leads to `reached` or to a directory
    above it, the name is its own with the rest of `reached` after it. With
    `.claude` a link to `shared`, `shared/settings.json` is also
    `.claude/settings.json`, whether or not the file exists. A directory
@@ -198,7 +120,7 @@
      (nil? tops)
      (loop [todo config, seen #{}]
        (when-let [[p & more] (seq todo)]
-         (let [end    (landing (io/file (str root) p))
+         (let [end    (git-dirs/landing (io/file (str root) p))
                tail   (below end reached)
                whole? (and (below? p) (not (seen end)) (.isDirectory (.toFile end)))
                names  (if (or whole? (top? p)) (entries p) [])]
@@ -226,9 +148,9 @@
   [root target]
   (let [given   #(.normalize (.toAbsolutePath (.toPath (io/file (str %)))))
         root-c  (canonical root)
-        reached (landing target)
+        reached (git-dirs/landing target)
         inside  (below root-c reached)
-        dirs    (git-dirs root-c)]
+        dirs    (git-dirs/git-dirs root-c)]
     (boolean
      (or (nil? dirs)
          (nil? inside)

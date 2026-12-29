@@ -26,6 +26,7 @@
                                                     relative-to-cwd temp-git-repo
                                                     without-blocking]]
             [ai.miniforge.gate.messages :as messages]
+            [ai.miniforge.gate.registry :as registry]
             [ai.miniforge.gate.stale-references :as stale]
             [ai.miniforge.gate.stale-references.check :as check]
             [ai.miniforge.gate.stale-references.repo :as repo])
@@ -138,22 +139,23 @@
              {:code/files [{:path "a.clj" :content "x" :action :modify}]} {})]
       (is (true? (:passed? r)))
       (is (= :stale-references-skipped (-> r :warnings first :type)))))
-  (testing "worktree is not a git repo -> fail-open with the
-            git-unavailable warning"
-    (let [dir (str (Files/createTempDirectory "stale-ref-nogit" (make-array FileAttribute 0)))
-          r (check/check-stale-references
-             {:code/files [{:path "a.clj" :content "x" :action :modify}]}
-             {:execution/worktree-path dir})]
-      (is (true? (:passed? r)))
-      (is (str/includes? (-> r :warnings first :message) "git unavailable"))))
-  (testing "no readable after-content -> fail-open with the no-content
-            warning"
+  (testing "no readable content before or after -> fail-open with the
+            no-content warning"
     (let [dir (temp-git-repo {"a.clj" "(ns a)"})
           r (check/check-stale-references
              {:code/file-paths ["missing.clj"]}
              {:execution/worktree-path dir})]
       (is (true? (:passed? r)))
-      (is (str/includes? (-> r :warnings first :message) "no readable after-content")))))
+      (is (str/includes? (-> r :warnings first :message) "no readable content before or after")))))
+
+(deftest ^{:stratum 0} test-a-worktree-that-is-not-a-git-repository-denies
+  (testing "given the gate as registered on a worktree that is not a git repository → denied with the unfinished error"
+    (let [dir (str (Files/createTempDirectory "stale-ref-nogit" (make-array FileAttribute 0)))
+          r ((:check (registry/get-gate :stale-references))
+             {:code/files [{:path "a.clj" :content "x" :action :modify}]}
+             {:execution/worktree-path dir})]
+      (is (false? (:passed? r)))
+      (is (= [:stale-references-git-unfinished] (mapv :type (:errors r)))))))
 
 (deftest ^{:stratum 0} check-does-not-open-a-fifo
   (testing "given an untracked link to a FIFO in the worktree → the gate

@@ -30,12 +30,19 @@
    [ai.miniforge.phase.interface.gate :as phase-gate]
    [ai.miniforge.phase.interface.task-base :as task-base]
    [ai.miniforge.phase-software-factory.capsule-checkout :as capsule-checkout]
+   [ai.miniforge.phase-software-factory.implement-probes-config :as probes-config]
    [ai.miniforge.phase-software-factory.messages :as messages]
+   [ai.miniforge.phase-software-factory.run-control :as run-control]
    [ai.miniforge.phase-software-factory.implement-verify-output :as verify-output]
+   [ai.miniforge.agent.interface :as agent]
    [ai.miniforge.agent.interface.protocols.messaging :as messaging]
    [ai.miniforge.context-pack.interface :as context-pack]
+   [ai.miniforge.release-executor.interface :as release-executor]
    [ai.miniforge.repo-index.interface :as repo-index]
-   [clojure.string :as str]))
+   [ai.miniforge.resource-cleanup.interface :as cleanup]
+   [ai.miniforge.workflow.interface.checkout :as checkout]
+   [clojure.string :as str]
+   [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -192,6 +199,82 @@
                      (seq failures) (assoc :failing-tests (mapv :test failures)))
      :test-output (verify-output/failure-focused-output failures (get metrics :test-output))}))
 
+(defn ^{:stratum 0} capsule-git
+  "The trimmed output of COMMAND, a git command line, run in CAPSULE's
+   checkout (`capsule-checkout/capsule-target`) within
+   :implement/capsule-git-timeout-ms, cut to the run's DEADLINE-MS
+   (`probes-config/probe-timeout-ms`). Nil when no time is left, and no git
+   starts, or when it exits non-zero, runs past that deadline or throws.
+   The executor stops the command at that deadline, but waits for the
+   runtime CLI up to its grace, about 12 s, longer, as for every capsule
+   command: a stalled runtime can return here after the run's deadline."
+  [{:keys [execute-fn executor env-id workdir]} deadline-ms command]
+  (try+
+    (let [timeout-ms (probes-config/probe-timeout-ms (:implement/capsule-git-timeout-ms probes-config/probes)
+                                                     deadline-ms)
+          result     (when timeout-ms
+                       (execute-fn executor env-id command {:workdir workdir :timeout-ms timeout-ms}))]
+      ;; The command transport returns a cancelled run's interrupt as a
+      ;; result, with the thread's flag set, instead of throwing it.
+      (when (.isInterrupted (Thread/currentThread))
+        (cleanup/propagate! (InterruptedException.)))
+      (when (zero? (get-in result [:data :exit-code] 1))
+        (str/trim (get-in result [:data :stdout] ""))))
+    ;; An Error, or a cancelled run's interrupt, even as the cause of the
+    ;; exec's own exception, is not a git that failed.
+    (catch Object _
+      (when-let [fatal (cleanup/fatal-cause (:throwable &throw-context))]
+        (cleanup/propagate! fatal))
+      nil)))
+
+(defn ^{:stratum 0} host-git
+  "The trimmed output of git with ARGS in the host worktree at
+   WORKTREE-PATH, run with `release-executor/run-bounded` within
+   :implement/host-git-timeout-ms, cut to the run's DEADLINE-MS
+   (`probes-config/probe-timeout-ms`). Nil when no time is left, and no git
+   starts, or when it exits non-zero, runs past that deadline or throws. An
+   interrupt is rethrown. git runs with
+   `release-executor/local-git-env`: a git hook exports GIT_DIR and
+   GIT_WORK_TREE, and a git that inherits them reads the hook's
+   repository instead. fsmonitor is off: the worktree shares the host
+   checkout's config, and `status` would start the program it names.
+   GIT_OPTIONAL_LOCKS=0 keeps `status` from writing the refreshed index,
+   which would run a post-index-change hook. `--work-tree=.` makes git read
+   the files under WORKTREE-PATH, which `repo-index` reads, whatever
+   `core.worktree` in that config names. `--no-replace-objects` reads the
+   commits and trees the ids name, not the replacements a refs/replace ref
+   gives them, as `repo-index`'s git and the capsule's do, so all three
+   read the same tree."
+  [worktree-path deadline-ms & args]
+  (try+
+    (let [timeout-ms (probes-config/probe-timeout-ms (:implement/host-git-timeout-ms probes-config/probes)
+                                                     deadline-ms)
+          {:keys [exit out]}
+          (when timeout-ms
+            (release-executor/run-bounded (into ["git" "-C" (str worktree-path) "-c" "core.fsmonitor=false"
+                                                 "--work-tree=." "--no-replace-objects"]
+                                                args)
+                                          {:env        (release-executor/local-git-env)
+                                           :extra-env  {"GIT_OPTIONAL_LOCKS" "0"}
+                                           :timeout-ms timeout-ms}))]
+      ;; run-bounded sets the thread's flag for an interrupt, and an
+      ;; interrupt during its cleanup after the deadline sets it on the
+      ;; timed-out result too.
+      (when (.isInterrupted (Thread/currentThread))
+        (cleanup/propagate! (InterruptedException.)))
+      (when (= 0 exit) (str/trim out)))
+    (catch Object _
+      (when-let [fatal (cleanup/fatal-cause (:throwable &throw-context))]
+        (cleanup/propagate! fatal))
+      nil)))
+
+(defn ^{:stratum 0} pack-paths
+  "The files whose contents PACK-CTX's context pack holds: its files and
+   its search results' files."
+  [pack-ctx]
+  (let [pack (:context-pack pack-ctx)]
+    (into [] (comp (keep :path) (distinct)) (concat (:files pack) (:search-results pack)))))
+
 (defn ^{:stratum 0} resolve-existing-files
   "Load the files in scope from the capsule for a governed run, else from
    the context pack or disk. A governed run reads them from the capsule's
@@ -204,7 +287,103 @@
     (or (:existing-files pack-ctx)
         (phase/load-files-in-scope worktree-path files-in-scope))))
 
+(defn ^{:stratum 0} git-command
+  "The command line that runs git with ARGS, each quoted, in a capsule.
+   Three options come before them. `--no-optional-locks`, git's form of
+   GIT_OPTIONAL_LOCKS=0 (git 2.15 and later), keeps `status` from writing
+   the refreshed index, which runs a post-index-change hook an earlier
+   round may have installed; the hook could change the checkout after
+   status read it clean. `--no-replace-objects` reads the commits and
+   trees the ids name, not the replacements a refs/replace ref gives them.
+   `--work-tree=.` makes status read the checkout it runs in: a
+   `core.worktree` in the capsule's config would point it at another
+   directory, which can be clean while the checkout is not."
+  [args]
+  (str/join " " (cons "git" (map agent/shell-quote (concat ["--no-optional-locks" "--no-replace-objects" "--work-tree=."]
+                                                           args)))))
+
+(def ^{:stratum 0} host-status-args
+  "`checkout/status-args` with untracked files left out: the pack reads
+   only the commit's tracked files (`repo-index/build-index` lists HEAD's
+   tree). Its other options keep config from hiding a tracked change, a
+   file mode or a submodule's commit included, as in the capsule."
+  (replace {"--untracked-files=normal" "--untracked-files=no"} checkout/status-args))
+
+(defn ^{:stratum 0} hidden-count-command
+  "A command line that runs LISTING, a `git-command` of
+   `checkout/index-args`, in the capsule and prints one number in place of
+   the listing, so the listing does not cross the transport. grep counts the
+   entries marked assume-unchanged (a lower-case letter) or skip-worktree
+   (S), as `checkout/hides-file?` reads them, in the C locale, where [a-z]
+   is only the lower-case letters. Each argument is quoted. What each
+   outcome gives `capsule-head`:
+   1. 0: no hidden entry, so the capsule's status decides.
+   2. A number above 0: a hidden entry, so no commit and no map.
+   3. A git that exits non-zero, after part of the listing too, even part
+      of a line: a line feed, then a line `! git failed`, which is counted,
+      so the number is above 0, and no map.
+   4. A grep that is missing or fails (exit 2 or above): `test` fails, the
+      command exits non-zero, `capsule-git` gives nil, and no map."
+  [listing]
+  (str "{ " listing " || { echo; echo " (agent/shell-quote "! git failed") "; }; }"
+       " | LC_ALL=C grep -c -e " (agent/shell-quote "^[a-zS] ") " -e " (agent/shell-quote "^! ")
+       "; test $? -le 1"))
+
+(defn ^{:stratum 0} clean-commit
+  "The commit STATUS, the output of `git status --porcelain=v2 --branch`,
+   names, or nil when it lists a change, names no commit (`(initial)`, or
+   no branch.oid line), or is nil."
+  [status]
+  (when status
+    (let [lines (str/split-lines status)]
+      (when (every? #(str/starts-with? % "# ") lines)
+        (some #(second (re-matches #"# branch\.oid ([0-9a-f]+)" %)) lines)))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} capsule-head
+  "The commit `capsule`'s checkout is at, or nil when it holds uncommitted
+   changes or git fails there. One status gives both, so a commit between
+   two probes cannot pair one commit with another's status. Its options
+   (`checkout/status-args`) keep the capsule's config from hiding a change,
+   and an index entry marked skip-worktree or assume-unchanged, whose edits
+   status does not report, counts as one: status runs only when the
+   capsule counts none (`hidden-count-command`). Each probe's deadline is
+   cut to DEADLINE-MS, the run's deadline; a stalled runtime can hold one
+   past it (`capsule-git`)."
+  [capsule deadline-ms]
+  (when (= "0" (capsule-git capsule deadline-ms (hidden-count-command (git-command checkout/index-args))))
+    (clean-commit (capsule-git capsule deadline-ms (git-command checkout/status-args)))))
+
+(defn ^{:stratum 1} host-head
+  "The commit the host worktree at `worktree-path` is checked out at, or
+   nil when a tracked file there differs from it or git cannot say. The
+   pack reads only the commit's tracked files (`repo-index/build-index`
+   lists HEAD's tree), so an untracked file does not count
+   (`host-status-args`). An index entry marked skip-worktree or
+   assume-unchanged counts as a change, as in `capsule-head`. Each probe
+   ends by DEADLINE-MS, the run's deadline (`host-git`)."
+  [worktree-path deadline-ms]
+  (when (false? (some-> (apply host-git worktree-path deadline-ms checkout/index-args) checkout/hides-file?))
+    (clean-commit (apply host-git worktree-path deadline-ms host-status-args))))
+
+(defn ^{:stratum 1} pack-matches-capsule?
+  "Whether each file PACK-CTX's context pack holds (`pack-paths`) has the
+   same bytes in the host worktree at `worktree-path`, which it reads again
+   at the time of this check, as in the capsule the governed CTX runs in.
+   Both sides run `git hash-object --no-filters`, so the ids are of the
+   bytes on disk, whatever either side's checkout filters did. A pack with
+   no files matches; a git that fails on either side, for a missing file
+   too, does not. The host is hashed only once the capsule gave its ids, so
+   a capsule that failed adds no host deadline."
+  [ctx worktree-path pack-ctx]
+  (let [paths    (pack-paths pack-ctx)
+        deadline (run-control/run-deadline-ms ctx)]
+    (or (empty? paths)
+        (let [capsule (capsule-git (capsule-checkout/capsule-target ctx worktree-path) deadline
+                                   (git-command (into ["hash-object" "--no-filters" "--"] paths)))]
+          (boolean (and capsule
+                        (= capsule (apply host-git worktree-path deadline "hash-object" "--no-filters" "--" paths))))))))
 
 (defn ^{:stratum 1} earlier-gate-failures
   "Gate errors from the run's denial history that `current` (the latest
@@ -263,6 +442,42 @@
                     (branch-refs base-branch))))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} context-source
+  "Where implement takes its context pack from: `:worktree`, a context
+   pack built from the host worktree at `worktree-path`, or `:capsule`, no
+   pack. A local run's worktree is its workspace. A governed run
+   (`capsule-checkout/capsule-target`) reads its files from the capsule
+   either way (`resolve-existing-files`); the pack gives it the repository
+   map. Its host worktree is a placeholder, cut on the host from a branch
+   the host may not have, so the pack is built there only when both are
+   clean at the same commit; a commit either side cannot read counts as
+   not equal, and the host is probed only when the capsule gives one. The
+   map counts lines in files the pack does not hold, so a host file that
+   differs from the commit counts too."
+  [ctx worktree-path]
+  (if-let [capsule (capsule-checkout/capsule-target ctx worktree-path)]
+    (let [deadline       (run-control/run-deadline-ms ctx)
+          capsule-commit (capsule-head capsule deadline)]
+      (if (and capsule-commit (= capsule-commit (host-head worktree-path deadline))) :worktree :capsule))
+    :worktree))
+
+(defn ^{:stratum 2} pack-at-capsule-commit?
+  "Whether PACK-CTX, built from the host worktree at `worktree-path` once
+   `context-source` gave :worktree, is of the commit the governed CTX's
+   capsule is at. The scan resolves HEAD and reads the host's files again,
+   so a host change after that check would leave a map of another tree.
+   Both checkouts are probed again: each must still be clean at one
+   commit, and the scanned tree (`:tree-sha`) must be that commit's. The
+   capsule can still change after this probe, as after any other."
+  [ctx worktree-path pack-ctx]
+  (let [deadline (run-control/run-deadline-ms ctx)
+        commit   (capsule-head (capsule-checkout/capsule-target ctx worktree-path) deadline)]
+    (boolean
+     (and commit
+          (= commit (host-head worktree-path deadline))
+          (= (get-in pack-ctx [:repo-index :tree-sha])
+             (host-git worktree-path deadline "rev-parse" "--verify" (str commit "^{tree}")))))))
 
 (defn ^{:stratum 2} task-base-refs
   "The task base refs to carry: the ones a previous implement attempt

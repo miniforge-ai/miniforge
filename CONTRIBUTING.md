@@ -153,7 +153,8 @@ We use:
 - **clj-kondo** for linting (configured in `.clj-kondo/config.edn`)
 - **cljfmt** for formatting Clojure (configured in `.cljfmt.edn`): `bb pre-commit` runs `bb fmt:clj`, which formats
   staged Clojure and Babashka sources and re-stages them, and CI runs `bb fmt:clj:check` over every tracked one.
-  `bb fmt:clj:all` formats them all.
+  `bb fmt:clj:all` formats them all. The commit that first formatted the repository is listed in
+  `.git-blame-ignore-revs`, which GitHub's blame view skips; the file says how to skip it in `git blame`.
 - **markdownlint** for formatting Markdown: `bb pre-commit` runs `bb fmt:md`, which wraps long prose lines in staged
   Markdown files (except under `test-resources/` or `fixtures/`), then runs `markdownlint --fix` on them.
 - **stratum-lint** for the stratified layout of Clojure files: `bb pre-commit` runs `bb lint:stratum`, which regroups

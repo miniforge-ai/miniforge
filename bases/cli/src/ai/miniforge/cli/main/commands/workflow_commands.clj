@@ -156,6 +156,7 @@
                 phases  (->> events
                              (filter #(= :workflow/phase-completed (:event/type %)))
                              (mapv #(select-keys % [:workflow/phase :phase/outcome :phase/duration-ms])))]
+            (println (messages/t :workflow-history/unverified))
             (display/render-detail
              {:header        :workflow-cmd/status-header
               :header-params {:id id}
