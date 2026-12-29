@@ -39,7 +39,7 @@ on, and a result it returned was not handed to `abandon!`.
 |------|--------|
 | `runtime/oci_cli/acquisition.clj` | `with-acquisition-timeout` catches InterruptedException around its wait and runs the cancel or `abandon!` as that exception's cleanup (`cleanup/after-failure!`). The state holds `{::ok result}` once the body finishes, in place of `:finished`, and the deadline branch and the handler read the result from it. The docstring says what an interrupt does. |
 | `components/dag-executor/deps.edn` | Lists `ai.miniforge/resource-cleanup`, whose interface `acquisition.clj` now requires. `submodules.clj` already required it before this PR, so the missing entry predates it; the projects supplied the component. |
-| `acquisition_interrupt_integration_test.clj` (new, project test) | `test-an-interrupted-caller-cancels-the-body-and-hands-its-result-to-abandon` and its helpers `interrupted-caller` and `interrupted-as-the-body-returns`; `test-a-body-that-has-finished-is-not-waited-for-again` and its helper `held-after-finishing`. |
+| `acquisition_interrupt_integration_test.clj` (new, project test) | `test-an-interrupted-caller-cancels-the-body-and-hands-its-result-to-abandon` and its helpers `interrupted-caller` and `interrupted-as-the-body-returns`; `test-a-body-that-has-finished-is-not-waited-for-again` and its helpers `held-after-finishing` and `timed-from-held`. |
 
 ## Testing Plan
 
@@ -62,7 +62,9 @@ Run with a temporary `MINIFORGE_HOME` and a CI-like git config
 2. `test-a-body-that-has-finished-is-not-waited-for-again` (new, same
    namespace): `held-after-finishing` holds the body's future from
    completing once the body has returned and its result is recorded,
-   for at most three times the test's own wait. With the deadline
+   for at most three times the test's own wait. The future's timed
+   deref waits for that first (`timed-from-held`), so the caller's
+   deadline starts once the body is held. With the deadline
    passing then, the caller gets the result at once and `abandon!` is
    not called. With the caller interrupted then, it gets the
    InterruptedException with its flag set and the result goes to
@@ -116,9 +118,19 @@ rethrow dropped, 60; the earlier handler, 3; the handler waiting on
 the future, 9; the deadline branch waiting on it, 1; the result not
 recorded, 53.
 
+Copilot's review of 9a271c3c50 found that the 20 ms deadline of
+Testing item 2's first row started when the body's future was
+submitted, so a body thread that ran more than 20 ms late would fail
+the row with no regression. `timed-from-held` now starts it once the
+body is held. The same three namespaces ran 119 tests and 555
+assertions, with 0 failures and 0 errors, and the nine mutants were
+caught again. Two probes of the test itself: with the body's thread
+delayed 100 ms the row passes, and with that delay and the earlier
+helper the row fails, 1 failure.
+
 ### Size
 
-The PR has 196 reportable lines. It had 125 before the review of
+The PR has 212 reportable lines. It had 125 before the review of
 bd15249de8. The test moved out of
 `oci-cli-test` in two commits, the project test added first and the
 component copy removed second, since one move counts both and comes to
