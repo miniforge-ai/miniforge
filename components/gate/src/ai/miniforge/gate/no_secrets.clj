@@ -110,10 +110,14 @@
                               (if (string? content) content (pr-str content))))))
 
 (defn- ^{:stratum 0} location-text
-  "file:line, with the commit's short id for a line found in history."
+  "file:line, with the commit's full id for a line found in history. A
+   short id can be 12 to 19 digits alone, which redaction reads as a
+   payment card number and replaces; a full id, 40 or 64 characters, is
+   longer than any card number, so a message that names it can be
+   redacted whole and still name the commit."
   [{:keys [file line commit]}]
   (str (or file (msg/t :no-secrets/artifact-content)) ":" line
-       (when commit (str " (" (subs commit 0 (min 12 (count commit))) ")"))))
+       (when commit (str " (" commit ")"))))
 
 (defn- ^{:stratum 0} outgoing-commits
   "The commits between BASE and HEAD, oldest first, or nil when they

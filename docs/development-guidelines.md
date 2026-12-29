@@ -619,9 +619,13 @@ These guidelines are enforced through:
    - PRs may be rejected if guidelines ignored
 
 3. **CI Validation**
-   - Pull requests run stable-derived changed-and-affected tests via `bb test:since-stable`,
-     then the project integration tests and the development tests
-   - `main` branch pushes run the full suite via `bb test:all`
+   - On pull requests, `bb test:since-stable` compares the PR merge with the newest reachable stable tag.
+     That can include main changes since the last green build. Pushes to `main` run `bb test:poly` instead.
+   - Three other runners execute
+     `bb test:integration opsv`, `bb test:integration authority` and `bb test:integration remaining` in parallel.
+     The remaining runner also runs development and compatibility checks.
+     These runners cover all project integration tests on both events. Use `bb test:integration` for the entire set locally.
+   - The required Test check waits for all four runners. Build and stable tagging still require Test.
    - The Lint job runs `bb fmt:clj:check`, which fails when cljfmt would change any tracked Clojure file;
      `bb fmt:clj:all` formats them all
    - When every job of a `main` push passes, CI tags that commit `stable-ci-YYYYMMDD-<first 12 digits of its id>`

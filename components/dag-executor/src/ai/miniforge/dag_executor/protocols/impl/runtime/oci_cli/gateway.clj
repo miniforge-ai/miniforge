@@ -39,6 +39,7 @@
    [clojure.string :as str]
    [slingshot.slingshot :refer [try+]])
   (:import
+   (java.io PushbackReader StringReader)
    (java.net URI)
    (java.security SecureRandom)
    (java.util Base64)))
@@ -107,6 +108,14 @@
    of its own: `gateway-config` gives it this one."
   5000)
 
+(defn ^{:stratum 0} stop-grace-s
+  "The `stop` grace, in whole seconds, for a gateway that drains for up to
+   `drain-ms`: a second longer than the drain, rounded up, for the
+   server's stop and the drained line's write, so the gateway's own wait
+   ends before the runtime kills it (§5.8.9)."
+  [drain-ms]
+  (inc (quot (+ drain-ms 999) 1000)))
+
 (defn ^{:stratum 0} sidecar-name-for
   "The gateway sidecar of the capsule named `container-name`, so release can
    name it from the environment id."
@@ -171,12 +180,19 @@
 
 (defn- ^{:stratum 0} log-entry
   "One stdout line of the gateway as a map, or nil. The lines are the
-   gateway's own `prn` output, but a line the runtime or bb adds may not
-   read as EDN, so a read that fails is skipped rather than failing
-   release (the evidence is then short by that line)."
+   gateway's own `prn` output, one map each, but a line the runtime or bb
+   adds may not read as EDN, so a line that does not read as exactly one
+   form is skipped rather than failing release. A line of two forms is not
+   read as its first: a drained line with a request line after it would
+   then end the output. A skipped request line leaves the drained line's
+   count above the lines read, which `evidence` reports as
+   `:count-mismatch`."
   [line]
   (try+
-    (let [v (edn/read-string line)] (when (map? v) v))
+    (let [r   (PushbackReader. (StringReader. line))
+          eof (Object.)
+          v   (edn/read {:eof eof} r)]
+      (when (and (map? v) (identical? eof (edn/read {:eof eof} r))) v))
     (catch Exception _ nil)))
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -217,13 +233,30 @@
                   (str mount-path "/" config-name)]))))
 
 (defn ^{:stratum 1} evidence
-  "The gateway's request lines in its stdout `out`, for
-   `:evidence/model-gateway` (§5.8.10): the lines that carry a `:route`.
-   The ready line and the drained line are not request lines."
+  "`{:evidence/model-gateway lines}`, the request lines in the stopped
+   gateway's stdout `out` (§5.8.10), when the drained line ends it and its
+   count equals the request lines before it. Else
+   `{:evidence/model-gateway-unavailable why}`: `:not-drained` without a
+   drained line last, `:count-mismatch` with the two counts otherwise.
+   Only a line that carries a `:route` is a request line, so neither the
+   ready line nor an earlier drained line is one. The last line is taken
+   as written, before unreadable and ready lines are dropped, so a drained
+   line any line follows, a blank one included, does not end the output:
+   only the line end that closes the output is dropped."
   [out]
-  (into [] (comp (map log-entry)
-                 (filter :route))
-        (str/split-lines (str out))))
+  (let [entries (mapv log-entry (str/split (str/replace (str out) #"\r?\n\z" "") #"\r?\n" -1))
+        drained (peek entries)
+        lines   (into [] (filter :route) (when (seq entries) (pop entries)))]
+    (cond
+      (not (:model-gateway/drained drained))
+      {:evidence/model-gateway-unavailable {:reason :not-drained}}
+
+      (not= (:model-gateway/requests drained) (count lines))
+      {:evidence/model-gateway-unavailable {:reason   :count-mismatch
+                                            :requests (:model-gateway/requests drained)
+                                            :lines    (count lines)}}
+
+      :else {:evidence/model-gateway lines})))
 
 (defn ^{:stratum 1} resolve-gateway
   "The gateway a governed launch of `backend` gets, or the refusal
@@ -297,10 +330,10 @@
    :secret-wait-ms (get declaration :secret-wait-ms default-secret-wait-ms)})
 
 (defn ^{:stratum 2} deliver-args
-  "`exec` argv that delivers the secret on stdin (§5.8.4 item 2). The
-   script writes stdin to an owner-only file in the tmpfs and renames it
-   into place, so the gateway never reads a partial secret; the argv holds
-   only paths."
-  [sidecar]
-  ["exec" "-i" sidecar "sh" "-c"
+  "`exec` argv that delivers the secret on stdin to `container`, the
+   sidecar's full id (§5.8.4 item 2). The script writes stdin to an
+   owner-only file in the tmpfs and renames it into place, so the gateway
+   never reads a partial secret; the argv holds only paths."
+  [container]
+  ["exec" "-i" container "sh" "-c"
    (str "umask 077 && cat > " secret-dir "/secret.tmp && mv " secret-dir "/secret.tmp " secret-file)])
