@@ -14,7 +14,9 @@
    formatter is given only changed paths that name a regular file at that
    very path in the checkout, never a link to another, and never a path
    text could not carry unchanged, so it rewrites only what the change
-   touched (see lint.path-check); a warning names the changed paths a
+   touched (see lint.path-check). A changed file with more than one link,
+   or whose name does not name it as git lists it, cannot be formatted, so
+   the gate denies with it; a warning names the other changed paths a
    formatter covers but was not given. A repository that declares no formatter passes,
    untouched. A formatter that exits nonzero or does not finish denies
    with its output, as does a declaration that does not read or does not
@@ -109,9 +111,15 @@
         status       (get declared :status)
         formatters   (get-in declared [:config :format/formatters])
         changed      (when (seq formatters) (declaration/changed-paths ctx base))
-        paths        (some-> (some->> changed (path-check/in-place ctx)) (get :in-place))
-        errors       (when paths (into [] (keep (partial formatter-error ctx paths)) formatters))
-        left-out     (path-check/left-out-entry :format-left-out :format/left-out formatters changed paths)
+        sorted       (some->> changed (path-check/in-place ctx))
+        paths        (get sorted :in-place)
+        errors       (when paths
+                       (into (into [] (keep (partial formatter-error ctx paths)) formatters)
+                             (path-check/refused-entries {:hard-linked [:format-hard-linked :format/hard-linked]
+                                                          :misnamed    [:format-misnamed :format/misnamed]}
+                                                         formatters sorted)))
+        left-out     (path-check/left-out-entry :format-left-out :format/left-out formatters changed
+                                                (path-check/accounted sorted))
         path         {:path declaration/config-path}]
     (cond
       (not inspectable?)     (skipped :format/no-worktree)

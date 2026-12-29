@@ -20,7 +20,7 @@
    a stand-in sh script that rewrites each file it is given."
   (:require
    [ai.miniforge.gate.git-fixtures :as git-fixture
-    :refer [attempt contents failing-find-env linked-attempt linked-paths old-text outside-text
+    :refer [attempt contents failing-find-env hard-linked-path linked-attempt linked-paths old-text outside-text
             undecodable-attempt worktree-ctx]]
    [ai.miniforge.gate.interface :as gate]
    [ai.miniforge.gate.lint.command :as command]
@@ -153,8 +153,9 @@
           result             (check dir base (ctx-of dir))]
       (testing (str "given changed symbolic and hard links to a file outside the checkout, a link to an "
                     "unchanged one, and a src/old.clj<CR> beside an unchanged src/old.clj, " where
-                    " → only the changed, singly linked regular files are rewritten, and a warning names the links")
-        (is (true? (:passed? result)))
+                    " → only the changed, singly linked regular files are rewritten, a warning names the "
+                    "symbolic links, and the hard-linked file denies")
+        (is (= [false [[:format-hard-linked [hard-linked-path]]]] [(:passed? result) (mapv (juxt :type :files) (:errors result))]))
         (is (= linked-paths (-> result :warnings first :files)))
         (is (= "formatted\n" (contents dir "src/a.clj")))
         (is (= "(ns cr)\n" (contents dir "src/old.clj\r")))
@@ -165,8 +166,9 @@
   (doseq [[where ctx-of] [["on the host" worktree-ctx] ["in the capsule" git-fixture/capsule-ctx]]]
     (let [[dir base] (undecodable-attempt (config-edn rewrite))]
       (testing (str "given a changed src/<0xff>.clj beside an unchanged src/<U+FFFD>.clj, " where
-                    " → neither is rewritten")
-        (is (true? (:passed? (check dir base (ctx-of dir)))))
+                    " → neither is rewritten, and the changed one denies as misnamed")
+        (is (= [false [[:format-misnamed ["src/\uFFFD.clj"]]]]
+               ((juxt :passed? #(mapv (juxt :type :files) (:errors %))) (check dir base (ctx-of dir)))))
         (is (= "(ns kept)\n" (contents dir "src/\uFFFD.clj")))
         (is (= "(ns odd)\n" (:out (shell/sh "sh" "-c" "cat \"src/$(printf '\\377').clj\"" :dir (str dir)))))))))
 

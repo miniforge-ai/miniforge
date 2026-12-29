@@ -134,8 +134,12 @@
   "(ns old)\n")
 
 (def ^{:stratum 0} linked-paths
-  "The links and the hard-linked file `linked-attempt` adds, sorted."
-  ["src/alias.clj" "src/hard.clj" "src/outside.clj"])
+  "The symbolic links `linked-attempt` adds, sorted."
+  ["src/alias.clj" "src/outside.clj"])
+
+(def ^{:stratum 0} hard-linked-path
+  "The hard-linked file `linked-attempt` adds."
+  "src/hard.clj")
 
 (defn ^{:stratum 0} contents
   "The text of PATH in the worktree DIR."

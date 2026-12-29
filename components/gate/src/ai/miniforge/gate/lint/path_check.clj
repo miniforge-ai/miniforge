@@ -73,6 +73,28 @@
        "[ \"$r\" = \"$root${d#.}\" ] && ok=1; break; done; "
        "[ -z \"$ok\" ] || printf '%s\\000' \"$p\"; done; exit 0"))
 
+(defn ^{:stratum 0} accounted
+  "The paths of SORTED (`in-place`) that a command is given or that a gate
+   refuses: all but those `in-place-script` marks L. None when SORTED is
+   nil."
+  [sorted]
+  (into [] (mapcat #(get sorted %)) [:in-place :misnamed :hard-linked]))
+
+(defn ^{:stratum 0} refused-entries
+  "A gate error for each kind of path in SORTED (`in-place`) that no
+   command may be given and REFUSALS maps to `[type message-key]`, naming
+   the paths of that kind that an entry of ENTRIES (declared linters or
+   formatters) covers. The gate cannot check them, so it denies with
+   them whether or not the check is required."
+  [refusals entries sorted]
+  (into []
+        (keep (fn [[kind [type message-key]]]
+                (let [paths (get sorted kind)
+                      files (filterv (complement (set (declaration/uncovered-paths entries paths))) paths)]
+                  (when (seq files)
+                    {:type type :files files :message (messages/t message-key {:files (str/join ", " files)})}))))
+        refusals))
+
 (defn ^{:stratum 0} left-out-entry
   "The gate entry of TYPE naming the PATHS that an entry of ENTRIES
    (declared linters or formatters) covers but that are not in GIVEN,

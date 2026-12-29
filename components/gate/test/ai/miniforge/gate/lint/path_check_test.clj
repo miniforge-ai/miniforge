@@ -20,7 +20,7 @@
    rewrites them, as stratum-lint's --fix does, on the host and in the
    capsule, and what it says about those it leaves out."
   (:require [ai.miniforge.gate.git-fixtures :as git-fixture
-             :refer [attempt contents linked-attempt linked-paths old-text outside-text
+             :refer [attempt contents hard-linked-path linked-attempt linked-paths old-text outside-text
                      undecodable-attempt worktree-ctx]]
             [ai.miniforge.gate.git-change :as git-change]
             [ai.miniforge.gate.interface :as gate]
@@ -67,10 +67,10 @@
   [base ctx]
   (gate/check-gate :lint {:code/base-refs [base]} ctx))
 
-(defn ^{:stratum 0} left-out
-  "The :lint-left-out entry among RESULT's KIND (:errors or :warnings)."
-  [result kind]
-  (first (filter #(= :lint-left-out (:type %)) (get result kind))))
+(defn ^{:stratum 0} entry
+  "The entry of TYPE among RESULT's KIND (:errors or :warnings)."
+  [result kind type]
+  (first (filter #(= type (:type %)) (get result kind))))
 
 (defn ^{:stratum 0} src-linked-away!
   "DIR's src/ replaced by a symbolic link to a directory outside every
@@ -100,6 +100,11 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} left-out
+  "The :lint-left-out entry among RESULT's KIND (:errors or :warnings)."
+  [result kind]
+  (entry result kind :lint-left-out))
+
 (def ^{:stratum 1} record
   "A linter script that appends `ran:` and the paths it is given to
    `given-file`, so a run given no path still leaves a line."
@@ -111,8 +116,10 @@
     (let [[dir base outside] (linked-attempt (config-edn rewrite scope))]
       (testing (str "given changed symbolic and hard links to a file outside the checkout and a link to an "
                     "unchanged one, " where ", for a " (name scope) " linter → only the changed, singly "
-                    "linked regular file is rewritten")
-        (is (true? (:passed? (check base (ctx-of dir)))))
+                    "linked regular file is rewritten, and the hard-linked one denies unless the linter "
+                    "reads the whole repository")
+        (is (= (if (= :repository scope) [true nil] [false [hard-linked-path]])
+               ((juxt :passed? (comp :files #(entry % :errors :lint-hard-linked))) (check base (ctx-of dir)))))
         (is (= linted (contents dir "src/a.clj")))
         (is (= outside-text (slurp outside)))
         (is (= old-text (contents dir "src/old.clj")))))))
@@ -122,8 +129,10 @@
           scope          [:changed-files :repository]]
     (let [[dir base] (undecodable-attempt (config-edn rewrite scope))]
       (testing (str "given a changed src/<0xff>.clj beside an unchanged src/<U+FFFD>.clj, " where
-                    ", for a " (name scope) " linter → neither is rewritten")
-        (is (true? (:passed? (check base (ctx-of dir)))))
+                    ", for a " (name scope) " linter → neither is rewritten, and the changed one denies as "
+                    "misnamed unless the linter reads the whole repository")
+        (is (= (if (= :repository scope) [true nil] [false ["src/\uFFFD.clj"]])
+               ((juxt :passed? (comp :files #(entry % :errors :lint-misnamed))) (check base (ctx-of dir)))))
         (is (= "(ns kept)\n" (contents dir "src/\uFFFD.clj")))
         (is (= "(ns odd)\n" (:out (shell/sh "sh" "-c" "cat \"src/$(printf '\\377').clj\"" :dir (str dir)))))))))
 
@@ -153,19 +162,21 @@
         (is (true? (:passed? (check base (ctx-of dir)))))
         (is (false? (.exists (io/file outside "deep"))))))))
 
-(deftest ^{:stratum 1} test-a-left-out-path-is-named
-  (testing "given changed links → passes, with a warning naming them"
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-a-left-out-path-is-named
+  (testing "given changed links → a warning names the symbolic links, and the hard-linked file denies"
     (let [[dir base] (linked-attempt (config-edn rewrite :changed-files))
           result     (check base (worktree-ctx dir))]
-      (is (true? (:passed? result)))
-      (is (= linked-paths (:files (left-out result :warnings))))))
-  (testing "given changed links and :lint/required? true → denied, naming them"
+      (is (false? (:passed? result)))
+      (is (= linked-paths (:files (left-out result :warnings))))
+      (is (= [hard-linked-path] (:files (entry result :errors :lint-hard-linked))))))
+  (testing "given changed links and :lint/required? true → denied, naming the symbolic links and the hard-linked file"
     (let [[dir base] (linked-attempt (config-edn rewrite :changed-files :lint/required? true))
           result     (check base (worktree-ctx dir))]
       (is (false? (:passed? result)))
-      (is (= linked-paths (:files (left-out result :errors)))))))
-
-;------------------------------------------------------------------------------ Layer 2
+      (is (= linked-paths (:files (left-out result :errors))))
+      (is (= [hard-linked-path] (:files (entry result :errors :lint-hard-linked)))))))
 
 (deftest ^{:stratum 2} test-a-repository-linter-runs-on-what-it-is-not-given
   (testing "given a changed file and a deleted one → a linter of the whole repository is given both paths"
