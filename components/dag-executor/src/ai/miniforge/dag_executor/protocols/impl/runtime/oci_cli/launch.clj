@@ -52,7 +52,7 @@
   (or (:agent-backend env-config)
       (get-in (config/load-merged-config) [:llm :backend])))
 
-(defn- ^{:stratum 0} keep-alive-command
+(defn ^{:stratum 0} keep-alive-command
   "The capsule's main process. With a time limit in milliseconds it is
    `/bin/sleep` for that many seconds, rounded up: when it exits the
    container stops, and every command running in it ends, so the capsule

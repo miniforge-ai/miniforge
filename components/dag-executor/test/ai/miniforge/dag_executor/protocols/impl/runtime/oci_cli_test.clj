@@ -28,7 +28,7 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor-schema :as descriptor-schema]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli :as oci-cli]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli-test-support
-    :refer [basic-auth env-file-path fake-token git-config-of inspect-env-result private-fn
+    :refer [basic-auth cancel-once-started env-file-path fake-token git-config-of inspect-env-result private-fn
             recorded-remote-executor small-capture-bytes small-capture-drain stop-deadline-ms
             supported-kinds-under-test token-in?]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.acquisition :as oci-acq]
@@ -224,13 +224,6 @@
       (is (= :acquire-failed (:code (:error result))))
       (is (= :disabled-timeout
              (get-in result [:error :data :exception-data :tag]))))))
-
-(def ^{:stratum 0} ^:private body-start-wait-ms
-  "How long `cancel-once-started` waits for the acquire body to start: far
-   longer than a thread takes to start under load. A body not started by
-   then is cancelled unrun and its test fails, rather than the cancel
-   waiting forever."
-  2000)
 
 (deftest ^{:stratum 0} with-acquisition-timeout-body-exception-returns-error-result-test
   (testing "exceptions thrown by the body return failure data instead of throwing"
@@ -534,7 +527,14 @@
       (is (= 124 (:exit result))
           "exit 124 mirrors the GNU timeout(1) convention for a killed-by-timeout command")
       (is (clojure.string/includes? (:err result) "100")
-          "error message includes the timeout-ms so operators can distinguish from a real failure"))))
+          "error message includes the timeout-ms so operators can distinguish from a real failure")
+      (is (true? (:timed-out? result))))))
+
+(deftest ^{:stratum 0} test-a-command-that-exits-124-itself-is-not-marked-timed-out
+  (testing "given a command that exits 124 itself within the timeout → exit 124, not marked timed out"
+    (let [result ((private-fn 'run-runtime-timed) 5000 {:runtime/executable "/bin/sh"} "-c" "exit 124")]
+      (is (= 124 (:exit result)))
+      (is (not (contains? result :timed-out?))))))
 
 (deftest ^{:stratum 0} run-runtime-process-timed-fires-on-deadline-test
   (testing "returns exit 124 with empty byte arrays when the subprocess exceeds the timeout"
@@ -856,6 +856,54 @@
 
 (def ^{:stratum 0} ^:private non-string-token 4242)
 
+(deftest ^{:stratum 0} with-acquisition-timeout-cancels-the-future-on-timeout-test
+  (testing "the inner future is cancelled when the deadline fires"
+    ;; The body runs an inner sleep that records `cancelled?` via
+    ;; InterruptedException. After the outer deadline fires,
+    ;; future-cancel interrupts the worker thread and the catch
+    ;; branch flips the flag. Assert the flag — without this the
+    ;; test passed even if cancellation regressed.
+    (let [started (promise)
+          cancelled? (promise)
+          deadline-ms 50
+          result (with-redefs [future-cancel (cancel-once-started started)]
+                   (oci-acq/with-acquisition-timeout
+                     deadline-ms
+                     (fn []
+                       (deliver started true)
+                       (try
+                         (Thread/sleep 5000)
+                         :never
+                         (catch InterruptedException _
+                           (deliver cancelled? true)
+                           :interrupted)))
+                     (constantly nil)))]
+      (is (= :timeout (:code (:error result))))
+      (is (= true (deref cancelled? 2000 :no-interrupt))
+          "future-cancel must propagate InterruptedException into the body"))))
+
+(deftest ^{:stratum 0} with-acquisition-timeout-hands-a-late-result-to-abandon-test
+  (testing "a body that finishes after the deadline, ok, hands its result to
+            abandon! on its own thread with the interrupt flag clear, while
+            the caller gets the timeout; a body that finishes in time is
+            not abandoned"
+    (let [late      {:ok? true :data {:environment-id "late"}}
+          started   (promise)
+          abandoned (promise)
+          r         (with-redefs [future-cancel (cancel-once-started started)]
+                      (oci-acq/with-acquisition-timeout
+                        50
+                        (fn []
+                          (deliver started true)
+                          (try (Thread/sleep 5000) (catch InterruptedException _))
+                          late)
+                        (fn [x] (deliver abandoned [x (.isInterrupted (Thread/currentThread))]))))]
+      (is (= :timeout (get-in r [:error :code])))
+      (is (= [late false] (deref abandoned 2000 :not-abandoned))))
+    (let [abandoned (atom [])]
+      (is (= :done (oci-acq/with-acquisition-timeout 5000 (fn [] :done) #(swap! abandoned conj %))))
+      (is (= [] @abandoned)))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} refused-token-call
@@ -909,16 +957,6 @@
           flag    (Thread/interrupted)]
       (is (= {:waiting? true :taken? true :seen? false} run))
       (is (true? flag)))))
-
-(defn- ^{:stratum 1} cancel-once-started
-  "A `future-cancel` that cancels only once STARTED is delivered. The
-   deadline can fire before the future's thread begins the body; a body
-   cancelled then never runs, so it never sees the interrupt."
-  [started]
-  (let [cancel future-cancel]
-    (fn [f]
-      (deref started body-start-wait-ms nil)
-      (cancel f))))
 
 (deftest ^{:stratum 1} bootstrap-workspace-returns-the-url-it-cloned-test
   (testing "bootstrap reports the URL it cloned: :https-url with a credential,
@@ -1040,7 +1078,7 @@
                                 (fn [_timeout _descriptor & args]
                                   (swap! calls conj (vec args))
                                   (get responses (vec args) {:exit 0 :out "" :err ""}))]
-                    (get-in (oci-ctr/remove-attempt-containers (docker-descriptor) "c1" "a-1") [:data :released?])))
+                    (get-in (oci-ctr/remove-attempt-containers (docker-descriptor) "a-1" oci-ctr/attempt-label "c1") [:data :released?])))
         listing ["ps" "-a" "-q" "--no-trunc" "--filter" "label=ai.miniforge.launch-attempt=a-1" "--filter" "name=^c1$"]
         id1     (apply str (repeat 64 "a"))
         id2     (apply str (repeat 64 "b"))]
@@ -1055,7 +1093,12 @@
       (is (= [listing] @calls)))
     (testing "given a removal fails → not released"
       (is (false? (removal {listing {:exit 0 :out (str id1 "\n") :err ""}
-                            ["rm" "-f" id1] {:exit 1 :out "" :err "busy"}}))))))
+                            ["rm" "-f" id1] {:exit 1 :out "" :err "busy"}}))))
+    (testing "given a label → the attempt's containers carrying that label are listed and removed"
+      (reset! calls [])
+      (with-redefs [oci-run/run-runtime-timed (fn [_ _ & args] (swap! calls conj (vec args)) {:exit 0 :out (str id1 "\n") :err ""})]
+        (is (true? (get-in (oci-ctr/remove-attempt-containers (docker-descriptor) "a-1" "x.helper") [:data :released?]))))
+      (is (= [["ps" "-a" "-q" "--no-trunc" "--filter" "label=x.helper=a-1"] ["rm" "-f" id1]] @calls)))))
 
 (deftest ^{:stratum 1} create-container-plan-env-replaces-legacy-env-test
   (testing "plan env is authoritative when present; partial plans retain legacy env"
@@ -1126,23 +1169,23 @@
         (is (= (str "sha256:" hex)
                (oci-img/container-image-digest (podman-descriptor) "my-container")))))))
 
-(deftest ^{:stratum 1} image-config-digest-normalizes-podman-bare-hex-test
-  (testing "image-config-digest applies the same normalization on image IDs"
+(deftest ^{:stratum 1} image-identity-normalizes-podman-bare-hex-test
+  (testing "image-identity applies the same normalization on image IDs"
     (let [hex (apply str (repeat 64 \a))]
       (with-redefs [oci-run/run-runtime
                     (fn [_d & _args]
                       {:exit 0 :out (str hex "\n") :err ""})]
         (is (= (str "sha256:" hex)
-               (oci-img/image-config-digest (podman-descriptor) "img:tag")))))))
+               (:digest (oci-img/image-identity (podman-descriptor) "img:tag"))))))))
 
-(deftest ^{:stratum 1} image-config-digest-passes-docker-prefixed-form-through-test
+(deftest ^{:stratum 1} image-identity-passes-docker-prefixed-form-through-test
   (testing "Docker's already-prefixed sha256:<hex> ID is returned unchanged"
     (let [digest (str "sha256:" (apply str (repeat 64 \b)))]
       (with-redefs [oci-run/run-runtime
                     (fn [_d & _args]
                       {:exit 0 :out (str digest "\n") :err ""})]
         (is (= digest
-               (oci-img/image-config-digest (docker-descriptor) "img:tag")))))))
+               (:digest (oci-img/image-identity (docker-descriptor) "img:tag"))))))))
 
 (deftest ^{:stratum 1} container-image-digest-returns-nil-on-nonzero-exit-test
   (testing "returns nil when inspect exits non-zero"
@@ -1405,54 +1448,6 @@
             returns :git-token-invalid and runs nothing"
     (let [r (refused-token-call #(proto/restore-workspace! % "c1" {:branch "task/x"}))]
       (is (refused-before-any-command? r) (pr-str r)))))
-
-(deftest ^{:stratum 2} with-acquisition-timeout-cancels-the-future-on-timeout-test
-  (testing "the inner future is cancelled when the deadline fires"
-    ;; The body runs an inner sleep that records `cancelled?` via
-    ;; InterruptedException. After the outer deadline fires,
-    ;; future-cancel interrupts the worker thread and the catch
-    ;; branch flips the flag. Assert the flag — without this the
-    ;; test passed even if cancellation regressed.
-    (let [started (promise)
-          cancelled? (promise)
-          deadline-ms 50
-          result (with-redefs [future-cancel (cancel-once-started started)]
-                   (oci-acq/with-acquisition-timeout
-                     deadline-ms
-                     (fn []
-                       (deliver started true)
-                       (try
-                         (Thread/sleep 5000)
-                         :never
-                         (catch InterruptedException _
-                           (deliver cancelled? true)
-                           :interrupted)))
-                     (constantly nil)))]
-      (is (= :timeout (:code (:error result))))
-      (is (= true (deref cancelled? 2000 :no-interrupt))
-          "future-cancel must propagate InterruptedException into the body"))))
-
-(deftest ^{:stratum 2} with-acquisition-timeout-hands-a-late-result-to-abandon-test
-  (testing "a body that finishes after the deadline, ok, hands its result to
-            abandon! on its own thread with the interrupt flag clear, while
-            the caller gets the timeout; a body that finishes in time is
-            not abandoned"
-    (let [late      {:ok? true :data {:environment-id "late"}}
-          started   (promise)
-          abandoned (promise)
-          r         (with-redefs [future-cancel (cancel-once-started started)]
-                      (oci-acq/with-acquisition-timeout
-                        50
-                        (fn []
-                          (deliver started true)
-                          (try (Thread/sleep 5000) (catch InterruptedException _))
-                          late)
-                        (fn [x] (deliver abandoned [x (.isInterrupted (Thread/currentThread))]))))]
-      (is (= :timeout (get-in r [:error :code])))
-      (is (= [late false] (deref abandoned 2000 :not-abandoned))))
-    (let [abandoned (atom [])]
-      (is (= :done (oci-acq/with-acquisition-timeout 5000 (fn [] :done) #(swap! abandoned conj %))))
-      (is (= [] @abandoned)))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

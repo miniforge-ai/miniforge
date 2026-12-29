@@ -51,6 +51,7 @@
    dispatches: host-mode → `git/*` using `:worktree-path`; sandbox-mode → same
    `sandbox/*` path as before."
   (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.artifact.interface :as artifact]
    [ai.miniforge.logging.interface :as log]
    [ai.miniforge.redaction.interface :as redaction]
@@ -58,6 +59,7 @@
    [ai.miniforge.release-executor.git :as git]
    [ai.miniforge.release-executor.messages :as msg]
    [ai.miniforge.release-executor.metadata :as metadata]
+   [ai.miniforge.release-executor.push-auth :as push-auth]
    [ai.miniforge.release-executor.result :as result]
    [ai.miniforge.release-executor.sandbox :as sandbox]
    [clojure.string :as str]))
@@ -81,13 +83,64 @@
              hint (assoc :hint hint)))))
 
 (defn ^{:stratum 0} gh-exec-opts
-  "Build executor opts with GH_TOKEN env var when github-token is present.
-   The token is required for gh CLI commands (gh pr create, gh auth status)
-   inside the capsule where the host's gh auth context is not available."
+  "Build executor opts for a command in the capsule, with the token's env
+   (`push-auth/token-env`: GH_TOKEN, with GH_REPO cleared) when
+   github-token is present. The token is required for gh CLI commands
+   (gh pr create, gh auth status) inside the capsule where the host's gh
+   auth context is not available. On the host a gh PR command does not
+   use these opts: it runs with GH_REPO and GH_HOST naming origin's
+   repository (`git/repo-env`)."
   [state]
-  (if-let [token (:github-token state)]
-    {:env {"GH_TOKEN" token}}
+  (if-let [env (push-auth/token-env (:github-token state))]
+    {:env env}
     {}))
+
+(defn ^{:stratum 0} withhold
+  "STATE without its :github-token, marked :github-token-withheld?, so
+   each host gh and git call after the scope step runs with GH_TOKEN and
+   GITHUB_TOKEN blank (`host-token`)."
+  [state]
+  (assoc (dissoc state :github-token) :github-token-withheld? true))
+
+(defn ^{:stratum 0} host-token
+  "The token argument of every host gh and git call the release makes
+   for STATE: `push-auth/withheld` once the scope step withheld the token
+   (`withhold`), so the call runs with GH_TOKEN and GITHUB_TOKEN blank
+   (`push-auth/host-token-env`), else its :github-token."
+  [state]
+  (if (:github-token-withheld? state) push-auth/withheld (:github-token state)))
+
+(defn- ^{:stratum 0} read-origin
+  "Run ARGV, a git read of origin's config, in STATE's worktree (host) or
+   sandbox, bounded by `git/config-list-timeout-ms`. Returns its result."
+  [state argv]
+  (if (:host-mode? state)
+    (git/bounded-exec! (:worktree-path state) argv git/config-list-timeout-ms)
+    (sandbox/exec! (:executor state) (:environment-id state) (str/join " " argv)
+                   {:timeout-ms git/config-list-timeout-ms})))
+
+(defn- ^{:stratum 0} stopped?
+  "True when RESULT, a command's result or nil, was stopped at its deadline
+   or interrupted, so it may have run in part."
+  [result]
+  (boolean (or (:timed-out? result) (:interrupted? result))))
+
+(defn- ^{:stratum 0} stop-message
+  "The error of RESULT, a read of ARGV stopped at its deadline or
+   interrupted, or, when the command wrote none, the catalog's text naming
+   ARGV and how it stopped."
+  [result argv]
+  (or (not-empty (str/trim (str (:error result))))
+      (msg/t (if (:timed-out? result) :scope/origin-read-timed-out :scope/origin-read-interrupted)
+             {:command (str/join " " argv)})))
+
+(defn- ^{:stratum 0} trusted-remotes?
+  "True when REMOTES-R, the result of `git remote -v`, succeeded and lists
+   at least one URL, each on `push-auth/trusted-host`: whichever remote gh
+   picks for the PR, and wherever a push goes, the host is github.com."
+  [remotes-r]
+  (let [urls (when (result/succeeded? remotes-r) (push-auth/remote-urls (:output remotes-r)))]
+    (boolean (and (seq urls) (every? #(= push-auth/trusted-host (push-auth/url-host %)) urls)))))
 
 (defn ^{:stratum 0} extract-code-artifacts
   "Extract code artifacts from workflow artifacts (used for PR metadata generation)."
@@ -247,12 +300,15 @@
   "What publish-release needs from a prepared pipeline state, as plain
    data: no runtime handles or credentials, and code artifacts without
    file content (publish renders paths only). The §7.7.2 answer-channel
-   keys ride along, so publish-release's result carries them too."
+   keys ride along, so publish-release's result carries them too, and so
+   does :pr-repository, the repository preparation read from origin,
+   which publication requires origin still to name
+   (`step-scope-github-token`)."
   [state]
   (let [strip-content (fn [artifact]
                         (update artifact :code/files
                                 (fn [files] (mapv #(dissoc % :content) files))))]
-    (-> (select-keys state [:branch :base-branch :commit-sha :release-meta
+    (-> (select-keys state [:branch :base-branch :commit-sha :release-meta :pr-repository
                             :write-metrics :workflow-data
                             :codex-answers :codex-answer-log])
         (assoc :code-artifacts (mapv strip-content (:code-artifacts state))))))
@@ -349,7 +405,10 @@
              :workflow-data  (extract-workflow-data workflow-artifacts)
              :executor       (:executor context)
              :environment-id (:environment-id context)
-             :github-token   (:github-token context)}
+             :github-token   (:github-token context)
+             ;; `<host>/<owner>/<repo>` a caller requires the PR in; the
+             ;; release refuses it unless it is origin's.
+             :target-repository (:target-repository context)}
       (:release-meta opts) (assoc :release-meta (:release-meta opts)))))
 
 (defn- ^{:stratum 1} yaml-scalar
@@ -451,24 +510,157 @@
 
         :else state))))
 
+(defn ^{:stratum 1} step-scope-github-token
+  "STATE with :pr-host, the host gh keeps the login for origin's URL under
+   (`push-auth/url-host`, then `push-auth/login-host`, which gives none
+   for an SSH address on a host other than github.com), and with its
+   :github-token only for a PR on github.com (`push-auth/trusted-host`).
+   gh applies GH_TOKEN to more hosts than github.com, and picks the PR's
+   repository among the checkout's remotes, so the token is kept only
+   when origin's host and every URL `git remote -v` lists (each remote's
+   fetch and push URLs, after insteadOf and pushInsteadOf) are on
+   github.com. An ambient GH_REPO cannot pick another host either: in
+   the capsule a command carrying the token runs with GH_REPO cleared
+   (`push-auth/token-env`), and on the host a gh PR command runs with
+   GH_REPO and GH_HOST naming :pr-repository (`git/repo-env`). Any other
+   host uses gh's own per-host login. An origin
+   that cannot be read, or a URL with no host `url-host` reads, gives no
+   :pr-host and no token.
+
+   An origin URL that holds a `%` (`push-auth/percent-encoded?`), in its
+   userinfo, host or path, fails the release, on the host and in the
+   sandbox, before anything is pushed or gh runs.
+
+   A STATE that already holds a :pr-repository, as a publication's does
+   when its prepared map carries one, fails when origin no longer names
+   that repository, ignoring case, or names none: nothing is pushed and
+   gh does not run. A prepared map without one is published as before.
+
+   STATE also gets :pr-repository, origin's `<host>/<owner>/<repo>`
+   (`push-auth/url-repository`), the one repository every gh PR command
+   runs against, on the host and in the sandbox, whatever other remotes
+   the checkout has. A release that opens a PR fails here when origin's
+   URL names none, and a release that reads origin fails when its
+   :target-repository is set and is not that one, ignoring case, so gh
+   never starts against another. A sandbox release with a
+   :target-repository fails too.
+
+   A token that is an anomaly, as the release phase gives a refused one,
+   fails the release with its text and its :type, else the anomaly's own
+   type, when it would be kept, and
+   is dropped otherwise. So does any other token that is not
+   `push-auth/usable-token?`, as :release/invalid-token with a message
+   that names no value: this is where the token becomes GH_TOKEN.
+   Each read is bounded by
+   `git/config-list-timeout-ms`, on the host and in the sandbox, and one
+   stopped at that deadline or interrupted fails the release, with the
+   read's error, or `stop-message`'s text when it wrote none.
+
+   A host STATE leaves this step marked by `withhold`, token or not,
+   unless origin's host and every URL `git remote -v` lists are on
+   github.com, so no host gh or git call after it carries GH_TOKEN or
+   GITHUB_TOKEN from the process environment to another host. With no
+   :github-token and no PR to open (:create-pr? false), a host STATE is
+   only read and marked: a read that fails, or is stopped, marks it and
+   does not fail the release. A sandbox STATE with neither is returned
+   as it is, and no URL is read. A PR needs the read, token or
+   not: `step-check-gh-auth` checks gh's login for :pr-host alone, and
+   without one for every host gh has a login for. A token needs it with
+   or without a PR, so that a state leaving this step holds a token only
+   for a github.com checkout. Every step that uses the token runs only
+   with a PR, and the release phase resolves no token without one, but
+   a caller of the executor can pass one."
+  [state]
+  (if (or (failed? state)
+          (and (nil? (:github-token state)) (not (:create-pr? state)) (not (:host-mode? state))))
+    state
+    (let [url-argv  ["git" "remote" "get-url" "origin"]
+          list-argv ["git" "remote" "-v"]
+          url-r     (read-origin state url-argv)
+          url       (when (result/succeeded? url-r) (str/trim (str (:output url-r))))
+          host      (some-> url push-auth/url-host)
+          repository (some-> url push-auth/url-repository)
+          target    (:target-repository state)
+          prepared  (:pr-repository state)
+          pinned    (assoc state :pr-repository repository)
+          token     (:github-token state)
+          remotes-r (when (and (or (some? token) (:host-mode? state)) (= push-auth/trusted-host host))
+                      (read-origin state list-argv))]
+      (cond
+        (and (nil? token) (not (:create-pr? state)))
+        (if (trusted-remotes? remotes-r) state (withhold state))
+
+        (stopped? url-r)
+        (fail state :origin-read-stopped (stop-message url-r url-argv))
+
+        (push-auth/percent-encoded? url)
+        (fail state :origin-percent-encoded (msg/t :scope/origin-percent-encoded))
+
+        (and prepared (not (.equalsIgnoreCase ^String (str prepared) (str repository))))
+        (fail state :pr-repository-differs (if repository
+                                             (msg/t :scope/origin-moved {:prepared prepared :origin repository})
+                                             (msg/t :scope/origin-moved-unnamed {:prepared prepared})))
+
+        (and (:create-pr? state) (nil? repository))
+        (fail state :pr-repository-unknown (msg/t :scope/origin-repository-unknown))
+
+        (and target (not (:host-mode? state)))
+        (fail state :pr-repository-unpinned (msg/t :scope/target-repository-sandbox {:target target}))
+
+        ;; equalsIgnoreCase folds case char by char, in no locale.
+        (and target (not (.equalsIgnoreCase ^String (str target) (str repository))))
+        (fail state :pr-repository-differs (msg/t :scope/target-repository-differs
+                                                  {:target target :origin (or repository "")}))
+
+        (not= push-auth/trusted-host host)
+        (withhold (assoc pinned :pr-host (push-auth/login-host url host)))
+
+        (and (nil? token) (or (not (:host-mode? state)) (trusted-remotes? remotes-r)))
+        (assoc pinned :pr-host host)
+
+        (nil? token)
+        (withhold (assoc pinned :pr-host host))
+
+        (stopped? remotes-r)
+        (fail state :origin-read-stopped (stop-message remotes-r list-argv))
+
+        (not (trusted-remotes? remotes-r))
+        (withhold (assoc pinned :pr-host host))
+
+        (anomaly/anomaly? token)
+        (fail state (or (get-in token [:anomaly/data :type]) (:anomaly/type token)) (:anomaly/message token))
+
+        (not (push-auth/usable-token? token))
+        (fail state :release/invalid-token (msg/t :scope/token-unusable))
+
+        :else
+        (assoc pinned :pr-host host)))))
+
 (defn ^{:stratum 1} step-check-gh-auth
-  "Check gh CLI auth.  Dispatches to git/check-gh-auth! (host) or
-   sandbox/check-gh-auth! (sandbox)."
+  "Check gh CLI auth, of origin's host (:pr-host) when it is known.
+   Dispatches to git/check-gh-auth! (host) or sandbox/check-gh-auth!
+   (sandbox). For a host other than github.com the failure's hint names
+   the host, and for a login from a token alone, GH_HOST and the variable
+   gh reads the token from for that host: on the host, where gh runs with
+   GH_TOKEN and GITHUB_TOKEN blank for that host, only GH_ENTERPRISE_TOKEN."
   [state]
   (cond
     (failed? state)           state
     (not (:create-pr? state)) state
     :else
     (let [gh-auth (if (:host-mode? state)
-                    (git/check-gh-auth! (:github-token state))
+                    (git/check-gh-auth! (host-token state) (:pr-host state))
                     (sandbox/check-gh-auth! (:executor state) (:environment-id state)
-                                            (gh-exec-opts state)))]
+                                            (gh-exec-opts state) (:pr-host state)))]
       (if (:authenticated? gh-auth)
         state
         (fail state :gh-auth-failed (:error gh-auth)
-              :hint (if (:available? gh-auth)
-                      (msg/t :gh/auth-login-hint)
-                      (msg/t :gh/install-hint)))))))
+              :hint (cond
+                      (not (:available? gh-auth)) (msg/t :gh/install-hint)
+                      (some-> (:pr-host state) (not= push-auth/trusted-host))
+                      (msg/t (if (:host-mode? state) :gh/auth-login-host-hint-on-host :gh/auth-login-host-hint)
+                             {:host (:pr-host state)})
+                      :else (msg/t :gh/auth-login-hint)))))))
 
 (defn ^{:stratum 1} step-generate-metadata [state]
   (if (failed? state)
@@ -506,7 +698,7 @@
                         (metadata/release-branch-name run-id (:task provenance) task-description)
                         (:release/branch-name release-meta))
           result (if host-mode?
-                   (git/create-branch! worktree-path branch-name)
+                   (git/create-branch! worktree-path branch-name (host-token state))
                    (sandbox/create-branch! executor environment-id branch-name))]
       (if-not (result/succeeded? result)
         (fail state :branch-create-failed (:error result))
@@ -517,7 +709,7 @@
               override? (and base-branch-override (not= base-branch-override detected))
               fetch-r   (when override?
                           (if host-mode?
-                            (git/fetch-branch! worktree-path base-branch-override)
+                            (git/fetch-branch! worktree-path base-branch-override (host-token state))
                             (sandbox/fetch-branch! executor environment-id base-branch-override)))
               ;; Degrade gracefully: if the parent branch can't be fetched
               ;; (e.g. not yet on the remote), fall back to detected default.
@@ -543,8 +735,8 @@
 
    A run released before whose PR has since merged has nothing staged and
    nothing ahead (the fetched base holds the release). When the run's
-   branch has a merged PR at HEAD, that is the same release, carried on as
-   above, not an empty one."
+   branch has a merged PR into the release's base at HEAD, that is the
+   same release, carried on as above, not an empty one."
   [state]
   (if (failed? state)
     state
@@ -567,9 +759,10 @@
                                (git/exec! worktree-path ["git" "rev-parse" "HEAD"])
                                (sandbox/exec! executor environment-id "git rev-parse HEAD"))
                       :found (if host-mode?
-                               (git/find-pr! worktree-path branch (:github-token state))
-                               (sandbox/find-pr! executor environment-id branch
-                                                 (gh-exec-opts state)))}))]
+                               (git/find-pr! worktree-path branch base-branch (host-token state)
+                                             (:pr-repository state))
+                               (sandbox/find-pr! executor environment-id branch base-branch
+                                                 (:pr-repository state) (gh-exec-opts state)))}))]
       (cond
         (not (result/succeeded? stage-r))
         (fail state :stage-failed (:error stage-r))
@@ -703,12 +896,12 @@
     (let [{:keys [branch host-mode? worktree-path executor environment-id commit-sha]} state
           push (fn []
                  (if host-mode?
-                   (git/push-branch! worktree-path branch (:github-token state))
+                   (git/push-branch! worktree-path branch (host-token state))
                    (sandbox/push-branch! executor environment-id branch
                                          (assoc (gh-exec-opts state) :git-credentials? true))))
           probe (fn [_]
                   (let [r (if host-mode?
-                            (git/remote-branch-sha! worktree-path branch (:github-token state))
+                            (git/remote-branch-sha! worktree-path branch (host-token state))
                             (sandbox/remote-branch-sha! executor environment-id branch
                                                         (gh-exec-opts state)))]
                     (when (result/succeeded? r)
@@ -793,7 +986,7 @@
                           {:data {:path rel-path}}))
               (sandbox/exec! executor environment-id (str "git add " rel-path))
               (sandbox/exec! executor environment-id "git commit --amend --no-edit --no-verify")
-              (sandbox/exec! executor environment-id "git push --force-with-lease"
+              (sandbox/exec! executor environment-id (str "git push --force-with-lease " push-auth/no-submodules-arg)
                              (assoc (gh-exec-opts state) :git-credentials? true)))
             (when logger
               (log/warn logger :release-executor :pr-doc-write-failed
@@ -875,6 +1068,7 @@
                         :create-pr?    (:create-pr? state)}}))
     (-> state
         step-validate-inputs
+        step-scope-github-token
         step-check-gh-auth
         step-generate-metadata
         step-create-branch
@@ -952,14 +1146,14 @@
                                        (git/exec! worktree-path
                                                   ["git" "commit" "--amend" "--no-edit" "--no-verify"]))]
                         (if (and commit-r (result/succeeded? commit-r))
-                          (git/force-push! worktree-path branch (:github-token state))
+                          (git/force-push! worktree-path branch (host-token state))
                           (or commit-r add-r)))
                       (let [add-r    (sandbox/exec! executor environment-id (str "git add " rel-path))
                             commit-r (when (result/succeeded? add-r)
                                        (sandbox/exec! executor environment-id
                                                       "git commit --amend --no-edit --no-verify"))]
                         (if (and commit-r (result/succeeded? commit-r))
-                          (sandbox/exec! executor environment-id "git push --force-with-lease"
+                          (sandbox/exec! executor environment-id (str "git push --force-with-lease " push-auth/no-submodules-arg)
                                          (assoc (gh-exec-opts state) :git-credentials? true))
                           (or commit-r add-r))))]
                 (if (result/succeeded? publish-r)

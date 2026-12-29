@@ -1,0 +1,27 @@
+;; Settings of the git helper container launched next to each capsule that
+;; has a repository (`oci-cli.git-helper`). Checked against `Settings`;
+;; a key left out takes `default-settings`.
+;;
+;;   :image-key           Entry of images.edn the helper runs from.
+;;   :uid :gid            The helper's user. Not the capsule's (registry
+;;                        :defaults); the launch refuses the capsule's uid.
+;;   :home                HOME inside the helper.
+;;   :tmpfs-size          Size of /tmp, the helper's only writable path.
+;;   :memory              Memory limit. /tmp's pages count toward it, so it
+;;                        stays above :tmpfs-size.
+;;   :cpus :pids-limit    CPU and process limits.
+;;   :start-timeout-ms    Bound on the `run` that starts the helper.
+;;   :version-timeout-ms  Bound on the helper's `git --version` check.
+;;   :prepare-timeout-ms  Bound on building the helper's image when it is
+;;                        missing and resolving its digest.
+{:image-key          :git-helper
+ :uid                10001
+ :gid                10001
+ :home               "/tmp"
+ :tmpfs-size         "768m"
+ :memory             "1024m"
+ :cpus               "0.5"
+ :pids-limit         256
+ :start-timeout-ms   120000
+ :version-timeout-ms 30000
+ :prepare-timeout-ms 120000}

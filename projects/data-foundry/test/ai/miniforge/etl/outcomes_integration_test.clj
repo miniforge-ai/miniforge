@@ -15,7 +15,7 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-(ns ai.miniforge.etl.outcomes-test
+(ns ai.miniforge.etl.outcomes-integration-test
   "The file that says what became of each record, through `runner/run-pack`
    on packs that read and write local files."
   (:require
