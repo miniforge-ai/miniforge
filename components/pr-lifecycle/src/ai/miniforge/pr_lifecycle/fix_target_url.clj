@@ -36,7 +36,9 @@
    has a lowercase :host and a numeric :port, or nil when it names none:
    every digit counts, so a port too large for a long is still a port.
    With a host, the part of the authority before its @, when it has one,
-   is the :user, as written (with any :password).
+   is the userinfo: in a :// URL, the :user up to its first :, and what
+   follows that : the :password, empty or not; in an scp-like address,
+   which takes no :, the :user, as written.
    An authority, which runs to the first / (to the : for scp-like), names
    no host when it holds a ?, #, backslash or a character outside
    printable ASCII, or a [ or ] before an @, nor a :// one with two @ or
@@ -68,7 +70,8 @@
           ("https" "ssh") (cond-> {:scheme scheme}
                             host (assoc :host (.toLowerCase ^String host Locale/ROOT) :port (some-> (not-empty port) bigint)
                                         :path (or path ""))
-                            (and host user) (assoc :user user))
+                            (and host user) (merge (let [[name password] (str/split user #":" 2)]
+                                                     (cond-> {:user name} password (assoc :password password)))))
           "file" (cond-> {:scheme "file"} (str/starts-with? rest "/") (assoc :path rest))
           {:scheme scheme}))
       (if-let [[_ authority user host path] (when-not (remote-address/local-transport address)

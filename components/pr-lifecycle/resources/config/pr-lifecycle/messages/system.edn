@@ -250,6 +250,8 @@
   "The address git would use for the PR repository is refused: {reason}"
   :fix/target-option
   "the config's url rules give an address that starts with -, or whose user or host starts with -"
+  :fix/target-userinfo
+  "the config's url rules give an address that names a user in an https URL or a password in any URL; the fix loop takes https credentials from a credential helper on its allowlist"
   :fix/target-scheme
   "the address uses the {scheme} transport; the fix loop uses https or ssh, or file when the operator's global or system config sets protocol.file.allow"
   :fix/target-elsewhere
