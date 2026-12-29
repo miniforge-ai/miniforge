@@ -1,0 +1,68 @@
+<!--
+  Title: Miniforge.ai
+  Author: Christopher Lester (christopher@miniforge.ai)
+  Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+-->
+
+# fix(release-executor): a host push to origin runs only when origin's push target reads as one configured URL
+
+## Layer
+
+`release-executor`: the host push path in `git` and the reads in `push-auth`, on main after #3708. The sandbox
+half is the next PR, stacked on this one.
+
+## Overview
+
+Before each host push to origin (`push-branch!`, `push-commit!`, `force-push!`), its token retry, and the ls-remote
+that stands in for a push (`remote-branch-sha!`), the release now reads where `git push origin` goes and refuses the
+command when:
+
+1. git config sets `remotes.origin`, a remote group named origin, which git 2.56.1 pushes to in place of origin's URL;
+2. origin has no configured URL (`remote.origin.url` unset, or its last value empty);
+3. a URL the push goes to, after insteadOf and pushInsteadOf, holds a `%`;
+4. a read fails, or is stopped at its deadline or interrupted.
+
+A refused command does not run. Its result is a failure with `:refusal` naming the case (`:origin-group`,
+`:origin-unconfigured`, `:origin-percent-encoded`, `:origin-config-unread`) and a message from the catalog. This
+applies with and without a token.
+
+## Motivation
+
+The token check before a push read origin's URLs, but `git push origin` follows a remote group named origin when one
+is set, while `git remote get-url` and `git ls-remote` still read origin's URL. The check and the push could then
+judge different places.
+
+## Changes
+
+1. `push-auth`: `origin-target-argv` (one `git config --get-regexp` of `remote.origin.url` and `remotes.origin`),
+   `push-url-argv`, `origin-target-refusal`, `push-url-refusal`, `push-target-refusal` (the push URLs are read only
+   after the keys allow the push) and `origin-refusal`. Four catalog messages, `:push/origin-group`,
+   `:push/origin-unconfigured`, `:push/origin-config-unread` and `:push/origin-percent-encoded`.
+2. `git/config-reader`: one memoized reader per check, running each read as `git <git-args> ...` under
+   `config-list-timeout-ms`, so the refusal and the token plan judge the same reads, of the config as it stood when
+   read. The push's own `git-args` reach the reads.
+3. `git/origin-token-plan` gives `{:refuse k}` first; without a token it makes only those reads, and with one the
+   token plan's reads follow as before.
+4. `with-https-token-fallback!` checks before the push and again before the retry; a refused first check returns the
+   refusal with no retry. `ls-remote-branch-sha!` uses the reader `remote-branch-sha!` already reads through.
+5. `pr-lookup/push-url-argv` is now an alias of `push-auth/push-url-argv`.
+
+## Testing
+
+1. `push-target-test` (new): the key read's lines, case, an empty last URL, a value holding a newline, failed and
+   stopped reads, and the push URLs read only after the keys allow the push.
+2. `push-target-host-test` (new): each host command refused by the reads does not run; one allowed runs after both
+   reads, with one push-URL read; the reads carry the command's `git-args`; the token retry runs only after a second
+   check allows it, and a first check that refuses is the result even when a second would allow the push; an
+   interrupted read refuses the command and the interrupt stays pending.
+3. `push-target-integration-test` (new, projects/miniforge/test): fresh `git init` repositories, real git config, and
+   each host push and ls-remote. A remote group named origin (another remote, only origin, another case, a group from
+   an included file), origin with no URL, and a push URL or a pushInsteadOf rewrite holding a `%` each refuse the
+   push, and neither remote moves. A group with another name leaves the push alone. The group rows check the refusal,
+   which reads the config whatever git's version, not where git would send the push.
+4. `git-test`, `push-token-check-test` and `withheld-token-env-test`: their git stubs answer the new read with an
+   origin URL and no group. `branch-rebase-integration-test`: with a group named origin, the read of origin's tip is
+   refused, and the hook does not run.
+5. Mutants, each caught: group lines ignored; the read naming only the URL key; a stopped read not reported as
+   unread; the retry not checked again; the reads dropping `git-args`; a reader not shared within one check; a
+   refused first check going on to the retry.
