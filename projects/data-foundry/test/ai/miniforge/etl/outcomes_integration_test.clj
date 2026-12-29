@@ -135,7 +135,7 @@
 (deftest ^{:stratum 2} test-a-file-that-cannot-be-written-fails-the-run
   (doseq [[label declared reasons] [["a run that ended partial" {:pipeline/publication :allow-partial} 1]
                                     ["a run that had failed" {} 2]]]
-    (testing (str label ", with a plain file where the directory should be → a failure that keeps the run, and the cursor stays")
+    (testing (str label ", with a plain file where the directory should be → a failure that keeps the run and marks it as not over, and the cursor stays")
       (let [dir (temp-dir)]
         (try
           (spit (io/file dir ".outcomes") "in the way")
@@ -143,6 +143,7 @@
             (is (schema/failed? result))
             (is (= reasons (count (str/split (:error result) #"; "))) (:error result))
             (is (some? (:pipeline-run result)))
+            (is (true? (:run/unfinished? result)))
             (is (nil? (:outcomes/path result)))
             (is (not (.exists (cursor-file dir)))))
           (finally (delete-dir! dir)))))))

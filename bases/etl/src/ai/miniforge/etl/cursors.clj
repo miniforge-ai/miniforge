@@ -82,11 +82,12 @@
   "A watermark the run reached but could not write. The run, the
    :execution/id a backend gave it and the path of its record outcomes are
    kept so the caller can still summarize and project what did execute, and
-   name the execution."
+   name the execution. The run is not over until its watermark is written."
   [result error]
-  (schema/failure :pipeline-run
-                  (msg/t :run/cursor-save-failed {:error error})
-                  (select-keys result [:pipeline-run :execution/id :outcomes/path])))
+  (let [kept (select-keys result [:pipeline-run :execution/id :outcomes/path])]
+    (schema/failure :pipeline-run
+                    (msg/t :run/cursor-save-failed {:error error})
+                    (assoc kept :run/unfinished? true))))
 
 (defn- ^{:stratum 0} undelivered?
   "Whether some publish stage of `run` did not deliver a record it was due.

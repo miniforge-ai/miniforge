@@ -86,3 +86,8 @@ work/*-wip.edn
 # (<pipeline-dir>/.outcomes/<pipeline>.edn/<run-id>.edn) by etl.outcomes. Like
 # the cursors, per-checkout runtime state; it also names the user's records.
 **/.outcomes/
+
+# The durable state of a pack's last ETL run, written next to the pipeline
+# EDN (<pipeline-dir>/.runs) by etl.runs: the admitted plan and each stage's
+# result, the user's records included.
+**/.runs/

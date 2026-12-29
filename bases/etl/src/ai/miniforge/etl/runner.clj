@@ -131,16 +131,23 @@
    written, under `context`'s :request/key or, when it has none, the
    canonical paths of both files; stage ids derive from that key and the
    stage names, so running the same pack under the same key gives the same
-   ids, however its paths are written. The plan
-   runs on the execution backend `context` names under :execution/backend,
-   :local when it names none; a kind this runner does not have fails the
-   run before any stage runs. Each call builds its own local backend, so
-   running a pack again under the same key runs it again. `context` is
-   passed through to the backend's `execute-pipeline` (intended for
-   event-stream, log sinks, etc.); its `:logger`, if any, also carries the
-   cursor store's own logging. A caller interrupted while it waits
-   cancels the run, waits for it to stop, and gets its result, with the
-   thread's interrupt flag set again once the run's cursors are persisted.
+   ids, however its paths are written. The plan runs on the execution
+   backend `context` names under :execution/backend, :local when it names
+   none; a kind this runner does not have fails the run before any stage
+   runs. `context` is passed through to the backend's `execute-pipeline`
+   (intended for event-stream, log sinks, etc.); its `:logger`, if any, also
+   carries the cursor store's own logging. A caller interrupted while it
+   waits cancels the run, waits for it to stop, and gets its result, with
+   the thread's interrupt flag set again once what the run leaves is on
+   disk.
+
+   One process at a time runs a key. The run is kept on disk beside the
+   pipeline while it lasts, so that another process can go on with it after
+   this one died. Such an unfinished run is refused, unless `context` says
+   under :runs/unfinished to :resume it or to :replace it. A run that has
+   ended does not stop the next. :runs/directory names another place to
+   keep runs in. See `etl.runs` and `execution/execute!`, also for what the
+   result then says.
 
    An `:incremental` pipeline resumes from the watermark its previous
    run persisted and writes a new one when this run succeeds — see
@@ -158,8 +165,9 @@
    schema/failure carrying `:pipeline-run` when execution began. A
    failure raised before that — bad inputs, an unsupported connector
    type, a refused admission, an unknown backend, an unreadable cursor
-   file, an earlier run that cannot be recovered — has no run to report and
-   leaves `:pipeline-run` nil."
+   file, an earlier run that cannot be recovered, a run that another
+   process has or left unfinished — has no run to report and leaves
+   `:pipeline-run` nil."
   ([pipeline-path env-path]
    (run-pack pipeline-path env-path {}))
   ([pipeline-path env-path context]
@@ -194,4 +202,4 @@
           (preflighted (:admission admission)))))))
 
 (comment
-  (run-pack "pipeline.edn" "env.edn" {:execution/backend :local}))
+  (run-pack "pipeline.edn" "env.edn" {:runs/unfinished :resume}))

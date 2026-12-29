@@ -78,13 +78,13 @@
       (durability/confirm! file))))
 
 (defn- ^{:stratum 0} save-failure
-  "`result` as a failure that also says the outcomes were not written. A
-   run that had failed keeps its own error first."
+  "`result` as a failure that also says the outcomes were not written, so
+   the run is not over. A run that had failed keeps its own error first."
   [result path refusal]
   (let [unsaved (msg/t :run/outcomes-save-failed {:path path :error (:anomaly/message refusal)})
-        error   (str/join "; " (remove nil? [(:error result) unsaved]))]
-    (merge (schema/failure :pipeline-run error)
-           (dissoc result :success? :error))))
+        error   (str/join "; " (remove nil? [(:error result) unsaved]))
+        failed  (merge (schema/failure :pipeline-run error) (dissoc result :success? :error))]
+    (assoc failed :run/unfinished? true)))
 
 (defn- ^{:stratum 0} read-run
   "The run `id` that `file` holds, or a failure when the file has no run or
@@ -103,6 +103,13 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} write-again!
+  "Write `text` to `file` as `write-new!` does, in the place of what an
+   earlier process of the same run left there."
+  [^java.io.File file text]
+  (.delete file)
+  (write-new! file text))
+
 (defn ^{:stratum 1} earlier-run
   "The run `run-id`, a UUID or its text, as the file its run of the
    pipeline at `pipeline-path` left tells it. Returns schema/success with
@@ -116,20 +123,24 @@
       (not (.exists file)) (schema/failure :earlier (msg/t :run/recover-not-found {:run id :path (str file)}))
       :else                (read-run file id))))
 
-(defn ^{:stratum 1} keep-outcomes!
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} keep-outcomes!
   "Write what became of each record of `result`'s run, admitted under
    `request-key`, to a file beside the pipeline at `pipeline-path`, and
    return `result` with the file's path under :outcomes/path. A run that
    has no outcomes, because its pipeline declares no record id or because
    it read no records, writes nothing.
 
-   A file that cannot be written fails the run: the records it left out
-   would be named nowhere else, and the cursor must not move past them."
+   A file that this run left before its process died is written again: the
+   run is not over until its file is on disk. A file that cannot be written
+   fails the run, which can then be resumed: the records it left out would
+   be named nowhere else, and the cursor must not move past them."
   [pipeline-path request-key {:keys [pipeline-run] :as result}]
   (if (empty? (:pipeline-run/record-outcomes pipeline-run))
     result
     (let [file  (outcomes-file pipeline-path (:pipeline-run/id pipeline-run))
-          saved (write-new! file (render (report request-key pipeline-run)))]
+          saved (write-again! file (render (report request-key pipeline-run)))]
       (if (anomaly/anomaly? saved)
         (save-failure result (str file) saved)
         (assoc result :outcomes/path (str file))))))
