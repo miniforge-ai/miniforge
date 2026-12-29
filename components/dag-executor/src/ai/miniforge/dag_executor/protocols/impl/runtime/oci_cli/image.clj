@@ -352,7 +352,9 @@
    - opts: {:force? bool} - force rebuild even if exists
 
    Returns result monad with image info. An entry given by digest is
-   refused unbuilt (`build-by-digest-refusal`)."
+   refused unbuilt (`build-by-digest-refusal`). No build starts while
+   this thread has an interrupt pending: an inspect that an interrupt
+   ended reads as a missing image, so then the result is :interrupted."
   [descriptor image-key & {:keys [force?] :or {force? false}}]
   (if-let [image-spec (get buildable-images image-key)]
     (let [{:keys [image dockerfile]} image-spec]
@@ -363,6 +365,8 @@
                     :dockerfile dockerfile
                     :built? false
                     :existed? true})
+        (.isInterrupted (Thread/currentThread))
+        (result/err :interrupted (messages/t :oci/image-build-interrupted {:image image}) {:image image})
         :else (build-image! descriptor image dockerfile)))
     (result/err :unknown-image-key
                 (messages/t :oci/unknown-image-key {:key image-key :available (vec (sort (keys buildable-images)))})

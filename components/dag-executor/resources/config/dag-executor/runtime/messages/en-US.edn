@@ -90,6 +90,7 @@
   :oci/buildable-image-pinned "Image {image} is built from a bundled Dockerfile, so its images.edn entry must name it by tag, not by digest: a build names the image it makes by tag."
   :oci/unknown-image-key     "Image key {key} is not one of {available}"
   :oci/image-build-failed    "Building image {image} from {dockerfile} failed; the runtime's output is in the error data"
+  :oci/image-build-interrupted "Not built: {image}: the thread was interrupted before the build began"
   :oci/dockerfile-not-found  "No Dockerfile at {path}, on the classpath or on disk"
   :oci/sidecar-image-refused "Image {image} is a sidecar's, which runs next to a capsule and never holds a task"
   :oci/image-not-built       "Task image {image} is not present locally and its build from the bundled Dockerfile failed. Task images must be built locally (ensure-image!); they are never pulled from a registry."

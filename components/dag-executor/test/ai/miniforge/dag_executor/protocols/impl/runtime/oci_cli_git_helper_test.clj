@@ -425,6 +425,29 @@
       (is (= [:facts [:prepare 120000] :start] (second (launched nil (constantly clock-ms)))))
       (is (= [:facts [:prepare 120000] :start] (second (launched (+ clock-ms 600000) (constantly clock-ms))))))))
 
+(deftest ^{:stratum 1} test-a-preparation-cancelled-during-the-image-check-builds-nothing
+  (testing "given the preparation's bound passing while `image inspect` runs, which the runtime command ends with
+            exit 130 and the interrupt set, as it does → :timeout naming the image, and no build starts"
+    (let [ensure   oci-img/ensure-image!
+          checking (promise)
+          returned (promise)
+          calls    (atom [])]
+      (with-redefs [future-cancel         (cancel-once-started checking)
+                    network/runtime-facts (fn [_] qualified-facts)
+                    oci-img/ensure-image! (fn [& args] (let [r (apply ensure args)] (deliver returned r) r))
+                    oci-run/run-runtime   (fn [_ & args]
+                                            (swap! calls conj (vec (take 2 args)))
+                                            (deliver checking true)
+                                            (try+ (Thread/sleep 3000) {:exit 0 :out "" :err ""}
+                                                  (catch InterruptedException _
+                                                    (.interrupt (Thread/currentThread))
+                                                    {:exit 130 :out "" :err "interrupted"})))]
+        (let [r (git-helper/launch! descriptor "c1" "a1" (deadline-in 90000) {:prepare-timeout-ms 50})]
+          (is (= :timeout (get-in r [:error :code])))
+          (is (str/includes? (str (get-in r [:error :message])) (images/image :git-helper)))
+          (is (= :interrupted (get-in (deref returned 5000 nil) [:error :code])))
+          (is (= [["image" "inspect"]] @calls)))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-the-helpers-start-and-git-check-are-bounded-by-the-time-left

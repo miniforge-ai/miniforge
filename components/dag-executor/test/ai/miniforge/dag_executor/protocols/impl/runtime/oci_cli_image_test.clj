@@ -371,6 +371,20 @@
           (is (= identity (oci-img/image-identity (docker) "img:1")) out)
           (is (= [["image" "inspect" "img:1" "--format" oci-img/identity-inspect-format]] @calls) out))))))
 
+(deftest ^{:stratum 1} test-an-interrupt-that-ends-the-image-check-starts-no-build
+  (testing "given an `image inspect` that an interrupt ends, with exit 130 and the interrupt set → :interrupted naming
+            the image, and no build"
+    (let [calls (atom [])
+          image (get-in oci-img/buildable-images [:git-helper :image])]
+      (with-redefs [oci-run/run-runtime (fn [_d & args]
+                                          (swap! calls conj (vec (take 2 args)))
+                                          (.interrupt (Thread/currentThread))
+                                          {:exit 130 :out "" :err "interrupted"})]
+        (let [r (try (oci-img/ensure-image! (docker) :git-helper) (finally (Thread/interrupted)))]
+          (is (= :interrupted (get-in r [:error :code])))
+          (is (str/includes? (get-in r [:error :message]) image))
+          (is (= [["image" "inspect"]] @calls)))))))
+
 (deftest ^{:stratum 1} ensure-task-image-builds-and-never-pulls-test
   (testing "a missing task image is built and never pulled; a present one is
             not rebuilt; an image that is not a task image is left to
