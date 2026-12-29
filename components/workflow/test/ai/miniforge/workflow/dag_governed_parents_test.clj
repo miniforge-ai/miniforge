@@ -1,0 +1,119 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.workflow.dag-governed-parents-test
+  "A governed multi-parent task's parents go to its capsule, which merges
+   them when it is acquired (`task-sub-opts`): the host merge never runs.
+   A local run's task still merges on the host."
+  (:require
+   [clojure.test :refer [deftest is testing]]
+   [ai.miniforge.config.interface :as config]
+   [ai.miniforge.dag-executor.interface :as dag]
+   [ai.miniforge.workflow.dag-merge :as dag-merge]
+   [ai.miniforge.workflow.dag-sub-workflow :as sut]
+   [ai.miniforge.workflow.governed-environment :as governed]
+   [ai.miniforge.workflow.runner-environment :as env]
+   [ai.miniforge.workflow.runner-preparation :as prep]
+   [clojure.string :as str]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} ^:private sha-a (apply str (repeat 40 "a")))
+
+(def ^{:stratum 0} ^:private sha-b (apply str (repeat 40 "b")))
+
+(def ^{:stratum 0} ^:private task-c
+  {:task/id :c :task/description "c" :task/deps [:a :b]})
+
+(defn- ^{:stratum 0} run-context
+  "A run in MODE whose branch registry holds ENTRIES."
+  [mode entries]
+  {:execution/mode mode
+   :execution/opts {:execution-mode mode :branch "main" :repo-path "."
+                    :executor-config {:docker {:image "docker.io/example/task:latest"}}}
+   :dag/branch-registry (atom (reduce-kv dag/register-branch (dag/create-branch-registry) entries))})
+
+;------------------------------------------------------------------------------ Layer 1
+
+(def ^{:stratum 1} ^:private pushed
+  "The registry entries of parents :a and :b, each at the commit it pushed."
+  {:a {:branch "task/env-a" :commit-sha sha-a}
+   :b {:branch "task/env-b" :commit-sha sha-b}})
+
+(defn- ^{:stratum 1} governed-opts
+  "task-c's opts in a governed run whose registry holds ENTRIES. The host
+   merge throws, so a call to it fails the row."
+  [entries]
+  (with-redefs [dag-merge/merge-parent-branches! (fn [& _] (throw (ex-info "host merge ran" {})))]
+    (sut/task-sub-opts (run-context :governed entries) task-c)))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-a-governed-task-passes-its-parents-to-its-capsule
+  (testing "given a governed run whose parents :a and :b pushed → :branch is
+            :a's, and the capsule gets both parents with their commits in
+            dep order, with no host merge"
+    (let [opts (governed-opts pushed)]
+      (is (= "task/env-a" (:branch opts)))
+      (is (= [{:branch "task/env-a" :commit-sha sha-a} {:branch "task/env-b" :commit-sha sha-b}]
+             (:workspace/merge-parents opts)))
+      (is (not (contains? opts :dag/merge-anomaly))))))
+
+(deftest ^{:stratum 2} test-a-governed-task-with-an-unpushed-parent-fails-before-acquiring
+  (testing "given a parent the registry lacks, or one with no pushed commit →
+            the not-pushed anomaly naming that parent, and no :branch"
+    (doseq [entries [(dissoc pushed :b) (update pushed :b dissoc :commit-sha)]]
+      (let [opts (governed-opts entries)
+            anomaly (:dag/merge-anomaly opts)]
+        (is (= :anomalies/dag-multi-parent-branch-unresolvable (:anomaly/category anomaly)))
+        (is (= {:task/id :b} (:merge/parent anomaly)))
+        (is (= :not-pushed (:merge/reason anomaly)))
+        (is (str/includes? (:anomaly/message anomaly) (str :b)))
+        (is (not-any? #(contains? opts %) [:branch :workspace/merge-parents]))))))
+
+(deftest ^{:stratum 2} test-parents-at-one-commit-collapse-to-one
+  (testing "given both parents at the same commit → :branch is the first, and
+            no merge is passed"
+    (let [opts (governed-opts (assoc-in pushed [:b :commit-sha] sha-a))]
+      (is (= "task/env-a" (:branch opts)))
+      (is (not (contains? opts :workspace/merge-parents))))))
+
+(deftest ^{:stratum 2} test-a-local-task-still-merges-on-the-host
+  (testing "given a local run → the host merge runs, its ref is :branch, and
+            no merge parents are passed"
+    (let [calls (atom 0)
+          opts (with-redefs [dag-merge/merge-parent-branches!
+                             (fn [_ _] (swap! calls inc) (dag/ok {:branch "refs/miniforge/dag-base/merged"}))]
+                 (sut/task-sub-opts (run-context :local pushed) task-c))]
+      (is (= 1 @calls))
+      (is (= "refs/miniforge/dag-base/merged" (:branch opts)))
+      (is (not (contains? opts :workspace/merge-parents))))))
+
+(deftest ^{:stratum 2} test-the-capsule-s-config-carries-the-parents
+  (testing "given a governed task with two pushed parents → the config its
+            capsule is acquired with holds :a's branch and both parents"
+    (let [seen (atom nil)
+          fns {:create-registry (constantly ::registry)
+               :select-exec     (constantly ::capsule)
+               :executor-type   (constantly :docker)}]
+      (with-redefs [config/user-config-requires-governed? (constantly false)
+                    env/dag-executor-fns                  (constantly fns)
+                    governed/acquire!                     (fn [_ _ _ env-config _] (reset! seen env-config) nil)]
+        (prep/acquire-environment {:workflow/id :task-c} {} (governed-opts pushed)))
+      (is (= "task/env-a" (:branch @seen)))
+      (is (= [{:branch "task/env-a" :commit-sha sha-a} {:branch "task/env-b" :commit-sha sha-b}]
+             (:workspace/merge-parents @seen))))))

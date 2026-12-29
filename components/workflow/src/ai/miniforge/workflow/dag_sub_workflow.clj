@@ -35,6 +35,7 @@
    [ai.miniforge.llm.interface :as llm]
    [ai.miniforge.workflow.dag-merge :as dag-merge]
    [ai.miniforge.workflow.dag-merge-anomaly :as merge-anomaly]
+   [ai.miniforge.workflow.dag-merge-capsule-anomaly :as capsule-anomaly]
    [ai.miniforge.workflow.dag-merge-git :as merge-git]
    [ai.miniforge.workflow.dag-plan :as dag-plan]
    [ai.miniforge.workflow.stop-signal :as stop-signal]))
@@ -70,6 +71,31 @@
             ;; The merge's own failure, if any, is kept for the operator.
             (cond-> stop (merge-anomaly/merge-error? merged) (assoc :merge/failure merged))
             merged)))))
+
+(defn- ^{:stratum 0} governed-parents
+  "The base of a governed multi-parent task, whose capsule merges its
+   parents (`capsule-merge/merge-parents!`) instead of the host: dag/ok
+   with `:branch`, the first parent's, and, when more than one parent is
+   left once parents at the same commit are collapsed, `:merge-parents`,
+   each parent's branch and the commit its task pushed, in dep order.
+   `parent-not-pushed-anomaly` for the first dep the run's branch registry
+   holds no branch and commit for, so nothing is acquired."
+  [context task-def]
+  (let [registry (or (some-> (get context :dag/branch-registry) deref) (dag/create-branch-registry))
+        deps (vec (:task/deps task-def))
+        unpushed (some (fn [dep]
+                         (let [{:keys [branch commit-sha]} (dag/lookup-branch registry dep)]
+                           (when-not (and branch commit-sha) dep)))
+                       deps)]
+    (if unpushed
+      (capsule-anomaly/parent-not-pushed-anomaly (:task/id task-def) unpushed)
+      (let [parents (->> (dag/resolve-multi-parent-base registry deps)
+                         :merge/parents
+                         dag/collapse-duplicate-tips
+                         :parents
+                         (mapv #(select-keys % [:branch :commit-sha])))]
+        (dag/ok (cond-> {:branch (:branch (first parents))}
+                  (next parents) (assoc :merge-parents parents)))))))
 
 (defn ^{:stratum 0} task-sub-workflow
   "Build a sub-workflow config for a single DAG task.
@@ -231,6 +257,12 @@
      `:branch` set).
    - Multi-dep (v2), merge succeeds → the merged ref produced by
      `merge-parent-branches!` (`:branch` set).
+   - Multi-dep in a governed run (`:execution/mode`) → no host merge:
+     `:branch` is the first parent's and `:workspace/merge-parents` lists
+     every parent with the commit its task pushed, which the task's
+     capsule merges when it is acquired (`governed-parents`). A merge
+     error there fails the acquisition (`execute-single-task`). A parent
+     with no pushed commit recorded gives `:dag/merge-anomaly`.
    - Multi-dep (v2), merge produces a typed anomaly (conflict /
      unrelated histories / branch unresolvable / strategy unsupported,
      or `:anomalies/dag-merge-stopped` for a run cancelled before or
@@ -266,6 +298,9 @@
                        (nil? task-def)
                        nil
 
+                       (and (dag/multi-parent? deps) (= :governed (:execution/mode context)))
+                       (governed-parents context task-def)
+
                        (dag/multi-parent? deps)
                        (merge-parents context task-def)
 
@@ -277,6 +312,8 @@
                        (dag/ok {:branch (resolve-task-base-branch context task-def)}))
          resolved-branch (when (and base-result (dag/ok? base-result))
                            (:branch (:data base-result)))
+         merge-parents (when (and base-result (dag/ok? base-result))
+                         (:merge-parents (:data base-result)))
          ;; The PR base is the dep's PUSHED branch (a chained task stacks on
          ;; the parent's published mf/... branch), NOT the local worktree
          ;; fork point above. Root tasks resolve to the spec branch → base
@@ -318,5 +355,6 @@
        repo-path       (assoc :repo-path repo-path)
        input-repo-url  (assoc :repo-url input-repo-url)
        resolved-branch (assoc :branch resolved-branch)
+       merge-parents   (assoc :workspace/merge-parents merge-parents)
        pr-base-branch  (assoc :release/base-branch pr-base-branch)
        merge-anomaly  (assoc :dag/merge-anomaly merge-anomaly)))))
