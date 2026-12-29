@@ -56,6 +56,12 @@
      [:ip [:re (re-pattern (str "\\A(?:" octet "[.]){3}" octet "\\z"))]]
      [:port [:int {:min 1 :max 65535}]]]))
 
+(defn- ^{:stratum 0} unicast?
+  "Exclude unspecified, loopback, link-local (including instance metadata),
+   multicast and reserved addresses."
+  [{:keys [ip]}]
+  (and (string? ip) (not (re-find #"^(?:0|127|169[.]254|22[4-9]|2[3-5][0-9])[.]" ip))))
+
 (def ^{:stratum 0} Isolation [:enum :isolation/shared-kernel :isolation/dedicated-kernel])
 
 (def ^{:stratum 0} Limits
@@ -68,6 +74,7 @@
   [:map {:closed true}
    [:limits/cpu-millicores pos-int?]
    [:limits/ephemeral-storage-mib pos-int?]
+   [:room/max-lease-seconds pos-int?]
    [:room/counts [:map {:closed true}
                   [:pods pos-int?] [:services pos-int?] [:configmaps pos-int?]
                   [:jobs.batch pos-int?] [:deployments.apps pos-int?] [:replicasets.apps pos-int?]]]])
@@ -132,12 +139,16 @@
    a pod of its own runs `:kubernetes/check-image` with
    `:kubernetes/check-limits`, has `:kubernetes/check-start-ms` to start before its timeout
    counts, and is read every `:kubernetes/check-poll-ms`. Set `:kubernetes/room-api` to the
-   exact IPv4 addresses and ports of the API Service and its backends to offer keys."
+   exact IPv4 addresses and ports of the API Service and its backends to offer keys; a keyed
+   lease lasts at most `:room/max-lease-seconds` of `:kubernetes/room-limits`."
   [:and
    [:map {:closed true}
     [:kubernetes/kubectl NonBlank]
     [:kubernetes/kubeconfig {:optional true} NonBlank]
     [:kubernetes/context NonBlank]
+    [:kubernetes/worker-egress {:optional true}
+     (let [endpoints [:vector {:min 1} [:and ApiEndpoint [:fn unicast?]]]]
+       [:map {:closed true} [:gateway endpoints] [:dns endpoints]])]
     [:kubernetes/room-limits {:optional true} RoomLimits]
     [:kubernetes/room-api {:optional true} [:vector {:min 1} ApiEndpoint]]
     [:kubernetes/image PinnedImage]

@@ -35,22 +35,40 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} launch
-  [svc {:run/keys [id revision workflow]} {:keys [inputs resources]}]
+  [svc {:run/keys [id revision workflow attempt]} {:keys [inputs resources]}]
   (let [claimed-attempt (atom nil)]
     (cond-> {:launch/run-id id
-            :launch/workflow workflow
-            :launch/inputs inputs
-            :launch/claim! (fn []
-                             (let [answer (outcome/claim! svc id revision)]
-                               (if (anomaly/anomaly? answer)
-                                 (report-failure! svc id :claim answer)
-                                 (when-some [saved (get-in answer [:job-store/run :run/attempt])]
-                                   (reset! claimed-attempt saved)
-                                   true))))
-            :launch/finish! (fn [target]
-                              (when-some [attempt @claimed-attempt]
-                                (report-failure! svc id :finish (outcome/record! svc id attempt target))))}
+             :launch/workflow workflow
+             :launch/attempt (inc attempt)
+             :launch/inputs inputs
+             :launch/claim! (fn []
+                              (let [answer (outcome/claim! svc id revision)]
+                                (if (anomaly/anomaly? answer)
+                                  (report-failure! svc id :claim answer)
+                                  (when-some [saved (get-in answer [:job-store/run :run/attempt])]
+                                    (reset! claimed-attempt saved)
+                                    true))))
+             :launch/finish! (fn [target]
+                               (when-some [attempt @claimed-attempt]
+                                 (report-failure! svc id :finish (outcome/record! svc id attempt target))))}
       (seq resources) (assoc :launch/resources resources))))
+
+(defn ^{:stratum 1} recover!
+  "Queue only the recorded running attempt. Reconfirm the exact scope and
+   current recovery authority again when the runner acquires ownership."
+  [svc {:run/keys [id workflow attempt]} {:keys [inputs resources]} claim!]
+  (let [claimed? (atom false)
+        launch (cond-> {:launch/run-id id :launch/workflow workflow
+                        :launch/inputs inputs :launch/recovery-attempt attempt
+                        :launch/claim! (fn []
+                                         (let [answer (claim!)]
+                                           (when (true? answer) (reset! claimed? true))
+                                           answer))
+                        :launch/finish! (fn [target]
+                                          (when @claimed?
+                                            (report-failure! svc id :finish (outcome/record! svc id attempt target))))}
+                 (seq resources) (assoc :launch/resources resources))]
+    (report-failure! svc id :recover (runner/recover! (:runner svc) launch))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -60,4 +78,5 @@
   (report-failure! svc (:run/id run) :enqueue (runner/start! (:runner svc) (launch svc run request))))
 
 (comment
-  (launch {} {:run/id (random-uuid) :run/revision 0} {:inputs {}}))
+  (launch {} {:run/id (random-uuid) :run/revision 0 :run/attempt 0
+              :run/workflow {:id "fixture" :version "1.0.0"}} {:inputs {}}))

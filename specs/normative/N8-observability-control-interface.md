@@ -6,8 +6,8 @@
 
 # N8 — Observability Control Interface
 
-**Version:** 0.6.0-draft
-**Date:** 2026-11-15
+**Version:** 0.7.0-draft
+**Date:** 2026-12-12
 **Status:** Draft
 **Conformance:** MUST
 
@@ -463,6 +463,13 @@ Exiting safe-mode MUST require:
 ---
 
 ### 3.5 Full Stop
+
+The full-stop target MUST be the verified N1 §2.34 Workflow UUID and identity digest, not a mutable display
+projection. Durable authority is bound to that identity and tracks monotonic attempt generations. The fence
+MUST invalidate all generations, grants and queued dispatch for the run; neither valid historical signatures
+nor older checkpoints can reactivate it. Missing, rolled-back or contradictory authority state MUST deny work.
+Authorized containment-only actions retain §3.5 and N3 §9.1.1 semantics; no attempt is issued to the stopped run.
+Tests MUST exercise controller restart, old valid checkpoints, stale generations and attempted identity re-registration.
 
 Full stop is an operator-requested containment action for one workflow run,
 distinct from cancellation and system-wide safe mode. Implementations MUST
@@ -1118,6 +1125,9 @@ any requirement in §0–§14.
 ---
 
 **Version History:**
+
+- 0.7.0-draft (2026-12-12): Bind current authority, recovery and irreversible full-stop fencing to attested
+  workflow identity (§3.5).
 
 - 0.6.0-draft (2026-11-15): Operator-approved full-stop containment, distinct
   from safe mode's separately authorized recovery exception. Safe restart uses

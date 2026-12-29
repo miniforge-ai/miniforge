@@ -19,8 +19,10 @@
   "The fake service the record outcomes gate publishes to, and the
    validators it checks records with. The service is an atom that keeps the
    ids of the records in the :requests it got, and how often it has :taken
-   each record, so nothing leaves this process."
+   each record, so nothing leaves this process. It refuses a request whose
+   :publish/record-ids are not the ids of its records."
   (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.connector.interface :as conn]
    [ai.miniforge.data-quality.interface :as dq]
    [ai.miniforge.etl.registry :as registry]
@@ -31,15 +33,26 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} break-receipts
-  "`receipts` with the first record's broken as `fault` says."
-  [fault [{:receipt/keys [record-id] :as one} & others :as receipts]]
-  (case fault
-    :malformed     (cons (assoc one :receipt/status :maybe) others)
-    :contradictory (cons (conn/receipt record-id :failed) receipts)
-    :duplicate     (cons one receipts)
-    :missing       others
-    receipts))
+(def ^{:stratum 0} ^:private ids-differ
+  "What the service says of a request whose ids are not its records'."
+  "the ids given beside the records are not the ids of those records")
+
+(defn- ^{:stratum 0} receipts-for
+  "One receipt for each of `ids`, as `answers` says, with the first
+   record's broken as `fault` says."
+  [answers fault ids]
+  (let [[one & others :as sound] (map #(conn/receipt % (get answers % :acknowledged)) ids)]
+    (case fault
+      :malformed     (cons (assoc one :receipt/status :maybe) others)
+      :contradictory (cons (conn/receipt (first ids) :failed) sound)
+      :duplicate     (cons one sound)
+      :missing       others
+      sound)))
+
+(defn ^{:stratum 0} new-service
+  "A service that has got no request."
+  []
+  (atom {:requests [] :taken {}}))
 
 (defn- ^{:stratum 0} take-records
   "The service's state after a request to write the records `ids`, of which
@@ -64,6 +77,7 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} ^:private validators
+  "The gate's custom rules, by the id a fixture names."
   {:accepts     accept
    :times-out   time-out
    :parse-error parse-answer})
@@ -76,11 +90,13 @@
     {:connector/status :closed})
 
   conn/SinkConnector
-  (publish [_ _handle _schema-name records _opts]
-    (let [ids      (mapv :id records)
-          receipts (map #(conn/receipt % (get answers % :acknowledged)) ids)]
-      (swap! service take-records answers ids)
-      (conn/publish-result (break-receipts fault receipts)))))
+  (publish [_ _handle _schema-name records opts]
+    (let [ids   (mapv :id records)
+          given (:publish/record-ids opts)]
+      (if (= ids given)
+        (do (swap! service take-records answers ids)
+            (conn/publish-result (receipts-for answers fault ids)))
+        (anomaly/anomaly :invalid-input ids-differ {:record/ids ids :publish/record-ids given})))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -88,17 +104,18 @@
   "Call `f` while the runner's connector registry also has the type
    :gate-service, a sink that writes to `service` and answers as `fixture`
    says, and its rule registry the gate's validators."
-  [service {:fixture/keys [answers receipts]} f]
+  [service {:fixture/keys [answers receipts] :or {answers {}}} f]
   (let [connectors (registry/build-registry)
         types      (conj (registry/supported-types) :gate-service)
         rules      (pc/create-rule-registry)
-        sink       #(->ServiceSink service (or answers {}) receipts)]
+        sink       #(->ServiceSink service answers receipts)]
     (pc/register-connector! connectors :gate-service sink {:connector/type :sink})
-    (run! (fn [[id check]] (pc/register-rule! rules id (dq/custom-rule id check))) validators)
+    (doseq [[id check] validators]
+      (pc/register-rule! rules id (dq/custom-rule id check)))
     (with-redefs [registry/supported-types (constantly types)
                   registry/build-registry  (constantly connectors)
                   pc/create-rule-registry  (constantly rules)]
       (f))))
 
 (comment
-  (take-records {:requests [] :taken {}} {"b" :failed} ["a" "b"]))
+  (take-records @(new-service) {"b" :failed} ["a" "b"]))

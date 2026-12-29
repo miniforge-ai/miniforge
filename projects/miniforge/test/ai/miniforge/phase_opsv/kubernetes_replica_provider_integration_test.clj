@@ -43,8 +43,9 @@
 (deftest ^{:stratum 0} required-trusted-dispatch-refuses-or-admits-at-most-one-attempt-test
   (let [input (fixtures/input)]
     (doseq [[dispatch expected count] [[nil :invalid-input 0] [fixtures/refuse! :failed 0]
-                                      [fixtures/twice! :succeeded 1] [dispatch/threaded! :failed 0]
-                                      [dispatch/after-result! :succeeded 1]]]
+                                       [fixtures/twice! :succeeded 1] [dispatch/threaded! :failed 0]
+                                       [dispatch/after-result! :succeeded 1]
+                                       [(fn [] nil) :invalid-input 0]]]
       (let [[result calls] (fixtures/apply! (:runtime input) (:record input) (fixtures/response input) dispatch)]
         (is (= expected (or (:anomaly/type result) (:effect/outcome result))))
         (is (= count (clojure.core/count calls)))))))
@@ -62,13 +63,13 @@
 (deftest ^{:stratum 0} exact-current-claim-runtime-scope-and-resource-bindings-are-required-test
   (let [input (fixtures/input)]
     (doseq [[path value] [[[:effect/state] :proposed] [[:effect/authority] :unenforced]
-                         [[:effect/grant-id] nil] [[:effect/envelope-id] nil]
-                         [[:effect/class] :effect/load-test] [[:effect/proposal :effect/id] (random-uuid)]
-                         [[:effect/proposal :opsv/experiment :opsv/payload-hash] (hash/content-hash :other)]
-                         [[:effect/proposal :opsv/experiment :kubernetes/context] "foreign"]
-                         [[:effect/proposal :opsv/experiment :opsv/resources 0 :uid] "replacement"]
-                         [[:effect/proposal :opsv/experiment :runtime/target :namespace] "foreign"]
-                         [[:effect/proposal :opsv/experiment :opsv/operation] :start-load]]]
+                          [[:effect/grant-id] nil] [[:effect/envelope-id] nil]
+                          [[:effect/class] :effect/load-test] [[:effect/proposal :effect/id] (random-uuid)]
+                          [[:effect/proposal :opsv/experiment :opsv/payload-hash] (hash/content-hash :other)]
+                          [[:effect/proposal :opsv/experiment :kubernetes/context] "foreign"]
+                          [[:effect/proposal :opsv/experiment :opsv/resources 0 :uid] "replacement"]
+                          [[:effect/proposal :opsv/experiment :runtime/target :namespace] "foreign"]
+                          [[:effect/proposal :opsv/experiment :opsv/operation] :start-load]]]
       (let [record (assoc-in (:record input) path value)
             [result calls] (fixtures/apply! (:runtime input) record (fixtures/response input) fixtures/dispatch!)]
         (is (= :invalid-input (:anomaly/type result)))
@@ -143,7 +144,7 @@
   (let [input (fixtures/input)]
     (try
       (let [[result calls] (fixtures/apply! (:runtime input) (:record input) (fixtures/response input)
-                                           fixtures/interrupting-dispatch!)
+                                            fixtures/interrupting-dispatch!)
             interrupted? (.isInterrupted (Thread/currentThread))]
         (is (= :failed (:effect/outcome result)))
         (is (empty? calls))

@@ -58,7 +58,10 @@
    [:file-count :int]
    [:total-lines :int]
    [:languages [:map-of :string :int]]
-   [:indexed-at inst?]])
+   [:indexed-at inst?]
+   [:files-skipped {:optional true}
+    [:vector [:map [:path :string] [:reason [:enum :symlink :outside-tree :submodule]]]]]
+   [:source {:optional true} [:enum :commit]]])
 
 ;; RepoMapSlice
 (def ^{:stratum 1} RepoMapSlice
@@ -82,12 +85,12 @@
   (require '[malli.core :as m])
 
   (m/validate FileRecord
-    {:path "src/core.clj"
-     :blob-sha "abc1234"
-     :size 1024
-     :lines 42
-     :language "clojure"
-     :generated? false})
+              {:path "src/core.clj"
+               :blob-sha "abc1234"
+               :size 1024
+               :lines 42
+               :language "clojure"
+               :generated? false})
   ;; => true
 
   :leave-this-here)

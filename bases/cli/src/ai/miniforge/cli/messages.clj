@@ -43,8 +43,8 @@
   ([] (catalog (active-locale)))
   ([locale-tag]
    (let [catalog-data (resource-config/merged-resource-config (locale/locale-resource locale-tag)
-                                                               :cli/messages
-                                                               {})]
+                                                              :cli/messages
+                                                              {})]
      (if (or (= locale-tag locale/default-locale) (seq catalog-data))
        catalog-data
        (catalog locale/default-locale)))))
@@ -61,6 +61,6 @@
    (if-let [value (get (catalog) message-key)]
      (rendering/render-value value params)
      (response/throw-anomaly! :anomalies/not-found
-                             "Missing CLI message key"
-                             {:message-key message-key
-                              :locale (active-locale)}))))
+                              "Missing CLI message key"
+                              {:message-key message-key
+                               :locale (active-locale)}))))

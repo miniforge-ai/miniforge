@@ -1,4 +1,8 @@
-;; Copyright 2025 miniforge.ai
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
 ;;
 ;; Licensed under the Apache License, Version 2.0 (the "License");
 ;; you may not use this file except in compliance with the License.
@@ -162,26 +166,26 @@
 (def ^{:stratum 1} get-fleet-state
   "Get aggregated fleet state across all repos and trains (cached 10s)."
   (core/ttl-memoize 10000
-               (fn [state]
-                 (let [trains (trains/get-trains state)
-                       dags (trains/get-dags state)
-                       configured-repos (trains/get-configured-repos state)
-                       total-prs (reduce + 0 (map #(count (:train/prs %)) trains))
-                       active-trains (filter #(#{:open :reviewing :merging} (:train/status %)) trains)
-                       repos (set (mapcat #(map :pr/repo (:train/prs %)) trains))]
-                   {:summary {:total-trains (count trains)
-                              :active-trains (count active-trains)
-                              :total-prs total-prs
-                              :repos (count repos)
-                              :configured-repos (count configured-repos)
-                              :dags (count dags)}
-                    :trains trains
-                    :configured-repos configured-repos
-                    :repos (group-by identity (mapcat #(map :pr/repo (:train/prs %)) trains))
-                    :health {:healthy (count (filter #(< (calculate-risk-score %) 20) trains))
-                             :warning (count (filter #(and (>= (calculate-risk-score %) 20)
-                                                           (< (calculate-risk-score %) 50)) trains))
-                             :critical (count (filter #(>= (calculate-risk-score %) 50) trains))}}))))
+                    (fn [state]
+                      (let [trains (trains/get-trains state)
+                            dags (trains/get-dags state)
+                            configured-repos (trains/get-configured-repos state)
+                            total-prs (reduce + 0 (map #(count (:train/prs %)) trains))
+                            active-trains (filter #(#{:open :reviewing :merging} (:train/status %)) trains)
+                            repos (set (mapcat #(map :pr/repo (:train/prs %)) trains))]
+                        {:summary {:total-trains (count trains)
+                                   :active-trains (count active-trains)
+                                   :total-prs total-prs
+                                   :repos (count repos)
+                                   :configured-repos (count configured-repos)
+                                   :dags (count dags)}
+                         :trains trains
+                         :configured-repos configured-repos
+                         :repos (group-by identity (mapcat #(map :pr/repo (:train/prs %)) trains))
+                         :health {:healthy (count (filter #(< (calculate-risk-score %) 20) trains))
+                                  :warning (count (filter #(and (>= (calculate-risk-score %) 20)
+                                                                (< (calculate-risk-score %) 50)) trains))
+                                  :critical (count (filter #(>= (calculate-risk-score %) 50) trains))}}))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

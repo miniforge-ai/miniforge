@@ -17,7 +17,8 @@
 ;; limitations under the License.
 (ns ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process
   "Runtime CLI invocation for the OCI-CLI executor: the command line for a
-   descriptor, timed runs of it, and the default timeouts."
+   descriptor, timed runs of it, what a failed run's exit code means, and
+   the default timeouts."
   (:require
    [ai.miniforge.dag-executor.protocols.impl.runtime.deadline :as deadline]
    [ai.miniforge.dag-executor.protocols.impl.runtime.deadline-input :as input]
@@ -25,14 +26,14 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.environment-deadline :as env-deadline]
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
    [ai.miniforge.dag-executor.protocols.impl.runtime.process :as runtime-process]
+   [ai.miniforge.subprocess.interface :as subprocess]
    [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} default-stop-timeout
-  "Minimum graceful-stop timeout (seconds). Also the floor for the timeout
-   computed from an execution plan's :time-limit-ms — `--stop-timeout`
-   never goes below this."
+  "Graceful-stop timeout (seconds) `release-environment!` passes to the
+   runtime's `stop -t`: the wait between SIGTERM and SIGKILL."
   5)
 
 (def ^{:stratum 0} default-exec-timeout-ms
@@ -69,6 +70,18 @@
   [s]
   (str "'" (str/replace s "'" "'\"'\"'") "'"))
 
+(defn ^{:stratum 0} exit-failure
+  "What a failed runtime call's `exit` means, as data that holds none of
+   its stderr: `:timed-out` with `ms`, the call's timeout; `:interrupted`;
+   `:capture-limit` with the runner's limit; else `:runtime-failed` with
+   the exit code."
+  [exit ms]
+  (condp = exit
+    runtime-process/timeout-exit-code      {:reason :timed-out :ms ms}
+    runtime-process/interrupted-exit-code  {:reason :interrupted}
+    runtime-process/output-limit-exit-code {:reason :capture-limit :limit-bytes subprocess/max-captured-bytes}
+    {:reason :runtime-failed :exit exit}))
+
 (defn ^{:stratum 0} stopping-drains
   "Drains for `process`'s stdout and stderr. A stream that passes the
    capture limit stops the runtime CLI's process tree, since output cut
@@ -95,11 +108,13 @@
      :err  (runtime-process/drained-text stderr)}))
 
 (defn ^{:stratum 0} exited-bytes-result
-  "`exited-text-result` with the raw bytes of each stream as well."
+  "`exited-text-result` with the raw bytes of each stream as well, and
+   `:reason :output-limit` for a process stopped at the capture limit."
   [^Process process [stdout stderr :as drains]]
   (if-let [cut (first (filter runtime-process/overflowed? drains))]
     (let [err (messages/t :oci/output-limit {:bytes (runtime-process/capture-limit cut)})]
       {:exit      runtime-process/output-limit-exit-code
+       :reason    :output-limit
        :out       ""
        :out-bytes (byte-array 0)
        :err       err
@@ -193,7 +208,8 @@
    When `timeout-ms` is nil or <= 0 the call is unbounded. On timeout,
    including output still open at the deadline, the process tree is
    destroyed forcibly and a result with :exit 124 is returned so callers
-   that check `(zero? :exit)` surface it as a command failure. With
+   that check `(zero? :exit)` surface it as a command failure; what was
+   read until then is in its `:captured`. With
    `close-stdin-at` (System/nanoTime units) and no `stdin-bytes`, the
    CLI's stdin stays open, nothing written, until then."
   [timeout-ms descriptor args & {:keys [stdin-bytes close-stdin-at]}]
@@ -216,6 +232,7 @@
               (binding [*out* *err*]
                 (println (messages/t :oci/command-timeout-log {:ms timeout-ms})))
               {:exit      124
+               :captured  (runtime-process/captured drains)
                :out       ""
                :out-bytes (byte-array 0)
                :err       (messages/t :oci/command-timeout {:ms timeout-ms})

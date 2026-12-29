@@ -30,7 +30,7 @@
   (io/make-parents target)
   (let [written (durability/write-new-text! tmp encoded)]
     (if (anomaly/anomaly? written) (on-error)
-      (link-record! target tmp record on-error))))
+        (link-record! target tmp record on-error))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -41,9 +41,6 @@
         (write-record! target tmp encoded record on-error)
         (on-error))
       (catch FileAlreadyExistsException _ (on-conflict))
-      (catch InterruptedException interrupted
-        (.interrupt (Thread/currentThread))
-        (throw interrupted))
       (catch Exception _ (on-error))
       (finally (.delete tmp)))))
 

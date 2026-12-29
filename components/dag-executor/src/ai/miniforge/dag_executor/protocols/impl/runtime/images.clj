@@ -15,7 +15,6 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-
 (ns ai.miniforge.dag-executor.protocols.impl.runtime.images
   "Loads the default OCI image references from
    `config/dag-executor/runtime/images.edn` and exposes lookups.
@@ -28,45 +27,53 @@
    [clojure.edn :as edn]
    [clojure.java.io :as io]))
 
-(def images-resource-path
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} images-resource-path
   "Classpath resource path for the image registry EDN."
   "config/dag-executor/runtime/images.edn")
 
-(defn- read-edn-resource
+(defn- ^{:stratum 0} read-edn-resource
   [resource-path]
   (when-let [resource (io/resource resource-path)]
     (-> resource slurp edn/read-string)))
 
-(def images
+;------------------------------------------------------------------------------ Layer 1
+
+(def ^{:stratum 1} images
   "Map of image-key -> {:image :dockerfile :description}, loaded once at
    namespace init."
   (delay (read-edn-resource images-resource-path)))
 
-(defn entry
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} entry
   "Return the image entry for `image-key`, or nil when not present."
   [image-key]
   (get @images image-key))
 
-(defn task-runner-images
+(defn ^{:stratum 2} task-runner-images
   "Return the map of buildable task-runner images (everything except
-   :default). Excluding :default keeps the build-related helpers focused
-   on images that ship with bundled Dockerfiles."
+   :default and :gateway). Excluding :default keeps the build-related
+   helpers focused on images that ship with bundled Dockerfiles; :gateway
+   is the model gateway sidecar's, which no capsule runs and which the
+   executor builds itself (`oci-cli.gateway-image`)."
   []
-  (dissoc @images :default))
+  (dissoc @images :default :gateway))
 
-(defn default-image
+(defn ^{:stratum 2} default-image
   "Fully-qualified default image reference used when an executor config
    omits :image."
   []
-  (some-> (entry :default) :image))
+  (get-in @images [:default :image]))
 
-(defn image
+(defn ^{:stratum 2} image
   "Fully-qualified image reference for `image-key`, or nil when unknown."
   [image-key]
-  (some-> (entry image-key) :image))
+  (get-in @images [image-key :image]))
 
-(defn dockerfile
+(defn ^{:stratum 2} dockerfile
   "Classpath resource path to the Dockerfile for `image-key`, or nil when
    the image has no bundled Dockerfile."
   [image-key]
-  (some-> (entry image-key) :dockerfile))
+  (get-in @images [image-key :dockerfile]))

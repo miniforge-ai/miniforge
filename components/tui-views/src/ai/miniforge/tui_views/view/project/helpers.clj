@@ -115,14 +115,14 @@
     (if (empty? blockers)
       (msg/t :readiness/summary-ready)
       (str/join ", "
-        (cond-> []
-          (:ci types)           (conj (msg/t :readiness/blocker-ci))
-          (:review types)       (conj (msg/t :readiness/blocker-review))
-          (:behind-main types)  (conj (msg/t :readiness/blocker-rebase))
-          (:changes types)      (conj (msg/t :readiness/blocker-changes))
-          (:draft types)        (conj (msg/t :readiness/blocker-draft))
-          (:conflicts types)    (conj (msg/t :readiness/blocker-conflicts))
-          (:policy types)       (conj (msg/t :readiness/blocker-policy)))))))
+                (cond-> []
+                  (:ci types)           (conj (msg/t :readiness/blocker-ci))
+                  (:review types)       (conj (msg/t :readiness/blocker-review))
+                  (:behind-main types)  (conj (msg/t :readiness/blocker-rebase))
+                  (:changes types)      (conj (msg/t :readiness/blocker-changes))
+                  (:draft types)        (conj (msg/t :readiness/blocker-draft))
+                  (:conflicts types)    (conj (msg/t :readiness/blocker-conflicts))
+                  (:policy types)       (conj (msg/t :readiness/blocker-policy)))))))
 
 (defn ^{:stratum 0} risk-label [level]
   (case level
@@ -704,7 +704,7 @@
   [pr]
   {:readiness (normalize-readiness pr (:pr/readiness pr))
    :risk      (normalize-risk pr (:pr/risk pr))
-     :policy    (:pr/policy pr)
+   :policy    (:pr/policy pr)
    :recommend (derive-recommendation pr)})
 
 ;------------------------------------------------------------------------------ Rich Comment

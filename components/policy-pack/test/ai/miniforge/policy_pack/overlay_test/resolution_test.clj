@@ -29,7 +29,7 @@
 (deftest ^{:stratum 0} overlay-missing-base-fails-test
   (testing "overlay fails when base pack is not found"
     (let [overlay (fixtures/make-pack "overlay" []
-                             :extends [{:pack-id "nonexistent"}])
+                                      :extends [{:pack-id "nonexistent"}])
           result  (loader/resolve-overlay overlay {})]
       (is (false? (:success? result)))
       (is (some #(re-find #"not found" %) (:errors result))))))
@@ -37,7 +37,7 @@
 (deftest ^{:stratum 0} overlay-inherits-base-rules-test
   (testing "overlay inherits all rules from base pack"
     (let [overlay (fixtures/make-pack "overlay" []
-                             :extends [{:pack-id "base"}])
+                                      :extends [{:pack-id "base"}])
           result  (loader/resolve-overlay overlay {"base" fixtures/base-pack})]
       (is (true? (:success? result)))
       (let [rules (:pack/rules (:pack result))]
@@ -48,7 +48,7 @@
 (deftest ^{:stratum 0} overlay-inherits-from-multiple-bases-test
   (testing "overlay inherits rules from multiple base packs in order"
     (let [overlay (fixtures/make-pack "overlay" []
-                             :extends [{:pack-id "base"} {:pack-id "extra"}])
+                                      :extends [{:pack-id "base"} {:pack-id "extra"}])
           result  (loader/resolve-overlay overlay {"base" fixtures/base-pack "extra" fixtures/extra-pack})]
       (is (true? (:success? result)))
       (let [rules (:pack/rules (:pack result))]
@@ -60,7 +60,7 @@
   (testing "overlay's own rules are appended after inherited rules"
     (let [own-rule (fixtures/make-rule :test/rule-d :critical)
           overlay  (fixtures/make-pack "overlay" [own-rule]
-                              :extends [{:pack-id "base"}])
+                                       :extends [{:pack-id "base"}])
           result   (loader/resolve-overlay overlay {"base" fixtures/base-pack})]
       (is (true? (:success? result)))
       (let [rules (:pack/rules (:pack result))]
@@ -71,7 +71,7 @@
   (testing "overlay fails when own rule ID collides with inherited rule"
     (let [colliding-rule (fixtures/make-rule :test/rule-a :critical)
           overlay        (fixtures/make-pack "overlay" [colliding-rule]
-                                    :extends [{:pack-id "base"}])
+                                             :extends [{:pack-id "base"}])
           result         (loader/resolve-overlay overlay {"base" fixtures/base-pack})]
       (is (false? (:success? result)))
       (is (some #(re-find #"collision" %) (:errors result))))))

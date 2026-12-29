@@ -19,6 +19,7 @@
   "GitHub repository discovery and review-thread provider readback."
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
+   [ai.miniforge.pr-lifecycle.gh-output :as gh-output]
    [ai.miniforge.pr-lifecycle.github-review-thread-pages :as pages]
    [cheshire.core :as json]
    [clojure.string :as str]))
@@ -26,12 +27,12 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} parse-repository-coordinates
+  "The GitHub owner and repository of the remote URL in `output`. The host
+   and the .git at its end are read in any letter case."
   [output]
-  (let [remote-url (str/trim output)
-        parts (re-find #"github\.com(?::\d+)?[:/]([^/]+)/([^/]+)/?$" remote-url)
-        owner (nth parts 1 nil)
-        repo (some-> (nth parts 2 nil) (str/replace #"\.git$" ""))]
-    (if (and owner (seq repo))
+  (let [[_ owner repo] (re-find #"(?i)github\.com(?::\d+)?(?::/?|/)([^/]+)/([^/]+?)(?:\.git)?/?$"
+                                (str/trim output))]
+    (if (and owner repo)
       (dag/ok {:owner owner :repo repo})
       (dag/err :invalid-remote
                "Could not parse GitHub owner/repository from origin remote"))))
@@ -48,15 +49,17 @@
         (dag/err :invalid-review-comment-response
                  "GitHub returned a review comment without an integer ID")))
     (catch Exception e
-      (dag/err :json-parse-error (.getMessage e)))))
+      (gh-output/parse-failure output e :json-parse-error))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} repository-coordinates
+  "The GitHub owner and repository of origin's URL, once git has applied
+   the URL rules in its config, as it does when it fetches."
   [run-command worktree-path]
   (dag/when-let-ok
    [result (run-command
-            ["git" "config" "--get" "remote.origin.url"] worktree-path)]
+            ["git" "remote" "get-url" "origin"] worktree-path)]
     (parse-repository-coordinates (get (:data result) :output ""))))
 
 (defn- ^{:stratum 1} review-comment-root-id
@@ -64,7 +67,7 @@
   (dag/when-let-ok
    [result (run-command
             ["gh" "api" (str "repos/" owner "/" repo
-                              "/pulls/comments/" comment-id)]
+                             "/pulls/comments/" comment-id)]
             worktree-path)]
     (parse-review-comment-root-id (get (:data result) :output ""))))
 

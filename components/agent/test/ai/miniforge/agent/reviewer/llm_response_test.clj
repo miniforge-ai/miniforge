@@ -20,8 +20,7 @@
    `ai.miniforge.agent.reviewer-test` as part of the PR-F decomposition.
 
    Covers EDN parsing of reviewer responses, the failure-message ladder,
-   backend-timeout detection, and the enumeration-retry validator +
-   recovery loop."
+   backend-timeout detection, and the enumeration-retry validator."
   (:require
    [clojure.test :refer [deftest is testing]]
    [ai.miniforge.agent.messages :as msg]
@@ -133,32 +132,32 @@
 
     (testing "non-rejection decision → not timeout-only"
       (is (not (llm-response/timeout-only-review?
-                 (assoc timeout-llm-review :review/decision :approved)
-                 approved-gate-result))))
+                (assoc timeout-llm-review :review/decision :approved)
+                approved-gate-result))))
 
     (testing "deterministic gate already rejecting → not timeout-only"
       (is (not (llm-response/timeout-only-review?
-                 timeout-llm-review
-                 {:decision :rejected :blocking-issues ["real"]}))))
+                timeout-llm-review
+                {:decision :rejected :blocking-issues ["real"]}))))
 
     (testing "non-timeout blockers present → not timeout-only"
       (is (not (llm-response/timeout-only-review?
-                 {:review/decision :rejected
-                  :review/blocking-issues ["real code issue"]
-                  :review/recommendations []
-                  :review/issues []}
-                 approved-gate-result))))
+                {:review/decision :rejected
+                 :review/blocking-issues ["real code issue"]
+                 :review/recommendations []
+                 :review/issues []}
+                approved-gate-result))))
 
     (testing "presence of :review/issues → not timeout-only"
       (is (not (llm-response/timeout-only-review?
-                 (assoc timeout-llm-review
-                        :review/issues [{:severity :blocking :description "x"}])
-                 approved-gate-result))))
+                (assoc timeout-llm-review
+                       :review/issues [{:severity :blocking :description "x"}])
+                approved-gate-result))))
 
     (testing "presence of :review/recommendations → not timeout-only"
       (is (not (llm-response/timeout-only-review?
-                 (assoc timeout-llm-review :review/recommendations ["something"])
-                 approved-gate-result))))))
+                (assoc timeout-llm-review :review/recommendations ["something"])
+                approved-gate-result))))))
 
 ;------------------------------------------------------------------------------ Enumeration-retry validator
 (deftest ^{:stratum 0} enumeration-retry?-test
@@ -166,20 +165,20 @@
     (is (true? (boolean (llm-response/enumeration-retry? :rejected           [] []))))
     (is (true? (boolean (llm-response/enumeration-retry? :changes-requested  [] []))))
     (is (true? (boolean (llm-response/enumeration-retry?
-                          :rejected
-                          [{:severity :warning :description "nit"}]
-                          [])))))
+                         :rejected
+                         [{:severity :warning :description "nit"}]
+                         [])))))
 
   (testing "rejection with inline :blocking finding → does NOT fire"
     (is (false? (boolean (llm-response/enumeration-retry?
-                           :rejected
-                           [{:severity :blocking :description "real issue"}]
-                           [])))
+                          :rejected
+                          [{:severity :blocking :description "real issue"}]
+                          [])))
         "the implementer has a concrete blocker to fix"))
 
   (testing "rejection backed by deterministic gate blocker → does NOT fire"
     (is (false? (boolean (llm-response/enumeration-retry?
-                           :rejected [] ["gate-blocking-issue"])))))
+                          :rejected [] ["gate-blocking-issue"])))))
 
   (testing ":approved / :conditionally-approved never fire the validator"
     (is (false? (boolean (llm-response/enumeration-retry? :approved [] []))))
@@ -190,20 +189,20 @@
   (testing ":approved / :conditionally-approved from the retry are well-formed
             (the retry template explicitly permits self-correction)"
     (is (true? (llm-response/well-formed-recovery?
-                 {:review/decision :approved
-                  :review/issues []})))
+                {:review/decision :approved
+                 :review/issues []})))
     (is (true? (llm-response/well-formed-recovery?
-                 {:review/decision :conditionally-approved
-                  :review/issues [{:severity :nit :description "trivial"}]}))))
+                {:review/decision :conditionally-approved
+                 :review/issues [{:severity :nit :description "trivial"}]}))))
 
   (testing "rejection with enumerated :blocking findings is well-formed"
     (is (true? (llm-response/well-formed-recovery?
-                 {:review/decision :rejected
-                  :review/issues   [{:severity :blocking :description "real issue"}]}))))
+                {:review/decision :rejected
+                 :review/issues   [{:severity :blocking :description "real issue"}]}))))
 
   (testing "rejection without blockers is NOT well-formed"
     (is (false? (llm-response/well-formed-recovery?
-                  {:review/decision :rejected :review/issues []}))))
+                 {:review/decision :rejected :review/issues []}))))
 
   (testing "unknown :review/decision (typo / nil / unrecognized) is NOT well-formed"
     ;; parse-review-response doesn't validate the enum, so the validator
@@ -217,44 +216,79 @@
     (is (false? (llm-response/well-formed-recovery? {:review/decision :looks-good
                                                      :review/issues []})))))
 
-;------------------------------------------------------------------------------ recover-review-enumeration
-(deftest ^{:stratum 0} recover-review-enumeration-returns-approval-correction-test
-  (testing "when the retry corrects to :approved, recovery returns it
-            (regression guard: previously it required :blocking and
+;------------------------------------------------------------------------------ only-well-formed
+(deftest ^{:stratum 0} only-well-formed-keeps-an-approval-correction-test
+  (testing "given a retry that corrects to :approved → its review is kept
+            (regression guard: recovery once required :blocking and
             silently dropped approvals)"
-    (let [calls (atom 0)
-          stub  "```clojure\n{:review/decision :approved
-                              :review/summary \"clean on re-review\"
-                              :review/issues []}\n```"]
-      (with-redefs [llm/chat (fn [_client _prompt _opts]
-                               (swap! calls inc)
-                               {:success true :content stub})]
-        (let [recovered (:parsed-content (llm-response/recover-review-enumeration
-                                          :stub-client {} nil "orig user prompt" "prior malformed content"))]
-          (is (= 1 @calls) "exactly one retry LLM call")
-          (is (= :approved (:review/decision recovered))))))))
+    (let [review {:review/decision :approved
+                  :review/summary "clean on re-review"
+                  :review/issues []}]
+      (is (= review (:parsed-content (llm-response/only-well-formed
+                                      {:parsed-content review})))))))
 
-(deftest ^{:stratum 0} recover-review-enumeration-returns-enumerated-rejection-test
-  (testing "when the retry enumerates :blocking findings, recovery returns it"
-    (let [stub "```clojure\n{:review/decision :rejected
-                             :review/issues [{:severity :blocking :description \"x\"}]}\n```"]
-      (with-redefs [llm/chat (fn [_client _prompt _opts]
-                               {:success true :content stub})]
-        (let [recovered (:parsed-content (llm-response/recover-review-enumeration
-                                          :stub-client {} nil "orig" "prior"))]
-          (is (= :rejected (:review/decision recovered)))
-          (is (= 1 (count (:review/issues recovered)))))))))
+(deftest ^{:stratum 0} only-well-formed-keeps-an-enumerated-rejection-test
+  (testing "given a retry that enumerates :blocking findings → its review is kept"
+    (let [review {:review/decision :rejected
+                  :review/issues [{:severity :blocking :description "x"}]}]
+      (is (= review (:parsed-content (llm-response/only-well-formed
+                                      {:parsed-content review})))))))
 
-(deftest ^{:stratum 0} recover-review-enumeration-has-no-review-on-still-malformed-test
-  (testing "when the retry ALSO returns a rejection with no blockers,
-            recovery has no review (the raw rejection stands as-is, logged) and keeps what it spent"
-    (let [stub "```clojure\n{:review/decision :rejected :review/issues []}\n```"]
-      (with-redefs [llm/chat (fn [_client _prompt _opts]
-                               {:success true :content stub :tokens 7})]
-        (is (= {:parsed-content nil :tokens 7}
-               (select-keys (llm-response/recover-review-enumeration
-                             :stub-client {} nil "orig" "prior")
-                            [:parsed-content :tokens])))))))
+(deftest ^{:stratum 0} only-well-formed-drops-a-still-malformed-rejection-test
+  (testing "given a retry that ALSO rejects with no blockers → no review
+            (the raw rejection stands as-is), and what it spent is kept"
+    (is (= {:parsed-content nil :tokens 7}
+           (llm-response/only-well-formed
+            {:parsed-content {:review/decision :rejected :review/issues []}
+             :tokens 7})))))
+
+;------------------------------------------------------------------------------ warnings-only-rejection?
+(deftest ^{:stratum 0} warnings-only-rejection-test
+  (let [warnings-only {:llm-decision :changes-requested
+                       :decisions    [:changes-requested]
+                       :llm-issues   [{:severity :warning :description "w"}
+                                      {:severity :nit :description "n"}]
+                       :blocking     []}]
+    (testing "given a rejection whose issues are all warnings and nits → true"
+      (is (true? (llm-response/warnings-only-rejection? warnings-only)))
+      (is (true? (llm-response/warnings-only-rejection?
+                  (assoc warnings-only :llm-decision :rejected :decisions [:rejected :approved])))))
+
+    (testing "given a rejection that lists no issue → false"
+      (is (false? (llm-response/warnings-only-rejection? (assoc warnings-only :llm-issues [])))))
+
+    (testing "given a :blocking issue, a gate blocker or a blocker string → false"
+      (is (false? (llm-response/warnings-only-rejection?
+                   (update warnings-only :llm-issues conj {:severity :blocking :description "b"}))))
+      (is (false? (llm-response/warnings-only-rejection?
+                   (assoc warnings-only :blocking ["blocker"])))))
+
+    (testing "given an approval → false"
+      (is (false? (llm-response/warnings-only-rejection?
+                   (assoc warnings-only :llm-decision :conditionally-approved)))))
+
+    (testing "given a session with no ReviewArtifact decision → false"
+      (doseq [decisions [[nil] [:approve] [:changes-requested nil] []]]
+        (is (false? (llm-response/warnings-only-rejection?
+                     (assoc warnings-only :decisions decisions)))
+            (pr-str decisions))))))
+
+(deftest ^{:stratum 0} test-only-an-approval-listing-a-blocker-is-overridden
+  (let [blocker {:severity :blocking :description "b"}
+        warning {:severity :warning :description "w"}]
+    (testing "given an approval or a conditional approval with a :blocking issue → true"
+      (doseq [decision [:approved :conditionally-approved]]
+        (is (true? (llm-response/blocking-approval? decision [warning blocker]))
+            (pr-str decision))))
+
+    (testing "given an approval whose issues are all warnings and nits → false"
+      (is (false? (llm-response/blocking-approval? :approved [warning])))
+      (is (false? (llm-response/blocking-approval? :approved []))))
+
+    (testing "given a rejection, or no decision, with a :blocking issue → false"
+      (doseq [decision [:changes-requested :rejected nil]]
+        (is (false? (llm-response/blocking-approval? decision [blocker]))
+            (pr-str decision))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -266,7 +300,7 @@
 
   (testing "valid bare EDN (no fence) also parses"
     (let [parsed (llm-response/parse-review-response
-                   "{:review/decision :approved :review/summary \"ok\"}")]
+                  "{:review/decision :approved :review/summary \"ok\"}")]
       (is (= :approved (:review/decision parsed)))))
 
   (testing "valid EDN with malformed issue maps is treated as unparseable"

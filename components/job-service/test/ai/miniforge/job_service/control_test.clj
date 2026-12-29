@@ -20,6 +20,7 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.caller-identity.interface.protocol :as identity]
    [ai.miniforge.job-contract.interface :as contract]
+   [ai.miniforge.job-runner.interface.protocol :as runner]
    [ai.miniforge.job-service.fixtures :as f]
    [ai.miniforge.job-service.interface :as service]
    [ai.miniforge.job-store.interface :as store]
@@ -57,7 +58,7 @@
     (f/walked ledger run-id 0 4)
     (is (= :queued (:state (queue! svc "alice" run-id request))))
     (is (= :receipt-v1 (get-in (store/read-run ledger run-id)
-                              [:job-store/run :run/controls control-id :acceptance-protocol])))
+                               [:job-store/run :run/controls control-id :acceptance-protocol])))
     (is (= :anomalies.job-run/invalid-acceptance-proof
            (anomaly/subtype (store/append-event! ledger run-id 5 event))))
     (is (= :accepted (get-in (store/append-event! ledger run-id 5 (assoc event :event/acceptance-proof proof))
@@ -106,14 +107,14 @@
         svc (service/service
              (f/ports {:store ledger :confirm-control-target! confirm!
                        :runner (f/recording-runner (fn [request] (reset! launch request)
-                                                    {:job-runner/run-id (:launch/run-id request)}))}))
+                                                     {:job-runner/run-id (:launch/run-id request)}))}))
         run-id (get-in (service/submit! svc (f/as "alice") "key" (f/body "fixture")) [:job-service/job :run-id])
         scope (:job-store/scope (store/read-run ledger run-id))]
     (is (= :queued (:state (queue! svc "alice" run-id cancellation))))
     (is (= :not-found (code (service/reconcile-prestart-cancel! svc ["other-tenant"] run-id control-id))))
     (is (= :forbidden
            (code (service/reconcile-prestart-cancel! (assoc svc :authorizer (f/denying :run/control))
-                                                    scope run-id control-id))))
+                                                     scope run-id control-id))))
     (is (= 1 @checked))
     (is (= :applied (:state (service/reconcile-prestart-cancel! svc scope run-id control-id))))
     (is (= 2 @checked))
@@ -182,8 +183,8 @@
   (let [ledger (store/memory-store)
         launch (atom nil)
         runner (f/recording-runner (fn [request]
-                                    (reset! launch request)
-                                    {:job-runner/run-id (:launch/run-id request)}))
+                                     (reset! launch request)
+                                     {:job-runner/run-id (:launch/run-id request)}))
         svc (service/service (f/ports {:store ledger :runner runner
                                        :confirm-control-target! (constantly true)}))
         owner (f/as "alice")
@@ -233,13 +234,32 @@
           (is (= history (store/run-history ledger run-id)))))
       (is (= after (:state (service/reconcile-prestart-cancel! svc scope run-id control-id)))))))
 
+(deftest ^{:stratum 2} test-prestart-cancellation-remains-writable-during-runner-outage
+  (let [ledger (store/memory-store)
+        available? (atom true)
+        adapter (reify runner/JobRunner
+                  (start! [_ launch] {:job-runner/run-id (:launch/run-id launch)})
+                  (shutdown! [_] {:job-runner/dropped #{} :job-runner/unfinished #{}})
+                  runner/WriteReadiness
+                  (write-ready? [_] @available?))
+        svc (service/service (f/ports {:store ledger :runner adapter :confirm-control-target! (constantly true)}))
+        owner (f/as "alice")
+        run-id (get-in (service/submit! svc owner "runner-outage" (f/body "fixture")) [:job-service/job :run-id])
+        scope (:job-store/scope (store/read-run ledger run-id))]
+    (reset! available? false)
+    (is (= {:readiness/write? false} (service/readiness svc)))
+    (is (= :queued (:state (queue! svc "alice" run-id cancellation))))
+    (is (= :applied (:state (service/reconcile-prestart-cancel! svc scope run-id control-id))))
+    (is (= :verified (:state (service/reconcile-prestart-cancel! svc scope run-id control-id))))
+    (is (= :cancelled (get-in (service/inspect svc owner run-id) [:execution :state])))))
+
 (deftest ^{:stratum 2} test-claim-rechecks-ownership-after-a-stale-control-write
   (let [ledger (store/memory-store)
         launch (atom nil)
         owned? (atom true)
         runner (f/recording-runner (fn [request]
-                                    (reset! launch request)
-                                    {:job-runner/run-id (:launch/run-id request)}))
+                                     (reset! launch request)
+                                     {:job-runner/run-id (:launch/run-id request)}))
         svc (service/service (f/ports {:store ledger :runner runner :ownership-ready? #(deref owned?)
                                        :confirm-control-target! (constantly true)}))
         owner (f/as "alice")
@@ -247,8 +267,8 @@
         history store/run-history]
     (is (= :queued (:state (queue! svc "alice" run-id cancellation))))
     (with-redefs [store/run-history (fn [& args]
-                                    (reset! owned? false)
-                                    (apply history args))]
+                                      (reset! owned? false)
+                                      (apply history args))]
       (is (= :anomalies.job-service/not-write-ready (anomaly/subtype ((:launch/claim! @launch))))))
     (is (= [:queued] (mapv :event/to (:job-store/events (history ledger run-id)))))))
 
@@ -268,7 +288,7 @@
 
 (deftest ^{:stratum 2} test-decision-controls-require-their-own-action
   (doseq [[kind action binding] [[:approval-decision :run/approve {:approval-id (random-uuid)}]
-                                [:acceptance-decision :run/accept {:candidate-hash (apply str (repeat 64 "a"))}]]]
+                                 [:acceptance-decision :run/accept {:candidate-hash (apply str (repeat 64 "a"))}]]]
     (let [ledger (store/memory-store)
           targets (atom [])
           denied (reify identity/Authorizer

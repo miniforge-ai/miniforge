@@ -40,7 +40,9 @@
    [:target-repo :string] [:source-branch :string] [:state-branch :string]
    [:paths [:map-of :keyword :string]]
    [:policy [:map [:efforts [:set :string]] [:modes [:set :string]]]]
-   [:template :map]
+   [:template [:map
+               [:baseline-guidance [:re #"(?s).*\{baseline_commit\}.*"]]
+               [:retry-guidance {:optional true} [:string {:min 1}]]]]
    [:required-checks [:set :string]]
    [:copilot-approval-marker [:string {:min 1}]]
    [:max-new-attempts-per-day pos-int?]
@@ -53,9 +55,9 @@
 (def ^{:stratum 0} Ledger
   [:map [:schema_version [:= 1]]
    [:attempts [:vector [:map [:id :string] [:card_key :string] [:source_commit :string]
-                       [:started_at :string] [:target_repo :string] [:branch :string]
-                       [:baseline_commit :string]
-                       [:status [:enum "running" "pr_open" "failed" "adopted" "tabled"]]]]]])
+                        [:started_at :string] [:target_repo :string] [:branch :string]
+                        [:baseline_commit :string]
+                        [:status [:enum "running" "pr_open" "failed" "adopted" "tabled"]]]]]])
 
 (defn ^{:stratum 0} empty-ledger [] {:schema_version 1 :attempts []})
 
@@ -130,5 +132,5 @@
     (atomic-json! path ledger)
     (execute! root "git" "add" "--" (get-in config [:paths :ledger]))
     (when (seq (execute! root "git" "diff" "--cached" "--name-only"))
-      (execute! root "git" "commit" "-m" (messages/t :catalog/checkpoint-message)))
+      (execute! "." "bb" "catalog:sign" (str root) "state" (messages/t :catalog/checkpoint-message)))
     (execute! root "git" "push" "origin" (str "HEAD:" (:state-branch config)))))

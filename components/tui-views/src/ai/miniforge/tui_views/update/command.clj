@@ -375,21 +375,21 @@
         removed (:removed result)
         failures (count (:errors result))]
     (cond-> (assoc next-model
-                    :flash-message
-                    (cond
-                      (zero? (count targets))
-                      (msg/t :flash/no-repos-selected-removal)
+                   :flash-message
+                   (cond
+                     (zero? (count targets))
+                     (msg/t :flash/no-repos-selected-removal)
 
-                      (and (pos? removed) (zero? failures))
-                      (msg/t :flash/repos-removed {:count removed})
+                     (and (pos? removed) (zero? failures))
+                     (msg/t :flash/repos-removed {:count removed})
 
-                      (and (zero? removed) (pos? failures))
-                      (msg/t :flash/repos-remove-failed
-                             {:errors (str/join "; " (:errors result))})
+                     (and (zero? removed) (pos? failures))
+                     (msg/t :flash/repos-remove-failed
+                            {:errors (str/join "; " (:errors result))})
 
-                      :else
-                      (msg/t :flash/repos-removed-partial
-                             {:removed removed :failed failures})))
+                     :else
+                     (msg/t :flash/repos-removed-partial
+                            {:removed removed :failed failures})))
       (pos? removed) (assoc :side-effect (effect/sync-prs)))))
 
 (defn ^{:stratum 1} add-repo-completions
@@ -517,8 +517,8 @@
             filtered (if (str/blank? partial-arg)
                        all-completions
                        (filterv #(str/starts-with?
-                                   (str/lower-case %)
-                                   (str/lower-case partial-arg))
+                                  (str/lower-case %)
+                                  (str/lower-case partial-arg))
                                 all-completions))]
         {:cmd cmd-name
          :completions (vec filtered)

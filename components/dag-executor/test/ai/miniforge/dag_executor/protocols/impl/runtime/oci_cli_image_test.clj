@@ -17,14 +17,20 @@
 ;; limitations under the License.
 (ns ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli-image-test
   "OCI-CLI task-runner image functions with the runtime CLI stubbed: digest
-   reads, pulls, the Dockerfile lookup and build, and ensure."
+   reads, pulls, the Dockerfile lookup and build, and ensure. Task images
+   are never pulled."
   (:require
+   [ai.miniforge.dag-executor.protocols.executor :as proto]
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.images :as images]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli :as oci-cli]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container :as oci-ctr]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.image :as oci-img]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process :as oci-run]
    [ai.miniforge.dag-executor.result :as result]
    [clojure.java.io :as io]
+   [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -45,6 +51,36 @@
       (.write out (.getBytes ^String content "UTF-8"))
       (.closeEntry out))
     (.toURL (.toURI jar))))
+
+(defn- ^{:stratum 0} runtime-stub
+  "A stand-in for `run-runtime` over one local image store. `present` is an
+   atom of the image references present and `calls` an atom of each argv.
+   Inspect of a present image prints `id`; a pull makes its image present;
+   a build makes its image present when `build-ok?`, and fails otherwise."
+  [present calls id build-ok?]
+  (fn [_d & args]
+    (let [args (vec args)]
+      (swap! calls conj args)
+      (case (first args)
+        "image" {:exit (if (contains? @present (nth args 2)) 0 1) :out (str id "\n")}
+        "pull"  (do (swap! present conj (second args)) {:exit 0 :out ""})
+        "build" (if build-ok?
+                  (do (swap! present conj (nth args 2)) {:exit 0 :out ""})
+                  {:exit 1 :out "" :err "build failed"})
+        {:exit 0 :out ""}))))
+
+(defn- ^{:stratum 0} pulls
+  "The pull argvs among `calls`."
+  [calls]
+  (filterv #(= "pull" (first %)) calls))
+
+(deftest ^{:stratum 0} buildable-catalog-entries-are-tagged-test
+  (testing "every images.edn entry with a :dockerfile names its image by tag,
+            since a build names the image it makes by tag"
+    (doseq [[k {:keys [image dockerfile]}] @images/images
+            :when dockerfile]
+      (is (not (str/includes? image "@")) k)
+      (is (re-find #":[^/:]+$" image) k))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -67,20 +103,155 @@
     (with-redefs [oci-run/run-runtime (fn [& _] (throw (ex-info "no runtime" {})))]
       (is (nil? (oci-img/pull-image! (docker) "img"))))))
 
-(deftest ^{:stratum 1} resolve-image-digest-pulls-only-a-missing-image-test
-  (testing "a local image is not pulled; a missing one is pulled before its
-            config digest is read"
-    (doseq [[present? pulls] [[true []] [false [["pull" "img"]]]]]
+(deftest ^{:stratum 1} resolve-image-digest-never-pulls-a-task-image-test
+  (testing "no task image missing locally is pulled, so none resolves a digest"
+    (doseq [[_ {:keys [image]}] oci-img/task-runner-images]
       (let [calls (atom [])]
-        (with-redefs [oci-run/run-runtime
-                      (fn [_d & args]
-                        (swap! calls conj (vec args))
-                        (cond
-                          (= ["image" "inspect" "img"] args) {:exit (if present? 0 1) :out ""}
-                          (= "pull" (first args))            {:exit 0 :out ""}
-                          :else                              {:exit 0 :out (str digest "\n")}))]
-          (is (= digest (oci-img/resolve-image-digest! (docker) "img")))
-          (is (= pulls (filter #(= "pull" (first %)) @calls)) (str "present? " present?)))))))
+        (with-redefs [oci-run/run-runtime (runtime-stub (atom #{}) calls digest true)]
+          (is (nil? (oci-img/resolve-image-digest! (docker) image)) image)
+          (is (= [] (pulls @calls)) image))))))
+
+(deftest ^{:stratum 1} resolve-image-digest-never-pulls-a-pinned-task-image-test
+  (testing "a task image is never pulled, even when images.edn pins it by digest"
+    (let [pinned (str "docker.io/example/task@" digest)
+          calls  (atom [])]
+      (with-redefs [oci-img/task-runner-images {:pinned {:image pinned :dockerfile "Dockerfile.t"}}
+                    oci-run/run-runtime        (runtime-stub (atom #{}) calls digest true)]
+        (is (nil? (oci-img/resolve-image-digest! (docker) pinned)))
+        (is (= [] (pulls @calls)))))))
+
+(deftest ^{:stratum 1} resolve-image-digest-never-pulls-a-digest-of-a-task-repository-test
+  (testing "a digest reference to a task image's repository is never pulled,
+            though the catalog lists that repository by tag, under any of
+            Docker Hub's host names"
+    (doseq [[_ {:keys [image]}] oci-img/task-runner-images
+            host                ["docker.io" "index.docker.io" "registry-1.docker.io"
+                                 "registry.hub.docker.com" "Docker.IO" "registry-1.docker.io:443"
+                                 "docker.io:443"]]
+      (let [path   (subs (oci-img/image-repository image) (count "docker.io/"))
+            pinned (str host "/" path "@" digest)
+            calls  (atom [])]
+        (is (= image (oci-img/task-repository-image pinned)) pinned)
+        (with-redefs [oci-run/run-runtime (runtime-stub (atom #{}) calls digest true)]
+          (is (nil? (oci-img/resolve-image-digest! (docker) pinned)) pinned)
+          (is (= [] (pulls @calls)) pinned))))))
+
+(deftest ^{:stratum 1} resolve-image-digest-never-pulls-a-zero-padded-port-test
+  (testing "a port with a leading zero, which a client reads as the same
+            port, is outside the allowlist, so it is never pulled, whether
+            the repository is a task image's or not"
+    (doseq [[_ {:keys [image]}] oci-img/task-runner-images
+            host                ["docker.io:0443" "registry-1.docker.io:00443"]]
+      (let [path   (subs (oci-img/image-repository image) (count "docker.io/"))
+            pinned (str host "/" path "@" digest)
+            calls  (atom [])]
+        (is (not (oci-img/pullable-reference? pinned)) pinned)
+        (with-redefs [oci-run/run-runtime (runtime-stub (atom #{}) calls digest true)]
+          (is (nil? (oci-img/resolve-image-digest! (docker) pinned)) pinned)
+          (is (= [] (pulls @calls)) pinned))))
+    (let [calls  (atom [])
+          pinned (str "ghcr.io:0443/example/tool@" digest)]
+      (with-redefs [oci-run/run-runtime (runtime-stub (atom #{}) calls digest true)]
+        (is (nil? (oci-img/resolve-image-digest! (docker) pinned)))
+        (is (= [] (pulls @calls)))))))
+
+(deftest ^{:stratum 1} resolve-image-digest-pulls-only-a-plain-qualified-digest-test
+  (testing "only a plain, fully qualified host/path@sha256 reference outside
+            the task repositories is pulled when missing; a transport prefix,
+            a short name, a tag beside the digest or anything after it is
+            never pulled"
+    (doseq [[image pulled?] [[(str "ghcr.io/example/tool@" digest)               true]
+                             [(str "localhost:5000/example/tool@" digest)        true]
+                             [(str "docker://docker.io/library/alpine@" digest)  false]
+                             [(str "containers-storage:docker.io/library/alpine@" digest) false]
+                             [(str "alpine@" digest)                             false]
+                             [(str "library/alpine@" digest)                     false]
+                             [(str "docker.io/library/alpine:3@" digest)         false]
+                             [(str "docker.io/library/alpine@" digest ":x")      false]
+                             [(str "docker.io/Library/alpine@" digest)           false]]]
+      (let [calls (atom [])]
+        (with-redefs [oci-run/run-runtime (runtime-stub (atom #{}) calls digest true)]
+          (oci-img/resolve-image-digest! (docker) image)
+          (is (= (if pulled? [["pull" image]] []) (pulls @calls)) image))))))
+
+(deftest ^{:stratum 1} task-repository-under-a-turkish-locale-is-never-pulled-test
+  (testing "the host folds in the root locale, so Docker.IO is docker.io under
+            a Turkish default locale, where I lower-cases to a dotless i"
+    (let [default (java.util.Locale/getDefault)
+          [_ {:keys [image]}] (first oci-img/task-runner-images)
+          pinned  (str "Docker.IO/" (subs (oci-img/image-repository image) (count "docker.io/")) "@" digest)
+          calls   (atom [])]
+      (try
+        (java.util.Locale/setDefault (java.util.Locale/forLanguageTag "tr-TR"))
+        (is (= image (oci-img/task-repository-image pinned)))
+        (with-redefs [oci-run/run-runtime (runtime-stub (atom #{}) calls digest true)]
+          (is (nil? (oci-img/resolve-image-digest! (docker) pinned)))
+          (is (= [] (pulls @calls))))
+        (finally
+          (java.util.Locale/setDefault default))))))
+
+(deftest ^{:stratum 1} image-repository-test
+  (testing "the repository drops the tag or digest, keeps a registry port and
+            fills in the registry a short name means"
+    (doseq [[image repository] [["docker.io/miniforge/task-runner:latest"  "docker.io/miniforge/task-runner"]
+                                [(str "docker.io/miniforge/task-runner@" digest) "docker.io/miniforge/task-runner"]
+                                ["docker.io/miniforge/task-runner:1@sha256:abc" "docker.io/miniforge/task-runner"]
+                                ["localhost:5000/x:tag"                    "localhost:5000/x"]
+                                ["localhost:5000/x"                        "localhost:5000/x"]
+                                ["localhost/x:tag"                         "localhost/x"]
+                                ["miniforge/task-runner:latest"            "docker.io/miniforge/task-runner"]
+                                ["alpine"                                  "docker.io/library/alpine"]
+                                ["ghcr.io/a/b/c:1"                         "ghcr.io/a/b/c"]
+                                ["GHCR.io/A/b:1"                           "ghcr.io/A/b"]
+                                ["docker.io/alpine"                        "docker.io/library/alpine"]
+                                ["index.docker.io/library/alpine:3"        "docker.io/library/alpine"]
+                                ["registry.hub.docker.com/alpine"          "docker.io/library/alpine"]
+                                ["Registry-1.Docker.IO/a/b"                "docker.io/a/b"]
+                                ["registry-1.docker.io:443/a/b"            "docker.io/a/b"]
+                                ["ghcr.io:443/a/b"                         "ghcr.io:443/a/b"]]]
+      (is (= repository (oci-img/image-repository image)) image)))
+  (testing "a reference to a task image's repository, by any tag or digest,
+            gives that task image's catalog reference; any other gives nil"
+    (doseq [[_ {:keys [image]}] oci-img/task-runner-images]
+      (let [repository (oci-img/image-repository image)]
+        (is (= image (oci-img/task-repository-image image)))
+        (is (= image (oci-img/task-repository-image (str repository ":other"))))
+        (is (= image (oci-img/task-repository-image (str repository "@" digest))))
+        (is (nil? (oci-img/task-repository-image (str repository "-other:latest"))))))
+    (is (nil? (oci-img/task-repository-image "docker.io/library/alpine:latest")))))
+
+(deftest ^{:stratum 1} resolve-image-digest-pulls-only-a-missing-pinned-image-test
+  (testing "a local image is not pulled; a missing digest-pinned image is
+            pulled before its config digest is read; a missing tag reference
+            is not pulled"
+    (let [pinned (str "docker.io/library/alpine@" digest)
+          tagged "docker.io/library/alpine:latest"]
+      (doseq [[image present resolved pulled] [[pinned #{pinned} digest []]
+                                               [pinned #{}       digest [["pull" pinned]]]
+                                               [tagged #{tagged} digest []]
+                                               [tagged #{}       nil    []]]]
+        (let [calls (atom [])]
+          (with-redefs [oci-run/run-runtime (runtime-stub (atom present) calls digest true)]
+            (is (= resolved (oci-img/resolve-image-digest! (docker) image)) image)
+            (is (= pulled (pulls @calls)) image)))))))
+
+(deftest ^{:stratum 1} pullable-and-qualified-tag-reference-test
+  (testing "a pullable reference is a plain, fully qualified digest reference;
+            a qualified tag reference is the same name with an optional tag
+            and no digest"
+    (is (oci-img/pullable-reference? (str "docker.io/library/alpine@" digest)))
+    (is (oci-img/pullable-reference? (str "Registry-1.Docker.IO:443/a/b@" digest)))
+    (is (not (oci-img/pullable-reference? "docker.io/library/alpine:latest")))
+    (is (not (oci-img/pullable-reference? "docker.io/library/alpine@sha256:abc")))
+    (is (not (oci-img/pullable-reference? (str "oci:docker.io/a@" digest))))
+    (is (not (oci-img/pullable-reference? nil)))
+    (is (oci-img/qualified-tag-reference? "docker.io/library/alpine:3.25"))
+    (is (oci-img/qualified-tag-reference? "localhost:5000/x"))
+    (is (not (oci-img/qualified-tag-reference? "localhost:05000/x")))
+    (is (not (oci-img/pullable-reference? (str "ghcr.io:0443/a/b@" digest))))
+    (is (not (oci-img/qualified-tag-reference? "alpine:3.25")))
+    (is (not (oci-img/qualified-tag-reference? "docker://docker.io/library/alpine:3.25")))
+    (is (not (oci-img/qualified-tag-reference? (str "docker.io/library/alpine@" digest))))))
 
 (deftest ^{:stratum 1} find-dockerfile-path-gives-a-jar-dockerfile-its-own-directory-test
   (testing "a Dockerfile read from a JAR is extracted into a directory holding
@@ -120,6 +291,20 @@
     (is (= :dockerfile-not-found
            (:code (:error (oci-img/build-image! (docker) "img:1" "no/such/Dockerfile")))))))
 
+(deftest ^{:stratum 1} buildable-entry-given-by-digest-is-refused-unbuilt-test
+  (testing "ensure-task-image! and ensure-image! refuse a buildable entry given
+            by digest with :image-ref-not-buildable, without a build or pull"
+    (let [pinned (str "docker.io/example/task@" digest)
+          calls  (atom [])]
+      (with-redefs [oci-img/task-runner-images {:pinned {:image pinned :dockerfile "Dockerfile.t"}}
+                    oci-run/run-runtime        (runtime-stub (atom #{}) calls digest true)]
+        (doseq [r [(oci-img/ensure-task-image! (docker) pinned)
+                   (oci-img/ensure-image! (docker) :pinned)
+                   (oci-img/ensure-image! (docker) :pinned :force? true)]]
+          (is (= :image-ref-not-buildable (:code (:error r))))
+          (is (= (messages/t :oci/buildable-image-pinned {:image pinned}) (:message (:error r)))))
+        (is (= [] @calls))))))
+
 (deftest ^{:stratum 1} ensure-image-test
   (testing "an existing image is not rebuilt unless forced; an unknown key is an error"
     (let [[k {:keys [image]}] (first oci-img/task-runner-images)
@@ -133,6 +318,52 @@
         (is (:built? (:data (oci-img/ensure-image! (docker) k :force? true))))
         (is (= [image] (map first @built))))
       (is (= :unknown-image-key (:code (:error (oci-img/ensure-image! (docker) :no-such-key))))))))
+
+(deftest ^{:stratum 1} ensure-task-image-builds-and-never-pulls-test
+  (testing "a missing task image is built and never pulled; a present one is
+            not rebuilt; an image that is not a task image is left to
+            resolve-image-digest!"
+    (let [[_ {:keys [image]}] (first oci-img/task-runner-images)]
+      (doseq [[ref present built] [[image #{}      [image]]
+                                   [image #{image} []]
+                                   ["docker.io/library/alpine:latest" #{} []]]]
+        (let [calls (atom [])]
+          (with-redefs [oci-run/run-runtime (runtime-stub (atom present) calls digest true)]
+            (is (result/ok? (oci-img/ensure-task-image! (docker) ref)) ref)
+            (is (= built (keep #(when (= "build" (first %)) (nth % 2)) @calls)) ref)
+            (is (= [] (pulls @calls)) ref)))))))
+
+(deftest ^{:stratum 1} ensure-task-image-failed-build-is-image-not-built-test
+  (testing "a task image whose build fails is err :image-not-built, whose
+            message names the image and says it must be built locally; it is
+            not pulled"
+    (let [[_ {:keys [image]}] (first oci-img/task-runner-images)
+          calls (atom [])]
+      (with-redefs [oci-run/run-runtime (runtime-stub (atom #{}) calls digest false)]
+        (let [r       (oci-img/ensure-task-image! (docker) image)
+              message (get-in r [:error :message])]
+          (is (= :image-not-built (get-in r [:error :code])))
+          (is (= (messages/t :oci/image-not-built {:image image}) message))
+          (is (str/includes? message image))
+          (is (str/includes? message "ensure-image!"))
+          (is (str/includes? message "never pulled"))
+          (is (= :build-failed (get-in r [:error :data :cause :code])))
+          (is (= [] (pulls @calls))))))))
+
+(deftest ^{:stratum 1} acquire-stops-on-a-task-image-that-is-not-built-test
+  (testing "acquire-environment! on a task image whose build fails returns
+            :image-not-built and creates no container; nothing is pulled"
+    (let [[_ {:keys [image]}] (first oci-img/task-runner-images)
+          calls    (atom [])
+          created  (atom 0)
+          executor (oci-cli/map->OciCliExecutor
+                    {:descriptor (docker) :image image :git-remotes (atom {})})]
+      (with-redefs [oci-run/run-runtime      (runtime-stub (atom #{}) calls digest false)
+                    oci-ctr/create-container (fn [& _] (swap! created inc) (result/ok {}))]
+        (let [r (proto/acquire-environment! executor "abcd1234efgh" {:workdir "/workspace"})]
+          (is (= :image-not-built (get-in r [:error :code])))
+          (is (zero? @created))
+          (is (= [] (pulls @calls))))))))
 
 (deftest ^{:stratum 1} ensure-all-images-covers-every-task-runner-image-test
   (testing "ensure-all-images! returns each task-runner image key's result,

@@ -33,21 +33,23 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} keep-whole-sentences
+(defn- ^{:stratum 0} sentences-within
   "Largest prefix of `text` made of whole sentences (split on `.!?` +
    whitespace) that fits within `target-length`, rejoined with single
-   spaces. Falls back to a hard character cut ONLY when the first
-   sentence alone already overflows — so a normal directive never ends
-   mid-word."
+   spaces; \"\" when the first sentence alone overflows. A list item's
+   leading number (`2.`) belongs to its first sentence, so it is never
+   kept alone."
   [text target-length]
-  (let [condensed (reduce (fn [acc s]
-                            (let [candidate (if (str/blank? acc) s (str acc " " s))]
-                              (if (> (count candidate) target-length) (reduced acc) candidate)))
-                          ""
-                          (str/split text #"(?<=[.!?])\s+"))]
-    (if (str/blank? condensed)
-      (subs text 0 (min (count text) target-length))
-      condensed)))
+  (let [number-only?  #(re-matches #"\s*\d+\." %)
+        [lead & more] (str/split text #"(?<=[.!?])\s+")
+        sentences     (if (and more (number-only? lead))
+                        (cons (str lead " " (first more)) (rest more))
+                        (cons lead more))]
+    (reduce (fn [acc s]
+              (let [candidate (if (str/blank? acc) s (str acc " " s))]
+                (if (> (count candidate) target-length) (reduced acc) candidate)))
+            ""
+            sentences)))
 
 (def ^{:stratum 0} ^:private bullet-line-pattern
   "Markdown list-item line: leading whitespace, then either `-` / `*`
@@ -60,6 +62,22 @@
    miniforge#765)."
   #"^\s*(?:[-*]|\d+\.)\s+.*")
 
+(defn- ^{:stratum 0} list-item-step
+  "One line's step in `list-items`: a line matching ITEM-START (the caller
+   passes `bullet-line-pattern`) opens an item, keeping its indent; an
+   indented line continues an open item, trimmed and joined on with a
+   space; any other line closes it."
+  [item-start {:keys [items open?] :as acc} line]
+  (let [continues? (re-find #"^\s+\S" line)]
+    (cond
+      (re-matches item-start line)
+      {:items (conj items (str/trimr line)) :open? true}
+
+      (and open? continues?)
+      (assoc acc :items (conj (pop items) (str (peek items) " " (str/trim line))))
+
+      :else (assoc acc :open? false))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} bullet-line?
@@ -68,21 +86,59 @@
   [line]
   (boolean (re-matches bullet-line-pattern line)))
 
-(defn ^{:stratum 1} condense-prose
+(defn ^{:stratum 1} list-items
+  "The list items of LINES, each one string: a list-item line (see
+   `bullet-line-pattern`), keeping its indent so a nested item stays
+   nested, and the indented lines after it that continue it, each trimmed
+   and joined on with a single space. A blank or unindented line ends an
+   item; lines outside every item are dropped."
+  [lines]
+  (:items (reduce (partial list-item-step bullet-line-pattern)
+                  {:items [] :open? false}
+                  lines)))
+
+(defn- ^{:stratum 1} keep-whole-sentences
+  "`sentences-within`, falling back to a hard character cut ONLY when the
+   first sentence alone already overflows — so a normal directive never
+   ends mid-word."
+  [text target-length]
+  (let [condensed (sentences-within text target-length)]
+    (if (str/blank? condensed)
+      (subs text 0 (min (count text) target-length))
+      condensed)))
+
+(defn- ^{:stratum 1} with-partial-item
+  "HEAD, the whole list items that fit, then on a new line the whole
+   sentences of the next ITEM that fit in what is left of target-length;
+   HEAD alone when none fits."
+  [head item target-length]
+  (let [more (sentences-within item (- target-length (count head) 1))]
+    (if (str/blank? more)
+      head
+      (str head "\n" more))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} condense-prose
   "Keep complete sentences up to target-length, falling back to hard truncation."
   [text target-length]
   (keep-whole-sentences (str/replace text #"\n+" " ") target-length))
 
-;------------------------------------------------------------------------------ Layer 2
-
 (defn ^{:stratum 2} condense-bullets
-  "Keep the first 3 bullets. If the joined result exceeds target-length,
-   trim to whole sentences so the directive never ends mid-word (a raw
-   char cut here once shipped a truncated `named-constants` directive
-   ending \"The on\" — copilot review on miniforge#1302)."
+  "The first 3 list items (`list-items`), each whole with its continuation
+   lines. When they exceed target-length: the leading items that fit, then
+   whole sentences of the next (`with-partial-item`); when even the first
+   item does not fit, its whole sentences that do (a raw char cut here once
+   shipped a truncated `named-constants` directive ending \"The on\" —
+   copilot review on miniforge#1302). The directive never ends on a
+   dangling `2.`."
   [lines target-length]
-  (let [bullets (filterv bullet-line? lines)
-        result  (str/trim (str/join "\n" (take 3 bullets)))]
-    (if (<= (count result) target-length)
-      result
-      (keep-whole-sentences result target-length))))
+  (let [joined  #(str/trim (str/join "\n" %))
+        items   (vec (take 3 (list-items lines)))
+        fitting (last (filter #(<= (count (joined %)) target-length)
+                              (rest (reductions conj [] items))))]
+    (cond
+      (nil? fitting)    (keep-whole-sentences (str/trim (first items)) target-length)
+      (= fitting items) (joined fitting)
+      :else             (with-partial-item (joined fitting) (nth items (count fitting))
+                          target-length))))

@@ -75,7 +75,9 @@
      - environment-id: ID from acquire-environment!
      - command: Command to execute (string or vector)
      - opts: Execution options
-       {:timeout-ms long        ; Command timeout
+       {:timeout-ms long        ; Command timeout. A container executor's
+                                ; call can return after it
+                                ; (`env-deadline/host-grace-ms`)
         :env map                ; Additional env vars
         :workdir string         ; Override working directory
         :capture-output? bool   ; Capture stdout/stderr
@@ -87,7 +89,13 @@
      {:exit-code int
       :stdout string            ; If capture-output?
       :stderr string            ; If capture-output?
-      :duration-ms long}")
+      :duration-ms long}
+     A command stopped at its deadline also has `:timed-out? true` on the
+     result itself, beside :data: its :exit-code alone could be the
+     command's own. When a container executor had to stop the runtime CLI
+     as well, `:captured {:stdout string :stderr string}` there is what it
+     had read by then. A container command stopped because its output passed
+     the capture limit has `:output-limit? true`.")
 
   (exec-argv [this environment-id command opts]
     "The host argv that runs `command` in the environment the way `execute!`
@@ -152,21 +160,38 @@
      - opts: {:branch string         ; task branch to restore
               :workdir string}        ; workspace directory
 
-     Returns result with {:restored? bool :commit-sha string}"))
+     Returns result with {:restored? bool :commit-sha string}")
+
+  (write-session-files! [this environment-id session-id files]
+    "Write an agent session's config files where the environment reads them
+     and its task user cannot change them: `capsule-paths/session-dir` of
+     `session-id`, on a mount that is read-only in the task container.
+
+     Arguments:
+     - environment-id: ID from acquire-environment!
+     - session-id: a plain name (`capsule-paths/session-id-pattern`)
+     - files: {file-name content-string}, plain names only
+
+     Returns result with {:dir string}, the directory's path in the
+     environment.")
+
+  (remove-session-files! [this environment-id session-id]
+    "Remove `session-id`'s session files written by write-session-files!.
+     Returns result with {:removed? bool}"))
 
 ;; ============================================================================
 ;; Environment Record
 ;; ============================================================================
 (defrecord ^{:stratum 0} ExecutionEnvironment
-  [environment-id
-   executor-type
-   task-id
-   workdir
-   repo-url
-   branch
-   created-at
-   status
-   metadata])
+           [environment-id
+            executor-type
+            task-id
+            workdir
+            repo-url
+            branch
+            created-at
+            status
+            metadata])
 
 ;------------------------------------------------------------------------------ Layer 1
 

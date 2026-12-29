@@ -60,10 +60,10 @@
        :promoted-by \"admin@example.com\"
        :pack-hash \"sha256:abc123...\")"
   [pack-id from-trust to-trust justification & {:keys [pack-type
-                                                        promoted-by
-                                                        promotion-policy
-                                                        pack-hash
-                                                        pack-signature]}]
+                                                       promoted-by
+                                                       promotion-policy
+                                                       pack-hash
+                                                       pack-signature]}]
   {:pre [(string? pack-id)
          (keyword? from-trust)
          (keyword? to-trust)

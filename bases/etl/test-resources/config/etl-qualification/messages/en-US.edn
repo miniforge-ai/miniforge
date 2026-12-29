@@ -42,41 +42,65 @@
   :reason/stage-docs
   "The user guide is missing a section or a problem kind."
 
-  :gate/record-outcomes-title
-  "Record outcomes and partial publication"
+  :gate/admitted-plan-title
+  "Admitted plans and bounded stage execution"
 
-  :criterion/every-record
-  "The file a run leaves has one outcome for each of 100 records, with its processing state, the rules' verdict and its delivery apart, and totals that say each was processed. Recovering the run loses none and counts none twice."
+  :criterion/stable-admission
+  "Admission gives a versioned plan that matches its schema. The same request gives the same plan, the same request key with other inputs is refused as a conflict. Altered JSON does not decode, and code placed in it does not run."
 
-  :criterion/by-state
-  "The file reports 7 records rejected, 90 delivered, 2 failed and 1 unknown, each by its id, and does not report the unknown one as delivered."
+  :criterion/fresh-jvm
+  "A new JVM given only the plan's JSON decodes the same plan and runs it to the same ids, outcomes, records and file. The JSON holds no credential. The new JVM, which has the variable, resolves it when it connects, and this one does not."
 
-  :criterion/policy
-  "Under the require-complete policy a run that leaves a record out fails, and one whose rule rejected records sends the sink nothing. Under allow-partial the run ends with the status partial and an exit status of its own, and its file names the rejected records and their rules."
+  :criterion/stage-outcomes
+  "One stage runs on its own, and its result tells apart a rejected record, a transient failure, a permanent failure and a cancellation, and references the records it produced."
 
-  :criterion/verdict-or-error
-  "A rule that rejects records completes its stage with violations. A validator that times out, cannot read its answer or is not registered rejects no record: its stage fails as an execution error, or the pipeline is refused, and nothing is published. The file says each record failed, with no verdict and no delivery."
+  :criterion/stable-children
+  "Children spawned during a run are part of the stage's result, with ids derived from the parent's id and their names. Running the stage again, resubmitting the plan or running it in another process gives the same children."
 
-  :criterion/receipts
-  "The sink's receipts name the records it took, the ones it did not and the ones it cannot confirm. Malformed, contradictory, missing and duplicate receipts fail the run, name the record, and confirm no delivery."
+  :criterion/parity
+  "The local API and the recording backend complete the same plan, stage by stage, with the same record keys, quality result, delivery, graph and file hash. Submitting the plan twice runs it once."
 
-  :criterion/recovery
-  "Recovering the run sends the sink only the 2 failed records, under the same ids, and the unknown one only when the stage says a repeat does no harm. The sink takes no confirmed record twice, and the totals stay those of the first run."
+  :criterion/refused-before-effect
+  "A plan naming behavior the worker lacks is refused before any connector call, and the ETL entry point refuses an execution backend it does not have instead of using the local one."
+
+  :criterion/temporal-free
+  "The plan and stage interfaces, the bricks they are built on and the Babashka entry points do not name the Temporal SDK."
+
+  :reason/stable-admission
+  "The plan was not valid or not the same when admitted again, a conflicting request was accepted, altered JSON decoded, or code in it ran."
+
+  :reason/fresh-jvm
+  "The new JVM did not finish, decoded or ran something else, or the credential was in the JSON, resolved here or not resolved there."
+
+  :reason/stage-outcomes
+  "A single-stage case ended differently from its fixture."
+
+  :reason/stable-children
+  "A repeated attempt or a run named other children, or the graph left one out."
+
+  :reason/parity
+  "The two runs differ, the run did not have the plan's stages and dependencies, it or one of its stages did not complete, the plan ran more than once, or the records published are not the ones that pass the quality rule."
+
+  :reason/refused-before-effect
+  "A refused plan reached a connector or ran a stage, or a backend that does not exist was not refused."
+
+  :reason/temporal-free
+  "A generic path was not read, or names the Temporal SDK."
 
   :reason/every-record
-  "A run's file did not have exactly one outcome for each record, an outcome did not keep its states apart, or the totals did not say each record was processed."
+  "A run's file did not have exactly one outcome for each record, an outcome did not keep its states apart, a rejection did not name its rules and their stage, or the totals did not say each record was processed and count the verdicts."
 
   :reason/by-state
-  "The records rejected, delivered, failed and unknown were not those of the fixture."
+  "The records rejected, delivered, failed and unknown were not those of the fixture, by id or in the totals."
 
   :reason/policy
-  "A require-complete run that left records out did not fail or published beside a rejection, or an allow-partial run did not end partial with its rejections on file."
+  "A require-complete run that left records out did not fail, failed with another kind of error, published beside a rejection, or left a file that does not say how each delivery ended; or an allow-partial run did not end partial, or its file does not have each rejected record with its rule."
 
   :reason/verdict-or-error
-  "A broken validator rejected records or published, did not end in its expected error, or left a file that does not say each record failed undelivered and without a verdict; or the working rule did not complete."
+  "A broken validator rejected records or published, did not end in its expected error, or left a file that does not say each record failed undelivered, without a verdict and with no rule named; or the working rule's stage did not complete with its violations, no rule error and no kind of error."
 
   :reason/receipts
-  "Receipts that do not account for the records were not refused, or did not leave every delivery unknown, or sound receipts did not name the open records."
+  "Receipts that do not account for the records were not refused, the refusal did not name the record, or the run did not leave every delivery unknown by id and in the totals; or sound receipts did not name the open records."
 
   :reason/recovery
-  "A recovery sent a record it should not have, left out one it should have sent, or changed the totals."}}
+  "A recovery sent a record it should not have, left out one it should have sent, had a confirmed record taken again, did not end partial, did not name the run it recovers, or left totals other than the expected ones; or the first run named a run it recovers."}}

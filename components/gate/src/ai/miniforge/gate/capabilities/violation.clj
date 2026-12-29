@@ -21,7 +21,8 @@
   (:require
    [ai.miniforge.gate.messages :as messages]
    [ai.miniforge.gate.registry :as registry]
-   [ai.miniforge.response.interface :as response]))
+   [ai.miniforge.response.interface :as response]
+   [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -36,6 +37,13 @@
     (response/error? result)    true
     :else                       true))
 
+(defn- ^{:stratum 0} unfinished-reason
+  "Why the checks behind ERRORS never finished (their `:check/unfinished`
+   texts), when every one of them is such a check's; nil otherwise."
+  [errors]
+  (when (and (seq errors) (every? :check/unfinished errors))
+    (str/join " " (map :check/unfinished errors))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} gate-result->violation
@@ -44,21 +52,25 @@
    supplies the path. Preserves diagnostics from BOTH the legacy
    `{:errors [...]}` shape and the canonical `response/error` shape (whose
    detail lives under `:error`), so response-based gates don't lose their
-   message/data."
+   message/data. The message names the first error that says something about
+   the artifact; when none does, `:check/unfinished` says why."
   [capability gate-result artifact]
   (when (gate-failed? gate-result)
     (let [errors (vec (or (seq (:errors gate-result))
                           (when (response/error? gate-result)
                             [{:message (get-in gate-result [:error :message])
-                              :data    (get-in gate-result [:error :data])}])))]
-      {:type          :capability
-       :capability    capability
-       :matches       errors
-       :artifact-path (or (:artifact/path artifact) (:path artifact))
-       :message       (messages/t :capability/failed
-                                  {:capability (name capability)
-                                   :detail     (or (some-> errors first :message)
-                                                   (messages/t :capability/violation-fallback))})})))
+                              :data    (get-in gate-result [:error :data])}])))
+          unfinished (unfinished-reason errors)
+          named      (or (first (remove :check/unfinished errors)) (first errors))]
+      (cond-> {:type          :capability
+               :capability    capability
+               :matches       errors
+               :artifact-path (or (:artifact/path artifact) (:path artifact))
+               :message       (messages/t :capability/failed
+                                          {:capability (name capability)
+                                           :detail     (or (:message named)
+                                                           (messages/t :capability/violation-fallback))})}
+        unfinished (assoc :check/unfinished unfinished)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

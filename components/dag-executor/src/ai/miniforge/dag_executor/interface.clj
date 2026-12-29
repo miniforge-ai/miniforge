@@ -20,6 +20,8 @@
    and pluggable execution backends. Nodes run to profile-defined terminal success."
   (:require
    [ai.miniforge.dag-executor.branch-registry :as branch-registry]
+   [ai.miniforge.dag-executor.capsule-paths :as capsule-paths]
+   [ai.miniforge.dag-executor.command-config :as command-config]
    [ai.miniforge.dag-executor.result :as result]
    [ai.miniforge.dag-executor.scratch-commit :as scratch-commit]
    [ai.miniforge.dag-executor.state-profile :as state-profile]
@@ -32,7 +34,8 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.selector :as selector]
    [ai.miniforge.dag-executor.protocols.impl.worktree :as worktree-impl]
    [ai.miniforge.dag-executor.protocols.impl.worktree.registry :as worktree-registry]
-   [ai.miniforge.dag-executor.scratch-gc-queue :as scratch-gc-queue]))
+   [ai.miniforge.dag-executor.scratch-gc-queue :as scratch-gc-queue]
+   [ai.miniforge.dag-executor.workspace :as workspace]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -67,6 +70,28 @@
   "Extract data from an ok result; for an error, a :fault anomaly carrying
    its message, code and data."
   result/unwrap-anomaly)
+
+;; Workspace primitives
+(def ^{:stratum 0} ls-remote-sha
+  "Parse `git ls-remote` stdout and return the SHA for exactly
+   `refs/heads/<branch>`, or nil when no such line exists.
+
+   Each line is tab-separated: `<sha>\\t<ref>`. Only a line whose ref column
+   is EXACTLY `(str \"refs/heads/\" branch)` is returned; a ref that merely
+   ends with that pattern (e.g. `refs/heads/x/refs/heads/<branch>`) is
+   ignored, and so is an exact line with an empty sha. Empty or nil output
+   returns nil.
+
+   Example:
+     (ls-remote-sha \"abc123\\trefs/heads/main\\n\" \"main\") ;=> \"abc123\""
+  workspace/ls-remote-sha)
+
+;; Git config keys that run a program
+(def ^{:stratum 0} command-config-keys
+  "Regexes over a whole git config key, lowercase, one per kind of key
+   that makes git run a program or load config that can
+   (`command-config/key-patterns`): the keys the host git guard watches."
+  command-config/key-patterns)
 
 ;; Railway-binding macro
 ;; (.cursor/rules/languages/clojure-railway-binding.mdc — dewey 211)
@@ -429,7 +454,10 @@
    :namespace, :image and :kubectl-path select the target and CLI. Packaged defaults
    use namespace default and image docker.io/library/alpine:latest.
    :resources/timeout-seconds sets the positive signed-64-bit capsule lifetime
-   (default 3600); a task may override it under its :resources map.
+   (default 3600); a task may override it under its :resources map. Under a
+   run's deadline (env-config :deadline-ms) the lifetime is the time left,
+   or the task's or this config's timeout when that is sooner; the packaged
+   3600 applies only when the run has no deadline and neither is set.
    :kubernetes/creation-request-timeout-ms sets the HTTP timeout and shared encoding,
    native submission/capture and receipt-admission deadline (30000). Synchronous
    encoding/parsing is not preempted; an elapsed budget cannot admit the result.
@@ -515,6 +543,24 @@
 (def ^{:stratum 0} restore-workspace!
   "Restore workspace state into an execution environment."
   executor/restore-workspace!)
+
+(def ^{:stratum 0} write-session-files!
+  "Write an agent session's config files read-only into an environment:
+   [executor environment-id session-id {file-name content}] -> result with
+   {:dir path-in-environment}. See `protocols.executor/write-session-files!`."
+  executor/write-session-files!)
+
+(def ^{:stratum 0} remove-session-files!
+  "Remove an agent session's config files from an environment."
+  executor/remove-session-files!)
+
+(def ^{:stratum 0} capsule-session-mount
+  "Where session files are mounted, read-only, in every task capsule."
+  capsule-paths/session-mount)
+
+(def ^{:stratum 0} capsule-home
+  "HOME in every task capsule: writable scratch space."
+  capsule-paths/home)
 
 (def ^{:stratum 0} with-environment
   "Execute a function within an acquired environment.

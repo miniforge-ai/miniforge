@@ -184,12 +184,14 @@ The finished run lists one outcome per record under
 | Key | Values |
 |-----|--------|
 | `:record/processing` | `:processed`; `:consumed` when a stage did not carry the record on, as an aggregate does not, and no publish stage was given it; `:pending` when a stage that was due the record did not start; `:failed` when a stage that had it failed |
-| `:record/verdict` | `:accepted` or `:rejected` by a quality pack, with the rules that rejected it under `:rule/ids` and the names of their stages under `:rule/stages`; `:unchecked` when none ran on it |
+| `:record/verdict` | `:accepted` or `:rejected` by a quality pack, with the rules that rejected it under `:rule/ids` and the same rules by the name of their validate stage under `:rule/stages`; `:unchecked` when none ran on it |
 | `:record/deliveries` | By name, for each publish stage that was due the record: `:delivered`, `:failed`, `:unknown`, or `:not-attempted` when the stage gave its sink nothing |
 
-Deliveries are listed by stage name, so with a declaration each publish stage
-needs a name of its own. A pipeline in which two share one is refused, and a
-stage that spawns a publish stage with a taken name fails.
+Deliveries are listed by publish stage name and rejections by validate stage
+name, so with a declaration each publish stage needs a name that no other
+publish stage has, and each validate stage one that no other validate stage
+has. A pipeline in which two share one is refused, and a stage that spawns a
+stage with a taken name fails.
 
 When a stage's spawn function fails, the records it read are `:failed`. So are
 those that a stage produced beside a record without an id. The record without
@@ -276,8 +278,10 @@ records whose delivery is unknown.
 
 1. A stage with nothing to send does not open its connector.
 2. A stage that writes its whole target each time ignores the earlier run and
-   sends all its records. That is a stage whose `:publish-mode` is
-   `:overwrite`, or one whose connector is `:pipeline-output`.
+   sends all its records. That is a stage whose connector is
+   `:pipeline-output`, or one with a `:publish-mode` other than `:append`. A
+   stage that names no mode appends. One whose mode is written as `nil` does
+   not: the file connector then replaces its file.
 3. The new run has its own id and its own file, with the kept deliveries in
    it. Recover from that file next time, not from the first one.
 4. A record that the source no longer returns keeps its earlier outcome. If
@@ -291,10 +295,17 @@ records whose delivery is unknown.
 7. A publish stage that a spawn function asked for then, and not now, cannot
    send what it left open. The run fails and names the stage. Under
    `:allow-partial` it ends `:partial` when the stage had delivered some of
-   its records.
+   its records. Under `:require-complete` the run also fails and names the
+   stage when a rule's rejection still stands and may have kept its record
+   from that stage.
 8. Earlier deliveries are found by the stage's name. Do not rename a publish
    stage before you recover a run: it would send every record again.
+9. A stage that writes its whole target replaces what the earlier run
+   delivered there. If its sink fails, or answers without a list of receipts,
+   nothing confirms what the target now holds. The earlier deliveries at that
+   stage then read `:unknown`, and the run fails.
 
 The command refuses to recover a run of another pipeline or of another
 `:pipeline/version`, and one without a file. It also refuses a file whose
-outcomes are damaged, and a pipeline that no longer declares a record id.
+outcomes are damaged, a file that holds the outcomes of another run than
+the one you name, and a pipeline that no longer declares a record id.

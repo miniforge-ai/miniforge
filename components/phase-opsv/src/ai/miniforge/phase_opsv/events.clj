@@ -16,7 +16,7 @@
 
 (defn- ^{:stratum 0} project-phase-events [ctx phase-key output]
   (let [projected (projection/phase-events (context/stream ctx) (context/workflow-id ctx)
-                   (get-in ctx [:execution/input :opsv/evidence-bundle-id]) ctx phase-key output)]
+                                           (get-in ctx [:execution/input :opsv/evidence-bundle-id]) ctx phase-key output)]
     (mapv (partial artifacts/link output) projected)))
 
 ;------------------------------------------------------------------------------ Layer 1

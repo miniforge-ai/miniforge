@@ -33,6 +33,11 @@
   [declared]
   (or (:pipeline/publication declared) :require-complete))
 
+(def ^{:stratum 0} adding-mode
+  "The :publish/mode that tells a sink to add to its target. A publish
+   stage hands its sink this one when its config has no :publish-mode."
+  :append)
+
 (defn ^{:stratum 0} enough?
   "Whether a publish stage whose deliveries ended as `counts`, {delivery n},
    did what `policy` asks: it delivered every record or, under
@@ -42,7 +47,7 @@
     (or (= delivered (reduce + (vals counts)))
         (and (= :allow-partial policy) (pos? delivered)))))
 
-(defn- ^{:stratum 0} unfinished?
+(defn ^{:stratum 0} unfinished?
   "Whether no stage finished with the record: one that had it failed, or
    one that was due it did not start. In a run whose stages all completed,
    only a recovery has such a record, kept from the run it recovers."
@@ -78,6 +83,12 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} sink-mode
+  "What the publish stage with `config` hands its sink as :publish/mode:
+   its :publish-mode as it is written, a nil too, or `adding-mode`."
+  [config]
+  (get config :publish-mode adding-mode))
+
 (defn- ^{:stratum 1} left-out?
   "Whether a rule rejected the record, no stage finished with it, or some
    publish stage did not deliver it."
@@ -103,9 +114,11 @@
 
 (defn ^{:stratum 1} left-open
   "The names of the publish stages that did not do what `policy` asks, by
-   the `record-outcomes` of a run. A stage of this run that did not has failed
-   it. A recovery also has the outcomes of the earlier run's stages, and one
-   of those that was not spawned again can fail nothing."
+   the `record-outcomes` of a run. In a run that recovers none, such a stage
+   failed, or the run stopped before it started. A recovery also has the
+   earlier run's deliveries, and two kinds of stage leave those open and
+   fail nothing: one that was not spawned again, and one that wrote over its
+   target when its sink confirmed nothing."
   [policy record-outcomes]
   (into (sorted-set)
         (comp (remove (comp (partial enough? policy) val)) (map key))

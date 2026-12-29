@@ -30,23 +30,23 @@
 (deftest ^{:stratum 0} define-machine-basic-test
   (testing "define-machine creates a machine from config"
     (let [machine (fsm/define-machine
-                   {:fsm/id :test
-                    :fsm/initial :idle
-                    :fsm/states
-                    {:idle {:on {:start :running}}
-                     :running {:on {:stop :idle}}}})]
+                    {:fsm/id :test
+                     :fsm/initial :idle
+                     :fsm/states
+                     {:idle {:on {:start :running}}
+                      :running {:on {:stop :idle}}}})]
       (is (some? machine))
       (is (= :test (:id machine))))))
 
 (deftest ^{:stratum 0} define-machine-with-context-test
   (testing "define-machine includes initial context"
     (let [machine (fsm/define-machine
-                   {:fsm/id :test
-                    :fsm/initial :idle
-                    :fsm/context {:counter 0}
-                    :fsm/states
-                    {:idle {:on {:start :running}}
-                     :running {:type :final}}})]
+                    {:fsm/id :test
+                     :fsm/initial :idle
+                     :fsm/context {:counter 0}
+                     :fsm/states
+                     {:idle {:on {:start :running}}
+                      :running {:type :final}}})]
       (is (= {:counter 0} (:context machine))))))
 
 ;; ============================================================================
@@ -55,11 +55,11 @@
 (deftest ^{:stratum 0} initialize-test
   (testing "initialize returns initial state"
     (let [machine (fsm/define-machine
-                   {:fsm/id :test
-                    :fsm/initial :idle
-                    :fsm/context {:x 1}
-                    :fsm/states {:idle {:on {:go :done}}
-                                 :done {:type :final}}})
+                    {:fsm/id :test
+                     :fsm/initial :idle
+                     :fsm/context {:x 1}
+                     :fsm/states {:idle {:on {:go :done}}
+                                  :done {:type :final}}})
           state (fsm/initialize machine)]
       (is (= :idle (fsm/current-state state)))
       (is (= 1 (:x (fsm/context state)))))))
@@ -70,11 +70,11 @@
 (deftest ^{:stratum 0} transition-basic-test
   (testing "transition moves to target state"
     (let [machine (fsm/define-machine
-                   {:fsm/id :test
-                    :fsm/initial :a
-                    :fsm/states {:a {:on {:next :b}}
-                                 :b {:on {:next :c}}
-                                 :c {:type :final}}})
+                    {:fsm/id :test
+                     :fsm/initial :a
+                     :fsm/states {:a {:on {:next :b}}
+                                  :b {:on {:next :c}}
+                                  :c {:type :final}}})
           s0 (fsm/initialize machine)
           s1 (fsm/transition machine s0 :next)
           s2 (fsm/transition machine s1 :next)]
@@ -86,10 +86,10 @@
   (testing "an event the state doesn't handle throws a typed anomaly — never a
             silent no-op (Fable review §2.2)"
     (let [machine (fsm/define-machine
-                   {:fsm/id :test
-                    :fsm/initial :idle
-                    :fsm/states {:idle {:on {:start :running}}
-                                 :running {:type :final}}})
+                    {:fsm/id :test
+                     :fsm/initial :idle
+                     :fsm/states {:idle {:on {:start :running}}
+                                  :running {:type :final}}})
           s0 (fsm/initialize machine)
           ex (try (fsm/transition machine s0 :unknown-event) nil
                   (catch clojure.lang.ExceptionInfo e e))]
@@ -102,10 +102,10 @@
 (deftest ^{:stratum 0} transition-result-unknown-event-returns-anomaly-test
   (testing "transition-result returns a canonical anomaly for unknown events"
     (let [machine (fsm/define-machine
-                   {:fsm/id :test
-                    :fsm/initial :idle
-                    :fsm/states {:idle {:on {:start :running}}
-                                 :running {:type :final}}})
+                    {:fsm/id :test
+                     :fsm/initial :idle
+                     :fsm/states {:idle {:on {:start :running}}
+                                  :running {:type :final}}})
           s0 (fsm/initialize machine)
           result (fsm/transition-result machine s0 :unknown-event)]
       (is (anomaly/anomaly? result))
@@ -121,10 +121,10 @@
 (deftest ^{:stratum 0} transition-with-event-data-test
   (testing "transition accepts event with data"
     (let [machine (fsm/define-machine
-                   {:fsm/id :test
-                    :fsm/initial :idle
-                    :fsm/states {:idle {:on {:go :done}}
-                                 :done {:type :final}}})
+                    {:fsm/id :test
+                     :fsm/initial :idle
+                     :fsm/states {:idle {:on {:go :done}}
+                                  :done {:type :final}}})
           s0 (fsm/initialize machine)
           s1 (fsm/transition machine s0 {:type :go :data {:reason "test"}})]
       (is (= :done (fsm/current-state s1))))))
@@ -135,10 +135,10 @@
 (deftest ^{:stratum 0} in-state?-test
   (testing "in-state? checks current state"
     (let [machine (fsm/define-machine
-                   {:fsm/id :test
-                    :fsm/initial :idle
-                    :fsm/states {:idle {:on {:start :running}}
-                                 :running {:type :final}}})
+                    {:fsm/id :test
+                     :fsm/initial :idle
+                     :fsm/states {:idle {:on {:start :running}}
+                                  :running {:type :final}}})
           state (fsm/initialize machine)]
       (is (fsm/in-state? state :idle))
       (is (not (fsm/in-state? state :running))))))
@@ -146,10 +146,10 @@
 (deftest ^{:stratum 0} final?-test
   (testing "final? detects final states"
     (let [machine (fsm/define-machine
-                   {:fsm/id :test
-                    :fsm/initial :working
-                    :fsm/states {:working {:on {:done :finished}}
-                                 :finished {:type :final}}})
+                    {:fsm/id :test
+                     :fsm/initial :working
+                     :fsm/states {:working {:on {:done :finished}}
+                                  :finished {:type :final}}})
           s0 (fsm/initialize machine)
           s1 (fsm/transition machine s0 :done)]
       (is (not (fsm/final? machine s0)))
@@ -161,10 +161,10 @@
 (deftest ^{:stratum 0} context-test
   (testing "context returns context without internal state"
     (let [machine (fsm/define-machine
-                   {:fsm/id :test
-                    :fsm/initial :idle
-                    :fsm/context {:a 1 :b 2}
-                    :fsm/states {:idle {:type :final}}})
+                    {:fsm/id :test
+                     :fsm/initial :idle
+                     :fsm/context {:a 1 :b 2}
+                     :fsm/states {:idle {:type :final}}})
           state (fsm/initialize machine)
           ctx (fsm/context state)]
       (is (= 1 (:a ctx)))
@@ -174,10 +174,10 @@
 (deftest ^{:stratum 0} update-context-test
   (testing "update-context applies function to context"
     (let [machine (fsm/define-machine
-                   {:fsm/id :test
-                    :fsm/initial :idle
-                    :fsm/context {:count 0}
-                    :fsm/states {:idle {:type :final}}})
+                    {:fsm/id :test
+                     :fsm/initial :idle
+                     :fsm/context {:count 0}
+                     :fsm/states {:idle {:type :final}}})
           s0 (fsm/initialize machine)
           s1 (fsm/update-context s0 update :count inc)]
       (is (= 0 (:count (fsm/context s0))))
@@ -218,17 +218,17 @@
 (deftest ^{:stratum 0} workflow-fsm-test
   (testing "workflow FSM handles typical workflow transitions"
     (let [machine (fsm/define-machine
-                   {:fsm/id :workflow
-                    :fsm/initial :idle
-                    :fsm/context {:phase-index 0
-                                  :phases [:plan :implement :verify]}
-                    :fsm/states
-                    {:idle      {:on {:start :running}}
-                     :running   {:on {:phase-complete :running
-                                      :workflow-complete :completed
-                                      :fail :failed}}
-                     :completed {:type :final}
-                     :failed    {:type :final}}})
+                    {:fsm/id :workflow
+                     :fsm/initial :idle
+                     :fsm/context {:phase-index 0
+                                   :phases [:plan :implement :verify]}
+                     :fsm/states
+                     {:idle      {:on {:start :running}}
+                      :running   {:on {:phase-complete :running
+                                       :workflow-complete :completed
+                                       :fail :failed}}
+                      :completed {:type :final}
+                      :failed    {:type :final}}})
           s0 (fsm/initialize machine)
           s1 (fsm/transition machine s0 :start)
           s2 (fsm/transition machine s1 :phase-complete)

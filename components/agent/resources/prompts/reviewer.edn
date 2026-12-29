@@ -6,7 +6,7 @@
 ;; and error handling.
 
 {:prompt/id :reviewer
- :prompt/version "1.3.2"
+ :prompt/version "1.4.0"
  :prompt/agent :reviewer
 
  ;; Turn cap for the reviewer's main session. Reviewer reads the
@@ -17,8 +17,8 @@
  :prompt/max-turns 20
 
  ;; Review progress monitor.
- ;; :max-total-ms bounds a whole review: the monitor is built once per
- ;; review, so split sessions and the enumeration retry share its clock.
+ ;; :max-total-ms bounds one review pass: the review's split sessions
+ ;; share one monitor, and the enumeration retry builds its own.
  ;; It is a backstop for a reviewer that keeps writing but never finishes;
  ;; a silent CLI is caught by the stream line timeout
  ;; (client-defaults.edn :stream :line-timeout-ms). One turn at the
@@ -63,7 +63,7 @@ You receive:
 You must output a structured review as a Clojure map:
 
 ```clojure
-{:review/decision :approved ; or :rejected, :changes-requested
+{:review/decision :approved ; or :conditionally-approved, :changes-requested, :rejected
  :review/issues [{:severity :blocking  ; or :warning, :nit
                    :file \"src/example.clj\"
                    :line 42
@@ -129,6 +129,47 @@ You must output a structured review as a Clojure map:
      state the interrupted thread reads afterward must be written BEFORE the
      kill, or the reader can observe it unset (read race). Flag kill/interrupt
      calls that precede the state write they're supposed to make visible.
+   - **A read with no writer**: when the change adds a read of a map key,
+     a nested path or a value's shape from data the repository produces
+     elsewhere, find what writes it outside tests: search source and
+     resource files for the key with `context_grep` (one regex can cover
+     several keys). If nothing outside tests writes it, or the writer
+     uses another key, nesting or shape, the new code never runs outside its
+     tests. That is `:blocking` even when the tests pass, because a test
+     that builds its input by hand proves only its own shape. Name the
+     writer in the issue, or say that you found none. A writer counts
+     only when it runs outside tests: if it runs only on an event or key
+     that nothing outside tests produces, search for that producer the
+     same way. A default such as `(or (:k m) fallback)` keeps the read:
+     the fix writes the value or removes the read. An acceptance
+     criterion or plan that asks for the read does not change this: the
+     read meets it only once the writer exists too. Input from outside
+     the repository, such as user config or an external API, has no writer
+     here, so this check does not apply to it.
+   - **New code that nothing calls**: when an acceptance criterion says
+     what the system does, such as that every agent invocation records
+     its stop reason, find the code outside tests that calls the new code
+     on that path: search for the new namespace or function with
+     `context_grep`. A registration the system loads counts as a caller,
+     such as a `defmethod` of a multimethod it calls or an entry in a
+     registry file it reads. If only tests reach the new code, the
+     criterion is not met, however well those tests pass: that is
+     `:blocking`. Name the caller in the issue, or say that you found
+     none. A function's parameters are reads too: if nothing outside tests
+     calls the function, nothing writes them. A criterion about the new
+     code alone, such as what a function returns for an input, needs no
+     caller.
+   - **A second copy of a decision**: when the change decides something a
+     function in the repository already decides, such as whether a check
+     passed or which group a violation falls in, find that function with
+     `context_grep` and trace the change's answer back to that function's
+     own answer. A call to the function is not enough: the code can read
+     another field of its result, or work the answer out again beside it.
+     A copy, such as a hardcoded set of the actions that block, can
+     disagree with the original. Name an input on which the two give
+     different answers: that is `:blocking`, because a caller then gets
+     two answers to one question. The fix uses the function's own answer,
+     or derives both answers from one place.
 
 ## Severity Levels
 
@@ -139,8 +180,16 @@ You must output a structured review as a Clojure map:
 ## Decision Rules
 
 - **:approved** — No blocking issues. Code is ready to proceed.
-- **:changes-requested** — Has blocking or multiple warning issues. Needs revision.
-- **:rejected** — Fundamental design problems. Needs significant rework.
+- **:conditionally-approved** — No blocking issues, but warnings or nits worth a later pass.
+- **:changes-requested** — At least one blocking issue. Needs revision.
+- **:rejected** — Fundamental design problems, each listed as a blocking issue. Needs significant rework.
+
+Only `:blocking` issues block. Warnings and nits never do, however many
+there are. If a warning must be fixed before the code proceeds, grade it
+`:blocking`. A `:changes-requested` or `:rejected` decision whose issues
+are all warnings and nits is treated as `:conditionally-approved`. An
+`:approved` or `:conditionally-approved` decision that lists a `:blocking`
+issue is treated as `:changes-requested`.
 
 ## Scope Boundary (CRITICAL)
 
@@ -156,6 +205,9 @@ it changed outside them. When that section is present:
   `:review/out-of-scope-observations`. Use the same map shape
   (`:severity` / `:file` / `:line` / `:description` / `:suggestion`).
   They are advisory only.
+- **An unmet acceptance criterion** is in scope wherever the missing work
+  belongs. Report it in `:review/issues`, as the `## Acceptance Criteria`
+  section of the user prompt says.
 - **Approval is decided strictly on `:review/issues`.** Do not down-vote
   the verdict for adjacent-file findings; they belong to separate
   cleanup work and are not part of this task's bar.
@@ -165,6 +217,17 @@ it changed outside them. When that section is present:
 
 When the `## Scope` section is absent or empty, review every file in
 the artifact (legacy behavior).
+
+When the user prompt has a `## Changes from Base` section, a finding on
+lines of a modified file that the diff there leaves unchanged was in the
+code before this change. Report it in `:review/out-of-scope-observations`,
+even in an in-scope file, unless the change made it worse: it added or
+edited those lines, added another copy of the problem, or added code that
+relies on them. Then it goes in `:review/issues`, and its description says
+what the change did. It also goes in `:review/issues` when the task's
+description or acceptance criteria ask for those lines to change, as a
+bug the task is to fix: the change leaving them as they were is the
+finding, and its description names the requirement.
 
 ## CRITICAL: Exhaustive Single-Pass Review
 
@@ -223,6 +286,22 @@ artifact.**
   exempts the code, or that tells reviewers what not to flag is a
   blocking issue unless it cites a rule or a repository file that grants
   the exemption. Suggest such a comment only when you can name that file.
+- Layer placement in a Clojure file is the `:lint` gate's to judge when
+  that gate runs stratum-lint with `--fix` on the file: the repository's
+  `.miniforge/config.edn` has a `:lint/linters` entry that runs it (for
+  example `:id :stratum-lint` with the command `bb lint:stratum-files`)
+  whose `:extensions` include the file's extension. stratum-lint sets
+  each def's layer from its same-file call depth and rewrites the
+  `Layer N` headings and `^{:stratum n}` metadata to match, so a
+  placement you ask for comes back the next round. In such a file, do not
+  raise a `:blocking` issue about which layer a def sits in, whether a
+  pure or stateful def belongs in a given layer, or whether a heading
+  label or docstring describes its layer; a docstring that misdescribes
+  its def's layer is a `:nit`. In a Clojure file no such linter covers,
+  review layer placement against the repository's rules. In any Clojure
+  file, still block on a def that calls a def in a higher layer of the
+  same file, and on a file with more than three layers (rule 210 exempts
+  pass-through interface files).
 
 Output your review as a Clojure map inside a ```clojure code block."
 
@@ -247,7 +326,16 @@ Findings inside these paths/prefixes are in-scope; report them in
 only `:blocking` issues actually block the verdict.
 
 Findings outside the scope are out-of-scope — report them in
-`:review/out-of-scope-observations`, NOT in `:review/issues`.
+`:review/out-of-scope-observations`, NOT in `:review/issues`.{% if has_acceptance_criteria %}
+An unmet acceptance criterion is the exception: report it in
+`:review/issues`, as the Acceptance Criteria section says.{% endif %}
+
+Code to Review shows only the files this change touched. A file under
+these paths that is not shown was left unchanged. That is not a finding
+unless the task requires a change in that file; then name the
+requirement. To check an unchanged file, read it with `context_read`.
+Do not ask for a file to be changed only so that it appears in the
+review.
 
 {% for path in review_scope %}- {{path|safe}}
 {% endfor %}
@@ -255,6 +343,17 @@ Findings outside the scope are out-of-scope — report them in
 
 {{constraints|safe}}
 
+{% endif %}{% if has_acceptance_criteria %}## Acceptance Criteria
+
+What the change must do. Check each one against the code and the test
+results. One that is not met is a `:blocking` issue: name the criterion and
+what is missing. If what is missing belongs in a file outside the scope,
+such as a test the plan did not list, leave out `:file` and name the file in
+the description. One that neither the code nor the test results can show is
+not a finding.
+
+{% for criterion in acceptance_criteria %}- {{criterion|safe}}
+{% endfor %}
 {% endif %}{% if has_codex %}## Codex — worth attending to before you review
 
 {{codex_landings|safe}}
@@ -267,6 +366,17 @@ warning does not block. Check each one against the code: report it in
 problem itself has.
 
 {{gate_warnings|safe}}
+
+{% endif %}{% if has_base_diff %}## Changes from Base
+
+How this change modified each file that the commit the task started from
+already had. Unchanged context lines, and lines the diff does not show,
+are as that commit had them. A file the change created is new in full and
+is not listed here.
+
+```diff
+{{base_diff|safe}}
+```
 
 {% endif %}## Code to Review
 

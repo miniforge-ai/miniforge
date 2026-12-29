@@ -37,9 +37,11 @@
    [ai.miniforge.job-service.inputs :as inputs]
    [ai.miniforge.job-service.paging :as paging]
    [ai.miniforge.job-service.provider-control :as provider-control]
+   [ai.miniforge.job-service.provider-control-kinds :as provider-kinds]
    [ai.miniforge.job-service.recovery :as recovery]
    [ai.miniforge.job-service.refusal :as refusal]
    [ai.miniforge.job-service.service :as ops]
+   [ai.miniforge.job-service.write :as write]
    [ai.miniforge.job-store.interface.protocol :as store]
    [malli.core :as m]
    [malli.error :as me]))
@@ -134,10 +136,16 @@
 
 (defn ^{:stratum 0} readiness
   "`{:readiness/write? b}`: true when the configured probes both confirm
-   durable writes and resolved worker ownership. Read operations remain
+   durable writes and resolved worker ownership, and the runner confirms its
+   required stores. Read operations remain
    available when the store can still answer them."
   [svc]
   (ops/readiness svc))
+
+(defn ^{:stratum 0} control-write-ready?
+  "Trusted control recovery requires the job store and current ownership."
+  [svc]
+  (write/store-ready? svc))
 
 (defn ^{:stratum 0} queue-control!
   "Store a control acknowledged as queued. A trusted target check must
@@ -208,6 +216,16 @@
     (refusal/refusal :invalid-input :anomalies.job-service/invalid-request {})
     :else (recovery/admitted-run! svc scope run-id authorize!)))
 
+(defn ^{:stratum 0} recover-running-run!
+  "Try a running candidate using its full stored scope and current authority."
+  [svc scope run-id authorize!]
+  (cond
+    (not (fn? authorize!))
+    (refusal/refusal :invalid-input :anomalies.job-service/recovery-authorizer-required {})
+    (not (and (vector? scope) (seq scope) (uuid? run-id)))
+    (refusal/refusal :invalid-input :anomalies.job-service/invalid-request {})
+    :else (recovery/running-run! svc scope run-id authorize!)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} ports-schema
@@ -231,7 +249,8 @@
    `:store-write-ready?` and `:ownership-ready?` are required zero-argument
    probes. Each returns literal true only with current evidence of durable
    write availability or resolved worker ownership, respectively. They
-   gate submissions and execution claims. A probe must be bounded.
+   gate submissions and execution claims along with any runner write-readiness
+   probe. A probe must be bounded.
    Optional :confirm-control-target! receives (acting job request), where
    job is the public Job projection and request is the decoded ControlRequest.
    It must check the current target, ownership and any applicable approval
@@ -242,8 +261,10 @@
    trusted pair. Supply both or neither. Both receive the full stored scope, run ID, attempt and
    immutable control intent and its digest. The effect call also supplies
    the confirmed current revision, which can include subsequent queued
-   controls. Return a matching ControlProof,
-   nil for confirmed absence, or an anomaly for an unknown outcome.
+   controls. Return a matching ControlProof, nil for confirmed absence, or an anomaly.
+   A cancellation proof reader may return :anomalies.job-control/not-dispatched
+   only for confirmed absence of any cancellation dispatch or admission.
+   Optional :provider-control-kinds limits the pair to selected control kinds.
    Apply must verify the current authority, policy, run and target
    (including lease, approval and target revisions when applicable) at
    effect time, and deduplicate by scope, run and control ID. Both calls
@@ -281,6 +302,7 @@
     [:confirm-control-target! {:optional true} fn?]
     [:read-control-proof! {:optional true} fn?]
     [:apply-provider-control! {:optional true} fn?]
+    [:provider-control-kinds {:optional true} [:set (into [:enum] provider-kinds/supported)]]
     [:read-pending-approvals! {:optional true} fn?]
     [:read-acceptance-proof! {:optional true} fn?]
     [:apply-acceptance! {:optional true} fn?]
@@ -298,8 +320,8 @@
     [:execution-log {:optional true} fn?]]
    [:fn {:error/message (refusal/t :schema/provider-control-pair)}
     (fn [ports]
-      (= (contains? ports :read-control-proof!)
-         (contains? ports :apply-provider-control!)))]])
+      (and (= (contains? ports :read-control-proof!) (contains? ports :apply-provider-control!))
+           (or (not (contains? ports :provider-control-kinds)) (contains? ports :read-control-proof!))))]])
 
 (defn ^{:stratum 1} artifact-content
   "Read the bytes of a run's artifact after confirming its scope and digest."

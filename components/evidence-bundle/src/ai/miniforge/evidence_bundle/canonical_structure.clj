@@ -4,6 +4,7 @@
 (ns ai.miniforge.evidence-bundle.canonical-structure
   "Compose canonical schema reports without copying domain schemas."
   (:require [ai.miniforge.evidence-bundle.schema :as schema]
+            [ai.miniforge.evidence-bundle.schema.control-action :as control]
             [ai.miniforge.evidence-bundle.schema.domain :as domain]
             [ai.miniforge.evidence-bundle.schema.opsv :as opsv]
             [ai.miniforge.evidence-bundle.schema.phase-linkage :as phase-linkage]
@@ -22,6 +23,10 @@
 (defn- ^{:stratum 0} field-errors [field-schema value]
   (:errors (validation/validate-schema field-schema value)))
 
+(defn- ^{:stratum 0} control-link-errors [bundle]
+  (when-not (every? control/linked? (:evidence/control-actions bundle))
+    [{:code :invalid-control-event-link}]))
+
 (defn- ^{:stratum 0} opsv-errors [bundle]
   (when (and (contains? bundle :evidence/opsv)
              (not (m/validate opsv/OpsvEvidence (:evidence/opsv bundle))))
@@ -33,7 +38,7 @@
                (not (and (contains? domain/intent-types (:semantic-validation/declared-intent semantic))
                          (contains? domain/intent-types (:semantic-validation/actual-behavior semantic))
                          (= (get-in bundle [:evidence/intent :intent/type])
-                          (:semantic-validation/declared-intent semantic)))))
+                            (:semantic-validation/declared-intent semantic)))))
       [{:code :invalid-semantic-intent}])))
 
 (defn- ^{:stratum 0} semantic-count-errors [bundle]
@@ -57,9 +62,9 @@
 (defn- ^{:stratum 1} phase-output-errors [bundle field]
   (when (contains? bundle field)
     (concat
-      (field-errors domain/phase-output-schema (get-in bundle [field :phase/output]))
-      (when (not= (keyword (name field)) (get-in bundle [field :phase/name]))
-        [{:code :phase-name-mismatch :field field}]))))
+     (field-errors domain/phase-output-schema (get-in bundle [field :phase/output]))
+     (when (not= (keyword (name field)) (get-in bundle [field :phase/name]))
+       [{:code :phase-name-mismatch :field field}]))))
 
 (defn- ^{:stratum 1} policy-errors [check]
   (concat (field-errors domain/policy-check-schema check)
@@ -85,6 +90,7 @@
                (mapcat (partial structured-errors bundle) structured-fields)
                (mapcat (partial collection-errors bundle) collection-fields)
                (mapcat (partial phase-output-errors bundle) phase-linkage/phase-fields)
+               (control-link-errors bundle)
                (opsv-errors bundle))))
 
 (comment

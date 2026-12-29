@@ -10,10 +10,16 @@
             [ai.miniforge.phase-opsv.kubernetes-inventory-fixtures :as inventory]
             [ai.miniforge.phase-opsv.kubernetes-replica-request-fixtures :as replica]
             [ai.miniforge.phase-opsv.kubernetes-verification-fixtures :as native]
+            [ai.miniforge.phase-opsv.prometheus-test-support :as wire]
             [cheshire.core :as json]
             [clojure.test :refer [deftest is]]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} observe-in-dispatch! [observed operation]
+  (let [result (operation)]
+    (reset! observed (:effect/observed result))
+    result))
 
 (defn- ^{:stratum 0} check-confirmed [{:keys [runtime] :as fixture}]
   (let [[result calls] (fixtures/execute fixture)
@@ -40,7 +46,7 @@
 
 (defn- ^{:stratum 0} check-current-approval [fixture]
   (let [changed (assoc-in fixture [:recovery/runtime :context :execution/opts
-                                  :opsv/recovery-plan-admission :recovery/approved-plan-hashes] #{})
+                                   :opsv/recovery-plan-admission :recovery/approved-plan-hashes] #{})
         [result calls] (fixtures/execute changed)]
     (is (not= :succeeded (:effect/state result)))
     (is (empty? calls))))
@@ -77,14 +83,23 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} check-synchronous-dispatch! [fixture]
+  (let [observed (atom nil)
+        pending (wire/completed (wire/response (json/generate-string (fixtures/response fixture))))
+        [result calls] (fixtures/execute-response fixture pending (partial observe-in-dispatch! observed))]
+    (is (= :succeeded (:effect/state result)))
+    (is (= 1 (count (fixtures/mutations calls))))
+    (is (= replica/original-count (:replicas/count @observed)))
+    (is (= (:effect/observed result) @observed))))
+
 (deftest ^{:stratum 1} native-original-count-restoration-acknowledges-only-the-patch-after-cancellation-test
   (fixtures/with-proposed check-confirmed))
 
 (deftest ^{:stratum 1} fresh-physical-target-and-revision-are-required-before-restoration-dispatch-test
   (doseq [[path value] [[[inventory/deployment-path "metadata" "resourceVersion"] "changed-before-dispatch"]
-                       [[inventory/deployment-path "metadata" "uid"] "foreign-deployment"]
-                       [[native/cluster-path "metadata" "uid"] "foreign-cluster-root"]
-                       [[inventory/deployment-path "spec" "replicas"] 99]]]
+                        [[inventory/deployment-path "metadata" "uid"] "foreign-deployment"]
+                        [[native/cluster-path "metadata" "uid"] "foreign-cluster-root"]
+                        [[inventory/deployment-path "spec" "replicas"] 99]]]
     (fixtures/with-proposed (partial check-live-change path value))))
 
 (deftest ^{:stratum 1} revoked-current-plan-approval-prevents-all-restoration-provider-reads-test
@@ -105,6 +120,11 @@
 
 (deftest ^{:stratum 1} rehashing-and-reissuing-candidate-count-cannot-replace-the-original-baseline-test
   (fixtures/with-proposed check-rebound-count))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} baseline-restoration-dispatch-sees-the-observed-result-before-returning
+  (fixtures/with-proposed check-synchronous-dispatch!))
 
 (comment
   (fixtures/with-proposed check-confirmed))

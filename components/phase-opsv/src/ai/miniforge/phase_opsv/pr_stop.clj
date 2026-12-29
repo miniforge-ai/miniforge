@@ -27,8 +27,8 @@
 
 (defn ^{:stratum 1} revoke! [runtime issued now]
   (let [revoked (grant/revoke-stored! (:authority-directory runtime)
-                                     (:grant/id issued)
-                                     (if (stopped? runtime) :revocation/operator :revocation/superseded) now)]
+                                      (:grant/id issued)
+                                      (if (stopped? runtime) :revocation/operator :revocation/superseded) now)]
     (if (anomaly/anomaly? revoked)
       (assoc-in revoked [:anomaly/data :grant/id] (:grant/id issued))
       (anomaly/anomaly :unavailable (msg/ts :pr/stopped)
@@ -36,12 +36,12 @@
 
 (defn ^{:stratum 1} commit-result! [runtime issued id now result]
   (let [result (if (= :failed (:effect/state result)) (model/outcome nil result) result)]
-  (if-not (anomaly/anomaly? result)
-    result
-    (let [current (effect/read-record (:effects-directory runtime) id)
-          key (if (anomaly/anomaly? current) :effect/read-failure :effect/transaction)]
-      (abandon! runtime issued now
-                 (update result :anomaly/data assoc :effect/id id key current))))))
+    (if-not (anomaly/anomaly? result)
+      result
+      (let [current (effect/read-record (:effects-directory runtime) id)
+            key (if (anomaly/anomaly? current) :effect/read-failure :effect/transaction)]
+        (abandon! runtime issued now
+                  (update result :anomaly/data assoc :effect/id id key current))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

@@ -109,17 +109,21 @@
 
 ;------------------------------------------------------------------------------ HTTP Backend Support
 (defn ^{:stratum 0} ollama-request-body
-  "Build Ollama API request body. `:num-ctx` sets Ollama's context-window
-   option — without it Ollama applies its own small default and silently
-   truncates long prompts."
-  [{:keys [prompt messages model streaming? num-ctx]}]
-  (let [model (or model "codellama")
-        msg-content (or prompt
-                        (prompts/build-messages-prompt messages))]
-    (cond-> {:model model
-             :messages [{:role "user" :content msg-content}]
+  "Preserve the system role and explicit sampling temperature. Omit
+   unspecified options so the server keeps its configured defaults.
+   Pass a requested JSON schema to Ollama as the output format."
+  [{:keys [prompt messages model streaming? num-ctx system temperature json-schema]}]
+  (let [content (or prompt (prompts/build-messages-prompt messages))
+        options (cond-> {}
+                  num-ctx (assoc :num_ctx (long num-ctx))
+                  (some? temperature) (assoc :temperature temperature))]
+    (cond-> {:model (or model "codellama")
+             :messages (cond-> []
+                         (not (str/blank? system)) (conj {:role "system" :content system})
+                         true (conj {:role "user" :content content}))
              :stream (boolean streaming?)}
-      num-ctx (assoc :options {:num_ctx (long num-ctx)}))))
+      (seq json-schema) (assoc :format json-schema)
+      (seq options) (assoc :options options))))
 
 (defn- ^{:stratum 0} default-anthropic-max-tokens
   []
@@ -131,20 +135,20 @@
    status alongside the provider's own error text."
   [{:keys [status message]}]
   (responses/llm-error (responses/http-status->category status)
-             "api_error"
-             (msg/t :http-provider.system/api-error
-                    {:status status
-                     :message (or message
-                                  (msg/t :http-provider.system/unknown-api-error))})))
+                       "api_error"
+                       (msg/t :http-provider.system/api-error
+                              {:status status
+                               :message (or message
+                                            (msg/t :http-provider.system/unknown-api-error))})))
 
 (defn- ^{:stratum 0} response-parse-error
   "Wrap a canonical JSON-parse anomaly in the LLM failure shape without
    discarding its operation, HTTP status, or exception provenance."
   [parse-anomaly]
   (responses/llm-error :anomalies/fault
-             "parse_error"
-             (:anomaly/message parse-anomaly)
-             {:failure-anomaly parse-anomaly}))
+                       "parse_error"
+                       (:anomaly/message parse-anomaly)
+                       {:failure-anomaly parse-anomaly}))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -214,8 +218,8 @@
         :else
         (let [stop-reason (responses/normalize-finish-reason (:done_reason body))]
           (cond-> (responses/llm-success (get-in body [:message :content] "")
-                               {:usage (token-usage (:prompt_eval_count body)
-                                                    (:eval_count body))})
+                                         {:usage (token-usage (:prompt_eval_count body)
+                                                              (:eval_count body))})
             stop-reason (assoc :stop-reason stop-reason)))))))
 
 (defn ^{:stratum 1} anthropic-request-body
@@ -273,7 +277,7 @@
                     ;; The tokens it consumed stay too, so the call's cost
                     ;; can be counted.
                     (cond-> (responses/llm-error :anomalies.agent/llm-error "empty_success_output"
-                                       (msg/t :http-provider.system/no-generated-text))
+                                                 (msg/t :http-provider.system/no-generated-text))
                       (seq usage) (assoc :usage usage
                                          :tokens (+ (get usage :input-tokens 0)
                                                     (get usage :output-tokens 0))))

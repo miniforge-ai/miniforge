@@ -161,6 +161,8 @@
    :action/requester control-action/requester?
    :action/timestamp inst?
    :action/result control-action/result?
+   (optional-key/optional-key :action/request-event-id) uuid?
+   (optional-key/optional-key :action/execution-event-id) uuid?
    (optional-key/optional-key :action/justification) string?
    (optional-key/optional-key :action/target) map?
    (optional-key/optional-key :action/parameters) map?
@@ -180,7 +182,7 @@
 
 (defn- ^{:stratum 1} failed-rule-ids [value]
   (let [failed (semantic/failed-rules (:semantic-validation/declared-intent value)
-                                     (resource-counts value))]
+                                      (resource-counts value))]
     (set (map semantic/rule-ids failed))))
 
 (def ^{:stratum 1} phase-evidence-schema

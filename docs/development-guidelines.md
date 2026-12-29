@@ -291,11 +291,8 @@ $ git commit -m "feat: add new feature"
 🔍 Linting...
 ❌ 3 errors, 2 warnings
 
-# Option 1: Auto-fix
-$ bb lint:fix
-
-# Option 2: Manual fix
 # Fix the reported issues in your editor
+# (no bb task fixes clj-kondo findings)
 
 # Then commit again
 $ git commit -m "feat: add new feature"
@@ -599,19 +596,38 @@ Fixing separately to unblock that PR."
 
 These guidelines are enforced through:
 
-1. **Pre-commit Hooks**
-   - Linting (clj-kondo)
-   - Formatting (cljfmt for Clojure, markdownlint for docs)
+1. **Pre-commit Hooks** (`bb pre-commit`)
+   - Commit size budget (`bb commit-budget`)
    - Structural checks (`bb poly:check`)
+   - Linting (`bb lint:clj`): clj-kondo over staged Clojure and EDN files; errors fail the commit, warnings do not
+   - Stratified layout (`bb lint:stratum`): `stratum-lint --fix` regroups the defs of fully staged `.clj` and `.cljc`
+     files under regenerated Layer headings and re-stages them. A finding it cannot fix fails the commit.
+   - Clojure formatting (`bb fmt:clj`): cljfmt, configured in `.cljfmt.edn`, formats staged Clojure and Babashka
+     sources (except under `.clj-kondo/imports/`) and re-stages them. A file that also has unstaged changes is not
+     fixed: its staged content is checked, and fails the commit if cljfmt would change it.
+   - Markdown formatting (`bb fmt:md`): wraps long prose lines in staged Markdown files (except under
+     `test-resources/` or `fixtures/`), then runs `markdownlint --fix` on them and re-stages them. A file that also
+     has unstaged changes is not fixed: `markdownlint` checks its staged content, and a finding fails the commit.
    - Curated smoke tests and GraalVM/Babashka compatibility checks
+
+   In a workflow run, the implement phase's `:format` gate runs only the formatters a repository declares under
+   `:format/formatters` in `.miniforge/config.edn`, and this repository declares none (see
+   [Repository linters and formatters](configuration.md#repository-linters-and-formatters)).
 
 2. **Code Review**
    - Reviewers will flag violations
    - PRs may be rejected if guidelines ignored
 
 3. **CI Validation**
-   - Pull requests run stable-derived changed-and-affected tests via `bb test`
-   - `main` branch pushes run the full suite via `bb test:all`
+   - On pull requests, `bb test:since-stable` compares the PR merge with the newest reachable stable tag.
+     That can include main changes since the last green build. Pushes to `main` run `bb test:poly` instead.
+   - Three other runners execute
+     `bb test:integration opsv`, `bb test:integration authority` and `bb test:integration remaining` in parallel.
+     The remaining runner also runs development and compatibility checks.
+     These runners cover all project integration tests on both events. Use `bb test:integration` for the entire set locally.
+   - The required Test check waits for all four runners. Build and stable tagging still require Test.
+   - The Lint job runs `bb fmt:clj:check`, which fails when cljfmt would change any tracked Clojure file;
+     `bb fmt:clj:all` formats them all
    - When every job of a `main` push passes, CI tags that commit `stable-ci-YYYYMMDD-<first 12 digits of its id>`
    - If no stable tag is available, the PR test path falls back to a full Polylith sweep
    - Cannot merge with failing checks

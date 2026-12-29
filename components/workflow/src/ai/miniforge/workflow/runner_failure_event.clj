@@ -55,5 +55,14 @@
                   (keyword? phase-name) (assoc :workflow/failure-phase phase-name))]
     {:error details :options options}))
 
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} failure-class
+  "The canonical failure class (N1 §5.3.3) of the failure that ended
+   CONTEXT's run: the `:failure/class` that `data` gives the run's
+   :workflow/failed event."
+  [context]
+  (get-in (data context) [:options :failure/class]))
+
 (comment
   (data {}))

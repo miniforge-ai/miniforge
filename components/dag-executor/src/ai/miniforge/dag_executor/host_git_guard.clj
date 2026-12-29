@@ -58,9 +58,16 @@
    it would be its own leak. Command config values are not held at all,
    only their `fingerprint`.
 
+   Config keys, values and ref names are bytes to git, in no particular
+   encoding. A read of them runs git in the C locale and keeps each byte
+   as one char (`host-git-guard.encoding`), so names and values that
+   differ in any byte stay different.
+
    This detects; it does not prevent. Only a sandbox that does not share a
    common dir (a clone rather than a linked worktree) prevents."
   (:require
+   [ai.miniforge.dag-executor.command-config :as command-config]
+   [ai.miniforge.dag-executor.host-git-guard.encoding :as encoding]
    [ai.miniforge.dag-executor.host-git-guard.messages :as msg]
    [ai.miniforge.dag-executor.result :as result]
    [clojure.java.shell :as shell]
@@ -87,53 +94,19 @@
   "^(remote\\..*url|url\\..*insteadof)$")
 
 (def ^{:stratum 0} command-config-pattern
-  "Config keys that make git run a program (hooks, fsmonitor, gc and
+  "One anchored regex of `command-config/key-patterns`, the config keys
+   that make git or git-lfs run a program (hooks, fsmonitor, gc and
    pack-objects hooks, ssh, pager, editor, credential helper, filter, diff
    and merge drivers, archive filters, signing, remote helpers, man and web
    viewers, gui tools, trailer commands, send-email and imap-send helpers,
-   aliases), or load config that can (`include.path`, `includeIf.*.path`).
-   Taken from the keys the git 2.48.1 man pages document. Lowercase for the
-   same reason as `redirect-config-pattern`.
+   configured hooks, aliases, git-lfs extensions and custom transfer
+   agents), or load config that can (`include.path`, `includeIf.*.path`).
+   Lowercase for the same reason as `redirect-config-pattern`.
 
    `submodule.<name>.update` is left out although its `!command` form runs
    a shell command: `git submodule init` copies it from `.gitmodules`, so
    an ordinary submodule checkout sets it."
-  (let [key-patterns
-        [;; core programs and hooks
-         "core\\.(hookspath|fsmonitor|sshcommand|askpass|gitproxy|pager|editor|alternaterefscommand)"
-         "gc\\.recentobjectshook"
-         "uploadpack\\.packobjectshook"
-         ;; config that loads more config
-         "include\\.path"
-         "includeif\\..*\\.path"
-         ;; editors, pagers, and aliases
-         "sequence\\.editor"
-         "pager\\..*"
-         "alias\\..*"
-         "interactive\\.difffilter"
-         ;; credentials and signing
-         "credential\\.(.*\\.)?helper"
-         "gpg\\.(.*\\.)?program"
-         "gpg\\.ssh\\.defaultkeycommand"
-         ;; content drivers
-         "filter\\..*\\.(clean|smudge|process)"
-         "diff\\.external"
-         "diff\\..*\\.(command|textconv)"
-         "merge\\..*\\.driver"
-         "(difftool|mergetool)\\..*\\.(cmd|path)"
-         "tar\\..*\\.command"
-         ;; transport
-         "remote\\..*\\.(uploadpack|receivepack|vcs)"
-         ;; viewers and other tools
-         "man\\.viewer"
-         "(man|browser)\\..*\\.(cmd|path)"
-         "(web|help|instaweb)\\.browser"
-         "instaweb\\.httpd"
-         "guitool\\..*\\.cmd"
-         "trailer\\..*\\.(command|cmd)"
-         "imap\\.tunnel"
-         "sendemail\\.(.*\\.)?(tocmd|cccmd|headercmd|sendmailcmd|smtpserver)"]]
-    (str "^(" (str/join "|" key-patterns) ")$")))
+  (str "^(" (str/join "|" command-config/key-patterns) ")$"))
 
 (def ^{:stratum 0} remote-ref-namespace
   "Ref namespace holding remote-tracking refs. `refs/remotes/origin/main`
@@ -265,18 +238,20 @@
 ;; and pointing at one of its linked worktrees observe the same state —
 ;; which is exactly the sharing this namespace exists to police.
 (defn- ^{:stratum 0} git
-  "Run git in `repo-path` and return the raw shell map. A git that cannot
-   be launched at all comes back as a non-zero exit rather than a throw, so
-   callers stay total.
+  "Run git in `repo-path` with ARGS and the `shell/sh` options SHELL-OPTS
+   (`encoding/read-options` for a read of config or refs, none otherwise),
+   and return the raw shell map. A git that cannot be launched at all
+   comes back as a non-zero exit rather than a throw, so callers stay
+   total.
 
    An interrupt restores the thread's interrupt flag before returning, so a
    cancellation still propagates to whatever is waiting on this thread;
    swallowing it here, as a bare `catch Exception` would, strands a
    shutdown. It reports the same failing exit as any other launch failure —
    the cancellation travels on the flag, not in this map."
-  [repo-path & args]
+  [repo-path shell-opts & args]
   (try
-    (apply shell/sh "git" "-C" (str repo-path) args)
+    (apply shell/sh "git" "-C" (str repo-path) (concat args shell-opts))
     (catch InterruptedException e
       (.interrupt (Thread/currentThread))
       {:exit 1 :out "" :err (.getMessage e)})
@@ -294,7 +269,7 @@
    the store, most likely); that is returned as nil so the caller can fail
    closed rather than read an unanswered probe as a pass."
   [repo-path before after]
-  (let [r (git repo-path "merge-base" "--is-ancestor" (str before) (str after))]
+  (let [r (git repo-path [] "merge-base" "--is-ancestor" (str before) (str after))]
     (case (long (get r :exit 1))
       0 true
       1 false
@@ -312,7 +287,7 @@
    against `repo-path` and then canonicalized: `.` segments and symlinks
    have to collapse, or one checkout named two ways would look like two."
   [repo-path]
-  (let [r    (git repo-path "rev-parse" "--git-common-dir")
+  (let [r    (git repo-path [] "rev-parse" "--git-common-dir")
         path (str/trim (get r :out ""))]
     (if-not (and (zero? (long (get r :exit 1))) (seq path))
       (result/err :host-git-snapshot-failed
@@ -341,7 +316,7 @@
    No scope flag is passed, so a change to the user's global config counts
    like a change to the shared `.git/config`."
   [repo-path pattern scrub-value read-failed]
-  (let [r (git repo-path "config" "--null" "--get-regexp" pattern)]
+  (let [r (git repo-path (encoding/read-options) "config" "--null" "--get-regexp" pattern)]
     (case (long (get r :exit 1))
       0 (result/ok
          ;; Accumulated into vectors, not a plain map: git config is
@@ -369,7 +344,7 @@
 (defn ^{:stratum 1} remote-tracking-refs
   "Map of remote-tracking ref name to the SHA it points at."
   [repo-path]
-  (let [r (git repo-path "for-each-ref"
+  (let [r (git repo-path (encoding/read-options) "for-each-ref"
                (str "--format=%(refname)" field-separator "%(objectname)")
                remote-ref-namespace)]
     (if (zero? (long (get r :exit 1)))

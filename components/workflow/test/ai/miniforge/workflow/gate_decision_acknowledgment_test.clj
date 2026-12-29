@@ -9,7 +9,8 @@
             [ai.miniforge.workflow.execution-transition :as transition]
             [ai.miniforge.workflow.gate-decision-test-support :as support]
             [ai.miniforge.workflow.phase-event-test-support :as journal]
-            [clojure.test :refer [deftest is testing]]))
+            [clojure.test :refer [deftest is]])
+  (:import (java.util.concurrent CountDownLatch)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -18,6 +19,40 @@
 
 (defn- ^{:stratum 0} throwing [thrown & _args]
   (throw thrown))
+
+(def ^{:stratum 0} ^:private step-and-flag support/step-and-flag)
+
+(def ^{:stratum 0} ^:private interrupt-then support/interrupt-then)
+
+(def ^{:stratum 0} ^:private refusal-data support/refusal-data)
+
+(def ^{:stratum 0} ^:private assert-refused support/assert-refused)
+
+(defn- ^{:stratum 0} interrupt-on-decision!
+  "A durable sink's write: when the event is the gate decision, it interrupts
+   the thread and succeeds, as the file sink does with an interrupt that
+   arrives before it takes the flag or after its last channel call."
+  [event]
+  (when (= :gate/decision (:event/type event))
+    (.interrupt (Thread/currentThread))))
+
+(defn- ^{:stratum 0} interrupt-and-fail-on-decision!
+  "A durable sink's write: when the event is the gate decision, it interrupts
+   the thread and fails, as the file sink does with an interrupt that arrives
+   during its channel calls."
+  [event]
+  (when (= :gate/decision (:event/type event))
+    (.interrupt (Thread/currentThread))
+    (throw (ex-info "fixture write failed" {}))))
+
+(defn- ^{:stratum 0} await-on-decision!
+  "A subscriber that makes an interruptible blocking call on the gate
+   decision: it awaits a latch that is already open. The call returns at
+   once, unless the thread is interrupted; then it throws and clears the
+   flag."
+  [event]
+  (when (= :gate/decision (:event/type event))
+    (.await (CountDownLatch. 0))))
 
 (defn- ^{:stratum 0} other-envelope [_stream event]
   (assoc event :envelope/id (random-uuid)))
@@ -31,19 +66,6 @@
    handlers did before they read the gate outcome."
   [ctx]
   (assoc-in ctx [:phase :status] :completed))
-
-(defn- ^{:stratum 0} assert-refused [[result calls] scenario]
-  (let [error (last (:execution/errors result))
-        recorded (get-in result [:execution/phase-results :review])]
-    (testing scenario
-      (is (= :failed (:execution/status result)))
-      (is (empty? calls) "neither the DAG handoff nor the machine transition ran")
-      (is (= :gate-decision (:boundary error)))
-      (is (= :review (:phase error)))
-      (is (anomaly/any-anomaly? (:anomaly error)))
-      (is (= :failed (:status recorded)) "recorded failed, so a resume re-runs the phase")
-      (is (= support/output (get-in recorded [:result :output])) "phase output kept")
-      (is (some #(= :gate/decision-unacknowledged (:code %)) (:phase/gate-errors recorded))))))
 
 (deftest ^{:stratum 0} unacknowledged-plan-never-reaches-the-dag-executor
   (let [[result calls] (support/execute (support/interceptor [:review-approved])
@@ -80,11 +102,33 @@
 (deftest ^{:stratum 1} interrupted-publication-refuses-and-restores-the-interrupt
   (let [[step-result interrupted?]
         (with-redefs [events/publish-persisted! (partial throwing (InterruptedException.))]
-          (let [step-result (gated-step [:review-approved] (support/context (support/legacy-stream)))]
-            ;; Read and clear before any assertion: clojure.test can consume the flag.
-            [step-result (Thread/interrupted)]))]
+          (step-and-flag (partial gated-step [:review-approved] (support/context (support/legacy-stream)))))]
     (is interrupted?)
     (assert-refused step-result "interrupted publication")))
+
+(deftest ^{:stratum 1} interrupt-during-publication-refuses
+  (let [stream (events/create-event-stream {:sinks [(events/durable-sink interrupt-on-decision!)]})
+        [step-result interrupted?] (step-and-flag (partial gated-step [:review-approved] (support/context stream)))]
+    (is interrupted?)
+    (is (= 1 (count (support/decisions stream))) "the decision was published and written")
+    (is (= :interrupted (:gate/publication-reason (refusal-data step-result))))
+    (assert-refused step-result "interrupt during publication")))
+
+(deftest ^{:stratum 1} failed-write-on-an-interrupt-keeps-its-reason
+  (let [stream (events/create-event-stream {:sinks [(events/durable-sink interrupt-and-fail-on-decision!)]})
+        [step-result interrupted?] (step-and-flag (partial gated-step [:review-approved] (support/context stream)))]
+    (is interrupted?)
+    (is (nil? (:gate/publication-reason (refusal-data step-result))) "not the :interrupted refusal")
+    (is (= :sink-write-failed (:publication/reason (refusal-data step-result))))
+    (assert-refused step-result "failed write on an interrupted thread")))
+
+(deftest ^{:stratum 1} interrupt-cleared-by-a-subscriber-still-refuses
+  (let [stream (events/create-event-stream {:sinks [(events/durable-sink interrupt-on-decision!)]})
+        _ (events/subscribe! stream :awaiter await-on-decision!)
+        [step-result interrupted?] (step-and-flag (partial gated-step [:review-approved] (support/context stream)))]
+    (is interrupted?)
+    (is (= :interrupted (:gate/publication-reason (refusal-data step-result))))
+    (assert-refused step-result "interrupt cleared by a subscriber")))
 
 (deftest ^{:stratum 1} fatal-publication-error-propagates
   (with-redefs [events/publish-persisted! (partial throwing (AssertionError. "fatal"))]
@@ -117,6 +161,15 @@
     (is (= :failed (:status recorded)) "no :leave left it :running")
     (is (= :phase/fail (transition/determine-phase-event {} recorded)))
     (is (= [:dag :transition] calls))))
+
+(deftest ^{:stratum 1} pending-interrupt-refuses-before-publication
+  (let [stream (support/legacy-stream)
+        step! (partial gated-step [:review-approved] (support/context stream))
+        [step-result interrupted?] (step-and-flag (partial interrupt-then step!))]
+    (is interrupted?)
+    (is (empty? (support/decisions stream)) "the decision is not published")
+    (is (= :interrupted (:gate/publication-reason (refusal-data step-result))))
+    (assert-refused step-result "pending interrupt")))
 
 ;------------------------------------------------------------------------------ Layer 2
 

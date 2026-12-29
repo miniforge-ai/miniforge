@@ -21,6 +21,7 @@
   (:require
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
    [ai.miniforge.dag-executor.result :as result]
+   [ai.miniforge.resource-cleanup.interface :as cleanup]
    [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -46,7 +47,9 @@
   [f]
   (let [task (future (try+ {::value (f)}
                            (catch Object _ {::thrown (:throwable &throw-context)})))]
-    (loop [interrupted? (Boolean/valueOf (Thread/interrupted))]
+    ;; `identity` boxes the flag: on the JVM `recur` cannot give a primitive
+    ;; local the boxed `true`, and under babashka `Boolean/valueOf` throws.
+    (loop [interrupted? (identity (Thread/interrupted))]
       (let [r (try+ (deref task)
                     (catch InterruptedException _ ::interrupted))]
         (if (= ::interrupted r)
@@ -103,7 +106,16 @@
    the deadline comes first decides: a body that finishes after the
    deadline hands its result to `abandon!` (one argument, run out of reach
    of the cancelling interrupt, which can still land after the body
-   returns: `without-interrupt`) to release what it acquired.
+   returns: `without-interrupt`) to release what it acquired. The body's
+   result is recorded as it finishes, so a caller that finds the body
+   finished takes the result from there and does not wait for the body's
+   thread again.
+
+   An interrupt of the calling thread while it waits ends the wait as the
+   deadline does: the body is cancelled, a result it still returns goes to
+   `abandon!`, as does one it returned just then, and the caller gets the
+   InterruptedException with its interrupt flag set again, with a throw of
+   that cancel or `abandon!` suppressed on it (`cleanup/after-failure!`).
 
    `timeout-ms` of `nil` or `<= 0` disables the timeout (tests that
    pre-mock the executor wholesale rely on this escape hatch).
@@ -115,19 +127,26 @@
      in `ExecutionException`; this fn captures the original throwable so
      callers receive explicit failure data instead of exception control
      flow.
-   - `future-cancel` only interrupts the worker thread; it does NOT
-     interrupt owned child processes now that runtime calls use
-     ProcessBuilder directly instead of `clojure.java.shell/sh`."
+   - `future-cancel` only interrupts the worker thread. A runtime
+     command the worker is waiting on stops then: the process runners
+     destroy its process tree when interrupted
+     (`process/run-runtime-timed`)."
   [timeout-ms body-fn abandon!]
   (if (or (nil? timeout-ms) (not (pos? timeout-ms)))
     (call-acquire-body body-fn)
     (let [state (atom :running)
           fut (future
                 (let [r (call-acquire-body body-fn)]
-                  (when-not (compare-and-set! state :running :finished)
+                  (when-not (compare-and-set! state :running {::ok r})
                     (without-interrupt #(abandon! r)))
                   {::ok r}))
-          deref-result (deref fut timeout-ms ::timeout)]
+          deref-result (try+ (deref fut timeout-ms ::timeout)
+                             (catch InterruptedException _
+                               (cleanup/after-failure!
+                                (:throwable &throw-context)
+                                #(if (compare-and-set! state :running :abandoned)
+                                   (future-cancel fut)
+                                   (without-interrupt (fn [] (abandon! (::ok @state))))))))]
       (cond
         (not= ::timeout deref-result)
         (::ok deref-result)
@@ -142,6 +161,7 @@
                       {:timeout-ms timeout-ms
                        :surface :acquire-environment!}))
 
-        ;; The body finished as the deadline fired: its result is the caller's.
+        ;; The body finished as the deadline fired: its result, recorded in
+        ;; `state`, is the caller's.
         :else
-        (::ok @fut)))))
+        (::ok @state)))))

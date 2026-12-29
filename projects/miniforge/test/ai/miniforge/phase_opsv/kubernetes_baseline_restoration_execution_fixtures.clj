@@ -24,21 +24,21 @@
 (defn ^{:stratum 0} stop! [status fixture]
   (let [report (phase/stop-supervised-runs! (:host/supervisor fixture) clock/now)]
     (is (true? (:stopped? report)))
-    (swap! (:host/context fixture) assoc :execution/status status)
+    ((:host/update-context! fixture) assoc :execution/status status)
     fixture))
 
 (defn ^{:stratum 0} safe-mode! [fixture]
-  (swap! (:host/context fixture) assoc-in [:execution/input :opsv/safe-mode?] true)
+  ((:host/update-context! fixture) assoc-in [:execution/input :opsv/safe-mode?] true)
   fixture)
 
 (defn ^{:stratum 0} deny-plan! [fixture]
-  (swap! (:host/context fixture) assoc-in
-         [:execution/opts :opsv/recovery-plan-admission :recovery/approved-plan-hashes] #{})
+  ((:host/update-context! fixture) assoc-in
+                                   [:execution/opts :opsv/recovery-plan-admission :recovery/approved-plan-hashes] #{})
   fixture)
 
 (defn ^{:stratum 0} deny-effect! [fixture]
-  (swap! (:host/context fixture) assoc-in
-         [:execution/opts :opsv/governance :policy/context :opsv/recovery-effect-operations] #{})
+  ((:host/update-context! fixture) assoc-in
+                                   [:execution/opts :opsv/governance :policy/context :opsv/recovery-effect-operations] #{})
   fixture)
 
 (defn- ^{:stratum 0} capture-issuance! [captured issue! directory request now]
@@ -49,9 +49,9 @@
   (let [digest (get-in fixture [:prepared :recovery/hash])
         id (phase/recovery-effect-id digest :restore-baseline)
         request (assoc (:restoration/request fixture) :effect/id id)]
-    (swap! (:host/context fixture) update :execution/opts dissoc :opsv/experiment-execution)
-    (swap! (:host/context fixture) assoc-in
-           [:execution/opts :opsv/governance :policy/context :opsv/recovery-effect-operations] #{:restore-baseline})
+    (forward/disabled fixture)
+    ((:host/update-context! fixture) assoc-in
+                                     [:execution/opts :opsv/governance :policy/context :opsv/recovery-effect-operations] #{:restore-baseline})
     (f (assoc fixture :request request :host/routes (:restoration/routes fixture)))))
 
 ;------------------------------------------------------------------------------ Layer 1

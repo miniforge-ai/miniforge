@@ -300,12 +300,12 @@
           ;; Evidence detail: /api/evidence/<workflow-id>
           (and (.startsWith uri "/api/evidence/")
                (not= uri "/api/evidence/list"))
-          (let [workflow-id (subs uri 15)]
+          (let [workflow-id (subs uri (count "/api/evidence/"))]
             (handlers/handle-api-evidence-detail state workflow-id))
 
           ;; Artifact endpoints: /api/artifacts/<id> and /api/artifacts/<id>/provenance
           (.startsWith uri "/api/artifacts/")
-          (let [rest-uri (subs uri 16)
+          (let [rest-uri (subs uri (count "/api/artifacts/"))
                 [artifact-id segment] (str/split rest-uri #"/" 2)]
             (case segment
               "provenance" (handlers/handle-api-artifact-provenance state artifact-id)
@@ -323,13 +323,13 @@
                (.endsWith uri "/annotate")
                (= (:request-method req) :post))
           (let [;; /api/listeners/<id>/annotate
-                rest-uri (subs uri 16)
+                rest-uri (subs uri (count "/api/listeners/"))
                 listener-id (first (str/split rest-uri #"/" 2))]
             (handlers/handle-api-listener-annotate state listener-id (slurp (:body req))))
 
           (and (.startsWith uri "/api/listeners/")
                (= (:request-method req) :delete))
-          (let [listener-id (subs uri 16)]
+          (let [listener-id (subs uri (count "/api/listeners/"))]
             (handlers/handle-api-listener-deregister state listener-id))
 
           (and (= uri "/api/train/action") (= (:request-method req) :post))
@@ -363,13 +363,13 @@
           (and (.startsWith uri "/api/approvals/")
                (.endsWith uri "/sign")
                (= (:request-method req) :post))
-          (let [rest-uri (subs uri 16)
+          (let [rest-uri (subs uri (count "/api/approvals/"))
                 approval-id (first (str/split rest-uri #"/" 2))]
             (handlers/handle-api-approval-sign state approval-id (slurp (:body req))))
 
           (and (.startsWith uri "/api/approvals/")
                (= (:request-method req) :get))
-          (let [approval-id (subs uri 16)]
+          (let [approval-id (subs uri (count "/api/approvals/"))]
             (handlers/handle-api-approval-get state approval-id))
 
           (.startsWith uri "/api/workflow/")

@@ -80,6 +80,17 @@
     (and (:docker registry-config) (seq runtime-config))
     (update :docker merge runtime-config)))
 
+(defn ^{:stratum 0} with-probe-deadline
+  "Give the registry's :docker and :kubernetes slots DEADLINE-MS, a
+   governed run's deadline or nil, so the probes that pick and check its
+   capsule executor end by then (N11 §2.2)."
+  [registry-config deadline-ms]
+  (reduce (fn [config slot]
+            (cond-> config
+              (and deadline-ms (get config slot)) (assoc-in [slot :deadline-ms] deadline-ms)))
+          registry-config
+          [:docker :kubernetes]))
+
 (defn ^{:stratum 0} select-capsule-executor
   "Select executor for mode; rejects worktree fallback in governed mode (N11 §7.4)."
   [registry mode {:keys [select-exec executor-type]}]
@@ -192,6 +203,19 @@
       (some #(= :no-secrets (:gate %)) (:phase/gate-failures result)) :secrets-detected
       (seq (:phase/gate-errors result)) :gate-denied)))
 
+(defn ^{:stratum 0} refuse-non-executor!
+  "Throw an :anomalies/incorrect anomaly when a run is handed an
+   `executor` that is not a TaskExecutor. Every phase boundary persists
+   through it, and a value that is not one throws there; the persist's
+   catch would log that as a warning and leave the phase unpersisted, while
+   the run went on to complete."
+  [workflow-id executor]
+  (when (and (some? executor) (not (satisfies? dag/TaskExecutor executor)))
+    (response/throw-anomaly! :anomalies/incorrect
+                             (messages/t :env/not-an-executor {:workflow-id (str workflow-id)
+                                                               :executor (pr-str (type executor))})
+                             {:workflow/id workflow-id :executor/type (type executor)})))
+
 (defn ^{:stratum 0} refuse-local-when-governed-required!
   "Throw an :anomalies/forbidden anomaly when the user config requires
    governed execution (read strictly, see
@@ -225,6 +249,17 @@
                              {:workflow/id workflow-id
                               :execution-mode execution-mode
                               :config/key [:llm :codex :network-access?]})))
+
+(def ^{:stratum 0} ^:private environment-options
+  "Run options that need an execution environment, each with the test for
+   a value that needs one."
+  [[:execution-mode #{:governed}]
+   [:executor some?]
+   [:environment-id some?]
+   [:worktree-path some?]
+   [:sandbox-workdir some?]
+   [:resume-workspace some?]
+   [:expected-start-commit some?]])
 
 (defn- ^{:stratum 0} pin-checkpoint-commit!
   "For a CHECKPOINT that recorded its commit, the result of putting its
@@ -283,12 +318,57 @@
    acquisition returns."
   [environment]
   (try+ (boundary/head-sha (:worktree-path environment))
-    (catch Object _
-      (cleanup/after-failure!
-       (:throwable &throw-context)
-       #(boundary/release! (:executor environment) (:environment-id environment))))))
+        (catch Object _
+          (cleanup/after-failure!
+           (:throwable &throw-context)
+           #(boundary/release! (:executor environment) (:environment-id environment))))))
+
+(defn- ^{:stratum 0} release-acquired!
+  "Release ENVIRONMENT, and the host worktree a governed capsule holds."
+  [environment]
+  (cleanup/finish!
+   #(boundary/release! (:executor environment) (:environment-id environment))
+   #(boundary/release! (:worktree-executor environment) (:worktree-environment-id environment))))
+
+(defn ^{:stratum 0} track-pushed
+  "PHASE-CTX with :execution/pushed-sha set to the commit the boundary
+   persist that returned RESULT put on the remote branch: the one it
+   pushed, or HEAD when it found the branch already there (`:on-remote?`).
+   A persist that committed without pushing, was skipped or failed leaves
+   the last one as it was."
+  [result phase-ctx]
+  (let [{:keys [pushed? on-remote? commit-sha]} (when (and (some? result) (dag/ok? result))
+                                                  (dag/unwrap result))]
+    (cond-> phase-ctx
+      (and (or pushed? on-remote?) (seq commit-sha)) (assoc :execution/pushed-sha commit-sha))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} warn-acquired-egress!
+  "Warn about governed ENVIRONMENT's egress (`notifications/warn-open-egress!`).
+   When the warning throws, as its publication does on an interrupt,
+   ENVIRONMENT and its host worktree are released before the cause
+   propagates: the runner installs its own cleanup only after acquisition
+   returns."
+  [event-stream run-id environment]
+  (try+ (notifications/warn-open-egress! env-logger event-stream run-id environment)
+        (catch Object _
+          (cleanup/after-failure! (:throwable &throw-context) (partial release-acquired! environment)))))
+
+(defn ^{:stratum 1} refuse-skipped-environment-conflict!
+  "Throw an :anomalies/incorrect anomaly when OPTS skip the execution
+   environment (`:skip-environment?`) and also carry an option that needs
+   one (`environment-options`): a governed run, an executor, environment or
+   workspace path the caller supplied, a workspace to restore or a start
+   commit to check. Running would ignore one of the two, or hand phases a
+   workspace whose work is never persisted."
+  [workflow-id opts]
+  (when-let [option (when (:skip-environment? opts)
+                      (some (fn [[k needs?]] (when (needs? (get opts k)) k)) environment-options))]
+    (response/throw-anomaly! :anomalies/incorrect
+                             (messages/t :env/skip-conflict {:workflow-id (str workflow-id)
+                                                             :option (str option)})
+                             {:workflow/id workflow-id :option option})))
 
 (defn- ^{:stratum 1} started-at-checkpoint
   "ENVIRONMENT when its worktree's HEAD is the commit its CHECKPOINT was
@@ -401,6 +481,7 @@
         ;; requires a worktree.
         skip     (cond
                    (= :secrets-detected denial) :secrets-detected
+                   (get-in context [:execution/opts :skip-environment?]) :environment-skipped
                    (nil? executor) :no-executor
                    (nil? env-id) :no-environment-id
                    (not (or (= :governed mode) workdir)) :no-worktree
@@ -412,12 +493,14 @@
       ;; A skipped persist is a silent loss of work unless it is said out
       ;; loud: trap-bench series 4/5 read an allowed implement whose fix
       ;; was never on the task branch, with nothing in the log or events.
-      (do (log/warn env-logger :workflow :workflow/persist-skipped
-                    {:message (messages/t :env/persist-skipped
-                                          {:phase (name phase) :reason (name skip)})
-                     :data {:phase phase :reason skip :mode mode
-                            :environment-id? (some? env-id)
-                            :worktree? (some? workdir)}})
+      ;; A run that skipped its environment has no workspace to lose.
+      (do ((if (= :environment-skipped skip) log/info log/warn)
+           env-logger :workflow :workflow/persist-skipped
+           {:message (messages/t :env/persist-skipped
+                                 {:phase (name phase) :reason (name skip)})
+            :data {:phase phase :reason skip :mode mode
+                   :environment-id? (some? env-id)
+                   :worktree? (some? workdir)}})
           nil)
       (try
         (let [;; Unscanned work is committed but held back from the remote
@@ -477,6 +560,37 @@
     (dissoc phase-ctx :execution/unpersisted-phases)
     (update phase-ctx :execution/unpersisted-phases (fnil conj #{}) (boundary-phase context))))
 
+(defn ^{:stratum 1} track-unpublished
+  "PHASE-CTX noting the phase CONTEXT ran, as :execution/unpublished-phases,
+   when the boundary persist that returned RESULT did not put its work on
+   the remote: it was skipped, failed or threw, or held HEAD back
+   (`:pushed? false`). A persist that pushed, or found the remote branch at
+   HEAD (`:on-remote?`), clears them, since every earlier commit is in
+   HEAD. Two leave them as they were: nothing to do reported without
+   asking a remote (the local tier's), and a held persist whose HEAD is
+   the commit this run last put on the branch (:execution/pushed-sha). A
+   held persist that committed has a new HEAD, so only one with nothing
+   to commit can match; it adds no work."
+  [context result phase-ctx]
+  (let [{:keys [pushed? on-remote? no-changes? commit-sha]} (when (and (some? result) (dag/ok? result))
+                                                              (dag/unwrap result))]
+    (cond
+      (or (true? pushed?) (true? on-remote?)) (dissoc phase-ctx :execution/unpublished-phases)
+      (or (true? no-changes?)
+          (and (some? commit-sha) (= commit-sha (:execution/pushed-sha phase-ctx)))) phase-ctx
+      :else (update phase-ctx :execution/unpublished-phases (fnil conj #{}) (boundary-phase context)))))
+
+(defn ^{:stratum 1} warn-pre-acquired-egress!
+  "Warn about the egress of a governed capsule its caller acquired before
+   the run, as `mf run --sandbox` does: `opts` carries its :executor,
+   :environment-id and :environment-metadata. A capsule whose metadata does
+   not report its egress is warned about as not confirmed restricted
+   (`notifications/warn-open-egress!`). Nothing for a local run."
+  [opts]
+  (when (= :governed (:execution-mode opts))
+    (notifications/warn-open-egress! env-logger (:event-stream opts) (:workflow-id opts)
+                                     (select-keys opts [:environment-id :environment-metadata]))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 ;; Full acquisition and release
@@ -495,23 +609,39 @@
    commit. A worktree that does not start at the pinned commit
    (`start-mismatch`) is released and throws the same anomaly.
 
+   A governed capsule whose egress is open is warned about once it is
+   acquired (`notifications/warn-open-egress!`): on the environment log,
+   and as an event for run `run-id` on `event-stream`. A warning that
+   throws releases the capsule and its host worktree first
+   (`warn-acquired-egress!`).
+
    `runner-preparation/acquire-environment`, its only caller, runs
    `refuse-local-when-governed-required!` first."
   [workflow-id {:keys [repo-url branch repo-path execution-mode executor-config
-                       runtime-config resume-workspace]}]
+                       runtime-config resume-workspace deadline-ms event-stream run-id]}]
   (let [mode (get {:governed :governed} execution-mode :local)
         acquired
         (try+
           (let [fns      (dag-executor-fns)
-                config   (with-runtime-config (registry-config-for-mode mode executor-config)
-                                              runtime-config)
+                config   (-> (registry-config-for-mode mode executor-config)
+                             (with-runtime-config runtime-config)
+                             (with-probe-deadline (when (= :governed mode) deadline-ms)))
                 registry ((:create-registry fns) config)
                 executor (select-capsule-executor registry mode fns)
                 branch   (or (:branch resume-workspace) branch)
                 env-config (cond-> {}
                              repo-url (assoc :repo-url repo-url)
                              branch   (assoc :branch branch)
-                             repo-path (assoc :repo-path repo-path))]
+                             repo-path (assoc :repo-path repo-path)
+                             ;; The run's deadline, when it has one (N11
+                             ;; §2.2). A capsule's executor gives it the
+                             ;; time left at launch, so it stops itself by
+                             ;; then. A local run has one only when its
+                             ;; caller gave it one, as a parent run does
+                             ;; its child, and its worktree executor gets
+                             ;; it too.
+                             deadline-ms
+                             (assoc :deadline-ms deadline-ms))]
             (when-let [a (check-executor-for-mode
                           executor mode
                           (when-not executor (runtime-selection-failure registry fns)))]
@@ -549,6 +679,8 @@
       (response/throw-anomaly! :anomalies.executor/acquisition-failed
                                (:anomaly/message acquired)
                                (:anomaly/data acquired)))
+    (when (= :governed mode)
+      (warn-acquired-egress! event-stream run-id acquired))
     acquired))
 
 (comment ::workflow-environment-lifetime)

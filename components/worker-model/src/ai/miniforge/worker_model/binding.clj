@@ -40,13 +40,16 @@
       (:worker/environment-uid binding) (:worker/lease-generation binding)]))
 
 (defn ^{:stratum 0} proposal [profile authenticated input]
-  {:model/profile profile
-   :model/audience (:model/audience authenticated)
-   :model/invocation-grant-id (:model/invocation-grant-id authenticated)
-   :model/binding (:model/binding authenticated)
-   :model/input-sha256 (hash/content-hash input)})
+  (merge (select-keys authenticated [:model/audience :model/invocation-grant-id :model/binding :model/context-sha256])
+         {:model/profile profile :model/input-sha256 (hash/content-hash input)}))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} retained-effect-conflict [record]
+  (when (#{:committing :unknown-outcome :succeeded :failed :reconciled} (:effect/state record))
+    (anomaly/sub-anomaly :conflict :anomalies.worker-model/model-refused
+                         (t :anomalies.worker-model/model-refused)
+                         (select-keys record [:effect/id :effect/state]))))
 
 (defn ^{:stratum 1} refused [type reason]
   (anomaly/sub-anomaly type reason (t reason) {}))

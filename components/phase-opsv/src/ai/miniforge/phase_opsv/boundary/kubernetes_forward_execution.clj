@@ -24,7 +24,9 @@
 
 (defn- ^{:stratum 0} commit-prepared! [kind runtime input prepared now]
   (anomaly/let-ok [issued ((:issue kind) runtime prepared now)]
-    (result/complete! runtime input issued now (partial transaction/execute! kind runtime prepared input issued now))))
+    (let [transact! (partial transaction/execute! kind runtime prepared input issued now)
+          execute! (if-let [track (:track-transaction kind)] (partial track runtime transact!) transact!)]
+      (result/complete! runtime input issued now execute!))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -53,8 +55,8 @@
       (let [failures (cleanup-failures (:throwable &throw-context))]
         (result/fence! runtime input)
         (anomaly/exception-anomaly :unavailable (msg/ts :experiment/native-start-unconfirmed)
-          {:effect/id ((:effect-id kind) input)
-           :grant/cleanup-failures failures} (:throwable &throw-context))))))
+                                   {:effect/id ((:effect-id kind) input)
+                                    :grant/cleanup-failures failures} (:throwable &throw-context))))))
 
 (comment
   (execute-forward! {} {} {}))

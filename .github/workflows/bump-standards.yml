@@ -1,11 +1,11 @@
 # Triggered by miniforge-ai/miniforge-standards push to main via repository_dispatch.
 # Updates the standards submodule and recompiles the policy pack.
 #
-# The PR is pushed and opened with a GitHub App token (HOMEBREW_APP_ID /
-# HOMEBREW_APP_PRIVATE_KEY, shared with release.yml), not GITHUB_TOKEN: this
-# repo does not let GITHUB_TOKEN open pull requests, and a PR opened by
-# GITHUB_TOKEN would not trigger the pull_request workflows its required
-# checks come from.
+# The PR is pushed and opened with a token from the ci-bot-write GitHub App
+# (CI_BOT_WRITE_APPID / CI_BOT_WRITE_PEM), not GITHUB_TOKEN: this repo does
+# not let GITHUB_TOKEN open pull requests, and a PR opened by GITHUB_TOKEN
+# would not trigger the pull_request workflows its required checks come from.
+# The token covers this repo only, with contents and pull request write.
 
 name: Bump Standards
 
@@ -26,43 +26,47 @@ jobs:
   bump:
     name: Bump standards submodule and recompile policy pack
     runs-on: ubuntu-latest
+    # Runs share one branch, so a newer run cancels an older one. Set on this
+    # job, not the workflow, so the alert job is never cancelled with it.
+    concurrency:
+      group: bump-standards
+      cancel-in-progress: true
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
+          ref: main
           submodules: recursive
           fetch-depth: 0
           token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Set up Java
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Install Clojure
-        uses: DeLaGuardo/setup-clojure@12.5
-        with:
-          cli: latest
-          bb: latest
+      # Exact toolchain versions live in .github/tool-versions.json.
+      - name: Read pinned tool versions
+        id: tools
+        run: jq -r 'to_entries[] | "\(.key)=\(.value)"' .github/tool-versions.json >> "$GITHUB_OUTPUT"
 
-      - name: Cache Clojure dependencies
-        uses: actions/cache@v4
+      - name: Install Clojure
+        uses: DeLaGuardo/setup-clojure@904f30e4c15ed93873427f018aac3de830a2f04a # 13.8.0
         with:
-          path: |
-            ~/.m2/repository
-            ~/.gitlibs
-          key: clojure-${{ runner.os }}-${{ hashFiles('deps.edn', '**/deps.edn') }}
-          restore-keys: |
-            clojure-${{ runner.os }}-
+          cli: ${{ steps.tools.outputs.clojure-cli }}
+          bb: ${{ steps.tools.outputs.babashka }}
+          # This job makes a token that can write, so it downloads its tools
+          # and libraries instead of restoring them from a cache.
+          invalidate-cache: true
 
       - name: Update standards submodule
         env:
-          # repository_dispatch from miniforge-standards carries the pushed
-          # commit in client_payload.sha; workflow_dispatch takes the `sha`
-          # input. Blank means latest main.
-          REQUESTED_SHA: ${{ github.event.client_payload.sha || inputs.sha }}
+          # Only workflow_dispatch sets this. Blank means latest main, which is
+          # what repository_dispatch takes: rerunning an old event must not move
+          # the shared branch back to that event's commit.
+          REQUESTED_SHA: ${{ inputs.sha }}
         run: |
           set -euo pipefail
           git -C standards/miniforge fetch origin
@@ -96,18 +100,23 @@ jobs:
 
       - name: Generate GitHub App token
         id: app-token
-        uses: actions/create-github-app-token@d72941d797fd3113feb6b93fd0dec494b13a2547 # v1.12.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
-          app-id: ${{ secrets.HOMEBREW_APP_ID }}
-          private-key: ${{ secrets.HOMEBREW_APP_PRIVATE_KEY }}
+          client-id: ${{ secrets.CI_BOT_WRITE_APPID }}
+          private-key: ${{ secrets.CI_BOT_WRITE_PEM }}
           owner: miniforge-ai
           repositories: miniforge
+          permission-contents: write
+          permission-pull-requests: write
 
       - name: Open pull request
-        uses: peter-evans/create-pull-request@22a9089034f40e5a961c8808d113e2c98fb63676 # v7
+        uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8.1.4
         with:
           token: ${{ steps.app-token.outputs.token }}
-          branch: auto/bump-standards-${{ env.NEW_SHA }}
+          base: main
+          # One branch for every run, so a later standards push updates the open
+          # pull request instead of opening another beside it.
+          branch: auto/bump-standards
           commit-message: |
             chore(standards): bump standards/miniforge to ${{ env.NEW_SHA }}
 

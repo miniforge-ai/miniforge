@@ -30,7 +30,8 @@
     "Failure reasons inside `env`, empty when the worker can run there.")
   (start! [worker env submission]
     "Launch the attempt without waiting for it to end. Returns
-     `{:native/id s-or-nil :native/process-ref s}` or an anomaly.")
+     `{:native/id s-or-nil :native/process-ref s}` with the hosted credential
+     digest when a credential was supplied, or an anomaly.")
   (recover [worker env submission turn text]
     "After a start (`turn` 1) or a steer failed with `:call/may-still-run?`:
      the native references of what it launched as `turn`, nil when it

@@ -26,9 +26,9 @@
 (def ^{:stratum 1} Deployment
   [:and
    (native-resource "apps/v1" "Deployment"
-     (mu/merge IdentityMetadata
-       [:map ["name" names/ResourceName] ["namespace" names/NamespaceName]
-        ["resourceVersion" schema/NonBlankString]]))
+                    (mu/merge IdentityMetadata
+                              [:map ["name" names/ResourceName] ["namespace" names/NamespaceName]
+                               ["resourceVersion" schema/NonBlankString]]))
    [:map ["spec" [:map ["replicas" replica/Count]]]]])
 
 ;------------------------------------------------------------------------------ Layer 2

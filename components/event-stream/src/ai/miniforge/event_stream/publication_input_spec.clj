@@ -4,6 +4,7 @@
 (ns ai.miniforge.event-stream.publication-input-spec
   "Sequence-free admission contracts for reconciled current-write profiles."
   (:require [ai.miniforge.event-stream.chain-spec :as chain]
+            [ai.miniforge.event-stream.full-stop-draft-spec :as full-stop]
             [ai.miniforge.event-stream.gate-draft-spec :as gate]
             [ai.miniforge.event-stream.heartbeat-draft-spec :as heartbeat]
             [ai.miniforge.event-stream.opsv-draft-spec :as opsv]
@@ -48,7 +49,7 @@
   "Only these reconciled profiles are supported; no generic envelope fallback."
   [:and EnvelopeDraft
    [:or chain/Payload supervisory/InterventionPayload SpecDraft opsv/Draft workflow/Draft gate/Draft
-    recovery/Draft heartbeat/Draft]])
+    recovery/Draft heartbeat/Draft (full-stop/drafts EnvelopeDraft)]])
 
 (comment
   CurrentDraft)

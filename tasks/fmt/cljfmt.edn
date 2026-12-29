@@ -1,0 +1,4 @@
+;; Read in place of the workspace's bb.edn when cljfmt starts (`fmt/cljfmt`):
+;; cljfmt needs nothing of the workspace. Every `bb fmt:clj` task, and so
+;; pre-commit and CI, runs this release.
+{:deps {dev.weavejester/cljfmt {:mvn/version "0.16.6"}}}

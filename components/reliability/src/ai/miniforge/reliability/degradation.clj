@@ -54,35 +54,35 @@
      :degraded  → :nominal    on :budget-recovered
      :safe-mode → :nominal    on :operator-exit (requires justification)"
   (fsm/define-machine
-   {:fsm/id :degradation-mode
-    :fsm/initial :nominal
-    :fsm/context {:entered-at nil
-                  :trigger nil
-                  :trigger-details nil
-                  :pre-autonomy-levels {}
-                  :queued-workflow-ids []}
-    :fsm/states
-    {:nominal   {:on {:budget-critical :degraded
-                      :dependency-degraded :degraded
-                      :dependency-unavailable :safe-mode
-                      :dependency-operator-action :safe-mode
-                      :emergency-stop :safe-mode
-                      :manual :safe-mode
-                      :unknown-failures :safe-mode}}
-     :degraded  {:on {:budget-exhausted :safe-mode
-                      :dependency-unavailable :safe-mode
-                      :dependency-operator-action :safe-mode
-                      :emergency-stop :safe-mode
-                      :manual :safe-mode
-                      :unknown-failures :safe-mode
-                      :budget-recovered :nominal}}
-     :safe-mode {:on {:operator-exit :nominal}}}}))
+    {:fsm/id :degradation-mode
+     :fsm/initial :nominal
+     :fsm/context {:entered-at nil
+                   :trigger nil
+                   :trigger-details nil
+                   :pre-autonomy-levels {}
+                   :queued-workflow-ids []}
+     :fsm/states
+     {:nominal   {:on {:budget-critical :degraded
+                       :dependency-degraded :degraded
+                       :dependency-unavailable :safe-mode
+                       :dependency-operator-action :safe-mode
+                       :emergency-stop :safe-mode
+                       :manual :safe-mode
+                       :unknown-failures :safe-mode}}
+      :degraded  {:on {:budget-exhausted :safe-mode
+                       :dependency-unavailable :safe-mode
+                       :dependency-operator-action :safe-mode
+                       :emergency-stop :safe-mode
+                       :manual :safe-mode
+                       :unknown-failures :safe-mode
+                       :budget-recovered :nominal}}
+      :safe-mode {:on {:operator-exit :nominal}}}}))
 
 ;; DegradationManager
 (defrecord ^{:stratum 0} DegradationManager
-  [fsm-state      ; atom wrapping FSM state
-   event-stream   ; event stream atom for emitting events
-   config])  ; data-driven degradation policy
+           [fsm-state      ; atom wrapping FSM state
+            event-stream   ; event stream atom for emitting events
+            config])  ; data-driven degradation policy
 
 (defn ^{:stratum 0} current-mode
   [manager]
@@ -96,7 +96,7 @@
     (stream/publish! stream (events/degradation-mode-changed stream old-mode new-mode (:message signal)))
     (when (and (= new-mode :safe-mode) (:safe-mode-trigger signal))
       (stream/publish! stream (events/safe-mode-entered stream (:safe-mode-trigger signal)
-                                                       (:safe-mode-details signal))))))
+                                                        (:safe-mode-details signal))))))
 
 (defn- ^{:stratum 0} applicable-signal [current budgets proposed]
   (case current
@@ -107,8 +107,8 @@
                                   (budget/critical-budget-exhausted? budgets))
                              (assoc :event :budget-exhausted))
                 :nominal (config/signal :nominal :budget-recovered
-                           (messages/t (if (seq budgets) :degradation/budget-recovered
-                                                         :degradation/dependency-recovered)))
+                                        (messages/t (if (seq budgets) :degradation/budget-recovered
+                                                        :degradation/dependency-recovered)))
                 nil)
     nil))
 
@@ -150,12 +150,12 @@
 (defn ^{:stratum 2} enter-safe-mode!
   [manager trigger details]
   (let [event-kw (case trigger
-                       :emergency-stop :emergency-stop
-                       :unknown-failures :unknown-failures
-                       :dependency-unavailable :dependency-unavailable
-                       :dependency-operator-action :dependency-operator-action
-                       :manual :manual
-                       :emergency-stop)]
+                   :emergency-stop :emergency-stop
+                   :unknown-failures :unknown-failures
+                   :dependency-unavailable :dependency-unavailable
+                   :dependency-operator-action :dependency-operator-action
+                   :manual :manual
+                   :emergency-stop)]
     (transition! manager
                  (config/signal :safe-mode event-kw (or details (name trigger))
                                 {:safe-mode-trigger trigger :safe-mode-details details}))))
@@ -177,7 +177,7 @@
       (locking state
         (when (= :safe-mode (current-mode manager))
           (let [message (messages/t :degradation/operator-exit-reason
-                                   {:principal principal :justification justification})
+                                    {:principal principal :justification justification})
                 new-mode (transition! manager (config/signal :nominal :operator-exit message))]
             (when-let [stream (:event-stream manager)]
               (stream/publish! stream (events/safe-mode-exited stream principal justification 0 0)))

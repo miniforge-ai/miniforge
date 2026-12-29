@@ -31,7 +31,7 @@
   (testing "SLO breaches produce signals"
     (let [signals (diag/extract-signals
                    {:slo-checks [{:breached? true :sli/name :SLI-1
-                                   :slo/target 0.85 :slo/actual 0.70 :slo/tier :standard}]})]
+                                  :slo/target 0.85 :slo/actual 0.70 :slo/tier :standard}]})]
       (is (= 1 (count signals)))
       (is (= :slo-breach (:signal/type (first signals))))
       (is (= :high (:signal/severity (first signals))))))
@@ -39,13 +39,13 @@
   (testing "critical tier breaches are critical severity"
     (let [signals (diag/extract-signals
                    {:slo-checks [{:breached? true :sli/name :SLI-1
-                                   :slo/target 0.95 :slo/actual 0.80 :slo/tier :critical}]})]
+                                  :slo/target 0.95 :slo/actual 0.80 :slo/tier :critical}]})]
       (is (= :critical (:signal/severity (first signals))))))
 
   (testing "non-breached SLOs produce no signals"
     (let [signals (diag/extract-signals
                    {:slo-checks [{:breached? false :sli/name :SLI-1
-                                   :slo/target 0.85 :slo/actual 0.90}]})]
+                                  :slo/target 0.85 :slo/actual 0.90}]})]
       (is (empty? signals)))))
 
 (deftest extract-failure-pattern-signals-test
@@ -103,10 +103,10 @@
 (deftest diagnose-test
   (testing "produces hypotheses from correlations"
     (let [corrs [{:correlation/signals [{:signal/type :recurring-failure
-                                          :signal/evidence {:failure-class :failure.class/timeout :count 5}}]
-                   :correlation/type :failure-pattern
-                   :correlation/confidence 0.6
-                   :correlation/hypothesis "Recurring timeouts"}]
+                                         :signal/evidence {:failure-class :failure.class/timeout :count 5}}]
+                  :correlation/type :failure-pattern
+                  :correlation/confidence 0.6
+                  :correlation/hypothesis "Recurring timeouts"}]
           diagnoses (diag/diagnose corrs)]
       (is (= 1 (count diagnoses)))
       (is (uuid? (:diagnosis/id (first diagnoses))))
@@ -119,9 +119,9 @@
   (testing "full pipeline produces expected structure"
     (let [result (diag/run-diagnosis
                   {:slo-checks [{:breached? true :sli/name :SLI-1
-                                  :slo/target 0.85 :slo/actual 0.70 :slo/tier :standard}]
+                                 :slo/target 0.85 :slo/actual 0.70 :slo/tier :standard}]
                    :failure-events (repeat 5 {:failure/class :failure.class/timeout
-                                               :timestamp now})})]
+                                              :timestamp now})})]
       (is (vector? (:signals result)))
       (is (vector? (:correlations result)))
       (is (vector? (:diagnoses result)))

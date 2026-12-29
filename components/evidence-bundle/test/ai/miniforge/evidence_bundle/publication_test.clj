@@ -15,8 +15,8 @@
 (defn- ^{:stratum 0} sealed-bundle []
   (let [at #inst "2026-09-30T00:00:00Z"
         bundle (assoc f/base-bundle :evidence-bundle/id f/canonical-bundle-id
-                                    :compliance/sensitive-data false :compliance/pii-handling :none
-                                    :evidence/sealed-at at :compliance/created-at at)]
+                      :compliance/sensitive-data false :compliance/pii-handling :none
+                      :evidence/sealed-at at :compliance/created-at at)]
     (assoc bundle :evidence/content-hash (evidence/content-hash bundle))))
 
 (defn- ^{:stratum 0} export! [bundle file]
@@ -82,12 +82,12 @@
         file (java.io.File/createTempFile "evidence-compliance-" ".edn")]
     (try
       (doseq [overrides (concat (map declared-ssn [:none :redacted :encrypted])
-                               [{:test/text "AKIAIOSFODNN7EXAMPLE"}
-                                {:test/text (redaction/marker) :compliance/sensitive-data false
-                                 :compliance/pii-handling :none}
-                                {:test/text "000-00-0000"}
-                                {:compliance/sensitive-data true :evidence/contains-pii? true
-                                 :compliance/sensitive-findings [{:finding/type :payment-card}]}])]
+                                [{:test/text "AKIAIOSFODNN7EXAMPLE"}
+                                 {:test/text (redaction/marker) :compliance/sensitive-data false
+                                  :compliance/pii-handling :none}
+                                 {:test/text "000-00-0000"}
+                                 {:compliance/sensitive-data true :evidence/contains-pii? true
+                                  :compliance/sensitive-findings [{:finding/type :payment-card}]}])]
         (let [bundle (rehash-with sealed overrides)
               report (evidence/validate-published-bundle bundle)]
           (is (:valid? (evidence/validate-canonical-bundle bundle)))

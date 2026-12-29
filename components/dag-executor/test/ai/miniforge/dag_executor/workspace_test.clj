@@ -38,6 +38,28 @@
 
 (def ^{:stratum 0} ^:private head-sha "abc123def456")
 
+(deftest ^{:stratum 0} ls-remote-sha-test
+  (testing "exact match returns SHA"
+    (is (= "abc123" (sut/ls-remote-sha "abc123\trefs/heads/main\n" "main"))))
+  (testing "decoy line before real line returns real line's SHA"
+    (is (= "real99" (sut/ls-remote-sha
+                     (str "decoy1\trefs/heads/x/refs/heads/main\n"
+                          "real99\trefs/heads/main\n")
+                     "main"))))
+  (testing "decoy only (no exact match) returns nil"
+    (is (nil? (sut/ls-remote-sha "decoy1\trefs/heads/x/refs/heads/main\n" "main"))))
+  (testing "an exact line with an empty sha is skipped"
+    (is (nil? (sut/ls-remote-sha "\trefs/heads/main\n" "main")))
+    (is (= "real99" (sut/ls-remote-sha "\trefs/heads/main\nreal99\trefs/heads/main\n" "main"))))
+  (testing "empty or nil output returns nil"
+    (is (nil? (sut/ls-remote-sha "" "main")))
+    (is (nil? (sut/ls-remote-sha nil "main"))))
+  (testing "multi-line with no matching ref returns nil"
+    (is (nil? (sut/ls-remote-sha
+               (str "abc\trefs/heads/other\n"
+                    "def\trefs/heads/another\n")
+               "main")))))
+
 (deftest ^{:stratum 0} git-restore!-catches-exec-exceptions-test
   (testing "An exception from exec-fn is caught and turned into a :restore-failed result/err"
     (let [boom-exec-fn (fn [_cmd] (throw (Exception. "fetch refused")))
@@ -257,8 +279,9 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 ;; git-persist!
-(deftest ^{:stratum 2} git-persist!-no-changes-test
-  (testing "Empty `git status --porcelain` and the branch already at HEAD ⇒ no commit, no push, :no-changes? true"
+(deftest ^{:stratum 2} test-a-clean-persist-with-the-branch-at-head-is-on-the-remote
+  (testing "given a clean worktree and the remote branch at HEAD → no commit
+            and no push; :no-changes? and :on-remote?, with HEAD"
     (let [[exec-fn calls] (recording-exec-fn
                            {"git status"    (shell-result "")
                             "git ls-remote" (shell-result (str head-sha "\trefs/heads/task/foo\n"))
@@ -268,7 +291,8 @@
       (let [data (result/unwrap r)]
         (is (false? (:persisted? data)))
         (is (true?  (:no-changes? data)))
-        (is (nil?   (:commit-sha data)))
+        (is (true?  (:on-remote? data)))
+        (is (= head-sha (:commit-sha data)))
         (is (= "task/foo" (:branch data))))
       ;; git add was attempted, but commit/push were not.
       (is (some #(cmd-has? % "git add -A") @calls))
@@ -378,7 +402,7 @@
       (is (= {:persisted? true :pushed? false :commit-sha head-sha :branch "task/x"}
              (result/unwrap r)))
       (is (some #(cmd-has? % "commit") @calls))
-      (is (not-any? #(cmd-has? % "push") @calls))))
+      (is (not-any? #(cmd-has? % "push") @calls) "no push, and no ls-remote: a held commit with changes asks nothing")))
   (testing "the default still pushes"
     (let [[exec-fn calls] (recording-exec-fn
                            {"git status"    (shell-result " M src/a.clj")
@@ -408,6 +432,30 @@
       (is (true? (:no-changes? (result/unwrap (sut/git-persist! exec-fn {:branch "task/x"})))))
       (is (not-any? #(cmd-has? % "push") @calls)))))
 
+(deftest ^{:stratum 2} test-a-held-persist-runs-no-remote-command
+  (let [held (fn [status rev-parse]
+               (let [[exec-fn calls] (recording-exec-fn {"git status"    (shell-result status)
+                                                         "git rev-parse" rev-parse})]
+                 [(sut/git-persist! exec-fn {:branch "task/x" :push? false}) @calls]))]
+    (testing "given :push? false, with changes or a clean worktree → no ls-remote and no push"
+      (doseq [status [" M src/a.clj" ""]]
+        (let [[r calls] (held status (shell-result head-sha))]
+          (is (= {:persisted? true :pushed? false :commit-sha head-sha :branch "task/x"} (result/unwrap r)))
+          (is (not-any? #(or (cmd-has? % "ls-remote") (cmd-has? % "push")) calls) (pr-str status)))))
+    (testing "given a clean worktree → HEAD is reported held back, with no commit"
+      (is (not-any? #(cmd-has? % "commit") (second (held "" (shell-result head-sha))))))
+    (testing "given a clean worktree whose HEAD cannot be read → an error, not nothing to do"
+      (is (= :persist-pending-failed
+             (get-in (first (held "" {:data {:exit-code 128 :stderr "bad"}})) [:error :code]))))))
+
+(deftest ^{:stratum 2} test-a-failed-stage-runs-nothing-after-it
+  (doseq [push? [true false]]
+    (testing (str "given git add fails, :push? " push? " → the add error, and no other command")
+      (let [[exec-fn calls] (recording-exec-fn {"git add" {:data {:exit-code 128 :stderr "index.lock"}}})
+            r (sut/git-persist! exec-fn {:branch "task/x" :push? push?})]
+        (is (= :persist-add-failed (get-in r [:error :code])))
+        (is (= ["git add -A"] (map cmd->str @calls)))))))
+
 (deftest ^{:stratum 2} git-persist!-pending-check-failure-is-an-error-test
   (testing "a failed ls-remote on a clean worktree is an error, not :no-changes?"
     (let [[exec-fn calls] (recording-exec-fn {"git status"    (shell-result "")
@@ -415,3 +463,44 @@
           r (sut/git-persist! exec-fn {:branch "task/x"})]
       (is (= :persist-pending-failed (get-in r [:error :code])))
       (is (not-any? #(cmd-has? % "push") @calls)))))
+
+(deftest ^{:stratum 2} git-persist!-decoy-ls-remote-rejected-test
+  (testing "ls-remote output with decoy line sorting before real still uses real SHA in --force-with-lease"
+    (let [real-sha  "real99abcdef"
+          decoy-sha "decoy1abcdef"
+          [exec-fn calls] (recording-exec-fn
+                           {"git status"    (shell-result " M f")
+                            "git ls-remote" (shell-result (str decoy-sha "\trefs/heads/x/refs/heads/task/x\n"
+                                                               real-sha "\trefs/heads/task/x\n"))
+                            "git rev-parse" (shell-result head-sha)})
+          r (sut/git-persist! exec-fn {:branch "task/x" :message "m"})]
+      (is (result/ok? r))
+      (is (some #(and (vector? %)
+                      (cmd-has? % (str "--force-with-lease=task/x:" real-sha)))
+                @calls)
+          "push must use the exact-match line's SHA, not the decoy's")))
+  (testing "decoy-only output (no exact match) treats branch as absent (remote-sha is empty)"
+    (let [decoy-sha "decoy1abcdef"
+          [exec-fn calls] (recording-exec-fn
+                           {"git status"    (shell-result " M f")
+                            "git ls-remote" (shell-result (str decoy-sha "\trefs/heads/x/refs/heads/task/x\n"))
+                            "git rev-parse" (shell-result head-sha)})
+          r (sut/git-persist! exec-fn {:branch "task/x" :message "m"})]
+      (is (result/ok? r))
+      (is (some #(and (vector? %) (cmd-has? % "--force-with-lease=task/x:"))
+                @calls)
+          "decoy-only: branch treated as absent, --force-with-lease uses empty SHA")
+      (is (not (some #(and (vector? %) (cmd-has? % (str "--force-with-lease=task/x:" decoy-sha)))
+                     @calls))
+          "decoy SHA must not appear in --force-with-lease")))
+  (testing "a clean worktree whose HEAD only a decoy names is pushed plainly, not reported as :no-changes?"
+    (doseq [ls-remote [(str head-sha "\trefs/heads/x/refs/heads/task/x\n")
+                       (str head-sha "\trefs/heads/x/refs/heads/task/x\nabc\trefs/heads/task/x\n")]]
+      (let [[exec-fn calls] (recording-exec-fn {"git status"    (shell-result "")
+                                                "git ls-remote" (shell-result ls-remote)
+                                                "git rev-parse" (shell-result head-sha)})
+            r (result/unwrap (sut/git-persist! exec-fn {:branch "task/x"}))]
+        (is (not (:no-changes? r)) ls-remote)
+        (is (true? (:pushed? r)) ls-remote)
+        (is (some #(cmd-has? % "git push") @calls) ls-remote)
+        (is (not-any? #(cmd-has? % "--force-with-lease") @calls) "nothing new to commit: a plain push")))))

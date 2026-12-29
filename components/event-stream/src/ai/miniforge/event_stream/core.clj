@@ -19,6 +19,7 @@
   "Event bus and event constructors for workflow observability."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.event-stream.boundary.critical :as critical]
    [ai.miniforge.event-stream.boundary.current-query :as current-query]
    [ai.miniforge.event-stream.messages :as messages]
    [ai.miniforge.event-stream.envelope-draft :as draft]
@@ -145,11 +146,19 @@
    a publish to any other stream keeps them."
   #{})
 
+;; The two delivery catches below stay plain `try`, a deliberate exception
+;; to rule 211's move to `try+`: they must take exactly what
+;; `(catch Exception e)` takes. A `try+` selector sees the ex-data of the
+;; first ex-info among the causes, so an Error caused by one would be
+;; caught, and `try+` walks the causes with no cycle check before any
+;; selector runs.
 (defn- ^{:stratum 0} deliver-to-sink!
   "Invoke `sink` with `event`, swallowing exceptions and logging them.
    A failing sink must not break others or the publish path. Returns the
    sink's outcome, {:sink/durable? :sink/persisted?}: a durable sink
-   persisted the event when it returned without throwing."
+   persisted the event when it returned without throwing. After the log
+   call, an InterruptedException among the failure's causes sets the
+   thread's interrupt (`critical/restore-interrupt!`)."
   [sink event logger]
   (let [durable? (durability/durable-sink? sink)]
     (try
@@ -161,22 +170,26 @@
                     {:message "Event sink failed"
                      :data    {:event-type (:event/type event)
                                :anomaly    (response/from-exception e)}}))
+        (critical/restore-interrupt! e)
         {:sink/durable? durable? :sink/persisted? false}))))
 
 (defn- ^{:stratum 0} deliver-to-subscriber!
   "Invoke `callback` for `event` when `filter-fn` accepts it,
-   swallowing exceptions and logging them."
+   swallowing and logging exceptions from either. After the log call, an
+   InterruptedException among the failure's causes sets the thread's
+   interrupt, as in `deliver-to-sink!`."
   [sub-id callback filter-fn event logger]
-  (when (filter-fn event)
-    (try
-      (callback event)
-      (catch Exception e
-        (when logger
-          (log/error logger :event-stream :event/callback-error
-                     {:message "Event callback failed"
-                      :data    {:subscriber-id sub-id
-                                :event-type    (:event/type event)
-                                :anomaly       (response/from-exception e)}}))))))
+  (try
+    (when (filter-fn event)
+      (callback event))
+    (catch Exception e
+      (when logger
+        (log/error logger :event-stream :event/callback-error
+                   {:message (messages/system :delivery/subscriber-failed)
+                    :data    {:subscriber-id sub-id
+                              :event-type    (:event/type event)
+                              :anomaly       (response/from-exception e)}}))
+      (critical/restore-interrupt! e))))
 
 (defn- ^{:stratum 0} log-published!
   "Debug-log that `event` reached the subscribers."
@@ -679,10 +692,10 @@
              :llm/model model
              :llm/request-id request-id)
       (cond->
-        (:completion-tokens metrics) (assoc :llm/completion-tokens (:completion-tokens metrics))
-        (:total-tokens metrics) (assoc :llm/total-tokens (:total-tokens metrics))
-        (:duration-ms metrics) (assoc :llm/duration-ms (:duration-ms metrics))
-        (:cost-usd metrics) (assoc :llm/cost-usd (:cost-usd metrics)))))
+       (:completion-tokens metrics) (assoc :llm/completion-tokens (:completion-tokens metrics))
+       (:total-tokens metrics) (assoc :llm/total-tokens (:total-tokens metrics))
+       (:duration-ms metrics) (assoc :llm/duration-ms (:duration-ms metrics))
+       (:cost-usd metrics) (assoc :llm/cost-usd (:cost-usd metrics)))))
 
 ;; Agent lifecycle events
 (defn ^{:stratum 2} agent-started [stream workflow-id agent-id & [context]]
@@ -808,8 +821,8 @@
                        (str "Listener " listener-id " attached"))
       (assoc :listener/id listener-id)
       (cond->
-        listener-type (assoc :listener/type listener-type)
-        capability (assoc :listener/capability capability))))
+       listener-type (assoc :listener/type listener-type)
+       capability (assoc :listener/capability capability))))
 
 (defn ^{:stratum 2} listener-detached [stream workflow-id listener-id & [reason]]
   (-> (create-envelope stream :listener/detached workflow-id
@@ -854,8 +867,8 @@
                        (str "Container " container-id " started"))
       (assoc :oci/container-id container-id)
       (cond->
-        (:image-digest opts) (assoc :oci/image-digest (:image-digest opts))
-        (:trust-level opts)  (assoc :oci/trust-level (:trust-level opts)))))
+       (:image-digest opts) (assoc :oci/image-digest (:image-digest opts))
+       (:trust-level opts)  (assoc :oci/trust-level (:trust-level opts)))))
 
 (defn ^{:stratum 2} container-completed [stream workflow-id container-id exit-code & [duration-ms]]
   (-> (create-envelope stream :oci/container-completed workflow-id
@@ -863,6 +876,19 @@
       (assoc :oci/container-id container-id
              :oci/exit-code exit-code)
       (cond-> duration-ms (assoc :oci/duration-ms duration-ms))))
+
+;; Capsule egress events (N11-delta-2 §5.8.2)
+(defn ^{:stratum 2} capsule-open-egress
+  "Build a :capsule/open-egress event: governed capsule `capsule-id` may
+   reach any host (N11-delta-2 EG.41). `status` is :open when the capsule
+   reports open egress, :unconfirmed when it reports none, so its egress
+   could not be confirmed as restricted; the event carries it as
+   :egress/status."
+  [stream workflow-id capsule-id status]
+  (-> (create-envelope stream :capsule/open-egress workflow-id
+                       (messages/t (if (= :unconfirmed status) :capsule/egress-unconfirmed :capsule/open-egress)
+                                   {:capsule capsule-id}))
+      (assoc :capsule/id capsule-id :egress/status status)))
 
 ;; Tool supervision events (N6/N8)
 (defn ^{:stratum 2} tool-use-evaluated
@@ -875,10 +901,10 @@
       (assoc :tool/name tool-name
              :supervision/decision decision)
       (cond->
-        (:reasoning opts)  (assoc :supervision/reasoning (:reasoning opts))
-        (:meta-eval? opts) (assoc :supervision/meta-eval? true)
-        (:confidence opts) (assoc :supervision/confidence (:confidence opts))
-        (:phase opts)      (assoc :workflow/phase (:phase opts)))))
+       (:reasoning opts)  (assoc :supervision/reasoning (:reasoning opts))
+       (:meta-eval? opts) (assoc :supervision/meta-eval? true)
+       (:confidence opts) (assoc :supervision/confidence (:confidence opts))
+       (:phase opts)      (assoc :workflow/phase (:phase opts)))))
 
 (defn ^{:stratum 2} meta-loop-halt-requested
   "Emit when a meta-agent signals the meta-loop must halt the workflow.
@@ -894,8 +920,8 @@
       (assoc :halt/halting-agent halting-agent
              :halt/reason-code reason-code)
       (cond->
-        (:detail opts) (assoc :halt/detail (:detail opts))
-        (:phase opts)  (assoc :workflow/phase (:phase opts)))))
+       (:detail opts) (assoc :halt/detail (:detail opts))
+       (:phase opts)  (assoc :workflow/phase (:phase opts)))))
 
 ;; Control plane events
 (defn ^{:stratum 2} cp-agent-registered
@@ -906,13 +932,13 @@
       (assoc :cp/agent-id agent-id
              :cp/vendor vendor)
       (cond->
-        (:name opts) (assoc :cp/agent-name (:name opts))
-        (:external-id opts) (assoc :cp/external-id (:external-id opts))
-        (:capabilities opts) (assoc :cp/capabilities (vec (:capabilities opts)))
-        (:metadata opts) (assoc :cp/metadata (:metadata opts))
-        (:tags opts) (assoc :cp/tags (vec (:tags opts)))
-        (:heartbeat-interval-ms opts)
-        (assoc :cp/heartbeat-interval-ms (:heartbeat-interval-ms opts)))))
+       (:name opts) (assoc :cp/agent-name (:name opts))
+       (:external-id opts) (assoc :cp/external-id (:external-id opts))
+       (:capabilities opts) (assoc :cp/capabilities (vec (:capabilities opts)))
+       (:metadata opts) (assoc :cp/metadata (:metadata opts))
+       (:tags opts) (assoc :cp/tags (vec (:tags opts)))
+       (:heartbeat-interval-ms opts)
+       (assoc :cp/heartbeat-interval-ms (:heartbeat-interval-ms opts)))))
 
 (defn ^{:stratum 2} cp-agent-heartbeat
   "Emit when the control plane receives a heartbeat from an agent."
@@ -922,8 +948,8 @@
       (assoc :cp/agent-id agent-id
              :cp/status status)
       (cond->
-        (:task opts) (assoc :cp/task (:task opts))
-        (:metrics opts) (assoc :cp/metrics (:metrics opts)))))
+       (:task opts) (assoc :cp/task (:task opts))
+       (:metrics opts) (assoc :cp/metrics (:metrics opts)))))
 
 (defn ^{:stratum 2} cp-agent-state-changed
   "Emit when an agent's normalized state changes."
@@ -937,20 +963,18 @@
 (defn ^{:stratum 2} cp-decision-created
   "Emit when an agent submits a decision request."
   [stream workflow-id agent-id decision-id summary & [priority-or-opts]]
-  (let [opts (if (map? priority-or-opts)
-               priority-or-opts
-               {:priority priority-or-opts})]
-  (-> (create-envelope stream :control-plane/decision-created workflow-id
-                       (str "Decision needed from " agent-id ": " summary))
-      (assoc :cp/agent-id agent-id
-             :cp/decision-id decision-id
-             :cp/summary summary)
-      (cond->
-        (:priority opts) (assoc :cp/priority (:priority opts))
-        (:type opts) (assoc :cp/type (:type opts))
-        (:context opts) (assoc :cp/context (:context opts))
-        (:options opts) (assoc :cp/options (vec (:options opts)))
-        (:deadline opts) (assoc :cp/deadline (:deadline opts))))))
+  (let [{:keys [priority context options deadline] decision-type :type}
+        (if (map? priority-or-opts) priority-or-opts {:priority priority-or-opts})]
+    (cond-> (-> (create-envelope stream :control-plane/decision-created workflow-id
+                                 (str "Decision needed from " agent-id ": " summary))
+                (assoc :cp/agent-id agent-id
+                       :cp/decision-id decision-id
+                       :cp/summary summary))
+      priority      (assoc :cp/priority priority)
+      decision-type (assoc :cp/type decision-type)
+      context       (assoc :cp/context context)
+      options       (assoc :cp/options (vec options))
+      deadline      (assoc :cp/deadline deadline))))
 
 (defn ^{:stratum 2} cp-decision-resolved
   "Emit when a human resolves a decision."
@@ -981,7 +1005,7 @@
         (assoc :intervention/id intervention-id
                :intervention/state to-state)
         (cond->
-          (:intervention/from-state opts)
+         (:intervention/from-state opts)
           (assoc :intervention/from-state (:intervention/from-state opts))
 
           (:intervention/type opts)
@@ -1101,9 +1125,9 @@
              :pr/url url
              :pr/branch branch)
       (cond->
-        title       (assoc :pr/title title)
-        author      (assoc :pr/author author)
-        merge-order (assoc :pr/merge-order merge-order))))
+       title       (assoc :pr/title title)
+       author      (assoc :pr/author author)
+       merge-order (assoc :pr/merge-order merge-order))))
 
 (defn ^{:stratum 2} pr-scored
   "Emit when the pr-scoring component has computed readiness, risk, and
@@ -1129,10 +1153,10 @@
       (assoc :pr/repo repo
              :pr/number number)
       (cond->
-        readiness      (assoc :pr/readiness readiness)
-        risk           (assoc :pr/risk risk)
-        policy         (assoc :pr/policy policy)
-        recommendation (assoc :pr/recommendation recommendation))))
+       readiness      (assoc :pr/readiness readiness)
+       risk           (assoc :pr/risk risk)
+       policy         (assoc :pr/policy policy)
+       recommendation (assoc :pr/recommendation recommendation))))
 
 ;; Reliability metric events (N3 §3.17, N1 §5.5)
 (defn ^{:stratum 2} sli-computed
@@ -1147,8 +1171,8 @@
              :sli/value value
              :sli/window window)
       (cond->
-        (:tier opts)       (assoc :sli/tier (:tier opts))
-        (:dimensions opts) (assoc :sli/dimensions (:dimensions opts)))))
+       (:tier opts)       (assoc :sli/tier (:tier opts))
+       (:dimensions opts) (assoc :sli/dimensions (:dimensions opts)))))
 
 (defn ^{:stratum 2} slo-breach
   "Emit when an SLO target is missed for :standard or :critical tiers."

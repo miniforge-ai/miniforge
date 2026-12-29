@@ -25,6 +25,50 @@
   :monitor-state/budget-held
   "Budget for PR #{pr-number} was not saved: it stands in for state that could not be read."
 
+  ;; pr-poller — gh's reply for a PR names no state, or one GitHub does not have
+  :poller/unknown-pr-state
+  "gh's reply for PR #{pr-number} has a state that is not OPEN, CLOSED or MERGED"
+
+  ;; pr-poller — gh's reply for a PR is empty, or JSON without the fields a PR has
+  :poller/unusable-pr-reply
+  "gh's reply for PR #{pr-number} does not describe a PR"
+
+  ;; pr-poller — gh's PR list is JSON, but not a list of PRs
+  :poller/unusable-pr-list
+  "gh's PR list is not a list of PRs"
+
+  ;; review-scheduler — gh's review list is JSON, but not a list
+  :review/unusable-review-list
+  "gh's review list is not a list of reviews"
+
+  ;; pr-poller — new comments found on a PR during a monitor poll
+  :poller/new-comments
+  "{count} new comment(s) on PR #{pr-number}"
+
+  ;; monitor-loop — the loop ended without a throw (no open PRs, or a manual stop)
+  :loop/stopped
+  "PR monitor loop stopped"
+
+  ;; monitor-loop — one PR's time budget ran out; the loop goes on
+  :loop/pr-budget-stopped
+  "PR #{pr-number} stopped: {reason}"
+
+  ;; monitor-loop — one PR's cycle threw; the loop goes on
+  :loop/cycle-error
+  "Error in monitor cycle"
+
+  ;; monitor-loop — one comment's handler threw; the PR's other comments still get theirs
+  :handler/threw
+  "A comment handler threw on PR #{pr-number}"
+
+  ;; events — a subscriber's filter or callback threw; the others still get the event
+  :event/subscriber-failed
+  "Event subscriber failed"
+
+  ;; Ends a PR diff that a comment-fix spec carries cut (responder-fix/bound-diff)
+  :responder/diff-cut
+  "[PR diff cut: showing the first {kept} of {total} bytes]"
+
   ;; WorklistEntry schema validation failure (operator tooling, not user UI)
   :worklist/validation-failed
   "WorklistEntry schema validation failed"
@@ -65,6 +109,18 @@
   :worklist/gh-prune-failed
   "gh pr view failed during prune — worklist unchanged"
 
+  ;; gh-output — gh printed something the JSON parser refused
+  :gh-output/not-json
+  "gh printed output that is not JSON"
+
+  ;; pr-poller — a poll could not read a PR's comments
+  :poller/fetch-failed
+  "Failed to fetch comments"
+
+  ;; ci-monitor — a poll could not read a PR's checks
+  :ci/poll-failed
+  "Failed to poll CI status"
+
   ;; ci-checks — `gh pr checks --json` printed something other than a JSON array
   :ci/checks-not-json
   "gh pr checks did not return a JSON array"
@@ -77,10 +133,144 @@
   :ci/logs-unavailable
   "No failed-job logs for failing CI checks"
 
+  ;; pr-reviews — `gh pr view --json reviews` printed no list of reviews
+  :review/no-reviews-list
+  "gh pr view returned no list of reviews"
+
+  ;; pr-reviews — `gh api --paginate --slurp .../comments` printed no list of pages of comments
+  :review/no-comments-list
+  "gh api returned no list of pages of comments"
+
+  ;; review-monitor — reviews, comments or the signed-in login unreadable
+  :review/poll-failed
+  "Could not read the PR's reviews, its comments or the signed-in login"
+
+  ;; review-monitor — a poll produced review or comment events
+  :review/events-generated
+  "Review events generated"
+
+  ;; review-monitor — the polling loop started
+  :review/monitor-started
+  "Review monitor started"
+
+  ;; branch-rebase — a stale branch not rebased
+  :rebase/tip-unreadable
+  "Not rebased: the tip of {branch} on origin cannot be read from {path}: {error}"
+  :rebase/not-at-origin
+  "{path} has {ref} at {head}, and not {branch} at {tip}, as origin has it. Its commits and files are left in place."
+  :rebase/repository-programs
+  "Git was stopped: the repository's own config in {path} sets {keys}. A rebase takes the programs git runs only from the global or system config. To name one for this repository alone, use includeIf there."
+  :rebase/repository-transport
+  "Git was stopped: a remote's address in {path} needs the transport helper git-remote-{transport}. A rebase runs one only when the global or system config sets protocol.{transport}.allow to always or user, and the repository's own does not set it. Git's other limits on transports still apply."
+  :rebase/local-destination
+  "Not pushed: origin of {path} is a repository on this machine, whose hooks a push runs here. A rebase pushes to one only when the global or system config sets protocol.{transport}.allow to always or user, and the repository's own does not set it."
+  :rebase/origin-group
+  "Not pushed: the config that git reads in {path} sets remotes.origin, a group of remotes. Newer git pushes to a group before a remote of the same name. Give the group another name."
+  :rebase/worktree-behind
+  "Rebased: origin has {branch} at {sha}. {path} could not move to it and must be brought up to date by hand: {error}"
+
   ;; fix-loop — heading above the failed-job logs in the CI fixer's prompt
   :fix/ci-logs-heading
   "Failed job logs:"
 
   ;; fix-loop — CI fix refused because there is no log text to fix from
   :fix/ci-logs-missing
-  "CI failed but no failed-job logs were fetched; the fixer is not run without them"}}
+  "CI failed but no failed-job logs were fetched; the fixer is not run without them"
+
+  ;; fix-loop — a fix a gate refused: taken back after it was applied, or
+  ;; left as committed when its commit fails the gates again
+  :fix/gates-failed
+  "Fix refused: it failed the {gates} gate: {errors}"
+
+  ;; fix-loop — a fix refused because HEAD or the PR branch moved, or
+  ;; because origin or HEAD cannot be read before it
+  :fix/head-moved
+  "Fix not committed or pushed: the fix session moved HEAD or the branch {branch} in {path}, so a push would carry commits the fix gates never read. Commits the session added: [{commits}]. They are left in place."
+  :fix/head-unreadable
+  "Fix not started: git cannot read HEAD in {path}, so the commits a push would carry cannot be checked"
+  :fix/tip-unreadable
+  "Fix not started: the tip of {branch} on origin cannot be read from {path}, so there is no commit to measure the fix from: {error}"
+  :fix/no-remote-branch
+  "origin has no branch {branch}"
+  :fix/prior-unreadable
+  "Fix not applied: a file it names in {path} cannot be read, so a refused fix could not be put back"
+  :fix/head-not-at-base
+  "Fix attempt not started: HEAD or the branch {branch} in {path} is not at {base}, the tip of {branch} on origin when the fix loop started, so a push would carry commits the fix gates never read. Commits they hold that {base} does not: [{commits}]. They are left in place."
+  :fix/commit-moved
+  "Fix committed but not pushed: commit {sha} in {path} is not one commit on {base}, the commit the fix gates measured from, so a push would carry commits they never read. Commits from {base}: [{commits}]. They are left in place."
+  :fix/commit-rejected
+  "Fix committed but not pushed, and left in place: commit {sha} in {path} could not be shown to pass the fix gates as committed. {error}"
+  :fix/push-failed
+  "Fix committed but not pushed, and left in place: the push of commit {sha} from {path} failed: {error}"
+  :fix/objects-uncopied
+  "the push's own store could not be made, or the objects the push reads could not all be read, checked against their ids and copied into it, so git did not run"
+  :fix/push-unknown
+  "Fix committed and left in place, but the push of commit {sha} from {path} did not finish, so it may have reached origin or may still reach it: {error}"
+  :fix/commit-unreadable
+  "the files commit {sha} changes, or base's copies of them, cannot be read, do not match their ids, or include an entry the fix check does not take (a submodule, a mode git does not write, or a name git does not write or that is not UTF-8)"
+  :fix/stage-head-unreadable
+  "git cannot read the commit HEAD names"
+  :fix/index-uncompared
+  "git cannot compare the index with the commit HEAD names"
+  :fix/index-unfilled
+  "git cannot read the commit HEAD names into the index lock"
+  :fix/tree-unwritable
+  "git cannot refresh the staged index, write its tree or read the tree of the commit it was staged on: {error}"
+  :fix/nothing-to-commit
+  "nothing to commit: the fix changes no file"
+  :fix/signing-unreadable
+  "git cannot read commit.gpgSign as a boolean, so the fix is not committed: {error}"
+  :fix/commit-tree-failed
+  "git commit-tree failed: {error}"
+  :fix/head-reflog
+  "commit: fix loop"
+  :fix/head-not-recorded
+  "HEAD was not moved from {parent} to the fix commit {sha}, so the commit is not recorded: {error}"
+
+  ;; fix-helpers — a helper value the allowlist does not approve
+  :fix/helper-refused
+  "The git config of {path} names a helper the fix loop does not run: {refusals}"
+  :fix/helper-refusal
+  "{key} ({scope} config, {origin}): {reason}"
+  :fix/helper-not-allowed
+  "the value is not on the helper allowlist (config/pr-lifecycle/fix-helpers.edn)"
+  :fix/helper-program-unresolved
+  "the value is on the helper allowlist, but its program is not found as a regular file with its owner execute bit outside the worktree and its git dirs, or PATH or git's exec path has an entry that is empty, relative or inside them"
+  :fix/helper-program-path-not-literal
+  "the value is on the helper allowlist and its program is found, at {program-path}, but that path holds a character the check does not accept: it accepts ASCII letters, digits and . _ + , @ - / only"
+  :fix/helper-git-not-in-exec-path
+  "the value is a credential helper's short name, which git runs as `git credential-<name>` through the shell, and the git the shell finds is not the one in git's exec path {exec-path}; name the helper by its absolute path"
+  :fix/helper-config-unreadable
+  "The git config of {path} could not be listed, or its top level, git dirs or git's exec path read, so its helpers cannot be checked"
+
+  ;; fix-target — the address a fix loop git command reaches the PR repository at
+  :fix/target-refused
+  "The address git would use for the PR repository is refused: {reason}"
+  :fix/target-scheme
+  "the address uses the {scheme} transport; the fix loop uses https or ssh, or file when the operator's global or system config sets protocol.file.allow"
+  :fix/target-elsewhere
+  "the config's url rules give an address of another repository, on {host}"
+  :fix/target-file-elsewhere
+  "the config's url rules give a file address of another repository, or one the fix loop does not compare: a file:// URL with an authority, a file:: helper address, an address whose path holds a %, or one with no path"
+  :fix/target-no-host
+  "the config's url rules give an address whose authority names no host the fix loop reads: it is empty, holds two @, holds a ?, #, backslash or a character outside printable ASCII, holds a % in an https:// or ssh:// URL, or holds a [ or ] before an @"
+  :fix/target-no-slash
+  "the config's url rules give an address with no /, which git looks up as the name of a remote in the git directory's remotes/ and branches/ files, and would read a remote found there in place of the address"
+  :fix/target-port
+  "the address names port {port}, and the fix loop uses only {scheme}'s default port, {default}"
+  :fix/target-not-fixed
+  "the config's url rules would rewrite the address again, so git would not use the address checked"
+  :fix/target-named-remote
+  "a remote is configured under the address's name, and git would read that remote in place of the address"
+  :fix/target-remote-group
+  "a group of remotes is configured under the address's name, which git can fetch, and newer git push to, in place of the address"
+  :fix/target-partial-clone
+  "the repository is a partial clone, and git fetches its missing objects from a remote the config names"
+  :fix/target-http-variable
+  "the http setting is not on the fix loop's allowlist of http settings (config/pr-lifecycle/fix-target.edn)"
+
+  ;; checked-push — a commit refused, or not pushed
+  :checked-push/unexpected-parents
+  "its parents are [{parents}], not [{expected}], so a push would carry commits the fix gates never read"
+  :checked-push/left-in-place
+  "Commit {sha} is not confirmed on origin and is left in place in {path}: {error}"}}

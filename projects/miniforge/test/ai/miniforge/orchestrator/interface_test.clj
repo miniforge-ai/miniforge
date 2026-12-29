@@ -85,8 +85,8 @@
 
       (testing "can set budget"
         (proto/set-budget budget-mgr workflow-id {:max-tokens 10000
-                                                   :max-cost-usd 1.0
-                                                   :timeout-ms 60000})
+                                                  :max-cost-usd 1.0
+                                                  :timeout-ms 60000})
         (let [{:keys [within-budget? remaining]} (proto/check-budget budget-mgr workflow-id)]
           (is (true? within-budget?))
           (is (= 10000 (:tokens remaining)))
@@ -94,8 +94,8 @@
 
       (testing "can track usage"
         (proto/track-usage budget-mgr workflow-id {:tokens 5000
-                                                    :cost-usd 0.5
-                                                    :duration-ms 30000})
+                                                   :cost-usd 0.5
+                                                   :duration-ms 30000})
         (let [{:keys [within-budget? remaining]} (proto/check-budget budget-mgr workflow-id)]
           (is (true? within-budget?))
           (is (= 5000 (:tokens remaining)))
@@ -103,8 +103,8 @@
 
       (testing "budget exceeded when over limit"
         (proto/track-usage budget-mgr workflow-id {:tokens 6000
-                                                    :cost-usd 0.0
-                                                    :duration-ms 0})
+                                                   :cost-usd 0.0
+                                                   :duration-ms 0})
         (let [{:keys [within-budget?]} (proto/check-budget budget-mgr workflow-id)]
           (is (false? within-budget?)))))))
 
@@ -201,8 +201,8 @@
     (let [budget-mgr (orch/create-budget-manager)
           workflow-id (random-uuid)]
       (orch/set-budget budget-mgr workflow-id {:max-tokens 1000
-                                                :max-cost-usd 10.0
-                                                :timeout-ms 60000})
+                                               :max-cost-usd 10.0
+                                               :timeout-ms 60000})
       (orch/track-usage budget-mgr workflow-id {:tokens 500})
       (let [{:keys [remaining]} (orch/check-budget budget-mgr workflow-id)]
         (is (= 500 (:tokens remaining)))))))

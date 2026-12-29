@@ -37,10 +37,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Java
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: 'temurin'
           java-version: '21'
@@ -51,20 +51,18 @@ jobs:
         run: jq -r 'to_entries[] | "\(.key)=\(.value)"' .github/tool-versions.json >> "$GITHUB_OUTPUT"
 
       - name: Install Clojure
-        uses: DeLaGuardo/setup-clojure@12.5
+        uses: DeLaGuardo/setup-clojure@904f30e4c15ed93873427f018aac3de830a2f04a # 13.8.0
         with:
           cli: ${{ steps.tools.outputs.clojure-cli }}
           bb: ${{ steps.tools.outputs.babashka }}
 
       - name: Cache Clojure dependencies
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.m2/repository
-            ~/.gitlibs
-          key: clojure-${{ runner.os }}-${{ hashFiles('deps.edn', '**/deps.edn') }}
-          restore-keys: |
-            clojure-${{ runner.os }}-
+        uses: ./.github/actions/cache-clojure-deps
+
+      # Verify coverage outside the matrix: even dropping the suite that
+      # runs development tests must fail before any matrix member starts.
+      - name: Check project test coverage
+        run: bb test:integration:plan
 
       - name: Run Polylith workspace check
         run: |
@@ -75,7 +73,7 @@ jobs:
 
       - name: Upload structure logs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: structure-logs-${{ github.sha }}
           path: poly-check.log
@@ -87,10 +85,10 @@ jobs:
     needs: [structure]
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Java
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: 'temurin'
           java-version: '21'
@@ -101,7 +99,7 @@ jobs:
         run: jq -r 'to_entries[] | "\(.key)=\(.value)"' .github/tool-versions.json >> "$GITHUB_OUTPUT"
 
       - name: Install Clojure
-        uses: DeLaGuardo/setup-clojure@12.5
+        uses: DeLaGuardo/setup-clojure@904f30e4c15ed93873427f018aac3de830a2f04a # 13.8.0
         with:
           cli: ${{ steps.tools.outputs.clojure-cli }}
           bb: ${{ steps.tools.outputs.babashka }}
@@ -114,20 +112,23 @@ jobs:
           npm install -g "markdownlint-cli@${MARKDOWNLINT_CLI_VERSION}"
 
       - name: Cache Clojure dependencies
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.m2/repository
-            ~/.gitlibs
-          key: clojure-${{ runner.os }}-${{ hashFiles('deps.edn', '**/deps.edn') }}
-          restore-keys: |
-            clojure-${{ runner.os }}-
+        uses: ./.github/actions/cache-clojure-deps
 
       - name: Lint Clojure
         run: |
           set -o pipefail
           echo "::group::Clojure Linting"
           bb lint:clj:all 2>&1 | tee clj-kondo.log
+          echo "::endgroup::"
+
+      # Pre-commit formats only the files a commit stages (`bb fmt:clj`).
+      # This checks every tracked file, which also catches a commit made
+      # without the hook.
+      - name: Check Clojure formatting
+        run: |
+          set -o pipefail
+          echo "::group::cljfmt"
+          bb fmt:clj:check 2>&1 | tee cljfmt.log
           echo "::endgroup::"
 
       # clj-kondo reads the types generated from Malli function schemas. A
@@ -169,32 +170,38 @@ jobs:
 
       - name: Upload lint logs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: lint-logs-${{ github.sha }}
           path: |
             clj-kondo.log
+            cljfmt.log
             malli-types.log
             bb-classpaths.log
             resource-collisions.log
             markdownlint.log
           retention-days: 7
 
-  test:
-    name: Test
+  suites:
+    name: Test suite (${{ matrix.suite }})
     runs-on: ubuntu-latest
     needs: [structure]
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [polylith, opsv, authority, remaining]
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         # Full history + tags so Polylith can resolve the stable baseline for
-        # PR-scoped tests. When no stable tag is present, `bb test` falls back
-        # to a full Polylith test sweep rather than failing or under-testing.
+        # PR-scoped tests. When no stable tag is present,
+        # `bb test:since-stable` falls back to a full Polylith test sweep
+        # rather than failing or under-testing.
         with:
           fetch-depth: 0
 
       - name: Set up Java
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: 'temurin'
           java-version: '21'
@@ -205,7 +212,7 @@ jobs:
         run: jq -r 'to_entries[] | "\(.key)=\(.value)"' .github/tool-versions.json >> "$GITHUB_OUTPUT"
 
       - name: Install Clojure
-        uses: DeLaGuardo/setup-clojure@12.5
+        uses: DeLaGuardo/setup-clojure@904f30e4c15ed93873427f018aac3de830a2f04a # 13.8.0
         with:
           cli: ${{ steps.tools.outputs.clojure-cli }}
           bb: ${{ steps.tools.outputs.babashka }}
@@ -214,60 +221,64 @@ jobs:
           clj-kondo: ${{ steps.tools.outputs.clj-kondo }}
 
       - name: Cache Clojure dependencies
-        uses: actions/cache@v4
+        uses: ./.github/actions/cache-clojure-deps
         with:
-          path: |
-            ~/.m2/repository
-            ~/.gitlibs
-          key: clojure-${{ runner.os }}-${{ hashFiles('deps.edn', '**/deps.edn') }}
-          restore-keys: |
-            clojure-${{ runner.os }}-
+          suffix: "-${{ matrix.suite }}"
 
-      # mcp-context-server's context_grep falls back to ripgrep for files
-      # outside its cache, and its tests search through it. The runner
-      # image does not ship rg.
+      # mcp-context-server's context_grep searches with ripgrep, and its
+      # tests search through it. The runner image does not ship rg.
       - name: Install ripgrep
         run: bb install:ripgrep:apt
 
-      # Pull requests use stable-derived changed-and-affected scope. Main
-      # pushes keep the full suite as the stable-tag authority (`bb test:all`
-      # is `bb test:poly`, `bb test:integration` and `bb test:dev`, split
-      # here into three steps); the `stable-tag` job tags each main commit
-      # that passes every job. GitHub Actions' default Linux shell is
-      # `bash -e {0}` — no pipefail; without `set -o pipefail`,
-      # `bb ... | tee` reports the exit code of `tee` instead of the test
-      # command.
+      # Only the Polylith leg uses the stable baseline. Main still runs
+      # every brick before it can earn a new stable tag.
       - name: Run tests
+        if: matrix.suite == 'polylith'
         run: |
           set -o pipefail
           echo "::group::Running Tests"
           if [ "${{ github.event_name }}" = "pull_request" ]; then
-            bb test 2>&1 | tee test-output.log
+            bb test:since-stable 2>&1 | tee test-output.log
           else
             bb test:poly 2>&1 | tee test-output.log
           fi
           echo "::endgroup::"
 
-      # Every *_test.clj under projects/miniforge/{test,integration},
-      # projects/miniforge-core/test, projects/agent-environments/test and projects/job-service/test,
-      # on pull requests and main alike.
+      # capsule_git_workdir_test, capsule_session_mount_test and
+      # kubernetes_pod_images_test run capsules under Podman, and print SKIP
+      # when Podman or the task image is absent: they never pull or build an
+      # image. The runner image ships Podman. `bb image:build-minimal`
+      # (tasks/task_image.clj) builds the :minimal task image of
+      # runtime/images.edn as the executor's `build-image!` does, from its
+      # Dockerfile, whose base is alpine:3.19 pinned by digest, so those
+      # tests run here. The cases that need the :clojure image or the
+      # Kubernetes default image still skip.
+      - name: Build the minimal task image
+        if: ${{ !cancelled() && matrix.suite != 'polylith' }}
+        run: |
+          set -o pipefail
+          bb image:build-minimal 2>&1 | tee task-image-build.log
+
+      # Every *_test.clj under the project test roots in
+      # tasks/integration_shards.clj (`project-test-roots`), on pull requests and
+      # main alike.
       # Polylith never runs these (they are not on the projects' :test
       # paths), so this step is their only CI coverage. It replaces the
       # per-namespace OPSV, gate-journal and failure-publication steps that
       # used to sit here; their namespaces are all in this set.
       - name: Project integration tests
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.suite != 'polylith' }}
         run: |
           set -o pipefail
           echo "::group::Project integration tests"
-          bb test:integration 2>&1 | tee integration-output.log
+          bb test:integration "${{ matrix.suite }}" 2>&1 | tee integration-output.log
           echo "::endgroup::"
 
       # Every *_test.clj under development/test: tests for tasks/*.clj,
       # build.clj and the dev harness. `poly test :all` skips the
       # development project, so this step is their only CI coverage.
       - name: Development tests
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.suite == 'remaining' }}
         run: |
           set -o pipefail
           echo "::group::Development tests"
@@ -279,7 +290,7 @@ jobs:
       # Only the pre-commit hook ran this, and bootstrap skips that hook for
       # outside contributors; #2212 fixed a break that showed only under bb.
       - name: Babashka compatibility
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.suite == 'remaining' }}
         run: |
           set -o pipefail
           echo "::group::Babashka compatibility"
@@ -288,11 +299,13 @@ jobs:
 
       # Keep provider boundary and durable reconciliation coverage explicit.
       - name: OPSV provider contracts and durable reconciliation
+        if: matrix.suite == 'remaining'
         run: |
           clojure -M:poly test brick:opsv-provider-github :dev
           clojure -M:test:dev -e "(require 'ai.miniforge.opsv-provider-test) (let [r (clojure.test/run-tests 'ai.miniforge.opsv-provider-test)] (System/exit (+ (:fail r) (:error r))))"
 
       - name: Restored workflow failure and DAG terminal checkpoints
+        if: matrix.suite == 'remaining'
         working-directory: projects/miniforge
         run: >-
           clojure -M:test -e "(require 'ai.miniforge.workflow.restored-failure-test
@@ -303,15 +316,29 @@ jobs:
 
       - name: Upload test logs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          name: test-logs-${{ github.sha }}
+          name: test-logs-${{ matrix.suite }}-${{ github.sha }}
           path: |
             test-output.log
+            task-image-build.log
             integration-output.log
             dev-test-output.log
             graalvm-output.log
           retention-days: 7
+
+  # Preserve the required Test check and all downstream dependencies.
+  # A skipped or cancelled matrix must not turn into a green check.
+  test:
+    name: Test
+    needs: [suites]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every test suite to pass
+        env:
+          RESULT: ${{ needs.suites.result }}
+        run: test "$RESULT" = success
 
   # The CLI runs on whatever Babashka the operator has. bb.edn declares the
   # oldest one it supports (:min-bb-version), and every other job runs the
@@ -325,10 +352,10 @@ jobs:
     needs: [structure]
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Java
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: 'temurin'
           java-version: '21'
@@ -348,10 +375,13 @@ jobs:
           echo "babashka=${version}" >> "$GITHUB_OUTPUT"
 
       - name: Install Clojure and the minimum Babashka
-        uses: DeLaGuardo/setup-clojure@12.5
+        uses: DeLaGuardo/setup-clojure@904f30e4c15ed93873427f018aac3de830a2f04a # 13.8.0
         with:
           cli: ${{ steps.tools.outputs.clojure-cli }}
           bb: ${{ steps.minimum.outputs.babashka }}
+
+      - name: Cache Clojure dependencies
+        uses: ./.github/actions/cache-clojure-deps
 
       - name: Load every bb task's namespaces
         run: |
@@ -376,7 +406,7 @@ jobs:
 
       - name: Upload Babashka minimum logs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: bb-minimum-logs-${{ github.sha }}
           path: |
@@ -407,10 +437,10 @@ jobs:
         shell: pwsh
 
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Java
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: 'temurin'
           java-version: '21'
@@ -424,19 +454,12 @@ jobs:
             ForEach-Object { "$($_.Name)=$($_.Value)" } >> $env:GITHUB_OUTPUT
 
       - name: Install bb (Windows)
-        uses: DeLaGuardo/setup-clojure@12.5
+        uses: DeLaGuardo/setup-clojure@904f30e4c15ed93873427f018aac3de830a2f04a # 13.8.0
         with:
           bb: ${{ steps.tools.outputs.babashka }}
 
       - name: Cache Clojure dependencies
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.m2/repository
-            ~/.gitlibs
-          key: clojure-${{ runner.os }}-${{ hashFiles('deps.edn', '**/deps.edn') }}
-          restore-keys: |
-            clojure-${{ runner.os }}-
+        uses: ./.github/actions/cache-clojure-deps
 
       # setup-clojure on Windows installs clojure as a PowerShell module,
       # not a clojure.exe binary. babashka's p/process invokes via Java
@@ -487,10 +510,10 @@ jobs:
     needs: [lint, test]
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Java
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: 'temurin'
           java-version: '21'
@@ -501,20 +524,13 @@ jobs:
         run: jq -r 'to_entries[] | "\(.key)=\(.value)"' .github/tool-versions.json >> "$GITHUB_OUTPUT"
 
       - name: Install Clojure
-        uses: DeLaGuardo/setup-clojure@12.5
+        uses: DeLaGuardo/setup-clojure@904f30e4c15ed93873427f018aac3de830a2f04a # 13.8.0
         with:
           cli: ${{ steps.tools.outputs.clojure-cli }}
           bb: ${{ steps.tools.outputs.babashka }}
 
       - name: Cache Clojure dependencies
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.m2/repository
-            ~/.gitlibs
-          key: clojure-${{ runner.os }}-${{ hashFiles('deps.edn', '**/deps.edn') }}
-          restore-keys: |
-            clojure-${{ runner.os }}-
+        uses: ./.github/actions/cache-clojure-deps
 
       - name: Compile all code
         run: |
@@ -540,7 +556,7 @@ jobs:
 
       - name: Upload build logs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: build-logs-${{ github.sha }}
           path: |
@@ -550,7 +566,7 @@ jobs:
           retention-days: 7
 
       - name: Upload CLI artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: miniforge-cli-${{ github.sha }}
           path: dist/miniforge.jar
@@ -558,8 +574,8 @@ jobs:
 
   # Records a push to main that passed every job as Polylith's stable
   # point. Pull requests test only the projects changed or affected since
-  # the newest stable tag reachable from them (`bb test`, through
-  # `since:stable`), so a tag on each green main commit keeps a pull
+  # the newest stable tag reachable from them (`bb test:since-stable`), so
+  # a tag on each green main commit keeps a pull
   # request's scope to its own change. Without one, the anchor stays
   # wherever the last tag was made by hand and every PR tests more.
   #
@@ -578,12 +594,14 @@ jobs:
     continue-on-error: true
     permissions:
       contents: write
+    # This job can write to the repository, so its actions are pinned by
+    # commit. It restores no cache, because any job on main can fill one.
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Java
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: 'temurin'
           java-version: '21'
@@ -594,20 +612,13 @@ jobs:
         run: jq -r 'to_entries[] | "\(.key)=\(.value)"' .github/tool-versions.json >> "$GITHUB_OUTPUT"
 
       - name: Install Clojure
-        uses: DeLaGuardo/setup-clojure@12.5
+        uses: DeLaGuardo/setup-clojure@904f30e4c15ed93873427f018aac3de830a2f04a # 13.8.0
         with:
           cli: ${{ steps.tools.outputs.clojure-cli }}
           bb: ${{ steps.tools.outputs.babashka }}
-
-      - name: Cache Clojure dependencies
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.m2/repository
-            ~/.gitlibs
-          key: clojure-${{ runner.os }}-${{ hashFiles('deps.edn', '**/deps.edn') }}
-          restore-keys: |
-            clojure-${{ runner.os }}-
+          # Download the tools: by default this action restores them from a
+          # cache too.
+          invalidate-cache: true
 
       - name: Tag this commit stable
         run: bb stable:ci-tag

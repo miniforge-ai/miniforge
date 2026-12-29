@@ -86,12 +86,12 @@
    decimal setting, so this works the same there."
   [text]
   (try+
-   (binding [factory/*json-factory* strict-factory]
-     (let [values (vec (take 2 (json/parsed-seq (StringReader. (str text)))))]
-       (if (= 1 (count values))
-         [(exact-json/read-str (str text) :bigdec true)]
-         values)))
-   (catch Exception _ [])))
+    (binding [factory/*json-factory* strict-factory]
+      (let [values (vec (take 2 (json/parsed-seq (StringReader. (str text)))))]
+        (if (= 1 (count values))
+          [(exact-json/read-str (str text) :bigdec true)]
+          values)))
+    (catch Exception _ [])))
 
 (defn- ^{:stratum 1} only-value
   "The one value in `values`, or an :invalid-input anomaly when there is

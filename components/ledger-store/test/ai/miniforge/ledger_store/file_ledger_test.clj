@@ -73,6 +73,10 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} read-failure [ledger]
+  (let [result (store/read-entry ledger k)]
+    [(reason result) (get-in result [:anomaly/data :ledger/operation])]))
+
 (def ^{:stratum 1} entry
   {:entry/state :state/provisioning
    :entry/generation 1
@@ -97,6 +101,19 @@
       (is (= [probe-key] (mapv :ledger/key (store/entries s)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-pinned-probe-is-not-a-lease-record
+  (let [dir (temp-dir)
+        ledger (env/file-ledger dir)
+        _ (store/write-entry! ledger k nil entry)
+        before (store/entries ledger)
+        identity (store/store-identity! ledger true)]
+    (is (= identity (store/store-identity! (env/file-ledger dir) false)))
+    (is (true? (store/probe-pinned! ledger)))
+    (spit (io/file dir ".lease-ledger-probe") "damaged probe")
+    (is (= before (store/entries ledger)))
+    (is (true? (store/probe-pinned! ledger)))
+    (is (= before (store/entries ledger)))))
 
 (deftest ^{:stratum 2} test-a-fresh-store-reads-what-an-earlier-one-wrote
   (let [dir (temp-dir)]
@@ -183,10 +200,22 @@
   (let [dir (temp-dir)
         s (env/file-ledger dir)]
     (store/write-entry! s k nil entry)
-    (spit (disk/record-file (io/file dir) k) "{:not :a-record}")
-    (is (= unavailable (reason (store/read-entry s k))))
+    (doseq [document ["{" "{:not :a-record}" "nil" ""]]
+      (spit (disk/record-file (io/file dir) k) document)
+      (is (= [unavailable :decode] (read-failure s))))
     (is (= unavailable (reason (store/write-entry! s k 1 entry))))
     (is (= unavailable (reason (store/entries s))))))
+
+(deftest ^{:stratum 2} test-distinguish-record-io-from-decoding
+  (let [dir (temp-dir)
+        ledger (env/file-ledger dir)
+        identity (store/store-identity! ledger true)
+        file (disk/record-file (io/file dir) k)]
+    (is (= :file (:ledger/kind identity)))
+    (is (= store/absent (store/read-entry ledger k)))
+    (is (.mkdir file))
+    (is (= [unavailable :read] (read-failure ledger)))
+    (is (= identity (store/store-identity! ledger false)))))
 
 (deftest ^{:stratum 2} test-a-directory-it-cannot-reach-is-unavailable-not-empty
   (let [blocker (io/file (temp-dir) "a-file")
@@ -216,7 +245,7 @@
           file (disk/record-file (io/file dir) k)]
       (store/write-entry! s k nil (assoc entry :entry/note "abc"))
       (spit-bytes! file (malformed-at (Files/readAllBytes (.toPath file)) "abc"))
-      (is (= unavailable (reason (store/read-entry s k)))))))
+      (is (= [unavailable :decode] (read-failure s))))))
 
 (deftest ^{:stratum 2} test-a-write-that-would-not-read-back-is-refused
   (doseq [[label unreadable] [["a Timestamp, read back as a Date" (assoc entry :entry/at (java.sql.Timestamp. 0))]
@@ -237,9 +266,9 @@
   (testing "given another key's record copied over this key's file → refused, not read as this key's"
     (let [dir (written-dir entry)]
       (io/copy (disk/record-file (io/file dir) sibling) (disk/record-file (io/file dir) k))
-      (is (= unavailable (reason (store/read-entry (env/file-ledger dir) k))))))
+      (is (= [unavailable :decode] (read-failure (env/file-ledger dir))))))
   (doseq [trailing ["{:ledger/key []}" " :ai.miniforge.ledger-store.disk/eof"]]
     (testing (str "given " trailing " after the record → refused as trailing content")
       (let [dir (written-dir entry)]
         (spit (disk/record-file (io/file dir) k) trailing :append true)
-        (is (= unavailable (reason (store/read-entry (env/file-ledger dir) k))))))))
+        (is (= [unavailable :decode] (read-failure (env/file-ledger dir))))))))

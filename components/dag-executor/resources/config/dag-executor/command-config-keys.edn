@@ -1,0 +1,71 @@
+;; Git config keys that make git or git-lfs run a program, or load config
+;; that can. Taken from the keys the git 2.48.1 man pages document, plus
+;; the command of a configured hook, and from the keys git-lfs runs: its
+;; extensions (config/git_fetcher.go, `readGitConfig`) and its custom
+;; transfer agents (tq/custom.go, `configureCustomAdapters`). Each entry is
+;; a regex over the whole key, written lowercase, since `git config
+;; --list` and `--get-regexp` lowercase the section and name, and in the
+;; syntax POSIX extended regexes and Java share: the host git guard hands
+;; the joined list to `git config --get-regexp`, and its test matches keys
+;; against it in Java.
+;;
+;; The first git-lfs entry takes any subsection, not only the words
+;; `extension` and `customtransfer`, which git-lfs reads in more spellings
+;; than their letters' two cases. Its releases up to 2.7.1 lowercased the
+;; whole key with Go's `strings.ToLower`, which turns `İ` (U+0130) into `i`.
+;; The git-lfs config man page names no other key ending in `.clean`,
+;; `.smudge`, `.path` or `.args`.
+;;
+;; The second mirrors the loosest matcher git-lfs has used for a custom
+;; transfer agent's `path` (tq/custom.go, `configureCustomAdapters`), so it
+;; takes the key in any section:
+;; 1. 1.3.1 through 3.7.1: `lfs.customtransfer.([^.]+).path`, found anywhere
+;;    in the key, each `.` any one character (2.7.1 and earlier lowercased
+;;    the key first).
+;; 2. 3.8.0: `lfs\.((?i)customtransfer\.([^.]+))\.path`, found anywhere in
+;;    the key; Go's `(?i)` takes `ſ` (U+017F) for `s`.
+;; 3. 3.8.1 on: the same, anchored at both ends.
+;; `.{1,4}` takes one character whether git reads it whole (a UTF-8
+;; locale) or as its bytes (the C locale), and `.{1,2}` takes `s` or `ſ`
+;; either way, so the entry holds no byte outside ASCII. The registry's
+;; first and last entries hold no bracket class, since `--get-regexp`
+;; lowercases the joined pattern before its first `.` and after its last.
+{:command-config/keys
+ [;; core programs and hooks
+  "core\\.(hookspath|fsmonitor|sshcommand|askpass|gitproxy|pager|editor|alternaterefscommand)"
+  "gc\\.recentobjectshook"
+  "uploadpack\\.packobjectshook"
+  "hook\\.(.*\\.)?command"
+  ;; config that loads more config
+  "include\\.path"
+  "includeif\\..*\\.path"
+  ;; editors, pagers, and aliases
+  "sequence\\.editor"
+  "pager\\..*"
+  "alias\\..*"
+  "interactive\\.difffilter"
+  ;; credentials and signing
+  "credential\\.(.*\\.)?helper"
+  "gpg\\.(.*\\.)?program"
+  "gpg\\.ssh\\.defaultkeycommand"
+  ;; content drivers
+  "filter\\..*\\.(clean|smudge|process)"
+  "diff\\.external"
+  "diff\\..*\\.(command|textconv)"
+  "merge\\..*\\.driver"
+  "(difftool|mergetool)\\..*\\.(cmd|path)"
+  "tar\\..*\\.command"
+  ;; transport
+  "remote\\..*\\.(uploadpack|receivepack|vcs)"
+  ;; git-lfs extensions and custom transfer agents
+  "lfs\\..*\\.(clean|smudge|path|args)"
+  ".*[lL][fF][sS].{1,4}[cC][uU].{1,2}[tT][oO][mM][tT][rR][aA][nN].{1,2}[fF][eE][rR].{1,4}[^.]+.{1,4}[pP][aA][tT][hH].*"
+  ;; viewers and other tools
+  "man\\.viewer"
+  "(man|browser)\\..*\\.(cmd|path)"
+  "(web|help|instaweb)\\.browser"
+  "instaweb\\.httpd"
+  "guitool\\..*\\.cmd"
+  "trailer\\..*\\.(command|cmd)"
+  "imap\\.tunnel"
+  "sendemail\\.(.*\\.)?(tocmd|cccmd|headercmd|sendmailcmd|smtpserver)"]}

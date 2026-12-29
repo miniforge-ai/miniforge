@@ -201,7 +201,7 @@
 (deftest ^{:stratum 2} handle-fetch-pr-diff-full-success-pipeline-test
   (testing "full pipeline: dispatch → handle → github → msg, all fields present"
     (with-redefs [process/shell (route-gh-command [0 multi-file-diff]
-                                                   [0 detail-with-all-fields])]
+                                                  [0 detail-with-all-fields])]
       (let [[msg-type payload] (iface/handle-fetch-pr-diff
                                 {:repo "acme/app" :number 99})]
         ;; AC1: correct message type
@@ -240,7 +240,7 @@
 (deftest ^{:stratum 2} handle-fetch-pr-diff-diff-fails-detail-ok-test
   (testing "diff failure + detail success → no error, detail preserved"
     (with-redefs [process/shell (route-gh-command [1 "not found"]
-                                                   [0 detail-with-all-fields])]
+                                                  [0 detail-with-all-fields])]
       (let [[msg-type payload] (iface/handle-fetch-pr-diff
                                 {:repo "r" :number 1})]
         (is (= :msg/pr-diff-fetched msg-type))
@@ -251,7 +251,7 @@
 (deftest ^{:stratum 2} handle-fetch-pr-diff-detail-fails-diff-ok-test
   (testing "detail failure + diff success → no error, diff preserved"
     (with-redefs [process/shell (route-gh-command [0 multi-file-diff]
-                                                   [128 "auth failed"])]
+                                                  [128 "auth failed"])]
       (let [[_ payload] (iface/handle-fetch-pr-diff
                          {:repo "r" :number 1})]
         (is (string? (:diff payload)))
@@ -263,7 +263,7 @@
 (deftest ^{:stratum 2} dispatch-effect-routes-fetch-pr-diff-test
   (testing ":fetch-pr-diff effect type routes to handle-fetch-pr-diff"
     (with-redefs [process/shell (route-gh-command [0 "simple diff"]
-                                                   [0 empty-pr-json])]
+                                                  [0 empty-pr-json])]
       (let [[msg-type payload] (iface/dispatch-effect nil {:type :fetch-pr-diff
                                                            :repo "org/lib"
                                                            :number 77})]

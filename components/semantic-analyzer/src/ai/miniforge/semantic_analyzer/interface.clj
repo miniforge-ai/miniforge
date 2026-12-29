@@ -47,10 +47,14 @@
 (def ^{:stratum 0} analyze-rules-on-files
   "Batched changed-files judge: ONE LLM call per file across MANY rules.
    Args: llm-client, complete-fn, rules (vector of rule maps), files (vector of
-   {:path :content}), optional opts {:deadline-ms int}. Sends the rule pack
-   once per file (not per rule×file). A failed or unparseable judge call, and
-   every file left when the deadline passes, yields judge-failure violations
-   (`:semantic/judge-failure`), never an empty result.
+   {:path :content}), optional opts {:deadline-ms int :verdicts atom}. Sends the
+   rule pack once per file (not per rule×file). A failed or unparseable judge
+   call, and every file left when the deadline passes, yields judge-failure
+   violations (`:semantic/judge-failure`), never an empty result.
+   :verdicts, an atom holding {} at first, keeps the judge's answers between
+   calls: a rule judged before on the same path and content keeps its answer,
+   and only the other rules are asked about. Failures are not kept, nor is
+   an answer that comes after the deadline cut its call off.
    Returns {:by-rule {rule-id [violation...]} :files-analyzed int :calls int
    :duration-ms int :status :completed|:deadline-exceeded}."
   changed-files/analyze-rules-on-files)

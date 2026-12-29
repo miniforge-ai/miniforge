@@ -70,7 +70,7 @@
                        (assoc-in [:artifact/content :comparison/preparation :environment-fingerprint :cluster] "foreign"))
           foreign (fixtures/record (assoc ctx :execution/id (random-uuid)) content)]
       (doseq [record [tampered foreign (fixtures/record ctx content :verification-environment :review)
-                       (fixtures/record ctx content :verification :opsv-verification-report)]]
+                      (fixtures/record ctx content :verification :opsv-verification-report)]]
         (let [id (fixtures/publish! ctx record)]
           (is (= :conflict (:anomaly/type (read-retained (assoc input :id id))))))))))
 

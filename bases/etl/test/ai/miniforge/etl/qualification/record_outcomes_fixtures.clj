@@ -28,11 +28,16 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} stage-names
+  "The names of the three stages of every pipeline of the gate."
   {:ingest "Ingest" :check "Check" :publish "Publish"})
 
-(def ^{:stratum 0} ids
-  "The ids of the 100 records, in order."
-  (mapv (partial format "r-%03d") (range 1 101)))
+(def ^{:stratum 0} record-count
+  "How many records every run of the gate reads."
+  100)
+
+(def ^{:stratum 0} ^:private id-format
+  "A record's id from its number, so that the ids sort in reading order."
+  "r-%03d")
 
 (def ^{:stratum 0} rejected
   "The ids of the records without a :value, which the Check stage's rule
@@ -70,30 +75,39 @@
   {:fixture/id          fault
    :fixture/publication :allow-partial
    :fixture/receipts    fault
-   :fixture/expect      [problem "r-001"]})
+   :fixture/expect      problem})
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(def ^{:stratum 1} accepted (into (sorted-set) (remove rejected) ids))
-
-(def ^{:stratum 1} delivered
-  (into (sorted-set) (remove (into (into rejected failed) unknown)) ids))
-
-(def ^{:stratum 1} records
-  (mapv (fn [id] (cond-> {:id id} (not (rejected id)) (assoc :value 1))) ids))
+(def ^{:stratum 1} ids
+  "The ids of the records, in order."
+  (mapv (partial format id-format) (range 1 (inc record-count))))
 
 (def ^{:stratum 1} ^:private answers
+  "What the sink says of each record it does not acknowledge."
   (merge (zipmap failed (repeat :failed)) (zipmap unknown (repeat :unknown))))
 
 (def ^{:stratum 1} broken-receipts
   "Sinks whose receipts do not account for each record once. :fixture/expect
-   is the problem each one has to be refused for, and the record it names."
+   is the problem each one has to be refused for. It names the first record."
   [(broken-receipt :malformed :receipt/malformed)
    (broken-receipt :contradictory :receipt/contradictory)
    (broken-receipt :duplicate :receipt/duplicate)
    (broken-receipt :missing :receipt/missing)])
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(def ^{:stratum 2} accepted
+  "The ids of the records the Check stage's rule accepts."
+  (into (sorted-set) (remove rejected) ids))
+
+(def ^{:stratum 2} delivered
+  "The ids of the records the sink takes and confirms."
+  (into (sorted-set) (remove (into (into rejected failed) unknown)) ids))
+
+(def ^{:stratum 2} records
+  "The records every run reads. Each has a :value but the rejected ones."
+  (mapv (fn [id] (cond-> {:id id} (not (rejected id)) (assoc :value 1))) ids))
 
 (def ^{:stratum 2} deliveries
   "One run that leaves records out, the recovery of it, and the recovery of

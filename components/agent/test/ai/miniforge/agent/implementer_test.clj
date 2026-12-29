@@ -151,7 +151,6 @@
           agent (implementer/create-implementer {:logger logger})]
       (is (some? (:logger agent))))))
 
-;------------------------------------------------------------------------------ Layer 3b
 ;; Session checkpoint — iter-24 regression
 (deftest ^{:stratum 0} session-checkpoint-is-stored-under-gitignored-directory
   (testing "the checkpoint lives under .miniforge/, not at the worktree root"
@@ -178,9 +177,9 @@
               "round-trip: write then read returns the session id"))
         (finally
           (io/delete-file
-            (io/file tmp ".miniforge" "session-id") true)
+           (io/file tmp ".miniforge" "session-id") true)
           (io/delete-file
-            (io/file tmp ".miniforge") true)
+           (io/file tmp ".miniforge") true)
           (.delete tmp))))))
 
 (deftest ^{:stratum 0} read-session-checkpoint-tolerates-garbage
@@ -195,9 +194,9 @@
             "blank/whitespace content must read as nil — never fed to --resume")
         (finally
           (io/delete-file
-            (io/file tmp ".miniforge" "session-id") true)
+           (io/file tmp ".miniforge" "session-id") true)
           (io/delete-file
-            (io/file tmp ".miniforge") true)
+           (io/file tmp ".miniforge") true)
           (.delete tmp))))))
 
 (deftest ^{:stratum 0} base-ref-candidates-avoid-ambiguous-branch-names
@@ -321,34 +320,51 @@
 (deftest ^{:stratum 0} task->text-verify-failures-test
   (testing "includes verify failures with test-results"
     (let [text (impl-prompt/task->text
-                 {:task/description "Fix failing tests"
-                  :task/verify-failures
-                  {:test-results {:passed? false
-                                  :test-count 5
-                                  :fail-count 2
-                                  :error-count 0}
-                   :test-output "FAIL in (login-test)\nexpected: 200\n  actual: 401"}})]
+                {:task/description "Fix failing tests"
+                 :task/verify-failures
+                 {:test-results {:passed? false
+                                 :test-count 5
+                                 :fail-count 2
+                                 :error-count 0}
+                  :test-output "FAIL in (login-test)\nexpected: 200\n  actual: 401"}})]
       (is (str/includes? text "## Test Failures (MUST FIX)"))
       (is (str/includes? text "Test results:"))
       (is (str/includes? text ":fail-count 2"))
       (is (str/includes? text "FAIL in (login-test)"))
       (is (str/includes? text "expected: 200"))))
 
+  (testing "given failed tests → the prompt asks for their cause first, ahead of the write-first rule, then shows the failures"
+    (let [text (impl-prompt/task->text
+                {:task/description "Fix failing tests"
+                 :task/verify-failures {:test-results {:fail-count 1}
+                                        :test-output "FAIL in (login-test)"}})
+          asks (str/index-of text "Find the cause before you change code.")]
+      (is (some? asks))
+      (is (str/includes? text "this comes before the rules to write a file first and to read at most 3 files"))
+      (is (< asks (str/index-of text "FAIL in (login-test)")))))
+
+  (testing "given the system prompt → it excepts a task with that section from the write-first rules"
+    (let [prompt (impl-prompt/build-effective-system-prompt {})
+          write-first (str/index-of prompt "Your FIRST action must write a file")
+          exception (str/index-of prompt "**Exception: the task has a 'Test Failures' section.**")]
+      (is (some? exception))
+      (is (< write-first exception))))
+
   (testing "includes verify failures without test-results"
     (let [text (impl-prompt/task->text
-                 {:task/description "Fix it"
-                  :task/verify-failures
-                  {:error "Verification timed out"}})]
+                {:task/description "Fix it"
+                 :task/verify-failures
+                 {:error "Verification timed out"}})]
       (is (str/includes? text "## Test Failures (MUST FIX)"))
       (is (str/includes? text "Verify failure details:"))
       (is (str/includes? text "Verification timed out"))))
 
   (testing "includes both review feedback and verify failures"
     (let [text (impl-prompt/task->text
-                 {:task/description "Fix everything"
-                  :task/review-feedback "Add input validation"
-                  :task/verify-failures
-                  {:test-results {:passed? false :fail-count 1}}})]
+                {:task/description "Fix everything"
+                 :task/review-feedback "Add input validation"
+                 :task/verify-failures
+                 {:test-results {:passed? false :fail-count 1}}})]
       (is (str/includes? text "## Review Feedback (MUST FIX)"))
       (is (str/includes? text "Add input validation"))
       (is (str/includes? text "## Test Failures (MUST FIX)"))
@@ -385,7 +401,7 @@
   (testing "full invoke-validate cycle fails without LLM (no silent fallback)"
     (let [agent (implementer/create-implementer)
           result (core/cycle-agent agent {} {:task/description "Create a helper function"
-                                              :task/type :implement})]
+                                             :task/type :implement})]
       (is (= :error (:status result))))))
 
 ;; Tool-disallow-list — role-scoped restriction forcing the implementer onto
@@ -872,7 +888,7 @@
                                file-artifacts/collect-worktree-files
                                (fn [_ _] nil)]
                    (@#'implementer/invoke-with-llm
-                   nil "prompt" "system" {} {} nil logger [] {}))]
+                    nil "prompt" "system" {} {} nil logger [] {}))]
       (is (= :already-implemented (:status result)))
       (is (= "done" (:summary result)))
       (is (= [] (get-in result [:output :code/files]))))))

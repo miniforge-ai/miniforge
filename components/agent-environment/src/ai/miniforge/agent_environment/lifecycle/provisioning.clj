@@ -28,13 +28,24 @@
    [ai.miniforge.agent-environment.lifecycle.support :as support]
    [ai.miniforge.agent-environment.receipt :as receipt]
    [ai.miniforge.agent-environment.refusal :as refusal]
-   [ai.miniforge.anomaly.interface :as anomaly]))
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} maybe-created
   "Step outcomes after which something may exist to recover."
   #{:outcome/applied :outcome/uncertain})
+
+(defn ^{:stratum 0} refuse-before-dispatch!
+  "No provider received this claim. Release its exact reservation and
+   record why it was not dispatched."
+  [c subject request generation refusal]
+  (let [settled (controller/settle-provision! c request generation :state/released nil)]
+    (cond
+      (anomaly/anomaly? settled) (controller/refuse-anomaly! c subject :environment/acquire settled)
+      (anomaly/anomaly? refusal) (controller/refuse-anomaly! c subject :environment/acquire refusal)
+      :else (controller/refuse! c subject :environment/acquire refusal []))))
 
 (defn- ^{:stratum 0} uncleaned!
   "Record a failed provision nothing is deleted for: released when every
@@ -53,6 +64,9 @@
     (cond
       (not= (:environment/lease env) (lease/current-lease after)) :anomalies.agent-environment/claim-lost
       (not= :state/provisioned (:entry/state after)) (get lease/state->refusal (:entry/state after))
+      (and (:environment/workload-uid env)
+           (not= (:environment/workload-uid env) (get-in after [:entry/environment :environment/workload-uid])))
+      :anomalies.agent-environment/provisioning-failed
       :else nil)))
 
 (defn- ^{:stratum 0} reservation-cleaned!
@@ -74,6 +88,13 @@
         receipt-ids (filterv some? [(get-in cleaned [:cleanup/receipt :receipt/id])])]
     (refusal/reason-anomaly :anomalies.agent-environment/claim-lost
                             {:receipt/ids receipt-ids :environment/uid (:environment/uid env)})))
+
+(defn- ^{:stratum 0} created-environment
+  "Attach a workload receipt only to a namespace reported directly by create."
+  [request target {:provision/keys [uid workload-uid]}]
+  (cond-> (support/environment request target uid)
+    (and (string? workload-uid) (not (str/blank? workload-uid)))
+    (assoc :environment/workload-uid workload-uid)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -119,7 +140,7 @@
         subject (support/subject-of acting request env)]
     (controller/record! c subject :environment/acquire :outcome/applied steps reason)
     (cond
-      (nil? reason) env
+      (nil? reason) (get-in recorded [:ledger/after :entry/environment])
       (anomaly/anomaly? recorded) recorded
       (not= :anomalies.agent-environment/claim-lost reason) (refusal/reason-anomaly reason {})
       :else (claim-lost! c subject request target env))))
@@ -133,7 +154,9 @@
                 :target/generation generation}
         provisioned (protocol/provision! (support/provider c) target request)
         steps (support/reported-steps provisioned :provision/steps)
-        env (support/environment request target (or (:provision/uid provisioned) (recovered-uid c target steps)))]
+        env (if (:provision/uid provisioned)
+              (created-environment request target provisioned)
+              (support/environment request target (recovered-uid c target steps)))]
     (if (and env (= :outcome/applied (receipt/steps-outcome steps)))
       (adopted c acting request target env steps)
       (provision-failed c acting request target env steps))))

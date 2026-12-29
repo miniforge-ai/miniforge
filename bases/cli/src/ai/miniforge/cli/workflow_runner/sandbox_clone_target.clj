@@ -18,11 +18,13 @@
 (ns ai.miniforge.cli.workflow-runner.sandbox-clone-target
   "Which repository and branch a sandbox container should check out.
    Resolves the clone target from the work spec, then the enriched spec's
-   context, then the git remote of the spec's source directory, then the
-   current working directory's remote. Split out of
+   context, then the git remote of the spec's source directory, or the
+   current working directory's when the spec has none. Split out of
    `ai.miniforge.cli.workflow-runner.sandbox` (rule 210: the parent
    namespace measured 4 real layers, max 3)."
   (:require
+   [ai.miniforge.cli.messages :as messages]
+   [ai.miniforge.response.interface :as response]
    [clojure.string :as str]
    [babashka.process :as p]))
 
@@ -44,15 +46,28 @@
       (get-in enriched-spec [:spec/context :git-branch])
       "main"))
 
+(defn ^{:stratum 0} refuse-missing-repo-url!
+  "Throw when `repo-url` is nil: the container of a governed or sandboxed run
+   clones that URL, and without one would start empty. A local run works in a
+   worktree of the spec's repository and needs no URL."
+  [spec repo-url]
+  (when (nil? repo-url)
+    (response/throw-anomaly! :anomalies/incorrect
+                             (messages/t :workflow-runner/missing-repo-url
+                                         {:dir (get spec :spec/source-dir (System/getProperty "user.dir"))})
+                             {:source-dir (:spec/source-dir spec)})))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 ;; Composes Layer 0.
-(defn ^{:stratum 1} infer-repo-url [spec enriched-spec]
+(defn ^{:stratum 1} infer-repo-url
+  "URL of the repository a container clones for `spec`: the one the spec or
+   its context names, else the `origin` of the repository holding the spec
+   file (:spec/source-dir, set by the run command), else, for a spec with no
+   source directory, the working directory's. nil when that repository has
+   no `origin`: the working directory's is not used in its place, since the
+   run would then work on another repository's code."
+  [spec enriched-spec]
   (or (:spec/repo-url spec)
       (get-in enriched-spec [:spec/context :repo-url])
-      ;; If spec came from a file in a different repo, use that repo's remote.
-      ;; :spec/source-dir is set by the run command from the spec file's parent.
-      (when-let [source-dir (:spec/source-dir spec)]
-        (git-remote-url source-dir))
-      ;; Final fallback: cwd's repo
-      (git-remote-url ".")))
+      (git-remote-url (get spec :spec/source-dir "."))))

@@ -98,8 +98,8 @@
           (es/publish! stream (assoc (es/create-envelope stream :workflow/started wf-id "started")
                                      :workflow/spec {:name "Live run"}))
           (is (await-message msgs #(= [:msg/workflow-added
-                                        {:workflow-id wf-id :name "Live run" :spec {:name "Live run"}}]
-                                       %))
+                                       {:workflow-id wf-id :name "Live run" :spec {:name "Live run"}}]
+                                      %))
               "the TUI hears of the run, with its UUID id and name")
           (finally (stop!)))))))
 

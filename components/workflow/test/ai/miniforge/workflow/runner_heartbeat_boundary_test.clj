@@ -15,7 +15,7 @@
     (try+
       (with-redefs [events/stop-heartbeat! (partial fixture/fail! failure)]
         (let [result (try+ (runner/stop-phase-heartbeat! :owned)
-                       (catch Object _ (:throwable &throw-context)))
+                           (catch Object _ (:throwable &throw-context)))
               flagged? (.isInterrupted (Thread/currentThread))]
           (is (identical? failure result))
           (is flagged?)))

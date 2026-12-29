@@ -27,20 +27,21 @@
    Default gates: []"
   (:require [ai.miniforge.phase.interface :as phase]
             [ai.miniforge.phase.interface.gate :as phase-gate]
-            
+
             [ai.miniforge.knowledge.interface :as knowledge]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 ;; Defaults
 (def ^{:stratum 0} default-config
+  "Explore's phase defaults. It sets no file limits: a phase config's
+   :max-files and :max-lines-per-file override the ones in
+   config/phase/file-context.edn, which apply otherwise."
   {:agent nil
    :gates []
    :budget {:tokens 5000
             :iterations 1
             :time-seconds 120}
-   :max-files 25
-   :max-lines-per-file 500
    :model-hint :haiku-4.5})
 
 (defn ^{:stratum 0} leave-explore
@@ -99,10 +100,11 @@
                           (:execution/worktree-path ctx)
                           ".")
 
-        ;; Load files from disk (deterministic, no LLM)
+        ;; Load files from disk (deterministic, no LLM). Only limits the
+        ;; phase config sets: a nil would replace the configured limit.
         loaded-files (phase/load-files-in-scope worktree-path files-in-scope
-                                                   {:max-files (:max-files config)
-                                                    :max-lines-per-file (:max-lines-per-file config)})
+                                                (into {} (filter (comp some? val))
+                                                      (select-keys config [:max-files :max-lines-per-file])))
 
         ;; Query KB for relevant knowledge based on spec description
         spec-desc (or (:description input) (:title input))
@@ -119,7 +121,7 @@
                       (assoc :exploration/knowledge kb-results))]
 
     (phase/enter-context ctx :explore nil [] (:budget default-config) start-time
-                                {:status :success :output exploration})))
+                         {:status :success :output exploration})))
 
 ;------------------------------------------------------------------------------ Layer 2
 

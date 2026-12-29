@@ -81,7 +81,7 @@
   (let [{:dependency/keys [status source kind vendor class retryability
                            failure-count window-size incident-counts
                            last-observed-at last-recovered-at]} event
-        message (:event/message event)]
+        message (:message event)]
     (assoc-some {:dependency/id (dependency-id event)
                  :dependency/status (or status :healthy)}
                 :dependency/source            source

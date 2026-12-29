@@ -21,9 +21,11 @@
    as plain data."
   (:require
    [ai.miniforge.etl.qualification.record-outcomes-fixtures :as fx]
-   [ai.miniforge.etl.qualification.record-outcomes-service :refer [with-service]]
+   [ai.miniforge.etl.qualification.record-outcomes-pipelines :as pipelines]
+   [ai.miniforge.etl.qualification.record-outcomes-service :as service]
    [ai.miniforge.etl.report :as report]
    [ai.miniforge.etl.runner :as runner]
+   [ai.miniforge.schema.interface :as schema]
    [clojure.edn :as edn]
    [clojure.java.io :as io]))
 
@@ -42,63 +44,42 @@
          :violations       (count (:report/violations quality-report))
          :receipt/problems (get-in anomaly [:anomaly/data :receipt/problems] [])))
 
-(defn- ^{:stratum 0} quality-pack
-  "A pack with the custom rule `rule`, or one that requires a :value."
-  [rule]
-  {:pack/id    :gate-pack
-   :pack/rules [(if rule
-                  {:rule/type :custom :rule/id rule}
-                  {:rule/type :required :rule/field :value})]})
-
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} pack
-  "{:pipeline :env} as `fixture` declares them, reading `input`."
-  [{:fixture/keys [publication rule repeatable?]} input]
-  (let [{:keys [ingest check publish]} fx/stage-names
-        stages [{:stage/name            ingest
-                 :stage/family          :ingest
-                 :stage/connector-ref   :conn/in
-                 :stage/input-datasets  []
-                 :stage/output-datasets [:ds/raw]
-                 :stage/dependencies    []}
-                {:stage/name            check
-                 :stage/family          :validate
-                 :stage/input-datasets  [:ds/raw]
-                 :stage/output-datasets [:ds/checked]
-                 :stage/dependencies    [ingest]
-                 :stage/config          {:stage/quality-pack (quality-pack rule)}}
-                {:stage/name            publish
-                 :stage/family          :publish
-                 :stage/connector-ref   :conn/out
-                 :stage/input-datasets  [:ds/checked]
-                 :stage/output-datasets []
-                 :stage/dependencies    [check]}]]
-    {:pipeline {:pipeline/name            "Record Outcomes Gate"
-                :pipeline/version         "1.0.0"
-                :pipeline/mode            :full-refresh
-                :pipeline/record-id       :id
-                :pipeline/publication     publication
-                :pipeline/input-datasets  []
-                :pipeline/output-datasets []
-                :pipeline/stages          stages}
-     :env      {:env/name       "record-outcomes-gate"
-                :env/connectors {:conn/in  {:connector/type :file}
-                                 :conn/out {:connector/type :gate-service}}
-                :env/stages     {ingest  {:file/path input :file/format :edn}
-                                 publish {:publish/repeatable? (true? repeatable?)}}}}))
+(defn- ^{:stratum 1} run-fixture
+  "`runs` with what running `fixture` gave, under its id: the :result of
+   `run-pack`, the :requests the run made of the service and, under :taken,
+   how often the service has taken each record by then. A fixture that
+   recovers goes on from the run in `runs` that it names."
+  [{:keys [service input pipeline-file env-file]} runs {:fixture/keys [id recovers] :as fixture}]
+  (let [{:keys [pipeline env]} (pipelines/pack fixture input)
+        before        (count (:requests @service))
+        earlier       (get-in runs [recovers :result :pipeline-run :pipeline-run/id])
+        context       (if recovers {:outcomes/recover earlier} {})
+        pipeline-path (write-edn! pipeline-file pipeline)
+        env-path      (write-edn! env-file env)
+        result        (service/with-service service fixture #(runner/run-pack pipeline-path env-path context))
+        {:keys [requests taken]} @service]
+    (assoc runs id {:result result :requests (subvec requests before) :taken taken})))
 
 (defn- ^{:stratum 1} observed
-  "What `result` and the file its run left say, as plain data."
-  [{:keys [pipeline-run] :as result}]
-  (let [path (:outcomes/path result)]
-    {:success?   (true? (:success? result))
+  "What a run's result and the file it left say, as plain data, with the
+   run's :requests and what the service has :taken."
+  [{:keys [result requests taken]}]
+  (let [{:keys [pipeline-run]} result
+        path     (:outcomes/path result)
+        problems (mapv :preflight/problem (:preflight/problems result))
+        stages   (mapv stage-summary (:pipeline-run/stage-runs pipeline-run))
+        file     (when path (edn/read-string (slurp path)))]
+    {:success?   (schema/succeeded? result)
      :status     (:pipeline-run/status pipeline-run)
      :run-id     (:pipeline-run/id pipeline-run)
      :exit-code  (report/exit-code result)
-     :problems   (mapv :preflight/problem (:preflight/problems result))
-     :stage-runs (mapv stage-summary (:pipeline-run/stage-runs pipeline-run))
-     :file       (when path (edn/read-string (slurp path)))}))
+     :problems   problems
+     :stage-runs stages
+     :file       file
+     :requests   requests
+     :taken      taken}))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -108,21 +89,11 @@
    :requests it made and, under :taken, how often the service has taken each
    record by then."
   [dir fixtures]
-  (let [service       (atom {:requests [] :taken {}})
-        input         (write-edn! (io/file dir "input.edn") fx/records)
+  (let [input         (write-edn! (io/file dir pipelines/input-name) fx/records)
         pipeline-file (io/file dir "pipeline.edn")
-        env-file      (io/file dir "env.edn")]
-    (reduce
-     (fn [runs {:fixture/keys [id recovers] :as fixture}]
-       (let [{:keys [pipeline env]} (pack fixture input)
-             before  (count (:requests @service))
-             context (if recovers {:outcomes/recover (get-in runs [recovers :run-id])} {})
-             paths   [(write-edn! pipeline-file pipeline) (write-edn! env-file env)]
-             result  (with-service service fixture #(apply runner/run-pack (conj paths context)))
-             {:keys [requests taken]} @service]
-         (assoc runs id (assoc (observed result) :requests (subvec requests before) :taken taken))))
-     {}
-     fixtures)))
+        env-file      (io/file dir "env.edn")
+        files         {:service (service/new-service) :input input :pipeline-file pipeline-file :env-file env-file}]
+    (update-vals (reduce (partial run-fixture files) {} fixtures) observed)))
 
 (comment
-  (pack (first fx/deliveries) "input.edn"))
+  (run-in-order "/tmp/record-outcomes-gate" (take 1 fx/deliveries)))

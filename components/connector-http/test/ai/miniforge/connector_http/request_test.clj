@@ -98,7 +98,7 @@
     (etag/store-etag! "https://example.com/cached" "W/\"xyz\"")
     (let [received-headers (atom nil)]
       (with-redefs [http/get (fn [_ opts] (reset! received-headers (:headers opts))
-                              {:status 200 :body "[]" :headers {}})]
+                               {:status 200 :body "[]" :headers {}})]
         (request/do-request "https://example.com/cached" {} {} (fn [_ _] nil))
         (is (= "W/\"xyz\"" (get @received-headers "If-None-Match")))))))
 
@@ -109,7 +109,7 @@
 
   (testing "throws ex-info on failure"
     (is (thrown? clojure.lang.ExceptionInfo
-          (request/throw-on-failure! {:success? false :error "failed" :error-type :permanent}))))
+                 (request/throw-on-failure! {:success? false :error "failed" :error-type :permanent}))))
 
   (testing "thrown exception carries error-type in ex-data"
     (try

@@ -22,7 +22,8 @@
    [babashka.process :as p]
    [clojure.edn :as edn]
    [clojure.java.io :as io]
-   [clojure.string :as str]))
+   [clojure.string :as str]
+   [integration-shards :as shards]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -56,21 +57,9 @@
    surfaces the misconfiguration loudly."
   "resources/precommit-smoke-tests.edn")
 
-(def ^{:stratum 0} ^:private project-test-roots
-  "Directories, relative to projects/<name>, whose *_test.clj files
-   `bb test:integration` runs. Discovered on disk rather than listed by
-   hand: a hand list silently left new integration tests unrun.
-   projects/miniforge/e2e is left out on purpose — it needs a real claude
-   CLI or Docker (see its README)."
-  {"miniforge"          ["test" "integration"]
-   "job-service"        ["test"]
-   "miniforge-core"     ["test"]
-   "data-foundry"       ["test"]
-   "agent-environments" ["test"]})
-
 (def ^{:stratum 0} ^:private kind-test-root
   "Opt-in tests that drive a real cluster, local kind or a named native
-   one, outside every `project-test-roots` entry so `bb test:integration`
+   one, outside the project integration roots so `bb test:integration`
    and CI never run them; `bb test:kind` and `bb test:native` do, and they
    fail when no cluster is configured."
   "projects/agent-environments/kind")
@@ -84,6 +73,12 @@
    harness). `poly test :all` skips the development project, so
    `development` is their only runner."
   "development/test")
+
+(def ^{:stratum 0} graalvm-test-paths
+  "Paths `graalvm` adds to the resolved classpath: the compatibility
+   suite, and the model gateway's tests, which must pass under babashka
+   since its sidecar runs the gateway with it."
+  ["tests" "components/model-gateway/test"])
 
 (def ^{:stratum 0} ^:private external-tests-env
   "Environment variable that, set to \"true\", makes `development` also
@@ -126,17 +121,6 @@
       str/trim))
 
 ;------------------------------------------------------------------------------ Layer 1
-
-(defn ^{:stratum 1} discovered-project-tests
-  "Every *_test.clj namespace under `project`'s test roots, as sorted
-   strings."
-  [project]
-  (->> (get project-test-roots project)
-       (map #(str "projects/" project "/" %))
-       bb-test-runner/discover-test-namespaces
-       (map (comp str :ns))
-       sort
-       vec))
 
 (defn ^{:stratum 1} discovered-kind-tests
   "Every *_test.clj namespace under `kind-test-root`, as sorted strings."
@@ -226,7 +210,7 @@
   (let [clojure-cmd (proc/clojure-command)
         env (bb-test-runner/sanitize-git-worktree-env (into {} (System/getenv)))
         cp (resolved-classpath! clojure-cmd env)
-        full-cp (str cp java.io.File/pathSeparator "tests")
+        full-cp (str/join java.io.File/pathSeparator (cons cp graalvm-test-paths))
         expr "(require 'graalvm-compatibility-test) (graalvm-compatibility-test/-main)"
         exit (run-stream! "bb" "-cp" full-cp "-e" expr)]
     (when-not (zero? exit)
@@ -236,21 +220,16 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} integration
-  "Run every discovered project integration test (see
-   `project-test-roots`)."
-  []
-  (println "🧪 Running project integration tests...")
-  (doseq [project (sort (keys project-test-roots))]
-    (let [test-nses (discovered-project-tests project)]
-      (when (empty? test-nses)
-        (println "❌ No integration tests discovered in project:" project)
-        (System/exit 1))
-      (println (format "Running %d integration test namespaces in project %s"
-                       (count test-nses) project))
-      (let [exit (run-project-tests! project (project-test-mode project) test-nses)]
-        (when-not (zero? exit)
-          (println "❌ Integration tests failed in project:" project)
-          (System/exit exit))))))
+  "Run every discovered project integration test, or a single named CI shard."
+  ([] (integration nil))
+  ([shard]
+   (doseq [[project test-nses] (shards/plan shard)]
+     (println (format "Running %d integration test namespaces in project %s"
+                      (count test-nses) project))
+     (let [exit (run-project-tests! project (project-test-mode project) test-nses)]
+       (when-not (zero? exit)
+         (println "❌ Integration tests failed in project:" project)
+         (System/exit exit))))))
 
 (defn ^{:stratum 2} kind-integration
   "Run the cluster tests under `kind-test-root` in the agent-environments

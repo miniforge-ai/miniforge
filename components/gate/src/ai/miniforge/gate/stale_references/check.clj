@@ -16,12 +16,15 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.gate.stale-references.check
-  "The :stale-references gate: a name a non-test producer defs that a change
-   removes (measured from the task base) fails it where a file outside the
-   change still references it -- one importing the producer's family, neither
-   a test nor in its component. A removed produced keyword found the same way
-   (any file for a namespaced one) only warns."
-  (:require [ai.miniforge.gate.messages :as messages]
+  "The :stale-references gate: a public name a non-test producer defs that
+   a change removes (measured from the task base) fails it where a file
+   outside the change still references it -- one importing the producer's
+   family, neither a test nor in its component. A removed produced keyword
+   found the same way (any file for a namespaced one) only warns. A git
+   read that ends without exiting, cannot start or fails denies
+   (`git-change/failing-closed`)."
+  (:require [ai.miniforge.gate.git-change :as git-change]
+            [ai.miniforge.gate.messages :as messages]
             [ai.miniforge.gate.registry :as registry]
             [ai.miniforge.gate.stale-references :as refs]
             [ai.miniforge.gate.stale-references.repo :as repo]
@@ -63,28 +66,37 @@
   "The gate's check of `artifact`, the implement phase output: its changed
    files are :code/files ({:path :content :action}), else :code/file-paths,
    and every path the worktree has changed against the base. Passes with a
-   warning when there is no worktree, git cannot read it, or no changed
-   file has content."
+   warning when there is no worktree or no changed file has content before
+   or after the change: a deleted producer has lost every name. A git
+   read that gives no answer, one in a worktree that is not a git
+   repository included, denies (`git-change/failing-closed`). The worktree
+   is read on the host by `git -C`, which in a governed run is not the
+   capsule checkout `git-change/checked` probes, so the check probes the
+   worktree itself: one below its repository's top is refused
+   (`git-change/below-top-denial`)."
   [artifact ctx]
   (let [worktree (get ctx :execution/worktree-path)
         files (:code/files artifact)
-        git-ok? (and worktree (some? (repo/git worktree "rev-parse" "--git-dir")))
+        ;; After a probe that gives no answer no other read runs; the
+        ;; check's result is then replaced by `failing-closed`'s denial.
+        prefix (when worktree (some-> (repo/git ctx worktree #{0} "rev-parse" "--show-prefix") str/trim-newline))
+        git-ok? (= "" prefix)
         artifact-paths (or (seq (keep :path files)) (:code/file-paths artifact))
         base (when git-ok? (repo/change-base worktree artifact ctx))
         ;; CUMULATIVE: the attempt's artifact plus everything the worktree
         ;; already carries against the base — see repo/worktree-changed-paths.
         paths (vec (distinct (concat artifact-paths
-                                     (when git-ok? (repo/worktree-changed-paths worktree base)))))
+                                     (when git-ok? (repo/worktree-changed-paths ctx worktree base)))))
         artifact-content (into {} (map (juxt :path :content)) files)
         before-of (when (and git-ok? (seq paths))
                     (into {} (keep (fn [path]
-                                     (when-let [b (repo/before-content worktree base path)]
+                                     (when-let [b (repo/before-content ctx worktree base path)]
                                        [path b])))
                           paths))
         after-of (when (and git-ok? (seq paths))
                    (into {} (keep (fn [path]
                                     (when-let [a (or (get artifact-content path)
-                                                     (repo/after-content worktree path))]
+                                                     (repo/after-content ctx worktree path))]
                                       [path a])))
                          paths))
         before-code (update-vals before-of refs/code-text)
@@ -96,7 +108,7 @@
                           ;; so its bare tokens match nothing.
                           :let [own-component (some refs/component-dir producer-paths)
                                 consumers (delay (into #{}
-                                                       (comp (mapcat #(repo/referencing-files worktree paths %))
+                                                       (comp (mapcat #(repo/referencing-files ctx worktree paths %))
                                                              (remove refs/test-path?)
                                                              (remove #(and own-component
                                                                            (str/starts-with? % own-component))))
@@ -106,9 +118,9 @@
                                             (constantly true)
                                             @consumers)
                                 hits (into [] (comp (filter in-scope?)
-                                                    (keep #(repo/first-hit worktree token %))
+                                                    (keep #(repo/first-hit ctx worktree token %))
                                                     (take refs/max-files-per-token))
-                                           (repo/referencing-files worktree paths token))
+                                           (repo/referencing-files ctx worktree paths token))
                                 files (mapv :file hits)
                                 survives-in (->> after-code
                                                  (keep (fn [[path a]]
@@ -128,6 +140,9 @@
                        :message (stale-message token files survives-in hits)}))
         {warned true denied false} (group-by (comp refs/keyword-token? :token) stale)]
     (cond
+      (seq prefix)
+      (git-change/below-top-denial worktree prefix)
+
       (empty? paths)
       {:passed? true}
 
@@ -136,12 +151,7 @@
        :warnings [{:type :stale-references-skipped
                    :message (messages/t :stale-references/no-worktree)}]}
 
-      (not git-ok?)
-      {:passed? true
-       :warnings [{:type :stale-references-skipped
-                   :message (messages/t :stale-references/git-unavailable)}]}
-
-      (empty? after-of)
+      (and (empty? after-of) (empty? before-of))
       {:passed? true
        :warnings [{:type :stale-references-skipped
                    :message (messages/t :stale-references/no-content)}]}
@@ -162,7 +172,8 @@
   [_]
   {:name :stale-references
    :description (messages/t :stale-references/description)
-   :check check-stale-references
+   :check (git-change/failing-closed (partial git-change/marked-per-run check-stale-references)
+                                     :stale-references-git-unfinished :stale-references/git-unfinished)
    :repair nil})
 
 ;; Registry

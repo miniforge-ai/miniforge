@@ -70,6 +70,13 @@
    :execution/redirect-count   — Derived from machine context
    :execution/unpersisted-phases — Phases whose boundary persist committed
                                  nothing; the next boundary commit names them
+   :execution/pushed-sha       — The commit a boundary persist last put on
+                                 the remote branch
+   :execution/unpublished-phases — Phases whose boundary persist did not
+                                 put their work on the remote, until a
+                                 later persist does. Both live only in the
+                                 run's context, not its checkpoint, and
+                                 are read only for a DAG task's result
    :execution/gate-failure-history — Every gate-denied phase result's
                                  {:phase :gate-failures}, oldest first;
                                  :execution/phase-results keeps only the
@@ -96,8 +103,6 @@
    ### Artifacts & Tracking
    :execution/artifacts        — Vector of lightweight provenance artifacts
                                  produced by phases (not serialized code)
-   :execution/files-written    — Set of file paths written (supervision
-                                 tracking; populated from environment)
    :execution/metrics          — Accumulated metrics:
                                  {:tokens N :cost-usd N :duration-ms N}
    :execution/started-at       — System time millis at workflow start
@@ -119,11 +124,14 @@
                                  never mint their own. Never persisted
                                  (checkpoint-store-records whitelists keys).
 
-   ### Supervision Support
-   :execution/supervision-runtime — Runtime for workflow health supervision
-   :execution/meta-coordinator    — DEPRECATED alias for
-                                    :execution/supervision-runtime
-   :execution/streaming-activity  — Transient streaming activity tracking
+   ### Policy Judge
+   :execution/judge-verdicts   — Atom of the LLM judge's answers in this
+                                 run, by rule and file content. The policy
+                                 gates read and add to it, so a file
+                                 unchanged since an earlier round or phase
+                                 keeps its verdict. Never persisted: a
+                                 resumed run starts with none. Not in the
+                                 run's result (`returned-context` drops it).
 
    ### Pass-Through from opts
    :llm-backend    — LLM backend configuration
@@ -138,9 +146,7 @@
             [ai.miniforge.phase.interface :as phase]
             [ai.miniforge.response.interface :as response]
             [ai.miniforge.workflow.checkpoint-store-paths :as checkpoint-paths]
-            [ai.miniforge.workflow.fsm :as fsm]
-            [ai.miniforge.workflow.monitoring :as monitoring]
-            [ai.miniforge.agent.interface :as agent]))
+            [ai.miniforge.workflow.fsm :as fsm]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -154,6 +160,13 @@
   "True for a run that ended :cancelled (N2 2.2)."
   [ctx]
   (= :cancelled (:execution/status ctx)))
+
+(defn ^{:stratum 0} returned-context
+  "CTX as a run returns it to its caller: without :execution/judge-verdicts,
+   which only the run's gates read and which holds every file revision they
+   judged."
+  [ctx]
+  (dissoc ctx :execution/judge-verdicts))
 
 ;------------------------------------------------------------------------------ Internal helpers
 (def ^{:stratum 0} execution-passthrough-option-keys
@@ -177,15 +190,6 @@
   ;; :debug fallback) — a quieter default here would silently drop
   ;; debug entries those paths used to emit.
   (log/create-logger {:min-level :debug :output :human}))
-
-(defn- ^{:stratum 0} monitoring-runtime-fields
-  [workflow]
-  (let [supervisors (monitoring/create-supervisors workflow)
-        supervision-runtime (agent/create-supervision-coordinator supervisors)]
-    {:execution/supervision-runtime supervision-runtime
-     :execution/meta-coordinator supervision-runtime
-     :execution/streaming-activity []
-     :execution/files-written #{}}))
 
 (defn- ^{:stratum 0} reset-terminal-snapshot-fields
   [machine-snapshot workflow]
@@ -229,6 +233,17 @@
       last-recorded-phase)))
 
 ;------------------------------------------------------------------------------ Context operations
+(defn- ^{:stratum 0} kept-options
+  "OPTS as a context keeps them. Without :acting: :execution/acting is the
+   context's one answer to 'who is this acting for', and a resume must not
+   leave its caller's identity in :execution/opts as a second. With
+   :create-pr? false, whatever OPTS say, when SNAPSHOT records
+   :execution/create-pr? false. SNAPSHOT is the machine snapshot a resume
+   starts from, nil when the run has none."
+  [opts snapshot]
+  (cond-> (dissoc opts :acting)
+    (false? (:execution/create-pr? snapshot)) (assoc :create-pr? false)))
+
 (defn- ^{:stratum 0} opts-run-id
   "Adopt the caller's run identity when opts carry one. The CLI announces a
    run id and publishes lifecycle events under it BEFORE the pipeline
@@ -329,6 +344,16 @@
   [opts]
   (select-keys opts execution-passthrough-option-keys))
 
+(defn- ^{:stratum 1} execution-option-fields
+  "The context's option keys for OPTS and SNAPSHOT (`kept-options`):
+   :execution/opts, and :execution/create-pr? false when those options
+   turn PRs off. The second is the key `build-machine-snapshot` saves,
+   since a resume replaces :execution/opts wholesale."
+  [opts snapshot]
+  (let [kept (kept-options opts snapshot)]
+    (cond-> {:execution/opts kept}
+      (false? (:create-pr? kept)) (assoc :execution/create-pr? false))))
+
 (defn- ^{:stratum 1} execution-logger
   "The run's structured logger: the caller's :logger from opts when
    supplied, else the default human-output logger. This is the ONE
@@ -406,6 +431,10 @@
 (defn ^{:stratum 2} create-context
   "Create initial execution context.
 
+   A resume that has a machine snapshot and no phase results starts a new
+   machine here. OPTS' :resume-machine-snapshot still turns PRs off when
+   it records :execution/create-pr? false (`kept-options`).
+
    Arguments:
    - workflow: Workflow configuration
    - input: Input data for the workflow
@@ -449,21 +478,20 @@
        ;; first-class execution key rather than something read back off
        ;; :execution/opts, because opts is replaced wholesale on resume.
        :execution/acting (:acting opts)
-       ;; ...and REMOVED from the opts copy, so the context holds exactly
-       ;; one answer to 'who is this acting for'. Leaving it in both
-       ;; places would put the resuming caller's identity in
-       ;; :execution/opts and the original in :execution/acting, and a
-       ;; future reader picking the wrong one gets a plausible wrong
-       ;; owner rather than an error.
-       :execution/opts (dissoc opts :acting)
        :execution/checkpoint-root checkpoint-root
+       :execution/judge-verdicts (atom {})
        :execution/logger (execution-logger opts)}
-      (monitoring-runtime-fields workflow)
+      (execution-option-fields opts (:resume-machine-snapshot opts))
       ;; Merge opts into top-level context so :llm-backend is accessible to agents
       (passthrough-option-values opts)))))
 
 (defn ^{:stratum 2} restore-context
-  "Restore execution context from a durable machine snapshot and phase checkpoints."
+  "Restore execution context from a durable machine snapshot and phase checkpoints.
+
+   A snapshot that records :execution/create-pr? false puts :create-pr?
+   false in the restored context's options, whatever OPTS say, on a
+   terminal reset too (`kept-options`). A snapshot without the key leaves
+   the choice to OPTS."
   [workflow input machine-snapshot phase-results opts]
   (let [execution-machine (fsm/compile-execution-machine workflow)
         machine-snapshot (cond-> machine-snapshot
@@ -494,14 +522,10 @@
        ;; whoever resumed it. Stated explicitly so a later edit cannot
        ;; reintroduce that by treating acting like the other opts below.
        :execution/acting (:execution/acting machine-snapshot)
-       ;; The resuming caller's `:acting` is dropped here for the same
-       ;; reason: one answer, not two. Keeping it would leave the
-       ;; resumer's identity sitting in :execution/opts, contradicting
-       ;; :execution/acting, for a later reader to pick up by mistake.
-       :execution/opts (dissoc opts :acting)
        :execution/checkpoint-root checkpoint-root
+       :execution/judge-verdicts (atom {})
        :execution/logger (execution-logger opts)}
-      (monitoring-runtime-fields workflow)
+      (execution-option-fields opts machine-snapshot)
       (passthrough-option-values opts)))))
 
 (defn ^{:stratum 2} transition-to-completed

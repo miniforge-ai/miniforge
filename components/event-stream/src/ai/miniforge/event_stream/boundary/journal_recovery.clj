@@ -20,7 +20,8 @@
   (let [event (record/event value)
         scope (record/scope value)
         expected (get-in state [:next-sequences scope] 0)]
-    (if (and (= expected (:event/sequence-number event))
+    (if (and (model/linked? state scope event)
+             (= expected (:event/sequence-number event))
              (nil? (model/recorded state (:event/id event))))
       (model/accept state scope event)
       (reduced (model/failure :fault :journal/invalid event)))))

@@ -13,8 +13,8 @@ docs on main open with their title and no header comment. Each gets the
 rule's remediation template, unchanged, above its title.
 
 - `2026-11-01-fix-llm-rate-limit-message-catalog.md`
-- `2026-12-08-fix-platform-4119-private-kubernetes-tls.md`
-- `2026-12-08-fix-platform-4119-runtime-tolerations.md`
+- `2026-12-08-fix-private-kubernetes-tls.md`
+- `2026-12-08-fix-runtime-tolerations.md`
 
 ## Testing Plan
 

@@ -161,12 +161,14 @@
 
 (def ^{:stratum 2} Session
   "A started attempt: its binding and the worker's native references. A
-   steered session keeps the native id and gets a new process and turn."
+   steered session keeps the native id and gets a new process and turn.
+   Hosted turns may name the retained credential digest of that process."
   [:map {:closed true}
    [:session/binding Binding]
    [:session/worker :keyword]
    [:session/native-id [:maybe NonBlank]]
    [:session/process-ref NonBlank]
+   [:session/credential-id {:optional true} Sha256Hex]
    [:session/turn pos-int?]])
 
 (def ^{:stratum 2} Submission

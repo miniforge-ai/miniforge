@@ -14,6 +14,7 @@
                        "components/buzzword-bingo/resources"
                        "components/content-hash/src"
                        "components/runtime-signing/src"
+                       "components/workflow-identity/src"
                        "components/runtime-signing/resources"
                        "components/file-durability/src"
                        "components/file-durability/resources"
@@ -61,6 +62,15 @@
                        "components/agent-environment-kubernetes/resources"
                        "components/agent-environment-readiness/src"
                        "components/agent-environment-readiness/resources"
+                       "components/sandbox-client/src"
+                       "components/sandbox-definition/src"
+                       "components/sandbox-lifecycle/src"
+                       "components/sandbox-definition/resources"
+                       "components/sandbox-lifecycle/resources"
+                       "components/relation-checker/src"
+                       "components/relation-checker/resources"
+                       "components/sandbox-admin/src"
+                       "components/sandbox-admin/resources"
                        "components/latency/src"
                        "components/latency/resources"
                        "components/audit-sink/src"
@@ -68,10 +78,14 @@
                        "components/conformance/src"
                        "components/registry-admission/src"
                        "components/registry-admission/resources"
+                       "components/registry-gateway/src"
+                       "components/registry-gateway/resources"
                        "components/registry-scope/src"
                        "components/registry-scope/resources"
                        "components/ledger-store/src"
                        "components/ledger-store/resources"
+                       "components/sandbox-data/src"
+                       "components/sandbox-data/resources"
                        "components/agent-worker/src"
                        "components/agent-worker/resources"
                        "components/worker-model/src"
@@ -82,6 +96,10 @@
                        "components/job-contract/resources"
                        "components/job-run/src"
                        "components/job-run/resources"
+                       "components/job-runner-environment/src"
+                       "components/job-runner-environment/resources"
+                       "components/sandbox-admission/src"
+                       "components/sandbox-admission/resources"
                        "components/job-runner/src"
                        "components/job-runner/resources"
                        "components/job-store/src"
@@ -90,6 +108,10 @@
                        "components/job-service/resources"
                        "components/qualification/src"
                        "components/qualification/resources"
+                       "components/hosting-target/src"
+                       "components/hosting-target/resources"
+                       "components/identity-federation/src"
+                       "components/identity-federation/resources"
                        "components/caller-identity/src"
                        "components/caller-identity/resources"
                        "components/deliberation-workspace/src"
@@ -145,6 +167,8 @@
                        "components/dag-primitives/src"
                        "components/dag-executor/src"
                        "components/dag-executor/resources"
+                       "components/model-gateway/src"
+                       "components/model-gateway/resources"
                        "components/pr-lifecycle/src"
                        "components/pr-lifecycle/resources"
                        "components/pr-label-watcher/src"
@@ -209,6 +233,7 @@
                        "components/repo-analyzer/resources"
                        "components/repo-index/src"
                        "components/repo-index/resources"
+                       "components/git-env/src"
                        "components/governance-provenance/src"
                        "components/context-pack/src"
                        "components/context-pack/resources"
@@ -274,6 +299,8 @@
                        "components/pipeline/resources"
                        "components/pipeline-config/src"
                        "components/pipeline-config/resources"
+                       "components/publish-effect/src"
+                       "components/publish-effect/resources"
                        "components/pipeline-plan/src"
                        "components/pipeline-plan/resources"
                        "components/pipeline-run-store/src"
@@ -302,8 +329,11 @@
                        "components/bb-etl-runner/src"
                        "components/bb-qualify/src"
                        "components/bb-qualify/resources"
-                       "components/bb-task-classpath/src"]
+                       "components/bb-task-classpath/src"
+                       "components/bb-task-classpath/resources"]
          :extra-deps {ai.miniforge/job-service-http {:local/root "bases/job-service-http"}
+                      ai.miniforge/sandbox-cli {:local/root "bases/sandbox-cli"}
+                      ai.miniforge/sandbox-http {:local/root "bases/sandbox-http"}
                       ai.miniforge/schema {:local/root "components/schema"}
                       ai.miniforge/config {:local/root "components/config"}
                       ai.miniforge/lsp-mcp-bridge {:local/root "bases/lsp-mcp-bridge"}
@@ -311,6 +341,7 @@
                       ai.miniforge/buzzword-bingo {:local/root "components/buzzword-bingo"}
                       ai.miniforge/content-hash {:local/root "components/content-hash"}
                       ai.miniforge/runtime-signing {:local/root "components/runtime-signing"}
+                      ai.miniforge/workflow-identity {:local/root "components/workflow-identity"}
                       ai.miniforge/file-durability {:local/root "components/file-durability"}
                       ai.miniforge/redaction {:local/root "components/redaction"}
                       ai.miniforge/resource-cleanup {:local/root "components/resource-cleanup"}
@@ -390,6 +421,7 @@
                      ai.miniforge/gate-classification {:local/root "components/gate-classification"}
                      ai.miniforge/repo-analyzer {:local/root "components/repo-analyzer"}
                      ai.miniforge/repo-index {:local/root "components/repo-index"}
+                     ai.miniforge/git-env {:local/root "components/git-env"}
                      ai.miniforge/governance-provenance {:local/root "components/governance-provenance"}
                      ai.miniforge/context-pack {:local/root "components/context-pack"}
                      ai.miniforge/mcp-context-server {:local/root "bases/mcp-context-server"}
@@ -456,6 +488,7 @@
                        "components/buzzword-bingo/test"
                        "components/content-hash/test"
                        "components/runtime-signing/test"
+                       "components/workflow-identity/test"
                        "components/redaction/test"
                        "components/opsv/test"
                        "components/opsv-actuation/test"
@@ -507,6 +540,7 @@
                        "components/tool-registry/test"
                        "components/dag-primitives/test"
                        "components/dag-executor/test"
+                       "components/model-gateway/test"
                        "components/pr-lifecycle/test"
                        "components/pr-label-watcher/test"
                        "components/release-executor/test"
@@ -548,27 +582,41 @@
                        "components/gate-classification/test"
                        "components/repo-analyzer/test"
                        "components/repo-index/test"
+                       "components/git-env/test"
                        "components/governance-provenance/test"
                        "components/context-pack/test"
                        "components/agent-environment/test"
                        "components/agent-environment-kubernetes/test"
                        "components/agent-environment-readiness/test"
+                       "components/sandbox-client/test"
+                       "components/sandbox-definition/test"
+                       "components/sandbox-lifecycle/test"
+                       "components/relation-checker/test"
+                       "components/sandbox-admin/test"
                        "components/latency/test"
                        "components/audit-sink/test"
                        "components/conformance/test"
                        "components/registry-admission/test"
+                       "components/registry-gateway/test"
                        "components/registry-scope/test"
                        "components/ledger-store/test"
+                       "components/sandbox-data/test"
                        "components/agent-worker/test"
                        "components/worker-model/test"
                        "bases/worker-model-http/test"
                        "components/job-contract/test"
                        "components/job-run/test"
+                       "components/job-runner-environment/test"
+                       "components/sandbox-admission/test"
                        "components/job-runner/test"
                        "components/job-store/test"
                        "components/job-service/test"
                        "bases/job-service-http/test"
+                       "bases/sandbox-cli/test"
+                       "bases/sandbox-http/test"
                        "components/qualification/test"
+                       "components/hosting-target/test"
+                       "components/identity-federation/test"
                        "components/caller-identity/test"
                        "components/deliberation-workspace/test"
                        "components/deliberation-harness/test"
@@ -614,6 +662,7 @@
                        "components/metric-registry/test"
                        "components/pipeline/test"
                        "components/pipeline-config/test"
+                       "components/publish-effect/test"
                        "components/pipeline-plan/test"
                        "components/pipeline-run-store/test"
                        "components/pipeline-config/test-resources"
@@ -636,6 +685,8 @@
                        "components/bb-qualify/test"
                        "components/bb-task-classpath/test"]
          :extra-deps {ai.miniforge/job-service-http {:local/root "bases/job-service-http"}
+                      ai.miniforge/sandbox-cli {:local/root "bases/sandbox-cli"}
+                      ai.miniforge/sandbox-http {:local/root "bases/sandbox-http"}
                       ai.miniforge/schema {:local/root "components/schema"}
                       ai.miniforge/config {:local/root "components/config"}
                       ai.miniforge/algorithms {:local/root "components/algorithms"}
@@ -716,6 +767,7 @@
                       ai.miniforge/gate-classification {:local/root "components/gate-classification"}
                       ai.miniforge/repo-analyzer {:local/root "components/repo-analyzer"}
                       ai.miniforge/repo-index {:local/root "components/repo-index"}
+                      ai.miniforge/git-env {:local/root "components/git-env"}
                       ai.miniforge/governance-provenance {:local/root "components/governance-provenance"}
                       ai.miniforge/context-pack {:local/root "components/context-pack"}
                       ai.miniforge/mcp-context-server {:local/root "bases/mcp-context-server"}
@@ -756,6 +808,7 @@
                               "components/content-hash/test"
                               "components/conformance/src"
                               "components/runtime-signing/src"
+                              "components/workflow-identity/src"
                               "components/runtime-signing/resources"
                               "components/opsv/src"
                               "components/opsv/test"

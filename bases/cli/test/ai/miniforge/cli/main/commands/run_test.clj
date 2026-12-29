@@ -18,7 +18,9 @@
 (ns ai.miniforge.cli.main.commands.run-test
   (:require
    [clojure.test :refer [deftest is testing]]
+   [ai.miniforge.cli.main.commands.resume :as resume]
    [ai.miniforge.cli.main.commands.run :as sut]
+   [ai.miniforge.cli.main.commands.shared :as shared]
    [ai.miniforge.cli.main.display :as display]
    [ai.miniforge.cli.messages :as messages]
    [ai.miniforge.cli.spec-parser :as spec-parser]
@@ -26,28 +28,24 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(deftest ^{:stratum 0} run-spec-workflow-propagates-worktree-into-execution-opts-test
-  (testing "--worktree becomes authoritative execution worktree metadata"
-    (let [captured-spec (atom nil)
-          captured-opts (atom nil)]
-      (with-redefs [display/print-info (fn [& _])
-                    messages/t (fn
-                                 ([k] (name k))
-                                 ([k _] (name k)))
-                    spec-parser/parse-spec-file (fn [_]
-                                                  {:spec/title "Behavioral Verification"})
-                    spec-parser/validate-spec (fn [_]
-                                                {:valid? true})
-                    workflow-runner/run-workflow-from-spec! (fn [spec opts]
-                                                              (reset! captured-spec spec)
-                                                              (reset! captured-opts opts)
-                                                              :ok)]
-        (#'sut/run-spec-workflow "/tmp/behavioral.md" {:worktree "/tmp/custom-worktree"})
-        (is (= {:worktree-path "/tmp/custom-worktree"}
-               (:execution-opts @captured-opts)))
-        (is (= "/tmp"
-               (:spec/source-dir @captured-spec))
-            "source-dir should stay anchored to the spec's repo, not the execution worktree")))))
+(defn- ^{:stratum 0} run-spec-captured
+  "Run `run-spec-workflow` on a stub spec with `opts` and return what it
+   handed the workflow runner: `{:spec ... :opts ...}`."
+  [opts]
+  (let [captured (atom nil)]
+    (with-redefs [display/print-info (fn [& _])
+                  messages/t (fn
+                               ([k] (name k))
+                               ([k _] (name k)))
+                  spec-parser/parse-spec-file (fn [_]
+                                                {:spec/title "Behavioral Verification"})
+                  spec-parser/validate-spec (fn [_]
+                                              {:valid? true})
+                  workflow-runner/run-workflow-from-spec! (fn [spec run-opts]
+                                                            (reset! captured {:spec spec :opts run-opts})
+                                                            :ok)]
+      (#'sut/run-spec-workflow "/tmp/behavioral.md" opts))
+    @captured))
 
 (deftest ^{:stratum 0} detect-input-type-and-markdown-spec-regression-test
   (testing "markdown-spec? recognizes markdown spec files"
@@ -62,3 +60,37 @@
       (is (= :spec spec-type))
       (is (= :dag dag-type))
       (is (= :plan plan-type)))))
+
+(deftest ^{:stratum 0} test-a-resume-with-a-max-time-is-refused
+  (testing "given mf run --resume with --max-time → exit 1, and nothing is resumed"
+    (let [resumed (atom 0)
+          code    (atom nil)]
+      (with-redefs [resume/resume-workflow       (fn [& _] (swap! resumed inc) {:execution/status :completed})
+                    resume/print-resume-failure  (fn [& _] nil)
+                    shared/exit!                 (fn [c] (reset! code c) nil)]
+        (sut/run-cmd {:resume (str (random-uuid)) :max-time "90m"}))
+      (is (= [1 0] [@code @resumed])))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} run-spec-workflow-propagates-worktree-into-execution-opts-test
+  (testing "--worktree becomes authoritative execution worktree metadata"
+    (let [{:keys [spec opts]} (run-spec-captured {:worktree "/tmp/custom-worktree"})]
+      (is (= {:worktree-path "/tmp/custom-worktree"}
+             (:execution-opts opts)))
+      (is (= "/tmp"
+             (:spec/source-dir spec))
+          "source-dir should stay anchored to the spec's repo, not the execution worktree"))))
+
+(deftest ^{:stratum 1} run-spec-workflow-no-pr-opens-no-pr-test
+  (testing "--no-pr tells the run to open no PR"
+    (is (= {:create-pr? false}
+           (:execution-opts (:opts (run-spec-captured {:no-pr true}))))))
+  (testing "without it the run's options leave the PR choice to the workflow"
+    (is (not (contains? (:opts (run-spec-captured {})) :execution-opts)))))
+
+(deftest ^{:stratum 1} test-a-runs-max-time-reaches-the-workflow-runner
+  (testing "given --max-time 90m → the workflow runner gets it as given"
+    (is (= "90m" (:max-time (:opts (run-spec-captured {:max-time "90m"}))))))
+  (testing "given none → the runner's options have no :max-time"
+    (is (not (contains? (:opts (run-spec-captured {})) :max-time)))))

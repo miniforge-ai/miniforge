@@ -132,6 +132,7 @@ def render(output: Path, catalog: dict, packet: dict, receipt: dict, decisions: 
             '<p><a href="catalog.json">Generic OSS catalog JSON</a> · '
             '<a href="products/miniforge/assessment.json">Miniforge assessment JSON</a> · '
             '<a href="products/miniforge/decisions.json">Review decisions JSON</a> · '
+            '<a href="products/miniforge/evaluation.json">Evaluation JSON</a> · '
             '<a href="products/miniforge/implementations.json">Implementation outcomes JSON</a> · '
             '<a href="receipt.json">Run receipt</a> · <a href="sources.json">Source licenses</a> · '
             '<a href="rejections.json">Rejected extractions</a></p>'

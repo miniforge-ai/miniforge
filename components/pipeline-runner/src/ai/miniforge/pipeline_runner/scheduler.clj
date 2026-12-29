@@ -22,7 +22,7 @@
   (:require [ai.miniforge.dag-executor.interface :as dag]
             [ai.miniforge.pipeline-runner.connector-stage :refer [cursor-entry]]
             [ai.miniforge.pipeline-runner.publication :refer [rejected-upstream]]
-            [ai.miniforge.pipeline-runner.recovery :refer [rejections-not-lifted]]
+            [ai.miniforge.pipeline-runner.recovery :refer [due-records rejections-not-lifted]]
             [ai.miniforge.pipeline-runner.spawn :refer [inject-spawned-stages!]]
             [ai.miniforge.pipeline-runner.stage-exec :refer [execute-stage]]))
 
@@ -52,15 +52,39 @@
      :records            (into [] (mapcat second) produced)
      :quality/rejections (rejected-upstream stage-map stage-runs (:stage/id stage-def))}))
 
-(defn- ^{:stratum 0} naming-publishers
-  "`context` with the names of the publish stages in `stage-map`, when
-   records have ids: a spawned publish stage needs a name of its own then."
-  [context stage-map]
-  (let [publishers (filter (comp #{:publish} :stage/family) (vals stage-map))]
-    (cond-> context
-      (:pipeline/record-id context) (assoc :pipeline/publish-names (into #{} (map :stage/name) publishers)))))
+(defn- ^{:stratum 0} without-held
+  "`inputs` without the records that `held` names, the rejections of an
+   earlier run that still hold: the stage that made them would have kept
+   them from the stage that reads these."
+  [inputs record-id held]
+  (let [open (partial due-records record-id (complement (into #{} (map :record/id) held)))]
+    (-> inputs (update :records open) (update :datasets update-vals open))))
+
+(defn- ^{:stratum 0} names-by-family
+  "The names of the publish stages and of the validate stages in
+   `stage-map`, {family #{name}}."
+  [stage-map]
+  (-> (group-by :stage/family (vals stage-map))
+      (select-keys [:publish :validate])
+      (update-vals #(into #{} (map :stage/name) %))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} naming-stages
+  "`context` with those names, when records have ids: a spawned stage of
+   either family needs a name of its own then."
+  [context stage-map]
+  (cond-> context
+    (:pipeline/record-id context) (assoc :pipeline/stage-names (names-by-family stage-map))))
+
+(defn- ^{:stratum 1} inputs-of
+  "What `stage-def` reads: what the stages before it produced and rejected,
+   and the rejections of the run this one goes on from that still hold,
+   without the records those name."
+  [context stage-map stage-def stage-outputs stage-runs]
+  (let [held (rejections-not-lifted context stage-map stage-def stage-outputs stage-runs)]
+    (cond-> (update (collect-inputs stage-def stage-map stage-outputs stage-runs) :quality/rejections into held)
+      (seq held) (without-held (:pipeline/record-id context) held))))
 
 (defn- ^{:stratum 1} apply-stage-result!
   "Update run-atom based on stage result. A stage that did not complete
@@ -85,10 +109,8 @@
         stage-def (get stage-map stage-id)
         _         (dag/transition-task! run-atom stage-id :ready nil)
         _         (dag/transition-task! run-atom stage-id :running nil)
-        inputs    (-> (collect-inputs stage-def stage-map stage-outputs stage-runs)
-                      (update :quality/rejections into
-                              (rejections-not-lifted context stage-map stage-def stage-outputs)))
-        result    (execute-stage stage-def connectors (naming-publishers context stage-map) inputs)
+        inputs    (inputs-of context stage-map stage-def stage-outputs stage-runs)
+        result    (execute-stage stage-def connectors (naming-stages context stage-map) inputs)
         waited-on (vec (:stage/dependencies stage-def))
 
         ;; Inject the children the stage decided on before marking parent

@@ -18,8 +18,8 @@
 
 (defn ^{:stratum 1} refuse-directory! [path]
   (throw+ (anomaly/sub-anomaly :unauthorized :anomalies.file-durability/unsafe-directory
-                              (t :file/unsafe-directory {:path (str path)})
-                              {:durability/path (str path)})))
+                               (t :file/unsafe-directory {:path (str path)})
+                               {:durability/path (str path)})))
 
 (defn ^{:stratum 1} invalid-input [operation]
   (anomaly/anomaly :invalid-input (t :file/invalid-input)
@@ -28,13 +28,21 @@
 (defn ^{:stratum 1} refuse-acl! [path]
   (let [location (str path)]
     (throw+ (anomaly/sub-anomaly :unauthorized :anomalies.file-durability/unsafe-acl
-                                (t :file/unsafe-acl {:path location})
-                                {:durability/path location}))))
+                                 (t :file/unsafe-acl {:path location})
+                                 {:durability/path location}))))
 
 (defn ^{:stratum 1} unverified-publication [path]
   (let [location (str path)]
     (anomaly/anomaly :fault (t :file/unverified-publication {:path location})
                      {:durability/path location})))
+
+(defn ^{:stratum 1} launch-failure [id outcome]
+  (anomaly/sub-anomaly :unavailable :anomalies.file-durability/launch-failure
+                       (t (case outcome
+                            :uncertain :file/launch-uncertain
+                            :busy :file/launch-busy
+                            :withdrawn :file/launch-withdrawn))
+                       {:record/id id :launch/outcome outcome}))
 
 (defn ^{:stratum 1} unverified-locks [path]
   (anomaly/sub-anomaly :unavailable :anomalies.file-durability/unverified-locks
@@ -72,8 +80,8 @@
    (try+
      (completed-value (action))
      (catch anomaly/anomaly? result result)
-     (catch Exception failure
-       (let [critical (cleanup/fatal-cause failure)]
+     (catch Object _
+       (let [critical (cleanup/fatal-cause (:throwable &throw-context))]
          (when (instance? Error critical) (throw critical))
          (when (instance? InterruptedException critical)
            (.interrupt (Thread/currentThread)))

@@ -19,7 +19,7 @@
 (defn ^{:stratum 1} observe! [configuration]
   (let [expected (model/expected-labels configuration)]
     (anomaly/let-ok [cpu (observe-driver! configuration expected :cpu)
-                    backlog (observe-driver! configuration expected :backlog)]
+                     backlog (observe-driver! configuration expected :backlog)]
       [cpu backlog])))
 
 (comment ::shared-bound-driver-acquisition)

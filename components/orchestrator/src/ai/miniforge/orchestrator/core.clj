@@ -78,8 +78,8 @@
 
 ;; Control Plane implementation
 (defrecord ^{:stratum 0} ControlPlane [config router budget-mgr knowledge-coord
-                          workflow-mgr operator llm-backend artifact-store
-                          active-workflows logger]
+                                       workflow-mgr operator llm-backend artifact-store
+                                       active-workflows logger]
   proto/Orchestrator
 
   (execute-workflow [_this spec context]

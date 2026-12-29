@@ -29,7 +29,7 @@
   ;; Keep cleanup aligned with known execution facts before publication effects.
   (vreset! output-ctx-vol ctx)
   (let [admitted (boundary/with-failed-cleanup!
-                 output-ctx-vol (partial admit! stream ctx skip-lifecycle? output-ctx-vol))]
+                   output-ctx-vol (partial admit! stream ctx skip-lifecycle? output-ctx-vol))]
     (vreset! output-ctx-vol admitted)
     (runner-checkpoint/persist! admitted)
     admitted))

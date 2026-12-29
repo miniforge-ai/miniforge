@@ -54,11 +54,26 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(deftest ^{:stratum 1} full-stop-evidence-requires-distinct-event-links
+  (let [request-id (random-uuid)
+        action (assoc (control-fixtures/action) :action/type :full-stop
+                      :action/request-event-id request-id :action/execution-event-id (random-uuid))
+        pending (assoc action :action/result {:status :pending})
+        acceptable? #(valid? (assoc (base-bundle) :evidence/control-actions [%]))]
+    (is (acceptable? action))
+    (is (acceptable? (dissoc pending :action/execution-event-id)))
+    (doseq [invalid [pending
+                     (dissoc action :action/request-event-id)
+                     (dissoc action :action/execution-event-id)
+                     (assoc action :action/request-event-id (str request-id))
+                     (assoc action :action/execution-event-id request-id)]]
+      (is (not (acceptable? invalid))))))
+
 (deftest ^{:stratum 1} canonical-boundary-checks-defined-optional-sections
   (let [bundle (base-bundle)]
     (is (valid? bundle))
     (doseq [field [:evidence/dag-run :evidence/task-workflows :evidence/merge
-                  :evidence/annotations :evidence/pack-run]
+                   :evidence/annotations :evidence/pack-run]
             invalid [nil 42 "invalid" {} [42]]]
       (is (not (valid? (assoc bundle field invalid))) (str field)))))
 
@@ -204,10 +219,10 @@
         phase (assoc (domain-fixtures/phase) :phase/output output
                      :phase/event-stream-range {:start-seq 0 :end-seq 2})]
     (is (valid? (assoc bundle :evidence/semantic-validation semantic
-                      :evidence/tool-invocations [tool] :evidence/implement phase)))
+                       :evidence/tool-invocations [tool] :evidence/implement phase)))
     (doseq [intent [:refactor :import]]
       (let [record (assoc semantic :semantic-validation/declared-intent intent
-                                  :semantic-validation/actual-behavior :refactor :semantic-validation/resource-updates 0)
+                          :semantic-validation/actual-behavior :refactor :semantic-validation/resource-updates 0)
             candidate (-> bundle
                           (assoc-in [:evidence/intent :intent/type] intent)
                           (assoc :evidence/semantic-validation record))]
@@ -272,7 +287,7 @@
 (deftest ^{:stratum 1} collector-projects-nonempty-artifact-records-to-identifiers-test
   (let [id (random-uuid)
         phase (phases/build-phase-evidence :implement :test
-                 {:artifacts [id {:artifact/id id} {:id id}] :event-stream-range {:start-seq 0 :end-seq 2}})]
+                                           {:artifacts [id {:artifact/id id} {:id id}] :event-stream-range {:start-seq 0 :end-seq 2}})]
     (is (= [id id id] (:phase/artifacts phase)))
     (doseq [value [nil false]]
       (let [invalid (phases/build-phase-evidence :implement :test {:artifacts [{:artifact/id value :id id}]})]
@@ -298,7 +313,7 @@
                    :violation/location {} :violation/auto-fixable? false}]
     (doseq [field [:violation/location :violation/auto-fixable?]]
       (is (false? (valid? (assoc-in bundle [:evidence/policy-checks 0 :policy-check/violations]
-                                   [(dissoc violation field)])))))
+                                    [(dissoc violation field)])))))
     (doseq [[path valid] [[[:evidence/intent :intent/constraints] constraint]
                           [[:evidence/policy-checks 0 :policy-check/violations] violation]
                           [[:evidence/control-actions] (control-fixtures/action)]]]

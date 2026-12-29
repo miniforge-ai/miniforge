@@ -52,12 +52,27 @@
     (let [ids      (into (update-vals stage-outputs (partial record-ids record-id))
                          (map (juxt :stage/id :stage/read-ids))
                          (filter :stage/read-ids stage-runs))
-          outcomes (record-outcomes stages ids stage-runs)]
-      (if earlier
-        {:pipeline-run/recovers        (:pipeline-run/id earlier)
-         :pipeline-run/record-outcomes (recovery/outcomes-after
-                                        (:pipeline-run/record-outcomes earlier) connectors dag-result outcomes)}
-        {:pipeline-run/record-outcomes outcomes}))))
+          outcomes (record-outcomes stages ids stage-runs)
+          before   (:pipeline-run/record-outcomes earlier)
+          merged   (if earlier (recovery/outcomes-after before connectors dag-result ids outcomes) outcomes)]
+      (cond-> {:pipeline-run/record-outcomes merged}
+        earlier (assoc :pipeline-run/recovers (:pipeline-run/id earlier))))))
+
+(defn- ^{:stratum 0} failure
+  "Why the run failed, or nil. The stage that stopped it, `stopped`, comes
+   first. A run that no stage stopped still fails when it ends with a
+   delivery of the run it recovers open at a publish stage or, under
+   :require-complete, a record no stage of that run finished with, or one
+   that a rejection kept from a publish stage of that run that `stages` lack."
+  [policy stages outcomes stopped failed?]
+  (let [stage       {:name (:stage/name stopped)}
+        left-open   (seq (into (publication/left-open policy outcomes) (recovery/kept-from policy stages outcomes)))
+        unprocessed (publication/unprocessed policy outcomes)]
+    (cond
+      (= :cancelled (:status stopped)) (msg/t :run/stage-cancelled stage)
+      failed?                          (msg/t :run/stage-failed stage)
+      left-open                        (msg/t :run/deliveries-left-open {:stages (str/join ", " left-open)})
+      unprocessed                      (msg/t :run/records-left-unprocessed {:count unprocessed}))))
 
 (defn- ^{:stratum 0} run-pipeline-dag
   "Loop over the DAG until all stages reach a terminal state.
@@ -104,8 +119,8 @@
 (defn- ^{:stratum 1} run-preflighted-pipeline
   "Execute a pipeline that passed validation and preflight. A run whose
    stage was cancelled ends :cancelled; a run with any other unfinished
-   stage ends :failed, as does one that leaves open what a publish stage of
-   the run it recovers did not deliver, or, under :require-complete, a
+   stage ends :failed, as does one that ends with a delivery of the run it
+   recovers open at a publish stage, or, under :require-complete, with a
    record no stage of that run finished with; a run that left records out,
    as its publication policy allows, ends :partial."
   [pipeline-def connectors context]
@@ -118,28 +133,21 @@
         stage-map    (into {} (map (juxt :stage/id identity)) stages)
         task-defs    (map stage->task-def stages)
         run-atom     (dag/create-run-atom
-                       (dag/create-dag-from-tasks (random-uuid) task-defs))
+                      (dag/create-dag-from-tasks (random-uuid) task-defs))
         record-id    (:pipeline/record-id pipeline-def)
         policy       (publication/policy pipeline-def)
         dag-context  (assoc context :pipeline/record-id record-id :pipeline/publication policy)
         {:keys [stage-runs cursors failed?] :as dag-result}
         (run-pipeline-dag run-atom stage-map connectors dag-context)
         outcomes     (outcomes-by-record record-id (:pipeline-run/recovers context) connectors dag-result)
+        records      (:pipeline-run/record-outcomes outcomes)
         stopped      (first (remove #(= :completed (:status %)) stage-runs))
         cancelled?   (= :cancelled (:status stopped))
-        left-open    (when-not failed?
-                       (seq (publication/left-open policy (:pipeline-run/record-outcomes outcomes))))
-        unprocessed  (when-not failed?
-                       (publication/unprocessed policy (:pipeline-run/record-outcomes outcomes)))
+        error        (failure policy (:stages dag-result) records stopped failed?)
         status       (cond
-                       cancelled?                         :cancelled
-                       (or failed? left-open unprocessed) :failed
-                       :else (publication/run-status policy (:pipeline-run/record-outcomes outcomes)))
-        error        (cond
-                       cancelled?  (msg/t :run/stage-cancelled {:name (:stage/name stopped)})
-                       failed?     (msg/t :run/stage-failed {:name (:stage/name stopped)})
-                       left-open   (msg/t :run/deliveries-left-open {:stages (str/join ", " left-open)})
-                       unprocessed (msg/t :run/records-left-unprocessed {:count unprocessed}))
+                       cancelled? :cancelled
+                       error      :failed
+                       :else      (publication/run-status policy records))
         final-run    (merge pipeline-run
                             {:pipeline-run/status            status
                              :pipeline-run/stage-runs        stage-runs
@@ -180,16 +188,15 @@
      :spawn-fns   — map of keyword → (fn [records config] -> [spawn-request ...])"
   [pipeline-def connectors context]
   (let [validation (pipeline/validate-pipeline pipeline-def)
+        valid?     (schema/succeeded? validation)
         earlier    (:pipeline-run/recovers context)
-        refused    (when (and earlier (:success? validation))
-                     (recovery/problem pipeline-def earlier))
-        checked    (when (and (:success? validation) (nil? refused))
-                     (preflight/check pipeline-def connectors context))]
+        refused    (when (and valid? earlier) (recovery/problem pipeline-def earlier))
+        checked    (when (and valid? (nil? refused)) (preflight/check pipeline-def connectors context))]
     (cond
-      (not (:success? validation)) (schema/failure-with-errors :pipeline-run (:errors validation))
-      refused                      (schema/failure :pipeline-run refused)
-      (schema/failed? checked)     checked
-      :else                        (run-preflighted-pipeline pipeline-def connectors context))))
+      (not valid?)             (schema/failure-with-errors :pipeline-run (:errors validation))
+      refused                  (schema/failure :pipeline-run refused)
+      (schema/failed? checked) checked
+      :else                    (run-preflighted-pipeline pipeline-def connectors context))))
 
 (comment
   (stage->task-def {:stage/id (random-uuid) :stage/dependencies []}))

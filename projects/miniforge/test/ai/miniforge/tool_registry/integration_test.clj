@@ -181,21 +181,21 @@
               file (write-clj-file "src/hover/test.clj" code)
               ;; Start LSP
               {:keys [success? client]} (tool-registry/start-lsp *registry* :lsp/clojure)]
-            (when success?
+          (when success?
               ;; Open the document
-              (lsp-client/open-document client
-                                        (file-uri file)
-                                        "clojure"
-                                        code)
+            (lsp-client/open-document client
+                                      (file-uri file)
+                                      "clojure"
+                                      code)
 
               ;; Wait for indexing
-              (Thread/sleep 2000)
+            (Thread/sleep 2000)
 
               ;; Request hover on 'defn' (line 2, character 1)
-              (let [{:keys [success? result]} (lsp-client/hover client (file-uri file) 2 1)]
-                (is success? "hover request failed")
-                (when (and success? result)
-                  (is (some? result) "Expected hover info for defn")))))))))
+            (let [{:keys [success? result]} (lsp-client/hover client (file-uri file) 2 1)]
+              (is success? "hover request failed")
+              (when (and success? result)
+                (is (some? result) "Expected hover info for defn")))))))))
 
 (deftest ^:integration lsp-format-test
   (if-not (clojure-lsp-available?)
@@ -211,22 +211,22 @@
               file (write-clj-file "src/format/test.clj" ugly-code)
               ;; Start LSP
               {:keys [success? client]} (tool-registry/start-lsp *registry* :lsp/clojure)]
-            (when success?
+          (when success?
               ;; Open the document
-              (lsp-client/open-document client
-                                        (file-uri file)
-                                        "clojure"
-                                        ugly-code)
+            (lsp-client/open-document client
+                                      (file-uri file)
+                                      "clojure"
+                                      ugly-code)
 
               ;; Wait for indexing
-              (Thread/sleep 2000)
+            (Thread/sleep 2000)
 
               ;; Request formatting
-              (let [{:keys [success? result]} (lsp-client/format-document client (file-uri file) nil)]
-                (is success? "format request failed")
-                (when success?
+            (let [{:keys [success? result]} (lsp-client/format-document client (file-uri file) nil)]
+              (is success? "format request failed")
+              (when success?
                   ;; Should return text edits to fix formatting
-                  (is (or (nil? result) (seq result)) "Expected format edits or nil for already-formatted")))))))))
+                (is (or (nil? result) (seq result)) "Expected format edits or nil for already-formatted")))))))))
 
 ;------------------------------------------------------------------------------ Tool discovery E2E test
 

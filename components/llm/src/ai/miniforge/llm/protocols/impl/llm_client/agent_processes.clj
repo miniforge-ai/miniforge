@@ -79,10 +79,10 @@
    stop."
   ^Process [builder stop]
   (try+
-   (process-registry/start! registry builder)
-   (catch Object _
-     (some-> stop group-stops/finish!)
-     (throw+))))
+    (process-registry/start! registry builder)
+    (catch Object _
+      (some-> stop group-stops/finish!)
+      (throw+))))
 
 (defonce ^{:stratum 1 :private true} exit-hook
   (delay

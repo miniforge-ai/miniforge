@@ -130,8 +130,8 @@
 
 (def ^{:stratum 0} prepare-current-publication
   "Prepare a supported current-write draft as [scope redacted-draft] or an anomaly.
-   This validates chain v2, intervention v2, Spec snapshots, OPSV and workflow lifecycle drafts;
-   it grants no lifecycle authority or receipt."
+   Includes full-stop requests, not their execution. See interface.stream for
+   supported profiles. This grants no lifecycle authority or receipt."
   stream/prepare-current-publication)
 
 (def ^{:stratum 0} create-event-draft
@@ -706,6 +706,14 @@
    carrying :oci/container-id and :oci/exit-code; optional duration-ms
    as :oci/duration-ms."
   events/container-completed)
+
+;; Capsule egress events (N11-delta-2 §5.8.2)
+(def ^{:stratum 0} capsule-open-egress
+  "Build and return a :capsule/open-egress event envelope map naming, as
+   :capsule/id, a governed capsule that may reach any host, with
+   :egress/status :open (it reports open egress) or :unconfirmed (it
+   reports none)."
+  events/capsule-open-egress)
 
 ;; Tool supervision events
 (def ^{:stratum 0} tool-use-evaluated

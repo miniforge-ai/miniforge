@@ -17,10 +17,12 @@
 ;; limitations under the License.
 (ns ai.miniforge.llm.protocols.impl.llm-client.backend-registry
   "The backend registry (`backends`: the data in `llm/backends.edn`
-   merged with each backend's stream parser and argument builder) and the
+   merged with each backend's stream parser and argument builder), the
+   backends miniforge no longer runs (`removed-backends`), and the
    network-health probe endpoint each backend resolves to."
   (:require
    [clojure.string :as str]
+   [ai.miniforge.llm.messages :as msg]
    [ai.miniforge.llm.protocols.impl.llm-client.cli-args :as cli-args]
    [ai.miniforge.llm.protocols.impl.llm-client.cli-output :as cli-output]
    [ai.miniforge.llm.protocols.impl.llm-client.settings :as settings]
@@ -68,6 +70,13 @@
         (and (not (str/blank? value))
              (not (settings/env-flag-off? value))))))
 
+;; A later adapter for one of these has to enforce each role's tool policy
+;; on its CLI.
+(def ^{:stratum 0} removed-backends
+  "Backends miniforge ran once and no longer does, each with the reason to
+   show someone whose config, spec or command still names it."
+  {:cursor (msg/t :client/cursor-removed)})
+
 ;; Function-valued backend fields. The :ollama entry is intentionally
 ;; absent (it has none); OpenCode loads credentials from its auth
 ;; store, environment, or project .env/config, so Miniforge should not
@@ -77,7 +86,6 @@
             :args-fn cli-args/claude-args}
    :codex {:stream-parser cli-output/parse-codex-stream-line
            :args-fn cli-args/codex-args}
-   :cursor {:args-fn cli-args/cursor-args}
    :opencode {:args-fn cli-args/opencode-args
               :env-fn cli-args/opencode-env}
    :echo {:args-fn cli-args/echo-args}})

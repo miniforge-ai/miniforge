@@ -23,7 +23,8 @@
    - :review-approved - Review approval check
    - :release-ready - Release readiness check
    - :plan-complete - Plan completeness check"
-  (:require [ai.miniforge.gate.messages  :as msg]
+  (:require [ai.miniforge.gate.git-change :as git-change]
+            [ai.miniforge.gate.messages  :as msg]
             [ai.miniforge.gate.registry  :as registry]
             [ai.miniforge.gate.no-secrets :as no-secrets]
             [ai.miniforge.policy-pack.interface :as policy-pack]
@@ -174,7 +175,7 @@
     (catch Object e
       {:passed? false
        :errors [{:type :policy-check-error
-                  :message (msg/t :policy-pack/check-error {:message (ex-message e)})}]
+                 :message (msg/t :policy-pack/check-error {:message (ex-message e)})}]
        :warnings []
        :approval-required []})))
 
@@ -193,7 +194,8 @@
   [_]
   {:name :no-secrets
    :description (msg/t :no-secrets/description)
-   :check no-secrets/check-no-secrets
+   :check (git-change/failing-closed no-secrets/check-no-secrets
+                                     :no-secrets-git-unfinished :no-secrets/git-unfinished)
    :repair nil})
 
 (defmethod ^{:stratum 1} registry/get-gate :plan-complete
