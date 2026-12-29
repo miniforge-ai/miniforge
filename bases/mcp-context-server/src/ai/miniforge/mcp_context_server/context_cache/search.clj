@@ -124,7 +124,7 @@
       (let [content (slurp (state/resolve-source-path path))]
         (read-write/cache-put! path content)
         (state/record-miss! "context_grep" {:path path :pattern pattern-str}
-                      (text/estimate-tokens content)))
+                            (text/estimate-tokens content)))
       (catch Exception _ nil))))
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -148,9 +148,9 @@
                    true        (into (cons "--" (if content ["-"] (map rg-operand paths)))))
             {:keys [out]} (apply shell/sh (concat args [:dir (state/source-root)]
                                                   (when content [:in content])))]
-      (when-not (str/blank? out)
-        (cond->> (into [] (keep rg-match) (str/split-lines out))
-          content (mapv #(assoc % :path (first paths)))))))
+        (when-not (str/blank? out)
+          (cond->> (into [] (keep rg-match) (str/split-lines out))
+            content (mapv #(assoc % :path (first paths)))))))
     (catch Exception _e nil)))
 
 (defn ^{:stratum 1} filter-cached-files
@@ -194,8 +194,8 @@
         new-from-fs   (remove cache-set fs-matches)]
     (when (seq new-from-fs)
       (state/record-miss! "context_glob"
-                    {:pattern pattern :fs-only-count (count new-from-fs)}
-                    0))
+                          {:pattern pattern :fs-only-count (count new-from-fs)}
+                          0))
     (concat cache-matches new-from-fs)))
 
 ;------------------------------------------------------------------------------ Layer 2

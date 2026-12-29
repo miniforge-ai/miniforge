@@ -71,12 +71,12 @@
 (defn- ^{:stratum 1} run-launch! [state driver {:launch/keys [run-id recovery-attempt] :as launch}]
   (when (take! state run-id)
     (try+
-     (if-let [with-run! (:with-run! driver)]
-       (with-run! run-id recovery-attempt #(work/run-claimed! driver launch))
-       (work/run-claimed! driver launch))
-     (finally
-       (locking state
-         (swap! state update :running disj run-id))))))
+      (if-let [with-run! (:with-run! driver)]
+        (with-run! run-id recovery-attempt #(work/run-claimed! driver launch))
+        (work/run-claimed! driver launch))
+      (finally
+        (locking state
+          (swap! state update :running disj run-id))))))
 
 (defn- ^{:stratum 1} stop! [state ^ThreadPoolExecutor executor wait-ms]
   (close! state executor)

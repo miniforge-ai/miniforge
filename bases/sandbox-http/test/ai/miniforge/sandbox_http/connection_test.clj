@@ -84,7 +84,7 @@
            (is (true? (connection/serve-one! config peer))))
          (is (not (.isOpen peer)))
          (is (not (.isLocked fence)))
-         (is (= (if authorized? [(view/receive (view/create-view))] []) @calls))
+         (is (= (if authorized? [(fixture/enrolled-view (view/create-view))] []) @calls))
          (let [text (String. (.readNBytes (Channels/newInputStream client) 2048) "UTF-8")]
            (is (.startsWith text (if authorized? "HTTP/1.1 202 " "HTTP/1.1 401 ")))))))))
 

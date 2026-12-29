@@ -177,11 +177,11 @@
    Returns vector of control action evidence maps."
   [event-stream workflow-id]
   (let [requested (collect-event-stream-events event-stream
-                                              {:workflow-id workflow-id
-                                               :event-type :control-action/requested})
+                                               {:workflow-id workflow-id
+                                                :event-type :control-action/requested})
         executed (collect-event-stream-events event-stream
-                                             {:workflow-id workflow-id
-                                              :event-type :control-action/executed})]
+                                              {:workflow-id workflow-id
+                                               :event-type :control-action/executed})]
     (control-projection/from-events requested executed)))
 
 ;; Outcome Evidence

@@ -96,7 +96,7 @@
 (deftest ^{:stratum 2} test-policy-apply-refuses-a-different-transaction-effect-id
   (let [directory (fixtures/tmp-dir)
         result (effect/propose! directory {:effect-class :effect/policy-apply :effect-id (random-uuid)
-                                            :proposal (proposal :apply)} fixtures/now)]
+                                           :proposal (proposal :apply)} fixtures/now)]
     (is (= :invalid-input (:anomaly/type result)))
     (is (empty? (effect/list-records directory)))))
 

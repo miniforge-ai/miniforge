@@ -67,10 +67,10 @@
 
 (deftest ^{:stratum 1} child-failures-cannot-erase-successfully-resolved-bindings
   (doseq [[load run] [[fail! (constantly (completed nil))]
-                     [(constantly {:anomaly/category :anomalies/not-found}) (constantly (completed nil))]
-                     [(constantly {:workflow {}}) fail!]
-                     [(constantly {:workflow {}}) (constantly {:execution/status :failed})]
-                     [(constantly {:workflow {}}) (constantly (completed (random-uuid)))]]]
+                      [(constantly {:anomaly/category :anomalies/not-found}) (constantly (completed nil))]
+                      [(constantly {:workflow {}}) fail!]
+                      [(constantly {:workflow {}}) (constantly {:execution/status :failed})]
+                      [(constantly {:workflow {}}) (constantly (completed (random-uuid)))]]]
     (let [result (with-redefs [loader/load-workflow load runner/run-pipeline run]
                    (workflow/run-chain (definition) {:flag false} {}))
           step (first (:chain/step-results result))

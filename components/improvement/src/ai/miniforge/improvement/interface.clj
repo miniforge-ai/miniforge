@@ -51,8 +51,8 @@
 (comment
   (def pipeline (create-pipeline))
   (def p (generate-proposal {:diagnosis/id (random-uuid)
-                              :diagnosis/confidence 0.7
-                              :diagnosis/hypothesis "Test"}))
+                             :diagnosis/confidence 0.7
+                             :diagnosis/hypothesis "Test"}))
   (store-proposal! pipeline p)
   (approve-proposal! pipeline (:improvement/id p))
   (get-proposals pipeline :approved)

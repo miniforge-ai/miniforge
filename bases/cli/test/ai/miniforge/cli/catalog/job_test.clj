@@ -42,7 +42,7 @@
 (defn ^{:stratum 0} publish! [seen prepared _context]
   (reset! seen prepared)
   {:success? true :artifacts [{:artifact/content {:pr-number 42 :pr-url "https://github.com/miniforge-ai/miniforge/pull/42"
-                                                :branch (:branch prepared) :commit-sha (:commit-sha prepared)}}]})
+                                                  :branch (:branch prepared) :commit-sha (:commit-sha prepared)}}]})
 
 (deftest ^{:stratum 0} queued-request-and-workflow-output-have-the-real-transport-shapes
   (let [root (str (fs/create-temp-dir {:prefix "catalog-handoff-"}))
@@ -74,12 +74,12 @@
                     publisher/signed-preparation! (fn [_ _ prepared] prepared)
                     publication/with-checkout! (fn [_config _record prepared _source operation] (operation "/tmp/worktree" prepared))
                     publisher/remote-publication! (fn [& _] (if (= :exception error)
-                                                             (throw (ex-info "Publication response lost" {}))
-                                                             {:success? false :errors [{:type error}]}))
+                                                              (throw (ex-info "Publication response lost" {}))
+                                                              {:success? false :errors [{:type error}]}))
                     github/find-pr (fn [& _] (case lookup
-                                              :exists (f/pull-request :state "OPEN")
-                                              :absent nil
-                                              :unavailable (throw (ex-info "Lookup unavailable" {}))))]
+                                               :exists (f/pull-request :state "OPEN")
+                                               :absent nil
+                                               :unavailable (throw (ex-info "Lookup unavailable" {}))))]
         (let [outcome (publisher/publish! (state/configuration) "/tmp/source" record result "/tmp/bundle" identity)]
           (is (= "running" (:status outcome)))
           (is (= "publication_pending_reconciliation" (:reason outcome)))
@@ -151,8 +151,8 @@
     (state/execute! root "git" "clone" "--no-hardlinks" "--no-checkout" root receiving)
     (state/execute! receiving "git" "checkout" "--detach" baseline)
     (let [prepared (assoc prepared :branch (:branch record) :base-branch "main"
-                           :commit-sha (state/execute! root "git" "rev-parse" "HEAD")
-                           :code-artifacts [{:code/files [{:path "components/example/src/example/core.clj"}]}])
+                          :commit-sha (state/execute! root "git" "rev-parse" "HEAD")
+                          :code-artifacts [{:code/files [{:path "components/example/src/example/core.clj"}]}])
           result (assoc (worker/export! record output root prepared) :schema_version 1 :id (:id record))
           path (fs/path output "result.json")
           _ (state/atomic-json! path result)

@@ -151,6 +151,28 @@
     (testing "given every listing and the export done → its error, unmarked"
       (is (= [[:lint-failed nil]] (mapv (juxt :type :check/from-failed-read) (lint done)))))))
 
+(deftest ^{:stratum 1} test-a-base-read-that-exits-outside-its-answers-is-not-a-linter-that-cannot-run
+  (let [export?  (fn [argv] (some #(str/includes? % "checkout-index") argv))
+        listing  (fn [argv] (some #{"src/a.clj" "src/b.clj"} argv))
+        done     (fn [argv] (cond (export? argv) (exited 0 "/x")
+                                  (listing argv) (exited 0 (str "100644 blob 0123\t" (listing argv)))
+                                  :else (exited 0 "")))
+        lint     (fn [git]
+                   (with-redefs [git-change/resolve-base (constantly "base")
+                                 declaration/declaration (constantly {:status :declared :linters [kondo]})
+                                 declaration/changed-paths (constantly ["src/a.clj" "src/b.clj"])
+                                 declaration/deleted-paths (constantly [])
+                                 command/run-linter (constantly (exited 1 "could not load the linter's config"))
+                                 subprocess/run-bounded (fn [argv _] (git argv))]
+                     (mapv (juxt :type (comp boolean :check/unfinished))
+                           (:errors ((:check (registry/get-gate :lint)) {} host-ctx)))))]
+    (testing "given a run that names none of its files, failing the same way at the base, every read done → the linter cannot run here"
+      (is (= [[:lint-failed true]] (lint done))))
+    (testing "given the same runs while one base listing exits 128 → the unfinished error alone"
+      (is (= [[:lint-git-unfinished true]] (lint #(if (= "src/b.clj" (listing %)) (exited 128 "") (done %))))))
+    (testing "given the same runs while the base export exits 1 → the unfinished error alone"
+      (is (= [[:lint-git-unfinished true]] (lint #(if (export? %) (exited 1 "") (done %))))))))
+
 (deftest ^{:stratum 1} test-an-unfinished-check-keeps-only-what-completed-reads-found
   (let [slow (fn [argv _] (if (some #{"slow"} argv) (ended :timed-out) (exited 0 "")))
         run  (fn [check] (with-redefs [subprocess/run-bounded slow]
@@ -192,8 +214,8 @@
     (testing "given the first candidate's read times out → no base, and the second candidate is not read"
       (is (nil? (resolve (ended :timed-out))))
       (is (= ["task-base^{commit}"] @reads)))
-    (testing "given the first candidate does not resolve → the second candidate's commit"
-      (is (= "older" (resolve (exited 1 ""))))
+    (testing "given the first candidate names no commit (git's exit 1, given as 3) → the second candidate's commit"
+      (is (= "older" (resolve (exited 3 ""))))
       (is (= ["task-base^{commit}" "older-base^{commit}"] @reads))))
   (testing "given the :lint gate whose task base read times out while an older base resolves and lacks the file a finding is on → the unfinished error alone"
     (with-redefs [declaration/declaration (constantly {:status :declared :linters [kondo]})

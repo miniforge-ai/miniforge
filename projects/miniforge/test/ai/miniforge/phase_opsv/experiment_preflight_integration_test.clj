@@ -37,11 +37,11 @@
 (deftest ^{:stratum 0} closed-settings-and-request-boundaries-fail-as-data-test
   (let [input (fixtures/input)]
     (doseq [[path value] [[[:ctx :execution/opts :opsv/experiment-execution] false]
-                         [[:ctx :execution/opts :opsv/experiment-execution :environment/class] :production]
-                         [[:ctx :execution/opts :opsv/experiment-execution :caller-verdict] :allow]
-                         [[:ctx :execution/opts :opsv/governance] {}]
-                         [[:request :comparison/pin] {}]
-                         [[:baseline :environment-fingerprint] {}]]]
+                          [[:ctx :execution/opts :opsv/experiment-execution :environment/class] :production]
+                          [[:ctx :execution/opts :opsv/experiment-execution :caller-verdict] :allow]
+                          [[:ctx :execution/opts :opsv/governance] {}]
+                          [[:request :comparison/pin] {}]
+                          [[:baseline :environment-fingerprint] {}]]]
       (is (= :invalid-input (:anomaly/type (fixtures/evaluate (assoc-in input path value))))))))
 
 (deftest ^{:stratum 0} each-safety-gate-remains-effective-before-trial-test
@@ -62,23 +62,23 @@
 (deftest ^{:stratum 0} original-baseline-and-exact-attempt-payload-bindings-are-required-test
   (let [input (fixtures/input)]
     (is (= :conflict (:anomaly/type (fixtures/evaluate
-                                    (assoc-in input [:baseline :verification/id] (random-uuid))))))
+                                     (assoc-in input [:baseline :verification/id] (random-uuid))))))
     (doseq [request (native/mismatched-requests (:request input))]
       (let [result (fixtures/evaluate (assoc input :request request))]
         (is (not= :allow (get-in result [:opsv/experiment-decision-envelope :envelope/decision])))))
     (doseq [[path value] [[[:ctx :execution/id] (random-uuid)]
-                         [[:ctx :execution/input :opsv/experiment-pack :experiment-pack/version] "2.0.0"]
-                         [[:ctx :execution/opts :opsv/experiment-execution :experiment/environment] "other"]
-                         [[:ctx :execution/opts :opsv/experiment-execution :experiment/declaration
-                           :kubernetes/deployment-name] "other"]
-                         [[:baseline :environment-fingerprint :config-hash] "changed"]
-                         [[:baseline :runtime/target :workload-uid] "replaced"]]]
+                          [[:ctx :execution/input :opsv/experiment-pack :experiment-pack/version] "2.0.0"]
+                          [[:ctx :execution/opts :opsv/experiment-execution :experiment/environment] "other"]
+                          [[:ctx :execution/opts :opsv/experiment-execution :experiment/declaration
+                            :kubernetes/deployment-name] "other"]
+                          [[:baseline :environment-fingerprint :config-hash] "changed"]
+                          [[:baseline :runtime/target :workload-uid] "replaced"]]]
       (is (= :deny (get-in (fixtures/evaluate (assoc-in input path value))
                            [:opsv/experiment-decision-envelope :envelope/decision]))))))
 
 (deftest ^{:stratum 0} malformed-abort-thresholds-and-undeclared-target-namespaces-deny-test
   (doseq [transform [#(assoc-in % [:experiment-pack/guardrails :abort-thresholds :tail-latency] nil)
-                    #(assoc-in % [:experiment-pack/guardrails :blast-radius :namespaces] ["other"])]]
+                     #(assoc-in % [:experiment-pack/guardrails :blast-radius :namespaces] ["other"])]]
     (let [result (fixtures/evaluate (fixtures/input transform))]
       (is (= :deny (get-in result [:opsv/experiment-decision-envelope :envelope/decision]))))))
 

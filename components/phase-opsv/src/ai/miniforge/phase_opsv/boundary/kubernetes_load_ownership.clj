@@ -37,9 +37,9 @@
     (if-not (valid-arguments? [runtime plan])
       (refused :invalid-input)
       (anomaly/let-ok [configured (settings/load-settings (:provider runtime) native/Settings
-                                                        [:kubernetes/node-pool-label :kubernetes/max-resources])
-                      record (effect/read-record (:effects-directory runtime)
-                                                 (get-in plan [:recovery/load :creation-effect/id]))]
+                                                          [:kubernetes/node-pool-label :kubernetes/max-resources])
+                       record (effect/read-record (:effects-directory runtime)
+                                                  (get-in plan [:recovery/load :creation-effect/id]))]
         (check-interruption!)
         (if (ownership/recorded? configured plan record)
           {:settings configured :load/creation-record record}

@@ -135,7 +135,7 @@
                                            now)
             envelope (fx/sign-envelope
                       (gate/decide (readiness-classification readiness)
-                                    unpinned-policy
-                                    authorization))]
+                                   unpinned-policy
+                                   authorization))]
         (authority-record request merge-method grant-record
                           authorization envelope)))))

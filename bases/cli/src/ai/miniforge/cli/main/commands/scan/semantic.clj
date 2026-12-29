@@ -120,21 +120,21 @@
   [repo-path rules]
   (if (seq rules)
     (try+
-     (let [client  (llm/create-client)
-           _       (display/print-info (messages/t :scan/semantic-analyzing {:count (count rules)}))
-           results (semantic/analyze-rules-parallel client llm/complete repo-path rules
-                                                    {:timeout-ms 120000 :max-parallel 4})]
-       (doseq [result results :when (nil? (judged-refusal result))]
-         (print-rule-result result))
-       results)
-     (catch InterruptedException interrupted
-       (.interrupt (Thread/currentThread))
-       (throw interrupted))
-     (catch Error fatal (throw fatal))
-     (catch Object failure
-       (let [message (util/caught-message failure (:throwable &throw-context))]
-         (print-unavailable! message)
-         (mapv (partial not-judged message) rules))))
+      (let [client  (llm/create-client)
+            _       (display/print-info (messages/t :scan/semantic-analyzing {:count (count rules)}))
+            results (semantic/analyze-rules-parallel client llm/complete repo-path rules
+                                                     {:timeout-ms 120000 :max-parallel 4})]
+        (doseq [result results :when (nil? (judged-refusal result))]
+          (print-rule-result result))
+        results)
+      (catch InterruptedException interrupted
+        (.interrupt (Thread/currentThread))
+        (throw interrupted))
+      (catch Error fatal (throw fatal))
+      (catch Object failure
+        (let [message (util/caught-message failure (:throwable &throw-context))]
+          (print-unavailable! message)
+          (mapv (partial not-judged message) rules))))
     []))
 
 ;------------------------------------------------------------------------------ Layer 2

@@ -55,7 +55,7 @@
                                         :environment/expires-at (.plusSeconds now 60)})
         lease (:environment/lease acquired)
         spend (issue acting :effect/spend {:worker/tenant-id tenant :worker/run-id run-id
-                                          :worker/task-id task-id} now)
+                                           :worker/task-id task-id} now)
         config {:config/worker :worker/codex :config/workdir "/work"}
         binding (worker/bind acting lease spend config 1)
         controller (worker/create-controller {:workers {:worker/codex (worker/fake-worker)}

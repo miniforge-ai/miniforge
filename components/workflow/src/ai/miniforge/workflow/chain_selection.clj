@@ -47,7 +47,7 @@
     (matches? request definition) {:chain definition :source :resource :path path}
     :else (failure :invalid-input :chain/definition-mismatch
                    (assoc request :actual-id (:chain/id definition)
-                                  :actual-version (:chain/version definition)))))
+                          :actual-version (:chain/version definition)))))
 
 (comment
   (request :example "1.0.0"))

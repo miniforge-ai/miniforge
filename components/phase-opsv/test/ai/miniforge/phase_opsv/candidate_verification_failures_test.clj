@@ -24,7 +24,7 @@
       (reset! calls [])
       (let [observed (assoc (fixtures/observations baseline) :environment/raw-observations raw)
             result (fixtures/verify ctx (partial fixtures/prepare calls observed)
-                                       (partial fixtures/measure calls directory observed))]
+                                    (partial fixtures/measure calls directory observed))]
         (is (anomaly/anomaly? result))
         (is (= [:prepare] (mapv first @calls)))))
     (is (zero? @realized))))
@@ -39,10 +39,10 @@
                     (reset! block? true)
                     result))
         result (with-redefs [artifact/publish!
-                            (fn [& args]
-                              (if @block?
-                                (anomaly/anomaly :unavailable "injected final publication failure" {})
-                                (apply publish args)))]
+                             (fn [& args]
+                               (if @block?
+                                 (anomaly/anomaly :unavailable "injected final publication failure" {})
+                                 (apply publish args)))]
                  (fixtures/verify ctx (partial fixtures/prepare calls (fixtures/observations baseline)) measure))]
     (is (= :unavailable (:anomaly/type result)))
     (is (= [:prepare :verify] (mapv first @calls)))
@@ -63,7 +63,7 @@
       (is (= :conflict (:anomaly/type (fixtures/verify ctx prepare (partial changed-receipt measure key value))))))
     (doseq [key [:verification/output :comparison/pin :comparison/expected-hash :comparison/artifact-ref]]
       (is (= :invalid-input
-              (:anomaly/type (fixtures/verify ctx prepare (partial changed-receipt measure key {}))))))))
+             (:anomaly/type (fixtures/verify ctx prepare (partial changed-receipt measure key {}))))))))
 
 (defn- ^{:stratum 1} verify-callback-failures [ctx directory baseline]
   (let [calls (atom [])

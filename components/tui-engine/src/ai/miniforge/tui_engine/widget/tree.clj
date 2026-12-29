@@ -31,7 +31,7 @@
 (defn- render-tree-node
   "Render a single tree node into the buffer at the given row."
   [b [row-idx node] {:keys [cols scroll-offset expanded selected
-                             fg selected-fg selected-bg]}]
+                            fg selected-fg selected-bg]}]
   (let [node-idx (+ row-idx scroll-offset)
         {:keys [label depth expandable?]} node
         node-fg (get node :fg fg)
@@ -44,9 +44,9 @@
         text (str (apply str (repeat indent \space)) icon (or label ""))
         text (subs text 0 (min (count text) cols))]
     (buf/buf-put-string b 0 row-idx text
-                           {:fg (if sel? selected-fg node-fg)
-                            :bg (if sel? selected-bg :default)
-                            :bold? sel?})))
+                        {:fg (if sel? selected-fg node-fg)
+                         :bg (if sel? selected-bg :default)
+                         :bold? sel?})))
 
 (defn tree
   "Render a tree with expand/collapse.
@@ -58,9 +58,9 @@
    - :fg, :selected-fg, :selected-bg - colors
    Per-node :fg overrides the widget-level :fg for that node."
   [[cols rows] & [{:keys [nodes expanded selected scroll-offset
-                           fg selected-fg selected-bg]
-                    :or {expanded #{} selected 0 scroll-offset 0 fg :white
-                         selected-fg :white selected-bg :blue}}]]
+                          fg selected-fg selected-bg]
+                   :or {expanded #{} selected 0 scroll-offset 0 fg :white
+                        selected-fg :white selected-bg :blue}}]]
   (let [buffer (buf/make-buffer [cols rows])
         all-nodes (or nodes [])
         visible (->> all-nodes (drop scroll-offset) (take rows))

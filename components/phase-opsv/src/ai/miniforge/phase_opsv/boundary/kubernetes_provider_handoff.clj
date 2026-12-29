@@ -11,21 +11,21 @@
 
 (defn ^{:stratum 0} synchronous! [dispatch settings record accepted-statuses report refused diagnostics]
   (effect/call-with-provider-dispatch! dispatch
-    (partial http/send! settings record accepted-statuses report refused) diagnostics))
+                                       (partial http/send! settings record accepted-statuses report refused) diagnostics))
 
 (defn- ^{:stratum 0} prepare-request [settings record]
   (try+ (http/prepare settings record)
-    (catch InterruptedException _ (.interrupt (Thread/currentThread)) nil)
-    (catch exceptions/nonfatal? _ nil)))
+        (catch InterruptedException _ (.interrupt (Thread/currentThread)) nil)
+        (catch exceptions/nonfatal? _ nil)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} dispatch! [dispatch settings record accepted-statuses report refused diagnostics]
   (if-let [prepared (prepare-request settings record)]
     (effect/call-with-provider-handoff!
-      dispatch (partial http/start! prepared)
-      #(report record (http/observe! settings % accepted-statuses))
-      (assoc diagnostics :dispatch/not-submitted-message (:effect/failure (refused))))
+     dispatch (partial http/start! prepared)
+     #(report record (http/observe! settings % accepted-statuses))
+     (assoc diagnostics :dispatch/not-submitted-message (:effect/failure (refused))))
     (refused)))
 
 (comment ::only-preparation-failures-are-certain-before-dispatch)

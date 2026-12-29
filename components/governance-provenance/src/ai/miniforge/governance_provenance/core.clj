@@ -72,13 +72,13 @@
         pr-n (some-> pr model/pull-request-node)
         nodes (cond-> [commit-n claim evidence] pr-n (conj pr-n))
         changed-by-edge (model/edge1 (:node/id subject) :changed-by (:node/id commit-n) :derived
-                               {:evidence/ref (:node/id evidence)})
+                                     {:evidence/ref (:node/id evidence)})
         supports-edge (model/edge1 (:node/id evidence) :supports (:node/id claim) :derived
-                             {:evidence/type :git-blame})
+                                   {:evidence/type :git-blame})
         contained-in-edge (when pr-n
                             (model/edge1 (:node/id commit-n) :contained-in (:node/id pr-n) :derived
-                                   {:evidence/type :local-merge-ancestry
-                                    :evidence/ref (:pull-request/merge-commit pr)}))
+                                         {:evidence/type :local-merge-ancestry
+                                          :evidence/ref (:pull-request/merge-commit pr)}))
         edges (cond-> [changed-by-edge supports-edge] contained-in-edge (conj contained-in-edge))
         path (cond-> [(:node/id subject) (:node/id commit-n)] pr-n (conj (:node/id pr-n)))]
     {:nodes nodes :edges edges :claims [claim]
@@ -87,17 +87,17 @@
 (defn ^{:stratum 0} spec-governance-edge
   [subject mapping spec]
   (model/edge1 (:node/id subject) :governed-by (:node/id spec) :derived
-         {:evidence/type :specification-mapping :evidence/ref (:mapping/id mapping)}))
+               {:evidence/type :specification-mapping :evidence/ref (:mapping/id mapping)}))
 
 (defn ^{:stratum 0} rule-governance-edge
   [subject rule rule-n]
   (model/edge1 (:node/id subject) :governed-by (:node/id rule-n) :derived
-         {:evidence/type :policy-applicability :evidence/ref (str (:rule/id rule))}))
+               {:evidence/type :policy-applicability :evidence/ref (str (:rule/id rule))}))
 
 (defn ^{:stratum 0} location-implicates-edge
   [incident-id subject]
   (model/edge1 (str "incident:" incident-id) :implicates (:node/id subject) :asserted
-         {:evidence/type :operator-selected-location}))
+               {:evidence/type :operator-selected-location}))
 
 (defn ^{:stratum 0} location-cites-edge
   "Edge from `subject` to `range-n`, or nil when there's no range or the
@@ -106,7 +106,7 @@
   [subject range-n]
   (when (and range-n (not= (:node/id range-n) (:node/id subject)))
     (model/edge1 (:node/id subject) :cites (:node/id range-n) :asserted
-           {:evidence/type :operator-selected-location})))
+                 {:evidence/type :operator-selected-location})))
 
 ;------------------------------------------------------------------------------ Layer 1
 

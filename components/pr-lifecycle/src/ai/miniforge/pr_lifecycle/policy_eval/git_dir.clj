@@ -93,11 +93,11 @@
    represent counts as one."
   [worktree-root relative-path]
   (try+
-   (let [root (java.nio.file.Paths/get (str worktree-root) (make-array String 0))
-         rel  (java.nio.file.Paths/get (str relative-path) (make-array String 0))]
-     (boolean (some #(java.nio.file.Files/isSymbolicLink (.resolve root (.subpath rel 0 %)))
-                    (range 1 (inc (.getNameCount rel))))))
-   (catch IllegalArgumentException _ true)))
+    (let [root (java.nio.file.Paths/get (str worktree-root) (make-array String 0))
+          rel  (java.nio.file.Paths/get (str relative-path) (make-array String 0))]
+      (boolean (some #(java.nio.file.Files/isSymbolicLink (.resolve root (.subpath rel 0 %)))
+                     (range 1 (inc (.getNameCount rel))))))
+    (catch IllegalArgumentException _ true)))
 
 (defn ^{:stratum 0} under?
   "True when absolute `path` is `dir` or below it, component by component."
@@ -140,19 +140,19 @@
   [root]
   (try+
    ;; One path per line, spaces kept: git treats them as part of the name.
-   (let [rev  (bounded-git/run root (git-env)
-                               ["rev-parse" "--absolute-git-dir" "--git-common-dir" "--git-path" "hooks"])
-         dirs (when (zero? (:exit rev))
-                (mapv #(canonical-under root %) (str/split-lines (str (:out rev)))))]
-     (when (= 3 (count dirs))
-       {:dirs  dirs
-        :links (->> (distinct dirs)
-                    (mapcat link-targets)
-                    (remove (fn [target] (some #(under? % target) dirs)))
-                    (filter #(under? root %))
-                    distinct
-                    vec)}))
-   (catch Exception _ nil)))
+    (let [rev  (bounded-git/run root (git-env)
+                                ["rev-parse" "--absolute-git-dir" "--git-common-dir" "--git-path" "hooks"])
+          dirs (when (zero? (:exit rev))
+                 (mapv #(canonical-under root %) (str/split-lines (str (:out rev)))))]
+      (when (= 3 (count dirs))
+        {:dirs  dirs
+         :links (->> (distinct dirs)
+                     (mapcat link-targets)
+                     (remove (fn [target] (some #(under? % target) dirs)))
+                     (filter #(under? root %))
+                     distinct
+                     vec)}))
+    (catch Exception _ nil)))
 
 (defn ^{:stratum 1} tracked-exactly?
   "True when git's index holds exactly canonical `path` of the worktree at
@@ -162,15 +162,15 @@
    fsmonitor runs."
   [root path]
   (try+
-   (let [rel (.relativize (java.nio.file.Paths/get (str root) (make-array String 0))
-                          (java.nio.file.Paths/get (str path) (make-array String 0)))
-         {:keys [exit out]} (bounded-git/run root (git-env)
-                                             (concat hooks-disabled-args
-                                                     ["--literal-pathspecs" "ls-files" "-z" "--" (str rel)]))]
-     (boolean (and (zero? exit)
-                   (some #(= rel (java.nio.file.Paths/get (str %) (make-array String 0)))
-                         (remove str/blank? (str/split (str out) #"\u0000"))))))
-   (catch Exception _ false)))
+    (let [rel (.relativize (java.nio.file.Paths/get (str root) (make-array String 0))
+                           (java.nio.file.Paths/get (str path) (make-array String 0)))
+          {:keys [exit out]} (bounded-git/run root (git-env)
+                                              (concat hooks-disabled-args
+                                                      ["--literal-pathspecs" "ls-files" "-z" "--" (str rel)]))]
+      (boolean (and (zero? exit)
+                    (some #(= rel (java.nio.file.Paths/get (str %) (make-array String 0)))
+                          (remove str/blank? (str/split (str out) #"\u0000"))))))
+    (catch Exception _ false)))
 
 (defn ^{:stratum 1} in-metadata?
   "True when canonical `path` is at or under one of `found`'s `:dirs`, or
@@ -202,11 +202,11 @@
    represent counts as metadata."
   [worktree-root entry]
   (try+
-   (let [root  (.getCanonicalPath (io/file (str worktree-root)))
-         found (metadata root)]
-     (or (nil? found)
-         (in-metadata? found (str entry) #(tracked-exactly? root %))))
-   (catch IllegalArgumentException _ true)))
+    (let [root  (.getCanonicalPath (io/file (str worktree-root)))
+          found (metadata root)]
+      (or (nil? found)
+          (in-metadata? found (str entry) #(tracked-exactly? root %))))
+    (catch IllegalArgumentException _ true)))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

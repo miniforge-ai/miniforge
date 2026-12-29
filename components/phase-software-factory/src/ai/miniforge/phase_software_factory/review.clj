@@ -184,11 +184,11 @@
     (phase/emit-phase-milestone! next-ctx :review
       ;; :outcome from the FINAL (verdict-corrected) status, not phase-status:
       ;; apply-verdict promotes :accept-with-warnings to :completed.
-      (merge {:outcome     (phase/outcome result (= :completed (get-in next-ctx [:phase :status])))
-              :duration-ms duration-ms
-              :tokens      (:tokens metrics 0)}
-             termination
-             cause))
+                                 (merge {:outcome     (phase/outcome result (= :completed (get-in next-ctx [:phase :status])))
+                                         :duration-ms duration-ms
+                                         :tokens      (:tokens metrics 0)}
+                                        termination
+                                        cause))
     next-ctx))
 
 (defn ^{:stratum 1} enter-review
@@ -232,10 +232,10 @@
         ;; and the lost-vs-unanswered answer-log marker — hand both
         ;; through.
         result (codex-pin/attach-consultation
-                 result
-                 (codex-pin/consultation-summary codex-outcome nil
-                                                 (:codex-answers result)
-                                                 (:codex-answer-log result)))]
+                result
+                (codex-pin/consultation-summary codex-outcome nil
+                                                (:codex-answers result)
+                                                (:codex-answer-log result)))]
 
     (-> (phase/enter-context ctx :review :reviewer gates budget start-time result)
         (assoc-in [:phase :rules-manifest] rules-manifest))))

@@ -109,8 +109,8 @@
       leftover (controller/finish! c subject :environment/reconcile (leftover-call (cleaned! c subject request stale leftover)))
       :else (controller/finish! c subject :environment/reconcile
                                 (reconcile-call adopted (controller/settle-reconciled! c stale adopted
-                                                                      (and (map? seen) (contains? seen :observed/uid)
-                                                                           (nil? (:observed/uid seen)))))))))
+                                                                                       (and (map? seen) (contains? seen :observed/uid)
+                                                                                            (nil? (:observed/uid seen)))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

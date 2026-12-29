@@ -78,8 +78,8 @@
     (= sink-config :file) (file/file-sink)
     (= sink-config :stdout) (console/stdout-sink)
     (= sink-config :stderr) (console/stderr-sink {:filter (fn [e]
-                                                     (contains? #{:error :workflow/failed}
-                                                               (:event/type e)))})
+                                                            (contains? #{:error :workflow/failed}
+                                                                       (:event/type e)))})
 
     ;; Map configurations
     (map? sink-config)
@@ -125,20 +125,20 @@
   [config]
   (let [;; Get sinks from config or env var
         sinks-config (or (get-in config [:observability :event-sinks])
-                        (when-let [env (System/getenv "MINIFORGE_EVENT_SINKS")]
-                          (mapv keyword (str/split env #",")))
-                        [:file]) ;; Default to file sink
+                         (when-let [env (System/getenv "MINIFORGE_EVENT_SINKS")]
+                           (mapv keyword (str/split env #",")))
+                         [:file]) ;; Default to file sink
 
         ;; Get fleet config from config or env vars
         fleet-config (or (get-in config [:observability :fleet])
-                        (when (System/getenv "MINIFORGE_FLEET_URL")
-                          {:url (System/getenv "MINIFORGE_FLEET_URL")
-                           :api-key (System/getenv "MINIFORGE_FLEET_API_KEY")}))
+                         (when (System/getenv "MINIFORGE_FLEET_URL")
+                           {:url (System/getenv "MINIFORGE_FLEET_URL")
+                            :api-key (System/getenv "MINIFORGE_FLEET_API_KEY")}))
 
         ;; Replace :fleet keyword with full fleet config
         sinks-config (mapv (fn [sink]
-                            (if (= sink :fleet)
-                              (assoc fleet-config :type :fleet)
-                              sink))
-                          sinks-config)]
+                             (if (= sink :fleet)
+                               (assoc fleet-config :type :fleet)
+                               sink))
+                           sinks-config)]
     (mapv create-sink sinks-config)))

@@ -91,7 +91,7 @@
       (call-with-miniforge-home
        (fn [home]
          (let [[result deleted] (gc-recording-deletes home {:execution/checkpoint-root elsewhere
-                                                             :checkpoint/root (str home "/checkpoints")})]
+                                                            :checkpoint/root (str home "/checkpoints")})]
            (is (anomaly/anomaly? result))
            (is (= :conflict (:anomaly/type result)))
            (is (empty? deleted))

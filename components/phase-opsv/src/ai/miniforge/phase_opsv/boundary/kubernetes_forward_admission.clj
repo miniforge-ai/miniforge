@@ -34,7 +34,7 @@
     (if (and (valid-context? ctx)
              (not (true? (get-in ctx [:execution/input :opsv/safe-mode?])))
              (control/bound-to? (:control runtime) (:execution/id ctx)
-                               (:authority-directory runtime) (:fence runtime))
+                                (:authority-directory runtime) (:fence runtime))
              (not (control/stopped? (:control runtime))))
       ctx
       (refused))))
@@ -43,10 +43,10 @@
 
 (defn ^{:stratum 2} readiness! [runtime input]
   (anomaly/let-ok [ctx (current-context! runtime)
-                  admitted (recovery/read! ctx (:recovery/input input) (:recovery/artifact-ref input))
-                  baseline (original/read! ctx (get-in input [:recovery/input :load :request])
-                                           (get-in admitted [:recovery/plan :comparison/artifact-ref]))
-                  evaluated (preflight/evaluate ctx (get-in input [:recovery/input :load :request]) baseline)]
+                   admitted (recovery/read! ctx (:recovery/input input) (:recovery/artifact-ref input))
+                   baseline (original/read! ctx (get-in input [:recovery/input :load :request])
+                                            (get-in admitted [:recovery/plan :comparison/artifact-ref]))
+                   evaluated (preflight/evaluate ctx (get-in input [:recovery/input :load :request]) baseline)]
     (let [envelope (:opsv/experiment-decision-envelope evaluated)]
       (if-not (allowing? envelope)
         (assoc-in (refused) [:anomaly/data :opsv/experiment-admission] evaluated)

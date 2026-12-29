@@ -336,12 +336,12 @@
             under :llm-result (no artifact-promotion map), for read-only agents"
     (let [ran (atom false)
           result (session/with-readonly-session
-                  {}
-                  (fn [s]
-                    (reset! ran true)
-                    (is (:mcp-config-path s) "session has an mcp-config path")
-                    (is (:mcp-allowed-tools s) "session carries the MCP tool allowlist")
-                    :review-result))]
+                   {}
+                   (fn [s]
+                     (reset! ran true)
+                     (is (:mcp-config-path s) "session has an mcp-config path")
+                     (is (:mcp-allowed-tools s) "session carries the MCP tool allowlist")
+                     :review-result))]
       (is @ran "body-fn ran")
       (is (= :review-result (:llm-result result))
           "the body-fn value rides :llm-result, not a normalized artifact map")
@@ -353,10 +353,10 @@
     (let [answers [{:peg-id "contract-verified-against-producer"
                     :answer "no" :timestamp "2026-10-03T00:00:00Z"}]
           result (session/with-readonly-session
-                  {}
-                  (fn [s]
-                    (spit (str (:dir s) "/answers.edn") (pr-str answers))
-                    :review-result))]
+                   {}
+                   (fn [s]
+                     (spit (str (:dir s) "/answers.edn") (pr-str answers))
+                     :review-result))]
       (is (= answers (:codex-answers result))
           "a reviewer's recorded answers survive session cleanup")
       (is (= :recorded (:codex-answer-log result)))))
@@ -365,10 +365,10 @@
     (let [err (java.io.StringWriter.)
           result (binding [*err* err]
                    (session/with-readonly-session
-                    {}
-                    (fn [s]
-                      (spit (str (:dir s) "/answers.edn") "{{{not edn")
-                      :review-result)))]
+                     {}
+                     (fn [s]
+                       (spit (str (:dir s) "/answers.edn") "{{{not edn")
+                       :review-result)))]
       (is (nil? (:codex-answers result)))
       (is (= :unreadable (:codex-answer-log result))
           "a present-but-unparseable log is LOST observations, not absence"))))
@@ -601,7 +601,7 @@
                    (reset! captured-dir (:dir sess))
                    ;; Simulate MCP server writing artifact
                    (spit (:artifact-path sess)
-                          (pr-str (code-artifact :code/summary "from macro test")))
+                         (pr-str (code-artifact :code/summary "from macro test")))
                    :body-return-value)]
       (is (= :body-return-value (:llm-result result)))
       (is (map? (:artifact result)))

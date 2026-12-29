@@ -53,7 +53,7 @@
       ;; Detail view: jump to first match
       (let [first-match (get (:search-matches m) 0)]
         (assoc m :search-match-idx 0
-                 :scroll-offset (:line-idx first-match 0)))
+               :scroll-offset (:line-idx first-match 0)))
       m)))
 
 (defn ^{:stratum 0} command-append [model ch]
@@ -66,11 +66,11 @@
   [lines query]
   (let [q (str/lower-case query)]
     (into []
-      (keep-indexed
-        (fn [idx line]
-          (when (str/includes? (str/lower-case (or line "")) q)
-            {:line-idx idx :text line})))
-      lines)))
+          (keep-indexed
+           (fn [idx line]
+             (when (str/includes? (str/lower-case (or line "")) q)
+               {:line-idx idx :text line})))
+          lines)))
 
 (defn ^{:stratum 0} matching-indices
   "Return set of indices whose item matches query via name-fn."
@@ -87,17 +87,17 @@
   (let [phases (get-in model [:detail :phases] [])
         evidence (get-in model [:detail :evidence])]
     (into []
-      (concat
-        ["Intent"
-         (or (get-in evidence [:intent :description]) "")]
-        ["Phases"]
-        (map #(str (name (:phase %)) " " (name (get % :status :pending))) phases)
-        ["Validation"
-         (if (get-in evidence [:validation :passed?])
-           "All gates passed" "Errors")]
-        ["Policy"
-         (if (get-in evidence [:policy :compliant?])
-           "Policy compliant" "Policy violations")]))))
+          (concat
+           ["Intent"
+            (or (get-in evidence [:intent :description]) "")]
+           ["Phases"]
+           (map #(str (name (:phase %)) " " (name (get % :status :pending))) phases)
+           ["Validation"
+            (if (get-in evidence [:validation :passed?])
+              "All gates passed" "Errors")]
+           ["Policy"
+            (if (get-in evidence [:policy :compliant?])
+              "Policy compliant" "Policy violations")]))))
 
 (def ^{:stratum 0} workflow-field-names
   "Recognized field qualifiers for workflow search."
@@ -162,8 +162,8 @@
     (assoc model :search-matches [] :search-match-idx nil)
     (let [matches (search-lines lines query)]
       (assoc model :search-matches matches
-                   :search-match-idx (when (seq matches) 0)
-                   :filtered-indices nil))))
+             :search-match-idx (when (seq matches) 0)
+             :filtered-indices nil))))
 
 (defn ^{:stratum 1} parse-workflow-query
   "Parse a workflow search query into {:fields {kw [vals]} :text str}.
@@ -227,9 +227,9 @@
     (assoc model :filtered-indices nil :search-matches [])
     (let [parsed (parse-workflow-query query)
           indices (into #{} (keep-indexed
-                              (fn [idx wf]
-                                (when (workflow-matches-query? wf parsed)
-                                  idx)))
+                             (fn [idx wf]
+                               (when (workflow-matches-query? wf parsed)
+                                 idx)))
                         workflows)]
       (assoc model :filtered-indices indices :selected-idx 0 :search-matches []))))
 
@@ -263,13 +263,13 @@
       ;; Aggregate views — filter the list
       :workflow-list (compute-workflow-search model query (:workflows model))
       :pr-fleet      (compute-aggregate-search model query (:pr-items model)
-                       #(or (:pr/title %) (:name %)))
+                                               #(or (:pr/title %) (:name %)))
       :train-view    (compute-aggregate-search model query
-                       (get-in model [:detail :selected-train :train/prs] [])
-                       #(or (:pr/title %) (:name %)))
+                                               (get-in model [:detail :selected-train :train/prs] [])
+                                               #(or (:pr/title %) (:name %)))
       :repo-manager  (compute-aggregate-search model query
-                       (model/repo-manager-items model)
-                       identity)
+                                               (model/repo-manager-items model)
+                                               identity)
 
       ;; Detail views — find-in-page
       :workflow-detail
@@ -282,8 +282,8 @@
 
       :artifact-browser
       (compute-aggregate-search model query
-        (get-in model [:detail :artifacts] [])
-        #(or (:name %) (:path %) ""))
+                                (get-in model [:detail :artifacts] [])
+                                #(or (:name %) (:path %) ""))
 
       ;; Default — no search behavior
       model)))

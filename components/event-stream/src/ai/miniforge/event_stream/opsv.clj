@@ -61,8 +61,8 @@
   (opsv-event stream workflow-id evidence-id :opsv/load-step
               [:opsv/step-id :opsv/intended-load :opsv/observed-load :opsv/metric-snapshot-artifact-refs]
               (msg/t :opsv/load-step {:step (:opsv/step-id data)
-                                     :intended (pr-str (:opsv/intended-load data))
-                                     :observed (pr-str (:opsv/observed-load data))})
+                                      :intended (pr-str (:opsv/intended-load data))
+                                      :observed (pr-str (:opsv/observed-load data))})
               data))
 
 (defn ^{:stratum 2} guardrail-abort

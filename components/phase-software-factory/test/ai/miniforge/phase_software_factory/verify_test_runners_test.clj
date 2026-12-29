@@ -63,7 +63,7 @@
    ["Jest skipped every test, beside a workspace with nothing to test" "docs:test: nothing to test\nTests:       2 skipped, 2 total\n"]
    ["go test -v skipped every test" "--- SKIP: TestC (0.00s)\nPASS\nok  \tacme/pay\t0.012s\n"]
    ["go test -v skipped every test in two workspaces at once" (str "docs:test: nothing to test\na:test: --- SKIP: TestA (0.00s)\nb:test: --- SKIP: TestB (0.00s)\n"
-         "a:test: ok  \tacme/a\t0.01s\nb:test: ok  \tacme/b\t0.01s\n")]
+                                                                   "a:test: ok  \tacme/a\t0.01s\nb:test: ok  \tacme/b\t0.01s\n")]
    ["go test matched no test" "ok  \tacme/pay\t0.012s [no tests to run]\n"]
    ["go test in one directory matched no test" "setup testing: warning: no tests to run\nPASS\nok  \tacme/pay\t0.012s\n"]
    ["go test -fuzz matched no target, in one directory and in a list" "testing: warning: no fuzz tests to fuzz\nPASS\nok  \ta/b\t0.01s\nok  \ta/c\t0.01s [no fuzz tests to fuzz]\n"]

@@ -53,7 +53,7 @@
   (if-not (and (m/validate PrRuntime runtime)
                (or (not (contains? runtime :control))
                    (control/bound-to? (:control runtime) (context/workflow-id ctx)
-                                   (:authority-directory runtime) (:fence runtime))))
+                                      (:authority-directory runtime) (:fence runtime))))
     (anomaly/anomaly :invalid-input (msg/ts :pr/invalid-runtime) {})
     (actuation/at-mutation-boundary!
      (:fence runtime)

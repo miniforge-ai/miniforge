@@ -92,7 +92,7 @@
 (deftest ^{:stratum 1} vendor-icons-in-agent-card
   (testing "Known vendors render their short icon text"
     (are [vendor icon]
-      (contains-substr? (render-str (sut/agent-card (make-agent {:agent/vendor vendor}))) icon)
+         (contains-substr? (render-str (sut/agent-card (make-agent {:agent/vendor vendor}))) icon)
       :claude-code "C"
       :miniforge   "M"
       :openai      "O"

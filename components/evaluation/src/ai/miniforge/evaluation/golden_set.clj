@@ -87,7 +87,7 @@
 (comment
   (def gs (-> (create-golden-set {:id "test" :version "1.0.0"})
               (add-entry {:entry/id "e1" :entry/input {:x 1}
-                           :entry/pass-criteria [:non-nil]})))
+                          :entry/pass-criteria [:non-nil]})))
   (entry-count gs)
   (run-golden-set gs (fn [input] {:result (:x input)}) (fn [_ actual] (some? actual)))
 

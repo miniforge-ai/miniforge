@@ -246,8 +246,8 @@
    kubelet's signs for any node's, and a node may read what the pods bound
    to it hold and make their accounts' tokens."
   {["sign" "signer"] ["approve" "signers.certificates.k8s.io/kubernetes.io/kube-apiserver-client" "-A"]
-    ["sign" "kubelet signer"] ["approve" "signers.certificates.k8s.io/kubernetes.io/kube-apiserver-client-kubelet" "-A"]
-    ["sign" "domain"] ["approve" "signers.certificates.k8s.io/kubernetes.io/*" "-A"]})
+   ["sign" "kubelet signer"] ["approve" "signers.certificates.k8s.io/kubernetes.io/kube-apiserver-client-kubelet" "-A"]
+   ["sign" "domain"] ["approve" "signers.certificates.k8s.io/kubernetes.io/*" "-A"]})
 
 (def ^{:private true :stratum 0} approving
   "Approving the request, for each verb. Its maker picks its name, so a

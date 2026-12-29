@@ -259,9 +259,9 @@
           deadline-ms 50
           r           (with-redefs [future-call (fn [f] (reset! task (java.util.concurrent.FutureTask. ^Callable f)))]
                         (oci-acq/with-acquisition-timeout
-                         deadline-ms
-                         #(deliver ran true)
-                         #(deliver abandoned %)))
+                          deadline-ms
+                          #(deliver ran true)
+                          #(deliver abandoned %)))
           ^java.util.concurrent.FutureTask unstarted @task]
       (.run unstarted)
       (is (= :timeout (get-in r [:error :code])))
@@ -297,13 +297,13 @@
                                     (deref in-cleanup 2000 nil)
                                     (cancel f))]
         (let [r (oci-acq/with-acquisition-timeout
-                 50
-                 (fn [] @go {:ok? true :data {:environment-id "late"}})
-                 (fn [_]
-                   (deliver in-cleanup true)
-                   (deliver finished (try (Thread/sleep 300)
-                                          :finished
-                                          (catch InterruptedException _ :interrupted)))))]
+                  50
+                  (fn [] @go {:ok? true :data {:environment-id "late"}})
+                  (fn [_]
+                    (deliver in-cleanup true)
+                    (deliver finished (try (Thread/sleep 300)
+                                           :finished
+                                           (catch InterruptedException _ :interrupted)))))]
           (is (= :timeout (get-in r [:error :code])))
           (is (= :finished (deref finished 2000 :not-finished))))))))
 
@@ -312,9 +312,9 @@
     (let [descriptor {:runtime/executable "/bin/sleep"}
           started? (promise)
           worker (Thread.
-                   (fn []
-                     (deliver started? true)
-                     (oci-run/run-runtime descriptor "5")))]
+                  (fn []
+                    (deliver started? true)
+                    (oci-run/run-runtime descriptor "5")))]
       (.start worker)
       (is (= true (deref started? 1000 false)))
       (.interrupt worker)
@@ -332,10 +332,10 @@
           started? (promise)
           runtime-result (promise)
           worker (Thread.
-                   (fn []
-                     (deliver started? true)
-                     (deliver runtime-result
-                              (oci-run/run-runtime descriptor "5"))))]
+                  (fn []
+                    (deliver started? true)
+                    (deliver runtime-result
+                             (oci-run/run-runtime descriptor "5"))))]
       (.start worker)
       (is (= true (deref started? 1000 false)))
       (.interrupt worker)
@@ -502,7 +502,7 @@
               (is (= (when (anomaly/anomaly? token) token) (get-in r [:error :data :anomaly]))))))))
     (testing "given a credential whose token is not a string → no credential env"
       (is (= {} ((private-fn 'git-credential-env) "https://github.com/o/r.git"
-                                                 {:user "x-access-token" :token 4242}))))))
+                                                  {:user "x-access-token" :token 4242}))))))
 
 ;; ============================================================================
 ;; executor-type reflects descriptor kind
@@ -694,19 +694,23 @@
                  (get env (str "GIT_CONFIG_VALUE_" (dec n)))))
           (is (not (contains? env "PATH"))))))))
 
-(deftest ^{:stratum 0} persist-without-push-resolves-no-token-test
-  (testing "a persist that reaches no remote (:push? false, nothing to
-            commit) never resolves the credential, so a slow token lookup
-            (gh auth token) cannot hold it up. With :push? true the
-            ls-remote that checks for a held commit needs the credential."
-    (let [lookups (atom 0)]
-      (with-redefs [oci-git/resolve-git-token (fn [_url _opts] (swap! lookups inc) fake-token)
-                    oci-ctr/exec-in-container (fn [_d _id _cmd _opts _started]
-                                                {:data {:exit-code 0 :stdout ""}})]
-        (is (true? (get-in (proto/persist-workspace! (recorded-remote-executor) "c1"
-                                                     {:branch "task/x" :push? false})
-                           [:data :no-changes?])))
-        (is (zero? @lookups))))))
+(deftest ^{:stratum 0} test-a-held-persist-resolves-no-token
+  (testing "given :push? false, with changes or a clean worktree → no
+            credential is resolved and no remote command runs, so a slow
+            token lookup (gh auth token) cannot hold it up"
+    (let [executor (recorded-remote-executor)]
+      (doseq [status [" M src/a.clj" ""]]
+        (let [lookups (atom 0)
+              cmds    (atom [])]
+          (with-redefs [oci-git/resolve-git-token (fn [_url _opts] (swap! lookups inc) fake-token)
+                        oci-ctr/container-git-count (fn [_ _ _] 0)
+                        oci-ctr/exec-in-container (fn [_d _id cmd _opts _started]
+                                                    (swap! cmds conj (str cmd))
+                                                    {:data {:exit-code 0
+                                                            :stdout (if (clojure.string/includes? (str cmd) "status --porcelain") status "")}})]
+            (is (result/ok? (proto/persist-workspace! executor "c1" {:branch "task/x" :push? false})))
+            (is (zero? @lookups) (pr-str status))
+            (is (not-any? #(clojure.string/includes? % "ls-remote") @cmds) (pr-str status))))))))
 
 (deftest ^{:stratum 0} git-credential-env-is-read-by-git-test
   (testing "git takes the credential config from the env over the
@@ -1438,12 +1442,12 @@
           abandoned (promise)
           r         (with-redefs [future-cancel (cancel-once-started started)]
                       (oci-acq/with-acquisition-timeout
-                       50
-                       (fn []
-                         (deliver started true)
-                         (try (Thread/sleep 5000) (catch InterruptedException _))
-                         late)
-                       (fn [x] (deliver abandoned [x (.isInterrupted (Thread/currentThread))]))))]
+                        50
+                        (fn []
+                          (deliver started true)
+                          (try (Thread/sleep 5000) (catch InterruptedException _))
+                          late)
+                        (fn [x] (deliver abandoned [x (.isInterrupted (Thread/currentThread))]))))]
       (is (= :timeout (get-in r [:error :code])))
       (is (= [late false] (deref abandoned 2000 :not-abandoned))))
     (let [abandoned (atom [])]

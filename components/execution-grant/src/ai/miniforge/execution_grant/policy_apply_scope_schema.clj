@@ -37,15 +37,15 @@
 
 (def ^{:stratum 1 :private true} common-fields
   [[:candidate/hash opsv/Hash]
-         [:opsv/policy-hash opsv/Hash]
-         [:opsv/evidence-bundle-id :uuid]
-         [:verification/report pinned-artifact]
-         [:rollback/plan pinned-artifact]
-         [:opsv/target-environment target/IdentityText]
-         [:runtime/target target/Target]
-         [:kubernetes/context target/IdentityText]
-         [:opsv/payload-hash opsv/Hash]
-         [:opsv/postconditions-hash opsv/Hash]])
+   [:opsv/policy-hash opsv/Hash]
+   [:opsv/evidence-bundle-id :uuid]
+   [:verification/report pinned-artifact]
+   [:rollback/plan pinned-artifact]
+   [:opsv/target-environment target/IdentityText]
+   [:runtime/target target/Target]
+   [:kubernetes/context target/IdentityText]
+   [:opsv/payload-hash opsv/Hash]
+   [:opsv/postconditions-hash opsv/Hash]])
 
 ;------------------------------------------------------------------------------ Layer 2
 

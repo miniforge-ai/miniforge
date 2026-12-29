@@ -10,6 +10,7 @@
   :pipeline/publication-invalid      ":pipeline/publication must be one of {allowed}"
   :pipeline/partial-needs-record-id  ":pipeline/publication :allow-partial needs a :pipeline/record-id, which names the records left out"
   :pipeline/publish-names-shared     "Several publish stages are named {names}; with a :pipeline/record-id each needs its own name, since a record's deliveries are listed by it"
+  :pipeline/validate-names-shared    "Several validate stages are named {names}; with a :pipeline/record-id each needs its own name, since a record's rejection is listed by it"
   :pipeline/input-ds-must-be-vector  ":pipeline/input-datasets must be a vector"
   :pipeline/output-ds-must-be-vector ":pipeline/output-datasets must be a vector"
   :pipeline/stage-error              "Stage '{name}': {error}"

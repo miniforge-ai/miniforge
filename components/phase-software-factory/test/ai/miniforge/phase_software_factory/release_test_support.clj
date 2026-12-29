@@ -114,8 +114,8 @@
    on the failure paths of enter-release."
   [entries-atom]
   (log/create-logger
-    {:min-level :debug
-     :output    (fn [entry] (swap! entries-atom conj entry))}))
+   {:min-level :debug
+    :output    (fn [entry] (swap! entries-atom conj entry))}))
 
 (defn ^{:stratum 0} entry-events
   "Pull the :log/event keyword off every captured log entry — what the

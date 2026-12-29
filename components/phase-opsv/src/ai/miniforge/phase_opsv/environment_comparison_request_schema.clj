@@ -18,10 +18,10 @@
 (def ^{:stratum 1} Request
   [:and
    [:map {:closed true}
-   [:comparison/pin contract/Pin]
-   [:comparison/expected-hash opsv/PolicyHash]
-   [:comparison/binding contract/Binding]
-   [:comparison/stage [:enum :candidate :rollback]]
+    [:comparison/pin contract/Pin]
+    [:comparison/expected-hash opsv/PolicyHash]
+    [:comparison/binding contract/Binding]
+    [:comparison/stage [:enum :candidate :rollback]]
     [:comparison/observed fingerprint/Fingerprint]
     [:comparison/replica-observations {:optional true} [:vector replicas/Observation]]]
    [:fn population-present?]])

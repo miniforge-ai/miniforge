@@ -94,12 +94,12 @@
     {found :data} (origin-config/checked worktree-path)
     _approved (origin-config/push-approved worktree-path found)]
    ;; To negotiate, a push starts a fetch, for which git rewrites origin's address once more.
-   (let [push (release/push-commit! worktree-path sha branch nil (conj git-dir/hooks-disabled-args "-c" "push.negotiate=false")
-                                    {:objects objects} tip)]
-     (if (schema/succeeded? push)
-       (dag/ok sha)
-       (dag/err :push-failed (:error push)
-                {:new-sha sha :outcome-unknown? (boolean (some push [:timed-out? :interrupted?]))})))))
+    (let [push (release/push-commit! worktree-path sha branch nil (conj git-dir/hooks-disabled-args "-c" "push.negotiate=false")
+                                     {:objects objects} tip)]
+      (if (schema/succeeded? push)
+        (dag/ok sha)
+        (dag/err :push-failed (:error push)
+                 {:new-sha sha :outcome-unknown? (boolean (some push [:timed-out? :interrupted?]))})))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -131,11 +131,11 @@
    move only while the worktree still has the branch checked out."
   [worktree-path branch tip sha]
   (let [moved (try+
-               (dag/when-let-ok [_branch (replay/checkout-git worktree-path "update-ref" "--no-deref"
-                                                              (replay/branch-ref branch) sha tip)
-                                 _still (at-origin worktree-path branch sha)]
-                 (move-files! worktree-path tip sha))
-               (catch Exception e (dag/err :git-failed (fix-stage/error-text e))))]
+                (dag/when-let-ok [_branch (replay/checkout-git worktree-path "update-ref" "--no-deref"
+                                                               (replay/branch-ref branch) sha tip)
+                                  _still (at-origin worktree-path branch sha)]
+                  (move-files! worktree-path tip sha))
+                (catch Exception e (dag/err :git-failed (fix-stage/error-text e))))]
     (if (dag/ok? moved)
       (dag/ok {:rebased? true :new-sha sha})
       (dag/err :worktree-behind
@@ -157,14 +157,14 @@
    too when :outcome-unknown? is true: origin may have it."
   [worktree-path branch base-branch]
   (try+
-   (dag/when-let-ok [{tip :data} (remote-tip worktree-path branch)
-                     _checked-out (at-origin worktree-path branch tip)
-                     {base :data} (base-tip worktree-path base-branch)
-                     {sha :data} (replayed worktree-path base tip)
-                     _pushed (pushed worktree-path branch sha tip)]
-     (caught-up worktree-path branch tip sha))
-   (catch Exception e
-     (dag/err :rebase-failed (fix-stage/error-text e)))))
+    (dag/when-let-ok [{tip :data} (remote-tip worktree-path branch)
+                      _checked-out (at-origin worktree-path branch tip)
+                      {base :data} (base-tip worktree-path base-branch)
+                      {sha :data} (replayed worktree-path base tip)
+                      _pushed (pushed worktree-path branch sha tip)]
+      (caught-up worktree-path branch tip sha))
+    (catch Exception e
+      (dag/err :rebase-failed (fix-stage/error-text e)))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment (rebase-pr! "/path/to/worktree" "feat/my-feature" "main"))

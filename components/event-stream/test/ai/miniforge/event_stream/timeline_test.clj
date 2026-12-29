@@ -83,10 +83,10 @@
 (deftest ^{:stratum 2} timestamp-representations-share-the-same-normalization
   (doseq [timestamp [(java.util.Date. 0) 0 "1970-01-01T00:00:00Z"]]
     (is (str/starts-with? (sut/render-timeline [(mk-event :test/event 0 :event/timestamp timestamp)])
-                         "00:00:00")))
+                          "00:00:00")))
   (doseq [timestamp [nil "not-an-instant" :invalid]]
     (is (str/starts-with? (sut/render-timeline [(mk-event :test/event 0 :event/timestamp timestamp)])
-                         "??:??:??"))))
+                          "??:??:??"))))
 
 (deftest ^{:stratum 2} missing-timestamp-breaks-gap-adjacency
   (let [events [(mk-event :test/event 0)
@@ -97,8 +97,8 @@
 (deftest ^{:stratum 2} tool-call-started-renders-correctly
   (testing "agent/tool-call-started shows tool name and args digest preview"
     (let [event  (mk-event :agent/tool-call-started 0
-                            :tool/name "Write"
-                            :tool/args-digest {:digest/preview "Writing src/foo.clj"})
+                           :tool/name "Write"
+                           :tool/args-digest {:digest/preview "Writing src/foo.clj"})
           result (sut/render-timeline [event])]
       (is (string? result))
       (is (str/includes? result "Write"))
@@ -147,8 +147,8 @@
     ;; correlatable id but no preceding started event (e.g. truncated
     ;; event log, replay starting mid-call).
     (let [event  (mk-event :tool/call-completed 0
-                            :tool/call-id  "tc-orphan"
-                            :tool/success? true)
+                           :tool/call-id  "tc-orphan"
+                           :tool/success? true)
           result (sut/render-timeline [event])]
       (is (str/includes? result "tc-orphan")
           "call-id substitutes for tool name when correlation is impossible")
@@ -208,21 +208,21 @@
 (deftest ^{:stratum 2} terminal-event-renders-terminated-marker
   (testing "workflow/completed renders TERMINATED marker"
     (let [event  (mk-event :workflow/completed 5000
-                            :message "all phases passed")
+                           :message "all phases passed")
           result (sut/render-timeline [event])]
       (is (str/includes? result "TERMINATED"))
       (is (str/includes? result "all phases passed"))))
 
   (testing "workflow/failed renders TERMINATED marker"
     (let [event  (mk-event :workflow/failed 5000
-                            :message "phase implement failed")
+                           :message "phase implement failed")
           result (sut/render-timeline [event])]
       (is (str/includes? result "TERMINATED"))
       (is (str/includes? result "phase implement failed"))))
 
   (testing "workflow/cancelled renders TERMINATED marker"
     (let [event  (mk-event :workflow/cancelled 5000
-                            :message "Workflow cancelled by op")
+                           :message "Workflow cancelled by op")
           result (sut/render-timeline [event])]
       (is (str/includes? result "TERMINATED"))
       (is (str/includes? result "Workflow cancelled by op")))))
@@ -230,22 +230,22 @@
 (deftest ^{:stratum 2} phase-lifecycle-events-render
   (testing "workflow/phase-started renders phase started label"
     (let [event  (mk-event :workflow/phase-started 0
-                            :workflow/phase :plan
-                            :message "starting plan phase")
+                           :workflow/phase :plan
+                           :message "starting plan phase")
           result (sut/render-timeline [event])]
       (is (str/includes? result "phase started"))
       (is (str/includes? result "starting plan phase"))))
 
   (testing "workflow/phase-completed renders phase completed label"
     (let [event  (mk-event :workflow/phase-completed 1000
-                            :workflow/phase :plan)
+                           :workflow/phase :plan)
           result (sut/render-timeline [event])]
       (is (str/includes? result "phase completed")))))
 
 (deftest ^{:stratum 2} stream-stall-event-renders
   (testing "agent/stream-stalled renders stall marker"
     (let [event  (mk-event :agent/stream-stalled 3000
-                            :message "no output for 120s")
+                           :message "no output for 120s")
           result (sut/render-timeline [event])]
       (is (str/includes? result "[stall]"))
       (is (str/includes? result "no output for 120s")))))
@@ -253,7 +253,7 @@
 (deftest ^{:stratum 2} generic-event-renders-fallback
   (testing "unknown event type renders event-type + message"
     (let [event  (mk-event :some/unknown-event 1000
-                            :message "something happened")
+                           :message "something happened")
           result (sut/render-timeline [event])]
       (is (str/includes? result ":some/unknown-event"))
       (is (str/includes? result "something happened")))))
@@ -308,8 +308,8 @@
 (deftest ^{:stratum 2} message-fallback-when-no-args-digest
   (testing "falls back to :message when :tool/args-digest is absent"
     (let [event  (mk-event :agent/tool-call-started 0
-                            :tool/name "Bash"
-                            :message "running tests")
+                           :tool/name "Bash"
+                           :message "running tests")
           result (sut/render-timeline [event])]
       (is (str/includes? result "running tests")))))
 

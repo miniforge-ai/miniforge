@@ -39,16 +39,16 @@
 ;; Client state
 
 (defrecord LSPClient
-  [process           ; LSPProcess record
-   tool-id           ; Tool identifier keyword
-   reader            ; BufferedReader (from LSP stdout)
-   writer            ; BufferedWriter (to LSP stdin)
-   pending-requests  ; atom: {id -> promise}
-   server-capabilities ; atom
-   initialized?      ; atom
-   notification-handler ; fn or nil
-   diagnostics-buffer   ; atom: {uri -> [diagnostic ...]}
-   reader-thread])      ; Thread
+           [process           ; LSPProcess record
+            tool-id           ; Tool identifier keyword
+            reader            ; BufferedReader (from LSP stdout)
+            writer            ; BufferedWriter (to LSP stdin)
+            pending-requests  ; atom: {id -> promise}
+            server-capabilities ; atom
+            initialized?      ; atom
+            notification-handler ; fn or nil
+            diagnostics-buffer   ; atom: {uri -> [diagnostic ...]}
+            reader-thread])      ; Thread
 
 (def ^:private timeouts
   "LSP client timeouts, loaded from EDN via the shared config-resource loader

@@ -36,8 +36,8 @@
                :dependency/failure-count (if (= status :healthy) 0 1)
                :dependency/window-size 5
                :dependency/incident-counts (if (= status :healthy)
-                                            {}
-                                            {status 1})}})
+                                             {}
+                                             {status 1})}})
 
 ;------------------------------------------------------------------------------ Layer 1
 

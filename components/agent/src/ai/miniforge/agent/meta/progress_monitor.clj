@@ -135,7 +135,7 @@
   ;; Check health
   (def workflow-state
     {:workflow/streaming-activity ["Analyzing code..."
-                                    "Creating plan..."]
+                                   "Creating plan..."]
      :workflow/files-written ["src/foo.clj"]})
 
   (mp/check-health agent workflow-state)
@@ -143,4 +143,4 @@
   ;;     :agent/id :progress-monitor
   ;;     :message "Workflow active: 2 chunks, 1 files"
   ;;     :data {...}})
-)
+  )

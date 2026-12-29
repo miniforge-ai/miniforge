@@ -61,6 +61,12 @@
   [_ms]
   @(promise))
 
+(defn- ^{:stratum 0} hung-when-cut-short
+  "A `:fake/wait!` for calls that take `takes-ms`: a wait that long or longer returns at once; a shorter
+   one, a call cut short by its budget, waits until its thread is interrupted."
+  [takes-ms]
+  (fn [ms] (when (< ms takes-ms) @(promise))))
+
 (defn- ^{:stratum 0} never-returning
   "Never returns: an interrupt is swallowed and the wait starts again."
   []
@@ -227,12 +233,16 @@
                     :check/readiness-check-bounded :answer))))
 
 (deftest ^{:stratum 1} test-a-port-whose-read-never-returns-fails-within-the-bounds
+  (with-redefs [fx/slack-ms 100]
+    (testing "given a read or command check cut short by its budget that never returns → each fails at its bound"
+      (let [takes-ms (inc fx/short-budget-ms)
+            results (by-id (suite-within 10000 #(env/fake-provider {:fake/observe-ms takes-ms
+                                                                    :fake/wait! (hung-when-cut-short takes-ms)})))]
+        (is (= [:check/failed fx/no-answer] (detail-of results :check/readiness-observe-bounded :answer)))
+        (is (= [:check/failed fx/no-answer] (detail-of results :check/readiness-check-bounded :answer))))))
   (with-redefs [fx/check-answer-ms 500 fx/slack-ms 100]
     (let [results (by-id (suite-within 10000 #(env/fake-provider {:fake/observe-ms 1 :fake/wait! hung})))]
-      (testing "given a read or command check that never returns → each fails at its own bound, budget and slack"
-        (is (= [:check/failed fx/no-answer] (detail-of results :check/readiness-observe-bounded :answer)))
-        (is (= [:check/failed fx/no-answer] (detail-of results :check/readiness-check-bounded :answer))))
-      (testing "given checks that wait on that read → each fails at the suite's bound on a check"
+      (testing "given checks that wait on a read that never returns → each fails at the suite's bound on a check"
         (is (= [[:check/failed {:no-answer-ms 500}] [:check/failed {:no-answer-ms 500}]]
                (map (comp (juxt :check/outcome :check/detail) results)
                     [:check/judge-reads-state-and-runs-checks :check/readiness-port-refuses-another-uid]))))
@@ -265,8 +275,7 @@
         (is (= [:check/failed 5] (detail-of results :check/cleanup-confirmed :unconfirmed)))))))
 
 (deftest ^{:stratum 1} test-a-port-that-ignores-its-budget-fails-each-check-that-had-to-interrupt-it
-  (with-redefs [fx/slack-ms 100 fx/exec-timeout-ms 300 fx/declared-timeout-seconds 1 fx/check-answer-ms 5000
-                fx/interrupt-answer-ms 200]
+  (with-redefs [fx/slack-ms 100 fx/exec-timeout-ms 300 fx/declared-timeout-seconds 1 fx/interrupt-answer-ms 200]
     (testing "given reads and sleeps that run until interrupted, then answer as if on time → each bounded call fails"
       (let [results (by-id (suite-within 20000 #(env/fake-provider {:fake/observe-ms 1 :fake/wait! ignoring-budget})))]
         (is (= [[:check/failed fx/no-answer] [:check/failed fx/no-answer]
