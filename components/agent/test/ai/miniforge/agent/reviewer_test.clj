@@ -39,7 +39,7 @@
 
 ;------------------------------------------------------------------------------ Regression-floor constants
 (def ^{:stratum 0} ^:private min-total-budget-ms
-  "Floor for the reviewer's :max-total-ms, which bounds a whole review.
+  "Floor for the reviewer's :max-total-ms, which bounds one review pass.
    Below this, long but legitimate reviews are killed mid-turn: one
    turn at the 32,000-token output cap takes about 540s, and a review
    that reaches the cap needs a second turn."
@@ -1050,11 +1050,42 @@
                                   {} (assoc (review-input (code-artifact 1 5000))
                                             :task/behavior-addendum addendum))]
           (is (< 1 @sessions) "the review was split")
-          (is (= 1 @calls) "split 1's call; the retry would run outside a session")
+          (is (= 1 @calls) "split 1's call; a refused session gets no retry")
           (is (= :error (:status result)))
           (is (str/includes? (str (get-in result [:error :message])) "refused: no session files"))
           (is (true? (get-in result [:metrics :usage-unavailable?])) "split 1's unreported usage is kept")
           (is (true? (get-in result [:metrics :cost-unavailable?])) "split 1's unreported cost is kept"))))))
+
+(deftest ^{:stratum 1} test-enumeration-retry-runs-in-its-own-read-only-session
+  (testing "given a rejection that names no blocking finding → the retry runs in
+            a read-only session with the reviewer's tools, on its own clock"
+    (let [sessions (atom 0)
+          calls (atom [])
+          outputs (atom [(pr-str {:review/decision :rejected :review/summary "no" :review/issues []})
+                         (pr-str {:review/decision :approved :review/summary "ok" :review/issues []})])
+          call! (fn [_client _prompt opts]
+                  (swap! calls conj opts)
+                  (mock-llm-response (ffirst (swap-vals! outputs rest))))]
+      (with-redefs [model/resolve-llm-client-for-role (fn [_role client] client)
+                    artifact-session/with-readonly-session
+                    (fn [_context body-fn]
+                      (swap! sessions inc)
+                      {:llm-result (body-fn {})})
+                    llm/chat call!
+                    llm/success? :success?
+                    llm/get-content :content]
+        (let [result (core/invoke (reviewer/create-reviewer {:llm-backend ::mock-backend
+                                                             :gates []})
+                                  {} sample-artifact)
+              [review-opts retry-opts] @calls]
+          (is (= 2 @sessions) "the review and its retry each open a session")
+          (is (= 2 (count @calls)))
+          (is (= @#'r-session/reviewer-disallowed-tools (:disallowed-tools retry-opts)))
+          (is (not (identical? (:progress-monitor review-opts) (:progress-monitor retry-opts)))
+              "the retry does not get only what is left of the review's time")
+          (is (>= (:max-total-ms @(:progress-monitor retry-opts)) min-total-budget-ms)
+              "the retry gets the reviewer's whole time budget")
+          (is (= :approved (get-in result [:output :review/decision]))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

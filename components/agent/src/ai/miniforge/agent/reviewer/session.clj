@@ -33,6 +33,16 @@
    related files) without native exploration or modifying anything."
   ["Read" "Grep" "Glob" "LS" "Agent" "Bash" "Write" "Edit" "MultiEdit"])
 
+(defn ^{:stratum 0} answer-record
+  "One §7.7.2 answer record over several reviewer sessions, in session
+   order. Each session has its own answers.edn: the answers concatenate,
+   nil (not []) when no session recorded any, and any torn log marks the
+   whole record as partially lost (see `merge-answer-logs`)."
+  [sessions]
+  {:codex-answers    (not-empty (into [] (mapcat :codex-answers) sessions))
+   :codex-answer-log (artifact-session/merge-answer-logs
+                      (keep :codex-answer-log sessions))})
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} invoke-reviewer-session

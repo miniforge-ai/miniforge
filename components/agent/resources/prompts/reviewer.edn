@@ -17,8 +17,8 @@
  :prompt/max-turns 20
 
  ;; Review progress monitor.
- ;; :max-total-ms bounds a whole review: the monitor is built once per
- ;; review, so split sessions and the enumeration retry share its clock.
+ ;; :max-total-ms bounds one review pass: the review's split sessions
+ ;; share one monitor, and the enumeration retry builds its own.
  ;; It is a backstop for a reviewer that keeps writing but never finishes;
  ;; a silent CLI is caught by the stream line timeout
  ;; (client-defaults.edn :stream :line-timeout-ms). One turn at the

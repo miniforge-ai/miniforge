@@ -65,6 +65,12 @@
    resources."
   20)
 
+(def ^{:stratum 0} default-enumeration-retry-max-turns
+  "Fallback when reviewer.edn omits :prompt/enumeration-retry-max-turns.
+   Authority is the EDN; this constant only protects against malformed
+   prompt resources."
+  6)
+
 ;; Artifact rendering
 (defn ^{:stratum 0} format-artifact-for-review
   "Format a code artifact into a readable string for the LLM prompt."
