@@ -19,10 +19,10 @@
   "Whether a directory this process makes under a temporary root can be
    changed by a user other than this process's and root. `check-root`
    checks the root's real path and every directory above it before
-   anything is made there, against this process's uid from `process-uid`;
-   `check-made-dir` then checks the directory made and every directory
-   above its real path. The rule is a predicate over `{:uid :mode}` rows,
-   the `unix:uid` and `unix:mode` attributes; its callers turn the outcome
+   anything is made there; `check-made-dir` then checks the entry made in
+   it, without following a link. The rule is a predicate over
+   `{:uid :mode}` rows, the `unix:uid` and `unix:mode` attributes, against
+   this process's uid from `process-uid`; its callers turn the outcome
    into their own refusal."
   (:require
    [clojure.java.io :as io]
@@ -79,11 +79,14 @@
            (pos? (bit-and mode sticky-bit)))))
 
 (defn ^{:stratum 1} dir-row
-  "`{:path :uid :mode}` of the directory `path`, not following a link."
+  "`{:path :uid :mode :dir?}` of the entry at `path`, read in one call
+   without following a link: `:dir?` is false for a link."
   [^Path path]
-  {:path (str path)
-   :uid  (Files/getAttribute path "unix:uid" no-follow)
-   :mode (Files/getAttribute path "unix:mode" no-follow)})
+  (let [attrs (Files/readAttributes path "unix:uid,mode,isDirectory" no-follow)]
+    {:path (str path)
+     :uid  (get attrs "uid")
+     :mode (get attrs "mode")
+     :dir? (boolean (get attrs "isDirectory"))}))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -110,20 +113,14 @@
       {:status :no-uid})))
 
 (defn ^{:stratum 2} check-made-dir
-  "Checks `dir`, a directory this process has just made, against the uid
-   that owns it, which is this process's:
-   `{:status :trusted :real path}` when its real path and every directory
-   above it, the file system's root included, pass `trusted?`;
-   `{:status :untrusted :row row}` with the first that does not, from
-   `dir` up; or `{:status :unchecked}` on a file system with no `unix`
-   attributes, which gives no owner or mode to check. An I/O failure
-   throws."
-  [^Path dir]
-  (if-not (unix-view? dir)
-    {:status :unchecked}
-    (let [real (.toRealPath dir (make-array LinkOption 0))
-          rows (map dir-row (take-while some? (iterate #(.getParent ^Path %) real)))
-          own  (:uid (first rows))]
-      (if-let [row (first (remove (partial trusted? own) rows))]
-        {:status :untrusted :row row}
-        {:status :trusted :real real}))))
+  "Checks `made`, the entry this process, as uid `own`, has just made in
+   the `:real` path of a root that `check-root` passed. It reads the entry
+   itself, never following a link, and never resolves its path, so `made`
+   is its real path: `{:status :trusted}` when it is a directory that
+   `own` owns and that passes `trusted?`, else
+   `{:status :not-own-dir :row row}`. An I/O failure throws."
+  [^Path made own]
+  (let [row (dir-row made)]
+    (if (and (:dir? row) (= own (:uid row)) (trusted? own row))
+      {:status :trusted}
+      {:status :not-own-dir :row row})))

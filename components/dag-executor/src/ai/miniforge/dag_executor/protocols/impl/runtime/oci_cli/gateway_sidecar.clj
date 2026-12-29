@@ -213,6 +213,7 @@
         [message-key params] (case status
                                :unchecked   [:gateway/program-dir-unchecked {:dir (str dir)}]
                                :no-uid      [:gateway/program-dir-no-uid {:program dir-trust/id-program}]
+                               :not-own-dir [:gateway/program-dir-not-own row-params]
                                [:gateway/program-dir-unsafe row-params])]
     (result/err :egress/gateway-program-dir-unsafe (messages/t message-key params) params)))
 
@@ -232,9 +233,9 @@
    the result is `:egress/gateway-program-dir-unsafe` and no directory is
    made. Otherwise the JDK creates the directory owner-only in that real
    path, and before any file is written `dir-trust/check-made-dir` checks
-   it and each directory above its real path; when a user other than this
-   one and root can change one of them, it is deleted and the result is
-   the same refusal; a delete that fails (`remove-program-dir!`) is
+   it without following a link; when it is not a directory that this
+   process's user owns and alone can write, it is deleted and the result
+   is the same refusal; a delete that fails (`remove-program-dir!`) is
    under its `:cleanup`, and the attempt and directory under its
    `:release-record` (`with-cleanup`). A throw while it is checked or
    filled removes it and propagates (`cleanup/after-failure!`). The
@@ -249,9 +250,9 @@
                                                  (make-array FileAttribute 0))
               remove! (partial session-files/delete-tree! (str made))]
           (try+
-            (let [{:keys [status real row]} (dir-trust/check-made-dir made)]
+            (let [{:keys [status row]} (dir-trust/check-made-dir made (:uid root))]
               (if (= :trusted status)
-                (fill-program! (.toFile ^Path real) files config)
+                (fill-program! (.toFile made) files config)
                 (with-cleanup (unsafe-program-dir status row made)
                   (remove-program-dir! (str made))
                   {:attempt attempt :program-dir (str made)})))

@@ -162,6 +162,8 @@
   "The file system of {dir} gives no POSIX owner and mode, so the model gateway's temp root could not be checked and the governed launch stopped before its program directory was made."
   :gateway/program-dir-no-uid
   "This process's uid could not be read from {program} -u, so the model gateway's temp root could not be checked and the governed launch stopped before its program directory was made."
+  :gateway/program-dir-not-own
+  "{path}, the model gateway's program directory, is not a directory that this process's user owns and alone can write (owner uid {uid}, mode {mode}), so the governed launch stopped before any program file was written."
   :gateway/run-failed
   "Could not start the model gateway sidecar {sidecar}, so the governed launch stopped: {err}"
   :gateway/run-no-id

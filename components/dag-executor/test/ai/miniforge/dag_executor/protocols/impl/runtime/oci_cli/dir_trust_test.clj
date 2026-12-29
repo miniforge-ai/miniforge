@@ -93,7 +93,7 @@
     (testing "given a directory made in that real path → trusted"
       (let [made (make-dir (:real root) "dir-trust-test-")]
         (try
-          (is (= {:status :trusted :real (real made)} (dir-trust/check-made-dir made)))
+          (is (= {:status :trusted} (dir-trust/check-made-dir made (:uid root))))
           (finally (Files/deleteIfExists made)))))))
 
 (deftest ^{:stratum 1} test-a-root-others-can-write-is-trusted-only-with-the-sticky-bit
@@ -139,3 +139,41 @@
         (Files/deleteIfExists link)
         (Files/deleteIfExists target)
         (Files/deleteIfExists base)))))
+
+(deftest ^{:stratum 1} test-a-made-entry-is-trusted-only-as-a-directory-this-uid-owns
+  (let [root   (real (make-dir "dir-trust-root-"))
+        uid    (dir-trust/process-uid)
+        made   (.resolve ^Path root "made")
+        target (make-dir root "dir-trust-target-")
+        remake #(do (Files/deleteIfExists made) (Files/createDirectory made (make-array FileAttribute 0)) (set-mode! made 0700))]
+    (try
+      (remake)
+      (testing "given a directory this uid made → trusted"
+        (is (= {:status :trusted} (dir-trust/check-made-dir made uid))))
+      (testing "given the same directory and another uid → not this uid's directory, naming it"
+        (let [r (dir-trust/check-made-dir made other)]
+          (is (= :not-own-dir (:status r)))
+          (is (= (str made) (get-in r [:row :path])))))
+      (testing "given a directory root owns, which `trusted?` passes → not this uid's directory"
+        (is (= :not-own-dir (:status (dir-trust/check-made-dir (.getRoot root) uid)))))
+      (testing "given the same directory writable by its group → not this uid's directory"
+        (set-mode! made 0770)
+        (is (= :not-own-dir (:status (dir-trust/check-made-dir made uid)))))
+      (testing "given its name holding another directory of this uid → trusted: in a root that passed `check-root`, only this uid and root can change an entry"
+        (remake)
+        (is (= {:status :trusted} (dir-trust/check-made-dir made uid))))
+      (testing "given its name holding a link to a directory of this uid → not this uid's directory, naming the link"
+        (Files/delete made)
+        (Files/createSymbolicLink made target (make-array FileAttribute 0))
+        (let [r (dir-trust/check-made-dir made uid)]
+          (is (= :not-own-dir (:status r)))
+          (is (= (str made) (get-in r [:row :path])))
+          (is (false? (get-in r [:row :dir?])))))
+      (testing "given its name holding a file of this uid → not this uid's directory"
+        (Files/delete made)
+        (Files/createFile made (make-array FileAttribute 0))
+        (is (= :not-own-dir (:status (dir-trust/check-made-dir made uid)))))
+      (finally
+        (Files/deleteIfExists made)
+        (Files/deleteIfExists target)
+        (Files/deleteIfExists root)))))

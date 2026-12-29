@@ -12,7 +12,8 @@ Adds `oci-cli.gateway-sidecar`, which runs N11-delta-2 §5.8.9 steps 1 to 3 for 
 they made: the image id, the program directory, the gate on the sidecar's argv, the gateway network, the sidecar,
 the secret's delivery and the ready line. Release reads the gateway's evidence lines and removes the sidecar, the
 networks and the program directory, each only when it carries the acquisition's ownership label. `oci-cli.dir-trust`
-checks that no user but this one and root can change the program directory or any directory above it.
+checks that no user but this one and root can change the temp root or any directory above it before the program
+directory is made there, and that the entry made is a directory this user owns and alone can write.
 `network/create-network!` now takes the registry option keys the topology names. Stacked on #3342. Nothing calls
 `start!` or `release!` yet: the next PR wires them into acquire and release.
 
@@ -72,12 +73,15 @@ same name from another acquisition stays.
       any directory exists. A throw while the directory is filled removes it and propagates. The directory's name
       records the ownership id. The configuration is printed with fixed printer settings, as `secret-bytes` is.
       The JDK creates the directory owner-only, and each path's mode is set before its directory's, so the
-      directory opens to others last, once nothing in it is writable by them. Before any file is written,
-      `dir-trust/check-made-dir` checks the directory and each directory above its real path. When a user other
-      than this one and root could change one of them, or the file system gives no POSIX owner and mode, the
-      directory is deleted and the result is `:egress/gateway-program-dir-unsafe`, naming the directory with its
-      owner uid and mode. A deletion that fails goes under the refusal's `:cleanup` and into its message, with the
-      attempt and the directory under `:release-record`. `:dir` is the real path.
+      directory opens to others last, once nothing in it is writable by them. Before the directory is made,
+      `dir-trust/check-root` checks java.io.tmpdir's real path and each directory above it. When a user other
+      than this one and root could change one of them, the file system gives no POSIX owner and mode, or this
+      process's uid cannot be read, the result is `:egress/gateway-program-dir-unsafe`, naming the directory with
+      its owner uid and mode, and nothing is made. The directory is made in that real path. Before any file is
+      written, `dir-trust/check-made-dir` reads it without following a link; when it is not a directory this user
+      owns and alone can write, it is deleted and the result is the same refusal. A deletion that fails goes under
+      the refusal's `:cleanup` and into its message, with the attempt and the directory under `:release-record`.
+      `:dir` is the real path.
    3. `release!`: finds the sidecar by its name and the ownership label together, reads the evidence lines from
       its stdout and removes it, both by its full id (`ps --no-trunc`), then removes each network through
       `network/remove-network!`. A runtime resolves an exact name before a short id, so a short id that is also
@@ -108,16 +112,21 @@ same name from another acquisition stays.
       the JVM's.
 2. `oci-cli/dir_trust.clj`, new: `trusted?` is the rule over a directory's `unix:uid` and `unix:mode`: owned
    by uid 0 or this process's uid, and not writable by its group or others unless its sticky bit is set.
-   `check-made-dir` takes a directory this process has just made, reads this process's uid from it, and applies
-   the rule to its real path and every directory above it, the file system's root included. On a file system
-   without the `unix` attributes it returns `:unchecked`. Callers turn the outcome into their own refusal.
+   `process-uid` is this process's effective uid as `/usr/bin/id -u` prints it, or nil. java.base gives no uid,
+   and the namespace loads under Babashka through the `miniforge` bb task, so it uses no class outside java.base.
+   `check-root` applies the rule to a root's real path and every directory above it, the file system's root
+   included, and returns the real path to make a directory in. With no uid it returns `:no-uid`, and on a file
+   system without the `unix` attributes `:unchecked`. `check-made-dir` reads the entry made in that path in one
+   call, without following a link or resolving its path, and passes only a directory that this uid owns and that
+   `trusted?` passes. Callers turn the outcome into their own refusal.
 3. `oci-cli/network.clj`: `create-network!` takes the registry flag keys of its options, as
    `gateway-topology/topology` gives them. That is `[:isolated-network-create :gateway-route-metric]` for the
    gateway network. Main's `network_in_use_integration_test.clj` (#3316) passes `[:isolated-network-create]`, the
    options the four-argument form used.
-4. `runtime/messages/en-US.edn`: the start and release messages, the `run` that printed no full id, and the
-   program directory's two refusals.
-5. `specs/normative/N11-delta-2-egress-control.md`: §5.8.4 item 5 states the program directory's check, with
+4. `runtime/messages/en-US.edn`: the start and release messages, the `run` that printed no full id, the temp
+   root's three refusals and the program directory's.
+5. `specs/normative/N11-delta-2-egress-control.md`: §5.8.4 item 5 states the temp root's and the program
+   directory's checks, with
    conformance row N11D2.EG.51 and Test Obligation 52, and §5.8.9 step 3 the state read after the ready line,
    with Test Obligation 51, and that the delivery and the start's reads name the sidecar by the full id its
    `run` printed, with Test Obligation 53. Annex A: the model gateway bullet names `start!` and `release!`,
@@ -133,10 +142,13 @@ same name from another acquisition stays.
    1. The program directory holds the files and the configuration, with the modes above, and the configuration
       reads back whole under a caller's `*print-length*` and `*print-level*` of 1. A missing file is refused,
       naming it. The directory stays owner-only until every path in it has its mode, and its own is set last.
-      Under a temp root writable by all without the sticky bit, and on a file system with no owner and mode to
-      check, staging is refused with `:egress/gateway-program-dir-unsafe` before any file is written, and the
-      root holds nothing afterwards. When the refused directory's deletion throws, the refusal is returned, with
-      the failed deletion under `:cleanup` and in its message and the directory under `:release-record`.
+      Under a temp root writable by all without the sticky bit, on a file system with no owner and mode to
+      check, and with no process uid to read, staging is refused with `:egress/gateway-program-dir-unsafe` and
+      nothing is made in the root. Through a temp root that is a link, the directory is made in the root's real
+      path. When the made entry is a link to a directory of this user, staging is refused, the link is removed,
+      and nothing in its target is written or has its mode changed. When the refused directory's deletion
+      throws, the refusal is returned, with the failed deletion under `:cleanup` and in its message and the
+      directory under `:release-record`.
    2. `start!` creates the network with the route metric and the label, then runs exactly the argv
       `sidecar-run-args` gives, delivers the secret on stdin once, and reads the ready line. No argv holds the
       token or the value. `release!` returns the evidence lines and leaves no sidecar, network or directory. The
@@ -177,10 +189,16 @@ same name from another acquisition stays.
       propagates with the failed release suppressed on it, holding the cleanup code and the record and no
       secret.
 2. `dir-trust-test`: rows for another user's directory, root's and ours, group- and all-writable ones, with and
-   without the sticky bit, and a process running as root. A directory made under this host's java.io.tmpdir is
-   trusted, with its real path. Under a parent writable by all, the check names that parent, and passes once the
-   parent's sticky bit is set.
-3. `network-test`: the options follow the keys, in order. 37 tests, 303 assertions with `gateway-sidecar-test` and
+   without the sticky bit, and a process running as root. `process-uid` is the owner of a directory this process
+   made, and nil with no program at `id-program`'s path. This host's java.io.tmpdir passes `check-root`, with its
+   real path and this process's uid, and a directory made there passes `check-made-dir`. A root writable by all
+   fails, naming it, and passes once its sticky bit is set. A root checked against another uid fails; with no uid
+   it is `:no-uid`, and on a file system without the `unix` attributes `:unchecked`, with no uid read. A root
+   reached through a link gives its target's real path. A made entry passes only as a directory this uid owns
+   and its group cannot write: another uid's, root's, a group-writable one, a link and a file fail. In a root
+   that passed, only this uid and root can change an entry, so another directory of this uid at the same name
+   passes.
+3. `network-test`: the options follow the keys, in order. 43 tests, 336 assertions with `gateway-sidecar-test` and
    `dir-trust-test`, on the JVM. These mutants each failed the tests: no rollback on a throw, `release!` within
    reach of an interrupt, a failed release after a throw dropped, a directory failure thrown or dropped, a failed
    release without the evidence,
@@ -191,11 +209,14 @@ same name from another acquisition stays.
    deletion unguarded, its failed removal dropped or a release in its place, a release dropping a directory failure,
    the ready wait on the JVM's clock, `ps` without `--no-trunc`, the program directory's modes set from the
    root down, a ready line accepted without the state read after it, one accepted on a failed state read, the
-   program directory filled without its check, a refused directory left on disk, the check run on the made path
-   instead of its real one, a check that ignores the sticky bit, the owner or group write, a file system
-   without POSIX attributes treated as trusted, a fixed build ceiling in place of the resolved one, the secret
+   program directory filled without its check, a refused directory left on disk, a check that ignores the
+   sticky bit, the owner or group write, a file system without POSIX attributes treated as trusted, a fixed
+   build ceiling in place of the resolved one, the secret
    delivered to the sidecar's name, the ready wait reading by name, the steps given the name, a `run` whose output
-   is not checked, a staging refusal's delete through the old path, and its failed delete dropped.
+   is not checked, a staging refusal's delete through the old path, and its failed delete dropped. For the temp
+   root: the uid taken from the root's owner, no uid read as a pass, the id program run without its check, the
+   root check skipped, and the directory made in the root's path as given. For the made entry: a link followed,
+   the owner not compared, the mode not checked, a non-directory passed, and the check skipped.
 4. By hand on Podman 5.8.3, with the program files of #3330 and the declaration of #3311, a fake key, and the
    upstream set by the §5.2 override to a local TLS stub. The stub ran in a container on the gateway network,
    from the gateway image's JDK, with a test certificate the sidecar's bb was told to trust. For this run only,
