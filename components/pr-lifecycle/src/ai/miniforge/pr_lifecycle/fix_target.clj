@@ -84,8 +84,9 @@
 (defn ^{:stratum 1} address-problem
   "The message key and params that say why `rules` refuse `address`,
    which `listing`'s url rules make of the PR repository's `url` for
-   `direction` :fetch or :push, or nil: a transport other than the rules'
-   (or file, on the operator's protocol.file.allow), a port other than the
+   `direction` :fetch or :push, or nil: an address, or a user or host of
+   it (`fix-target-url/url-parts`), that starts with -, a transport other
+   than the rules' (or file, on the operator's protocol.file.allow), a port other than the
    one the rules give the transport, no host (`fix-target-url/url-parts`),
    an address with no /, another repository or none it can name, or an
    address the url rules would rewrite again, for a push by either rule.
@@ -93,10 +94,12 @@
    directory's remotes/ and branches/ files, and reads a remote it finds
    there in place of the address; no config entry names it."
   [rules listing url address direction]
-  (let [{:keys [scheme host port] :as parts} (target-url/url-parts address)
+  (let [{:keys [scheme user host port] :as parts} (target-url/url-parts address)
         schemes (:fix-target/schemes rules)
         repository (target-url/repository parts schemes)]
     (cond
+      (some #(some-> ^String % (str/starts-with? "-")) [address user host])
+      [:fix/target-option {}]
       (not (or (contains? schemes scheme) (and (= "file" scheme) (file-allowed? listing))))
       [:fix/target-scheme {:scheme scheme}]
       (and port (not= port (get schemes scheme)))

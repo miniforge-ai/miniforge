@@ -35,6 +35,8 @@
    or ssh:// URL, or the scp-like [user@]host:path that git reaches by ssh,
    has a lowercase :host and a numeric :port, or nil when it names none:
    every digit counts, so a port too large for a long is still a port.
+   With a host, the part of the authority before its @, when it has one,
+   is the :user, as written (with any :password).
    An authority, which runs to the first / (to the : for scp-like), names
    no host when it holds a ?, #, backslash or a character outside
    printable ASCII, or a [ or ] before an @, nor a :// one with two @ or
@@ -60,18 +62,21 @@
     {:scheme helper}
     (if-let [[_ scheme rest] (re-matches #"(?s)([A-Za-z0-9][A-Za-z0-9+.-]*)://(.*)" address)]
       (let [[_ authority path] (re-matches #"(?s)([^/]*)(/.*)?" rest)
-            [_ host port] (when-not (re-find #"[?#\\%]|[^\x21-\x7E]|[\[\]].*@" authority)
-                            (re-matches #"(?s)(?:[^@]*@)?(\[[^\]]*\]|[^@:\[\]]+)(?::(\d*))?" authority))]
+            [_ user host port] (when-not (re-find #"[?#\\%]|[^\x21-\x7E]|[\[\]].*@" authority)
+                                 (re-matches #"(?s)(?:([^@]*)@)?(\[[^\]]*\]|[^@:\[\]]+)(?::(\d*))?" authority))]
         (case scheme
           ("https" "ssh") (cond-> {:scheme scheme}
                             host (assoc :host (.toLowerCase ^String host Locale/ROOT) :port (some-> (not-empty port) bigint)
-                                        :path (or path "")))
+                                        :path (or path ""))
+                            (and host user) (assoc :user user))
           "file" (cond-> {:scheme "file"} (str/starts-with? rest "/") (assoc :path rest))
           {:scheme scheme}))
-      (if-let [[_ authority host path] (when-not (remote-address/local-transport address)
-                                         (re-matches #"(?s)((?:[^@/:]*@)?(\[[^\]/]*\]|[^@/:\[\]]+)):(.*)" address))]
-        (cond-> {:scheme "ssh"}
-          (not (re-find #"[?#\\]|[^\x21-\x7E]|[\[\]].*@" authority)) (assoc :host (.toLowerCase ^String host Locale/ROOT) :port nil :path path))
+      (if-let [[_ authority user host path] (when-not (remote-address/local-transport address)
+                                              (re-matches #"(?s)((?:([^@/:]*)@)?(\[[^\]/]*\]|[^@/:\[\]]+)):(.*)" address))]
+        (let [named? (not (re-find #"[?#\\]|[^\x21-\x7E]|[\[\]].*@" authority))]
+          (cond-> {:scheme "ssh"}
+            named? (assoc :host (.toLowerCase ^String host Locale/ROOT) :port nil :path path)
+            (and named? user) (assoc :user user)))
         {:scheme "file" :path address}))))
 
 (defn ^{:stratum 0} repository

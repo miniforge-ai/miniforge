@@ -113,6 +113,17 @@
                                [:error :message])
                        "another repository, on evil.example"))))
 
+(deftest ^{:stratum 2} test-an-address-or-its-user-or-host-that-starts-with-a-dash-is-refused
+  (testing "given url rules that give an address starting with -, or whose user or host starts with -, for a fetch or a push → refused as an option; given a plain user → the address"
+    (doseq [base ["--upload-pack=x@github.com:" "-oProxyCommand=x@github.com:" "ssh://-oProxyCommand=x@github.com/"
+                  "ssh://-github.com/" "-github.com:"]
+            [variable direction] [["insteadof" :fetch] ["pushinsteadof" :push]]]
+      (is (= :fix/target-option (outcome [(entry (str "url." base "." variable) "https://github.com/")] direction))
+          (str base " " direction)))
+    (is (= "ssh://git@github.com/o/r" (outcome [(entry "url.ssh://git@github.com/.insteadof" "https://github.com/")] :fetch))))
+  (testing "given a file path that starts with -, as the repository's URL, with protocol.file.allow always in global config → refused as an option"
+    (is (= :fix/target-option (outcome [(entry "protocol.file.allow" "always" "global")] "-srv/r" :fetch)))))
+
 (deftest ^{:stratum 2} test-an-address-with-no-slash-is-refused
   (testing "given url rules that make https://git.example/repo.git the scp-like git.example:repo.git, for a fetch or a push → refused, the message naming git's remotes/ and branches/ files; given git.example:/repo.git → allowed"
     (let [repo-url "https://git.example/repo.git"]
