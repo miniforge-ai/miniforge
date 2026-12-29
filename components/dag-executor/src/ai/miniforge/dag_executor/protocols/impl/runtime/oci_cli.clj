@@ -286,7 +286,8 @@
                (gateway-acquire/merged-release
                 create-result
                 (attaching-on-throw create-result (if (result/ok? launch-gate) release-attempt! release-start!))))))))
-      ;; An acquire that finishes after the deadline, ok, holds a container
+      ;; An acquire that finishes after its caller stopped waiting (the
+      ;; deadline, or an interrupt of the caller), ok, holds a container
       ;; the caller has no id for: release it, logging a release that
       ;; fails or throws. One that failed is logged when its gateway's
       ;; rollback release left a record (`late-failure!`).

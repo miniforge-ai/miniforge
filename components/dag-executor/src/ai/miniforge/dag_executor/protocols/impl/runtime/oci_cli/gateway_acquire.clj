@@ -43,6 +43,7 @@
    [ai.miniforge.llm.interface :as llm]
    [ai.miniforge.logging.interface :as log]
    [ai.miniforge.model-gateway.interface :as model-gateway]
+   [ai.miniforge.resource-cleanup.interface :as cleanup]
    [slingshot.slingshot :refer [throw+ try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -143,8 +144,8 @@
       (select-keys record [:attempt :sidecar :networks]))))
 
 (defn ^{:stratum 0} late-failure!
-  "Logs `r`, an acquire that failed after its deadline, which no caller
-   holds, when it carries what its gateway's rollback release left
+  "Logs `r`, an acquire that failed after its caller stopped waiting (its
+   deadline or an interrupt), which no caller holds, when it carries what its gateway's rollback release left
    (`:gateway-left`): its code and that record, which holds no secret.
    It runs no release: the rollback already tried twice. nil otherwise."
   [logger r]
@@ -204,13 +205,16 @@
           (throw+))))
 
 (defn ^{:stratum 1} late-release!
-  "Releases `environment-id`, an acquire that finished after its deadline,
-   which no caller holds, with `release!` (no arguments). A release that
+  "Releases `environment-id`, an acquire that finished after its caller
+   stopped waiting (its deadline or an interrupt), which no caller holds, with `release!` (no arguments). A release that
    fails, or throws, is logged with its code or class and what it left
-   (`left`), which holds no secret, and so is an ok release whose capsule
-   was not removed (`:released? false`), with that flag; the result is
-   unchanged. A throw is then
-   rethrown, which on the deadline path ends with the body's thread."
+   (`left`), which holds no secret; a failed one adds `:capsule-released?
+   false` when its capsule was not removed either. An ok release whose
+   capsule was not removed (`:released? false`) is logged with that flag.
+   The result is unchanged. A throw is then
+   rethrown, which on the deadline path ends with the body's thread; its
+   log runs through `cleanup/after-failure!`, so a log that throws is
+   suppressed onto it and never replaces it."
   [logger gateways environment-id release!]
   (let [logged! (fn [data]
                   (log/warn logger :dag-executor :oci/late-release-failed
@@ -220,10 +224,12 @@
                                              :gateway-left (left gateways environment-id nil))}))
         r       (try+ (release!)
                       (catch Object _
-                        (logged! {:exception-class (.getName (class (:throwable &throw-context)))})
-                        (throw+)))]
+                        (let [t (:throwable &throw-context)]
+                          (cleanup/after-failure! t #(logged! {:exception-class (.getName (class t))})))))]
     (cond
-      (not (result/ok? r))                    (logged! {:code (get-in r [:error :code])})
+      (not (result/ok? r))                    (logged! (cond-> {:code (get-in r [:error :code])}
+                                                         (false? (get-in r [:error :data :capsule :released?]))
+                                                         (assoc :capsule-released? false)))
       (false? (get-in r [:data :released?]))  (logged! {:released? false}))
     r))
 

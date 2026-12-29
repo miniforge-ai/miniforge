@@ -46,6 +46,11 @@ PR that lets a production path set `:model-gateway/backend` (#3575's condition 3
 5. The merge of #3582 brings main's `capsule_time_limit_test` (#3332), which named the capsule from the task id
    alone. It now fixes the attempt for its acquire, so it knows the capsule's name before the acquire, for its
    cleanup.
+6. Behaviour change: a second acquisition of a task while its first capsule runs now succeeds, with a capsule
+   under another name, where the shared name made its create fail. `capsule_session_mount_test` (#3210) asserted
+   the refusal. Its row now says the second acquisition gets its own capsule under another name, the first's
+   session files stay readable, and it releases the second capsule. CI failed on that row on this PR's heads
+   f48a953f33 and 8b0bee67fc, and it was not caught then.
 
 ### What relied on one name per task
 
@@ -60,6 +65,10 @@ accident: a second create of the same name fails while the first capsule exists.
    (`governed_environment/acquire!`, `runner_environment`). DAG sub-workflows acquire their own.
    `with-environment` and the CLI sandbox pass a new random UUID.
 4. Nothing retries an acquisition after a timeout.
+5. Tests: a search of every test and source file for a second acquire of one task, a name built from the task id
+   alone, or a release, record or session directory keyed by such a name found one test that relied on it,
+   `capsule_session_mount_test` (Change 6). The session mount brick test already fixes the attempt, and the other
+   tests that acquire more than once use a new task id each time or another executor.
 
 Nothing relies on it, so no separate per-task claim is added. A claim would not be cheap. The acquire body has
 several exits, and wrapping it would reindent about 120 lines.
@@ -107,6 +116,8 @@ hex characters without hyphens would make the sidecar's name 64. None of the run
    task image already in the store, and passed: the capsule stopped at its deadline and release removed it. No
    gateway sidecar ran. The local Podman store has no gateway image, and none is built or pulled for this PR. On
    the same Podman, a second `network create` with a bridge name already in use failed with exit 125.
+5. `capsule_session_mount_test`, Change 6, ran against the same Podman with the minimal task image already in the
+   store: 1 test, 20 assertions, 0 failures. No container or network was left.
 
 ## Deployment Plan
 
