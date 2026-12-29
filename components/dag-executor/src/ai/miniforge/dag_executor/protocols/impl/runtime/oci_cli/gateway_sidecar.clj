@@ -393,7 +393,9 @@
    sidecar, or the program directory, whose removal failure is returned,
    not thrown, unless it is an Error or an interrupt. A failure carries
    the same entry in its data: once the sidecar is gone, a second release
-   can only find `:no-sidecar`."
+   can only find `:no-sidecar`. A directory removal that throws carries
+   the result the steps before it gave, that entry included
+   (`attaching-on-throw`)."
   [descriptor {:keys [attempt sidecar networks program-dir drain-ms]}]
   (without-interrupt
    (fn []
@@ -403,16 +405,18 @@
                          (every? #(zero? (:exit (run-runtime-timed default-release-timeout-ms descriptor "rm" "-f" %)))
                                  (:ids owned)))
            nets     (mapv #(network/remove-network! descriptor % attempt) (reverse networks))
-           dir      (if (and program-dir (owned-dir? program-dir (program-dir-prefix attempt)))
-                      (remove-program-dir! program-dir)
-                      (result/ok {}))]
-       (if-let [failure (cond
-                          (some (complement result/ok?) nets) (first (remove result/ok? nets))
-                          (not removed)
-                          (failed :egress/gateway-release-failed :gateway/sidecar-remove-failed {:sidecar sidecar})
-                          (not (result/ok? dir)) dir)]
-         (result/map-err failure #(update % :data merge evidence))
-         (result/ok (assoc evidence :released? true)))))))
+           outcome  (fn [dir]
+                      (if-let [failure (cond
+                                         (some (complement result/ok?) nets) (first (remove result/ok? nets))
+                                         (not removed)
+                                         (failed :egress/gateway-release-failed :gateway/sidecar-remove-failed
+                                                 {:sidecar sidecar})
+                                         (not (result/ok? dir)) dir)]
+                        (result/map-err failure #(update % :data merge evidence))
+                        (result/ok (assoc evidence :released? true))))]
+       (outcome (if (and program-dir (owned-dir? program-dir (program-dir-prefix attempt)))
+                  (attaching-on-throw (outcome (result/ok {})) #(remove-program-dir! program-dir))
+                  (result/ok {})))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -460,8 +464,9 @@
       (not (result/ok? image))  image
       (not (result/ok? staged)) staged
       :else
-      (let [;; A delete after the gate that throws carries the directory's
-            ;; record, and the gate's refusal when it returned one.
+      (let [;; A delete after the gate that fails keeps the directory's
+            ;; record, and one that throws carries it, with the gate's
+            ;; refusal when it returned one: no network or sidecar exists.
             dir-record {:attempt attempt :program-dir dir}
             gate (try+ (gated-argv descriptor launch sidecar id dir)
                        (catch Object _
@@ -470,7 +475,7 @@
             argv (get-in gate [:data :argv])]
         (if-not (result/ok? gate)
           (with-cleanup gate (attaching-on-throw gate #(carrying-record dir-record (partial remove-program-dir! dir)))
-            record)
+            dir-record)
           (let [steps   (concat
                          (for [{:keys [name bridge create]} (:networks topology)]
                            (fn [_] (network/create-network! descriptor name bridge attempt create)))
