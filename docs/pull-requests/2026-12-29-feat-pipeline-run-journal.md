@@ -60,8 +60,8 @@ No caller passes `:pipeline-run/owned` yet; `etl run` will, in a later PR of #24
 
 ## Testing Plan
 
-1. `journal-integration-test`, seven tests. They are in `projects/data-foundry/test` because a journalled run waits
-   for the disk: they take 58 to 777 ms each on the JVM.
+1. `journal-integration-test`, eight tests. They are in `projects/data-foundry/test` because a journalled run waits
+   for the disk: they take 51 to 967 ms each on the JVM.
    1. A run with a journal has the outcomes of one without, and the store has every stage completed.
    2. The run has the id and creation time of its execution in the store.
    3. Each attempt says whether it may repeat, for a publish stage that adds, one whose config allows a repeat, and
@@ -73,11 +73,13 @@ No caller passes `:pipeline-run/owned` yet; `etl run` will, in a later PR of #24
       skipped, and the journal holds.
    7. A record that cannot be stored still has an outcome. One that an ingest read and one that a transform made
       are each reported as failed.
+   8. The fixtures release a run when its pipeline is over, as the caller of `execute-pipeline` has to: its owner
+      can write to it no more.
 2. `journal-test`, one test in the component, of which stages may repeat: a stage that publishes nothing, a
    publish stage that appends, one with another mode, one on a sink that writes an output of its own, and one
    whose config allows a repeat.
 3. `progress-test` gains one test: a run whose progress is halted ends failed, and none of its stages starts.
-4. The component's other tests are unchanged. With the new ones, 156 tests and 822 assertions pass on the JVM.
+4. The component's other tests are unchanged. With the new ones, 157 tests and 823 assertions pass on the JVM.
 5. I broke the new code in 46 places, one at a time, and ran both sets of tests on each. 45 fail a test. The
    other one, a halted run that goes on, keeps the tests from ending.
 
