@@ -39,9 +39,10 @@
    nil (not []) when no session recorded any, and any torn log marks the
    whole record as partially lost (see `merge-answer-logs`)."
   [sessions]
-  {:codex-answers    (not-empty (into [] (mapcat :codex-answers) sessions))
-   :codex-answer-log (artifact-session/merge-answer-logs
-                      (keep :codex-answer-log sessions))})
+  (let [answers    (not-empty (into [] (mapcat :codex-answers) sessions))
+        answer-log (artifact-session/merge-answer-logs (keep :codex-answer-log sessions))]
+    {:codex-answers    answers
+     :codex-answer-log answer-log}))
 
 ;------------------------------------------------------------------------------ Layer 1
 

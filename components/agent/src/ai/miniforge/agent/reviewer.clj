@@ -89,6 +89,13 @@
                             responses)))]
     (merge normalized (session/answer-record sessions))))
 
+(defn- ^{:stratum 0} merge-retry-record
+  "The review's result with the enumeration retry's spend merged in. When
+   the retry ran, its session's §7.7.2 answers join the review's."
+  [normalized spent enumeration-retry]
+  (cond-> (merge normalized spent)
+    enumeration-retry (merge (session/answer-record [normalized enumeration-retry]))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} recover-review-enumeration-across-sessions
@@ -97,16 +104,14 @@
    its own progress monitor: the review's monitor may have little of its
    time left. The result has a review only when the retry is well-formed."
   [context llm-client systems on-chunk user-prompt prior-content budget-usd]
-  (llm-response/only-well-formed
-   (invoke-reviewer-sessions
-    context llm-client
-    (reviewer-prompts/enumeration-retry-prompt user-prompt prior-content)
-    on-chunk systems
-    (reviewer-prompts/create-reviewer-progress-monitor)
-    budget-usd
-    (get @reviewer-prompts/reviewer-prompt-data
-         :prompt/enumeration-retry-max-turns
-         reviewer-prompts/default-enumeration-retry-max-turns))))
+  (let [retry-prompt (reviewer-prompts/enumeration-retry-prompt user-prompt prior-content)
+        monitor      (reviewer-prompts/create-reviewer-progress-monitor)
+        max-turns    (get @reviewer-prompts/reviewer-prompt-data
+                          :prompt/enumeration-retry-max-turns
+                          reviewer-prompts/default-enumeration-retry-max-turns)]
+    (llm-response/only-well-formed
+     (invoke-reviewer-sessions context llm-client retry-prompt on-chunk systems
+                               monitor budget-usd max-turns))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -355,10 +360,7 @@
                     ;; The retry spent tokens whether or not its review is
                     ;; used, so every exit below reports both calls.
                     {:keys [tokens cost-usd] :as spent} (usage/total [normalized enumeration-retry])
-                    ;; The retry's session keeps its own §7.7.2 answers.
-                    normalized (cond-> (merge normalized spent)
-                                 enumeration-retry
-                                 (merge (session/answer-record [normalized enumeration-retry])))
+                    normalized (merge-retry-record normalized spent enumeration-retry)
                     ;; When recovery succeeds, the first call's parse failure
                     ;; no longer represents the agent's verdict — clearing
                     ;; this keeps the recovered review off the parse-failure

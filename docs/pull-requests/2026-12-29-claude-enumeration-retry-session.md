@@ -32,7 +32,7 @@ of those five started late on the shared clock.
 
 | File | Change |
 |------|--------|
-| `components/agent/src/ai/miniforge/agent/reviewer.clj` | `recover-review-enumeration-across-sessions` calls `invoke-reviewer-sessions` with a fresh monitor, the review's budget and `:prompt/enumeration-retry-max-turns`. `invoke-enumeration-retry-session` is deleted. The retry's answers merge into the result. |
+| `components/agent/src/ai/miniforge/agent/reviewer.clj` | `recover-review-enumeration-across-sessions` calls `invoke-reviewer-sessions` with a fresh monitor, the review's budget and `:prompt/enumeration-retry-max-turns`. `invoke-enumeration-retry-session` is deleted. New `merge-retry-record` merges the retry's spend and answers into the result. |
 | `components/agent/src/ai/miniforge/agent/reviewer/session.clj` | New `answer-record`: one §7.7.2 answer record over several sessions, used for the split review and for the retry. |
 | `components/agent/src/ai/miniforge/agent/reviewer/prompts.clj` | `default-enumeration-retry-max-turns` moves here from `llm_response.clj`. |
 | `components/agent/src/ai/miniforge/agent/reviewer/llm_response.clj` | `recover-review-enumeration` is deleted; nothing calls it now. The validator functions stay. |

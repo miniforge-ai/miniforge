@@ -249,6 +249,14 @@
           :tokens 1}
          extra))
 
+(defn- ^{:stratum 0} counting-readonly-session
+  "A stand-in for `with-readonly-session` that counts the sessions opened
+   and runs each body with no session files."
+  [sessions]
+  (fn [_context body-fn]
+    (swap! sessions inc)
+    {:llm-result (body-fn {})}))
+
 (deftest ^{:stratum 0} test-reviewer-rejects-degraded-implement-handoff
   (testing "default reviewer rejects curated artifacts marked as degraded handoffs"
     (let [reviewer (reviewer/create-reviewer {:llm-backend nil})
@@ -383,6 +391,15 @@
              (:review/summary result))))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} scripted-chat
+  "A stand-in for `llm/chat` that records each call's options in `calls`
+   and answers each call with the next of `outputs`."
+  [calls outputs]
+  (let [remaining (atom outputs)]
+    (fn [_client _prompt opts]
+      (swap! calls conj opts)
+      (mock-llm-response (ffirst (swap-vals! remaining rest))))))
 
 (defn- ^{:stratum 1} approval-listing-a-blocker
   "The LLM's reply giving `decision` beside one :blocking issue on `file`."
@@ -1056,22 +1073,18 @@
           (is (true? (get-in result [:metrics :usage-unavailable?])) "split 1's unreported usage is kept")
           (is (true? (get-in result [:metrics :cost-unavailable?])) "split 1's unreported cost is kept"))))))
 
-(deftest ^{:stratum 1} test-enumeration-retry-runs-in-its-own-read-only-session
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-enumeration-retry-runs-in-its-own-read-only-session
   (testing "given a rejection that names no blocking finding → the retry runs in
             a read-only session with the reviewer's tools, on its own clock"
     (let [sessions (atom 0)
           calls (atom [])
-          outputs (atom [(pr-str {:review/decision :rejected :review/summary "no" :review/issues []})
-                         (pr-str {:review/decision :approved :review/summary "ok" :review/issues []})])
-          call! (fn [_client _prompt opts]
-                  (swap! calls conj opts)
-                  (mock-llm-response (ffirst (swap-vals! outputs rest))))]
+          outputs [(pr-str {:review/decision :rejected :review/summary "no" :review/issues []})
+                   (pr-str {:review/decision :approved :review/summary "ok" :review/issues []})]]
       (with-redefs [model/resolve-llm-client-for-role (fn [_role client] client)
-                    artifact-session/with-readonly-session
-                    (fn [_context body-fn]
-                      (swap! sessions inc)
-                      {:llm-result (body-fn {})})
-                    llm/chat call!
+                    artifact-session/with-readonly-session (counting-readonly-session sessions)
+                    llm/chat (scripted-chat calls outputs)
                     llm/success? :success?
                     llm/get-content :content]
         (let [result (core/invoke (reviewer/create-reviewer {:llm-backend ::mock-backend
@@ -1086,8 +1099,6 @@
           (is (>= (:max-total-ms @(:progress-monitor retry-opts)) min-total-budget-ms)
               "the retry gets the reviewer's whole time budget")
           (is (= :approved (get-in result [:output :review/decision]))))))))
-
-;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-reviewer-judges-dag-task-writes-outside-planned-files
   (testing "given a DAG task that writes a file its plan did not name → a blocking
