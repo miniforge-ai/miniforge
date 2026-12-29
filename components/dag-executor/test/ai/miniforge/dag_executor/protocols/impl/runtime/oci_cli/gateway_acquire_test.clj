@@ -28,6 +28,7 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-sidecar :as sidecar]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.launch :as launch]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.network :as network]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process :as process]
    [ai.miniforge.dag-executor.result :as result]
    [ai.miniforge.llm.interface :as llm]
    [clojure.string :as str]
@@ -38,6 +39,10 @@
 (def ^{:stratum 0} podman (descriptor/make-descriptor {:runtime-kind :podman}))
 
 (def ^{:stratum 0} attempt "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0")
+
+(def ^{:stratum 0} now
+  "The clock `prepare` reads in these tests."
+  1767000000000)
 
 (deftest ^{:stratum 0} test-the-image-wait-is-the-acquisitions-timeout
   (testing "given an acquisition timeout → the image wait is that timeout"
@@ -71,9 +76,10 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} prepare
+  "`sut/prepare` with the fixture backends, at `now`."
   [gateways env-config process-env]
   (with-redefs [llm/backends fx/backends]
-    (sut/prepare podman gateways "c" attempt env-config process-env)))
+    (sut/prepare podman gateways "c" attempt env-config process-env now)))
 
 (deftest ^{:stratum 1} test-start-records-the-gateway-under-the-capsules-name
   (let [gateways (atom {})
@@ -222,6 +228,34 @@
           "the value stays in the resolved closure")
       (is (not (fx/holds-value? env-config)))
       (is (not (fx/holds-value? plan))))))
+
+(deftest ^{:stratum 2} test-the-launch-holds-the-sidecars-lifetime
+  (let [added (+ gateway/default-drain-ms process/default-release-timeout-ms)
+        bound (fn [env-config] (get-in (prepare (atom {}) env-config {}) [:data :launch :lifetime-ms]))
+        none  (dissoc fx/governed :time-limit-ms)]
+    (testing "given a 10-minute :time-limit-ms → that limit plus the drain time plus the release's bound"
+      (is (= (+ 600000 added) (bound fx/governed))))
+    (testing "given only a deadline 60 s after the clock → the time left before it"
+      (is (= (+ 60000 added) (bound (assoc none :deadline-ms (+ now 60000))))))
+    (testing "given only a task timeout of 30 s → that timeout"
+      (is (= (+ 30000 added) (bound (assoc none :resources {:resources/timeout-seconds 30})))))
+    (testing "given all three → the soonest, as the capsule's time limit takes"
+      (is (= (+ 30000 added) (bound (assoc fx/governed :deadline-ms (+ now 60000)
+                                           :resources {:resources/timeout-seconds 30})))))))
+
+(deftest ^{:stratum 2} test-a-launch-without-a-usable-time-limit-is-refused
+  (testing "given no deadline, :time-limit-ms or task timeout, or a nil :time-limit-ms → :egress/gateway-unbounded naming the backend"
+    (doseq [env-config [(dissoc fx/governed :time-limit-ms) (assoc fx/governed :time-limit-ms nil)]]
+      (let [r (prepare (atom {}) env-config {})]
+        (is (= :egress/gateway-unbounded (fx/code r)))
+        (is (= {:backend :claude} (get-in r [:error :data])))
+        (is (str/includes? (get-in r [:error :message]) ":claude"))
+        (is (nil? (:data r))))))
+  (testing "given a limit that is not a whole number or gives no positive lifetime → :egress/gateway-unbounded naming the limit"
+    (doseq [v [1.5 "600000" -10000000]]
+      (let [r (prepare (atom {}) (assoc fx/governed :time-limit-ms v) {})]
+        (is (= :egress/gateway-unbounded (fx/code r)) (pr-str v))
+        (is (= {:backend :claude :time-limit-ms v} (get-in r [:error :data])) (pr-str v))))))
 
 (deftest ^{:stratum 2} test-each-acquisition-gets-its-own-token
   (testing "given two acquisitions of the same launch → two different tokens"

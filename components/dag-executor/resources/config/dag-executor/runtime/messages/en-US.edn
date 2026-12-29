@@ -149,6 +149,10 @@
   "Runtime {kind} lacks {capability}, which the model gateway needs under the {profile} network profile."
   :gateway/unrecorded
   "This executor keeps no record of model gateways, so it cannot start the {backend} gateway. Nothing was created."
+  :gateway/unbounded
+  "This launch has no time limit, so the {backend} gateway would have no end. Give the run a deadline (:deadline-ms), the launch a :time-limit-ms, or the task a timeout. Nothing was created."
+  :gateway/lifetime-invalid
+  "This launch's time limit, {limit}, gives the {backend} gateway no lifetime in whole milliseconds. Nothing was created."
   :gateway/gate-refused
   "The model gateway sidecar's launch broke these rules of its security gate: {rules}. Nothing was created."
   :gateway/image-failed

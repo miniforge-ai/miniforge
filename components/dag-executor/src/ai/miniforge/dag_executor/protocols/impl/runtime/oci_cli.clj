@@ -145,7 +145,7 @@
        (let [attempt (new-attempt)
              container-name (container-name-for task-id attempt)
              prepared (gateway-acquire/prepare descriptor gateways container-name attempt
-                                               env-config (into {} (System/getenv)))
+                                               env-config (into {} (System/getenv)) (System/currentTimeMillis))
              env-config (get-in prepared [:data :env-config] env-config)
              built (result/and-then prepared (fn [_] (ensure-task-image! descriptor image)))
              digest (when (result/ok? built) (resolve-image-digest! descriptor image))

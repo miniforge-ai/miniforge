@@ -23,6 +23,7 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.env :as oci-env]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway :as gateway]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.launch :as launch]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process :as process]
    [ai.miniforge.dag-executor.result :as result]
    [clojure.edn :as edn]
    [clojure.string :as str]
@@ -108,7 +109,13 @@
              (gateway/evidence (str ready (drained 0) (drained 1))))))
     (testing "given an earlier drained line, one request line, and a drained count of 1 → that request line only"
       (is (= {:evidence/model-gateway [{:route "POST /v1/messages" :status 200 :reason nil :ms 421}]}
-             (gateway/evidence (str ready (drained 0) line (drained 1))))))))
+             (gateway/evidence (str ready (drained 0) line (drained 1))))))
+    (testing "given a lifetime line before the drained line, as the gateway prints both → it is not a request line, so the lines are whole"
+      (let [ended    "#:model-gateway{:lifetime-ended true}\n"
+            drained' (fn [n] (str "#:model-gateway{:drained true, :requests " n "}\n"))]
+        (is (= {:evidence/model-gateway []} (gateway/evidence (str ready ended (drained' 0)))))
+        (is (= {:evidence/model-gateway [{:route "POST /v1/messages" :status 200 :reason nil :ms 421}]}
+               (gateway/evidence (str ready line ended (drained' 1)))))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -265,16 +272,16 @@
     (is (= {"ANTHROPIC_BASE_URL" "http://miniforge-task-0123abcd-gateway:8790"
             "ANTHROPIC_AUTH_TOKEN" "TOKEN"}
            env))
-    (is (not (str/includes? (pr-str (gateway/gateway-config g)) "FAKE-TEST-VALUE")))
+    (is (not (str/includes? (pr-str (gateway/gateway-config g 725000)) "FAKE-TEST-VALUE")))
     (is (= {:token "TOKEN" :value fake-value}
            (edn/read-string (String. ^bytes (gateway/secret-bytes g "TOKEN") "UTF-8"))))))
 
 (deftest ^{:stratum 2} test-the-gateway-config-carries-the-declarations-secret-wait
   (let [g (:data (resolve-with {"ANTHROPIC_API_KEY" fake-value}))]
     (testing "given a declaration without :secret-wait-ms → the gateway's config holds the fallback"
-      (is (= gateway/default-secret-wait-ms (:secret-wait-ms (gateway/gateway-config g)))))
+      (is (= gateway/default-secret-wait-ms (:secret-wait-ms (gateway/gateway-config g 725000)))))
     (testing "given a declaration with :secret-wait-ms 45000 → the gateway's config holds 45000"
-      (is (= 45000 (:secret-wait-ms (gateway/gateway-config (assoc-in g [:declaration :secret-wait-ms] 45000))))))))
+      (is (= 45000 (:secret-wait-ms (gateway/gateway-config (assoc-in g [:declaration :secret-wait-ms] 45000) 725000)))))))
 
 (deftest ^{:stratum 2} test-the-resolved-gateway-carries-the-declarations-build-ceiling
   (testing "given a declaration without :build-timeout-ms → the resolved gateway holds the fallback"
@@ -285,9 +292,30 @@
            (:build-timeout-ms (:data (gateway/resolve-gateway :claude (assoc declaration :build-timeout-ms 1800000)
                                                               names {} {"ANTHROPIC_API_KEY" fake-value})))))))
 
+(deftest ^{:stratum 2} test-the-lifetime-is-the-limit-plus-the-drain-time-plus-the-release-bound
+  (let [g     (:data (resolve-with {"ANTHROPIC_API_KEY" fake-value}))
+        added (+ gateway/default-drain-ms process/default-release-timeout-ms)]
+    (testing "given a 10-minute limit and no declared :drain-ms → the limit, 5000 and 120000"
+      (is (= (+ 600000 5000 120000) (gateway/lifetime-ms g 600000))))
+    (testing "given a declaration with :drain-ms 12500 → that drain time is added"
+      (is (= (+ 600000 12500 120000) (gateway/lifetime-ms (assoc-in g [:declaration :drain-ms] 12500) 600000))))
+    (testing "given the longest task timeout's limit → Long/MAX_VALUE, a positive long"
+      (is (= Long/MAX_VALUE (gateway/lifetime-ms g (* (quot Long/MAX_VALUE 1000) 1000)))))
+    (testing "given limits whose sum reaches Long/MAX_VALUE or one below it → that sum"
+      (is (= Long/MAX_VALUE (gateway/lifetime-ms g (- Long/MAX_VALUE added))))
+      (is (= (dec Long/MAX_VALUE) (gateway/lifetime-ms g (- Long/MAX_VALUE added 1)))))
+    (testing "given limits whose sum would pass Long/MAX_VALUE → Long/MAX_VALUE, never a wrapped value"
+      (is (= Long/MAX_VALUE (gateway/lifetime-ms g (- Long/MAX_VALUE added -1))))
+      (is (= Long/MAX_VALUE (gateway/lifetime-ms g Long/MAX_VALUE))))
+    (testing "given a limit that is not an integer → nil"
+      (doseq [v [nil 1.5 "600000"]]
+        (is (nil? (gateway/lifetime-ms g v)) (pr-str v))))
+    (testing "given a lifetime → the gateway's config holds it"
+      (is (= 725000 (:lifetime-ms (gateway/gateway-config g 725000)))))))
+
 (deftest ^{:stratum 2} test-the-gateway-config-carries-the-declarations-drain-time
   (let [g (:data (resolve-with {"ANTHROPIC_API_KEY" fake-value}))]
     (testing "given a declaration without :drain-ms → the gateway's config holds the fallback"
-      (is (= gateway/default-drain-ms (:drain-ms (gateway/gateway-config g)))))
+      (is (= gateway/default-drain-ms (:drain-ms (gateway/gateway-config g 725000)))))
     (testing "given a declaration with :drain-ms 12500 → the gateway's config holds 12500"
-      (is (= 12500 (:drain-ms (gateway/gateway-config (assoc-in g [:declaration :drain-ms] 12500))))))))
+      (is (= 12500 (:drain-ms (gateway/gateway-config (assoc-in g [:declaration :drain-ms] 12500) 725000)))))))

@@ -78,7 +78,7 @@
         step  (fn [k r] (fn [& args] (swap! calls conj (into [k] args)) r))
         fakes (merge {#'gateway-acquire/prepare
                       (let [prepare gateway-acquire/prepare]
-                        (fn [d g c a env-config _] (prepare d g c a env-config {})))
+                        (fn [d g c a env-config _ now-ms] (prepare d g c a env-config {} now-ms)))
                       #'oci-image/ensure-task-image!     (step :build (result/ok {}))
                       #'oci-image/resolve-image-digest!   (constantly digest)
                       #'oci-image/image-env               (constantly {})
@@ -176,6 +176,9 @@
       (testing "given :none or an executor without records → its refusal before the image build, no runtime call"
         (is (= :egress/gateway-needs-network (fx/code (acquire! (executor) (assoc fx/governed :network-profile :none)))))
         (is (= :egress/gateway-unrecorded (fx/code (acquire! (assoc (executor) :gateways nil) fx/governed))))
+        (is (empty? @calls)))
+      (testing "given a launch with no time limit → :egress/gateway-unbounded before the image build, no runtime call"
+        (is (= :egress/gateway-unbounded (fx/code (acquire! (executor) (dissoc fx/governed :time-limit-ms)))))
         (is (empty? @calls)))
       (testing "given a provider variable in the env → the gate's refusal after the image build, nothing created"
         (is (= :egress/provider-mode-unsupported
