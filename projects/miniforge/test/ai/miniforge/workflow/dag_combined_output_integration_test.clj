@@ -413,22 +413,48 @@
         (is (= {:combined/files ["src/c.txt"]} (combined/land! *repo* output)))))))
 
 (deftest ^{:stratum 2} a-checkout-with-a-hidden-edit-is-not-marked-test
-  (let [submodule (submodule!)
-        _         (task-branch! "task-c" "main" {"src/c.txt" "c\n"})
-        output    (combined/combine! (run-context {:c "task-c"}) {:c {:task/id :c}} #{:c})]
+  (let [_      (task-branch! "task-c" "main" {"src/c.txt" "c\n"})
+        output (combined/combine! (run-context {:c "task-c"}) {:c {:task/id :c}} #{:c})
+        file   "README.md"]
     (doseq [[mark unmark] [["--assume-unchanged" "--no-assume-unchanged"]
                            ["--skip-worktree" "--no-skip-worktree"]]
-            [repo file]   [[*repo* "README.md"] [submodule "lib.txt"]]
-            :let [content (slurp (fs/file repo file))]]
+            :let [content (slurp (fs/file *repo* file))]]
       (testing (str "given an edit to " file " that " mark " keeps out of git status → the work lands, unmarked")
-        (run-git! repo "update-index" mark file)
-        (spit (fs/file repo file) "hidden edit\n")
+        (run-git! *repo* "update-index" mark file)
+        (spit (fs/file *repo* file) "hidden edit\n")
         (is (= {:combined/files ["src/c.txt"]} (combined/land! *repo* output)))
-        (spit (fs/file repo file) content)
-        (run-git! repo "update-index" unmark file)
+        (spit (fs/file *repo* file) content)
+        (run-git! *repo* "update-index" unmark file)
         (fs/delete (fs/file *repo* "src/c.txt"))))
     (testing "given the same checkout with nothing hidden → the work is marked"
       (is (true? (:combined/one-task? (combined/land! *repo* output)))))))
+
+(deftest ^{:stratum 2} a-checkout-with-a-submodule-is-not-marked-test
+  (testing "given a submodule whose own config names a clean filter for a
+            file whose stat changed → the work lands, unmarked, and the
+            filter never runs"
+    (let [submodule (submodule!)
+          ran       (str (fs/path (fs/parent *repo*) (str (fs/file-name *repo*) "-filter-ran")))]
+      (try
+        (task-branch! "task-c" "main" {"src/c.txt" "c\n"})
+        (run-git! submodule "config" "filter.mark.clean" (str "touch '" ran "'; cat"))
+        (spit (fs/file submodule ".git" "info" "attributes") "* filter=mark\n")
+        (fs/set-last-modified-time (fs/file submodule "lib.txt") (java.nio.file.attribute.FileTime/fromMillis 0))
+        (let [output (combined/combine! (run-context {:c "task-c"}) {:c {:task/id :c}} #{:c})]
+          (is (= {:combined/files ["src/c.txt"]} (combined/land! *repo* output)))
+          (is (not (fs/exists? ran))))
+        (finally (fs/delete-if-exists ran))))))
+
+(deftest ^{:stratum 2} a-checkout-with-a-submodule-not-checked-out-is-not-marked-test
+  (testing "given a submodule in the index that is not checked out, its directory
+            empty as a clone leaves it → the work lands, unmarked"
+    (fs/create-dirs (fs/file *repo* "vendor/other"))
+    (run-git! *repo* "update-index" "--add" "--cacheinfo"
+              (str "160000," (str/trim (:out (run-git! *repo* "rev-parse" "HEAD"))) ",vendor/other"))
+    (run-git! *repo* "commit" "-q" "-m" "record a submodule")
+    (task-branch! "task-d" "main" {"src/d.txt" "d\n"})
+    (let [output (combined/combine! (run-context {:d "task-d"}) {:d {:task/id :d}} #{:d})]
+      (is (= {:combined/files ["src/d.txt"]} (combined/land! *repo* output))))))
 
 (deftest ^{:stratum 2} a-checkout-with-a-changed-mode-is-not-marked-test
   (testing "given a file made executable, which git's config hides → the work lands, unmarked"
