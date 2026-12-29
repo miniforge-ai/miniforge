@@ -120,7 +120,8 @@
    `release-executor/local-git-env`: a git hook exports GIT_DIR and
    GIT_WORK_TREE, and a git that inherits them reads the hook's repository
    instead. GIT_OPTIONAL_LOCKS=0 keeps `status` from writing the refreshed
-   index, which would run a post-index-change hook."
+   index, which would run a post-index-change hook, and no probe fetches a
+   missing object (`merge-git/no-lazy-fetch-env`)."
   [worktree args]
   (when-let [timeout-ms (probe-timeout-ms)]
     (try+
@@ -128,7 +129,7 @@
             (release-executor/run-bounded (into ["git" "-C" (str worktree)]
                                                 (concat pr-lifecycle/hooks-disabled-git-args args))
                                           {:env        (release-executor/local-git-env)
-                                           :extra-env  {"GIT_OPTIONAL_LOCKS" "0"}
+                                           :extra-env  (merge {"GIT_OPTIONAL_LOCKS" "0"} merge-git/no-lazy-fetch-env)
                                            :timeout-ms timeout-ms})]
         ;; run-bounded sets the thread's flag for an interrupt, and an
         ;; interrupt during its cleanup after the deadline sets it on the

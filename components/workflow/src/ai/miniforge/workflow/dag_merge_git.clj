@@ -60,6 +60,14 @@
    gc.auto=0 stops."
   ["-c" "maintenance.auto=false" "-c" "gc.auto=0"])
 
+(def ^{:stratum 0} no-lazy-fetch-env
+  "The environment that keeps a merge or landing step from fetching an
+   object the repository lacks: in a partial clone git fetches a missing
+   object from the promisor remote, through whatever transport its address
+   names, unless GIT_NO_LAZY_FETCH is 1. The step then fails as git does
+   for an object it cannot read."
+  {"GIT_NO_LAZY_FETCH" "1"})
+
 (def ^{:stratum 0} hook-free-steps
   "The git steps the merge runs without the hook check, as `step-of`
    gives them. Each writes neither a ref nor the index, so it runs none of
@@ -192,7 +200,8 @@
    the config sets a hook key or cannot be listed (`config-refusal`), and
    no step starts auto maintenance (`maintenance-off-args`). Git starts
    with `release/local-git-env`, the environment the check's git starts
-   from, without the variables that bind git to a repository. Returns
+   from, without the variables that bind git to a repository, and fetches
+   no missing object (`no-lazy-fetch-env`). Returns
    `{:exit :out :err}` matching `clojure.java.shell/sh`. Defensive against
    shell exceptions so callers can branch on `:exit` rather than wrapping
    in try/catch. With `*deadline-ms*` bound, git is stopped at that
@@ -204,7 +213,7 @@
       (config-refusal cwd args)
       (let [args (concat pr-lifecycle/hooks-disabled-git-args maintenance-off-args args)]
         (try
-          (let [env (release/local-git-env)]
+          (let [env (merge (release/local-git-env) no-lazy-fetch-env)]
             (if-let [deadline-ms *deadline-ms*]
               (run-git-by deadline-ms cwd args env)
               (apply shell/sh "git" "-C" cwd (concat args [:env env]))))

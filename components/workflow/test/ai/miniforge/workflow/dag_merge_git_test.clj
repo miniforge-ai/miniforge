@@ -172,10 +172,10 @@
 
 (deftest ^{:stratum 2} test-merge-git-starts-without-the-hook-s-repository
   (with-redefs [release/local-git-env #(release/without-repository-env hook-env)]
-    (testing "given GIT_DIR and GIT_WORK_TREE in this process's environment → the step's git starts without both"
-      (is (= {"PATH" "/usr/bin"} (:env (run-git-with nil ["merge" "abc"])))))
-    (testing "given the same under the run's deadline → the bounded git starts without both"
-      (is (= {"PATH" "/usr/bin"} (:env (run-bounded-opts 60000)))))))
+    (testing "given GIT_DIR and GIT_WORK_TREE in this process's environment → the step's git starts without both, and with lazy fetch off"
+      (is (= {"PATH" "/usr/bin" "GIT_NO_LAZY_FETCH" "1"} (:env (run-git-with nil ["merge" "abc"])))))
+    (testing "given the same under the run's deadline → the bounded git starts without both, and with lazy fetch off"
+      (is (= {"PATH" "/usr/bin" "GIT_NO_LAZY_FETCH" "1"} (:env (run-bounded-opts 60000)))))))
 
 (deftest ^{:stratum 2} test-a-step-after-the-deadline-starts-neither-the-check-nor-git
   (testing "given the run's deadline passed and a config that sets hook keys → no config check, no git, the deadline's result"

@@ -86,10 +86,10 @@
         (is (= [(into prefix sut/status-args) (into prefix sut/index-args) (into prefix sut/replace-refs-args)
                 (into prefix (sut/phases-args task-sha))]
                (mapv first @calls))))
-      (testing "given each probe → the local git environment, no optional locks, the configured deadline"
+      (testing "given each probe → the local git environment, no optional locks, no lazy fetch, the configured deadline"
         (doseq [[_ opts] @calls]
           (is (= {"PATH" "/usr/bin"} (:env opts)))
-          (is (= {"GIT_OPTIONAL_LOCKS" "0"} (:extra-env opts)))
+          (is (= {"GIT_OPTIONAL_LOCKS" "0" "GIT_NO_LAZY_FETCH" "1"} (:extra-env opts)))
           (is (= (:dag/one-task-git-timeout-ms probes-config/probes) (:timeout-ms opts))))))))
 
 (deftest ^{:stratum 2} test-a-probe-gets-only-the-time-left-before-the-runs-deadline
