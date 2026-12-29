@@ -28,6 +28,15 @@
   "The text the TODO rule scans for. `todo-pr-diff` adds one line holding it."
   "TODO")
 
+(def ^{:stratum 0 :private true} todo-rule-id
+  "The TODO rule's id. Each violation it finds names this id."
+  :no-todo)
+
+(def ^{:stratum 0 :private true} todo-rule-severity
+  "The TODO rule's severity. Each violation it finds carries it, and the
+   summary counts the violation under it."
+  :low)
+
 (def ^{:stratum 0 :private true} todo-rule-category
   "The TODO rule's Dewey category. The verdict does not read a rule's
    category, so any category gives the same verdict."
@@ -101,7 +110,7 @@
 (defn- ^{:stratum 1} todo-pr-evaluation
   [enforcement]
   (let [detection (builders/content-scan-detection todo-marker)
-        rule (builders/create-rule :no-todo "No TODOs" "desc" :low todo-rule-category detection enforcement)
+        rule (builders/create-rule todo-rule-id "No TODOs" "desc" todo-rule-severity todo-rule-category detection enforcement)
         pack (builders/create-pack "test" "Test" "desc" "author" :rules [rule])]
     (external/evaluate-external-pr pack {:diff todo-pr-diff})))
 
@@ -129,7 +138,27 @@
       (is (contains? summary :medium))
       (is (contains? summary :low))
       (is (contains? summary :info))
-      (is (contains? summary :total)))))
+      (is (contains? summary :total))))
+  (testing "given a PR that breaks the TODO rule once → the summary counts one violation at the rule's severity"
+    (let [summary (:evaluation/summary (todo-pr-evaluation (builders/warn-enforcement todo-message)))]
+      (is (= 1 (get summary todo-rule-severity)))
+      (is (= 1 (:total summary))))))
+
+;; ============================================================================
+;; Finding tests
+;; ============================================================================
+(deftest ^{:stratum 2} test-violations-are-findings
+  (testing "given a PR that breaks the TODO rule → its violation names the rule, severity, message and file"
+    (let [[violation] (:evaluation/violations (todo-pr-evaluation (builders/warn-enforcement todo-message)))
+          path (:artifact/path (first (diff/parse-pr-diff todo-pr-diff)))]
+      (is (= {:rule-id       todo-rule-id
+              :severity      todo-rule-severity
+              :message       todo-message
+              :artifact-path path}
+             (select-keys violation [:rule-id :severity :message :artifact-path])))))
+  (testing "given the same PR twice → the same evaluation"
+    (let [enforcement (builders/warn-enforcement todo-message)]
+      (is (= (todo-pr-evaluation enforcement) (todo-pr-evaluation enforcement))))))
 
 ;; ============================================================================
 ;; Verdict tests
