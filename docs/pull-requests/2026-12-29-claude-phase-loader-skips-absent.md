@@ -41,7 +41,7 @@ Base branch: `main`.
 - Every absent namespace counts as optional, so a misspelt entry in `namespaces.edn` is skipped too. A lookup of a phase
   that namespace would register then fails with the unknown-phase error, and the error names the skipped namespace.
 - `ensure-phase-implementations-loaded!` returned the vector of namespaces it loaded. It now returns the map above.
-  Every caller in `interface.clj` discards the value, and no code outside the phase component calls the loader.
+  Outside the loader tests, its only callers are in `interface.clj`, and they discard the value.
 - `require-ns!` is public so a test can make a present namespace's load fail without a source file that throws.
 - A failed load still leaves nothing recorded, so the next call tries again. The existing concurrency test still pins
   that a second caller waits for the first and the namespaces load once.
