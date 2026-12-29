@@ -22,6 +22,7 @@
    [ai.miniforge.dag-executor.protocols.impl.worktree.executor :as worktree]
    [ai.miniforge.dag-executor.result :as result]
    [clojure.java.io :as io]
+   [clojure.string :as str]
    [clojure.test :refer [deftest is testing]])
   (:import
    (java.nio.file Files LinkOption)
@@ -43,6 +44,14 @@
       (is (some #(re-matches #"/home/agent:.*" %) args))
       (is (some #(re-matches #"/tmp:.*" %) args))
       (is (= ["-e" "HOME=/home/agent"] (take-last 2 args)))))
+  (testing "given Podman, which mounts its mounts.conf's /run/secrets in every container → an empty read-only
+            tmpfs over that path; Docker, which mounts none → no tmpfs under /run"
+    (doseq [[kind covered] [[:podman ["/run/secrets:ro,nosuid,nodev,noexec,size=1k"]] [:docker []]]]
+      (let [args (oci-ctr/build-runtime-fs-args (descriptor/make-descriptor {:runtime-kind kind}) "/workspace" {})]
+        (is (= covered (for [[flag value] (partition 2 1 args)
+                             :when (and (= "--tmpfs" flag) (str/starts-with? value "/run/"))]
+                         value))
+            (name kind)))))
   (testing "given the session mount → on the gate's allowlist, so not sent for review"
     (let [config (sut/with-session-mount {:workdir "/workspace"} "/tmp/sessions" "miniforge-task-1")
           r (oci-gate/security-gate-check {:runtime/capabilities #{:rootless}} "img" config
@@ -155,7 +164,7 @@
                   oci-image/container-image-digest (constantly nil)
                   ;; Acquisition resolves the digest and reads the image's
                   ;; ENV before the gate; stubbed so no runtime is run.
-                  oci-image/resolve-image-digest! (constantly (str "sha256:" (apply str (repeat 64 "a"))))
+                  oci-image/resolve-image! (constantly {:digest (str "sha256:" (apply str (repeat 64 "a")))})
                   oci-image/image-env (constantly {})
                   oci-gate/security-gate-check (fn [_ _ config & _]
                                                  (reset! gated config)

@@ -88,8 +88,8 @@
           (is (= expected (refusals {:execution/worktree-path sub :execution/task-base-refs [base]}))))
         (testing "given a governed run whose capsule checkout is src/ → each gate refused alike"
           (is (= expected (refusals (assoc (capsule-ctx sub) :execution/task-base-refs [base])))))
-        (testing "given a governed run whose capsule checkout is the repository's top and whose host worktree path, which the stale-references gate reads, is src/ → that gate refused, marked unfinished, naming src/"
-          (is (= [false :checkout-below-top true true]
+        (testing "given a governed run whose capsule checkout is the repository's top and whose host worktree path is src/ → the stale-references gate reads the capsule's checkout, not the host's"
+          (is (= [true nil false false]
                  (get (refusals (assoc (capsule-ctx dir) :execution/worktree-path sub :execution/task-base-refs [base]))
                       :stale-references))))
         (testing "given the repository's top as the checkout → the syntax gate reads the change and finds src/a.clj's error"

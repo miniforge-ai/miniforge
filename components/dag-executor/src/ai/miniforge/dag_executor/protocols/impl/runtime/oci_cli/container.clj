@@ -125,6 +125,11 @@
    provide a writable workdir scratch mount when the workdir is not already
    covered by caller mounts.
 
+   Where the runtime mounts a path of its own into every container, an
+   empty read-only tmpfs covers it (registry `:default-mounts-mask`:
+   Podman's mounts.conf default line, /run/secrets), so the capsule's
+   mounts are the ones this function and the plan name.
+
    The tmpfs option string is built by `registry/tmpfs-mount-options` from
    the runtime's `:defaults` (`:uid`, `:gid`, `:tmpfs-size`) so a future
    runtime that diverges (e.g. does not accept `uid=`/`gid=` on tmpfs) is
@@ -143,6 +148,7 @@
     (concat (mapcat (fn [path]
                       ["--tmpfs" (str path ":" opts)])
                     scratch-paths)
+            (registry/flag (descriptor/kind descriptor) :default-mounts-mask)
             ["-e" (str "HOME=" capsule-paths/home)])))
 
 ;; ============================================================================
@@ -240,6 +246,12 @@
    its value that attempt's id: what `remove-attempt-containers` finds."
   "ai.miniforge.launch-attempt")
 
+(def ^{:stratum 0} helper-attempt-label
+  "The label only the git helper's containers carry (`oci-cli.git-helper`),
+   its value their launch attempt: what the helper's removal finds, so it
+   leaves that attempt's capsule alone."
+  "ai.miniforge.git-helper-attempt")
+
 (defn ^{:stratum 0} container-git-count
   "The GIT_CONFIG_COUNT of the container's own environment: its image ENV
    and launch env as the runtime recorded them, which no process in the
@@ -271,21 +283,23 @@
 
 (defn ^{:stratum 1} remove-attempt-containers
   "Remove each container launch `attempt` made, found by its
-   `attempt-label`. A `run -d` that fails can leave the container it created,
-   since the runtime removes one whose start failed only with `--rm`. A
-   container of the same name that another attempt made has another label
-   and is left in place. The list gives full ids, and each removal names
-   one. :released? is true when the runtime lists none or removes each it
-   lists, false when the list or a removal fails."
-  [descriptor attempt]
-  (let [listed (run-runtime-timed default-release-timeout-ms descriptor
-                                  "ps" "-a" "-q" "--no-trunc"
-                                  "--filter" (str "label=" attempt-label "=" attempt))
-        ids    (remove str/blank? (str/split-lines (get listed :out "")))]
-    (result/ok {:released? (and (zero? (:exit listed))
-                                (every? #(zero? (:exit (run-runtime-timed default-release-timeout-ms
-                                                                          descriptor "rm" "-f" %)))
-                                        ids))})))
+   `attempt-label`, or by LABEL when given. A `run -d` that fails can
+   leave the container it created, since the runtime removes one whose
+   start failed only with `--rm`. A container of the same name that
+   another attempt made has another label and is left in place. The list
+   gives full ids, and each removal names one. :released? is true when
+   the runtime lists none or removes each it lists, false when the list
+   or a removal fails."
+  ([descriptor attempt] (remove-attempt-containers descriptor attempt attempt-label))
+  ([descriptor attempt label]
+   (let [listed (run-runtime-timed default-release-timeout-ms descriptor
+                                   "ps" "-a" "-q" "--no-trunc"
+                                   "--filter" (str "label=" label "=" attempt))
+         ids    (remove str/blank? (str/split-lines (get listed :out "")))]
+     (result/ok {:released? (and (zero? (:exit listed))
+                                 (every? #(zero? (:exit (run-runtime-timed default-release-timeout-ms
+                                                                           descriptor "rm" "-f" %)))
+                                         ids))}))))
 
 (defn ^{:stratum 1} container-name-for
   "The container a task's capsule runs in."

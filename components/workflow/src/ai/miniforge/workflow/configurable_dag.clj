@@ -93,13 +93,22 @@
                                  (dag-execution-failed-message)))))
 
 (defn- ^{:stratum 1} build-dag-context
+  "The DAG orchestrator's context for a configurable run: EXECUTION-CONTEXT,
+   the caller's flat options, with the run context CTX's :execution/opts and
+   :execution/input, which the DAG's tasks read their run options and
+   repository from, as a standard run's DAG context
+   (`execution-dag/dag-context`) holds them."
   [ctx execution-context callbacks]
   (let [{:keys [on-phase-start on-phase-complete]} callbacks
         pre-completed-ids (pre-completed-dag-task-ids ctx execution-context)]
     (assoc execution-context
+           :execution/opts (:execution/opts ctx)
+           :execution/input (:execution/input ctx)
            :workflow-id (:execution/id ctx)
            :execution/workflow (:execution/workflow ctx)
            :pre-completed-ids pre-completed-ids
+           :pre-completed-branches (get-in ctx [:execution/opts :pre-completed-dag-branches]
+                                           (get execution-context :pre-completed-dag-branches {}))
            :on-task-start
            (fn [task-id]
              (notify-dag-task-start on-phase-start ctx task-id))

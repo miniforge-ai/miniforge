@@ -99,13 +99,29 @@
   "Anomaly: a parent's registered branch could not be rev-parsed in
    the host repo. Usually the registry is out of sync with the repo
    (test scaffolding without the actual branches, or a registry
-   carry-over after a force-push that rewrote the branch's tip)."
+   carry-over after a force-push that rewrote the branch's tip). Its
+   message names the git the merge needs when git refused the merge's
+   options (`:git/too-old?`, `dag-merge-git/git-too-old`)."
   [parent git-result]
   {:anomaly/category :anomalies/dag-multi-parent-branch-unresolvable
-   :anomaly/message  (messages/t :dag.merge/branch-unresolvable)
+   :anomaly/message  (messages/t (if (:git/too-old? git-result)
+                                   :dag.merge/git-too-old
+                                   :dag.merge/branch-unresolvable))
    :merge/parent     parent
    :git/exit-code    (:exit git-result)
    :git/stderr       (:err git-result)})
+
+(defn ^{:stratum 0} parent-not-recorded-anomaly
+  "Anomaly: task `task-id`'s parent `parent-id` finished in an earlier
+   attempt of a resumed run, and the run's record holds no branch for it,
+   so the task has no base to fork from. A checkpoint written before
+   resumed runs recorded their tasks' branches gives this."
+  [task-id parent-id]
+  {:anomaly/category :anomalies/dag-multi-parent-branch-unresolvable
+   :anomaly/message  (messages/t :dag.merge/parent-not-recorded {:parent parent-id})
+   :task/id          task-id
+   :merge/parent     {:task/id parent-id}
+   :merge/reason     :not-recorded})
 
 (defn ^{:stratum 0} unrelated-histories-anomaly
   "Anomaly: parents share no common ancestor. v2 refuses to use

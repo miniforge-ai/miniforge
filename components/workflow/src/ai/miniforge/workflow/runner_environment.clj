@@ -618,7 +618,7 @@
    `runner-preparation/acquire-environment`, its only caller, runs
    `refuse-local-when-governed-required!` first."
   [workflow-id {:keys [repo-url branch repo-path execution-mode executor-config
-                       runtime-config resume-workspace deadline-ms event-stream run-id]}]
+                       runtime-config resume-workspace merge-parents deadline-ms event-stream run-id]}]
   (let [mode (get {:governed :governed} execution-mode :local)
         acquired
         (try+
@@ -641,7 +641,12 @@
                              ;; its child, and its worktree executor gets
                              ;; it too.
                              deadline-ms
-                             (assoc :deadline-ms deadline-ms))]
+                             (assoc :deadline-ms deadline-ms)
+                             ;; A governed DAG task's parents, which its
+                             ;; capsule merges after the clone checks out
+                             ;; the first (`task-sub-opts`).
+                             merge-parents
+                             (assoc :workspace/merge-parents merge-parents))]
             (when-let [a (check-executor-for-mode
                           executor mode
                           (when-not executor (runtime-selection-failure registry fns)))]

@@ -1,0 +1,66 @@
+# Git Helper Image
+# The image of the helper container that runs, next to a capsule, the git
+# and gh commands that use the repository credential: git, gh,
+# openssh-client and CA certificates, nothing else. It holds no checkout of
+# the agent's.
+#
+# Build: podman build -t docker.io/miniforge/git-helper:latest -f Dockerfile.git-helper .
+#   (or docker build; the name is the :git-helper entry of runtime/images.edn)
+#
+# Every download is pinned: the base image by digest (its multi-arch
+# index), each package by version, and gh by version and by the sha256 its
+# project publishes for that release file, checked before the file is used.
+# Nothing is piped into a shell. gh is the release the clojure task image
+# pins: to update it, change its version and both sums together, here and
+# in Dockerfile.task-runner-clojure. The RUN steps are POSIX sh: podman's
+# default OCI image format ignores SHELL.
+#
+# The executor checks the git version at launch (`git-version/floors`
+# :bundle-fsck): an older git fetches a bundle without checking its
+# objects.
+
+FROM docker.io/library/alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS gh
+
+# GitHub CLI: gh_<version>_checksums.txt
+ARG GH_VERSION=2.107.0
+ARG GH_SHA256_ARM64=2aa49071b5cc4665ae6f3af7d513f874fa9a648daf0aa4107f0630444ffbca1f
+ARG GH_SHA256_AMD64=3ff57ee1d323cf8ccb836f8fa4e59b9490aec0ebf596478e90f2ddd796bbb270
+ARG CURL_VERSION=8.24.0-r0
+
+RUN apk add --no-cache "curl=${CURL_VERSION}" && \
+    case "$(apk --print-arch)" in \
+      aarch64) arch=arm64; sum="$GH_SHA256_ARM64" ;; \
+      x86_64)  arch=amd64; sum="$GH_SHA256_AMD64" ;; \
+      *) echo "unsupported architecture: $(apk --print-arch)" >&2; exit 1 ;; \
+    esac && \
+    file="gh_${GH_VERSION}_linux_${arch}.tar.gz" && \
+    curl -fsSLo "/tmp/$file" "https://github.com/cli/cli/releases/download/v${GH_VERSION}/$file" && \
+    echo "$sum  /tmp/$file" | sha256sum -c - && \
+    tar -xzf "/tmp/$file" -C /tmp --no-same-owner && \
+    install -m 755 "/tmp/gh_${GH_VERSION}_linux_${arch}/bin/gh" /usr/local/bin/gh
+
+FROM docker.io/library/alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
+
+ARG GIT_VERSION=2.56.1-r0
+ARG OPENSSH_CLIENT_VERSION=10.6_p2-r0
+ARG CA_CERTIFICATES_VERSION=20261020-r0
+
+RUN apk add --no-cache \
+      "git=${GIT_VERSION}" \
+      "openssh-client-default=${OPENSSH_CLIENT_VERSION}" \
+      "ca-certificates=${CA_CERTIFICATES_VERSION}" && \
+    git --version && \
+    addgroup -S -g 10001 git-helper && \
+    adduser -S -D -H -u 10001 -G git-helper -h /tmp -s /sbin/nologin git-helper
+
+COPY --from=gh /usr/local/bin/gh /usr/local/bin/gh
+
+# The executor runs the helper as user and group 10001 (git-helper.edn
+# :uid and :gid), not the capsule's, with its own keep-alive command. The
+# account above gives that uid a passwd entry, which OpenSSH's client
+# needs to run. With no command the image only reports its git version.
+CMD ["git", "--version"]
+
+# Marks the image as a sidecar's: the acquire refuses an image with this
+# label as a task's, however it is named (`image/image-identity`).
+LABEL ai.miniforge.sidecar="git-helper"

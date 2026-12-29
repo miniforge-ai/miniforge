@@ -35,8 +35,10 @@
    [ai.miniforge.llm.interface :as llm]
    [ai.miniforge.workflow.dag-merge :as dag-merge]
    [ai.miniforge.workflow.dag-merge-anomaly :as merge-anomaly]
+   [ai.miniforge.workflow.dag-merge-capsule-anomaly :as capsule-anomaly]
    [ai.miniforge.workflow.dag-merge-git :as merge-git]
    [ai.miniforge.workflow.dag-plan :as dag-plan]
+   [ai.miniforge.workflow.dag-resume-branches :as resume-branches]
    [ai.miniforge.workflow.stop-signal :as stop-signal]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -70,6 +72,69 @@
             ;; The merge's own failure, if any, is kept for the operator.
             (cond-> stop (merge-anomaly/merge-error? merged) (assoc :merge/failure merged))
             merged)))))
+
+(defn- ^{:stratum 0} unrecorded-parent
+  "`parent-not-recorded-anomaly` for the first of task-def's deps that
+   finished in an earlier attempt (CONTEXT's :pre-completed-ids) with no
+   record the resume uses (`resume-branches/resume-records`) and no entry in the run's
+   branch registry, or nil. A dep recorded with no branch (`{}`) is
+   handled as a fresh run handles a parent with no branch."
+  [context task-def]
+  (let [registry (or (some-> (get context :dag/branch-registry) deref) (dag/create-branch-registry))
+        earlier (get context :pre-completed-ids #{})
+        recorded (resume-branches/resume-records context)]
+    (when-let [dep (some #(when (and (contains? earlier %)
+                                     (not (contains? recorded %))
+                                     (nil? (dag/lookup-branch registry %)))
+                            %)
+                         (:task/deps task-def))]
+      (merge-anomaly/parent-not-recorded-anomaly (:task/id task-def) dep))))
+
+(defn- ^{:stratum 0} governed-task?
+  "True when a task of the run in CONTEXT acquires a governed capsule: its
+   sub-workflow takes the run's `:execution-mode` from `:execution/opts`
+   (`run-environment-option-keys`), so this is the value its environment
+   is acquired by, in every path that builds a DAG context."
+  [context]
+  (= :governed (get-in context [:execution/opts :execution-mode])))
+
+(defn- ^{:stratum 0} governed-parents
+  "The base of a governed multi-parent task, whose capsule merges its
+   parents (`capsule-merge/merge-parents!`) instead of the host: dag/ok
+   with `:branch`, the first parent's, and, when more than one parent is
+   left once parents at the same commit are collapsed, `:merge-parents`,
+   each parent's branch and the commit its task pushed, in dep order.
+   Nothing is acquired when the run is stopped (`merge-stopped-anomaly`),
+   when the task asks for a merge strategy other than the capsule's
+   `:git-merge` (`strategy-unsupported-anomaly`), or when the run's branch
+   registry holds no branch and commit for a dep
+   (`parent-not-pushed-anomaly`, for the first such dep)."
+  [context task-def]
+  (let [registry (or (some-> (get context :dag/branch-registry) deref) (dag/create-branch-registry))
+        deps (vec (:task/deps task-def))
+        strategy (get task-def :task/merge-strategy :git-merge)
+        unpushed (some (fn [dep]
+                         (let [{:keys [branch commit-sha]} (dag/lookup-branch registry dep)]
+                           (when-not (and branch commit-sha) dep)))
+                       deps)]
+    (cond
+      (stop-signal/stopped? (:control-state context))
+      (merge-anomaly/merge-stopped-anomaly (:task/id task-def))
+
+      (not= :git-merge strategy)
+      (assoc (merge-anomaly/strategy-unsupported-anomaly (:task/id task-def) strategy) :merge/supported #{:git-merge})
+
+      unpushed
+      (capsule-anomaly/parent-not-pushed-anomaly (:task/id task-def) unpushed)
+
+      :else
+      (let [parents (->> (dag/resolve-multi-parent-base registry deps)
+                         :merge/parents
+                         dag/collapse-duplicate-tips
+                         :parents
+                         (mapv #(select-keys % [:branch :commit-sha])))]
+        (dag/ok (cond-> {:branch (:branch (first parents))}
+                  (next parents) (assoc :merge-parents parents)))))))
 
 (defn ^{:stratum 0} task-sub-workflow
   "Build a sub-workflow config for a single DAG task.
@@ -231,6 +296,15 @@
      `:branch` set).
    - Multi-dep (v2), merge succeeds → the merged ref produced by
      `merge-parent-branches!` (`:branch` set).
+   - A dep that finished in an earlier attempt of a resumed run and has
+     no registry entry (`unrecorded-parent`) → `:dag/merge-anomaly`,
+     whatever the task's deps and mode: its base is unknown.
+   - Multi-dep in a governed run (`governed-task?`) → no host merge:
+     `:branch` is the first parent's and `:workspace/merge-parents` lists
+     every parent with the commit its task pushed, which the task's
+     capsule merges when it is acquired (`governed-parents`). A merge
+     error there fails the acquisition (`execute-single-task`). A parent
+     with no pushed commit recorded gives `:dag/merge-anomaly`.
    - Multi-dep (v2), merge produces a typed anomaly (conflict /
      unrelated histories / branch unresolvable / strategy unsupported,
      or `:anomalies/dag-merge-stopped` for a run cancelled before or
@@ -262,9 +336,16 @@
    (task-sub-opts context nil))
   ([context task-def]
    (let [deps (vec (or (:task/deps task-def) []))
+         unrecorded (when task-def (unrecorded-parent context task-def))
          base-result (cond
                        (nil? task-def)
                        nil
+
+                       unrecorded
+                       unrecorded
+
+                       (and (dag/multi-parent? deps) (governed-task? context))
+                       (governed-parents context task-def)
 
                        (dag/multi-parent? deps)
                        (merge-parents context task-def)
@@ -277,6 +358,8 @@
                        (dag/ok {:branch (resolve-task-base-branch context task-def)}))
          resolved-branch (when (and base-result (dag/ok? base-result))
                            (:branch (:data base-result)))
+         merge-parents (when (and base-result (dag/ok? base-result))
+                         (:merge-parents (:data base-result)))
          ;; The PR base is the dep's PUSHED branch (a chained task stacks on
          ;; the parent's published mf/... branch), NOT the local worktree
          ;; fork point above. Root tasks resolve to the spec branch → base
@@ -318,5 +401,6 @@
        repo-path       (assoc :repo-path repo-path)
        input-repo-url  (assoc :repo-url input-repo-url)
        resolved-branch (assoc :branch resolved-branch)
+       merge-parents   (assoc :workspace/merge-parents merge-parents)
        pr-base-branch  (assoc :release/base-branch pr-base-branch)
        merge-anomaly  (assoc :dag/merge-anomaly merge-anomaly)))))

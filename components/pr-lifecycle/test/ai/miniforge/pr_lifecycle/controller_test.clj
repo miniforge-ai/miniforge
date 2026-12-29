@@ -628,6 +628,37 @@
        (swap! ctrl merge overrides))
      ctrl)))
 
+(deftest ^{:stratum 1} test-the-controller-keeps-the-head-it-pushed-on-record
+  (doseq [[given step merged expected]
+          [["a CI fix that pushed c1" #(controller/handle-ci-failure! % "logs") nil "c1"]
+           ["a review fix that pushed c1" #(controller/handle-review-feedback! % [{:body "Fix"}]) nil "c1"]
+           ["a rebase that pushed r1" controller/attempt-merge! (dag/ok {:merged? false :rebased? true :new-sha "r1"}) "r1"]
+           ["a conflict resolution that pushed p1" controller/attempt-merge!
+            (dag/ok {:pushed? true :pushed-sha "p1" :resolved? true :iterations 1}) "p1"]
+           ["a rebase that pushed w1 and left the worktree behind" controller/attempt-merge!
+            (dag/err :worktree-behind "behind" {:new-sha "w1"}) "w1"]
+           ["a CI fix that failed" #(controller/handle-ci-failure! % "logs") nil "abc"]
+           ["a rebase that failed" controller/attempt-merge! (dag/err :rebase-failed "no") "abc"]
+           ["a resolution with no pushed commit" controller/attempt-merge! (dag/ok {:resolved? true}) "abc"]
+           ["a push whose outcome is unknown" controller/attempt-merge!
+            (dag/err :push-failed "timed out" {:new-sha "u1" :outcome-unknown? true}) "abc"]]]
+    (testing (str "given " given " → the next fix is given a record with " expected " as its head")
+      (let [heads   (atom [])
+            results (atom (if (re-find #"failed" given) [(fix-failure :fix-gates-failed)] []))
+            fixed   (fn [_task pr & _]
+                      (swap! heads conj (:pr/head-sha pr))
+                      (let [[r] @results] (swap! results (comp vec rest)) (or r (fix-success {:commit-sha "c1"}))))
+            ctrl    (controller/create-controller "dag" "run" "task" test-task
+                                                  :worktree-path "/tmp" :max-fix-iterations 5)]
+        (swap! ctrl assoc :status :monitoring-review :pr (pr-info))
+        (with-redefs [fix/fix-ci-failure fixed
+                      fix/fix-review-feedback fixed
+                      merge/attempt-merge (constantly merged)]
+          (step ctrl)
+          (is (= expected (get-in @ctrl [:pr :pr/head-sha])) "the record after the first step")
+          (controller/handle-ci-failure! ctrl "logs"))
+        (is (= expected (peek @heads)) "the record the next fix is given")))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 ;; fail-controller!
