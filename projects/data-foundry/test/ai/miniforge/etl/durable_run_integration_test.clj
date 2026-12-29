@@ -26,10 +26,14 @@
    [ai.miniforge.etl.messages :as msg]
    [ai.miniforge.etl.recover-fixtures :as fx]
    [ai.miniforge.etl.runner :as runner]
+   [ai.miniforge.etl.runs :as runs]
    [ai.miniforge.pipeline-run-store.interface :as run-store]
    [ai.miniforge.schema.interface :as schema]
    [clojure.java.io :as io]
-   [clojure.test :refer [deftest is testing use-fixtures]]))
+   [clojure.test :refer [deftest is testing use-fixtures]])
+  (:import
+   [java.nio.file Files]
+   [java.nio.file.attribute FileAttribute]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -40,6 +44,26 @@
 (def ^{:stratum 0} ^:private archive
   "The file that the pack's archive stage writes to."
   "archive.edn")
+
+(def ^{:stratum 0} ^:private pipeline-file
+  "The pack's pipeline file, as `fx/run-pack!` names it."
+  "pipeline.edn")
+
+(def ^{:stratum 0} ^:private env-file
+  "The pack's environment file, as `fx/run-pack!` names it."
+  "env.edn")
+
+(def ^{:stratum 0} ^:private cursors-directory
+  "The directory, beside a pipeline's file, that keeps its watermark."
+  ".cursors")
+
+(def ^{:stratum 0} ^:private link-directory
+  "A directory that holds a link to the pack's pipeline file."
+  "linked")
+
+(def ^{:stratum 0} ^:private runs-directory
+  "The directory, beside a pipeline's file, that keeps its runs."
+  ".runs")
 
 (def ^{:stratum 0} ^:private stage-count
   "How many stages the pack has."
@@ -73,6 +97,15 @@
 (defn- ^{:stratum 0} status [result]
   (get-in result [:pipeline-run :pipeline-run/status]))
 
+(defn- ^{:stratum 0} preceded-once
+  "`f`, made to call `before` first, the first time it is called."
+  [f before]
+  (let [first-call? (atom true)]
+    (fn [& args]
+      (when (compare-and-set! first-call? true false)
+        (before))
+      (apply f args))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} run-with [context]
@@ -89,6 +122,20 @@
    shows."
   []
   (run! (comp io/delete-file in-dir) [main-file archive]))
+
+(defn- ^{:stratum 1} path-key
+  "A request key as a pack had it before its key was its two files' paths:
+   the pipeline's path as written. It is not the key of the tests' pack."
+  []
+  (str (in-dir pipeline-file)))
+
+(defn- ^{:stratum 1} link-to-pipeline!
+  "Make a link to the pack's pipeline file in `link-directory`, and return
+   the link's path."
+  []
+  (let [link (io/file (in-dir link-directory) pipeline-file)]
+    (io/make-parents link)
+    (str (Files/createSymbolicLink (.toPath link) (.toPath (in-dir pipeline-file)) (make-array FileAttribute 0)))))
 
 (defn- ^{:stratum 1} die-while-keeping!
   "Run the pack with `context` in a process that dies once every stage has
@@ -115,7 +162,7 @@
         refused  (run-with {})
         resumed  (run-with resume)
         rewrote  (written)
-        next-run (run-with resume)]
+        again    (run-with resume)]
     (testing "given a run whose process died → a plain run is refused, told the run's id, and runs no stage"
       (is (= :store/run-unfinished (reason refused)))
       (is (= (msg/t :run/unfinished {:run (fx/run-id-of resumed)}) (:error refused)))
@@ -125,11 +172,11 @@
       (is (= stage-count (:run/resumed-stages resumed)))
       (is (= [nil nil] rewrote))
       (is (.exists (io/file (:outcomes/path resumed))))
-      (is (.exists (io/file fx/*dir* ".cursors" "pipeline.edn"))))
-    (testing "given a run that has ended → the next run is a new one, though it asks to resume"
-      (is (schema/succeeded? next-run) (pr-str (:error next-run)))
-      (is (not (contains? next-run :run/resumed-stages)))
-      (is (not= (fx/run-id-of resumed) (fx/run-id-of next-run))))))
+      (is (.exists (io/file fx/*dir* cursors-directory pipeline-file))))
+    (testing "given a run that has ended, and :resume again → refused, with nothing to go on with, and no stage runs"
+      (is (= (msg/t :run/nothing-unfinished) (:error again)))
+      (is (nil? (:pipeline-run again)))
+      (is (= [nil nil] (written))))))
 
 (deftest ^{:stratum 2} test-a-run-that-is-given-up-runs-every-stage-again
   (testing "given a run whose process died, and :replace → another run, which runs every stage"
@@ -141,7 +188,7 @@
       (is (= [fx/records fx/records] (written))))))
 
 (deftest ^{:stratum 2} test-a-run-whose-watermark-was-not-written-is-resumed
-  (let [blocked (in-dir ".cursors")
+  (let [blocked (in-dir cursors-directory)
         _       (spit blocked "a file where a directory belongs")
         unkept  (run-with {})
         _       (io/delete-file blocked)
@@ -155,7 +202,7 @@
 
 (deftest ^{:stratum 2} test-a-run-its-journal-cannot-follow-leaves-nothing-and-is-resumed
   (let [halted  (with-redefs [run-store/end-attempt! (constantly store-failure)] (run-with {}))
-        left    [(:outcomes/path halted) (.exists (in-dir ".cursors"))]
+        left    [(:outcomes/path halted) (.exists (in-dir cursors-directory))]
         resumed (run-with resume)]
     (testing "given a store that cannot record a stage's end → the run is not over, and leaves no outcomes or cursors"
       (is (= [false true store-failure] ((juxt schema/succeeded? :run/unfinished? :journal/anomaly) halted)))
@@ -185,14 +232,44 @@
       (is (nil? (:pipeline-run resumed)))
       (is (= [nil nil] (written))))))
 
+(deftest ^{:stratum 2} test-a-recovery-kept-under-another-key-is-resumed-by-naming-its-earlier-run
+  (let [earlier (fx/run-id-of (fx/run-pack! fx/*dir* nil {:request/key (path-key)}))
+        recover {:outcomes/recover earlier}
+        _       (die-while-keeping! recover)
+        _       (unpublish!)
+        unnamed (run-with resume)
+        left    (written)
+        named   (run-with (merge resume recover))]
+    (testing "given a recovery of a run admitted under another key, resumed without naming that run → refused, and no stage runs"
+      (is (= (msg/t :run/nothing-unfinished) (:error unnamed)))
+      (is (nil? (:pipeline-run unnamed)))
+      (is (= [nil nil] left)))
+    (testing "given the earlier run named again → the recovery goes on from it, and no stage runs again"
+      (is (schema/succeeded? named) (pr-str (:error named)))
+      (is (= earlier (get-in named [:pipeline-run :pipeline-run/recovers])))
+      (is (= stage-count (:run/resumed-stages named))))))
+
+(deftest ^{:stratum 2} test-a-run-reads-its-watermark-once-it-owns-the-run
+  (testing "given another run that ends between this run's start and its ownership → this run goes on from that run's watermark"
+    (let [own!  (preceded-once runs/own! (partial run-with {}))
+          later (with-redefs [runs/own! own!] (run-with {}))]
+      (is (schema/succeeded? later) (pr-str (:error later)))
+      (is (empty? (get-in later [:pipeline-run :pipeline-run/record-outcomes])))
+      (is (= [fx/records fx/records] (written))))))
+
 (deftest ^{:stratum 2} test-a-pack-and-an-environment-name-one-run
   (let [_         (die-while-keeping! {})
-        pipeline  (str (io/file fx/*dir* "." "pipeline.edn"))
+        pipeline  (str (io/file fx/*dir* "." pipeline-file))
         other     (fx/write-edn! (in-dir "other.edn") (fx/env fx/*dir* archive))
-        respelt   (runner/run-pack pipeline (str (in-dir "env.edn")) {})
+        env       (str (in-dir env-file))
+        respelt   (runner/run-pack pipeline env {})
+        linked    (runner/run-pack (link-to-pipeline!) env {})
         elsewhere (runner/run-pack pipeline other {})]
     (testing "given the pack's path written another way → the same run, which is still unfinished"
       (is (= :store/run-unfinished (reason respelt))))
+    (testing "given the pipeline's file reached through a link in another directory → the same run, kept beside the file"
+      (is (= :store/run-unfinished (reason linked)))
+      (is (not (.exists (io/file (in-dir link-directory) runs-directory)))))
     (testing "given the same pipeline with another environment file → another run, which the unfinished one does not stop"
       (is (not= :store/run-unfinished (reason elsewhere)))
       (is (some? (status elsewhere))))))
