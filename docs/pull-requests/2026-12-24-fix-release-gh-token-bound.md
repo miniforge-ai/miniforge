@@ -389,6 +389,27 @@ Copilot's review of d75d346dad:
    `GH_REPO` and `GH_HOST` again.
 7. Thread 5068732808: `url-repository` accepts `_` in the owner.
 
+Copilot's review of 320692788a:
+
+1. Threads 5073163517, 5073163601, 5073163724, 5073163775 and
+   5073163888 are handled in a separate change.
+2. Thread 5073163662: `shell/shell-unless-interrupted`, which `exec!`
+   and the other local git calls in `git.clj` run through, passes an
+   empty `:extra-env` unless the call gives one, so an `:extra-env`
+   bound in `babashka.process/*defaults*` adds nothing.
+3. Thread 5073163820: when `gh pr create` reports an existing PR, a
+   pinned release with a known branch finds it with the open-PR lookup
+   by head, base and head repository (`open-pr-lookup`), as a numeric
+   branch already did. The `gh pr view` selector is removed.
+4. Thread 5073163951: `gh-cli-token` returns nil when gh printed more
+   after its first output line, instead of that first line.
+5. Thread 5073164000: the `:target-repository` comparison uses
+   `String/equalsIgnoreCase`, which folds case character by character
+   in no locale.
+6. Thread 5073164053: the interrupted-push test's stub answers every
+   call with an empty success and sets the interrupt only on the push or
+   on `gh pr create`.
+
 ### Merge with main
 
 The merge of main 4cd53933f7 took in #3449 and #3519, which look a PR
@@ -409,9 +430,15 @@ The merge of main 752119ad97 took in #3569, which moved
 the `git-env` component. `run-bounded`'s docstring keeps this branch's
 `:ignore-defaults-env?` and names `git-env/repository-env-vars`.
 
+The merge of main 37111f655d took in #3591's cljfmt formatting. In
+`publisher.clj`, `check-gh-auth!` in `git.clj` and the PR checks in
+`pipeline.clj`, this branch's lines keep main's indentation: the
+catalog's `:target-repository`, the `--hostname` argument and the
+`elsewhere` check. The merge of main 46ffd07f0e had no conflicts.
+
 ### Size
 
-`bb pr-budget` counts 1915 reportable lines against main 752119ad97,
+`bb pr-budget` counts 1947 reportable lines against main 46ffd07f0e,
 over its 600 line limit. The PR counted 529 before the reviews of
 50d28a1ed9 and e5dee03706, 890 before the review of 3f45be3abd, 1518
 before the merge with main 4cd53933f7, and 1757 before the review of
@@ -428,8 +455,10 @@ in `gh_repository_pin_test.clj`; 7 in `git.clj`; and one fewer in
 commands adds 3, and the two `core.clj` docstrings that name where a
 host `gh pr` command gets GH_REPO add 9. The review of d75d346dad adds
 155, 98 of them tests, and the merge with main 752119ad97 adds 3.
+The review of 320692788a adds 32, and the merges with main 37111f655d
+and 46ffd07f0e add none.
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 1144 lines fix review findings in this PR's change; 230 come from merges with main.
+MINIFORGE_PR_BUDGET_OVERRIDE: 1176 lines fix review findings in this PR's change; 230 come from merges with main.
 
 ## Testing Plan
 
@@ -666,6 +695,26 @@ Run with a temporary `MINIFORGE_HOME`:
     sandbox target allowed; a recorded PR elsewhere reused; the
     repository compared with case; the record checked in the sandbox
     too. Each must be caught.
+31. For Copilot's review of 320692788a: in `shell-test`,
+    `test-an-extra-env-bound-in-the-process-defaults-is-ignored-by-shell-unless-interrupted`
+    (new). `git-process-defaults-integration-test` also reads `HEAD`
+    through `git/exec!` while `*defaults*` binds `GIT_DIR` to another
+    repository, and gets the worktree's commit. In
+    `gh-repository-pin-test`: on a release stacked on `feat/parent`, gh
+    lists the open PRs with `-R <origin's repository> --head feat/x
+    --base feat/parent`, the PR taken is the one whose head is in the
+    push URL's repository, and no `gh pr view` runs; the target
+    `GITHUB.COM/ME/R` matches origin's `github.com/me/r` under a tr-TR
+    default locale. In `profile-test`,
+    `test-a-gh-token-with-a-line-break-is-no-token` (new). In
+    `git-test`, the interrupted-push stub answers the preflight reads
+    and sets the interrupt only on the push or on `gh pr create`.
+32. Source mutants for item 31, each run and restored:
+    `shell-unless-interrupted` keeping the defaults' `:extra-env`; a
+    pinned release reusing a PR through the `gh pr view` selector; a
+    gh token followed by more output accepted; the target compared
+    with `lower-case` in the default locale; the push's stop data
+    dropped from its failure. Each must be caught.
 
 Results: the two namespaces ran 19 tests and 39 assertions, with 0
 failures and 0 errors. The new test takes under 1 ms. The source mutant
@@ -862,6 +911,17 @@ take 24 ms or less; the project test, which runs real git, took 392 ms
 in the component and moved. clj-kondo: 0 errors, 0 warnings.
 `bb lint:stratum-files` passes on the changed files; it moved
 `retry-plan` to stratum 2, since it now calls `url-host`.
+
+For the review of 320692788a (items 31 and 32), 42 namespaces ran 632
+tests and 2754 assertions on the merge with main 46ffd07f0e, with 0
+failures and 0 errors: those of the review of d75d346dad, with
+`shell-test` at 9, and config's `profile-test` 18. All five mutants of
+item 32 were caught and restored: `:extra-env` kept, 2 failures; the
+`gh pr view` selector, 5 failures and 2 errors; the extra line
+accepted, 2; the default-locale compare, 2; the stop data dropped, 4.
+The new unit tests take 23 ms or less; `git-process-defaults-integration-test`,
+a project test, took 748 ms. clj-kondo: 0 errors, 0 warnings, and
+cljfmt reports every changed file formatted.
 
 ## Deployment Plan
 
