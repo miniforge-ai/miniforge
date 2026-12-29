@@ -23,6 +23,7 @@
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.workflow.dag-orchestrator :as dag-orch]
    [ai.miniforge.workflow.merge-parent-fixtures :refer [commit-file! define-hook! run-git!]]
+   [ai.miniforge.workflow.messages :as messages]
    [babashka.fs :as fs]
    [clojure.test :refer [deftest is testing use-fixtures]]))
 
@@ -93,7 +94,7 @@
       (is (not (fs/exists? (marker)))))))
 
 (deftest ^{:stratum 2} test-a-hook-defined-during-resolution-stops-its-commit
-  (testing "given a conflict whose resolution also defines a hook → the resolution is not committed, the reason is :config-hooks, and the hook does not run"
+  (testing "given a conflict whose resolution also defines a hook → the resolution is not committed, the reason is :config-hooks with the refusal's message and keys, and the hook does not run"
     (parent-branch! "task-a" "src/conflict.txt" "from a\n")
     (parent-branch! "task-b" "src/conflict.txt" "from b\n")
     (let [edit   (fn [worktree _conflict _iteration]
@@ -106,6 +107,9 @@
                   two-parent-task)]
       (is (= [:anomalies/dag-multi-parent-unresolvable :config-hooks]
              [(:anomaly/category result) (:resolution/reason result)]))
+      (is (= ["hook.mark.command" "hook.mark.event"] (:merge/hook-keys result)))
+      (is (= (messages/t :dag.merge/config-hooks {:step "add" :keys "hook.mark.command, hook.mark.event"})
+             (:anomaly/message result)))
       (is (= "" (merge-refs)))
       (is (not (fs/exists? (marker)))))))
 

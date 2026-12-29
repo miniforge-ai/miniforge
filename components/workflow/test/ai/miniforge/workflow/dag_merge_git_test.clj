@@ -89,7 +89,7 @@
   (let [checked (atom [])
         started (atom nil)
         env     (atom nil)]
-    (with-redefs [release/config-hooks-failure (fn [dir git-args] (swap! checked conj [dir git-args]) check)
+    (with-redefs [release/config-hooks-failure (fn [dir git-args _limit-ms] (swap! checked conj [dir git-args]) check)
                   shell/sh                     (fn [& argv]
                                                  (let [[git opts] (split-with string? argv)]
                                                    (reset! started (vec git))
@@ -121,6 +121,23 @@
         (merge-git/run-git "." "--version")))
     @seen))
 
+(deftest ^{:stratum 1} test-the-config-check-ends-by-the-deadline
+  (testing "given 5000 ms left → the check's listing is limited to 5000 ms"
+    (let [limit (atom nil)]
+      (with-redefs [clock/now-ms                 (constantly now-ms)
+                    release/config-hooks-failure (fn [_ _ limit-ms] (reset! limit limit-ms) nil)
+                    subprocess/run-bounded       (constantly {:outcome :exited :exit 0 :out "" :err ""})]
+        (binding [merge-git/*deadline-ms* (+ now-ms 5000)]
+          (merge-git/run-git "/repo" "merge" "abc")))
+      (is (= 5000 @limit))))
+  (testing "given a check that fails once the deadline has passed → the deadline's result, not a refusal"
+    (let [clock (atom now-ms)]
+      (with-redefs [clock/now-ms                 #(deref clock)
+                    release/config-hooks-failure (fn [_ _ _] (swap! clock + 5000) {:success? false :error "timed out"})]
+        (binding [merge-git/*deadline-ms* (+ now-ms 5000)]
+          (is (= {:exit -1 :out "" :err (messages/t :dag.merge/git-deadline-passed)}
+                 (merge-git/run-git "/repo" "merge" "abc"))))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-merge-git-leaves-time-for-each-wait-of-its-stop
@@ -136,6 +153,16 @@
       (is (= {"PATH" "/usr/bin"} (:env (run-git-with nil ["merge" "abc"])))))
     (testing "given the same under the run's deadline → the bounded git starts without both"
       (is (= {"PATH" "/usr/bin"} (:env (run-bounded-opts 60000)))))))
+
+(deftest ^{:stratum 2} test-a-step-after-the-deadline-starts-neither-the-check-nor-git
+  (testing "given the run's deadline passed and a config that sets hook keys → no config check, no git, the deadline's result"
+    (with-redefs [clock/now-ms (constantly now-ms)]
+      (binding [merge-git/*deadline-ms* now-ms]
+        (is (= {:result  {:exit -1 :out "" :err (messages/t :dag.merge/git-deadline-passed)}
+                :checked []
+                :started nil
+                :env     nil}
+               (run-git-with hooks-found ["merge" "abc"])))))))
 
 (deftest ^{:stratum 2} test-merge-git-starts-no-auto-maintenance
   (testing "given any step → git runs with the hooks directory off and auto maintenance and gc off"

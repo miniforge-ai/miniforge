@@ -92,6 +92,14 @@
       (get context :execution/worktree-path)
       (System/getProperty "user.dir")))
 
+(defn ^{:stratum 0} deadline-passed
+  "The result of a step not started because DEADLINE-MS has passed: exit
+   -1 and `:dag.merge/git-deadline-passed`. Nil without a deadline or
+   before it."
+  [deadline-ms]
+  (when (and deadline-ms (<= deadline-ms (clock/now-ms)))
+    {:exit -1 :out "" :err (messages/t :dag.merge/git-deadline-passed)}))
+
 (defn ^{:stratum 0} step-of
   "The git step ARGS run: the subcommand, and for `worktree` the one after
    it."
@@ -106,14 +114,18 @@
    (`release/config-hooks-failure`, the check `push-commit!` makes).
    Otherwise the step's result without running it: exit -1, the check's
    message as :err, and :config-refusal with the step and the hook keys
-   the config sets, each once, none when git could not list that config."
+   the config sets, each once, none when git could not list that config.
+   Under `*deadline-ms*` the check runs at most until the deadline, and a
+   check that fails once it has passed gives `deadline-passed`."
   [cwd args]
   (when-let [step (let [step (step-of args)] (when-not (hook-free-steps step) step))]
-    (when-let [failure (release/config-hooks-failure (str cwd) pr-lifecycle/hooks-disabled-git-args)]
-      {:exit           -1
-       :out            ""
-       :err            (:error failure)
-       :config-refusal {:step (str/join " " step) :hook-keys (vec (distinct (get failure :config/hook-keys)))}})))
+    (when-let [failure (release/config-hooks-failure (str cwd) pr-lifecycle/hooks-disabled-git-args
+                                                     (some-> *deadline-ms* (- (clock/now-ms))))]
+      (or (deadline-passed *deadline-ms*)
+          {:exit           -1
+           :out            ""
+           :err            (:error failure)
+           :config-refusal {:step (str/join " " step) :hook-keys (vec (distinct (get failure :config/hook-keys)))}}))))
 
 (defn- ^{:stratum 1} run-git-by
   "Git in `cwd` with `args` and the environment ENV, stopped by
@@ -154,10 +166,12 @@
    `{:exit :out :err}` matching `clojure.java.shell/sh`. Defensive against
    shell exceptions so callers can branch on `:exit` rather than wrapping
    in try/catch. With `*deadline-ms*` bound, git is stopped at that
-   deadline, and ARGS are git's arguments only: no `clojure.java.shell/sh`
-   option such as `:in`."
+   deadline, and once it has passed neither the check nor git starts
+   (`deadline-passed`). ARGS are then git's arguments only: no
+   `clojure.java.shell/sh` option such as `:in`."
   [cwd & args]
-  (or (config-refusal cwd args)
+  (or (deadline-passed *deadline-ms*)
+      (config-refusal cwd args)
       (let [args (concat pr-lifecycle/hooks-disabled-git-args maintenance-off-args args)]
         (try
           (let [env (release/local-git-env)]
