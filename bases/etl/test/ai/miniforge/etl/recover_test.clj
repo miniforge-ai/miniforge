@@ -19,8 +19,10 @@
   "A recovery that names a run it cannot go on from is refused, through
    `runner/run-pack` on the pack of `recover-fixtures`."
   (:require
+   [ai.miniforge.etl.inputs :as inputs]
    [ai.miniforge.etl.messages :as msg]
    [ai.miniforge.etl.recover-fixtures :as fx]
+   [ai.miniforge.etl.runner :as runner]
    [ai.miniforge.schema.interface :as schema]
    [clojure.edn :as edn]
    [clojure.java.io :as io]
@@ -57,6 +59,16 @@
       (is (= (msg/t :run/recover-another-run {:path (str file) :run asked :found found}) (:error result)))
       (is (nil? (:pipeline-run result)))
       (is (nil? (fx/read-edn fx/*dir* "archive.edn"))))))
+
+(deftest ^{:stratum 0} test-an-unknown-connector-type-is-reported-before-the-earlier-run
+  (testing "given an unknown connector type and a recovery from a run that left no file → the failure of the inputs"
+    (let [unknown  (assoc-in (fx/env fx/*dir* nil) [:env/connectors :conn/main :connector/type] fx/unknown-type)
+          pipeline (fx/write-edn! (io/file fx/*dir* "pipeline.edn") fx/pipeline)
+          env      (fx/write-edn! (io/file fx/*dir* "env.edn") unknown)
+          result   (runner/run-pack pipeline env {:outcomes/recover (random-uuid)})]
+      (is (schema/failed? result))
+      (is (nil? (:pipeline-run result)))
+      (is (= (:error (inputs/load-inputs pipeline env)) (:error result))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

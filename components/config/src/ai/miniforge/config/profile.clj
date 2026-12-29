@@ -26,7 +26,7 @@
    1. MINIFORGE_GIT_TOKEN env (universal override)
    2. Profile token for the requested host kind
    3. Provider-specific env var (GH_TOKEN, GITLAB_TOKEN)
-   4. CLI fallback (gh auth token)
+   4. CLI fallback (gh auth token --hostname github.com)
 
    Layer 0: Schema and path
    Layer 1: Load and validate
@@ -68,10 +68,51 @@
      :errors errors}))
 
 ;; Token resolution
+(defn- ^{:stratum 0} env-value
+  "The environment variable NAME, or nil. A function so tests can stand
+   one in."
+  [name]
+  (System/getenv name))
+
+(def ^{:stratum 0} ^:private gh-token-argv
+  "github.com's token from the gh CLI. Without --hostname gh prints the
+   token of its default host, which can be an Enterprise host."
+  ["gh" "auth" "token" "--hostname" "github.com"])
+
 (def ^{:stratum 0} ^:private gh-token-timeout-ms
   "Ceiling on `gh auth token`. A gh that stalls (a keyring prompt, a hung
    credential store) must not block every token lookup behind it."
   10000)
+
+(def ^{:stratum 0} ^:private gh-token-max-chars
+  "Most characters `gh auth token` may print, its line break included.
+   GitHub's tokens are far shorter; more is not a token."
+  4096)
+
+(defn- ^{:stratum 0} read-first-line
+  "[LINE MORE?]: LINE is what READER gives up to and with its first LF, or
+   up to its end, and nil once more than MAX-CHARS come before either.
+   MORE? is true when READER gives anything after that LF: past the LF it
+   reads one more character, waiting for it or for READER's end."
+  [^java.io.Reader reader max-chars]
+  (let [sb (StringBuilder.)]
+    (loop []
+      (let [c (.read reader)]
+        (cond
+          (neg? c)                     [(str sb) false]
+          (>= (.length sb) max-chars) [nil false]
+          (= 10 c)                     [(str (.append sb (char c))) (not (neg? (.read reader)))]
+          :else                        (do (.append sb (char c)) (recur)))))))
+
+(defn- ^{:stratum 0} output-token
+  "The token in `read-first-line`'s [LINE MORE?] when nothing came after
+   LINE: LINE without one final LF, trimmed, when no CR, LF or NUL is
+   left in it. nil otherwise, and for a nil LINE: a token ending in CR
+   would otherwise read as a CRLF line, shortened."
+  [[line more?]]
+  (let [token (some-> line (str/replace #"\n\z" ""))]
+    (when-not (or (nil? token) more? (re-find #"[\r\n\x00]" token))
+      (not-empty (str/trim token)))))
 
 (defn- ^{:stratum 0} destroy-process-tree!
   "Kill `p` and every process it started, leaf first, as the llm and
@@ -87,28 +128,34 @@
 
 (defn- ^{:stratum 1} gh-cli-token
   "Attempt to get a GitHub token from the gh CLI (`cmd`, by default
-   `gh auth token`). Returns the token; nil when gh fails or gives none;
+   `gh-token-argv`). Returns the token; nil when gh fails or gives none;
    :timeout when gh has not exited and printed it within `timeout-ms`; or
    :interrupted when the calling thread is interrupted, with its interrupt
-   flag set again. A reader thread takes gh's first output line under the
-   same deadline, read only once gh exits 0, so a child that keeps stdout
-   open after gh exits cannot hold the read. However it ends, gh and every
-   process it started (a credential helper, or the real gh behind a
-   wrapper) are killed."
-  ([] (gh-cli-token ["gh" "auth" "token"] gh-token-timeout-ms))
+   flag set again. The token is gh's first line: a reader thread takes
+   gh's output up to its first LF, at most `gh-token-max-chars`, then
+   looks for anything after it, read only once gh exits 0. Any further
+   output gh's own process writes before it exits refuses the token, as
+   does a CR, LF or NUL left in it (`output-token`): nil. Output a child
+   of gh writes after gh exits may not be read. The read is bounded by
+   the same deadline in every case: a child that keeps stdout open past
+   it gives :timeout. However it ends,
+   gh and every process it started (a credential helper, or the real gh
+   behind a wrapper) are killed."
+  ([] (gh-cli-token gh-token-argv gh-token-timeout-ms))
   ([cmd timeout-ms]
    (try
      (let [p        (.start (doto (ProcessBuilder. ^java.util.List cmd)
                               (.redirectError java.lang.ProcessBuilder$Redirect/DISCARD)))
            deadline (+ (System/nanoTime) (* timeout-ms 1000000))
-           line     (future (.readLine (io/reader (.getInputStream p))))]
+           reader   (io/reader (.getInputStream p))
+           line     (future (read-first-line reader gh-token-max-chars))]
        (try
          (cond
            (not (.waitFor p timeout-ms java.util.concurrent.TimeUnit/MILLISECONDS)) :timeout
            (not (zero? (.exitValue p))) nil
-           :else (let [token (deref line (max 0 (quot (- deadline (System/nanoTime)) 1000000))
-                                    ::timeout)]
-                   (if (= ::timeout token) :timeout (some-> token str/trim not-empty))))
+           :else (let [out (deref line (max 0 (quot (- deadline (System/nanoTime)) 1000000))
+                                  ::timeout)]
+                   (if (= ::timeout out) :timeout (output-token out))))
          (catch InterruptedException _
            (.interrupt (Thread/currentThread))
            :interrupted)
@@ -145,15 +192,16 @@
    - host-kind: :github, :gitlab, :bitbucket, or :custom
    - opts: optional map with :profile (pre-loaded profile map)
 
+   The profile is read only when MINIFORGE_GIT_TOKEN is unset.
+
    Returns: token string or nil."
   [host-kind & [{:keys [profile]}]]
-  (let [profile (or profile (load-profile))]
-    (or (System/getenv "MINIFORGE_GIT_TOKEN")
-        (get-in profile [:tokens host-kind])
-        (case host-kind
-          :gitlab  (System/getenv "GITLAB_TOKEN")
-          ;; :timeout and :interrupted are no token; an interrupt stays
-          ;; set on the thread, so the caller's next wait stops too.
-          :github  (or (System/getenv "GH_TOKEN") (let [t (gh-cli-token)] (when (string? t) t)))
-          ;; bitbucket, custom — no additional fallback
-          nil))))
+  (or (env-value "MINIFORGE_GIT_TOKEN")
+      (get-in (or profile (load-profile)) [:tokens host-kind])
+      (case host-kind
+        :gitlab  (env-value "GITLAB_TOKEN")
+        ;; :timeout and :interrupted are no token; an interrupt stays
+        ;; set on the thread, so the caller's next wait stops too.
+        :github  (or (env-value "GH_TOKEN") (let [t (gh-cli-token)] (when (string? t) t)))
+        ;; bitbucket, custom — no additional fallback
+        nil)))

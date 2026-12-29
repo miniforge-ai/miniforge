@@ -36,13 +36,11 @@ Make miniforge capable of running miniforge without paying for
 | blocker | ● | dogfood-resilience | `workflow-resume-restore-failure-escalates.spec.edn` — Workflow resume — a failed local workspace restore stops the run instead of continuing without an environment | correctness+tokenconservation+dogfoodenabler |
 | blocker | ● | dogfood-resilience | `worktree-persistence-scratch-branch.spec.edn` — Persist worktrees outside /tmp + scratch-branch commits on every write | dogfoodenabler |
 | high | ● | dogfood-resilience | `already-done-claims-run-named-tests.spec.edn` — Already-done claims name a test per acceptance criterion, and verify runs exactly those tests | correctness+dogfoodenabler |
-| high | ● | dogfood-resilience | `observe-own-prs.spec.edn` — The observe phase's PR monitor acts only on the PRs its run opened | correctness+safety |
 | high | ● | dogfood-resilience | `pedestal-interceptor-chain.spec.edn` — Pedestal-style interceptor chain for phase lifecycle | correctness+dogfoodenabler |
 | high | ● | dogfood-resilience | `phase-transition-graph-validator.spec.edn` — Phase transition graph validator — static checks over phase EDN configs | correctness+observation+dogfoodenabler |
 | high | ● | dogfood-resilience | `planner-convergence-and-artifact-submission.spec.edn` — Planner convergence — cached web tools, planner diagnostics, plan.edn tests | correctness+observation+tokenconservation+dogfoodenabler |
 | high | ● | dogfood-resilience | `tech-registry-doctor-repo-scoped-bootstrap.spec.edn` — Tech-registry-driven runtime bootstrap — repo-scoped, print-don't-install | correctness+ux+dogfoodenabler |
 | high | ● | dogfood-resilience | `workflow-dependency-declarations.spec.edn` — Workflow dependency declarations — supervisor sequencing + DAG dependencies | dogfoodenabler |
-| medium | ● | dogfood-resilience | `doctor-git-option-and-ripgrep.spec.edn` — mf doctor names a git without --no-lazy-fetch and a missing ripgrep | observation+tokenconservation+dogfoodenabler |
 | blocker | ○ | dogfood-resilience | `workflow-phase-checkpoint-and-resume.spec.edn` — Workflow phase checkpoint + resume | tokenconservation+dogfoodenabler |
 | blocker | ○ | dogfood-resilience | `workflow-resume-fsm-advance-investigation.spec.edn` — Workflow resume — make FSM advance from production checkpoints, not just synthetic ones | observation+tokenconservation+dogfoodenabler |
 | high | ○ | dogfood-resilience | `phase-boundary-contracts.spec.edn` — Phase boundary contracts — declare + enforce :phase/input-schema/:phase/output-schema (Ixi pattern, re-derived) | correctness+observation+dogfoodenabler |
@@ -208,7 +206,6 @@ A canonical failure taxonomy + reliability event schema + SLI/SLO
 |---|---|---|---|---|
 | medium | ● | unassigned | `backend-failover.spec.edn` — Backend failover on rate limits | - |
 | medium | ● | unassigned | `behavioral-verification-monitor.spec.edn` — Behavioral Verification in the Monitor Phase | - |
-| medium | ● | unassigned | `capsule-runtime-spec-wiring.spec.edn` — Wire runtime spec network-policy and secrets to Docker executor | - |
 | medium | ● | unassigned | `clj-xref-context-neighborhoods.spec.edn` — Clojure dependency-neighborhood context via clj-xref | - |
 | medium | ● | unassigned | `configurable-spec-types.spec.edn` — Configurable Spec Type Taxonomy via Policy Pack | - |
 | medium | ● | unassigned | `control-plane-completion.spec.edn` — Control Plane Completion — Decision Wiring, Events, and Dashboard | - |
@@ -216,7 +213,6 @@ A canonical failure taxonomy + reliability event schema + SLI/SLO
 | medium | ● | unassigned | `fleet-supervisory-deferred.spec.edn` —  | - |
 | medium | ● | unassigned | `knowledge-mcp-query.spec.edn` — Agent-driven rule query via lookup_policy MCP tool | - |
 | medium | ● | unassigned | `meta-agent-repair-loop-intervention.spec.edn` — Meta-agent intervention on repair-loop temporal stagnation | - |
-| medium | ● | unassigned | `migrate-runner-println-to-structured-logging.spec.edn` — Migrate workflow runner println calls to structured logging | - |
 | medium | ● | unassigned | `n04-knowledge-safety-pack.spec.edn` — N4: Knowledge-safety policy pack with prompt-injection detection | - |
 | medium | ● | unassigned | `n04-kubernetes-diff-parsing.spec.edn` — N4: Kubernetes manifest diff parsing for policy gate evaluation | - |
 | medium | ● | unassigned | `n05-http-api-decision.spec.edn` — N5: Resolve HTTP REST + SSE vs winsock and implement API layer | - |
