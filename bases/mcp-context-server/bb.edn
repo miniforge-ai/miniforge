@@ -7,6 +7,8 @@
          "../../components/agent/resources"
          "../../components/codex/src" "../../components/codex/resources"
          "../../components/codex-gap/src" "../../components/codex-gap/resources"
+         ;; git-env's list, which the write tools' git runs without.
+         "../../components/git-env/src"
          "../../components/messages/src" "../../components/messages/resources"]
  :tasks
  {mcp-context-server {:doc "Run MCP context server (JSON-RPC 2.0 over stdin/stdout)"
