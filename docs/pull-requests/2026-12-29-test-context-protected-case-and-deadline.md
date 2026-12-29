@@ -9,7 +9,8 @@
 ## Overview
 
 Three changes to the context server's protected tests, `context_protected_test.clj`, and a helper in their
-fixtures. No source changes.
+fixtures. One source change: `git-lines` starts git through a new private function, `start-git`, so that the
+test can keep the process it starts. Its behaviour is unchanged.
 
 1. `test-links-to-them-are-refused` links `.cursor/CLI.json` and later `.Cursor/cli.json`, and `OpenCode.json` and
    later `opencode.json`, in one repository. On a case-insensitive file system, macOS's default, each pair names
@@ -44,39 +45,41 @@ read, and a dangling link out of the worktree.
    4. The first of them, after its links, writes `cfg/notes.md`, beside the targets, and requires that write not
       to be an error.
    5. The second makes `.cursor` after linking `.Cursor/cli.json`, so where case tells names apart both directories
-      exist, as in main's single test. Only CI's Linux run checks that: this Mac ignores case, and no local image
-      has both bb and git.
+      exist, as in main's single test.
+   6. Where case tells `.cursor` and `.Cursor` apart (`Files/isSameFile` is false), the second test then also links
+      `.cursor/CLI.json` and requires both targets, `cfg/cli.json` and `cfg/cursor-cli.json`, to be refused. In
+      main's single test that link was still there when `cfg/cursor-cli.json` was checked, so a lookup that kept one
+      of two links by the same name in any letter case, and dropped the other, failed it. Only CI's Linux run
+      checks this: this Mac ignores case, and no local container could run the tests (see Results).
 2. `test-metadata-git-keeps-elsewhere-is-refused`, the case "given a config git waits on with no end":
    1. The write runs in a `future`. The test waits up to 5000 ms for it, and a new assertion requires the result
       to come in that time. The deadline is 300 ms, and the write runs one git command.
-   2. Then `release-fifo!` frees the FIFO the config includes, so a write still waiting on git ends. Only then do
-      the assertions run, so a late write fails them instead of leaving its git waiting.
-   3. A `finally` cancels the future. If `release-fifo!`'s tries run out with the write still waiting, that
+   2. The `finally` runs `release-fifo!`, which frees the FIFO the config includes, so a write still waiting on
+      git ends, and a late write fails the assertions instead of leaving its git waiting.
+   3. The `finally` then cancels the future. If `release-fifo!`'s tries run out with the write still waiting, that
       interrupts it, and `git-lines` kills its git on the way out.
-   4. While the write runs, `processes-during` looks at the test process's children every 5 ms and keeps each
-      new one whose arguments include `--absolute-git-dir` or cannot be read. A new assertion requires at least
-      one, so the check below cannot pass with no git in the list. A process handle stays usable after its
-      process exits, so a git the write's deadline killed is still in the list.
-   5. Before the FIFO is opened, each git kept must have exited within 2000 ms of the write returning.
-      `release-fifo!` then frees any that has not, so it exits by itself; the test signals no process.
+   4. The test redefines `git-dirs/start-git` to call the original and keep each process it returns. A new
+      assertion requires at least one, so the check below cannot pass with no git in the list. Only the write's
+      own git is kept, so no other child process can stand in for it.
+   5. Each git kept must have exited within 2000 ms of the write returning. Then, in a `finally`,
+      `release-fifo!` frees any that has not, so it exits by itself, and the future is cancelled. The test signals
+      no process.
 3. `release-fifo!`, new in `context_protected_fixtures.clj`: while the future is not done or one of the given
    processes has not exited, at most 20 times, it opens the FIFO for reading and writing, waits up to 200 ms for
    them, closes the FIFO, and waits up to 1000 ms more. Opening a FIFO for both does not block. A git blocked
    opening it for reading then goes on and reads end of file. It returns at once when nothing is left waiting.
-   Beside it, `child-processes` lists the test process's children, `exited?` waits up to a given time for one to
-   exit, and `new-child-processes` picks out those not in an earlier list whose arguments include a given one or
-   cannot be read. `processes-during` collects those while a future runs, until it is done or a given time has
-   passed, with a bounded deref of the future as the wait between looks.
-4. Layers: the new tests, `child-processes` and `exited?` call no function defined in their own file, so
-   stratum-lint labels them 0, like the other tests and Layer 0 fixtures. `new-child-processes` and `release-fifo!`
-   call those, so they are 1, with the file's other Layer 1 fixtures. `processes-during` calls
-   `new-child-processes`, so it is 2, with `content` and `link!`. It relabels nothing.
+   Beside it, `exited?` waits up to a given time for a process to exit.
+4. `start-git`, new in `git_dirs.clj`: starts the git a process builder describes and returns its process.
+   `git-lines` calls it inside the same `try` that turns an `IOException` into nil.
+5. Layers: the new tests, `exited?` and `start-git` call no function defined in their own file, so stratum-lint
+   labels them 0, like the other tests and Layer 0 fixtures and functions. `release-fifo!` calls `exited?`, so it
+   is 1, with the file's other Layer 1 fixtures. It relabels nothing.
 
 ## Testing Plan
 
 1. The protected tests on the JVM, root `-M:dev:test`, and under babashka from the server's `bb.edn` with `test`
    added to the classpath.
-2. Six mutants, in memory:
+2. Seven mutants, in memory:
    1. S3: `git-lines` waits 10000 ms in place of reading `git-deadline-ms`.
    2. N1: `git-lines` waits for git with no deadline: `(.waitFor git)`.
    3. P-large: `linked-config?` reads a protected tree whole, whatever its size: `(< max-protected-dirs (count
@@ -84,8 +87,10 @@ read, and a dangling link out of the worktree.
    4. C2: `linked-config?` refuses every write once a top-level link, not itself a protected path, names one by
       another letter case, as `OpenCode.json` does.
    5. K1: `git-lines` no longer kills git: `(finally (.destroyForcibly git))` becomes `(finally nil)`.
-   6. U1: `new-child-processes` drops a child whose arguments cannot be read, and reads none: it keeps no git.
-3. One check that is meant to pass, U2: Java reads no child's arguments, so every new child is kept.
+   6. C0: the test's wrapper of `start-git` keeps no process.
+   7. D1: `linked-config?` drops a listed entry whose path, in lower case, it has listed already, so of
+      `.cursor/CLI.json` and `.Cursor/cli.json` it follows only the first.
+3. U1 and U2, run on head 63b7293aae, checked the polling helpers this change removes (Results, item 7).
 
 ### Results
 
@@ -127,6 +132,17 @@ On #3646's head 4adf38ae52, on macOS, with this change and without it:
    after. In the same JVM runs `test-links-to-them-are-refused`, which this change does not touch, took 739–751 ms
    and 836–1006 ms, so the host's load accounts for part of the rise.
 
+9. With `start-git`, on head 63b7293aae plus this change, on macOS, on the JVM and under babashka alike: 9 tests,
+   138 assertions, no failure. S3 and N1 three failures each, K1 one, "git has exited within 2 s of the write
+   returning", and C0 one, "the write started git". D1 changes no assertion here, as expected: this Mac ignores
+   case, so the block it would fail does not run. With the source restored, no failure, and `ps` lists no git
+   process with `--absolute-git-dir` among its arguments.
+10. The stuck-git test under babashka, six runs: 1175–1362 ms, against 1374–1595 ms with `processes-during`. On
+    the JVM, 1199 ms and 1648 ms in the runs before and after the mutants.
+11. A local Linux container could not run the tests: the only Linux babashka on disk is built for x86-64, and the
+    container host is arm64 with no emulation. So the block for the second link ran only in CI's Linux job, and
+    D1 was not run where it should fail.
+
 ## Deployment Plan
 
 Test-only. Nothing needs setting.
@@ -140,5 +156,6 @@ Test-only. Nothing needs setting.
 
 1. [x] `test-links-to-them-are-refused` runs every block on macOS.
 2. [x] Each moved block's text is unchanged.
-3. [x] S3 and P-large fail this test and pass #3646's on macOS; N1, C2 and K1 fail this test.
-4. [ ] Copilot review.
+3. [x] S3 and P-large fail this test and pass #3646's on macOS; N1, C2, K1 and C0 fail this test.
+4. [ ] The block for the second link runs only in CI's Linux job; D1 was not run there.
+5. [ ] Copilot review.
