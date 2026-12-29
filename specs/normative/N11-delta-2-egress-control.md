@@ -465,9 +465,9 @@ answers it with `204` and no body, never contacts the upstream for it, and recor
 (§5.8.10). Such a route needs no token (§5.8.5).
 
 The upstream is the declared `:upstream`, unless the miniforge process env sets the backend's base-URL variable
-(§5.2). That value then replaces `:upstream`. It MUST be an `https` URL with a host and no query or fragment,
-since the relay appends each request's path and query to it (§5.8.5), or the acquisition fails with
-`:egress/gateway-upstream-invalid`. The capsule never chooses the upstream.
+(§5.2). That value then replaces `:upstream`. It MUST be an `https` URL with a host, a port from 1 to 65535 if
+it gives one, and no query or fragment, since the relay appends each request's path and query to it (§5.8.5), or
+the acquisition fails with `:egress/gateway-upstream-invalid`. The capsule never chooses the upstream.
 
 The acquisition fails with `:egress/credential-not-substitutable`, before it creates anything, when:
 

@@ -54,10 +54,15 @@ so a later change to how the argv is built cannot weaken the sidecar without the
 
    It also runs the capsule's `plan-security` on the argv's own image and host mounts, with the program directory
    the only allowlisted path, and any finding refuses, a review or a warning included.
-3. `oci_cli/gateway.clj`: `sidecar-run-args` takes the sidecar's networks as a list.
+3. `oci_cli/gateway.clj`:
+   1. `sidecar-run-args` takes the sidecar's networks as a list.
+   2. `https-url?` now also refuses an upstream override whose port is 0 or above 65535; no port, or one from 1 to
+      65535, passes. `URI` parses any digits as the port, so the check from #3331 let such an override through, and
+      every request would then fail at the gateway. This corrects #3331's `https-url?`. It sits here because #3331
+      is at its size limit. §5.8.1 and the `:gateway/upstream-invalid` message state the port rule.
 4. `runtime/registry.edn`: Podman advertises `:network-attach` and declares `:gateway-route-metric`
    (`--opt metric=200`).
-5. `runtime/messages/en-US.edn`: the refusal messages.
+5. `runtime/messages/en-US.edn`: the refusal messages, and the port rule in `:gateway/upstream-invalid`.
 6. `specs/normative/N11-delta-2-egress-control.md`, Annex A: the registry bullet says Podman declares
    `:network-attach`, that `check-capabilities` joins `check-isolated` with no caller but tests, that
    `check-sidecar` reads the sidecar's flags as `sidecar-run-args` does, and that only `topology` names
@@ -80,7 +85,10 @@ so a later change to how the argv is built cannot weaken the sidecar without the
    is the only runtime that advertises `:network-modes/isolated`, so it is the only one that can launch a gateway.
    Another runtime needs its own argv test before it gains that capability, since its flag overrides change the argv
    the gate reads.
-3. `gateway-test`, `registry-test` and `network-test` pass unchanged apart from the network list.
+3. `gateway-test`, `registry-test` and `network-test` pass unchanged apart from the network list. `gateway-test`
+   adds the port rows: an override with port 0, or with port 99999 and a path, is refused with
+   `:egress/gateway-upstream-invalid`, and one with port 8443 is accepted with the port kept. A mutant that drops the
+   port condition fails the tests.
 4. By hand on Podman 5.8.3, with alpine:3.19 containers removed afterwards: a container on the default network and
    a second routed network gets two default routes of metric 100, attached at `run` or by `network connect`; with
    `--opt metric=200` on the second network the default network's route is used, the container on that network
