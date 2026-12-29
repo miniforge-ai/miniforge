@@ -18,7 +18,8 @@
 (ns ai.miniforge.gate.checkout-below-top-integration-test
   "The gates that read a checkout, as registered, over a real repository
    whose checkout is one of its subdirectories, on the host and in a
-   capsule: each is refused, naming the prefix, and none passes. The
+   capsule: each is refused, naming the prefix, and none passes; over a
+   directory in no repository, each denies as unfinished. The
    persist step's scan, `gate/outgoing-secrets`, stages the whole tree, so
    from such a checkout it finds a secret anywhere in the repository."
   (:require [ai.miniforge.gate.git-fixtures :refer [capsule-ctx head-of persist-attempt! temp-git-repo]]
@@ -54,6 +55,17 @@
           (finally (fs/delete-tree dir)))))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-a-checkout-in-no-repository-denies-each-gate-as-unfinished
+  (testing "given a local run whose worktree path is a directory in no repository → each gate denied as unfinished, by its own unfinished error"
+    (let [dir (str (fs/create-temp-dir {:prefix "mf-no-repository-"}))]
+      (try
+        (spit (str dir "/a.clj") "(ns a)\n")
+        (is (= (into {} (for [g gates] [g [false (keyword (str (name g) "-git-unfinished")) true]]))
+               (into {} (for [g gates
+                              :let [{:keys [passed? errors]} (gate/check-gate g {} {:execution/worktree-path dir})]]
+                          [g [passed? (:type (first errors)) (string? (:check/unfinished (first errors)))]]))))
+        (finally (fs/delete-tree dir))))))
 
 (defn- ^{:stratum 1} refusals
   "{gate [error-type marked? names-prefix?]} for each of `gates` on CTX."
