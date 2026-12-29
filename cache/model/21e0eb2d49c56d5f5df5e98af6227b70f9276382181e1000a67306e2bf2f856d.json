@@ -1,0 +1,64 @@
+{
+  "result": {
+    "matches": [
+      {
+        "id": "KrishivAI/krishiv-engine:quickstart-wheel-validation",
+        "existing_key": "c581f0e2fa1ad9fd81c39ca7",
+        "reason": "Both describe executing marked README quickstart blocks against a built wheel, including wheel substitution and isolated Python execution."
+      },
+      {
+        "id": "apache-airflow-callback-graph-cycle-detection",
+        "existing_key": "4b821144ed97de539b3e8f54",
+        "reason": "Both describe the same iterative callback-backed traversal and cycle-closing node result."
+      },
+      {
+        "id": "apache-airflow-provider-metadata-discovery-validation",
+        "existing_key": "2447eb9013adef972f5801f4",
+        "reason": "Both describe discovering provider entry points, canonicalizing distributions, filtering incompatible packages, and validating metadata before registration."
+      },
+      {
+        "id": "kestra-dag-layout-deterministic-ranking",
+        "existing_key": "a93a04547e03995aebafc35a",
+        "reason": "Both describe the same dependency layout using predecessor ranks, priority and barycenter ordering, and an optional leading column."
+      },
+      {
+        "id": "kestra-mcp-tool-flow-starter",
+        "existing_key": "d600f27fc9e2111c92d0617b",
+        "reason": "Both describe constructing an MCP-triggered greeting flow and passing it to the creation route, alongside a UI availability value."
+      },
+      {
+        "id": "dexadata-dexaflow-ml-hparam-search-fan-in",
+        "existing_key": "",
+        "reason": "No previous entry describes this trial fan-out and winner-selection mechanism."
+      }
+    ]
+  },
+  "model": "openai/gpt-6.1-terra",
+  "endpoint": "https://openrouter.ai/api/v1/responses",
+  "resolved_model": "openai/gpt-6.1-terra",
+  "response_id": "gen-1798565382-nZQC6lLHoRRUC63Iu2AD",
+  "usage": {
+    "input_tokens": 1502,
+    "input_tokens_details": {
+      "cached_tokens": 0,
+      "cache_write_tokens": 1499,
+      "cache_write_tokens_details": {
+        "ttl_12h_tokens": 0,
+        "ttl_30m_tokens": 1499
+      }
+    },
+    "output_tokens": 324,
+    "output_tokens_details": {
+      "reasoning_tokens": 0
+    },
+    "total_tokens": 1826,
+    "cost": 0.00349675,
+    "is_byok": false,
+    "cost_details": {
+      "upstream_inference_cost": 0.00349675,
+      "upstream_inference_input_cost": 0.00187675,
+      "upstream_inference_output_cost": 0.00162
+    }
+  },
+  "request_sha256": "21e0eb2d49c56d5f5df5e98af6227b70f9276382181e1000a67306e2bf2f856d"
+}

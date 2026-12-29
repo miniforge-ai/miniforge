@@ -1,0 +1,127 @@
+{
+  "result": {
+    "cards": [
+      {
+        "id": "KerpetenSH/kerpeten:judge-per-finding-notebook",
+        "repo": "KerpetenSH/kerpeten",
+        "commit": "ebd71affa5e0415e7443d2e5ff9b84866c46ee3b",
+        "title": "Per-finding review judgments with retained partial results",
+        "mechanism": "Validate findings, order valid items by change part, and create fresh, keyed assignments. Run them with a schema-backed notebook and a compaction checkpoint, then map saved labels or explicit errors back to the original item order.",
+        "benefit": "Supports batch review judgment while preserving recorded labels and identifying findings that were invalid, unreached, or ended without a verdict.",
+        "conditions": [
+          "Requires the judge harness, model and tool configuration, finding schema, and an answer schema.",
+          "Assignments need change and finding context; the harness declares repository-read, repository-search, skills-read, and MCP-server-read permissions."
+        ],
+        "baggage": [
+          "The supplied repository license is MIT; dependency licenses are not supplied.",
+          "Depends on @kerpetensh/harness-kit, @asenajs/ioc, zod, and project-specific context and tool components."
+        ],
+        "uncertainties": [
+          "Fresh-assignment isolation, notebook validation, compaction, and prompt-cache behavior depend on components whose implementations were not supplied.",
+          "Model judgments are not guaranteed correct; no quality or performance measurements were supplied.",
+          "Errors other than JudgeInputError can propagate from the harness run."
+        ],
+        "evidence": [
+          {
+            "path": "src/harnesses/judge/JudgeHarness.ts",
+            "anchor": "const checked = reviewerFinding.safeParse(item.finding);",
+            "claim": "Each finding is checked against the reviewer finding schema.",
+            "kind": "implementation"
+          },
+          {
+            "path": "src/harnesses/judge/JudgeHarness.ts",
+            "anchor": "result = await this.runWithNotes(asked, { ...session, assignments, compaction: JudgeHarness.CHECKPOINT }, notes);",
+            "claim": "The harness runs assignments with notebook storage and a compaction checkpoint.",
+            "kind": "implementation"
+          },
+          {
+            "path": "src/harnesses/judge/JudgeHarness.ts",
+            "anchor": "const labels = notes.get(keys[position] as string);",
+            "claim": "Results are retrieved from the notebook by assignment key.",
+            "kind": "implementation"
+          },
+          {
+            "path": "src/harnesses/judge/JudgeHarness.ts",
+            "anchor": "const reason = result.partialReason ?? \"model_error\";",
+            "claim": "An unreached assignment receives a partial reason, defaulting to model_error.",
+            "kind": "implementation"
+          }
+        ]
+      },
+      {
+        "id": "KerpetenSH/kerpeten:deterministic-finding-scoring",
+        "repo": "KerpetenSH/kerpeten",
+        "commit": "ebd71affa5e0415e7443d2e5ff9b84866c46ee3b",
+        "title": "Separate review facts from deterministic scoring and routing",
+        "mechanism": "Convert judged facts into a score, priority, and action using configured impact points, penalties, and thresholds. Refuted findings are stored at zero; unverified findings are discounted and routed only to summary or storage; inline actions for findings not introduced by the change are capped at summary.",
+        "benefit": "Makes routing policy explicit and configurable rather than asking the judge to assign the final score and action.",
+        "conditions": [
+          "Requires JudgeFacts, a finding category, scoring tables and thresholds, and the countedVerdict helper.",
+          "Impact and other point-table labels must be recognized; invalid labels can throw RangeError."
+        ],
+        "baggage": [
+          "The supplied repository license is MIT; dependency licenses are not supplied.",
+          "Uses @asenajs/ioc and project-specific scoring types and helper logic."
+        ],
+        "uncertainties": [
+          "The implementation of countedVerdict and the validation or defaults for scoring configuration were not supplied.",
+          "No evidence establishes that the scoring policy improves review outcomes."
+        ],
+        "evidence": [
+          {
+            "path": "src/layer/scoring/Scorer.ts",
+            "anchor": "if (counted === \"refuted\") return { score: 0, priority, action: \"stored\" };",
+            "claim": "Refuted findings receive a zero score and are stored.",
+            "kind": "implementation"
+          },
+          {
+            "path": "src/layer/scoring/Scorer.ts",
+            "anchor": "return { score, priority, action: this.asked(facts) ? \"summary\" : \"stored\" };",
+            "claim": "Unverified findings are routed to summary or storage based on the asked predicate.",
+            "kind": "implementation"
+          },
+          {
+            "path": "src/layer/scoring/Scorer.ts",
+            "anchor": "return action === \"inline\" && facts.origin !== \"introduced\" ? \"summary\" : action;",
+            "claim": "Inline actions are capped at summary when origin is not introduced.",
+            "kind": "implementation"
+          },
+          {
+            "path": "src/layer/scoring/Scorer.ts",
+            "anchor": "return Math.min(Scorer.MAX_SCORE, Math.max(0, base - trigger - hard - origin));",
+            "claim": "The raw score applies penalties and is clamped between zero and the maximum score.",
+            "kind": "implementation"
+          }
+        ]
+      }
+    ]
+  },
+  "model": "openai/gpt-6.1-terra",
+  "endpoint": "https://openrouter.ai/api/v1/responses",
+  "resolved_model": "openai/gpt-6.1-terra",
+  "response_id": "gen-1798565292-hPmNUhztzYKKxgWStCes",
+  "usage": {
+    "input_tokens": 6097,
+    "input_tokens_details": {
+      "cached_tokens": 0,
+      "cache_write_tokens": 6094,
+      "cache_write_tokens_details": {
+        "ttl_12h_tokens": 0,
+        "ttl_30m_tokens": 6094
+      }
+    },
+    "output_tokens": 1114,
+    "output_tokens_details": {
+      "reasoning_tokens": 114
+    },
+    "total_tokens": 7211,
+    "cost": 0.0131905,
+    "is_byok": false,
+    "cost_details": {
+      "upstream_inference_cost": 0.0131905,
+      "upstream_inference_input_cost": 0.0076205,
+      "upstream_inference_output_cost": 0.00557
+    }
+  },
+  "request_sha256": "1a70e6e96fc92548e3a3181bba555428ff87c5b4a209792bf3a54fc39c94acd7"
+}

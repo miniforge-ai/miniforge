@@ -1,0 +1,38 @@
+{
+  "result": {
+    "files": [
+      "scripts/import-candidates.ts",
+      "scripts/validate.ts",
+      "scripts/generate-readme.ts"
+    ],
+    "why": "Potential candidates for catalog ingestion, validation, and documentation generation, respectively. The README claims structured, validation-backed metadata and a generated README, but the supplied evidence does not include these scripts\u2019 contents, so their behavior and reusability remain unverified."
+  },
+  "model": "openai/gpt-6.1-terra",
+  "endpoint": "https://openrouter.ai/api/v1/responses",
+  "resolved_model": "openai/gpt-6.1-terra",
+  "response_id": "gen-1798565243-xio0zw25CjmB9rtoS47h",
+  "usage": {
+    "input_tokens": 5720,
+    "input_tokens_details": {
+      "cached_tokens": 0,
+      "cache_write_tokens": 5717,
+      "cache_write_tokens_details": {
+        "ttl_12h_tokens": 0,
+        "ttl_30m_tokens": 5717
+      }
+    },
+    "output_tokens": 140,
+    "output_tokens_details": {
+      "reasoning_tokens": 54
+    },
+    "total_tokens": 5860,
+    "cost": 0.00784925,
+    "is_byok": false,
+    "cost_details": {
+      "upstream_inference_cost": 0.00784925,
+      "upstream_inference_input_cost": 0.00714925,
+      "upstream_inference_output_cost": 0.0007
+    }
+  },
+  "request_sha256": "c01795fef4bfb3e03513047c5ad34e14ffb749545d2d44779361b2d8fefe6f3f"
+}

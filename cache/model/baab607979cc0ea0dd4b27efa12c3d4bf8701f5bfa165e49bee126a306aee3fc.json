@@ -1,0 +1,81 @@
+{
+  "result": {
+    "cards": [
+      {
+        "id": "dexadata-dexaflow-ml-hparam-search-fan-in",
+        "repo": "dexadata/dexaflow",
+        "commit": "060501d40131cd7ece003dff340c2e385bf2d333",
+        "title": "Fan out parameter trials and select a winner",
+        "mechanism": "The example declares one trial task per learning rate and passes their outputs as a list to a reducer that returns the result with the highest score. The trial body is a deterministic toy calculation, not model training.",
+        "benefit": "Provides a reusable DAG shape for independent parameter evaluations followed by a single selection step.",
+        "conditions": [
+          "Requires an Airflow SDK-compatible DAG and task runtime that supports the example's list-of-upstream-results fan-in.",
+          "The reducer requires a nonempty list whose entries have comparable score values."
+        ],
+        "baggage": [
+          "The supplied repository license is Apache-2.0.",
+          "The example imports airflow.sdk; runtime and dependency versions are not specified in the supplied file."
+        ],
+        "uncertainties": [
+          "Only an example DAG is supplied; the runtime implementation of fan-in and task scheduling is not shown.",
+          "The file describes parallel execution and declaration-order delivery, but these behaviors are not independently verified here.",
+          "Failure propagation, retries, and production-scale performance are not established."
+        ],
+        "evidence": [
+          {
+            "path": "examples/ml_hparam_search/dag.py",
+            "anchor": "select_best([trial(lr) for lr in LEARNING_RATES])",
+            "claim": "The DAG declares a trial for each configured learning rate and passes the resulting list to select_best.",
+            "kind": "implementation"
+          },
+          {
+            "path": "examples/ml_hparam_search/dag.py",
+            "anchor": "winner = max(trials, key=lambda t: t[\"score\"])",
+            "claim": "The reducer selects the entry with the maximum score.",
+            "kind": "implementation"
+          },
+          {
+            "path": "examples/ml_hparam_search/dag.py",
+            "anchor": "Each `trial` runs as its own pod/process (parallel by default); `select_best`",
+            "claim": "The example documentation describes each trial as running in a separate pod or process, parallel by default.",
+            "kind": "docs"
+          },
+          {
+            "path": "examples/ml_hparam_search/dag.py",
+            "anchor": "The body here is a deterministic stand-in for actual training",
+            "claim": "The example documents its trial calculation as a stand-in for real training.",
+            "kind": "docs"
+          }
+        ]
+      }
+    ]
+  },
+  "model": "openai/gpt-6.1-terra",
+  "endpoint": "https://openrouter.ai/api/v1/responses",
+  "resolved_model": "openai/gpt-6.1-terra",
+  "response_id": "gen-1798565373-qu070qeeFDzFr3M7NXnD",
+  "usage": {
+    "input_tokens": 1194,
+    "input_tokens_details": {
+      "cached_tokens": 0,
+      "cache_write_tokens": 1191,
+      "cache_write_tokens_details": {
+        "ttl_12h_tokens": 0,
+        "ttl_30m_tokens": 1191
+      }
+    },
+    "output_tokens": 721,
+    "output_tokens_details": {
+      "reasoning_tokens": 125
+    },
+    "total_tokens": 1915,
+    "cost": 0.00509675,
+    "is_byok": false,
+    "cost_details": {
+      "upstream_inference_cost": 0.00509675,
+      "upstream_inference_input_cost": 0.00149175,
+      "upstream_inference_output_cost": 0.003605
+    }
+  },
+  "request_sha256": "baab607979cc0ea0dd4b27efa12c3d4bf8701f5bfa165e49bee126a306aee3fc"
+}

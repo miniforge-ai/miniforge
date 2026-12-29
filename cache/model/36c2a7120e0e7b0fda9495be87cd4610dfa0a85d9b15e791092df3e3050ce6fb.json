@@ -1,0 +1,36 @@
+{
+  "result": {
+    "files": [
+      ".github/scripts/quickstart-test.sh"
+    ],
+    "why": "The README identifies this script as the CI mechanism for running quickstart examples in a clean virtual environment against the built wheel, a reusable documentation-testing pattern. Its source was not supplied, so that behavior is a README claim, not independently verified. The README also describes an Arrow-native ETL engine, but the supplied paths do not identify its implementation files."
+  },
+  "model": "openai/gpt-6.1-terra",
+  "endpoint": "https://openrouter.ai/api/v1/responses",
+  "resolved_model": "openai/gpt-6.1-terra",
+  "response_id": "gen-1798565250-EvL8nFFin8Xxv6n0SBQo",
+  "usage": {
+    "input_tokens": 12125,
+    "input_tokens_details": {
+      "cached_tokens": 0,
+      "cache_write_tokens": 12122,
+      "cache_write_tokens_details": {
+        "ttl_12h_tokens": 0,
+        "ttl_30m_tokens": 12122
+      }
+    },
+    "output_tokens": 213,
+    "output_tokens_details": {
+      "reasoning_tokens": 116
+    },
+    "total_tokens": 12338,
+    "cost": 0.0162205,
+    "is_byok": false,
+    "cost_details": {
+      "upstream_inference_cost": 0.0162205,
+      "upstream_inference_input_cost": 0.0151555,
+      "upstream_inference_output_cost": 0.001065
+    }
+  },
+  "request_sha256": "36c2a7120e0e7b0fda9495be87cd4610dfa0a85d9b15e791092df3e3050ce6fb"
+}

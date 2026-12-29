@@ -1,0 +1,38 @@
+{
+  "result": {
+    "files": [
+      "src/workflow/review/ReviewWorkflow.ts",
+      "src/harnesses/judge/JudgeHarness.ts",
+      "src/layer/scoring/Scorer.ts"
+    ],
+    "why": "Candidate SDLC reuse: the README describes a staged code-review workflow in which a judge checks findings and a scorer ranks them. It also claims partial reviews retain earlier findings. These paths are plausible starting points for examining orchestration, adjudication, and scoring, but their source contents were not supplied, so their behavior is unverified."
+  },
+  "model": "openai/gpt-6.1-terra",
+  "endpoint": "https://openrouter.ai/api/v1/responses",
+  "resolved_model": "openai/gpt-6.1-terra",
+  "response_id": "gen-1798565239-EJy8czw0gngDA3SqMOIz",
+  "usage": {
+    "input_tokens": 9315,
+    "input_tokens_details": {
+      "cached_tokens": 0,
+      "cache_write_tokens": 9312,
+      "cache_write_tokens_details": {
+        "ttl_12h_tokens": 0,
+        "ttl_30m_tokens": 9312
+      }
+    },
+    "output_tokens": 166,
+    "output_tokens_details": {
+      "reasoning_tokens": 51
+    },
+    "total_tokens": 9481,
+    "cost": 0.012473,
+    "is_byok": false,
+    "cost_details": {
+      "upstream_inference_cost": 0.012473,
+      "upstream_inference_input_cost": 0.011643,
+      "upstream_inference_output_cost": 0.00083
+    }
+  },
+  "request_sha256": "e66e92269d3dabf047f03dd4c8773e4d57ae560777d4eb440730b6534f832b1c"
+}

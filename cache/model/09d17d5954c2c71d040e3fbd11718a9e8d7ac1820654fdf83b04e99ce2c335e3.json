@@ -1,0 +1,36 @@
+{
+  "result": {
+    "files": [
+      "examples/ml_hparam_search/dag.py"
+    ],
+    "why": "Candidate workflow example for reusable map-reduce authoring. The README identifies its parent directory as a runnable hyperparameter-search example and claims list-comprehension fan-out with ordered fan-in. The file contents were not supplied, so its behavior and the underlying implementation remain unverified. The project is experimental and pre-1.0."
+  },
+  "model": "openai/gpt-6.1-terra",
+  "endpoint": "https://openrouter.ai/api/v1/responses",
+  "resolved_model": "openai/gpt-6.1-terra",
+  "response_id": "gen-1798565264-ny60uTI7V47rEFWG1p9Y",
+  "usage": {
+    "input_tokens": 11208,
+    "input_tokens_details": {
+      "cached_tokens": 0,
+      "cache_write_tokens": 11205,
+      "cache_write_tokens_details": {
+        "ttl_12h_tokens": 0,
+        "ttl_30m_tokens": 11205
+      }
+    },
+    "output_tokens": 311,
+    "output_tokens_details": {
+      "reasoning_tokens": 218
+    },
+    "total_tokens": 11519,
+    "cost": 0.01556425,
+    "is_byok": false,
+    "cost_details": {
+      "upstream_inference_cost": 0.01556425,
+      "upstream_inference_input_cost": 0.01400925,
+      "upstream_inference_output_cost": 0.001555
+    }
+  },
+  "request_sha256": "09d17d5954c2c71d040e3fbd11718a9e8d7ac1820654fdf83b04e99ce2c335e3"
+}

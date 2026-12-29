@@ -1,0 +1,83 @@
+{
+  "result": {
+    "cards": [
+      {
+        "id": "KrishivAI/krishiv-engine:quickstart-wheel-validation",
+        "repo": "KrishivAI/krishiv-engine",
+        "commit": "b058eb145dd0685cac3226fe07bc173c38696141",
+        "title": "Validate documented quickstarts against a built wheel",
+        "mechanism": "Extracts fenced blocks between README quickstart markers, runs bash blocks from a scratch directory, and combines Python blocks into a script run with Python isolated mode. A pip wrapper substitutes the built wheel for krishiv installs while preserving extras. The script rejects unsupported block languages and requires install and EXPLAIN ANALYZE examples.",
+        "benefit": "Provides a reusable check for whether documented examples work with the packaged artifact rather than repository imports.",
+        "conditions": [
+          "Requires exactly one matching krishiv wheel, a marked README section with supported fenced blocks, uv, Bash, and the configured interoperability constraints file.",
+          "Bash blocks execute before the combined Python script, even if the README interleaves the languages.",
+          "Installation uses binary-only packages and may require access to dependencies."
+        ],
+        "baggage": [
+          "The supplied repository license and script SPDX identifier are Apache-2.0.",
+          "The script depends on uv and standard shell utilities; dependency versions are constrained by a repository file not supplied in this pass.",
+          "README bash blocks are sourced and can execute arbitrary shell commands; use only trusted documentation in an appropriately isolated environment."
+        ],
+        "uncertainties": [
+          "No test execution or measured benefit was supplied.",
+          "The README, constraint-file contents, and CI invocation were not supplied, so their compatibility and actual coverage cannot be assessed.",
+          "The install and analyze checks are text searches, not verification that those examples have the intended semantics."
+        ],
+        "evidence": [
+          {
+            "path": ".github/scripts/quickstart-test.sh",
+            "anchor": "[ \"${#wheels[@]}\" -eq 1 ] || { echo \"::error::expected one krishiv wheel in $dist, found ${#wheels[@]}\"; exit 1; }",
+            "claim": "The script requires exactly one matching wheel.",
+            "kind": "implementation"
+          },
+          {
+            "path": ".github/scripts/quickstart-test.sh",
+            "anchor": "/<!-- quickstart:begin/ { on = 1; next }",
+            "claim": "Extraction begins at the quickstart marker.",
+            "kind": "implementation"
+          },
+          {
+            "path": ".github/scripts/quickstart-test.sh",
+            "anchor": "krishiv | krishiv\\[*) specs+=(\"$wheel${a#krishiv}\") ;;",
+            "claim": "The pip wrapper substitutes the wheel while retaining the suffix on krishiv package specifications.",
+            "kind": "implementation"
+          },
+          {
+            "path": ".github/scripts/quickstart-test.sh",
+            "anchor": "*.bash) echo \"+ README block $(basename \"$b\")\"; (cd \"$work\" && source \"$b\") ;;",
+            "claim": "Bash blocks are sourced in a subshell from the scratch directory.",
+            "kind": "implementation"
+          }
+        ]
+      }
+    ]
+  },
+  "model": "openai/gpt-6.1-terra",
+  "endpoint": "https://openrouter.ai/api/v1/responses",
+  "resolved_model": "openai/gpt-6.1-terra",
+  "response_id": "gen-1798565334-YtYKngAJ9UREye302oHn",
+  "usage": {
+    "input_tokens": 1535,
+    "input_tokens_details": {
+      "cached_tokens": 0,
+      "cache_write_tokens": 1532,
+      "cache_write_tokens_details": {
+        "ttl_12h_tokens": 0,
+        "ttl_30m_tokens": 1532
+      }
+    },
+    "output_tokens": 981,
+    "output_tokens_details": {
+      "reasoning_tokens": 270
+    },
+    "total_tokens": 2516,
+    "cost": 0.006823,
+    "is_byok": false,
+    "cost_details": {
+      "upstream_inference_cost": 0.006823,
+      "upstream_inference_input_cost": 0.001918,
+      "upstream_inference_output_cost": 0.004905
+    }
+  },
+  "request_sha256": "39b91db32e298a81c0e92d615d19db9f93e6da7cc87ddc0383d67ea03e2b5852"
+}

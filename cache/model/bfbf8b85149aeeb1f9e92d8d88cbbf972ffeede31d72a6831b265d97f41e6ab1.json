@@ -1,0 +1,119 @@
+{
+  "result": {
+    "cards": [
+      {
+        "id": "yeaight7-awesome-ai-devtools-jsonl-draft-import",
+        "repo": "yeaight7/awesome-ai-devtools",
+        "commit": "4d080312c46e5a3287bacfb60500fdce7b6399d1",
+        "title": "Import JSONL candidates into a reviewable draft catalog",
+        "mechanism": "Parse candidates line by line, validate required fields, normalize slugs, deduplicate against existing and newly imported entries, and record accepted entries as drafts with review notes. A dry run suppresses writes; any rejection suppresses both catalog and README writes.",
+        "benefit": "Provides a reusable staging pattern for candidate ingestion with line-level feedback and a human-review handoff.",
+        "conditions": [
+          "Requires a loadable catalog, a JSONL input file, valid required metadata and at least one valid HTTP(S) source.",
+          "The file wrapper writes only when dryRun is false and there are no rejected candidates."
+        ],
+        "baggage": [
+          "Supplied repository license: MIT.",
+          "Depends on Node filesystem APIs and local catalog, serialization and README-generation modules."
+        ],
+        "uncertainties": [
+          "The supplied files do not show the implementation of URL validation, catalog loading or serialization.",
+          "A JSON null value can reach candidate conversion and cause a property-access error rather than a recorded rejection.",
+          "Writes are sequential, not atomic; the importer does not update the comparison matrix.",
+          "Invalid optional values can be silently discarded; droppedValues is initialized but not populated in the supplied implementation.",
+          "Duplicate checks use the supplied website URL rather than its fallback, and URL lowercasing can conflate case-sensitive paths."
+        ],
+        "evidence": [
+          {
+            "path": "scripts/import-candidates.ts",
+            "anchor": "nextCatalog.tools.push(conversion.tool);\n    addToIndexes(indexes, conversion.tool);\n    result.imported.push(conversion.tool.slug);",
+            "claim": "Accepted entries are appended and indexed before subsequent lines are processed.",
+            "kind": "implementation"
+          },
+          {
+            "path": "scripts/import-candidates.ts",
+            "anchor": "curation_status: \"draft\",\n    review_notes: reviewNotes,",
+            "claim": "Imported entries are marked as drafts with review notes.",
+            "kind": "implementation"
+          },
+          {
+            "path": "scripts/import-candidates.ts",
+            "anchor": "if (!options.dryRun && result.rejected.length === 0) {",
+            "claim": "Dry runs and batches with rejected candidates do not enter the write block.",
+            "kind": "implementation"
+          }
+        ]
+      },
+      {
+        "id": "yeaight7-awesome-ai-devtools-curation-drift-gates",
+        "repo": "yeaight7/awesome-ai-devtools",
+        "commit": "4d080312c46e5a3287bacfb60500fdce7b6399d1",
+        "title": "Gate reviewed catalog views and detect generated-file drift",
+        "mechanism": "Validate catalog metadata with separate errors and warnings, apply stricter taxonomy checks to reviewed entries, and compare supplied generated files against regenerated content. README generation separates reviewed entries from a bounded draft-review queue.",
+        "benefit": "Offers a reusable quality gate for publishing curated data while exposing pending review and detecting stale derived artifacts.",
+        "conditions": [
+          "Generated-file comparisons run only when enabled and the corresponding file content is supplied.",
+          "Promotion to reviewed status requires known taxonomy values and, for multiple categories, a primary category."
+        ],
+        "baggage": [
+          "Supplied repository license: MIT.",
+          "Validation depends on the spdx-expression-parse package and local catalog and generation modules.",
+          "The draft queue shown in the README is limited to 20 entries; the full queue remains in the catalog."
+        ],
+        "uncertainties": [
+          "Source-host checks are warnings, not verification of source content; host extraction takes the last two hostname labels rather than consulting a public suffix list.",
+          "The supplied code does not establish that validation is automatically run before publication.",
+          "Regex-based description rules may misclassify wording; warnings are not printed by the CLI when errors cause an earlier exit."
+        ],
+        "evidence": [
+          {
+            "path": "scripts/validate.ts",
+            "anchor": "if (tool.curation_status === \"reviewed\") {\n    validateReviewedTaxonomy(tool, label, categories, tags, errors);",
+            "claim": "Reviewed entries receive additional taxonomy validation.",
+            "kind": "implementation"
+          },
+          {
+            "path": "scripts/validate.ts",
+            "anchor": "errors.push(\"docs/COMPARISON.md is stale. Run `npm run generate`.\");",
+            "claim": "A mismatch against the regenerated comparison matrix is reported as an error.",
+            "kind": "implementation"
+          },
+          {
+            "path": "scripts/generate-readme.ts",
+            "anchor": "...draftTools.slice(0, DRAFT_QUEUE_LIMIT).map((tool) => renderReviewQueueRow(tool, catalog.categories)),",
+            "claim": "README generation renders a bounded draft-review queue.",
+            "kind": "implementation"
+          }
+        ]
+      }
+    ]
+  },
+  "model": "openai/gpt-6.1-terra",
+  "endpoint": "https://openrouter.ai/api/v1/responses",
+  "resolved_model": "openai/gpt-6.1-terra",
+  "response_id": "gen-1798565306-lIy2vfKNpvVJinzkcrrK",
+  "usage": {
+    "input_tokens": 14872,
+    "input_tokens_details": {
+      "cached_tokens": 0,
+      "cache_write_tokens": 14869,
+      "cache_write_tokens_details": {
+        "ttl_12h_tokens": 0,
+        "ttl_30m_tokens": 14869
+      }
+    },
+    "output_tokens": 1218,
+    "output_tokens_details": {
+      "reasoning_tokens": 79
+    },
+    "total_tokens": 16090,
+    "cost": 0.02467925,
+    "is_byok": false,
+    "cost_details": {
+      "upstream_inference_cost": 0.02467925,
+      "upstream_inference_input_cost": 0.01858925,
+      "upstream_inference_output_cost": 0.00609
+    }
+  },
+  "request_sha256": "bfbf8b85149aeeb1f9e92d8d88cbbf972ffeede31d72a6831b265d97f41e6ab1"
+}

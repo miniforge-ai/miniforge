@@ -1,0 +1,113 @@
+{
+  "result": {
+    "cards": [
+      {
+        "id": "apache-airflow-callback-graph-cycle-detection",
+        "repo": "apache/airflow",
+        "commit": "eadd52e6e2171a983ad2bf97bfd3824fd60a1d74",
+        "title": "Iterative cycle detection over callback-backed graphs",
+        "mechanism": "Traverse downstream edges with an explicit path stack and three visitation states. Return the node whose downstream edge reaches an in-progress node, or None if no cycle is found.",
+        "benefit": "Can validate serialized workflow graphs without constructing node objects or relying on recursive Python calls.",
+        "conditions": [
+          "Supply every node ID to cover disconnected components and a callback that returns direct downstream IDs.",
+          "The callback may be invoked repeatedly for the same node, so it should return consistent results."
+        ],
+        "baggage": [
+          "Apache-2.0 source license; the implementation uses Python standard-library collections."
+        ],
+        "uncertainties": [
+          "The supplied file does not show callers, integration behavior, or performance measurements.",
+          "Only the closing-edge source is returned, not the complete cycle."
+        ],
+        "evidence": [
+          {
+            "path": "shared/dagnode/src/airflow_shared/dagnode/cycle.py",
+            "anchor": "def detect_cycle(node_ids: Iterable[str], downstream_of: Callable[[str], Iterable[str]]) -> str | None:",
+            "claim": "The detector accepts node IDs and a downstream-edge callback.",
+            "kind": "implementation"
+          },
+          {
+            "path": "shared/dagnode/src/airflow_shared/dagnode/cycle.py",
+            "anchor": "if visited[downstream_id] == _IN_PROGRESS:\n                    return current_id",
+            "claim": "An edge to an in-progress node causes the current node ID to be returned.",
+            "kind": "implementation"
+          },
+          {
+            "path": "shared/dagnode/src/airflow_shared/dagnode/cycle.py",
+            "anchor": "# Iterative rather than recursive: Python's stack depth limit is easily\n        # reached by a graph with long chains.",
+            "claim": "The implementation explicitly uses iteration to avoid recursion-depth limits on long chains.",
+            "kind": "implementation"
+          }
+        ]
+      },
+      {
+        "id": "apache-airflow-provider-metadata-discovery-validation",
+        "repo": "apache/airflow",
+        "commit": "eadd52e6e2171a983ad2bf97bfd3824fd60a1d74",
+        "title": "Discover providers with per-provider metadata validation",
+        "mechanism": "Scan installed provider entry points, canonicalize distribution names, optionally skip incompatible distributions, load provider metadata, and validate it before registration. Invalid metadata and missing package names are logged and skipped; a package-name mismatch raises an error.",
+        "benefit": "Offers an extensible provider registry where malformed metadata for one provider need not prevent subsequent providers from being considered.",
+        "conditions": [
+          "Providers must expose the expected entry point and return metadata compatible with the supplied schema validator.",
+          "Registration requires a package-name field matching the canonicalized distribution name."
+        ],
+        "baggage": [
+          "Apache-2.0 source license; the discovery code depends on packaging, jsonschema, and Airflow's entry-point loading helper.",
+          "Entry-point code executes before metadata validation and should be treated as trusted executable code."
+        ],
+        "uncertainties": [
+          "Entry-point loading and execution errors are not caught by the shown validation-error handler and can interrupt discovery.",
+          "The supplied files do not establish deployment policy, provider trust controls, or measured discovery performance."
+        ],
+        "evidence": [
+          {
+            "path": "shared/providers_discovery/src/airflow_shared/providers_discovery/providers_discovery.py",
+            "anchor": "for entry_point, dist in entry_points_with_dist(\"apache_airflow_provider\"):",
+            "claim": "Discovery scans the provider entry-point group.",
+            "kind": "implementation"
+          },
+          {
+            "path": "shared/providers_discovery/src/airflow_shared/providers_discovery/providers_discovery.py",
+            "anchor": "provider_info = entry_point.load()()\n        try:\n            provider_schema_validator.validate(provider_info)\n        except jsonschema.ValidationError:",
+            "claim": "Provider code is loaded and called before validation; validation errors are handled separately.",
+            "kind": "implementation"
+          },
+          {
+            "path": "shared/providers_discovery/src/airflow_shared/providers_discovery/providers_discovery.py",
+            "anchor": "if package_name != provider_info_package_name:\n            raise ValueError(",
+            "claim": "A mismatch between distribution and provider metadata package names raises ValueError.",
+            "kind": "implementation"
+          }
+        ]
+      }
+    ]
+  },
+  "model": "openai/gpt-6.1-terra",
+  "endpoint": "https://openrouter.ai/api/v1/responses",
+  "resolved_model": "openai/gpt-6.1-terra",
+  "response_id": "gen-1798565346-j5FQOLq6ZzRR5FAKHiSq",
+  "usage": {
+    "input_tokens": 7750,
+    "input_tokens_details": {
+      "cached_tokens": 0,
+      "cache_write_tokens": 7747,
+      "cache_write_tokens_details": {
+        "ttl_12h_tokens": 0,
+        "ttl_30m_tokens": 7747
+      }
+    },
+    "output_tokens": 922,
+    "output_tokens_details": {
+      "reasoning_tokens": 73
+    },
+    "total_tokens": 8672,
+    "cost": 0.01429675,
+    "is_byok": false,
+    "cost_details": {
+      "upstream_inference_cost": 0.01429675,
+      "upstream_inference_input_cost": 0.00968675,
+      "upstream_inference_output_cost": 0.00461
+    }
+  },
+  "request_sha256": "1ca6284172832a23a4df9b5fdcd45e99fc9c8f37b89d01b2575064e87d0ed6b3"
+}

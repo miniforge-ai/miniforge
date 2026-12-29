@@ -1,0 +1,37 @@
+{
+  "result": {
+    "files": [
+      "src/FlowtideDotNet.AspNetCore/ClientApp/src/app/components/streamgraph.tsx",
+      "src/FlowtideDotNet.AspNetCore/ClientApp/src/app/components/eventsprocessedchart.tsx"
+    ],
+    "why": "Candidate ETL monitoring UI components, selected by filename for inspection; their implementation was not supplied. The README claims SQL-based streaming transformations, checkpointing, vector-clock watermarks, connectors, and OpenLineage reporting, but the supplied paths do not identify their implementations."
+  },
+  "model": "openai/gpt-6.1-terra",
+  "endpoint": "https://openrouter.ai/api/v1/responses",
+  "resolved_model": "openai/gpt-6.1-terra",
+  "response_id": "gen-1798565246-Y39YLY9xqCg9T3qIrN5z",
+  "usage": {
+    "input_tokens": 3916,
+    "input_tokens_details": {
+      "cached_tokens": 0,
+      "cache_write_tokens": 3913,
+      "cache_write_tokens_details": {
+        "ttl_12h_tokens": 0,
+        "ttl_30m_tokens": 3913
+      }
+    },
+    "output_tokens": 212,
+    "output_tokens_details": {
+      "reasoning_tokens": 97
+    },
+    "total_tokens": 4128,
+    "cost": 0.00595425,
+    "is_byok": false,
+    "cost_details": {
+      "upstream_inference_cost": 0.00595425,
+      "upstream_inference_input_cost": 0.00489425,
+      "upstream_inference_output_cost": 0.00106
+    }
+  },
+  "request_sha256": "5ff75a47fca3512bda6e294c39387882ce69cef6f6b256c4347f07a5c6ae5800"
+}
