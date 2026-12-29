@@ -364,8 +364,13 @@
         (cleanup/after-failure! thrown #(let [removal {:value (undo!)}]
                                           (when-let [problem (removal-problem helper removal)]
                                             (throw (failure removal problem)))))
-        (catch masked? _
-          (cleanup/propagate! (doto ^Throwable (interrupted helper) (.addSuppressed (:throwable &throw-context))))))
+        ;; The throwable, not slingshot's object: an ex-info anywhere in the
+        ;; chain makes the object its data map.
+        (catch Object _
+          (let [t (:throwable &throw-context)]
+            (if (masked? t)
+              (cleanup/propagate! (doto ^Throwable (interrupted helper) (.addSuppressed t)))
+              (throw t)))))
 
       :else
       ;; An Error or interrupt the removal throws ends the launch.

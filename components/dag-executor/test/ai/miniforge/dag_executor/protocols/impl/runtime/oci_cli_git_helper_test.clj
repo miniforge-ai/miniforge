@@ -672,6 +672,26 @@
           (is (nil? result) case)
           (is (= 1 removals) case))))))
 
+(deftest ^{:stratum 2} test-a-launch-throw-carrying-data-is-rethrown-whole
+  (testing "given a run that throws an ex-info, or an exception caused by one, and a removal that finishes → that
+            exception, with no interrupt; with an interrupt set before the throw → InterruptedException with it
+            suppressed; one removal"
+    (let [caller (Thread/currentThread)]
+      (doseq [[case interrupt? run-boom]
+              [["ex-info" false #(ex-info "run boom" {:step :run})]
+               ["caused by an ex-info" false #(IllegalStateException. "run boom" (ex-info "cause" {:step :run}))]
+               ["ex-info with an interrupt" true #(ex-info "run boom" {:step :run})]]]
+        (let [{:keys [result thrown interrupted? removals]}
+              (start-with {:run    #(do (when interrupt? (.interrupt caller)) (throw (run-boom)))
+                           :exec   (constantly (version-result "" 0))
+                           :remove #(result/ok {:released? true})})
+              surfaced (if interrupt? (first (.getSuppressed ^Throwable thrown)) thrown)]
+          (is (= interrupt? (instance? InterruptedException thrown)) case)
+          (is (= "run boom" (ex-message surfaced)) case)
+          (is (= interrupt? (true? interrupted?)) case)
+          (is (nil? result) case)
+          (is (= 1 removals) case))))))
+
 (deftest ^{:stratum 2} test-an-interrupt-a-failed-launchs-removal-throws-is-thrown-with-the-flag-set
   (testing "given a git older than the floor, and a removal that throws InterruptedException on the thread it runs
             on, bare or as the cause of another exception → that InterruptedException, with this thread's interrupt
