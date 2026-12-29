@@ -49,7 +49,7 @@
 
 (deftest ^{:stratum 0} test-the-sidecar-argv-holds-no-secret-and-is-hardened
   (let [argv (gateway/sidecar-run-args (descriptor/make-descriptor {:runtime-kind :podman})
-                                       "sha256:0123" "sc" "net" "attempt-1" "/h")]
+                                       "sha256:0123" "sc" ["net"] "attempt-1" "/h")]
     (is (= ["run" "-d" "--pull=never" "--name" "sc" "--label" "ai.miniforge.launch-attempt=attempt-1"
             "--network" "net"]
            (subvec argv 0 9)))
@@ -76,16 +76,39 @@
   (is (= "localhost,.corp.example.test,sc,10.89.0.2"
          (oci-env/merge-no-proxy "localhost, .corp.example.test,,sc" ["sc" "10.89.0.2"]))))
 
-(deftest ^{:stratum 0} test-the-gateway-stdout-gives-readiness-and-evidence
-  (let [out (str "{:model-gateway/ready true, :port 8790}\n"
-                 "{:route \"POST /v1/messages\", :status 200, :reason nil, :ms 421}\n"
-                 "not edn {\n"
-                 "{:model-gateway/drained true, :model-gateway/requests 1}\n")]
-    (is (gateway/ready? out))
+(deftest ^{:stratum 0} test-the-gateway-stdout-gives-readiness-and-evidence-only-once-drained
+  (let [ready   "{:model-gateway/ready true, :port 8790}\n"
+        line    "{:route \"POST /v1/messages\", :status 200, :reason nil, :ms 421}\n"
+        drained (fn [n] (str "{:model-gateway/drained true, :model-gateway/requests " n "}\n"))]
+    (is (gateway/ready? (str ready line)))
     (is (not (gateway/ready? "")))
-    (testing "given the ready line, a request line, an unreadable line and the drained line → the request line only"
-      (is (= [{:route "POST /v1/messages" :status 200 :reason nil :ms 421}]
-             (gateway/evidence out))))))
+    (is (= {:evidence/model-gateway [{:route "POST /v1/messages" :status 200 :reason nil :ms 421}]}
+           (gateway/evidence (str ready line "not edn {\n" (drained 1)))))
+    (is (= {:evidence/model-gateway []} (gateway/evidence (str ready (drained 0)))))
+    (doseq [out ["" ready (str ready line) (str ready (drained 1) line)
+                 (str ready line (drained 1) "not edn {\n") (str ready line (drained 1) ready)]]
+      (is (= {:evidence/model-gateway-unavailable {:reason :not-drained}} (gateway/evidence out)) (pr-str out)))
+    (testing "given a blank line after the drained line → not drained, as for any other line after it"
+      (doseq [out [(str ready (drained 0) "\n") (str ready line (drained 1) "\r\n\n") (str ready (drained 0) "\n\n")]]
+        (is (= {:evidence/model-gateway-unavailable {:reason :not-drained}} (gateway/evidence out)) (pr-str out))))
+    (is (= {:evidence/model-gateway-unavailable {:reason :count-mismatch :requests 2 :lines 1}}
+           (gateway/evidence (str ready line (drained 2))))
+        "a count above the lines read")
+    (is (= {:evidence/model-gateway-unavailable {:reason :count-mismatch :requests 1 :lines 2}}
+           (gateway/evidence (str ready line line (drained 1))))
+        "a count below the lines read")
+    (testing "given a drained line with a request line after it on the same line → not drained"
+      (is (= {:evidence/model-gateway-unavailable {:reason :not-drained}}
+             (gateway/evidence (str ready line (str/trim-newline (drained 1)) line)))))
+    (testing "given two request lines on one line before a drained count of 2 → neither is read, so the count does not match"
+      (is (= {:evidence/model-gateway-unavailable {:reason :count-mismatch :requests 2 :lines 0}}
+             (gateway/evidence (str ready (str/trim-newline line) line (drained 2))))))
+    (testing "given an earlier drained line, no request line, and a drained count of 1 → the earlier one is not a request line, so the count does not match"
+      (is (= {:evidence/model-gateway-unavailable {:reason :count-mismatch :requests 1 :lines 0}}
+             (gateway/evidence (str ready (drained 0) (drained 1))))))
+    (testing "given an earlier drained line, one request line, and a drained count of 1 → that request line only"
+      (is (= {:evidence/model-gateway [{:route "POST /v1/messages" :status 200 :reason nil :ms 421}]}
+             (gateway/evidence (str ready (drained 0) line (drained 1))))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -206,6 +229,11 @@
       (is (= :egress/gateway-upstream-invalid
              (code (resolve-with {"ANTHROPIC_API_KEY" fake-value "ANTHROPIC_BASE_URL" url})))
           url)))
+  (testing "given an upstream override whose port is 0 or above 65535 → refused"
+    (doseq [url ["https://gw.example.test:0" "https://gw.example.test:99999/anthropic"]]
+      (is (= :egress/gateway-upstream-invalid
+             (code (resolve-with {"ANTHROPIC_API_KEY" fake-value "ANTHROPIC_BASE_URL" url})))
+          url)))
   (doseq [r [(resolve-with {"CLAUDE_CODE_OAUTH_TOKEN" fake-value})
              (resolve-with {"ANTHROPIC_API_KEY" (str fake-value "+")})]]
     (is (not (str/includes? (pr-str r) "FAKE-TEST-VALUE")))))
@@ -218,7 +246,12 @@
   (is (= "HTTPS://gw.example.test"
          (get-in (resolve-with {"ANTHROPIC_API_KEY" fake-value "ANTHROPIC_BASE_URL" "HTTPS://gw.example.test"})
                  [:data :upstream]))
-      "the scheme is matched without case"))
+      "the scheme is matched without case")
+  (testing "given an override with port 8443 → accepted, the port kept"
+    (is (= "https://gw.example.test:8443/anthropic"
+           (get-in (resolve-with {"ANTHROPIC_API_KEY" fake-value
+                                  "ANTHROPIC_BASE_URL" "https://gw.example.test:8443/anthropic"})
+                   [:data :upstream])))))
 
 (deftest ^{:stratum 2} test-the-secret-is-readable-whatever-the-printer-bindings
   (let [resolved (:data (resolve-with {"ANTHROPIC_API_KEY" fake-value}))
@@ -242,6 +275,15 @@
       (is (= gateway/default-secret-wait-ms (:secret-wait-ms (gateway/gateway-config g)))))
     (testing "given a declaration with :secret-wait-ms 45000 → the gateway's config holds 45000"
       (is (= 45000 (:secret-wait-ms (gateway/gateway-config (assoc-in g [:declaration :secret-wait-ms] 45000))))))))
+
+(deftest ^{:stratum 2} test-the-resolved-gateway-carries-the-declarations-build-ceiling
+  (testing "given a declaration without :build-timeout-ms → the resolved gateway holds the fallback"
+    (is (= gateway/default-build-timeout-ms
+           (:build-timeout-ms (:data (resolve-with {"ANTHROPIC_API_KEY" fake-value}))))))
+  (testing "given a declaration with :build-timeout-ms 1800000 → the resolved gateway holds 1800000"
+    (is (= 1800000
+           (:build-timeout-ms (:data (gateway/resolve-gateway :claude (assoc declaration :build-timeout-ms 1800000)
+                                                              names {} {"ANTHROPIC_API_KEY" fake-value})))))))
 
 (deftest ^{:stratum 2} test-the-gateway-config-carries-the-declarations-drain-time
   (let [g (:data (resolve-with {"ANTHROPIC_API_KEY" fake-value}))]

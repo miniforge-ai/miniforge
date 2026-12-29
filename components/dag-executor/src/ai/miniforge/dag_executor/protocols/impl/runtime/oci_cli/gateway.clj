@@ -39,6 +39,7 @@
    [clojure.string :as str]
    [slingshot.slingshot :refer [try+]])
   (:import
+   (java.io PushbackReader StringReader)
    (java.net URI)
    (java.security SecureRandom)
    (java.util Base64)))
@@ -58,6 +59,14 @@
    declaration gives no `:secret-wait-ms`. The active value is the
    backend's `:secret-wait-ms` in backends.edn (§5.8.1)."
   30000)
+
+(def ^{:stratum 0} default-build-timeout-ms
+  "The fallback for the longest the gateway image build may run, when the
+   declaration gives no `:build-timeout-ms`. The active value is the
+   backend's `:build-timeout-ms` in backends.edn (§5.8.1). A first build
+   pulls the JDK base image and downloads babashka. One image serves every
+   backend, so a build already running keeps the ceiling it started with."
+  (* 15 60 1000))
 
 (def ^{:stratum 0} mount-path
   "Where the sidecar sees the host directory holding the program (`src/`)
@@ -98,6 +107,14 @@
    `:drain-ms` in backends.edn (§5.8.1). The gateway program has no value
    of its own: `gateway-config` gives it this one."
   5000)
+
+(defn ^{:stratum 0} stop-grace-s
+  "The `stop` grace, in whole seconds, for a gateway that drains for up to
+   `drain-ms`: a second longer than the drain, rounded up, for the
+   server's stop and the drained line's write, so the gateway's own wait
+   ends before the runtime kills it (§5.8.9)."
+  [drain-ms]
+  (inc (quot (+ drain-ms 999) 1000)))
 
 (defn ^{:stratum 0} sidecar-name-for
   "The gateway sidecar of the capsule named `container-name`, so release can
@@ -141,13 +158,17 @@
 
 (defn- ^{:stratum 0} https-url?
   "True when `s` parses as a URI whose scheme is https, in any case, that
-   names a host and has no query or fragment, empty ones included: the
-   relay appends each request's path and query to it (§5.8.1, §5.8.5)."
+   names a host, gives no port or one from 1 to 65535, and has no query or
+   fragment, empty ones included: the relay appends each request's path
+   and query to it (§5.8.1, §5.8.5). `URI` parses any digits as the port,
+   and gives -1 for none."
   [s]
   (try+
-    (let [u (URI. (str s))]
+    (let [u    (URI. (str s))
+          port (.getPort u)]
       (boolean (and (some-> (.getScheme u) (.equalsIgnoreCase "https"))
                     (not (str/blank? (.getHost u)))
+                    (or (= -1 port) (<= 1 port 65535))
                     (nil? (.getRawQuery u))
                     (nil? (.getRawFragment u)))))
     (catch Exception _ false)))
@@ -159,12 +180,19 @@
 
 (defn- ^{:stratum 0} log-entry
   "One stdout line of the gateway as a map, or nil. The lines are the
-   gateway's own `prn` output, but a line the runtime or bb adds may not
-   read as EDN, so a read that fails is skipped rather than failing
-   release (the evidence is then short by that line)."
+   gateway's own `prn` output, one map each, but a line the runtime or bb
+   adds may not read as EDN, so a line that does not read as exactly one
+   form is skipped rather than failing release. A line of two forms is not
+   read as its first: a drained line with a request line after it would
+   then end the output. A skipped request line leaves the drained line's
+   count above the lines read, which `evidence` reports as
+   `:count-mismatch`."
   [line]
   (try+
-    (let [v (edn/read-string line)] (when (map? v) v))
+    (let [r   (PushbackReader. (StringReader. line))
+          eof (Object.)
+          v   (edn/read {:eof eof} r)]
+      (when (and (map? v) (identical? eof (edn/read {:eof eof} r))) v))
     (catch Exception _ nil)))
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -182,7 +210,7 @@
 (defn ^{:stratum 1} sidecar-run-args
   "`run` argv for the sidecar named `sidecar` from the local gateway image
    `image` (its id: the run never pulls, so a registry image of the same
-   name cannot replace the one built here): on `network` only, labeled
+   name cannot replace the one built here): on `networks` only, labeled
    with `attempt`, hardened as a capsule is, with an owner-only tmpfs for
    the secret and `host-dir` (the program and its configuration) mounted
    read-only. Nothing else is writable: the registry's `:no-runtime-tmpfs`
@@ -190,11 +218,11 @@
    It sets no env, so the sidecar's env is its image's ENV (§5.8.4 item 4);
    the registry's `:no-host-proxy-env` keeps the runtime from adding its
    own proxy variables."
-  [descriptor image sidecar network attempt host-dir]
+  [descriptor image sidecar networks attempt host-dir]
   (let [kind (descriptor/kind descriptor)]
     (vec (concat ["run" "-d" "--pull=never" "--name" sidecar
-                  "--label" (str attempt-label "=" attempt)
-                  "--network" network]
+                  "--label" (str attempt-label "=" attempt)]
+                 (mapcat (fn [n] ["--network" n]) networks)
                  (registry/flag kind :no-host-proxy-env)
                  (build-security-args descriptor nil)
                  (registry/flag kind :no-runtime-tmpfs)
@@ -205,13 +233,30 @@
                   (str mount-path "/" config-name)]))))
 
 (defn ^{:stratum 1} evidence
-  "The gateway's request lines in its stdout `out`, for
-   `:evidence/model-gateway` (§5.8.10): the lines that carry a `:route`.
-   The ready line and the drained line are not request lines."
+  "`{:evidence/model-gateway lines}`, the request lines in the stopped
+   gateway's stdout `out` (§5.8.10), when the drained line ends it and its
+   count equals the request lines before it. Else
+   `{:evidence/model-gateway-unavailable why}`: `:not-drained` without a
+   drained line last, `:count-mismatch` with the two counts otherwise.
+   Only a line that carries a `:route` is a request line, so neither the
+   ready line nor an earlier drained line is one. The last line is taken
+   as written, before unreadable and ready lines are dropped, so a drained
+   line any line follows, a blank one included, does not end the output:
+   only the line end that closes the output is dropped."
   [out]
-  (into [] (comp (map log-entry)
-                 (filter :route))
-        (str/split-lines (str out))))
+  (let [entries (mapv log-entry (str/split (str/replace (str out) #"\r?\n\z" "") #"\r?\n" -1))
+        drained (peek entries)
+        lines   (into [] (filter :route) (when (seq entries) (pop entries)))]
+    (cond
+      (not (:model-gateway/drained drained))
+      {:evidence/model-gateway-unavailable {:reason :not-drained}}
+
+      (not= (:model-gateway/requests drained) (count lines))
+      {:evidence/model-gateway-unavailable {:reason   :count-mismatch
+                                            :requests (:model-gateway/requests drained)
+                                            :lines    (count lines)}}
+
+      :else {:evidence/model-gateway lines})))
 
 (defn ^{:stratum 1} resolve-gateway
   "The gateway a governed launch of `backend` gets, or the refusal
@@ -221,8 +266,9 @@
    miniforge's own env.
 
    Ok data: :backend, :declaration, :credential-names, :upstream (with no
-   trailing `/`, since the gateway appends the request's path), and :value,
-   a function of no arguments returning the value."
+   trailing `/`, since the gateway appends the request's path),
+   :build-timeout-ms (the declaration's, else `default-build-timeout-ms`),
+   and :value, a function of no arguments returning the value."
   [backend declaration credential-names env-config process-env]
   (if (nil? declaration)
     (refused :egress/credential-not-substitutable :gateway/no-declaration {:backend backend})
@@ -258,6 +304,7 @@
                     :declaration      declaration
                     :credential-names (set credential-names)
                     :upstream         upstream
+                    :build-timeout-ms (get declaration :build-timeout-ms default-build-timeout-ms)
                     :value            (constantly v)})))))
 
 (defn ^{:stratum 1} drain-ms
@@ -283,10 +330,10 @@
    :secret-wait-ms (get declaration :secret-wait-ms default-secret-wait-ms)})
 
 (defn ^{:stratum 2} deliver-args
-  "`exec` argv that delivers the secret on stdin (§5.8.4 item 2). The
-   script writes stdin to an owner-only file in the tmpfs and renames it
-   into place, so the gateway never reads a partial secret; the argv holds
-   only paths."
-  [sidecar]
-  ["exec" "-i" sidecar "sh" "-c"
+  "`exec` argv that delivers the secret on stdin to `container`, the
+   sidecar's full id (§5.8.4 item 2). The script writes stdin to an
+   owner-only file in the tmpfs and renames it into place, so the gateway
+   never reads a partial secret; the argv holds only paths."
+  [container]
+  ["exec" "-i" container "sh" "-c"
    (str "umask 077 && cat > " secret-dir "/secret.tmp && mv " secret-dir "/secret.tmp " secret-file)])

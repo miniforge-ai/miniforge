@@ -25,6 +25,7 @@
             [ai.miniforge.pipeline-runner.messages :as msg]
             [ai.miniforge.pipeline-runner.publication :as publication]
             [ai.miniforge.pipeline-runner.record-identity :refer [record-ids]]
+            [ai.miniforge.pipeline-runner.recovery :as recovery]
             [ai.miniforge.pipeline-runner.stage-result
              :refer [stage-result timestamps exception-context anomaly-context]])
   (:import [java.time Instant]))
@@ -33,8 +34,7 @@
 
 (def ^{:stratum 0} default-config
   "Default execution configuration. Override via stage :config map."
-  {:connector/page-size  1000
-   :publish/default-mode :append})
+  {:connector/page-size 1000})
 
 (defn- ^{:stratum 0} close-handle!
   "Best-effort connector cleanup; close failures must not mask stage outcomes."
@@ -73,6 +73,28 @@
     (:cursor/type entry) entry
     :else nil))
 
+(defn- ^{:stratum 0} earlier-outcomes
+  "The record outcomes of the run that this one goes on from, or nil: there
+   is none, or the stage writes its whole target each time, so that nothing
+   it delivered before stands."
+  [connector stage-def context]
+  (when-not (recovery/rewrites? connector stage-def)
+    (get-in context [:pipeline-run/recovers :pipeline-run/record-outcomes])))
+
+(defn- ^{:stratum 0} refusal
+  "Why the stage sends nothing, as its failed result has it, or nil."
+  [{:stage/keys [name connector-ref]} connector context {:publish/keys [due kept]}]
+  (cond
+    (nil? connector) {:error-message (msg/t :run/connector-not-found {:ref connector-ref})}
+    (empty? kept)    (publication/nothing-left name (:quality/rejections context) due)))
+
+(defn- ^{:stratum 0} kept-result
+  "The stage's result when the deliveries in `kept` are all it has: its
+   sink is not opened."
+  [{:stage/keys [id name]} context kept]
+  (let [outcome (delivery/accounted name (:pipeline/publication context) kept)]
+    (stage-result id name (:status outcome) (assoc outcome :completed-at (Instant/now)))))
+
 (defn ^{:stratum 0} cursor-entry
   [{:stage/keys [id name connector-ref]} schema-name cursor]
   {:stage/id            id
@@ -81,6 +103,20 @@
    :stage/schema-name   schema-name
    :cursor              cursor
    :cursor/updated-at   (Instant/now)})
+
+(defn- ^{:stratum 0} publish-due!
+  "Hand the sink behind `handle` the records of `input-records` named by
+   `due`, and return the stage's outcome with the deliveries in `kept`."
+  [{:stage/keys [name config]} connector handle context {:publish/keys [due kept]} input-records]
+  (let [record-id (:pipeline/record-id context)
+        only-due  (if (seq kept) (partial recovery/due-records record-id due) identity)
+        records   (only-due input-records)
+        ids       (record-ids record-id records)
+        mode      (publication/sink-mode config)
+        datasets  (some-> (:publish/datasets context) (update-vals only-due))
+        opts      {:publish/mode mode :publish/datasets datasets :publish/record-ids ids}]
+    (delivery/publish-outcome name (:pipeline/publication context) ids kept
+                              #(conn/publish connector handle name records opts))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -96,6 +132,15 @@
     (or (some-> (get cursor-map id) cursor-entry->cursor)
         (some-> (get cursor-map [connector-ref schema-name]) cursor-entry->cursor)
         (some-> (get cursor-map connector-ref) cursor-entry->cursor))))
+
+(defn- ^{:stratum 1} without-sink
+  "The stage's result when it does not open its sink, or nil when it has
+   to: it is refused, or the earlier run left it nothing to send."
+  [{:stage/keys [id name] :as stage-def} connector context earlier {:publish/keys [due kept] :as work}]
+  (let [refused (refusal stage-def connector context work)]
+    (cond
+      refused                    (stage-result id name :failed refused)
+      (and earlier (empty? due)) (kept-result stage-def context kept))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -145,14 +190,19 @@
    each record's delivery under :publish/deliveries. A stage whose connector
    is missing or does not connect has no deliveries: no record was sent.
    Nor is one when rules rejected every record: the stage fails, and what its
-   target holds stays."
-  [{:stage/keys [id name connector-ref config]} connectors context input-records]
+   target holds stays.
+
+   When the run goes on from an earlier one, the context's
+   :pipeline-run/recovers, the sink is given only the records still due,
+   and is not opened when there are none; see `recovery/due`."
+  [{:stage/keys [id name connector-ref config] :as stage-def} connectors context input-records]
   (let [connector (get connectors connector-ref)
-        refused   (if connector
-                    (publication/nothing-left name (:quality/rejections context) input-records)
-                    {:error-message (msg/t :run/connector-not-found {:ref connector-ref})})]
-    (if refused
-      (stage-result id name :failed refused)
+        ids       (record-ids (:pipeline/record-id context) input-records)
+        earlier   (earlier-outcomes connector stage-def context)
+        work      (recovery/due earlier stage-def ids)
+        settled   (without-sink stage-def connector context earlier work)]
+    (if settled
+      settled
       (let [handle (atom nil)]
         (try
           (let [auth           (or (extract-auth config) (:auth context {}))
@@ -161,14 +211,7 @@
               (stage-result id name :failed (anomaly-context connect-result))
               (do
                 (reset! handle (:connection/handle connect-result))
-                (let [ids     (record-ids (:pipeline/record-id context) input-records)
-                      opts    {:publish/mode       (get config :publish-mode
-                                                        (:publish/default-mode default-config))
-                               :publish/datasets   (:publish/datasets context)
-                               :publish/record-ids ids}
-                      policy  (:pipeline/publication context)
-                      outcome (delivery/publish-outcome
-                               name policy ids #(conn/publish connector @handle name input-records opts))]
+                (let [outcome (publish-due! stage-def connector @handle context work input-records)]
                   (stage-result id name (:status outcome)
                                 (assoc outcome :completed-at (Instant/now)))))))
           (catch Exception e

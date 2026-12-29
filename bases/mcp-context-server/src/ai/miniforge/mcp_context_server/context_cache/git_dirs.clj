@@ -19,8 +19,11 @@
   "Where a write to a worktree path lands, and where git keeps the
    worktree's metadata: the part of `protected`'s check that follows links
    and asks git. It follows pr-lifecycle's `git-dir`, written again here for
-   the reason `protected` gives."
-  (:require [clojure.java.io :as io]
+   the reason `protected` gives. Its git runs without git-env's
+   `repository-env-vars`, as `git-dir`'s does; git-env has no dependencies,
+   so the server loads it."
+  (:require [ai.miniforge.git-env.interface :as git-env]
+            [clojure.java.io :as io]
             [clojure.string :as str])
   (:import (java.nio.file Files Path)
            (java.util.concurrent TimeUnit)))
@@ -47,9 +50,19 @@
   "The lines a complete answer to `git-dir-args` has."
   3)
 
-(def ^{:stratum 0} ^:private repository-env-vars
-  "The variables that would make git answer for another repository."
-  ["GIT_DIR" "GIT_WORK_TREE" "GIT_COMMON_DIR" "GIT_CONFIG" "GIT_CONFIG_PARAMETERS" "GIT_CONFIG_COUNT"])
+(defn- ^{:stratum 0} drop-repository-env!
+  "Removes git-env's `repository-env-vars`, the variables that would make
+   git answer for another repository, from `env`, a process builder's
+   environment. Returns `env`."
+  [^java.util.Map env]
+  (run! #(.remove env %) git-env/repository-env-vars)
+  env)
+
+(defn- ^{:stratum 0} start-git
+  "Starts the git `builder` describes and returns its process. It is a
+   function of its own so that a test can keep the git each write starts."
+  ^Process [^ProcessBuilder builder]
+  (.start builder))
 
 (defn- ^{:stratum 0} in-repository?
   "True when `root` or a directory above it has a `.git` entry, a link to
@@ -91,8 +104,8 @@
   [root]
   (let [builder (doto (ProcessBuilder. ^java.util.List git-dir-args)
                   (.directory (io/file (str root))))]
-    (run! #(.remove (.environment builder) %) repository-env-vars)
-    (when-let [^Process git (try (.start builder) (catch java.io.IOException _ nil))]
+    (drop-repository-env! (.environment builder))
+    (when-let [^Process git (try (start-git builder) (catch java.io.IOException _ nil))]
       (try
         (when (and (.waitFor git git-deadline-ms TimeUnit/MILLISECONDS) (zero? (.exitValue git)))
           (str/split-lines (slurp (.getInputStream git))))

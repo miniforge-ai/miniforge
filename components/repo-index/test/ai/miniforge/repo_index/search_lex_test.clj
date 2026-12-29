@@ -16,12 +16,30 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.repo-index.search-lex-test
-  (:require [clojure.test :refer [deftest is testing]]
+  (:require [clojure.java.io :as io]
+            [clojure.test :refer [deftest is testing]]
             [ai.miniforge.repo-index.interface :as repo-index]
             [ai.miniforge.repo-index.schema :as schema]
+            [ai.miniforge.repo-index.search-lex-config :as lex-config]
             [malli.core :as m]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} corpus
+  "A search index over FILES, {path text}, written to a temporary
+   directory that is deleted once the index holds their text."
+  [files]
+  (let [dir (.toFile (java.nio.file.Files/createTempDirectory
+                      "search-lex-test" (make-array java.nio.file.attribute.FileAttribute 0)))]
+    (try
+      (doseq [[path text] files] (spit (io/file dir path) text))
+      (repo-index/build-search-index {:repo-root (str dir) :files (mapv #(hash-map :path %) (keys files))})
+      (finally (run! io/delete-file (reverse (file-seq dir)))))))
+
+(deftest ^{:stratum 0} test-the-search-config-comes-from-search-edn
+  (testing "given the search.edn resource → the config holds its five keys"
+    (is (= #{:bm25-k1 :bm25-b :default-max-results :default-context-lines :default-max-hits}
+           (set (keys @lex-config/search-config))))))
 
 (deftest ^{:stratum 0} build-search-index-test
   (testing "builds a search index from a repo index"
@@ -102,3 +120,31 @@
           results (repo-index/search-lex si "interface namespace")]
       (when (> (count results) 1)
         (is (apply >= (map :score results)))))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-a-term-in-every-file-ranks-the-file-with-more-of-it-first
+  (testing "given x in both files, twice in one → that file first, with the higher score"
+    (let [hits (repo-index/search-lex (corpus {"one.txt" "x y" "two.txt" "x x"}) "x")]
+      (is (= ["two.txt" "one.txt"] (mapv :path hits)))
+      (is (apply > (map :score hits))))))
+
+(deftest ^{:stratum 1} test-a-shorter-file-scores-higher-by-its-length-against-the-average
+  (testing "given a query term once in a 2-token and a 6-token file, average length 3 → scores in the ratio 3.1 / 1.9"
+    ;; BM25 with search.edn's k1 1.2 and b 0.75 scores each file idf × 2.2 / (1 + 1.2 × (0.25 + 0.75 × length / 3)).
+    ;; The ratio cancels idf: (1 + 1.2 × 1.75) / (1 + 1.2 × 0.75) = 3.1 / 1.9.
+    (let [hits  (repo-index/search-lex (corpus {"a.txt" "apple banana"
+                                                "b.txt" "apple banana cherry date egg fig"
+                                                "c.txt" "banana"})
+                                       "apple")
+          score (into {} (map (juxt :path :score)) hits)]
+      (is (= ["a.txt" "b.txt"] (mapv :path hits)))
+      (is (< (abs (- (/ 3.1 1.9) (/ (score "a.txt") (score "b.txt")))) 1e-9)))))
+
+(deftest ^{:stratum 1} test-the-config-s-max-results-limits-a-search
+  (let [index (corpus {"a.txt" "apple" "b.txt" "apple apple" "c.txt" "apple pear" "d.txt" "pear"})]
+    (testing "given a config whose :default-max-results is 2 and three matching files → two hits"
+      (with-redefs [lex-config/search-config (delay {:default-max-results 2})]
+        (is (= 2 (count (repo-index/search-lex index "apple"))))))
+    (testing "given the same files with search.edn's config → all three"
+      (is (= 3 (count (repo-index/search-lex index "apple")))))))

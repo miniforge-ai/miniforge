@@ -24,15 +24,18 @@
    Diff parsing lives in `ai.miniforge.policy-pack.external.diff`; pack
    applicability / glob matching lives in
    `ai.miniforge.policy-pack.external.matching` (rule 210: the combined
-   namespace measured 5 real layers, max 3). This namespace keeps pack
-   selection and the top-level evaluation entry point.
+   namespace measured 5 real layers, max 3); per-rule results and summary
+   counts live in `ai.miniforge.policy-pack.external.results`. This
+   namespace keeps pack selection and the top-level evaluation entry point.
 
    Layer 0: select-applicable-packs (over matching/pack-applies?)
-   Layer 1: evaluate-external-pr (over diff/parse-pr-diff + select-applicable-packs)"
+   Layer 1: evaluate-external-pr (over diff/parse-pr-diff + select-applicable-packs
+            + results/findings + results/rule-results + results/summary)"
   (:require
    [ai.miniforge.policy-pack.core :as core]
    [ai.miniforge.policy-pack.external.diff :as diff]
-   [ai.miniforge.policy-pack.external.matching :as matching]))
+   [ai.miniforge.policy-pack.external.matching :as matching]
+   [ai.miniforge.policy-pack.external.results :as results]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -66,10 +69,22 @@
 
    Returns:
    {:evaluation/passed? bool
-    :evaluation/violations [{:rule-id kw :severity kw :message str :path str}]
-    :evaluation/summary {:critical int :high int :medium int :low int :info int :total int}
+    :evaluation/violations [{:rule-id kw :severity kw :message str ...}]
+    :evaluation/results [{:rule/id kw :result (:pass|:fail|:warn) :violations [...]}]
+    :evaluation/summary {:critical int :high int :medium int :low int :info int :total int
+                         :pass int :fail int :warn int}
     :evaluation/artifacts-checked int
-    :evaluation/packs-applied [string]}"
+    :evaluation/packs-applied [string]}
+
+   Each violation is a finding in `check/violation-with-rule`'s shape: the
+   detector's keys (a content scan adds `:type`, `:matches` and
+   `:artifact-path`) with the rule's `:rule-id` and `:severity`. The
+   summary counts violations by that `:severity`, and `:total` counts them
+   all. `:evaluation/results` has one entry per rule that ran, and a
+   `:fail` entry for the rule a check refused for a glob that does not
+   compile (it names the first such rule and runs none). `:pass`, `:fail`
+   and `:warn` count those entries. The PR passes exactly when no rule's
+   result is `:fail`."
   [packs pr-data]
   (let [packs-vec (if (vector? packs) packs [packs])
         applicable (select-applicable-packs packs-vec pr-data)
@@ -79,19 +94,14 @@
         context {:read-only? true
                  :phase :review
                  :pr-meta (select-keys pr-data [:repo :pr-number :labels])}
-        ;; Check each artifact against applicable packs
-        results (mapv (fn [artifact]
-                        (core/check-artifact applicable artifact context))
-                      artifacts)
-        ;; Aggregate violations
-        all-violations (mapcat :violations results)
-        severity-counts (merge {:critical 0 :high 0 :medium 0 :low 0 :info 0}
-                               (frequencies (map :severity all-violations)))
-        total (count all-violations)
-        has-blocking? (some (comp seq :blocking) results)]
-    {:evaluation/passed? (not has-blocking?)
-     :evaluation/violations (vec all-violations)
-     :evaluation/summary (assoc severity-counts :total total)
+        check-results (mapv #(core/check-artifact applicable % context) artifacts)
+        all-violations (results/findings check-results)
+        per-rule (results/rule-results check-results)
+        summary (results/summary all-violations per-rule)]
+    {:evaluation/passed? (every? :passed? check-results)
+     :evaluation/violations all-violations
+     :evaluation/results per-rule
+     :evaluation/summary summary
      :evaluation/artifacts-checked (count artifacts)
      :evaluation/packs-applied (mapv :pack/id applicable)}))
 

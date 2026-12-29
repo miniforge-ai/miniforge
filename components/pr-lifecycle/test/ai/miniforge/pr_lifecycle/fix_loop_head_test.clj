@@ -425,7 +425,7 @@
                                                       pushed)]
             (is (false? (:success? result)))
             (is (= #{:no-secrets} gates))
-            (is (str/includes? message (str "settings.txt:1 (" (subs @added 0 12) ")")) "found in the commit that added it")
+            (is (str/includes? message (str "settings.txt:1 (" @added ")")) "found in the commit that added it")
             (is (= @removal (git! dir "rev-parse" "HEAD")))
             (is (false? @pushed))))
         (finally (fs/delete-tree dir))))))
