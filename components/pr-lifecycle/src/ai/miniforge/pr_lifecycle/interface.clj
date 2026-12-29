@@ -33,6 +33,7 @@
    loop autonomously resolves reviewer comments after release."
   (:require
    [ai.miniforge.pr-lifecycle.branch-rebase :as branch-rebase]
+   [ai.miniforge.pr-lifecycle.branch-rebase.checkout-config :as checkout-config]
    [ai.miniforge.pr-lifecycle.controller :as controller]
    [ai.miniforge.pr-lifecycle.ci-monitor :as ci]
    [ai.miniforge.pr-lifecycle.ci-checks :as ci-checks]
@@ -566,6 +567,11 @@
    before each git command it issues after writing generated files; other
    writers of agent output can do the same."
   git-dir/hooks-disabled-args)
+
+(def ^{:stratum 0} config-key-without-userinfo
+  "Config key K without the user and password that the address in one
+   like credential.<url>.helper can hold."
+  checkout-config/without-userinfo)
 
 ;; Fix loop
 (def ^{:stratum 0} create-fix-context

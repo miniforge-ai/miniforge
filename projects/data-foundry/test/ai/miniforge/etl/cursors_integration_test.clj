@@ -15,7 +15,7 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-(ns ai.miniforge.etl.cursors-test
+(ns ai.miniforge.etl.cursors-integration-test
   "Cross-run cursor behaviour, exercised through `runner/run-pack`.
 
    The packs here use the `:file` connector on both ends, so a whole
@@ -102,6 +102,13 @@
   {(random-uuid) {:stage/name        stage-name
                   :stage/schema-name schema-name
                   :cursor {:cursor/type :offset :cursor/value value}}})
+
+(defn- ^{:stratum 0} note-logger!
+  "Add `logger` to atom `seen`, then call cursor-store function `f` with
+   `args` and no logger."
+  [seen f logger & args]
+  (swap! seen conj logger)
+  (apply f nil args))
 
 (defn- ^{:stratum 0} run-result
   "A pipeline-runner result of the given status, shaped as
@@ -219,6 +226,15 @@
         ;; source must not have been read a second time.
         (is (nil? (:pipeline-run result)))
         (is (= (rows 3) (published pack)))))))
+
+(deftest ^{:stratum 2} test-a-run-hands-the-cursor-store-its-callers-logger
+  (testing "given a context with a logger → the cursor store gets it for the run's read and for its write"
+    (let [{:keys [pipeline-path env-path]} (write-pack! :incremental 3)
+          seen                             (atom [])]
+      (with-redefs [cursor-store/load-cursors (partial note-logger! seen cursor-store/load-cursors)
+                    cursor-store/save-cursors (partial note-logger! seen cursor-store/save-cursors)]
+        (is (schema/succeeded? (runner/run-pack pipeline-path env-path {:logger ::logger}))))
+      (is (= [::logger ::logger] @seen)))))
 
 ;; ---------------------------------------------------------------------------
 ;; prime-context

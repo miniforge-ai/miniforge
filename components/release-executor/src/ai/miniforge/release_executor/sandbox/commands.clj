@@ -26,7 +26,7 @@
    dag/executor-execute!, never through host-side shell/sh."
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
-   [ai.miniforge.release-executor.messages :as msg]
+   [ai.miniforge.release-executor.pr-lookup :as pr-lookup]
    [ai.miniforge.release-executor.result :as result]
    [ai.miniforge.redaction.interface :as redaction]
    [clojure.string :as str]))
@@ -44,7 +44,9 @@
    :timed-out? true when the runtime stopped the command at its deadline
    (exit 124, coreutils timeout(1)'s convention), or :interrupted? true
    when it was interrupted (exit 130, or the executor's :exec-interrupted):
-   either way it may have taken effect.
+   either way it may have taken effect. A Kubernetes pod lookup the
+   deadline or an interrupt stopped (:pod-timeout, :pod-interrupted) is
+   marked the same way.
    Optional opts map is merged with {:capture-output? true} and
    forwarded to the executor (supports :env, :timeout-ms, :workdir)."
   ([executor env-id command] (exec! executor env-id command {}))
@@ -59,10 +61,11 @@
                                  (cond-> {:output (str/trim (or stdout ""))}
                                    (= 124 exit-code) (assoc :timed-out? true)
                                    (= 130 exit-code) (assoc :interrupted? true)))))
-       (result/shell-failure (str "Executor error: " (:error r))
-                             (cond-> {:output ""}
-                               (= :exec-interrupted (get-in r [:error :code]))
-                               (assoc :interrupted? true)))))))
+       (let [code (get-in r [:error :code])]
+         (result/shell-failure (str "Executor error: " (:error r))
+                               (cond-> {:output ""}
+                                 (= :pod-timeout code)                       (assoc :timed-out? true)
+                                 (#{:exec-interrupted :pod-interrupted} code) (assoc :interrupted? true))))))))
 
 (defn ^{:stratum 0} token-auth-env
   "Environment for one push that authenticates to GitHub with `token`, or
@@ -201,10 +204,13 @@
 ;; Git / GH operations (mirrors git.clj)
 (defn ^{:stratum 1} check-gh-auth!
   "Check if gh CLI is available and authenticated inside the container.
-   Optional opts supports :env for injecting GH_TOKEN."
+   Optional opts supports :env for injecting GH_TOKEN. With `host`, a
+   name `push-auth/url-host` gave, the check is of that host alone
+   (`--hostname`)."
   ([executor env-id] (check-gh-auth! executor env-id {}))
-  ([executor env-id opts]
-   (let [r (exec! executor env-id "gh auth status" opts)]
+  ([executor env-id opts] (check-gh-auth! executor env-id opts nil))
+  ([executor env-id opts host]
+   (let [r (exec! executor env-id (cond-> "gh auth status" host (str " --hostname " host)) opts)]
      (if (result/succeeded? r)
        {:available? true :authenticated? true :user "container-token"}
        {:available? true :authenticated? false :error (:error r)}))))
@@ -243,33 +249,16 @@
           (result/shell-failure (:error sha-r) {:commit-sha nil})))
       (result/shell-failure (:error commit-r) {:commit-sha nil}))))
 
-(defn ^{:stratum 1} reuse-existing-pr!
-  "Resolve the PR already open for the current branch via gh pr view, so a
-   release retry reuses it instead of opening a duplicate. Falls back to a
-   failure carrying the `gh pr view` resolution error (not the original
-   create error) when it can't be resolved — see the comment below."
-  [executor env-id exec-opts _create-error]
-  (let [r (exec! executor env-id "gh pr view --json url --jq '.url'" exec-opts)]
-    (if-let [pr (and (result/succeeded? r) (parse-pr-ref (:output r "")))]
-      (result/shell-success pr)
-      ;; Surface the actual gh pr view resolution failure (its stderr, or the
-      ;; unparseable stdout when it exited 0 without a URL) — not the original
-      ;; "already exists" create error — so retries are debuggable.
-      (result/shell-failure (msg/t :pr/reuse-unresolved
-                                   {:error (or (not-empty (:error r))
-                                               (not-empty (str/trim (:output r "")))
-                                               (msg/t :pr/reuse-no-url))})
-                            {:pr-url nil :pr-number nil}))))
-
 (defn ^{:stratum 1} edit-pr-body!
-  "Update the body of an existing PR using gh CLI.
-   Used to replace the initial stub body with the full PR doc content.
-   Secrets in `body` are replaced with the redaction marker first."
-  ([executor env-id pr-number body] (edit-pr-body! executor env-id pr-number body {}))
-  ([executor env-id pr-number body exec-opts]
-   (let [escaped-body (str/replace (or (redaction/redact body) "") "'" "'\\''")
-         cmd (str "gh pr edit " pr-number " --body '" escaped-body "'")]
-     (exec! executor env-id cmd exec-opts))))
+  "Update the body of PR `pr-number` in `repository` using gh CLI
+   (`pr-lookup/pinned-argv`). Used to replace the initial stub body with
+   the full PR doc content. Secrets in `body` are replaced with the
+   redaction marker first."
+  [executor env-id pr-number body repository exec-opts]
+  (exec! executor env-id
+         (pr-lookup/pinned-argv ["gh" "pr" "edit" (str pr-number) "--body" (or (redaction/redact body) "")]
+                                repository)
+         exec-opts))
 
 (defn ^{:stratum 1} diff-stats
   "Get staged diff stats via executor. Mirrors git/diff-stats.

@@ -20,14 +20,15 @@
    until every stage is terminal."
   (:require [ai.miniforge.pipeline.interface :as pipeline]
             [ai.miniforge.pipeline-runner.core :as core]
+            [ai.miniforge.pipeline-runner.journal :as journal]
             [ai.miniforge.pipeline-runner.messages :as msg]
             [ai.miniforge.pipeline-runner.preflight :as preflight]
+            [ai.miniforge.pipeline-runner.progress :as progress]
             [ai.miniforge.pipeline-runner.publication :as publication]
             [ai.miniforge.pipeline-runner.record-identity :refer [record-ids]]
             [ai.miniforge.pipeline-runner.record-outcomes :refer [record-outcomes]]
             [ai.miniforge.pipeline-runner.recovery :as recovery]
-            [ai.miniforge.pipeline-runner.scheduler
-             :refer [skip-remaining-tasks! step-pipeline]]
+            [ai.miniforge.pipeline-runner.scheduler :refer [step!]]
             [ai.miniforge.dag-executor.interface :as dag]
             [ai.miniforge.schema.interface :as schema]
             [clojure.string :as str])
@@ -59,91 +60,72 @@
         earlier (assoc :pipeline-run/recovers (:pipeline-run/id earlier))))))
 
 (defn- ^{:stratum 0} failure
-  "Why the run failed, or nil. The stage that stopped it, `stopped`, comes
-   first. A run that no stage stopped still fails when it ends with a
-   delivery of the run it recovers open at a publish stage or, under
-   :require-complete, a record no stage of that run finished with, or one
-   that a rejection kept from a publish stage of that run that `stages` lack."
-  [policy stages outcomes stopped failed?]
+  "Why the run failed, or nil. A journal that could not keep up, `halted`,
+   comes first, then the stage that stopped the run, `stopped`. A run that
+   no stage stopped still fails when it ends with a delivery of the run it
+   recovers open at a publish stage or, under :require-complete, a record no
+   stage of that run finished with, or one that a rejection kept from a
+   publish stage of that run that `stages` lack."
+  [policy outcomes stopped {:keys [stages failed? halted]}]
   (let [stage       {:name (:stage/name stopped)}
         left-open   (seq (into (publication/left-open policy outcomes) (recovery/kept-from policy stages outcomes)))
         unprocessed (publication/unprocessed policy outcomes)]
     (cond
+      halted                           (msg/t :run/halted {:reason (name (:anomaly/type halted))})
       (= :cancelled (:status stopped)) (msg/t :run/stage-cancelled stage)
       failed?                          (msg/t :run/stage-failed stage)
       left-open                        (msg/t :run/deliveries-left-open {:stages (str/join ", " left-open)})
       unprocessed                      (msg/t :run/records-left-unprocessed {:count unprocessed}))))
 
 (defn- ^{:stratum 0} run-pipeline-dag
-  "Loop over the DAG until all stages reach a terminal state.
-   Returns {:stage-runs [...] :cursors {...} :failed? bool :stages [...]
-   :stage-outputs {stage-id records}}, where :stages includes the spawned ones.
+  "Run the stages of `run-atom` until every task is terminal, or until the
+   run's journal cannot keep up, and return what the run leaves; see
+   `progress/finish` and `progress/halt`.
 
-   Guards against DAG deadlock: when the run is not yet terminal but no task
-   is ready to execute — which happens when (first (dag/ready-tasks @run-atom))
-   returns nil and the silent failed transitions leave state unchanged — the
-   loop would spin forever. Detecting an empty ready-set before calling
-   step-pipeline lets us skip remaining pending tasks and surface the deadlock
-   as a normal pipeline failure."
-  [run-atom stage-map connectors context]
-  (loop [stage-outputs {}
-         stage-runs    []
-         cursors       {}
-         sm            stage-map]
+   A run that is not terminal and has no task ready would loop forever, as
+   when a failed transition left the run atom unchanged. It ends as a failed
+   run instead, with its pending tasks skipped."
+  [run-atom progress connectors context]
+  (loop [progress progress]
     (cond
-      (dag/all-terminal? @run-atom)
-      {:stage-runs    stage-runs
-       :cursors       cursors
-       :failed?       (boolean (seq (:run/failed @run-atom)))
-       :stages        (vals sm)
-       :stage-outputs stage-outputs}
-
-      ;; DAG deadlock: non-terminal run with no ready tasks.
-      ;; Skip any remaining pending tasks and return as a failed run so the
-      ;; caller receives a deterministic failure instead of an infinite loop.
-      (empty? (dag/ready-tasks @run-atom))
-      (do (skip-remaining-tasks! run-atom)
-          {:stage-runs    stage-runs
-           :cursors       cursors
-           :failed?       true
-           :stages        (vals sm)
-           :stage-outputs stage-outputs})
-
-      :else
-      (let [[outputs' runs' cursors' sm']
-            (step-pipeline run-atom sm connectors context stage-outputs stage-runs cursors)]
-        (recur outputs' runs' cursors' sm')))))
+      (:halted progress)                   (progress/halt progress)
+      (dag/all-terminal? @run-atom)        (progress/finish run-atom progress)
+      (empty? (dag/ready-tasks @run-atom)) (progress/give-up! run-atom progress)
+      :else                                (recur (step! run-atom progress connectors context)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} run-preflighted-pipeline
   "Execute a pipeline that passed validation and preflight. A run whose
-   stage was cancelled ends :cancelled; a run with any other unfinished
-   stage ends :failed, as does one that ends with a delivery of the run it
-   recovers open at a publish stage, or, under :require-complete, with a
-   record no stage of that run finished with; a run that left records out,
-   as its publication policy allows, ends :partial."
+   journal could not keep up ends :failed, and says why under
+   :journal/anomaly. Otherwise a run whose stage was cancelled ends
+   :cancelled; a run with any other unfinished stage ends :failed, as does
+   one that ends with a delivery of the run it recovers open at a publish
+   stage, or, under :require-complete, with a record no stage of that run
+   finished with; a run that left records out, as its publication policy
+   allows, ends :partial."
   [pipeline-def connectors context]
   (let [{:pipeline/keys [id version stages mode]} pipeline-def
-        run-result   (core/create-pipeline-run
-                      {:pipeline-run/pipeline-id id
-                       :pipeline-run/version version
-                       :pipeline-run/mode (or mode :full-refresh)})
+        run-mode     (or mode :full-refresh)
+        declared     {:pipeline-run/pipeline-id id
+                      :pipeline-run/version     version
+                      :pipeline-run/mode        run-mode}
+        kept         (journal/run-identity (:pipeline-run/owned context))
+        run-result   (core/create-pipeline-run (merge declared kept))
         pipeline-run (:pipeline-run run-result)
-        stage-map    (into {} (map (juxt :stage/id identity)) stages)
         task-defs    (map stage->task-def stages)
         run-atom     (dag/create-run-atom
                       (dag/create-dag-from-tasks (random-uuid) task-defs))
         record-id    (:pipeline/record-id pipeline-def)
         policy       (publication/policy pipeline-def)
         dag-context  (assoc context :pipeline/record-id record-id :pipeline/publication policy)
-        {:keys [stage-runs cursors failed?] :as dag-result}
-        (run-pipeline-dag run-atom stage-map connectors dag-context)
+        {:keys [stage-runs cursors halted] :as dag-result}
+        (run-pipeline-dag run-atom (progress/begin stages) connectors dag-context)
         outcomes     (outcomes-by-record record-id (:pipeline-run/recovers context) connectors dag-result)
         records      (:pipeline-run/record-outcomes outcomes)
         stopped      (first (remove #(= :completed (:status %)) stage-runs))
-        cancelled?   (= :cancelled (:status stopped))
-        error        (failure policy (:stages dag-result) records stopped failed?)
+        cancelled?   (and (nil? halted) (= :cancelled (:status stopped)))
+        error        (failure policy records stopped dag-result)
         status       (cond
                        cancelled? :cancelled
                        error      :failed
@@ -154,9 +136,11 @@
                              :pipeline-run/connector-cursors cursors
                              :pipeline-run/started-at        (:pipeline-run/created-at pipeline-run)
                              :pipeline-run/completed-at      (Instant/now)}
-                            outcomes)]
+                            outcomes)
+        details      (cond-> {:pipeline-run final-run}
+                       halted (assoc :journal/anomaly halted))]
     (if error
-      (schema/failure :pipeline-run error {:pipeline-run final-run})
+      (schema/failure :pipeline-run error details)
       (schema/success :pipeline-run final-run))))
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -182,6 +166,14 @@
    has that run, with its id, pipeline id, version and record outcomes,
    under :pipeline-run/recovers; see `recovery`. One that cannot is refused
    before preflight.
+
+   A run keeps a journal when the context has an owned run of
+   `pipeline-run-store` under :pipeline-run/owned, one of the pipeline's own
+   plan, that has started no stage. It records there that each stage starts,
+   before it does, and how it ended, before anything goes on from that; see
+   `journal`. The run then has the id and creation time of that owned run. A
+   run whose journal cannot be written stops, and is a failure that says why
+   under :journal/anomaly.
 
    context may include:
      :transforms  — map of keyword → (fn [records config] -> records)

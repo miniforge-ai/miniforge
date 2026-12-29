@@ -39,6 +39,12 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(def ^{:stratum 0} command-config-key-patterns
+  "The git config keys that make git or git-lfs run a program, or load
+   config that can, as regexes over the whole key as `git config --list`
+   gives it: config/dag-executor/command-config-keys.edn."
+  command-config/key-patterns)
+
 ;; Result helpers (re-exports)
 (def ^{:stratum 0} ok
   "Create a success result.
