@@ -43,7 +43,9 @@ or config that can name one. The keys are those of the dag-executor's command-co
    4. `dag-merge-anomaly/config-refusal-anomaly` gives `:merge/reason :config-programs`, `:merge/program-keys` and the
       new message `:dag.merge/config-programs` for a program refusal. The resolution loop takes the reason and keys
       from it.
-4. `I-DAG-MULTI-PARENT-MERGE` §3.1 describes the check, and its test table gains a row.
+4. A text conversion (`diff.<driver>.textconv`) in the repository's own config now stops the landing of a DAG's
+   combined output, which ran its diff past the conversion before; the combine's textconv row asserts that.
+5. `I-DAG-MULTI-PARENT-MERGE` §3.1 describes the check, and its test table gains a row.
 
 ## Refused and left
 
