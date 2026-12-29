@@ -22,7 +22,9 @@ any other probe runs. Such a run keeps its checks on the combined tree.
    submodule. `has-gitlink?` is true when it holds a mode 160000 entry.
 2. `verified-tree?` runs that probe right after the environment check and answers no for a gitlink, or when the probe
    cannot answer. The status, index, replacement-ref and phase probes run only after it.
-3. `index-args` no longer passes `--recurse-submodules`: it now runs only for a checkout with no submodule.
+3. `index-args` keeps `--recurse-submodules`: listing runs no program a config names, and the implement phase's
+   `capsule-head` and `host-head` read it through `checkout/index-args`, so an edit hidden inside a submodule still
+   counts there.
 
 ## Testing
 
@@ -35,15 +37,18 @@ any other probe runs. Such a run keeps its checks on the combined tree.
       unmarked (449 ms).
    3. A checkout without submodules is still marked (`one-task-work-is-marked-test`).
    4. A hidden edit to the checkout's own file still leaves the work unmarked.
-3. `dag-one-task-test`, `dag-one-task-config-test`, `dag-combined-output-integration-test`,
-   `dag-combined-output-deadline-integration-test` and `dag-delivered-run-test`: 61 tests, 285 assertions, 0 failures.
-4. Three mutants, each killed: no gitlink check, the gitlink check after the status probe, and the wrong mode in
-   `has-gitlink?`.
-5. The new rows start git processes and take 449 ms or more, so they are under `projects/miniforge/test`.
+3. Project rows in `implement-context-source-integration-test`, with real git: a file inside a submodule marked
+   assume-unchanged and changed gives no commit from `capsule-head` (385 ms) or from `host-head` (374 ms).
+4. `dag-one-task-test`, `dag-one-task-config-test`, `dag-combined-output-integration-test`,
+   `dag-combined-output-deadline-integration-test`, `dag-delivered-run-test` and
+   `implement-context-source-integration-test`: 73 tests, 347 assertions, 0 failures.
+5. Four mutants, each killed: no gitlink check, the gitlink check after the status probe, the wrong mode in
+   `has-gitlink?`, and `index-args` without `--recurse-submodules`.
+6. The new rows start git processes and take 374 ms or more, so they are under `projects/miniforge/test`.
 
 ## Size
 
-96 reportable lines in one commit, under the 600-line budget.
+128 reportable lines in two commits, under the 600-line budget.
 
 ## Checklist
 

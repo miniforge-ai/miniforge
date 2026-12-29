@@ -56,10 +56,12 @@
   ["-c" "core.fsmonitor=false" "ls-files" "--stage"])
 
 (def ^{:stratum 0} index-args
-  "The `git ls-files` whose output `hides-file?` reads: every tracked file
-   after a letter for its state in the index. It runs only for a checkout
-   with no submodule (`has-gitlink?`), so it need not recurse into one."
-  ["-c" "core.fsmonitor=false" "ls-files" "-v"])
+  "The `git ls-files` whose output `hides-file?` reads: every tracked file,
+   in submodules too, after a letter for its state in the index. Listing
+   runs no program a config names. `verified-tree?` runs it only for a
+   checkout with no submodule (`has-gitlink?`); `checkout/index-args`
+   gives it to the implement phase's probes too."
+  ["-c" "core.fsmonitor=false" "ls-files" "-v" "--recurse-submodules"])
 
 (def ^{:stratum 0} replace-refs-args
   "The `git for-each-ref` that prints a replacement ref, if there is one.
