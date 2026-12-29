@@ -97,11 +97,12 @@ Run with a temporary `MINIFORGE_HOME` and a CI-like git config
 
 ### Results
 
-Run on the working tree that became this branch's head, Podman 5.8.3 with
-the Dockerfile's pinned Alpine 3.25 base local:
+Run on f4891cf98e, after the merge of the git helper PR's head
+d0150d38c5, Podman 5.8.3 with the Dockerfile's pinned Alpine 3.25 base
+local:
 
-1. 13 namespaces, 264 tests, 1851 assertions, 0 failures:
-   `oci-cli-git-helper-test` 32, `oci-cli.gateway-image-test` 19,
+1. 13 namespaces, 265 tests, 1862 assertions, 0 failures:
+   `oci-cli-git-helper-test` 33, `oci-cli.gateway-image-test` 19,
    `oci-cli.gateway-sidecar-test` 28, `oci-cli.gateway-test` 16,
    `oci-cli.network-test` 10, `oci-cli-security-gate-test` 39,
    `oci-cli-test` 81, `oci-cli-image-test` 25, `images-test` 6,
@@ -109,16 +110,17 @@ the Dockerfile's pinned Alpine 3.25 base local:
    `git-helper-runtime-version-test` 1, `git-helper-image-integration-test` 1.
 2. The integration test built the helper image with `--pull=never` from the
    local base, and the running helper's image was the id the build wrote.
-   It left no helper container and added no image.
-3. Seven mutants, all caught and restored:
-   1. inspecting the helper's tag instead of the built id;
-   2. accepting an inspect whose id differs from the built id;
-   3. not mapping an id the store does not hold;
-   4. not mapping a build still running to `:timeout`;
-   5. the helper asking for the gateway's key;
-   6. one kept id for every image key;
-   7. tagging every build as the gateway's image.
-4. Warm, best of three: the new tests take 10.0 ms, 0.3 ms and 4.5 ms, so they
+   It passed in 30.5 s, left no helper container and added no image.
+3. Eight mutants, all caught and restored:
+   1. inspecting the helper's tag instead of the built id, 2 failures;
+   2. accepting an inspect whose id differs from the built id, 1;
+   3. not mapping an id the store does not hold, 1;
+   4. not mapping a build still running to `:timeout`, 1;
+   5. the helper asking for the gateway's key, 4;
+   6. one kept id for every image key, 1;
+   7. tagging every build as the gateway's image, 2;
+   8. the not-in-store failure without its `:reason-code`, 3.
+4. Warm, best of three: the new tests take 10.0 ms, 0.3 ms and 4.0 ms, so they
    stay in the component.
 
 ## Deployment Plan
