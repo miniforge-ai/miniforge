@@ -627,7 +627,8 @@ the container's configuration, which `inspect` prints, so §2.2 item 2's env fil
    stages them in a new directory it makes owner-only under java.io.tmpdir. Before it makes that directory, it
    checks java.io.tmpdir's real path and each directory above it, the file system's root included: each must be
    owned by uid 0 or the executor's own uid, and not writable by its group or others unless its sticky bit is set.
-   The executor's uid is the effective uid that `/usr/bin/id -u` prints. Otherwise, on a file system that gives no
+   The executor's uid is the effective uid that `/usr/bin/id -u` prints, run with an empty environment and stopped
+   if it has not exited within 5 seconds. Otherwise, on a file system that gives no
    POSIX owner and mode, or when that uid cannot be read, it fails the launch with
    `:egress/gateway-program-dir-unsafe` and makes nothing. It makes the directory in that real path. Before it
    writes any file there, it reads the new entry without following a link: the entry must be a directory that the

@@ -112,7 +112,9 @@ same name from another acquisition stays.
       the JVM's.
 2. `oci-cli/dir_trust.clj`, new: `trusted?` is the rule over a directory's `unix:uid` and `unix:mode`: owned
    by uid 0 or this process's uid, and not writable by its group or others unless its sticky bit is set.
-   `process-uid` is this process's effective uid as `/usr/bin/id -u` prints it, or nil. java.base gives no uid,
+   `process-uid` is this process's effective uid as `/usr/bin/id -u` prints it, or nil. It runs `id` with an
+   empty environment and stops it when it has not exited within `id-timeout-ms`, 5 seconds, or when the calling
+   thread is interrupted, which leaves the thread's interrupt flag set. java.base gives no uid,
    and the namespace loads under Babashka through the `miniforge` bb task, so it uses no class outside java.base.
    `check-root` applies the rule to a root's real path and every directory above it, the file system's root
    included, and returns the real path to make a directory in. With no uid it returns `:no-uid`, and on a file
@@ -190,7 +192,8 @@ same name from another acquisition stays.
       secret.
 2. `dir-trust-test`: rows for another user's directory, root's and ours, group- and all-writable ones, with and
    without the sticky bit, and a process running as root. `process-uid` is the owner of a directory this process
-   made, and nil with no program at `id-program`'s path. This host's java.io.tmpdir passes `check-root`, with its
+   made, and nil with no program at `id-program`'s path and on an interrupted thread, with the flag set
+   afterwards. This host's java.io.tmpdir passes `check-root`, with its
    real path and this process's uid, and a directory made there passes `check-made-dir`. A root writable by all
    fails, naming it, and passes once its sticky bit is set. A root checked against another uid fails; with no uid
    it is `:no-uid`, and on a file system without the `unix` attributes `:unchecked`, with no uid read. A root
@@ -198,7 +201,9 @@ same name from another acquisition stays.
    and its group cannot write: another uid's, root's, a group-writable one, a link and a file fail. In a root
    that passed, only this uid and root can change an entry, so another directory of this uid at the same name
    passes.
-3. `network-test`: the options follow the keys, in order. 43 tests, 336 assertions with `gateway-sidecar-test` and
+3. `dir-trust-id-integration-test`, in projects/miniforge since it starts processes: a stand-in `id` sees no
+   `HOME`, so `id` runs with an empty environment, and one that has not exited within the bound gives no uid.
+4. `network-test`: the options follow the keys, in order. 43 tests, 336 assertions with `gateway-sidecar-test` and
    `dir-trust-test`, on the JVM. These mutants each failed the tests: no rollback on a throw, `release!` within
    reach of an interrupt, a failed release after a throw dropped, a directory failure thrown or dropped, a failed
    release without the evidence,
@@ -214,10 +219,11 @@ same name from another acquisition stays.
    build ceiling in place of the resolved one, the secret
    delivered to the sidecar's name, the ready wait reading by name, the steps given the name, a `run` whose output
    is not checked, a staging refusal's delete through the old path, and its failed delete dropped. For the temp
-   root: the uid taken from the root's owner, no uid read as a pass, the id program run without its check, the
+   root: the uid taken from the root's owner, no uid read as a pass, the id program run without its check, run
+   with this process's environment or with the interrupt flag dropped, the
    root check skipped, and the directory made in the root's path as given. For the made entry: a link followed,
    the owner not compared, the mode not checked, a non-directory passed, and the check skipped.
-4. By hand on Podman 5.8.3, with the program files of #3330 and the declaration of #3311, a fake key, and the
+5. By hand on Podman 5.8.3, with the program files of #3330 and the declaration of #3311, a fake key, and the
    upstream set by the §5.2 override to a local TLS stub. The stub ran in a container on the gateway network,
    from the gateway image's JDK, with a test certificate the sidecar's bb was told to trust. For this run only,
    the script added a truststore to the program directory and three `-D` options to bb's command.

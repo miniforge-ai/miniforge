@@ -82,7 +82,12 @@
         (finally (Files/deleteIfExists made)))))
   (testing "given no executable at the id program's path → no uid"
     (with-redefs [dir-trust/id-program "/nonexistent/dir-trust-test/id"]
-      (is (nil? (dir-trust/process-uid))))))
+      (is (nil? (dir-trust/process-uid)))))
+  (testing "given the calling thread interrupted → no uid, with the interrupt flag set afterwards"
+    (let [uid  (do (.interrupt (Thread/currentThread)) (dir-trust/process-uid))
+          flag (Thread/interrupted)]
+      (is (nil? uid))
+      (is flag))))
 
 (deftest ^{:stratum 1} test-this-hosts-default-temp-root-is-trusted
   (let [root (dir-trust/check-root (tmpdir))]

@@ -26,10 +26,11 @@
    into their own refusal."
   (:require
    [clojure.java.io :as io]
-   [clojure.java.shell :as shell]
-   [clojure.string :as str])
+   [clojure.string :as str]
+   [slingshot.slingshot :refer [try+]])
   (:import
-   (java.nio.file Files LinkOption Path)))
+   (java.nio.file Files LinkOption Path)
+   (java.util.concurrent TimeUnit)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -52,6 +53,10 @@
    the check loads under Babashka too."
   "/usr/bin/id")
 
+(def ^{:stratum 0} id-timeout-ms
+  "How long `process-uid` waits for `id-program` to exit."
+  5000)
+
 (defn ^{:stratum 0} unix-view?
   "True when `path`'s file system gives the `unix` attributes."
   [^Path path]
@@ -60,14 +65,29 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} process-uid
-  "This process's effective uid, as `id-program -u` prints it, or nil when
-   that program is not executable here, exits non-zero or prints no
-   number."
+  "This process's effective uid, as `id-program -u` prints it, run with
+   an empty environment, or nil when that program is not executable here,
+   has not exited within `id-timeout-ms`, exits non-zero or prints no
+   number. When it has not exited in time, or the calling thread is
+   interrupted while it runs, it is stopped; after an interrupt the
+   thread's interrupt flag is set again."
   []
   (when (.canExecute (io/file id-program))
-    (let [{:keys [exit out]} (shell/sh id-program "-u")]
-      (when (zero? exit)
-        (parse-long (str/trim out))))))
+    (let [pb (doto (ProcessBuilder. ^"[Ljava.lang.String;" (into-array String [id-program "-u"]))
+               (.redirectErrorStream true))
+          _  (.clear (.environment pb))
+          p  (.start pb)]
+      (.close (.getOutputStream p))
+      (with-open [out (.getInputStream p)]
+        (try+
+          (if (.waitFor p id-timeout-ms TimeUnit/MILLISECONDS)
+            (when (zero? (.exitValue p))
+              (parse-long (str/trim (slurp out))))
+            (do (.destroyForcibly p) nil))
+          (catch InterruptedException _
+            (.destroyForcibly p)
+            (.interrupt (Thread/currentThread))
+            nil))))))
 
 (defn ^{:stratum 1} trusted?
   "True when only uid `own` and root can change the directory `row`
