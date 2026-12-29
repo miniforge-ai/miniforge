@@ -16,8 +16,8 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.dag-executor.command-config
-  "The git config keys that make git run a program, or load config that
-   can, as regexes over the whole key: read once from
+  "The git config keys that make git or git-lfs run a program, or load
+   config that can, as regexes over the whole key: read once from
    config/dag-executor/command-config-keys.edn and checked against
    `KeyPatterns`. The host git guard watches these keys
    (`host-git-guard/command-config-pattern`)."

@@ -1,10 +1,19 @@
-;; Git config keys that make git run a program, or load config that can.
-;; Taken from the keys the git 2.48.1 man pages document, plus the command
-;; of a configured hook. Each entry is a regex over the whole key, written
-;; lowercase, since `git config --list` and `--get-regexp` lowercase the
-;; section and name, and in the syntax POSIX extended regexes and Java
-;; share: the host git guard hands the joined list to `git config
-;; --get-regexp`, and its test matches keys against it in Java.
+;; Git config keys that make git or git-lfs run a program, or load config
+;; that can. Taken from the keys the git 2.48.1 man pages document, plus
+;; the command of a configured hook, and from the keys git-lfs runs: its
+;; extensions (config/git_fetcher.go, `readGitConfig`) and its custom
+;; transfer agents (tq/custom.go, `configureCustomAdapters`). Each entry is
+;; a regex over the whole key, written lowercase, since `git config
+;; --list` and `--get-regexp` lowercase the section and name, and in the
+;; syntax POSIX extended regexes and Java share: the host git guard hands
+;; the joined list to `git config --get-regexp`, and its test matches keys
+;; against it in Java.
+;;
+;; A subsection keeps its case, and git-lfs has read the words `extension`
+;; and `customtransfer` there in any case, so those words are written with
+;; bracket classes such as `[eE]`. `--get-regexp` lowercases the joined
+;; pattern before its first `.` and after its last, so a bracket class sits
+;; only between an entry's first and last `.`.
 {:command-config/keys
  [;; core programs and hooks
   "core\\.(hookspath|fsmonitor|sshcommand|askpass|gitproxy|pager|editor|alternaterefscommand)"
@@ -32,6 +41,9 @@
   "tar\\..*\\.command"
   ;; transport
   "remote\\..*\\.(uploadpack|receivepack|vcs)"
+  ;; git-lfs extensions and custom transfer agents
+  "lfs\\.[eE][xX][tT][eE][nN][sS][iI][oO][nN]\\..*\\.(clean|smudge)"
+  "lfs\\.[cC][uU][sS][tT][oO][mM][tT][rR][aA][nN][sS][fF][eE][rR]\\..*\\.(path|args)"
   ;; viewers and other tools
   "man\\.viewer"
   "(man|browser)\\..*\\.(cmd|path)"

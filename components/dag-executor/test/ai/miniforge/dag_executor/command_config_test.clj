@@ -17,7 +17,8 @@
 ;; limitations under the License.
 (ns ai.miniforge.dag-executor.command-config-test
   "The registry of git config keys that run a program: the shipped file
-   loads, and a file that does not fit `KeyPatterns` throws."
+   loads and lists the keys git-lfs runs, and a file that does not fit
+   `KeyPatterns` throws."
   (:require
    [ai.miniforge.dag-executor.command-config :as sut]
    [clojure.test :refer [deftest is testing]]))
@@ -31,6 +32,18 @@
                  "{:command-config/keys [\"alias\\\\..*\" \"[\"]}" "{:command-config/keys [\"core\\\\.(pager\"]}"
                  "{:command-config/keys [\"a\"] :command-config/other 1}"]]
       (is (thrown? Exception (sut/checked-keys bad)) bad))))
+
+(deftest ^{:stratum 0} test-the-registry-lists-the-keys-git-lfs-runs
+  (let [listed? (fn [k] (boolean (some #(re-matches (re-pattern %) k) sut/key-patterns)))]
+    (testing "given a git-lfs extension or custom transfer key, its words in lowercase, camelCase or capitals → listed"
+      (doseq [k ["lfs.extension.x.clean" "lfs.Extension.X.smudge" "lfs.EXTENSION.x.clean"
+                 "lfs.customtransfer.x.path" "lfs.customTransfer.myAdapter.args" "lfs.CUSTOMTRANSFER.x.path"]]
+        (is (listed? k) k)))
+    (testing "given a git-lfs key that names no program, or a near spelling → not listed"
+      (doseq [k ["lfs.extension.x.priority" "lfs.customtransfer.x.concurrent" "lfs.customtransfer.x.direction"
+                 "lfs.extensions.x.clean" "lfs.customtransfers.x.path" "lfs.extension.clean"
+                 "lfs.standalonetransferagent"]]
+        (is (not (listed? k)) k)))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

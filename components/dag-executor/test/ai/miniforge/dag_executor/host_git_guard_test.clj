@@ -85,14 +85,18 @@
                  "web.browser" "help.browser" "instaweb.httpd" "guitool.lint.cmd"
                  "trailer.sign.command" "trailer.sign.cmd" "imap.tunnel"
                  "sendemail.tocmd" "sendemail.work.cccmd" "sendemail.smtpserver"
-                 "tar.tar.xz.command" "hook.lint.command" "hook.command"]]
+                 "tar.tar.xz.command" "hook.lint.command" "hook.command"
+                 "lfs.extension.x.clean" "lfs.Extension.X.smudge"
+                 "lfs.customTransfer.myAdapter.path" "lfs.CUSTOMTRANSFER.x.args"]]
         (is (watched? k) k)))
     (testing "given a neighbouring key that runs nothing → not watched"
       (doseq [k ["core.autocrlf" "core.bare" "user.name" "remote.origin.url"
                  "remote.origin.fetch" "filter.lfs.required" "diff.renames"
                  "credential.usehttppath" "gpg.format" "include.pathx"
                  "submodule.standards/miniforge.update" "man.custom.manual"
-                 "trailer.sign.key" "sendemail.smtppass" "gc.auto" "tar.umask"]]
+                 "trailer.sign.key" "sendemail.smtppass" "gc.auto" "tar.umask"
+                 "lfs.extension.x.priority" "lfs.customtransfer.x.concurrent"
+                 "lfs.extensions.x.clean" "lfs.extension.clean"]]
         (is (not (watched? k)) k)))
     (testing "given a key that holds a watched key's name, searched for as `git config --get-regexp` searches → not found"
       (doseq [k ["include.pathx" "x.alias.st" "core.pagerx" "my.credential.helper.y"]]
