@@ -24,6 +24,16 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(def ^{:stratum 0 :private true} todo-marker
+  "The text the verdict tests' rule scans for. Their PR adds one line holding
+   it, so the rule finds one violation."
+  "TODO")
+
+(def ^{:stratum 0 :private true} todo-rule-category
+  "The verdict tests' rule's Dewey category. The verdict does not read a
+   rule's category, so any category gives the same verdict."
+  "800")
+
 ;; ============================================================================
 ;; Diff parsing tests
 ;; ============================================================================
@@ -115,3 +125,28 @@
       (is (true? (:evaluation/passed? result)))
       (is (empty? (:evaluation/violations result)))
       (is (= 0 (:evaluation/artifacts-checked result))))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} todo-pr-verdict
+  [enforcement]
+  (let [rule (builders/create-rule :no-todo "No TODOs" "desc" :low todo-rule-category
+                                   (builders/content-scan-detection todo-marker)
+                                   enforcement)
+        pack (builders/create-pack "test" "Test" "desc" "author" :rules [rule])
+        pr-diff (str "diff --git a/test.py b/test.py\n--- a/test.py\n+++ b/test.py\n@@ -1 +1,2 @@\n+# "
+                     todo-marker ": fix this\n")]
+    (:evaluation/passed? (external/evaluate-external-pr pack {:diff pr-diff}))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+;; ============================================================================
+;; Verdict tests
+;; ============================================================================
+(deftest ^{:stratum 2} test-evaluation-verdict-follows-enforcement
+  (testing "given a PR that breaks a require-approval rule → the evaluation fails"
+    (is (false? (todo-pr-verdict (builders/approval-enforcement "Needs approval" [:human])))))
+  (testing "given a PR that breaks a hard-halt rule → the evaluation fails"
+    (is (false? (todo-pr-verdict (builders/halt-enforcement "Found TODO")))))
+  (testing "given a PR that breaks only a warn rule → the evaluation passes"
+    (is (true? (todo-pr-verdict (builders/warn-enforcement "Found TODO"))))))
