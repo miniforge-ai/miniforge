@@ -151,14 +151,14 @@
   "{:findings [...] :from-failed-read? bool} for TEXT, the artifact's
    version of PATH, against PATH's blob at BASE (every line when there is
    no base blob), diffed on the host in the owner-only TMP.
-   :from-failed-read? is true when a read or the diff of this version gave
-   no answer under CTX's watch (`watch/watched-within`): its lines are
-   then measured against nothing, and its findings may be text BASE
-   already holds."
-  [ctx base path text tmp name]
+   :from-failed-read? is true when BASE-FAILED?, the search for BASE gave
+   no answer, or a read or the diff of this version gave no answer under
+   CTX's watch (`watch/watched-within`): its lines are then measured
+   against nothing, and its findings may be text the base already holds."
+  [ctx base base-failed? path text tmp name]
   (let [[diff endings] (watch/watched-within ctx #(git-change/version-diff % base path text tmp name))]
     {:findings          (findings path text (if diff (set (map first (git-change/added-lines diff))) (every-line text)) nil)
-     :from-failed-read? (boolean (seq endings))}))
+     :from-failed-read? (boolean (or base-failed? (seq endings)))}))
 
 (defn- ^{:stratum 1} detected
   "The :secrets-detected error for FOUND, findings that name their
@@ -204,13 +204,13 @@
    and shown to the agent, so quoting the secret would copy it into both."
   [artifact ctx]
   (let [inspect?  (git-change/checkout? ctx)
-        base      (when inspect? (git-change/base-or-head artifact ctx))
+        [base base-endings] (if inspect? (watch/watched-within ctx #(git-change/base-or-head artifact %)) [nil #{}])
         snapshot  (when base (snapshot-tree ctx))
         tmp       (git-change/scratch-dir scratch-prefix)
         parts     (try
                     (cond-> (vec (for [[i [path texts]] (map-indexed vector (artifact-versions artifact))
                                        [j text] (map-indexed vector texts)]
-                                   (artifact-version-findings ctx base path text tmp (str i "-" j))))
+                                   (artifact-version-findings ctx base (seq base-endings) path text tmp (str i "-" j))))
                       inspect? (conj (let [commits (when base (outgoing-commits ctx base))]
                                        (cond-> (changes-findings
                                                 ctx (concat (when snapshot [[base snapshot nil]])

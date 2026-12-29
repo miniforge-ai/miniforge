@@ -125,8 +125,8 @@
         (let [ctx (assoc ctx :execution/task-base-refs [base])]
           (testing "given a version that keeps its base's secret-shaped line and adds a plain one → passes"
             (is (= [] (verdict [ctx subprocess/run-bounded]))))
-          (testing "given its base listing, its blob read or its diff exiting 128 or timing out → the unfinished error alone; the check itself, watched, denies with the finding marked, and the watch holds the ending"
-            (doseq [text ["ls-tree" "cat-file" "--no-index"]
+          (testing "given the base search, its base listing, its blob read or its diff exiting 128 or timing out → the unfinished error alone; the check itself, watched, denies with the finding marked, and the watch holds the ending"
+            (doseq [text ["--verify" "ls-tree" "cat-file" "--no-index"]
                     ending [git-failed (ended :timed-out)]
                     :let [[ctx run-bounded] (answered ctx subprocess/run-bounded ending [text])
                           [result endings] (with-redefs [subprocess/run-bounded run-bounded]
