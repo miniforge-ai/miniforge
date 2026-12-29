@@ -37,6 +37,8 @@
   "Stage {name} published nothing: quality rules left it no record, and rejected {count}"
   :run/publication-refused
   "Stage {name} published nothing: {count} record(s) were rejected by a quality rule, and the pipeline does not allow partial publication"
+  :run/publish-interrupted
+  "Stage {name} was publishing when its process died, so its sink may have written any of its records"
   :run/result-not-storable
   "Stage {name} produced records or a cursor that cannot be stored and read back, such as objects, so a later process could not go on from them"
   :run/halted               "The run stopped because its state on disk could not be read or written ({reason})"

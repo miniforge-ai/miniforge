@@ -51,8 +51,8 @@
             stop-container]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.exec-args :refer [exec-args]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.image
-    :refer [container-image-digest ensure-image! ensure-task-image! image-env resolve-image-digest!
-            task-runner-images]]
+    :refer [buildable-images container-image-digest ensure-image! ensure-task-image! image-env
+            resolve-image! sidecar-image-refusal]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.launch
     :refer [acquire-by-deadline default-workdir gate-before-deadline security-gate-check]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process
@@ -66,7 +66,8 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn ^{:stratum 0} ensure-all-images!
-  "Ensure all task runner images are available.
+  "Ensure every image of the catalog build is available: the task runners
+   and the images marked :sidecar? (`buildable-images`).
 
    Arguments:
    - descriptor: Runtime descriptor
@@ -75,7 +76,7 @@
    Returns map of image-key -> result."
   [descriptor & {:keys [force?] :or {force? false}}]
   (into {}
-        (for [image-key (keys task-runner-images)]
+        (for [image-key (keys buildable-images)]
           [image-key (ensure-image! descriptor image-key :force? force?)])))
 
 ;; ============================================================================
@@ -126,22 +127,26 @@
         ;; digest and check the plan BEFORE launch. A hard-stop (forbidden)
         ;; aborts the acquire without creating a container.
         ;; The image is built, its digest resolved (resolving pulls only a
-        ;; digest-pinned image that is not a task image) and its ENV read
-        ;; first, so the time left before a run's deadline is read after all
+        ;; digest-pinned image that is not a task image) with its sidecar
+        ;; label, which refuses it however it was named, with no ENV read,
+        ;; and the ENV of any other image read first, so the time left before a run's deadline is read after all
         ;; three and the capsule stops by that deadline. With none left, at
         ;; that read or after the gate, nothing launches.
        (let [built (ensure-task-image! descriptor image)
-             digest (when (result/ok? built) (resolve-image-digest! descriptor image))
-             env (when digest (image-env descriptor digest))
+             resolved (when (result/ok? built) (resolve-image! descriptor image))
+             digest (:digest resolved)
+             env (when (and digest (not (:sidecar resolved))) (image-env descriptor digest))
              session-config (session-files/with-session-mount
                               env-config (some-> session-root deref) (container-name-for task-id))
              gate-result (result/and-then
                           built
                           (fn [_]
-                            (gate-before-deadline
-                             session-config #(System/currentTimeMillis)
-                             #(security-gate-check descriptor image %
-                                                   (constantly digest) (constantly env)))))]
+                            (if (:sidecar resolved)
+                              (sidecar-image-refusal image)
+                              (gate-before-deadline
+                               session-config #(System/currentTimeMillis)
+                               #(security-gate-check descriptor image %
+                                                     (constantly digest) (constantly env))))))]
          (if (result/err? gate-result)
            gate-result
            (let [container-name (container-name-for task-id)

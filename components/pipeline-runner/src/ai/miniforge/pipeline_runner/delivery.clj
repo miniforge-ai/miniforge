@@ -41,7 +41,7 @@
            :record/delivery (if (= :acknowledged status) :delivered status)}
     error (assoc :delivery/error error)))
 
-(defn- ^{:stratum 0} unaccounted
+(defn ^{:stratum 0} unaccounted
   "A failed outcome for `context`, what went wrong. The sink did not account
    for the records it was sent, so it may have written any of them: each
    delivery is :unknown. The `kept` ones stand."

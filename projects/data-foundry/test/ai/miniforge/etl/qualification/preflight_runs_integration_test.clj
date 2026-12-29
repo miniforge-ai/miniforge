@@ -15,7 +15,7 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-(ns ai.miniforge.etl.qualification.preflight-runs-test
+(ns ai.miniforge.etl.qualification.preflight-runs-integration-test
   "The preflight gate's runs record what each path did: refusals before any
    I/O, connector calls, stage receipts and rule errors, shipped-pack
    validation, and the files the config hash pins."

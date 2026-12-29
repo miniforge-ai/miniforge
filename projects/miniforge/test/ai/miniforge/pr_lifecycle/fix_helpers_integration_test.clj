@@ -22,6 +22,7 @@
    fix loop runs. Project tests: each builds a real repository, which
    takes longer than a brick test may."
   (:require
+   [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.git-repo-fixtures :refer [git! marker-script! pushed-repo!]]
    [ai.miniforge.pr-lifecycle.fix-helper-rules :as rules]
    [ai.miniforge.pr-lifecycle.fix-helpers :as sut]
@@ -55,7 +56,7 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} test-the-check-judges-every-scope-and-an-included-file
-  (testing "given approved helpers in the repository's config → nil; given refused values in the global config, a file the repository's config includes and the command line → a refusal for each by key, scope and origin; given a directory that is no repository → unreadable"
+  (testing "given approved helpers in the repository's config → ok; given refused values in the global config, a file the repository's config includes and the command line → a refusal for each by key, scope and origin; given a directory that is no repository → unreadable"
     (let [{:keys [base worktree]} (pushed-repo! "fix-helpers-check-")
           at #(str (fs/path base %))
           env (check-env base)
@@ -66,20 +67,20 @@
         (spit (at "global.gitconfig") "")
         (git! worktree "config" "credential.helper" "!gh auth git-credential")
         (git! worktree "config" "filter.lfs.process" "git-lfs filter-process")
-        (is (nil? (sut/check worktree env)))
+        (is (dag/ok? (sut/check worktree env)))
         (testing "given a credential helper's short name → accepted when git's exec path holds git, else refused as such"
           (git! worktree "config" "--add" "credential.helper" "store")
           (is (= (if (fs/exists? (fs/path exec-path "git")) nil [:git-not-in-exec-path])
                  (some->> (sut/check worktree env) :error :data :refused (mapv :reason))))
           (git! worktree "config" "--unset" "credential.helper" "store"))
-        (spit (at "global.gitconfig") "[core]\n\tpager = less\n")
+        (spit (at "global.gitconfig") "[core]\n\tsshCommand = ssh-x\n")
         (spit (at "extra.inc") "[filter \"x\"]\n\tclean = cat\n")
         (git! worktree "config" "include.path" (at "extra.inc"))
         (let [r (sut/check worktree (assoc env "GIT_CONFIG_COUNT" "1" "GIT_CONFIG_KEY_0" "diff.external"
                                            "GIT_CONFIG_VALUE_0" "difft"))
               refused (get-in r [:error :data :refused])]
           (is (= :fix-helper-refused (get-in r [:error :code])))
-          (is (= #{["core.pager" "global" :not-allowed] ["filter.x.clean" "local" :not-allowed]
+          (is (= #{["core.sshcommand" "global" :not-allowed] ["filter.x.clean" "local" :not-allowed]
                    ["diff.external" "command" :not-allowed]}
                  (set (map (juxt :key :scope :reason) refused))))
           (is (str/ends-with? (:origin (first (filter #(= "filter.x.clean" (:key %)) refused))) "extra.inc")))

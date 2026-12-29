@@ -40,7 +40,8 @@
    included, are non-empty and hold no whitespace. An entry names the keys
    it applies to, a bare program name, the prefix \"\" or \"!\", its args
    and optional absolute :paths. An exempt key gives its reason, and a
-   :pinned one the -c key that pins it."
+   :pinned one, under :by, what pins it on every guarded git command: a
+   -c key (:config), a variable (:env) or a global option (:arg)."
   (let [word [:re #"\A\S+\z"]]
     [:map {:closed true}
      [:fix-helpers/max-links [:int {:min 1}]]
@@ -56,7 +57,9 @@
      [:fix-helpers/exempt
       [:vector
        [:multi {:dispatch :reason}
-        [:pinned [:map {:closed true} [:key word] [:reason [:= :pinned]] [:pin word]]]
+        [:pinned [:map {:closed true} [:key word] [:reason [:= :pinned]]
+                  [:by [:or [:map {:closed true} [:config word]] [:map {:closed true} [:env word]]
+                        [:map {:closed true} [:arg word]]]]]]
         [:expanded [:map {:closed true} [:key word] [:reason [:= :expanded]]]]
         [:never-read [:map {:closed true} [:key word] [:reason [:= :never-read]]]]]]]]))
 

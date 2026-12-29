@@ -279,7 +279,44 @@
         (isolation/delete-tree! dir)
         (isolation/delete-tree! hooks)))))
 
+(defn- ^{:stratum 1} with-hidden-submodule-edit
+  "Call `f` with the path of a repository whose submodule `sub` holds
+   sub.clj marked assume-unchanged and changed, which status does not
+   list, and delete both repositories after."
+  [f]
+  (let [sub (temp-dir)
+        dir (temp-dir)]
+    (try
+      (spit (io/file sub "sub.clj") "(ns sub)")
+      (git! sub "init" "-q" "--template=")
+      (git! sub "add" ".")
+      (git! sub "commit" "-q" "-m" "sub")
+      (git! dir "init" "-q" "--template=")
+      (git! dir "-c" "protocol.file.allow=always" "submodule" "add" "-q" sub "sub")
+      (git! dir "commit" "-q" "-m" "super")
+      (git! (str dir "/sub") "update-index" "--assume-unchanged" "sub.clj")
+      (spit (io/file dir "sub" "sub.clj") "(ns sub) ;; changed")
+      (f dir)
+      (finally
+        (isolation/delete-tree! dir)
+        (isolation/delete-tree! sub)))))
+
 ;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-a-hidden-edit-in-a-capsule-s-submodule-gives-no-commit
+  (testing "given a capsule checkout whose submodule has a file marked
+            assume-unchanged and changed → no commit"
+    (with-hidden-submodule-edit
+      (fn [dir]
+        (is (nil? (impl-context/capsule-head {:execute-fn (capsule nil) :executor ::capsule
+                                              :env-id "capsule-env" :workdir dir}
+                                             nil)))))))
+
+(deftest ^{:stratum 2} test-a-hidden-edit-in-a-host-submodule-gives-no-commit
+  (testing "given a host worktree whose submodule has a file marked
+            assume-unchanged and changed → no commit"
+    (with-hidden-submodule-edit
+      (fn [dir] (is (nil? (impl-context/host-head dir nil)))))))
 
 (deftest ^{:stratum 2} test-the-fixture-copies-no-template-and-deletes-a-link-as-a-link
   (let [root     (temp-dir)

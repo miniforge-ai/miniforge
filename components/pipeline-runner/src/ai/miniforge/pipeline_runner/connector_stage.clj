@@ -125,6 +125,23 @@
   [config]
   (not-empty (select-keys config auth-keys)))
 
+(defn ^{:stratum 1} interrupted-publish
+  "The result of a publish stage that was running when its process died. The
+   sink may have written any record the stage sent it, so the delivery of
+   each record that was due is :unknown. What an earlier run delivered
+   stands, as in `execute-publish-stage`."
+  [{:stage/keys [id name connector-ref] :as stage-def} connectors context input-records]
+  (let [connector (get connectors connector-ref)
+        ids       (record-ids (:pipeline/record-id context) input-records)
+        earlier   (earlier-outcomes connector stage-def context)
+        {:publish/keys [due kept]} (recovery/due earlier stage-def ids)
+        sent      (filterv due ids)
+        message   (msg/t :run/publish-interrupted {:name name})
+        why       {:error-message message
+                   :error-kind    :interrupted}
+        outcome   (delivery/unaccounted sent kept why)]
+    (stage-result id name (:status outcome) outcome)))
+
 (defn- ^{:stratum 1} prior-cursor
   [{:stage/keys [id connector-ref config name]} context]
   (let [schema-name (resolve-schema-name config name)
