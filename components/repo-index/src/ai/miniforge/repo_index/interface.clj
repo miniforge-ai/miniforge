@@ -17,6 +17,7 @@
 ;; limitations under the License.
 (ns ai.miniforge.repo-index.interface
   "Public API for the repo-index component.
+   API surface class 1 (internal domain boundary): in-process, EDN maps.
 
    Provides repository scanning, repo map generation, and file retrieval.
 

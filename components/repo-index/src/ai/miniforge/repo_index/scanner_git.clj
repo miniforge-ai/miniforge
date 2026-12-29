@@ -38,7 +38,9 @@
 
 (def ^{:stratum 0} no-fetch-env
   "Set for the commit source's git: a blob a partial clone does not hold
-   is missing, and git fetches nothing from its promisor remote."
+   is missing, and git fetches nothing from its promisor remote. Git older
+   than 2.45 ignores the variable and can still fetch a blob the clone
+   lacks, as the default scan's git can today."
   {"GIT_NO_LAZY_FETCH" "1"})
 
 (def ^{:stratum 0} ^:private tree-sha-args
@@ -191,7 +193,7 @@
                                        (.join watcher 1000))))))))
 
 (defn ^{:stratum 2} blob-entries
-  "The blob entries of TREE in repo-root, each {:path :blob-sha :size}
+  "The blob entries of TREE in repo-root, each {:path :blob-sha :size :mode :type}
    (`git ls-tree -r -z --long TREE`), or nil when git fails. The scan
    passes the id `tree-sha` read, so the files it lists come from the
    tree it records, even when HEAD moves between the two commands."

@@ -28,7 +28,8 @@
    [babashka.fs :as fs]
    [clojure.java.shell :as shell]
    [clojure.string :as str]
-   [clojure.test :refer [deftest is testing]]))
+   [clojure.test :refer [deftest is testing]]
+   [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -63,7 +64,7 @@
   [start f]
   (let [procs (atom [])]
     (with-redefs [scanner-git/start-batch (fn [repo-root] (let [p (start repo-root)] (swap! procs conj p) p))]
-      [(try (f) (catch clojure.lang.ExceptionInfo e {:thrown e})) @procs])))
+      [(try+ (f) (catch map? _ {:thrown (:throwable &throw-context)})) @procs])))
 
 (defn- ^{:stratum 0} fake-batch
   "A start-batch that runs SCRIPT under `sh -c` in place of git."
@@ -194,12 +195,14 @@
 (deftest ^{:stratum 2} test-each-early-exit-ends-the-batch
   (with-repo
     (fn [{:keys [repo blob-a]}]
-      (testing "given a blob whose bytes are not followed by a line feed → nil, and the process is gone"
-        (let [[result procs] (with-batches (fake-batch "read id; printf '%s blob 3\\nabcX' \"$id\"; exec sleep 30")
-                               #(scanner-git/read-blobs! repo [blob-a] blob-content/line-count))]
-          (is (nil? result))
-          (is (not-any? #(.isAlive ^Process %) procs))
-          (is (not-any? watcher-alive? procs))))
+      (testing "given a blob not followed by a line feed, or shorter than its size → nil, and the process is gone"
+        (doseq [script ["read id; printf '%s blob 3\\nabcX' \"$id\"; exec sleep 30"
+                        "read id; printf '%s blob 9\\nabc' \"$id\""]]
+          (let [[result procs] (with-batches (fake-batch script)
+                                 #(scanner-git/read-blobs! repo [blob-a] blob-content/line-count))]
+            (is (nil? result))
+            (is (not-any? #(.isAlive ^Process %) procs))
+            (is (not-any? watcher-alive? procs)))))
       (testing "given a git that does not start → nil"
         (is (= [nil []] (with-batches (fn [_] (throw (java.io.IOException. "no git")))
                           #(scanner-git/read-blobs! repo [blob-a] blob-content/line-count)))))

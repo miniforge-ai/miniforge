@@ -11,6 +11,7 @@
 `repo-index/build-index` gets an opt-in source, `{:source :commit}`. With it, line counts and
 `get-file` come from the blobs of HEAD's tree, read through one `git cat-file --batch` process, and
 no working-tree file is opened. Nothing calls the new source yet. The default index is unchanged.
+The interface stays API surface class 1 (internal domain boundary): in-process, EDN maps.
 
 ## Motivation
 
@@ -55,7 +56,8 @@ an anomaly. Governed packs switch to the commit source only after the search ind
       ends when the read ends.
    5. Every git of the commit source runs with `GIT_NO_LAZY_FETCH=1` (`no-fetch-env`, git 2.45 or
       later). In a partial clone, a blob the clone lacks is then missing, git fetches nothing,
-      and the index is nil.
+      and the index is nil. Git older than 2.45 ignores the variable and can still fetch a blob
+      the clone lacks, as the default scan's git can today.
    6. `parse-ls-tree-line` also reads a submodule's record (type `commit`, size `-`) and gives
       `:mode` and `:type`. It reads a blob only with a size in digits and a commit only with
       `-`, and gives nil for anything else.
@@ -127,9 +129,10 @@ scanner's git commands a deadline, for both sources.
       A tree with a blob the repository lacks gives no index.
    5. Early exits, each checking that the process and its watcher are gone:
       1. A fake batch whose bytes are not followed by a line feed gives nil.
-      2. A git that does not start gives nil.
-      3. A reducing function that throws: the throw reaches the caller.
-      4. A fake batch that answers nothing, and an interrupt: nil within 5 s, flag still set.
+      2. A fake batch that prints a header for more bytes than it writes, then exits, gives nil.
+      3. A git that does not start gives nil.
+      4. A reducing function that throws: the throw reaches the caller.
+      5. A fake batch that answers nothing, and an interrupt: nil within 5 s, flag still set.
    6. A blob-less partial clone over `file://` gives no index. A direct `read-blobs!` gives nil,
       and the blob is still absent after both. The test is skipped on git older than 2.45.
 3. One-off checks in the test job, not kept as tests:
@@ -156,6 +159,8 @@ scanner's git commands a deadline, for both sources.
    12. `build-search-index` builds a search index for a commit-source index.
    13. A git that does not start throws.
    14. Any pairing of record type and size parses.
+   15. `read-blob!` recurs on a read of -1, which a blob that ends before its header's size gives.
+       The runner gives each mutant 60 s and counts one still running then as killed by timeout.
 5. The existing repo-index and context-pack tests and the project's repo-index tests run
    unchanged.
 
@@ -180,12 +185,24 @@ On main 7d81a24c64 with this PR's changes, in one JVM, with git 2.48.1:
    the var. Changes item 2.9 is the fix; main's test is unchanged.
 6. For each of the four commits, on main's files in a scratch repository: clj-kondo, stratum-lint and the cljfmt
    check find nothing. The pre-commit hook passed on each and counted 117, 158, 179 and 165 reportable lines.
-   `bb pr-budget` counts 597.
+   `bb pr-budget` counted 597.
+7. A second run, after the review changes, on the same base: the two new namespaces, 12 tests, 324 assertions,
+   no failure, and the partial-clone test ran. The component tests take 0.0–33 ms, the integration tests
+   179–671 ms. Mutant 15 was still running at the 60 s deadline, so it is killed by timeout: under it, the new
+   row's read returns -1 forever. On the three changed source and test files, clj-kondo, stratum-lint and the
+   cljfmt check find nothing.
 
 ## Deployment Plan
 
 No behavior change. Nothing calls `{:source :commit}`. The default index, `get-file` and the search
 index are unchanged for it.
+
+## Size
+
+MINIFORGE_PR_BUDGET_OVERRIDE: the review asked for a test row and docstring lines; the PR is 605 reportable lines.
+
+The PR was 597 reportable lines before the review. The review changes add 8: the new test row and the `try+`
+require, and docstring lines for the API class, `no-fetch-env` and `blob-entries`.
 
 ## Related Issues/PRs
 
