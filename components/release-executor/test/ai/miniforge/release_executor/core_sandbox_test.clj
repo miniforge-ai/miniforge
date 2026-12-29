@@ -471,8 +471,11 @@
     (testing "given origin naming the same repository in another case → it publishes"
       (let [[exec] (create-mock-executor :responses (with-origin "https://github.com/O/R.git"))]
         (is (:success? (pipeline/publish-release (:prepared prepared) (context exec))))))
-    (testing "given a prepared map without the repository → it publishes, as before"
-      (let [[exec] (create-mock-executor :responses (with-origin "https://github.com/x/r.git"))]
+    (testing "given a prepared map without the repository, and gh opening the PR in origin's x/r → it publishes,
+              as before"
+      (let [[exec] (create-mock-executor :responses (assoc (with-origin "https://github.com/x/r.git")
+                                                           "gh pr create" {:exit-code 0 :stderr ""
+                                                                           :stdout "https://github.com/x/r/pull/7"}))]
         (is (:success? (pipeline/publish-release (dissoc (:prepared prepared) :pr-repository) (context exec))))))))
 
 (deftest ^{:stratum 1} publish-release-refuses-staged-changes-test

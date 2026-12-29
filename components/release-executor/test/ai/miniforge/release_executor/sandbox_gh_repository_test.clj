@@ -35,8 +35,9 @@
 
 (defn- ^{:stratum 0} capsule
   "An executor for a capsule on feat/x, pushing to me/r, whose `gh pr list`
-   prints LISTED. Records each argv in CALLS."
-  [calls listed]
+   prints LISTED and whose `gh pr create` prints CREATED, by default a PR in
+   me/r. Records each argv in CALLS."
+  [calls listed & [created]]
   (reify dag/TaskExecutor
     (executor-type [_] :mock)
     (execute! [_ _env-id command _opts]
@@ -47,7 +48,7 @@
                            (= pr-lookup/branch-argv command)                 "feat/x\n"
                            (= pr-lookup/push-url-argv command)               "https://github.com/me/r.git\n"
                            (str/starts-with? line "gh pr list")              listed
-                           (str/starts-with? line "gh pr create")            "https://github.com/me/r/pull/7\n"
+                           (str/starts-with? line "gh pr create")            (or created "https://github.com/me/r/pull/7\n")
                            (str/starts-with? line "gh pr view")              "main\n"
                            :else                                             "")})))))
 
@@ -85,10 +86,11 @@
 (defn- ^{:stratum 1} released
   "The PR step, then the body step, of a sandbox release of feat/x into main
    against origin's repository, with a degraded body, in a capsule whose
-   lookup lists LISTED: [state calls]."
-  [listed]
+   lookup lists LISTED, and whose gh pr create prints CREATED when given:
+   [state calls]."
+  [listed & [created]]
   (let [calls (atom [])
-        state (-> {:host-mode? false :create-pr? true :executor (capsule calls listed) :environment-id "env"
+        state (-> {:host-mode? false :create-pr? true :executor (capsule calls listed created) :environment-id "env"
                    :branch "feat/x" :base-branch "main" :pr-repository origin-repository
                    :release-meta {:release/pr-title "t" :release/pr-body ""}}
                   pipeline/step-create-pr
@@ -155,3 +157,13 @@
       (is (not (:success? result)))
       (is (nil? (:pr-number result)))
       (is (str/includes? (:error result) "no pull requests found")))))
+
+(deftest ^{:stratum 2} test-a-pr-the-capsule-s-gh-reports-opening-outside-origin-s-repository-is-not-used
+  (testing "given the capsule's gh pr create printing a PR URL in another repository → the release fails as
+            :pr-repository-differs naming it, keeps no PR number, and gh edits no PR body"
+    (let [[state calls] (released "" "https://github.com/up/r/pull/7\n")]
+      (is (= :pr-repository-differs (get-in state [:failure :type])))
+      (is (re-find #"github.com/up/r/pull/7" (get-in state [:failure :message])))
+      (is (nil? (:pr-number state)))
+      (is (= [["gh" "pr" "list" "-R" origin-repository] ["gh" "pr" "create" "-R" origin-repository]]
+             (gh-calls calls))))))

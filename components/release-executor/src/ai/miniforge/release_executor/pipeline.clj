@@ -86,7 +86,9 @@
    (`git/pr-base!`, `sandbox/pr-base!`), is the release's base
    (`pr-lookup/default-base` when it names none). Another base, as when
    GitHub retargeted the PR after its parent merged, or a base gh cannot
-   read, fails the release as :pr-unconfirmed. (GitHub keeps one open
+   read, fails the release as :pr-unconfirmed. A PR opened now whose URL
+   names another repository than :pr-repository fails the same way as a
+   recorded one, before any step edits it; its creation stays recorded. (GitHub keeps one open
    PR per head branch, and create-pr! reuses it on \"already exists\", so
    a lookup that lags a real creation cannot produce a second PR.)"
   [state]
@@ -116,19 +118,21 @@
                        (and (= "MERGED" (:pr-state pr)) (not= commit-sha (:pr-head-sha pr)))
                        (core/fail state :pr-merged (msg/t :pr/merged-other {:branch branch
                                                                             :pr-url (:pr-url pr)}))))
-          ;; A PR an earlier attempt recorded outside origin's repository,
-          ;; or with no repository to judge it by. Checked before gh reads it.
-          elsewhere (fn [pr]
+          ;; A PR an earlier attempt recorded, or gh reports opening (OPENED?),
+          ;; outside origin's repository, or with no repository to judge it
+          ;; by. Checked before gh reads it.
+          elsewhere (fn [pr & [opened?]]
                       (let [repository (:pr-repository state)]
                         (cond
                           (nil? repository)
                           (core/fail state :pr-repository-unknown
-                                     (msg/t :pr/recorded-repository-unknown {:branch branch :pr-url (:pr-url pr)}))
+                                     (msg/t (if opened? :pr/opened-repository-unknown :pr/recorded-repository-unknown)
+                                            {:branch branch :pr-url (:pr-url pr)}))
 
                           (not (url-names-repository? repository (:pr-url pr)))
                           (core/fail state :pr-repository-differs
-                                     (msg/t :pr/recorded-elsewhere {:branch branch :pr-url (:pr-url pr)
-                                                                    :repository repository})))))
+                                     (msg/t (if opened? :pr/opened-elsewhere :pr/recorded-elsewhere)
+                                            {:branch branch :pr-url (:pr-url pr) :repository repository})))))
           intended (or base-branch pr-lookup/default-base)
           ;; A recorded PR into another base than the release's: GitHub
           ;; retargets a child PR when its parent merges, and the record may
@@ -193,8 +197,13 @@
                     {:outcome :done :observed (pr-observed r) :ran? true}
                     {:outcome :failed :failure (:error r)})))]
           (cond
+            ;; Opened now. The URL comes from gh's output, which in the
+            ;; sandbox is the capsule's gh: judged like a recorded PR's
+            ;; before the body step edits that number. The effect stays
+            ;; recorded, so a retry fails the same way rather than creating.
             (and (= :done outcome) ran?)
-            (assoc state :pr-number (:pr/number observed) :pr-url (:pr/url observed))
+            (or (elsewhere {:pr-url (:pr/url observed)} true)
+                (assoc state :pr-number (:pr/number observed) :pr-url (:pr/url observed)))
 
             ;; Opened by an earlier attempt whose record (or the reconciling
             ;; lookup) names the PR: the lookup above can lag. Judged like

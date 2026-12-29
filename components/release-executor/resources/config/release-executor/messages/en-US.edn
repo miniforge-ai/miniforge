@@ -58,6 +58,8 @@
   :pr/push-url-encoded "A push URL of origin holds a %, so gh does not look up or open the PR"
   :pr/recorded-elsewhere "A PR for branch {branch} is recorded as opened at {pr-url}, which is not in {repository}, origin's repository, so it is not reused"
   :pr/recorded-repository-unknown "A PR for branch {branch} is recorded as opened at {pr-url}, but origin's URL names no repository to check it against, so it is not reused"
+  :pr/opened-elsewhere "gh reports the PR for branch {branch} at {pr-url}, which is not in {repository}, origin's repository, so the release does not use it"
+  :pr/opened-repository-unknown "gh reports the PR for branch {branch} at {pr-url}, but origin's URL names no repository to check it against, so the release does not use it"
 
   ;; release branch
   :branch/diverged "Release branch {branch} already exists and does not contain HEAD; not reusing it"

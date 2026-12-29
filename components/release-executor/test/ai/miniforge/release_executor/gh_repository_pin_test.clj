@@ -342,3 +342,14 @@
       (is (= 7 (:pr-number r)))
       (is (= ["gh" "pr" "list" "-R" origin-repository "--head" "feat/x"] (subvec argv 0 7)))
       (is (= pinned-env (select-keys (:extra-env opts) ["GH_REPO" "GH_HOST"]))))))
+
+(deftest ^{:stratum 2} test-a-pr-gh-reports-opening-outside-origin-s-repository-is-not-used
+  (testing "given gh pr create printing a PR URL in another repository → the release fails as
+            :pr-repository-differs naming it, and gh edits no PR body"
+    (let [gh             (fn [argv] {:exit 0 :err ""
+                                     :out  (if (= "create" (nth argv 2)) "https://github.com/up/r/pull/7\n" "")})
+          [result calls] (host-publish origin [["origin" origin]] :gh gh)]
+      (is (= :pr-repository-differs (get-in result [:errors 0 :type])))
+      (is (re-find #"github.com/up/r/pull/7" (str (get-in result [:errors 0 :message]))))
+      (is (some? (gh-call calls "create")))
+      (is (nil? (gh-call calls "edit"))))))
