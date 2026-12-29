@@ -717,8 +717,9 @@
 
 (defn ^{:stratum 1} config-hooks-failure
   "Nil when the repository's own config sets no hook key
-   (`repository-hook-keys`), else a shell-failure naming the keys. A
-   failure too when `git <git-args> config --list` fails, cannot start,
+   (`repository-hook-keys`), else a shell-failure naming the keys, which
+   it also holds as :config/hook-keys. A failure too when
+   `git <git-args> config --list` fails, cannot start,
    runs past `config-list-timeout-ms` (`shell/run-bounded` then kills it)
    or is interrupted, so a hook cannot be ruled out. An interrupt kills
    the listing's git (`shell/run-bounded`), which leaves the thread's
@@ -726,26 +727,30 @@
    push result those keys say the push may have reached origin, and this
    refusal comes before any push. A hook the config defines can run
    whatever core.hooksPath says, during a push as well
-   (reference-transaction, when the push updates the remote-tracking ref)."
-  [worktree-path git-args]
-  (let [argv (into ["git"] (concat git-args ["config" "--list" "--show-scope" "--name-only" "-z"]))]
-    (try
-      (let [listed (shell/run-bounded argv {:dir worktree-path :timeout-ms config-list-timeout-ms})
-            found  (repository-hook-keys (:out listed))]
-        (cond
-          (:timed-out? listed)
-          (result/shell-failure (msg/t :push/config-timed-out {:timeout-ms config-list-timeout-ms}))
+   (reference-transaction, when the push updates the remote-tracking ref).
+   With LIMIT-MS the listing runs at most that long, if it is less."
+  ([worktree-path git-args] (config-hooks-failure worktree-path git-args nil))
+  ([worktree-path git-args limit-ms]
+   (let [argv (into ["git"] (concat git-args ["config" "--list" "--show-scope" "--name-only" "-z"]))
+         timeout-ms (cond-> config-list-timeout-ms limit-ms (min (max 1 limit-ms)))]
+     (try
+       (let [listed (shell/run-bounded argv {:dir worktree-path :timeout-ms timeout-ms})
+             found  (repository-hook-keys (:out listed))]
+         (cond
+           (:timed-out? listed)
+           (result/shell-failure (msg/t :push/config-timed-out {:timeout-ms timeout-ms}))
 
-          (:interrupted? listed)
-          (result/shell-failure (msg/t :push/config-interrupted))
+           (:interrupted? listed)
+           (result/shell-failure (msg/t :push/config-interrupted))
 
-          (not= 0 (:exit listed))
-          (result/shell-failure (msg/t :push/config-unreadable {:error (str/trim (str (:err listed)))}))
+           (not= 0 (:exit listed))
+           (result/shell-failure (msg/t :push/config-unreadable {:error (str/trim (str (:err listed)))}))
 
-          (seq found)
-          (result/shell-failure (msg/t :push/config-hooks {:keys (str/join ", " found)}))))
-      (catch Exception e
-        (result/shell-failure (msg/t :push/config-unreadable {:error (or (.getMessage e) (str e))}))))))
+           (seq found)
+           (result/shell-failure (msg/t :push/config-hooks {:keys (str/join ", " found)})
+                                 {:config/hook-keys found})))
+       (catch Exception e
+         (result/shell-failure (msg/t :push/config-unreadable {:error (or (.getMessage e) (str e))})))))))
 
 (defn- ^{:stratum 1} ls-remote-branch-sha!
   "The commit origin's `branch` points at, from `git <git-args> ls-remote`
