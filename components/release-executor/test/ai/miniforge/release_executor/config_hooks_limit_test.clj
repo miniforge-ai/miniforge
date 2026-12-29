@@ -16,9 +16,12 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.release-executor.config-hooks-limit-test
-  "`git/config-hooks-failure`'s listing under a limit: the timeout it
-   gives `shell/run-bounded`."
+  "The listing of the repository's own config keys
+   (`config-listing/repository-config-keys`) and `git/config-hooks-failure`
+   on it: the scopes it keeps, and the timeout it gives
+   `shell/run-bounded` under a limit."
   (:require
+   [ai.miniforge.release-executor.config-listing :as config-listing]
    [ai.miniforge.release-executor.git :as git]
    [ai.miniforge.release-executor.shell :as shell]
    [clojure.test :refer [deftest is testing]]))
@@ -38,6 +41,16 @@
     (testing "given a limit above it, or none left → config-list-timeout-ms, or 1 ms"
       (is (= git/config-list-timeout-ms (timeout (* 10 git/config-list-timeout-ms))))
       (is (= 1 (timeout -3))))))
+
+(deftest ^{:stratum 0} test-the-listing-holds-the-repository-s-own-keys
+  (let [out (str "global\u0000filter.g.clean\u0000local\u0000filter.l.clean\u0000"
+                 "worktree\u0000merge.w.driver\u0000system\u0000core.pager\u0000command\u0000hook.c.command\u0000")]
+    (with-redefs [shell/run-bounded (constantly {:exit 0 :out out})]
+      (testing "given keys in every scope → the local and worktree ones, in order"
+        (is (= {:success? true :config/keys ["filter.l.clean" "merge.w.driver"]}
+               (config-listing/repository-config-keys "/r" []))))
+      (testing "given the same listing → config-hooks-failure finds no hook key"
+        (is (nil? (git/config-hooks-failure "/r" [])))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
