@@ -447,7 +447,7 @@ gateway program and the executor contain no backend-specific code.
 | `:routes` | see below | The requests the gateway accepts |
 | `:stream-interrupted` | `{:event "error" :data {:type "error" :error {:type "api_error"}}}` | The event that ends a stream the upstream cut (§5.8.7) |
 | `:provider-env` | see below | The capsule variables that take the CLI off the gateway |
-| `:drain-ms` | `5000` | How long a stopped gateway waits for requests in flight to write their lines (§5.8.10); `5000` when absent |
+| `:drain-ms` | `5000` | How long a stopped gateway waits for requests in flight to write their lines (§5.8.10); `5000` when absent; at most 2147483647 |
 | `:secret-wait-ms` | `30000` | How long a started gateway waits for its secret (§5.8.4); `30000` when absent |
 | `:build-timeout-ms` | `900000` | The longest the gateway image build may run (§8.3); `900000` when absent. One image serves every backend, so a build already running keeps the ceiling it started with |
 
@@ -475,6 +475,10 @@ The acquisition fails with `:egress/credential-not-substitutable`, before it cre
 1. the backend has no `:gateway` declaration, as for `:codex` today;
 2. the launch's credential is not the declared `:credential-env`, as for `CLAUDE_CODE_OAUTH_TOKEN` today;
 3. no value resolves for the declared credential (§5.8.3).
+
+A declared `:drain-ms` that is not a whole number from 1 to 2147483647 (`Integer/MAX_VALUE`, the gateway's
+`max-drain-ms`) fails it with `:egress/gateway-drain-invalid`, before the credential checks. Under that bound the
+stop grace in whole seconds stays a 32-bit count and the drain's deadline in nanoseconds stays a 64-bit integer.
 
 A value outside §5.4's character set fails it with `:egress/credential-charset`, and a value shorter than 16
 bytes with `:egress/credential-too-short`. A blank value has no §5.8.8 forms, and a redaction pattern of none
@@ -622,7 +626,7 @@ the container's configuration, which `inspect` prints, so §2.2 item 2's env fil
 4. The sidecar's env is the image's `ENV` only. It inherits nothing from the miniforge process (§2.2 item 1).
    Its non-secret configuration (upstream, routes, headers, port, `:drain-ms`) reaches it as a read-only mounted
    EDN file. The executor takes `:drain-ms` from the declaration; the gateway has no value of its own and does not
-   start without a positive one.
+   start without one from 1 to 2147483647.
 5. The gateway program is the `model-gateway` component's source files, mounted read-only (§8.3). The executor
    stages them in a new directory it makes owner-only under java.io.tmpdir. Before it makes that directory, it
    checks java.io.tmpdir's real path and each directory above it, the file system's root included: each must be
@@ -1738,7 +1742,8 @@ PR. Paths are under `components/dag-executor/src/ai/miniforge/dag_executor/` unl
   does not say, such as a Kubernetes one, gets a text saying its egress could not be confirmed as restricted.
 - **Model gateway.** No acquisition creates a gateway, a gateway token or an isolated network. `oci_cli/gateway.clj`
   holds the sidecar's plan as data, and only the gateway's own namespaces (`oci_cli/gateway_*.clj`) and tests require
-  it: `resolve-gateway` gives §5.8.1's refusals,
+  it: `resolve-gateway` gives §5.8.1's refusals, a declared `:drain-ms` past `model-gateway`'s `max-drain-ms`
+  (`limits.clj`, which the gateway's `config-problem` checks too) first,
   or the gateway a launch of a backend gets, from a map of the `:gateway` shape; `new-token` makes a token from 32
   CSPRNG bytes as base64url (§5.8.3); `capsule-env` and `sidecar-run-args` build the capsule's gateway env and the
   sidecar's `run` arguments; `secret-bytes` and `deliver-args` deliver the secret on the sidecar's stdin;
