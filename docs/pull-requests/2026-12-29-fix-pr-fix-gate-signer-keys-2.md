@@ -91,7 +91,9 @@ verifier, and the pinned options set `fetch.recurseSubmodules=false`, so no nest
       recording script as keyboxd, the :local gate passes and a signed `commit-tree` under its triple runs the script
       with that home as `--homedir`. With the same home in the worktree the :local gate refuses it, naming `.gh`. gpg
       runs with GNUPGHOME and HOME in the test's temp dir, and its config names the script as keyboxd, gpg-agent and
-      dirmngr, so gpg starts none of them and no process is left.
+      dirmngr, so gpg starts none of them and no process is left. It takes about 9 s, which gpg spends waiting for the
+      keyboxd socket the script never makes, and its signed `commit-tree` runs under `bounded-git`'s 60 s bound, which
+      fails the test if reached. No mutant ran for the bound, since one would hang for 60 s.
 7. Under Babashka, the fix component test namespaces but `fix-loop-head-test`, which needs the JVM: 106 tests, 735
    assertions, 0 failures.
 8. Under Babashka, 21 mutants, all killed, with the restored tests passing (17 tests, 139 assertions): the exemption
@@ -128,6 +130,10 @@ Limits:
 2. It judges where the files are, not what they say; a home outside the worktree and git dirs is the operator's.
 3. It judges dirmngr.conf and scdaemon.conf with the rest. Whether dirmngr or scdaemon start during a sign was not
    traced.
+4. With no HOME in the environment, gpg takes the home directory from the password database and `home` takes the
+   JVM's `user.home`. They agreed on this machine and in a container run as root. They can differ when the JVM runs
+   with `-Duser.home` set, and did in a container run under a uid the image does not name: gpg used `//.gnupg`, and
+   `user.home` was `?`, which makes the home relative, so the check refuses it.
 
 ## Related Issues/PRs
 
