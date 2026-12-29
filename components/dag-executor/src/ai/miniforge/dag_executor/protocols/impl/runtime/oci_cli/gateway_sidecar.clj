@@ -204,13 +204,16 @@
   (result/ok {:dir (str dir)}))
 
 (defn ^{:stratum 0} unsafe-program-dir
-  "`:egress/gateway-program-dir-unsafe` for `dir-trust/check-made-dir`'s
-   `status` and `row` on the program directory `dir`."
+  "`:egress/gateway-program-dir-unsafe` for the `status` and `row` that
+   `dir-trust/check-root` gives on the temp root `dir`, or that
+   `dir-trust/check-made-dir` gives on the program directory `dir`."
   [status row dir]
-  (let [[message-key params] (if (= :unchecked status)
-                               [:gateway/program-dir-unchecked {:dir (str dir)}]
-                               [:gateway/program-dir-unsafe
-                                {:path (:path row) :uid (:uid row) :mode (format "%o" (bit-and (:mode row) 07777))}])]
+  (let [row-params           (when row
+                               {:path (:path row) :uid (:uid row) :mode (format "%o" (bit-and (:mode row) 07777))})
+        [message-key params] (case status
+                               :unchecked   [:gateway/program-dir-unchecked {:dir (str dir)}]
+                               :no-uid      [:gateway/program-dir-no-uid {:program dir-trust/id-program}]
+                               [:gateway/program-dir-unsafe row-params])]
     (result/err :egress/gateway-program-dir-unsafe (messages/t message-key params) params)))
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -222,31 +225,38 @@
    is secret, and the sidecar's user reads it, so it is readable by all.
    Ok `{:dir path}`, the directory's real path, or
    `:egress/gateway-program-missing` naming the first file not on the
-   classpath, before any directory exists. The JDK creates the directory
-   owner-only, in `temp-root`. Before any file is written, `dir-trust/check-made-dir`
-   checks it and each directory above its real path; when a user other
-   than this one and root can change one of them, or the file system
-   gives no owner and mode to check, the directory is deleted and the
-   result is `:egress/gateway-program-dir-unsafe`; a delete that fails
-   (`remove-program-dir!`) is under its `:cleanup`, and the attempt and
-   directory under its `:release-record` (`with-cleanup`). A throw while it is
-   checked or filled removes it and propagates (`cleanup/after-failure!`).
-   The directory's name starts with `program-dir-prefix` of `attempt`."
+   classpath, before any directory exists. `dir-trust/check-root` first
+   checks `temp-root`'s real path and each directory above it; when a user
+   other than this one and root can change one of them, the file system
+   gives no owner and mode to check, or this process's uid cannot be read,
+   the result is `:egress/gateway-program-dir-unsafe` and no directory is
+   made. Otherwise the JDK creates the directory owner-only in that real
+   path, and before any file is written `dir-trust/check-made-dir` checks
+   it and each directory above its real path; when a user other than this
+   one and root can change one of them, it is deleted and the result is
+   the same refusal; a delete that fails (`remove-program-dir!`) is
+   under its `:cleanup`, and the attempt and directory under its
+   `:release-record` (`with-cleanup`). A throw while it is checked or
+   filled removes it and propagates (`cleanup/after-failure!`). The
+   directory's name starts with `program-dir-prefix` of `attempt`."
   [files config attempt]
   (if-let [missing (first (remove io/resource files))]
     (failed :egress/gateway-program-missing :gateway/program-missing {:file missing})
-    (let [made    (Files/createTempDirectory (.toPath (io/file (temp-root))) (program-dir-prefix attempt)
-                                             (make-array FileAttribute 0))
-          remove! (partial session-files/delete-tree! (str made))]
-      (try+
-        (let [{:keys [status real row]} (dir-trust/check-made-dir made)]
-          (if (= :trusted status)
-            (fill-program! (.toFile ^Path real) files config)
-            (with-cleanup (unsafe-program-dir status row made)
-              (remove-program-dir! (str made))
-              {:attempt attempt :program-dir (str made)})))
-        (catch Object _
-          (cleanup/after-failure! (:throwable &throw-context) remove!))))))
+    (let [root (dir-trust/check-root (.toPath (io/file (temp-root))))]
+      (if-not (= :trusted (:status root))
+        (unsafe-program-dir (:status root) (:row root) (temp-root))
+        (let [made    (Files/createTempDirectory ^Path (:real root) (program-dir-prefix attempt)
+                                                 (make-array FileAttribute 0))
+              remove! (partial session-files/delete-tree! (str made))]
+          (try+
+            (let [{:keys [status real row]} (dir-trust/check-made-dir made)]
+              (if (= :trusted status)
+                (fill-program! (.toFile ^Path real) files config)
+                (with-cleanup (unsafe-program-dir status row made)
+                  (remove-program-dir! (str made))
+                  {:attempt attempt :program-dir (str made)})))
+            (catch Object _
+              (cleanup/after-failure! (:throwable &throw-context) remove!))))))))
 
 (defn ^{:stratum 1} run-step
   "Runs runtime `args` for step `message-key` of the sidecar's start: ok,
