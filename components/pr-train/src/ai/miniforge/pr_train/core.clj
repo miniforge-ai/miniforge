@@ -341,9 +341,9 @@
 
   (complete-merge [_this train-id pr-number]
     (when-let [[before final] (update-train! trains train-id
-                                              #(some-> (state/transition-pr-status % pr-number :merged)
-                                                       state/recompute-train-state
-                                                       state/auto-transition-train))]
+                                             #(some-> (state/transition-pr-status % pr-number :merged)
+                                                      state/recompute-train-state
+                                                      state/auto-transition-train))]
       ;; Enveloped (event id + sequence + timestamp) and keyed with
       ;; :pr/repo — supervisory-state's pr-key needs repo+number, so
       ;; the previous bare {:event/type :pr/merged :pr/number n} map

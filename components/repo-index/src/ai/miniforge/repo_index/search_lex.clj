@@ -55,16 +55,16 @@
    Returns {:term->doc-ids {term #{doc-id ...}} :doc-freq {term count}}."
   [docs]
   (reduce
-    (fn [acc {:keys [path term-freqs]}]
-      (reduce-kv
-        (fn [acc2 term _freq]
-          (-> acc2
-              (update-in [:term->doc-ids term] (fnil conj #{}) path)
-              (update-in [:doc-freq term] (fnil inc 0))))
-        acc
-        term-freqs))
-    (factory/->inverted-index)
-    docs))
+   (fn [acc {:keys [path term-freqs]}]
+     (reduce-kv
+      (fn [acc2 term _freq]
+        (-> acc2
+            (update-in [:term->doc-ids term] (fnil conj #{}) path)
+            (update-in [:doc-freq term] (fnil inc 0))))
+      acc
+      term-freqs))
+   (factory/->inverted-index)
+   docs))
 
 (defn- ^{:stratum 0} compute-avg-doc-length
   "Compute average document length from doc entries."
@@ -78,7 +78,7 @@
   "Compute inverse document frequency for a term."
   [doc-count doc-freq-for-term]
   (Math/log (+ 1.0 (/ (- doc-count doc-freq-for-term 0.5)
-                       (+ doc-freq-for-term 0.5)))))
+                      (+ doc-freq-for-term 0.5)))))
 
 ;; Context extraction
 (defn- ^{:stratum 0} extract-snippet
@@ -105,10 +105,10 @@
   "Collect all document paths matching any query term."
   [search-index query-terms]
   (reduce
-    (fn [paths term]
-      (into paths (get (:term->doc-ids search-index) term #{})))
-    #{}
-    query-terms))
+   (fn [paths term]
+     (into paths (get (:term->doc-ids search-index) term #{})))
+   #{}
+   query-terms))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -189,15 +189,15 @@
   (let [{:keys [avg-doc-length doc-count doc-freq]} search-index
         {:keys [term-freqs token-count]} doc]
     (reduce
-      (fn [score term]
-        (let [tf (get term-freqs term 0)]
-          (if (zero? tf)
-            score
-            (let [df (get doc-freq term 1)
-                  idf-val (idf doc-count df)]
-              (+ score (bm25-term-score tf token-count avg-doc-length idf-val))))))
-      0.0
-      query-terms)))
+     (fn [score term]
+       (let [tf (get term-freqs term 0)]
+         (if (zero? tf)
+           score
+           (let [df (get doc-freq term 1)
+                 idf-val (idf doc-count df)]
+             (+ score (bm25-term-score tf token-count avg-doc-length idf-val))))))
+     0.0
+     query-terms)))
 
 ;------------------------------------------------------------------------------ Layer 6
 
@@ -241,8 +241,8 @@
      (->> scored
           (mapv (fn [{:keys [path score doc]}]
                   (factory/->search-hit
-                    path score
-                    (build-snippets (:content doc) query-terms ctx-lines max-hits))))))))
+                   path score
+                   (build-snippets (:content doc) query-terms ctx-lines max-hits))))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

@@ -318,7 +318,7 @@
       (update :intervention/requested-at revive-inst)
       (update :intervention/updated-at revive-inst)
       (cond->
-        (contains? event :workflow/id)
+       (contains? event :workflow/id)
         (update :workflow/id revive-uuid))))
 
 (defn ^{:stratum 1} publish-state-changed!
@@ -421,23 +421,23 @@
                    (intervention/approve created)
                    (intervention/start-approval created))
             gated (:intervention gate)]
-          (if-not (transition-succeeded? gate)
-            (do
-              (publish-anomaly!
-               operator-stream file-name
-               (anomaly/anomaly :invalid-input
-                                (:message gate)
-                                {:error (:error gate)
-                                 :intervention/id (:intervention/id created)}))
-              nil)
-            (do
-              (publish-state-changed! destination gated)
-              (when (and apply! (= :approved (:intervention/state gated)))
-                (apply! destination gated))
+        (if-not (transition-succeeded? gate)
+          (do
+            (publish-anomaly!
+             operator-stream file-name
+             (anomaly/anomaly :invalid-input
+                              (:message gate)
+                              {:error (:error gate)
+                               :intervention/id (:intervention/id created)}))
+            nil)
+          (do
+            (publish-state-changed! destination gated)
+            (when (and apply! (= :approved (:intervention/state gated)))
+              (apply! destination gated))
               ;; Returning the gated map, not just the id: a request
               ;; parked at `:pending-human` has to be recoverable when
               ;; the operator's decision arrives in a later pass.
-              gated))))))
+            gated))))))
 
 (defn- ^{:stratum 2} decision-anomaly!
   "Publish one decision-path rejection and report its outcome.

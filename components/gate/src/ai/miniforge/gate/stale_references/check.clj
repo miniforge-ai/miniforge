@@ -66,7 +66,8 @@
   "The gate's check of `artifact`, the implement phase output: its changed
    files are :code/files ({:path :content :action}), else :code/file-paths,
    and every path the worktree has changed against the base. Passes with a
-   warning when there is no worktree or no changed file has content. A git
+   warning when there is no worktree or no changed file has content before
+   or after the change: a deleted producer has lost every name. A git
    read that gives no answer, one in a worktree that is not a git
    repository included, denies (`git-change/failing-closed`)."
   [artifact ctx]
@@ -142,7 +143,7 @@
        :warnings [{:type :stale-references-skipped
                    :message (messages/t :stale-references/no-worktree)}]}
 
-      (empty? after-of)
+      (and (empty? after-of) (empty? before-of))
       {:passed? true
        :warnings [{:type :stale-references-skipped
                    :message (messages/t :stale-references/no-content)}]}

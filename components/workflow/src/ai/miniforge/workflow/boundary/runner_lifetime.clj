@@ -12,9 +12,9 @@
 
 (defn- ^{:stratum 0} capture! [result exception operation]
   (try (vreset! result (operation))
-    (catch Throwable throwable
-      (vreset! exception throwable)
-      (throw throwable))))
+       (catch Throwable throwable
+         (vreset! exception throwable)
+         (throw throwable))))
 
 (defn- ^{:stratum 0} warn-refusal! [result]
   (when (anomaly/any-anomaly? result)
@@ -22,7 +22,7 @@
 
 (defn- ^{:stratum 0} post-cleanup! [opts workflow acquired session]
   (cleanup/post-workflow-cleanup! opts @(:session/output session) workflow
-                                 @(:session/exception session) acquired))
+                                  @(:session/exception session) acquired))
 
 ;------------------------------------------------------------------------------ Layer 1
 

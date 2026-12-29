@@ -34,6 +34,6 @@
         image-observations (vec (mapcat images/pod-images pods))]
     (or failure
         (assoc observed :kubernetes/cluster-id (:kubernetes/cluster-id snapshot)
-                        :kubernetes/images image-observations))))
+               :kubernetes/images image-observations))))
 
 (comment ::stable-captured-environment-fingerprint)

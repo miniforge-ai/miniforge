@@ -204,8 +204,8 @@
   (match {:pr/number 123
           :pr/labels #{"dogfood-fix"}
           :pr/merge-sha "abc123"}
-         reg
-         [{:workflow/id #uuid "11111111-1111-1111-1111-111111111111"
-           :workflow/base-sha "old-sha"}]
-         ancestor?)
+    reg
+    [{:workflow/id #uuid "11111111-1111-1111-1111-111111111111"
+      :workflow/base-sha "old-sha"}]
+    ancestor?)
   :leave-this-here)

@@ -19,8 +19,8 @@
 
 (defn- ^{:stratum 0} execute [definition pipeline callbacks]
   (execution/execute-phase-step
-    pipeline (context/create-context definition {} {}) callbacks context/merge-metrics
-    context/transition-to-completed context/transition-to-failed))
+   pipeline (context/create-context definition {} {}) callbacks context/merge-metrics
+   context/transition-to-completed context/transition-to-failed))
 
 (defn- ^{:stratum 0} attach-progress [report ctx _interceptor]
   (assoc ctx :execution/report-progress! report))

@@ -42,7 +42,7 @@
   (let [id (get-in state [:output :opsv/phase-artifact-ids :verification-environment])
         request (assoc (:request state) :comparison/artifact-ref id)]
     (anomaly/let-ok [_ready (artifacts/ready ctx)
-                    _retained (retained/read! ctx request id)]
+                     _retained (retained/read! ctx request id)]
       (receipts/admit schema/Receipt :verification/invalid request
                       (adapter/invoke port/run-verification (context/adapter ctx) request)))))
 
@@ -50,26 +50,26 @@
 
 (defn- ^{:stratum 1} retain-preparation! [ctx synthesized request]
   (anomaly/let-ok [pin (environment/pin ctx (:opsv/environment-fingerprint synthesized) request)
-                  _ready (artifacts/ready ctx)
-                  request (preparation-request request pin)
-                  prepared (prepare ctx request)
-                  retained (artifacts/retain! ctx synthesized
-                             {:comparison/pin pin :comparison/preparation prepared})]
+                   _ready (artifacts/ready ctx)
+                   request (preparation-request request pin)
+                   prepared (prepare ctx request)
+                   retained (artifacts/retain! ctx synthesized
+                                               {:comparison/pin pin :comparison/preparation prepared})]
     {:pin pin :digest (:comparison/hash pin) :output retained :request request :prepared prepared}))
 
 (defn- ^{:stratum 1} comparison [state stage measured]
   {:comparison/stage stage
    :comparison/observation measured
    :comparison/outcome (flow/continue measured
-                         (partial compare-observation (:pin state) (:digest state) stage))})
+                                      (partial compare-observation (:pin state) (:digest state) stage))})
 
 (defn- ^{:stratum 1} complete [ctx state compared]
   (let [output (:output state)
         measured (:comparison/observation compared)
         matched (:comparison/outcome compared)
         content (merge (:opsv/verification-environment output) compared
-                  {:comparison/preparation-artifact-ref
-                   (get-in output [:opsv/phase-artifact-ids :verification-environment])})
+                       {:comparison/preparation-artifact-ref
+                        (get-in output [:opsv/phase-artifact-ids :verification-environment])})
         retained (artifacts/retain! ctx output content)]
     (if (anomaly/anomaly? retained)
       (cond-> retained

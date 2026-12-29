@@ -55,7 +55,12 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(deftest ^{:stratum 1} verify-current-operator-before-routing
+(defn ^{:stratum 1} enrolled-view [request]
+  (assoc (view/receive request) :caller "operator" :tenant (get-in owner [:identity/tenant :tenant/id])))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} verify-current-operator-before-routing
   (let [dir (Files/createTempDirectory "sandbox-local-" (permissions "rwx------"))
         path (.resolve dir "credential")
         credential (apply str (repeat 8 "a11ce224"))
@@ -74,10 +79,10 @@
                        (assoc-in create [:headers 4 1] "Application/Json")
                        (assoc-in create [:headers 5 1] "case_sensitive")]]
         (is (= 401 (send! changed))))
-      (is (= (view/receive create) (send! create)))
-      (is (= (view/receive listing) (send! listing)))
+      (is (= (enrolled-view create) (send! create)))
+      (is (= (enrolled-view listing) (send! listing)))
       (locking identity/local-credential-lock (spit (.toFile path) replacement))
       (is (= 401 (send! listing)))
       (is (= 401 (send! create)))
-      (is (= (view/receive listing) (send! (sign replacement list-view))))
+      (is (= (enrolled-view listing) (send! (sign replacement list-view))))
       (finally (Files/deleteIfExists path) (Files/deleteIfExists dir)))))

@@ -14,7 +14,7 @@
 (defn ^{:stratum 0} token-volume []
   {"name" "injected"
    "projected" {"sources" [{"configMap" {"name" "public"}}
-                            {"serviceAccountToken" {"path" "token"}}]}})
+                           {"serviceAccountToken" {"path" "token"}}]}})
 
 (def ^{:stratum 0} secret-placements
   "Each way a pod spec can draw on a Secret or another credential, as

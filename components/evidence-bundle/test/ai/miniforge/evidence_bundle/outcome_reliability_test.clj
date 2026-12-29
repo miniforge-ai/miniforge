@@ -36,8 +36,8 @@
 
 (deftest ^{:stratum 1} invalid-enumerations-are-not-evidence
   (doseq [[field predicate] [[:outcome/tier outcome/tier?]
-                            [:outcome/degradation-mode outcome/degradation-mode?]
-                            [:outcome/failure-class outcome/failure-class?]]]
+                             [:outcome/degradation-mode outcome/degradation-mode?]
+                             [:outcome/failure-class outcome/failure-class?]]]
     (doseq [value [:bogus "standard" 42 false]]
       (is (not (predicate value)))
       (is (not (valid-outcome? {field value})))))
@@ -55,9 +55,9 @@
   (doseq [value [nil false 42 {} (list (measurement)) [nil] [{}]]]
     (is (not (outcome/sli-measurements? value))))
   (doseq [[field value] [[:sli/name :unknown] [:sli/name nil]
-                        [:sli/value "0.99"] [:sli/value nil]
-                        [:sli/target "0.98"] [:sli/target nil]
-                        [:sli/met? :yes] [:sli/met? nil]]]
+                         [:sli/value "0.99"] [:sli/value nil]
+                         [:sli/target "0.98"] [:sli/target nil]
+                         [:sli/met? :yes] [:sli/met? nil]]]
     (let [measurements [(assoc (measurement) field value)]]
       (is (not (outcome/sli-measurements? measurements)))
       (is (not (valid-outcome? {:outcome/sli-measurements measurements}))))))

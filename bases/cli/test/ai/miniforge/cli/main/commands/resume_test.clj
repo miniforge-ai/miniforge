@@ -73,8 +73,8 @@
                                   "Invalid resume request"
                                   {:workflow-id "bad"})
           thrown (try+
-                  (resume-anomaly/throw-resume-anomaly! source)
-                  (catch [:anomaly/category :anomalies/incorrect] m m))]
+                   (resume-anomaly/throw-resume-anomaly! source)
+                   (catch [:anomaly/category :anomalies/incorrect] m m))]
       (is (= :anomalies/incorrect (:anomaly/category thrown)))
       (is (= :invalid-input (:anomaly/type thrown)))
       (is (= (:anomaly/at source) (:anomaly/at thrown)))
@@ -129,8 +129,8 @@
                   supervisory/attach! (fn [_event-stream] nil)
                   correlator/attach! (fn [_event-stream] nil)
                   control/register-workflow-control! (fn [_workflow-id
-                                                         _control-state
-                                                         _event-stream]
+                                                          _control-state
+                                                          _event-stream]
                                                        nil)
                   control/release-workflow-control! (fn [_workflow-id] nil)
                   main-display/print-info (fn [& _] nil)
@@ -216,8 +216,8 @@
   (testing "machine snapshot's :execution/current-phase wins over pipeline head"
     (is (= :verify
            (#'sut/resume-phase
-             {:execution/current-phase :verify}
-             [{:phase :review} {:phase :release}]))))
+            {:execution/current-phase :verify}
+            [{:phase :review} {:phase :release}]))))
   (testing "a namespaced phase keeps its namespace"
     (is (= :opsv/verify (#'sut/resume-phase {:execution/current-phase :opsv/verify} []))))
   (testing "no snapshot → falls back to first remaining pipeline entry"
@@ -252,8 +252,8 @@
                   supervisory/attach! (fn [_event-stream] nil)
                   correlator/attach! (fn [_event-stream] nil)
                   control/register-workflow-control! (fn [_workflow-id
-                                                         _control-state
-                                                         _event-stream]
+                                                          _control-state
+                                                          _event-stream]
                                                        nil)
                   control/release-workflow-control! (fn [_workflow-id] nil)
                   main-display/print-info (fn [& _] nil)
@@ -597,7 +597,7 @@
         (is (= run-id (:registered (resume-with snapshotted {::workflow-id snapshot-id :run-id (str run-id)}))))
         (with-running-run snapshot-id
           #(is (= snapshot-id (:registered (resume-with snapshotted {::workflow-id snapshot-id
-                                                                    :run-id (str snapshot-id)})))))))
+                                                                     :run-id (str snapshot-id)})))))))
     (testing "a --run-id naming a run with anything checkpointed is refused"
       (let [taken (random-uuid)]
         (with-redefs [workflow/checkpoint-present? #(= (str taken) (str %))]
@@ -713,7 +713,7 @@
       (with-redefs [sut/events-dir (.getPath ^java.io.File base-dir)]
         (let [snapshot-id (random-uuid)
               sink        {:config {:observability {:event-sinks [{:type :file :base-dir (str base-dir)
-                                                                     :ttl-ms Long/MAX_VALUE}]}}}
+                                                                   :ttl-ms Long/MAX_VALUE}]}}}
               original    (es/create-event-stream sink)
               month-ago   (- (System/currentTimeMillis) (* 30 24 60 60 1000))
               snapshotted {:completed-phases [:plan]

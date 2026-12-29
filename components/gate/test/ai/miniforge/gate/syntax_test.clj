@@ -100,9 +100,9 @@
         "an unchanged broken file, a deleted file and Markdown files, readable or not, are not read")))
 
 (deftest ^{:stratum 1} what-cannot-be-read-fails-the-gate-test
-  (testing "a changed file that cannot be read"
+  (testing "given a changed file that links to a directory → its unreadable error, at its path"
     (let [dir (temp-git-repo core-ns)]
-      (fs/create-sym-link (fs/path dir "src/demo/link.clj") (fs/path dir "src/demo/missing.clj"))
+      (fs/create-sym-link (fs/path dir "src/demo/link.clj") (fs/path dir "src/demo"))
       (let [result (check paths-only (worktree-ctx dir))]
         (is (= [:file-unreadable] (error-types result)))
         (is (= "src/demo/link.clj" (-> result :errors first :location :file))))))

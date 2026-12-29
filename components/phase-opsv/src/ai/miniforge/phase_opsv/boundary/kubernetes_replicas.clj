@@ -32,6 +32,6 @@
 
 (defn ^{:stratum 2} project [input]
   (anomaly/let-ok [input (admitted-input input)
-                  membership (membership input)
-                  membership (admitted-runtime membership)]
+                   membership (membership input)
+                   membership (admitted-runtime membership)]
     (or (replicas/project input membership) (conflict))))

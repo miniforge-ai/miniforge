@@ -43,13 +43,13 @@
                                   requests)
           generator (sut/create-llm-improvement-generator {:llm-client client})
           result (proto/generate-improvements generator
-                                             [{:pattern/type :anti-pattern
-                                               :pattern/affected :reviewer
-                                               :pattern/occurrences 2
-                                               :pattern/confidence 0.7
-                                               :pattern/description "too much"
-                                               :pattern/rationale "verbose"}]
-                                             {:workflow-id "wf-1"})
+                                              [{:pattern/type :anti-pattern
+                                                :pattern/affected :reviewer
+                                                :pattern/occurrences 2
+                                                :pattern/confidence 0.7
+                                                :pattern/description "too much"
+                                                :pattern/rationale "verbose"}]
+                                              {:workflow-id "wf-1"})
           [improvement] result]
       (is (= 1 (count @requests)))
       (is (uuid? (:improvement/id improvement)))

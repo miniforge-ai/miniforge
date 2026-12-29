@@ -99,7 +99,7 @@
    :task/type              :merge-resolution
    :task/existing-files    (->> (:merge/conflicts conflict-input)
                                 (keep (partial read-conflict-file
-                                                worktree-path))
+                                               worktree-path))
                                 vec)
    :task/worktree-path     worktree-path})
 

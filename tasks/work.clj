@@ -51,7 +51,7 @@
   (keep (fn [f]
           (when-let [m (read-edn f)]
             (assoc m :spec/source-path f
-                     :spec/filename (fs/file-name f))))
+                   :spec/filename (fs/file-name f))))
         (spec-files)))
 
 (defn- read-themes []
@@ -144,10 +144,10 @@
                      "`.standards/foundations/work-spec-authoring.mdc` for "
                      "authoring rules.\n\n"
                      (str/join
-                       (for [[theme-id specs] (sort-by (comp #(get tier-order (:tier (priority-of (first %))) 2) second)
+                      (for [[theme-id specs] (sort-by (comp #(get tier-order (:tier (priority-of (first %))) 2) second)
                                                       grouped)
-                             :let [sorted (sort-queue specs)]]
-                         (md-theme-section theme-id (get themes theme-id) sorted themes))))]
+                            :let [sorted (sort-queue specs)]]
+                        (md-theme-section theme-id (get themes theme-id) sorted themes))))]
     (spit "work/QUEUE.md" md)
     (println md)
     (println (str "\nWrote " (count specs) " spec(s) across "

@@ -29,7 +29,7 @@
     (is (anomaly/anomaly? (snapshot/restore-context ready (envelope/encode ready :post-actuation output))))
     (is (anomaly/anomaly? (snapshot/restore-context (assoc ready :execution/id (random-uuid)) encoded)))
     (is (anomaly/anomaly? (snapshot/restore-context
-                          (assoc-in ready [:execution/input :opsv/evidence-bundle-id] (random-uuid)) encoded)))))
+                           (assoc-in ready [:execution/input :opsv/evidence-bundle-id] (random-uuid)) encoded)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

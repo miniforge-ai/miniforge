@@ -68,8 +68,8 @@
                               overrides))
         opts {:ledger ledger :service-ports ports}
         cancellation {:authority {:supervised-placement! (fn [run-id attempt]
-                                                          (swap! looked-up conj [run-id attempt])
-                                                          @lookup)}
+                                                           (swap! looked-up conj [run-id attempt])
+                                                           @lookup)}
                       :cancellation-ports! (adapter proof effects)}
         composed (hosted/attach opts cancellation)
         svc (service/service (:service-ports composed))

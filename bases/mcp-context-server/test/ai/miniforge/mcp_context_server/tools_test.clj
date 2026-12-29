@@ -34,9 +34,9 @@
             (cond
               (map? node)
               (concat
-                (when-let [props (get node :properties)]
-                  (mapcat (partial property-entry path) props))
-                (mapcat (partial sub-node-entry path) node))
+               (when-let [props (get node :properties)]
+                 (mapcat (partial property-entry path) props))
+               (mapcat (partial sub-node-entry path) node))
 
               (sequential? node)
               (mapcat (partial walk path) node)
@@ -50,10 +50,10 @@
     (let [aliases {"code_summary"       :code/summary
                    "code_tests_needed"  :code/tests-needed?}
           result (tools/apply-param-aliases
-                   {"code_summary"      "did stuff"
-                    "code_tests_needed" true
-                    "passthrough"       42}
-                   aliases)]
+                  {"code_summary"      "did stuff"
+                   "code_tests_needed" true
+                   "passthrough"       42}
+                  aliases)]
       (is (= "did stuff" (:code/summary result)))
       (is (= true (:code/tests-needed? result)))
       (is (= 42 (get result "passthrough"))

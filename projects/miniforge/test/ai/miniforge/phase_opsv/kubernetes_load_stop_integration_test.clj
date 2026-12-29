@@ -70,7 +70,7 @@
     (doseq [unsupported [(Object.) deferred deep]]
       (let [changed (assoc-in fixture [:request :ownership/runtime :provider :unsupported] unsupported)
             [result calls] (with-redefs-fn {#'boundary/valid-arguments?
-                                           (fn [value] (swap! schema-calls inc) (actual value))}
+                                            (fn [value] (swap! schema-calls inc) (actual value))}
                              #(fixtures/prepare changed pod))]
         (is (= :invalid-input (:anomaly/type result)))
         (is (empty? calls))
@@ -78,10 +78,10 @@
 
 (defn- ^{:stratum 0} check-substituted-intent [{:keys [pod] :as fixture}]
   (doseq [[path value] [[[:load :limits :effect/id] (random-uuid)]
-                       [[:load :limits :opsv/load-limits :load/max-requests] 999]
-                       [[:load :comparison/artifact-ref] (random-uuid)]
-                       [[:load :declaration :kubernetes/deployment-name] "other-service"]
-                       [[:load :declaration :runtime/target :namespace] "other-namespace"]]]
+                        [[:load :limits :opsv/load-limits :load/max-requests] 999]
+                        [[:load :comparison/artifact-ref] (random-uuid)]
+                        [[:load :declaration :kubernetes/deployment-name] "other-service"]
+                        [[:load :declaration :runtime/target :namespace] "other-namespace"]]]
     (let [[result calls] (fixtures/prepare (update-in fixture [:request :recovery/input] assoc-in path value) pod)]
       (is (anomaly/anomaly? result))
       (is (empty? calls)))))

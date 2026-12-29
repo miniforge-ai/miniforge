@@ -56,7 +56,7 @@
           (is (= expected (refusals (assoc (capsule-ctx sub) :execution/task-base-refs [base])))))
         (testing "given the repository's top as the checkout → the syntax gate reads the change and finds src/a.clj's error"
           (is (= [:syntax-error] (mapv :type (:errors (gate/check-gate :syntax {} {:execution/worktree-path dir
-                                                                                 :execution/task-base-refs [base]})))))))
+                                                                                   :execution/task-base-refs [base]})))))))
       (finally (fs/delete-tree dir)))))
 
 ;------------------------------------------------------------------------------ Rich Comment

@@ -106,7 +106,7 @@
 
   (testing "overrides with custom config"
     (let [agent (core/create-agent :implementer {:model "custom-model"
-                                                  :temperature 0.9})]
+                                                 :temperature 0.9})]
       (is (= "custom-model" (get-in agent [:config :model])))
       (is (= 0.9 (get-in agent [:config :temperature]))))))
 

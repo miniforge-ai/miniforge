@@ -87,7 +87,7 @@
   (json/generate-string
    {:apiVersion "v1" :kind "Config" :current-context "room"
     :clusters [{:name "local" :cluster {:server "https://kubernetes.default.svc"
-                                       :certificate-authority (str mount-path "/ca.crt")}}]
+                                        :certificate-authority (str mount-path "/ca.crt")}}]
     :contexts [{:name "room" :context {:cluster "local" :user account :namespace space}}]
     :users [{:name account :user {:tokenFile (str mount-path "/token")}}]}))
 
@@ -96,8 +96,8 @@
    :projected {:sources [{:serviceAccountToken {:path "token" :expirationSeconds 600}}
                          {:configMap {:name "kube-root-ca.crt" :items [{:key "ca.crt" :path "ca.crt"}]}}
                          {:downwardAPI {:items [{:path "namespace" :fieldRef {:apiVersion "v1" :fieldPath "metadata.namespace"}}
-                                               {:path "config" :fieldRef {:apiVersion "v1"
-                                                                          :fieldPath (str "metadata.annotations['" config-annotation "']")}}]}}]}})
+                                                {:path "config" :fieldRef {:apiVersion "v1"
+                                                                           :fieldPath (str "metadata.annotations['" config-annotation "']")}}]}}]}})
 
 (defn ^{:stratum 1} unavailable?
   "A key is asked for and this provider cannot offer one: another isolation

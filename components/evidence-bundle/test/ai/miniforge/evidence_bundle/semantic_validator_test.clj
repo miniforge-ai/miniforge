@@ -27,7 +27,7 @@
 (deftest ^{:stratum 0} analyze-terraform-plan-test
   (testing "Counts resource creates"
     (let [plan-artifact {:artifact/type :terraform-plan
-                        :artifact/content "aws_instance.web will be created\naws_s3_bucket.data will be created"}
+                         :artifact/content "aws_instance.web will be created\naws_s3_bucket.data will be created"}
           result (sem-val/analyze-terraform-plan-impl plan-artifact)]
       (is (= 2 (:creates result)))
       (is (= 0 (:updates result)))
@@ -35,7 +35,7 @@
 
   (testing "Counts resource updates"
     (let [plan-artifact {:artifact/type :terraform-plan
-                        :artifact/content "aws_instance.web will be updated in-place"}
+                         :artifact/content "aws_instance.web will be updated in-place"}
           result (sem-val/analyze-terraform-plan-impl plan-artifact)]
       (is (= 0 (:creates result)))
       (is (= 1 (:updates result)))
@@ -43,7 +43,7 @@
 
   (testing "Counts resource destroys"
     (let [plan-artifact {:artifact/type :terraform-plan
-                        :artifact/content "aws_instance.web will be destroyed"}
+                         :artifact/content "aws_instance.web will be destroyed"}
           result (sem-val/analyze-terraform-plan-impl plan-artifact)]
       (is (= 0 (:creates result)))
       (is (= 0 (:updates result)))
@@ -51,7 +51,7 @@
 
   (testing "Counts resource recreates as create + destroy"
     (let [plan-artifact {:artifact/type :terraform-plan
-                        :artifact/content "aws_instance.web must be replaced"}
+                         :artifact/content "aws_instance.web must be replaced"}
           result (sem-val/analyze-terraform-plan-impl plan-artifact)]
       (is (= 1 (:creates result)))
       (is (= 0 (:updates result)))
@@ -59,10 +59,10 @@
 
   (testing "Handles mixed changes"
     (let [plan-artifact {:artifact/type :terraform-plan
-                        :artifact/content
-                        (str "aws_instance.web will be created\n"
-                             "aws_s3_bucket.data will be updated in-place\n"
-                             "aws_db_instance.old will be destroyed")}
+                         :artifact/content
+                         (str "aws_instance.web will be created\n"
+                              "aws_s3_bucket.data will be updated in-place\n"
+                              "aws_db_instance.old will be destroyed")}
           result (sem-val/analyze-terraform-plan-impl plan-artifact)]
       (is (= 1 (:creates result)))
       (is (= 1 (:updates result)))
@@ -72,10 +72,10 @@
 (deftest ^{:stratum 0} analyze-kubernetes-manifest-test
   (testing "Counts resources in manifest"
     (let [manifest-artifact {:artifact/type :kubernetes-manifest
-                            :artifact/content
-                            (str "kind: Deployment\n"
-                                 "kind: Service\n"
-                                 "kind: ConfigMap")}
+                             :artifact/content
+                             (str "kind: Deployment\n"
+                                  "kind: Service\n"
+                                  "kind: ConfigMap")}
           result (sem-val/analyze-kubernetes-manifest-impl manifest-artifact)]
       (is (= 3 (:creates result))))))
 

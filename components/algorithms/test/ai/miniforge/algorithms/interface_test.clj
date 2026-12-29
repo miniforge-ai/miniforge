@@ -243,76 +243,76 @@
 (deftest dfs-validate-graph-valid-test
   (testing "linear chain is valid"
     (let [result (algorithms/dfs-validate-graph
-                   linear-chain (keys linear-chain) get-deps
-                   (fn [_id _node context]
-                     (when (:cycle? context)
-                       {:valid? false :error "cycle"})))]
+                  linear-chain (keys linear-chain) get-deps
+                  (fn [_id _node context]
+                    (when (:cycle? context)
+                      {:valid? false :error "cycle"})))]
       (is (:valid? result))
       (is (= linear-chain (:graph result)))))
 
   (testing "diamond DAG is valid"
     (let [result (algorithms/dfs-validate-graph
-                   diamond-dag (keys diamond-dag) get-deps
-                   (fn [_id _node context]
-                     (when (:cycle? context)
-                       {:valid? false :error "cycle"})))]
+                  diamond-dag (keys diamond-dag) get-deps
+                  (fn [_id _node context]
+                    (when (:cycle? context)
+                      {:valid? false :error "cycle"})))]
       (is (:valid? result))))
 
   (testing "single node is valid"
     (let [result (algorithms/dfs-validate-graph
-                   single-node ["a"] get-deps
-                   (fn [_id _node _ctx] nil))]
+                  single-node ["a"] get-deps
+                  (fn [_id _node _ctx] nil))]
       (is (:valid? result))))
 
   (testing "empty graph with empty start-nodes is valid"
     (let [result (algorithms/dfs-validate-graph
-                   empty-graph [] get-deps
-                   (fn [_id _node _ctx] nil))]
+                  empty-graph [] get-deps
+                  (fn [_id _node _ctx] nil))]
       (is (:valid? result))))
 
   (testing "valid result includes the original graph"
     (let [result (algorithms/dfs-validate-graph
-                   diamond-dag (keys diamond-dag) get-deps
-                   (fn [_id _node _ctx] nil))]
+                  diamond-dag (keys diamond-dag) get-deps
+                  (fn [_id _node _ctx] nil))]
       (is (:valid? result))
       (is (= diamond-dag (:graph result))))))
 
 (deftest dfs-validate-graph-cycle-test
   (testing "direct cycle detected via validate-fn"
     (let [result (algorithms/dfs-validate-graph
-                   direct-cycle ["a"] get-deps
-                   (fn [_id _node context]
-                     (when (:cycle? context)
-                       {:valid? false :error "cycle" :path (:path context)})))]
+                  direct-cycle ["a"] get-deps
+                  (fn [_id _node context]
+                    (when (:cycle? context)
+                      {:valid? false :error "cycle" :path (:path context)})))]
       (is (false? (:valid? result)))
       (is (= "cycle" (:error result)))
       (is (vector? (:path result)))))
 
   (testing "self-cycle detected"
     (let [result (algorithms/dfs-validate-graph
-                   self-cycle ["a"] get-deps
-                   (fn [_id _node context]
-                     (when (:cycle? context)
-                       {:valid? false :error "self-cycle"})))]
+                  self-cycle ["a"] get-deps
+                  (fn [_id _node context]
+                    (when (:cycle? context)
+                      {:valid? false :error "self-cycle"})))]
       (is (false? (:valid? result)))))
 
   (testing "indirect cycle detected"
     (let [result (algorithms/dfs-validate-graph
-                   indirect-cycle ["a"] get-deps
-                   (fn [_id _node context]
-                     (when (:cycle? context)
-                       {:valid? false :error "indirect-cycle"
-                        :path (:path context)})))]
+                  indirect-cycle ["a"] get-deps
+                  (fn [_id _node context]
+                    (when (:cycle? context)
+                      {:valid? false :error "indirect-cycle"
+                       :path (:path context)})))]
       (is (false? (:valid? result)))
       (is (= "indirect-cycle" (:error result))))))
 
 (deftest dfs-validate-graph-missing-test
   (testing "missing dep detected via validate-fn"
     (let [result (algorithms/dfs-validate-graph
-                   missing-dep-graph ["a"] get-deps
-                   (fn [node-id _node context]
-                     (when (:missing? context)
-                       {:valid? false :error "missing" :node-id node-id})))]
+                  missing-dep-graph ["a"] get-deps
+                  (fn [node-id _node context]
+                    (when (:missing? context)
+                      {:valid? false :error "missing" :node-id node-id})))]
       (is (false? (:valid? result)))
       (is (= "missing" (:error result)))
       (is (= "missing" (:node-id result)))))
@@ -320,56 +320,56 @@
   (testing "validate-fn receives node-id for missing nodes"
     (let [captured-id (atom nil)
           _ (algorithms/dfs-validate-graph
-              missing-dep-graph ["a"] get-deps
-              (fn [node-id _node context]
-                (when (:missing? context)
-                  (reset! captured-id node-id)
-                  {:valid? false})))]
+             missing-dep-graph ["a"] get-deps
+             (fn [node-id _node context]
+               (when (:missing? context)
+                 (reset! captured-id node-id)
+                 {:valid? false})))]
       (is (= "missing" @captured-id)))))
 
 (deftest dfs-validate-graph-context-shape-test
   (testing "cycle context has :cycle? true and :path vector"
     (let [captured (atom nil)
           _ (algorithms/dfs-validate-graph
-              direct-cycle ["a"] get-deps
-              (fn [_id _node context]
-                (when (:cycle? context)
-                  (reset! captured context)
-                  {:valid? false})))]
+             direct-cycle ["a"] get-deps
+             (fn [_id _node context]
+               (when (:cycle? context)
+                 (reset! captured context)
+                 {:valid? false})))]
       (is (true? (:cycle? @captured)))
       (is (vector? (:path @captured)))))
 
   (testing "missing context has :missing? true"
     (let [captured (atom nil)
           _ (algorithms/dfs-validate-graph
-              missing-dep-graph ["a"] get-deps
-              (fn [_id _node context]
-                (when (:missing? context)
-                  (reset! captured context)
-                  {:valid? false})))]
+             missing-dep-graph ["a"] get-deps
+             (fn [_id _node context]
+               (when (:missing? context)
+                 (reset! captured context)
+                 {:valid? false})))]
       (is (true? (:missing? @captured))))))
 
 (deftest dfs-validate-graph-validate-fn-ignoring-errors-test
   (testing "validate-fn returning nil for cycles allows traversal to continue as valid"
     (let [result (algorithms/dfs-validate-graph
-                   direct-cycle ["a"] get-deps
-                   (fn [_id _node _context] nil))]
+                  direct-cycle ["a"] get-deps
+                  (fn [_id _node _context] nil))]
       (is (:valid? result))))
 
   (testing "validate-fn returning nil for missing allows traversal to continue as valid"
     (let [result (algorithms/dfs-validate-graph
-                   missing-dep-graph ["a"] get-deps
-                   (fn [_id _node _context] nil))]
+                  missing-dep-graph ["a"] get-deps
+                  (fn [_id _node _context] nil))]
       (is (:valid? result)))))
 
 (deftest dfs-validate-graph-multiple-start-nodes-test
   (testing "validates across disconnected subgraphs"
     (let [graph (merge forest-graph {"z" {:id "z" :deps ["z"]}})
           result (algorithms/dfs-validate-graph
-                   graph ["a" "x" "z"] get-deps
-                   (fn [_id _node context]
-                     (when (:cycle? context)
-                       {:valid? false :error "cycle"})))]
+                  graph ["a" "x" "z"] get-deps
+                  (fn [_id _node context]
+                    (when (:cycle? context)
+                      {:valid? false :error "cycle"})))]
       (is (false? (:valid? result))))))
 
 ;------------------------------------------------------------------------------ dfs-collect tests
@@ -540,10 +540,10 @@
 
   (testing "interface dfs-validate-graph produces same result as graph/dfs-validate-graph"
     (let [result (algorithms/dfs-validate-graph
-                   diamond-dag (keys diamond-dag) get-deps
-                   (fn [_id _node ctx]
-                     (when (:cycle? ctx)
-                       {:valid? false :error "cycle"})))]
+                  diamond-dag (keys diamond-dag) get-deps
+                  (fn [_id _node ctx]
+                    (when (:cycle? ctx)
+                      {:valid? false :error "cycle"})))]
       (is (:valid? result)))))
 
 ;------------------------------------------------------------------------------ Rich Comment

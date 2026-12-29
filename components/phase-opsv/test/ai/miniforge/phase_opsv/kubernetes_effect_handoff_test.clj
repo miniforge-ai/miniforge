@@ -16,10 +16,10 @@
       (let [observations (atom 0)
             accepted #{transport/success-status}]
         (with-redefs [response/observe! (fn [config until future statuses]
-                                         (is (= [fixture/settings deadline pending accepted]
-                                                [config until future statuses]))
-                                         (swap! observations inc)
-                                         :response)]
+                                          (is (= [fixture/settings deadline pending accepted]
+                                                 [config until future statuses]))
+                                          (swap! observations inc)
+                                          :response)]
           (let [prepared (effect/prepare fixture/settings fixture/record)
                 _ (is (empty? @started))
                 submitted (effect/start! prepared)]
@@ -41,7 +41,7 @@
         (let [submitted (effect/start! prepared)]
           (reset! remaining 0)
           (is (thrown? TimeoutException
-                (effect/observe! fixture/settings submitted #{transport/success-status})))
+                       (effect/observe! fixture/settings submitted #{transport/success-status})))
           (is (= [{:timeout 1}] @started))
           (is (.isCancelled ^CompletableFuture pending)))))))
 

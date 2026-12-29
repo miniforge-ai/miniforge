@@ -407,14 +407,14 @@
                       discovered)
          loaded-packs (vec (keep :pack (filter schema-validation/succeeded? results)))
          failed (vec (map #(select-keys % [:path :errors])
-                         (remove schema-validation/succeeded? results)))
+                          (remove schema-validation/succeeded? results)))
 
          ;; Run dependency validation if requested
          dep-validation-result (when (and validate-deps? (seq loaded-packs))
-                                (dep-validation/validate-pack-dependencies
-                                 loaded-packs
-                                 {:max-depth max-depth
-                                  :check-trust? false}))]  ;; Enable when PR14 merged
+                                 (dep-validation/validate-pack-dependencies
+                                  loaded-packs
+                                  {:max-depth max-depth
+                                   :check-trust? false}))]  ;; Enable when PR14 merged
 
      (cond-> {:loaded loaded-packs
               :failed failed}
@@ -456,8 +456,8 @@
 
             ;; Validate trust rules
             trust-result (if skip-trust?
-                          {:valid? true :skipped? true}
-                          (validate-pack-trust pack pack-store))]
+                           {:valid? true :skipped? true}
+                           (validate-pack-trust pack pack-store))]
 
         (if (:valid? trust-result)
           {:success? true
@@ -467,7 +467,7 @@
           {:success? false
            :pack nil
            :errors (concat (:errors load-result [])
-                          (:errors trust-result))
+                           (:errors trust-result))
            :trust-result trust-result})))))
 
 ;------------------------------------------------------------------------------ Rich Comment

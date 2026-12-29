@@ -20,9 +20,16 @@
    checked base texts, when it passes them, stand in for git's copy. The
    stale-references gate's base read of a path spelled with ./, which a
    stub cannot show, as git lists it, and its check of a producer whose
-   name holds a carriage return."
+   name holds a carriage return. A file read that tells a path shown not to
+   be a regular file from one whose lookup fails, on the host and through a
+   capsule's exec, and the gate's verdict on each, and on a change that
+   only deletes a producer. The syntax gate's verdict on a changed file
+   that links to a file that is not there."
   (:require [ai.miniforge.gate.git-change :as git-change]
-            [ai.miniforge.gate.git-fixtures :refer [head-of temp-git-repo]]
+            [ai.miniforge.gate.git-change-watch :as watch]
+            [ai.miniforge.gate.git-fixtures :refer [capsule-ctx head-of temp-git-repo]]
+            [ai.miniforge.gate.registry :as registry]
+            [ai.miniforge.gate.syntax]
             [ai.miniforge.gate.stale-references.check :as check]
             [ai.miniforge.gate.stale-references.repo :as repo]
             [babashka.fs :as fs]
@@ -63,3 +70,81 @@
                                                    {:execution/worktree-path dir})]
           (is (= [false ["read-ledger"]] [(:passed? result) (mapv :token (:errors result))])))
         (finally (fs/delete-tree dir))))))
+
+(deftest ^{:stratum 0} test-a-file-read-tells-an-answer-from-a-lookup-that-fails
+  (let [dir    (temp-git-repo {"a.clj" "(ns a)\n" "locked/f.clj" "(ns f)\n"})
+        link!  (fn [link target] (fs/create-sym-link (fs/path dir link) (fs/path target)))
+        locked (fs/path dir "locked")
+        read-path (fn [ctx path] (take 2 (watch/watched ctx #(git-change/file-text % path))))]
+    (fs/create-dirs (fs/path dir "dir"))
+    (doseq [[link target] [["link-dir" "dir"] ["dangling" "nowhere"] ["loop-a" "loop-b"] ["loop-b" "loop-a"]
+                           ["link-locked" "locked/f.clj"] ["ldir" "locked"]]]
+      (link! link target))
+    (try
+      (doseq [ctx [{:execution/worktree-path dir} (capsule-ctx dir)]]
+        (testing "given a path shown not to be a regular file: missing, under a missing directory or a file, a directory or a link to one → nil, nothing noted"
+          (doseq [path ["missing.clj" "gone/missing.clj" "a.clj/under" "dir" "link-dir"]]
+            (is (= [nil #{}] (read-path ctx path)) path)))
+        (testing "given a link whose target does not resolve, or a path under one → nil, noted as exit 4"
+          (doseq [path ["dangling" "loop-a" "dangling/x.clj"]]
+            (is (= [nil #{[:exited 4]}] (read-path ctx path)) path))))
+      (fs/set-posix-file-permissions locked "---------")
+      (if (fs/executable? locked)
+        (println "SKIPPED test-a-file-read-tells-an-answer-from-a-lookup-that-fails, unsearchable rows:"
+                 "this process can search a directory with mode ---------, as root can")
+        (doseq [ctx [{:execution/worktree-path dir} (capsule-ctx dir)]]
+          (testing "given a file or a missing name under a directory the reader cannot search, a link to one, or a path through a link to that directory → nil, noted as exit 4"
+            (doseq [path ["locked/f.clj" "locked/missing.clj" "link-locked" "ldir/f.clj"]]
+              (is (= [nil #{[:exited 4]}] (read-path ctx path)) path)))))
+      (finally
+        (fs/set-posix-file-permissions locked "rwxr-xr-x")
+        (fs/delete-tree dir)))))
+
+(deftest ^{:stratum 0} test-a-producer-whose-lookup-fails-denies-as-unfinished
+  (let [producer "(ns producer)\n(defn read-ledger [] {:skipped 0})\n"
+        dir      (temp-git-repo {"src/producer.clj" producer
+                                 "src/report.clj"   "(ns report (:require [producer :as p]))\n(defn n [] (p/read-ledger))\n"})
+        locked   (fs/path dir "locked")]
+    (try
+      (fs/create-dirs locked)
+      (spit (str (fs/path locked "producer.clj")) producer)
+      (fs/delete (fs/path dir "src/producer.clj"))
+      (fs/create-sym-link (fs/path dir "src/producer.clj") (fs/path locked "producer.clj"))
+      (fs/set-posix-file-permissions locked "---------")
+      (if (fs/executable? locked)
+        (println "SKIPPED test-a-producer-whose-lookup-fails-denies-as-unfinished:"
+                 "this process can search a directory with mode ---------, as root can")
+        (testing "given the only changed file, a producer, made a link to an unchanged copy under a directory the reader cannot search → denied with the unfinished error, not skipped"
+          (let [r ((:check (registry/get-gate :stale-references)) {} {:execution/worktree-path dir})]
+            (is (false? (:passed? r)))
+            (is (= [:stale-references-git-unfinished] (mapv :type (:errors r)))))))
+      (finally
+        (fs/set-posix-file-permissions locked "rwxr-xr-x")
+        (fs/delete-tree dir)))))
+
+(deftest ^{:stratum 0} test-a-change-with-content-before-or-after-is-checked
+  (testing "given the only change, a producer deleted while a consumer still calls it → denied with a stale reference, not skipped"
+    (let [dir (temp-git-repo {"src/producer.clj" "(ns producer)\n(defn read-ledger [] {:skipped 0})\n"
+                              "src/report.clj"   "(ns report (:require [producer :as p]))\n(defn n [] (p/read-ledger))\n"})]
+      (try
+        (fs/delete (fs/path dir "src/producer.clj"))
+        (let [r ((:check (registry/get-gate :stale-references)) {} {:execution/worktree-path dir})]
+          (is (false? (:passed? r)))
+          (is (= [:stale-reference] (mapv :type (:errors r)))))
+        (finally (fs/delete-tree dir)))))
+  (testing "given the only change, a new file the base lacks → passed with no skip warning"
+    (let [dir (temp-git-repo {"src/report.clj" "(ns report)\n"})]
+      (try
+        (spit (str (fs/path dir "src/added.clj")) "(ns added)\n(defn f [] 1)\n")
+        (is (= {:passed? true} ((:check (registry/get-gate :stale-references)) {} {:execution/worktree-path dir})))
+        (finally (fs/delete-tree dir))))))
+
+(deftest ^{:stratum 0} test-a-changed-file-that-links-to-no-file-denies-syntax-as-unfinished
+  (let [dir (temp-git-repo {"src/a.clj" "(ns a)\n"})]
+    (try
+      (fs/create-sym-link (fs/path dir "src/link.clj") (fs/path dir "src/missing.clj"))
+      (testing "given a changed file that links to a file that is not there → denied with the unfinished error, marked unfinished, on the host and in a capsule"
+        (doseq [ctx [{:execution/worktree-path dir} (capsule-ctx dir)]]
+          (let [r ((:check (registry/get-gate :syntax)) {} ctx)]
+            (is (= [[:syntax-git-unfinished true]] (mapv (juxt :type (comp string? :check/unfinished)) (:errors r)))))))
+      (finally (fs/delete-tree dir)))))

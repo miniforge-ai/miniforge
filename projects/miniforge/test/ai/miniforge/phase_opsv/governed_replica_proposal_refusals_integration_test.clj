@@ -51,7 +51,7 @@
 
 (defn- ^{:stratum 0} check-fresh-capture-remains-complete [{:keys [ctx input value]}]
   (let [reported (get-in value [:artifact/content :comparison/preparation :environment/raw-observations
-                               :kubernetes/verification :kubernetes/source])
+                                :kubernetes/verification :kubernetes/source])
         result (phase/prepare-governed-kubernetes-replica-proposal! ctx (assoc input :current reported))]
     (is (= :invalid-input (:anomaly/type result)))
     (is (not (anomaly/anomaly? (phase/prepare-governed-kubernetes-replica-proposal! ctx input))))))

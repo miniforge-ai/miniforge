@@ -39,7 +39,7 @@
   "A temp directory holding `n` files, f0.txt and on, of `lines` lines each."
   [n lines]
   (let [root (.toFile (Files/createTempDirectory "file-context-config-test"
-                                                  (make-array FileAttribute 0)))]
+                                                 (make-array FileAttribute 0)))]
     (dotimes [i n]
       (spit (io/file root (str "f" i ".txt"))
             (apply str (repeat lines "line\n"))))

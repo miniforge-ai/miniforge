@@ -109,18 +109,18 @@
   ([options acting binding profile] (issue! options acting binding profile (constantly true)))
   ([options acting binding profile reserve!]
    (anomaly/let-ok [launched? (launch-matches? options binding profile)
-                   allowed? (when launched? (session-grant options {:model/binding binding}))]
-    (if allowed?
-      (credential/issue! options acting binding profile reserve!)
-      (credential/denied)))))
+                    allowed? (when launched? (session-grant options {:model/binding binding}))]
+     (if allowed?
+       (credential/issue! options acting binding profile reserve!)
+       (credential/denied)))))
 
 (defn ^{:stratum 2} renew! [options placement-id acting binding profile digest retained?]
   (credential/renew! options digest (:worker/grant-id binding)
-    (fn [entry]
-      (when (= [placement-id acting binding profile]
-               ((juxt :credential/placement-id :model/acting :model/binding :model/profile) entry))
-        (anomaly/let-ok [retained (retained? digest)
-                         launched (when retained (launch-matches? options binding profile))]
-          (when launched (session-grant options entry)))))))
+                     (fn [entry]
+                       (when (= [placement-id acting binding profile]
+                                ((juxt :credential/placement-id :model/acting :model/binding :model/profile) entry))
+                         (anomaly/let-ok [retained (retained? digest)
+                                          launched (when retained (launch-matches? options binding profile))]
+                           (when launched (session-grant options entry)))))))
 
 (comment ::current-workload)

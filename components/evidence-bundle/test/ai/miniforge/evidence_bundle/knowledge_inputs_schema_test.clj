@@ -18,7 +18,7 @@
     (is (false? (:valid? (validation/validate-schema {} value)))))
   (is (false? (:valid? (validation/validate-schema {:field inc} {:field nil}))))
   (is (thrown? AssertionError
-                (validation/validate-schema {:field (fn [_] (throw (AssertionError.)))} {:field 1}))))
+               (validation/validate-schema {:field (fn [_] (throw (AssertionError.)))} {:field 1}))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -32,6 +32,6 @@
     (doseq [field (keys record)]
       (is (not (accepted? {:evidence/knowledge-inputs [(dissoc record field)]}))))
     (doseq [[field value] [[:knowledge/type :unknown] [:knowledge/trust-level :unknown]
-                          [:knowledge/authority :unknown] [:knowledge/content-hash "invalid"]
-                          [:knowledge/id "uuid"] [:knowledge/signature nil]]]
+                           [:knowledge/authority :unknown] [:knowledge/content-hash "invalid"]
+                           [:knowledge/id "uuid"] [:knowledge/signature nil]]]
       (is (not (accepted? {:evidence/knowledge-inputs [(assoc record field value)]}))))))

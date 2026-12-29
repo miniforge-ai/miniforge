@@ -23,7 +23,7 @@
 
 (defn ^{:stratum 0} assembly [{:keys [ctx]}]
   (evidence/get-opsv-assembly (:opsv/evidence-assembly-store ctx)
-                             (get-in ctx [:execution/input :opsv/evidence-bundle-id])))
+                              (get-in ctx [:execution/input :opsv/evidence-bundle-id])))
 
 (defn ^{:stratum 0} dispositions [{:keys [ctx]}]
   (filterv #(= :opsv.actuation/disposition (:event/type %)) (events/get-events (:event-stream ctx))))

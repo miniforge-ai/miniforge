@@ -70,7 +70,7 @@
 (deftest ^{:stratum 2} test-exact-observed-pod-identity-is-retained
   (with-redefs [command/run! (partial inspect-readback! (response identity))]
     (is (= (assoc candidate :pod-uid "observed-pod-uid"
-                           :pod-observed-resource-version "observed-pod-version")
+                  :pod-observed-resource-version "observed-pod-version")
            (:data (observation/verify! nil retained observation-timeout-ms candidate))))))
 
 (deftest ^{:stratum 2} test-name-and-status-cannot-substitute-for-current-ownership

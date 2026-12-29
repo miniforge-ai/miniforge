@@ -29,7 +29,7 @@
           :deploy/rendered-yaml (:rendered-yaml state)
           :deploy/effect-id (get-in state [:authority :effect/id])
           :deploy/grant-id (get-in state [:authority :authority/grant :grant/id]
-                                  (:grant/id state))
+                                   (:grant/id state))
           :deploy/envelope-id (get-in state [:authority :authority/envelope :envelope/id])}
          data))
 

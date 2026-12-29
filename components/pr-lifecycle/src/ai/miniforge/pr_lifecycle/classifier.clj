@@ -182,7 +182,7 @@ Do not include any other text.")
 (defn ^{:stratum 1} build-classify-prompt
   "Build the classification prompt for a comment body."
   [body]
-  (format classification-prompt-template (str/replace (or body "") "\"" "\\\"" )))
+  (format classification-prompt-template (str/replace (or body "") "\"" "\\\"")))
 
 (defn- ^{:stratum 1} build-classification
   [category confidence method comment]
@@ -305,10 +305,10 @@ Do not include any other text.")
     :stats           {:total n :change-requests n ...}}"
   [comments & {:keys [generate-fn self-author trusted-authors]}]
   (let [classified (into [] (map #(classify-comment %
-                                                   :generate-fn generate-fn
-                                                   :self-author self-author
-                                                   :trusted-authors trusted-authors))
-                          comments)
+                                                    :generate-fn generate-fn
+                                                    :self-author self-author
+                                                    :trusted-authors trusted-authors))
+                         comments)
         grouped    (grouped-comments classified)]
     (validate!
      ClassifiedCommentsBatch

@@ -66,7 +66,7 @@
                        (assoc-in [:runner/shutdown :job-runner/unfinished] #{(random-uuid)}))
         runner-error (assoc healthy :runner/shutdown (anomaly/sub-anomaly :fault :fixture/drain "Fixture drain" {}))
         output (fn [answer]
-                      (with-out-str (binding [*err* *out*] (diagnostics/report-shutdown! answer))))]
+                 (with-out-str (binding [*err* *out*] (diagnostics/report-shutdown! answer))))]
     (is (= "" (output healthy)))
     (is (re-find #"recovery stopped: false, unfinished workflows: 1" (output unfinished)))
     (is (re-find #"runner failure: :fixture/drain" (output runner-error)))))
@@ -161,7 +161,7 @@
         (try
           (is (= {:readiness/write? false} (service/readiness (deref captured wait-ms nil))))
           (is (= :not-write-ready (get-in (deref report wait-ms nil)
-                                         [:recovery/result :anomaly/data :job-service/error])))
+                                          [:recovery/result :anomaly/data :job-service/error])))
           (is (= [nil nil] (deref reread wait-ms nil)))
           (is (false? @called))
           (finally (when stop! (stop!))))))))
@@ -220,7 +220,7 @@
                      true)
         recovery {:interval-ms 10 :page-size 1 :shutdown-wait-ms wait-ms
                   :read-page! (constantly {:candidates [{:scope ["tenant-a" "owner-a"]
-                                                        :run-id (random-uuid) :control-id (random-uuid)}]
+                                                         :run-id (random-uuid) :control-id (random-uuid)}]
                                            :next-cursor nil})
                   :authorize! (constantly false)
                   :reconcile-control! (fn [& _] (swap! calls inc))}
@@ -250,7 +250,7 @@
                              answer))
         recovery {:interval-ms 10 :page-size 1 :shutdown-wait-ms wait-ms
                   :read-page! (constantly {:candidates [{:scope ["tenant-a" "owner-a"]
-                                                        :run-id (random-uuid) :control-id (random-uuid)}]
+                                                         :run-id (random-uuid) :control-id (random-uuid)}]
                                            :next-cursor "next"})
                   :authorize! (constantly false)
                   :reconcile-control! (fn [& _] (swap! calls inc))
@@ -263,7 +263,7 @@
           (is (true? (deref preflight wait-ms false)))
           (is (true? (:recovery/stopped? (stop!))))
           (is (= :not-write-ready (get-in (deref report wait-ms nil)
-                                         [:recovery/result :anomaly/data :job-service/error])))
+                                          [:recovery/result :anomaly/data :job-service/error])))
           (is (zero? @calls))
           (finally
             (deliver release true)
@@ -363,12 +363,12 @@
         control-id (random-uuid)
         recovery {:interval-ms 10 :page-size 1 :shutdown-wait-ms 1000
                   :read-page! (constantly {:candidates [{:scope ["tenant-a" "owner-a"]
-                                                        :run-id (random-uuid) :control-id control-id}]
+                                                         :run-id (random-uuid) :control-id control-id}]
                                            :next-cursor nil})
                   :authorize! (constantly false)
                   :reconcile-control! (fn [_ _ _ id] (deliver called id) :verified)}
         factory (fn [settings] (runner/in-process-runner {:load-workflow identity :run-workflow! (constantly :completed)
-                                                           :write-ready? (constantly false)} settings))]
+                                                          :write-ready? (constantly false)} settings))]
     (with-redefs [listener/start! (capture-listener captured stopped)]
       (let [running (composition/start! (ports (constantly true) (constantly nil) (constantly :completed)
                                                {:recovery recovery :runner-factory factory}))]
@@ -523,7 +523,7 @@
                      (deliver after-shutdown (fence (constantly :wrote) :closed))))
         recovery {:interval-ms 10 :page-size 1 :shutdown-wait-ms 25
                   :read-page! (constantly {:candidates [{:scope ["tenant-a" "owner-a"]
-                                                        :run-id (random-uuid) :control-id (random-uuid)}]
+                                                         :run-id (random-uuid) :control-id (random-uuid)}]
                                            :next-cursor nil})
                   :authorize! (constantly false) :reconcile-control! callback}
         opts (ports (constantly true) (constantly nil) (constantly :completed) {:recovery recovery})]
@@ -557,7 +557,7 @@
                            (fn [_ id inputs _ attempt]
                              (let [seen (swap! attempts conj [id inputs attempt])]
                                (if (= 1 (count seen)) :pending
-                                 (do (deliver recovered true) :completed))))))
+                                   (do (deliver recovered true) :completed))))))
         storage (store/ledger-backed-store (:ledger opts))]
     (with-redefs [listener/start! (capture-listener captured stopped-listener)]
       (let [running (composition/start! opts)

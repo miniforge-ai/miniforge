@@ -113,8 +113,8 @@
   (testing "stream join waits for a completed reader instead of dropping late output"
     (let [started-at (System/currentTimeMillis)
           result (#'process/await-stream (future
-                                       (Thread/sleep 1100)
-                                       "late-output"))
+                                           (Thread/sleep 1100)
+                                           "late-output"))
           elapsed-ms (- (System/currentTimeMillis) started-at)]
       (is (= "late-output" result))
       (is (<= 1000 elapsed-ms)))))
@@ -145,12 +145,12 @@
                    (with-redefs-fn {#'paths/resolve-cli-command-path (fn [_] "/Users/chris/.local/bin/claude")
                                     #'probe/read-cli-version (fn [_] {:success true :version "2.1.126"})
                                     #'probe/run-claude-backend-preflight (fn [_llm-client cmd-path workdir]
-                                                                         (is (= "/Users/chris/.local/bin/claude" cmd-path))
-                                                                         (is (= "/tmp/runtime-worktree" workdir))
-                                                                         {:success true :content "{\"ok\":true}" :exit-code 0})
+                                                                           (is (= "/Users/chris/.local/bin/claude" cmd-path))
+                                                                           (is (= "/tmp/runtime-worktree" workdir))
+                                                                           {:success true :content "{\"ok\":true}" :exit-code 0})
                                     #'llm/create-client (fn [opts]
-                                                         (reset! preflight-client opts)
-                                                         {:config {:backend (:backend opts) :model (:model opts)}})
+                                                          (reset! preflight-client opts)
+                                                          {:config {:backend (:backend opts) :model (:model opts)}})
                                     #'llm/complete (fn [_client _request]
                                                      (is false "Claude preflight should use the direct CLI probe path"))}
                      (fn []
@@ -170,9 +170,9 @@
                    (with-redefs-fn {#'paths/resolve-cli-command-path (fn [_] "/opt/homebrew/bin/claude")
                                     #'probe/read-cli-version (fn [_] {:success true :version "2.1.118 (Claude Code)"})
                                     #'process/run-cli-command (fn [_cmd _timeout-ms & _]
-                                                            {:out "{\"type\":\"result\",\"subtype\":\"success\",\"result\":\"{\\\"ok\\\":true}\"}"
-                                                             :err ""
-                                                             :exit 0})}
+                                                                {:out "{\"type\":\"result\",\"subtype\":\"success\",\"result\":\"{\\\"ok\\\":true}\"}"
+                                                                 :err ""
+                                                                 :exit 0})}
                      (fn []
                        (#'preflight/run-backend-preflight!
                         false
@@ -190,9 +190,9 @@
                          #'probe/read-cli-version (fn [_] {:success true :version "2.1.118 (Claude Code)"})
                          #'support/backend-preflight-retry-pause-ms (constantly 0)
                          #'process/run-cli-command (fn [_cmd _timeout-ms & _]
-                                                 {:out "{\"type\":\"result\",\"subtype\":\"error\",\"is_error\":true,\"result\":\"{\\\"ok\\\":true}\"}"
-                                                  :err ""
-                                                  :exit 0})}
+                                                     {:out "{\"type\":\"result\",\"subtype\":\"error\",\"is_error\":true,\"result\":\"{\\\"ok\\\":true}\"}"
+                                                      :err ""
+                                                      :exit 0})}
           (fn []
             (#'preflight/run-backend-preflight!
              false
@@ -213,13 +213,13 @@
                    (with-redefs-fn {#'paths/resolve-cli-command-path (fn [_] "/Users/chris/.local/bin/codex")
                                     #'probe/read-cli-version (fn [_] {:success true :version "1.2.3"})
                                     #'process/run-cli-command (fn [cmd timeout-ms & {:keys [workdir stdin]}]
-                                                            (reset! seen {:cmd cmd
-                                                                          :timeout-ms timeout-ms
-                                                                          :workdir workdir
-                                                                          :stdin stdin})
-                                                            {:out "{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"{\\\"ok\\\":true}\"}}\n{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}"
-                                                             :err ""
-                                                             :exit 0})}
+                                                                (reset! seen {:cmd cmd
+                                                                              :timeout-ms timeout-ms
+                                                                              :workdir workdir
+                                                                              :stdin stdin})
+                                                                {:out "{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"{\\\"ok\\\":true}\"}}\n{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}"
+                                                                 :err ""
+                                                                 :exit 0})}
                      (fn []
                        (#'preflight/run-backend-preflight!
                         false
@@ -247,10 +247,10 @@
                    (with-redefs-fn {#'paths/resolve-cli-command-path (fn [_] "/opt/homebrew/bin/opencode")
                                     #'probe/read-cli-version (fn [_] {:success true :version "0.4.1"})
                                     #'process/run-cli-command (fn [cmd _timeout-ms & {:keys [stdin env]}]
-                                                            (reset! seen {:cmd cmd :stdin stdin :env env})
-                                                            {:out "{\"ok\":true}"
-                                                             :err ""
-                                                             :exit 0})}
+                                                                (reset! seen {:cmd cmd :stdin stdin :env env})
+                                                                {:out "{\"ok\":true}"
+                                                                 :err ""
+                                                                 :exit 0})}
                      (fn []
                        (#'preflight/run-backend-preflight!
                         false

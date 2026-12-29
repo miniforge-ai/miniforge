@@ -100,8 +100,8 @@
 
 (deftest ^{:stratum 2} real-jdk-bodies-are-closed-on-success-rejection-and-parse-failure
   (doseq [[status text] [[transport/success-status (fixture/successful-text)]
-                       [HttpURLConnection/HTTP_MOVED_TEMP ""]
-                       [transport/success-status "not-json"]]]
+                         [HttpURLConnection/HTTP_MOVED_TEMP ""]
+                         [transport/success-status "not-json"]]]
     (let [closed (atom 0)
           pending (fixture/completed (response closed status text))
           calls (atom [])]
@@ -122,8 +122,8 @@
 (deftest ^{:stratum 2} test-kubernetes-real-jdk-bodies-close-on-success-absence-and-rejection
   (let [settings (kubernetes-settings/load-settings (target/settings))]
     (doseq [[status text] [[transport/success-status "{}"]
-                         [transport/not-found-status ""]
-                         [HttpURLConnection/HTTP_MOVED_TEMP ""]]]
+                           [transport/not-found-status ""]
+                           [HttpURLConnection/HTTP_MOVED_TEMP ""]]]
       (let [closed (atom 0)
             pending (fixture/completed (response closed status text))]
         (with-redefs [transport/start! (constantly pending)]

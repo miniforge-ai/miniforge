@@ -70,7 +70,7 @@
                 (update :execution/response-chain
                         response/add-failure phase-name
                         (assoc anom :anomaly/category :anomalies.phase/leave-failed
-                                    :anomaly/phase phase-name)
+                               :anomaly/phase phase-name)
                         {:error (ex-message ex)})))))
       ctx)))
 

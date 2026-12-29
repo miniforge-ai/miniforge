@@ -127,12 +127,12 @@
   (if should-retry
     (println (str (display/style (messages/t :classified-error/recommendation-prefix)
                                  :foreground :cyan)
-                 (get-retry-recommendation error-type)))
+                  (get-retry-recommendation error-type)))
     (println (str (display/style (messages/t :classified-error/no-retry-prefix)
                                  :foreground :cyan)
-                 (if (seq completed-work)
-                   (messages/t :classified-error/no-retry-success)
-                   (messages/t :classified-error/no-retry-failure))))))
+                  (if (seq completed-work)
+                    (messages/t :classified-error/no-retry-success)
+                    (messages/t :classified-error/no-retry-failure))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

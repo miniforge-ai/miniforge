@@ -31,7 +31,7 @@
   ;; Slingshot selectors see thrown values, including maps.
   (not (instance? Error value)))
 
-(defn- ^{:stratum 0} dispatch! [{:keys [owner path limit perform!]} raw]
+(defn- ^{:stratum 0} dispatch! [{:keys [owner path limit response-limit perform!]} raw]
   (let [body (when (response/plain? raw) (:body raw))
         bytes (when (instance? InputStream body)
                 (.readNBytes ^InputStream body (int (inc limit))))
@@ -42,7 +42,15 @@
       (nil? bytes) (response/empty-reply 401)
       overflow? (response/empty-reply 413)
       (int? request) (response/empty-reply request)
-      :else (response/render request (perform! request)))))
+      :else
+      (let [target (get-in request [:read :path])
+            command (cond-> request
+                      (and response-limit target (re-matches #"/v1/(?:environments|operations)/[^/]+/events" target))
+                      (assoc-in [:read :response-limit] response-limit))
+            reply (response/render request (perform! command))]
+        (if (and response-limit (> (alength ^bytes (:body reply)) response-limit))
+          (response/empty-reply 503)
+          reply)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -53,9 +61,11 @@
    A 503 may follow an accepted mutation. Never dispatch an implicit retry."
   [settings raw]
   (try+
-    (let [{:keys [owner path limit perform!]} (when (response/plain? settings) settings)]
+    (let [{:keys [owner path limit response-limit perform!]} (when (response/plain? settings) settings)]
       (if (and (response/plain? owner) (instance? Path path)
-               (pos-int? limit) (< limit Integer/MAX_VALUE) (fn? perform!))
+               (pos-int? limit) (< limit Integer/MAX_VALUE) (fn? perform!)
+               (or (not (contains? settings :response-limit))
+                   (and (pos-int? response-limit) (< response-limit Integer/MAX_VALUE))))
         (dispatch! settings raw)
         (response/empty-reply 503)))
     (catch InterruptedException _
