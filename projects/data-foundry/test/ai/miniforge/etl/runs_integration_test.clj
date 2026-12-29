@@ -83,8 +83,7 @@
 
 (def ^{:stratum 0} ^:private completed
   "The result of a pipeline run that completed."
-  {:success?     true
-   :pipeline-run {:pipeline-run/status :completed}})
+  (schema/success :pipeline-run {:pipeline-run/status :completed}))
 
 (defn- ^{:stratum 0} keep-all [records _config] records)
 
@@ -324,7 +323,7 @@
         not-recorded (msg/t :run/end-not-recorded)
         both-errors  (msg/t :run/failed-end-not-recorded {:error run-error})]
     (testing "given a run with a stage that has not ended → a failure marked unfinished that keeps the run"
-      (is (= [false true (:pipeline-run completed)] ((juxt :success? :run/unfinished? :pipeline-run) unrecorded)))
+      (is (= [false true (:pipeline-run completed)] ((juxt schema/succeeded? :run/unfinished? :pipeline-run) unrecorded)))
       (is (= [not-recorded :state/run-unfinished] [(:error unrecorded) (reason unrecorded)]))
       (is (= :running (status-in-store plan))))
     (testing "given a result that says the run is over → marked unfinished all the same"
