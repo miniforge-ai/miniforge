@@ -578,13 +578,13 @@ Copilot's review of f90b0e44cc:
 1. Thread 5085210823: the lookup reads each PR's `baseRefName` and
    `createdAt`. The lookup into every base that settles a creation left
    mid-effect takes a PR into another base only when GitHub created it
-   at or after the pending record's time less
+   at or after the pending record's dispatch less
    `:release-executor/pr-created-margin-ms`, 5 minutes in
    `timeouts.edn` (`pr-lookup/this-creation?`). A PR into the release's
    base counts as before. When the lookup lists only an older PR into
    another base, the probe gives no answer: the creation stays pending
-   and the release fails as `:pr-unresolved`. The record's `:effect/at`
-   reads back from the effect store as an Instant, and createdAt is
+   and the release fails as `:pr-unresolved`. The record's
+   `:effect/updated-at` reads back from the effect store as an Instant, and createdAt is
    parsed without a catch (`DateTimeFormatter/parseUnresolved`); text
    that is not an ISO-8601 UTC time does not count.
 2. Thread 5085210875: `sandbox/pr-base!` runs within the caller's
@@ -593,6 +593,16 @@ Copilot's review of f90b0e44cc:
    when given one and prints each PR's base and createdAt, so a lookup
    into one base misses a PR GitHub retargeted and a lookup into every
    base finds it.
+
+Copilot's review of cd787ad9ad:
+
+1. Thread 5085804694: the creation-time check compares GitHub's
+   createdAt with the record's `:effect/updated-at`, the time the
+   attempt entered `:committing` and ran gh, not `:effect/at`, the time
+   it was proposed. A probe that gets no answer does not write the
+   record, so the time stays the dispatch's. A record proposed at
+   09:00 and dispatched at 12:00 does not take a PR into another base
+   created at 10:00.
 
 ### Merge with main
 

@@ -130,7 +130,8 @@
           stored (fx/list-records (:effect-store-dir @state))
           _      (swap! state update-in [:prs 0] assoc :base "feat/other")
           again  (release! state origin (fn [_ _]) (fn [_ _]))]
-      (is (some #(instance? java.time.Instant (:effect/at %)) stored) "the store reads :effect/at back as an Instant")
+      (is (some #(instance? java.time.Instant (:effect/updated-at %)) stored)
+          "the store reads :effect/updated-at back as an Instant")
       (is (= :pr-unconfirmed (-> again :errors first :type)))
       (is (= 1 (count (:prs @state))))))
   (testing "given a creation the run died in before gh opened a PR, and only an older PR from the branch into another

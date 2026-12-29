@@ -53,12 +53,14 @@
       (is (= "main" (:pr-base (find pr-lookup/any-base)))))))
 
 (defn- ^{:stratum 0} settled
-  "`effects/transact!` for a creation an earlier attempt left mid-effect
-   at 12:00:00Z on this host's clock, settled as the effect store does: the reconciling
+  "`effects/transact!` for a creation an earlier attempt proposed at
+   09:00:00Z and dispatched, leaving it mid-effect, at 12:00:00Z on this
+   host's clock, settled as the effect store does: the reconciling
    lookup's match settles it, no match runs the creation again, and no
    answer leaves it pending, unresolved."
   [_dir _key _proposal effect-fn probe-fn]
-  (let [probed (probe-fn {:effect/at (java.time.Instant/parse "2026-12-29T12:00:00Z")})]
+  (let [probed (probe-fn {:effect/at         (java.time.Instant/parse "2026-12-29T09:00:00Z")
+                          :effect/updated-at (java.time.Instant/parse "2026-12-29T12:00:00Z")})]
     (cond
       (nil? probed)              {:outcome :unresolved :detail :no-answer}
       (:effect/matched? probed)  {:outcome :done :observed (:effect/observed probed) :ran? false}
@@ -187,8 +189,8 @@
           (is (= [true false] (map #(boolean (some #{"--base"} %)) (filter #(= "list" (nth % 2)) calls)))
               created))))
     (testing (str side ": given a creation left mid-effect and only an older PR from the branch into main, created
-                  before the record less the margin → it is not taken as the creation's: the creation stays pending,
-                  the release fails as :pr-unresolved, and gh opens no PR")
+                  after the proposal but before the dispatch less the margin → it is not taken as the creation's: the
+                  creation stays pending, the release fails as :pr-unresolved, and gh opens no PR")
       (let [[state calls] (retargeted sha sandbox? "2026-12-29T10:00:00Z")]
         (is (= :pr-unresolved (get-in state [:failure :type])))
         (is (nil? (:pr-number state)))

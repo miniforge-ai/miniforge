@@ -78,7 +78,7 @@
    and the branch (see effects). A creation an earlier attempt left
    mid-effect is settled by a lookup into every base
    (`pr-lookup/any-base`). A listed PR into another base counts only when
-   GitHub created it at or after the record's time, less
+   GitHub created it at or after the record's dispatch, less
    `:release-executor/pr-created-margin-ms` (`pr-lookup/this-creation?`,
    which compares this host's clock with GitHub's); any other leaves the
    creation pending. A PR that counts is judged as a recorded one below,
@@ -201,7 +201,8 @@
                  ;; earlier attempt opened, which the base-filtered lookup
                  ;; would miss and the creation would then repeat.
                  ;; A PR into another base counts only when GitHub created it
-                 ;; after this record (`pr-lookup/this-creation?`): an older
+                 ;; after this record entered :committing, its
+                 ;; :effect/updated-at (`pr-lookup/this-creation?`): an older
                  ;; PR from the same branch leaves the creation pending.
                  (fn [record]
                    (let [f  (lookup pr-lookup/any-base)
@@ -209,7 +210,7 @@
                      (when (result/succeeded? f)
                        (cond
                          (nil? pr) {:effect/observed nil :effect/matched? false}
-                         (pr-lookup/this-creation? pr intended (:effect/at record)
+                         (pr-lookup/this-creation? pr intended (:effect/updated-at record)
                                                    (get timeouts-config/timeouts
                                                         :release-executor/pr-created-margin-ms))
                          {:effect/observed (pr-observed pr) :effect/matched? true})))))
