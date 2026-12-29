@@ -30,7 +30,9 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-fixtures :as fx]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-sidecar :as sidecar]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.image :as oci-image]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.launch :as launch]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.network :as network]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process :as oci-run]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.session-files :as session-files]
    [ai.miniforge.dag-executor.result :as result]
    [ai.miniforge.llm.interface :as llm]
@@ -395,3 +397,55 @@
             (deliver late true)
             (is (= "x-gateway" (:sidecar (deref released 5000 nil))) "the late ok acquire is released")
             (is (= [:stop :remove] (take-last 2 (steps calls))) "its capsule first")))))))
+
+(deftest ^{:stratum 2} test-the-capsule-gets-the-time-left-after-its-gateway-started
+  ;; The gate's clock is an atom the fake sidecar start advances, so the
+  ;; time the start takes is set by the test, not slept.
+  (let [gate   launch/gate-before-deadline
+        create oci-ctr/create-container
+        start  (System/currentTimeMillis)
+        clock  (atom start)
+        argv   (atom nil)
+        run    (fn [start-ms]
+                 (reset! clock start)
+                 (reset! argv nil)
+                 (with-fake-runtime
+                   {#'launch/gate-before-deadline (fn [env-config _ gate-fn] (gate env-config #(deref clock) gate-fn))
+                    #'sidecar/start!              (fn [_ l]
+                                                    (swap! clock + start-ms)
+                                                    (result/ok {:attempt (:attempt l) :sidecar "x-gateway"
+                                                                :capsule-attach ["x-net"]}))
+                    #'oci-ctr/create-container    create
+                    #'oci-run/run-runtime-process (fn [_ args & _] (reset! argv (vec args)) {:exit 0 :out "id\n" :err ""})}
+                   (fn [calls]
+                     [(acquire! (executor) (assoc fx/governed :deadline-ms (+ start 60000))) (steps calls)])))]
+    (testing "given a gateway start of 10 s under a deadline 60 s ahead → the capsule's run sleeps 50 s"
+      (let [[r] (run 10000)]
+        (is (:ok? r))
+        (is (= ["--entrypoint" "/bin/sleep"] (take 2 (take-last 4 @argv))))
+        (is (= "50" (last @argv)))))
+    (testing "given a gateway start that ends past the deadline → :timeout, no capsule run, the sidecar released"
+      (let [[r done] (run 70000)]
+        (is (= :timeout (fx/code r)))
+        (is (nil? @argv))
+        (is (= [:build :sidecar-release] done))))))
+
+(deftest ^{:stratum 2} test-the-record-takes-the-warnings-of-the-gate-the-capsule-launched-from
+  (let [check launch/security-gate-check
+        runs  (atom 0)]
+    (with-fake-runtime {#'launch/security-gate-check
+                        (fn [& args]
+                          (assoc-in (apply check args) [:data :security/warnings] [(str "run " (swap! runs inc))]))}
+      (fn [_]
+        (testing "given two gate runs whose warnings differ → the record holds the second's alone"
+          (is (= ["run 2"] (get-in (acquire! (executor) fx/governed) [:data :metadata :security/warnings]))))))))
+
+(deftest ^{:stratum 2} test-a-gate-that-throws-after-the-gateway-started-releases-it
+  (let [check launch/security-gate-check
+        runs  (atom 0)]
+    (with-fake-runtime {#'launch/security-gate-check
+                        (fn [& args] (if (= 2 (swap! runs inc)) (throw (ex-info "FAKE gate" {})) (apply check args)))}
+      (fn [calls]
+        (testing "given a gate that throws on its run after the gateway's start → the acquire fails; the sidecar released"
+          (is (= :acquire-failed (fx/code (acquire! (executor) fx/governed))))
+          (is (= [:build :sidecar-start :sidecar-release] (steps calls))))))))

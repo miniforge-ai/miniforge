@@ -139,8 +139,9 @@
         ;; The image is built, its digest resolved (resolving pulls only a
         ;; digest-pinned image that is not a task image) and its ENV read
         ;; first, so the time left before a run's deadline is read after all
-        ;; three and the capsule stops by that deadline. With none left, at
-        ;; that read or after the gate, nothing launches.
+        ;; three, and again just before the create, and the capsule stops by
+        ;; that deadline. With none left, at a read or after a gate, nothing
+        ;; launches.
        (let [container-name (container-name-for task-id)
              attempt (str (random-uuid))
              prepared (gateway-acquire/prepare descriptor gateways container-name attempt
@@ -152,23 +153,18 @@
              session-config (when (result/ok? built)
                               (session-files/with-session-mount
                                 env-config (some-> session-root deref) (container-name-for task-id)))
-             gate-result (result/and-then
-                          built
-                          (fn [_]
-                            (gate-before-deadline
-                             session-config #(System/currentTimeMillis)
-                             #(security-gate-check descriptor image %
-                                                   (constantly digest) (constantly env)))))]
+             gate! (fn []
+                     (gate-before-deadline
+                      session-config #(System/currentTimeMillis)
+                      #(security-gate-check descriptor image %
+                                            (constantly digest) (constantly env))))
+             gate-result (result/and-then built (fn [_] (gate!)))]
          (if (result/err? gate-result)
            gate-result
            (let [;; Throws, so acquire fails before create, when a capsule
                   ;; of this name already holds the directory.
                  session-dir (some-> (:session-host-dir session-config) session-files/claim-dir! str)
                  workdir (get env-config :workdir default-workdir)
-                  ;; Launch FROM the gate-checked plan: its digest as the
-                  ;; immutable image reference, the plan itself as the
-                  ;; execution plan — what runs is what was checked.
-                 launch-plan (get-in gate-result [:data :launch-plan])
                   ;; A create that fails or throws, an interrupted one
                   ;; included, can leave the container it made. This
                   ;; attempt's containers are removed, out of reach of an
@@ -208,8 +204,18 @@
                           release-start!
                           #(gateway-acquire/start! descriptor gateways (get-in prepared [:data :launch])
                                                    (gateway-acquire/image-wait-ms env-config)))
-                 create-result (if-not (result/ok? started)
-                                 started
+                  ;; The gate runs again after the gateway's start, with the
+                  ;; time left then, so the capsule's keep-alive ends by the
+                  ;; deadline whatever the start took. A deadline passed by
+                  ;; then launches nothing, and the gateway goes as for a
+                  ;; failed start. The record takes this gate's warnings.
+                 launch-gate (if (result/ok? started) (cleaning-up-on-throw release-start! gate!) started)
+                  ;; Launch FROM the gate-checked plan: its digest as the
+                  ;; immutable image reference, the plan itself as the
+                  ;; execution plan — what runs is what was checked.
+                 launch-plan (get-in launch-gate [:data :launch-plan])
+                 create-result (if-not (result/ok? launch-gate)
+                                 launch-gate
                                  (cleaning-up-on-throw
                                   release-attempt!
                                   #(create-container descriptor
@@ -245,8 +251,8 @@
                             image-digest (container-image-digest descriptor container-name)
                              ;; Surface the gate's non-blocking findings (rootless
                              ;; warning, host-mount review) on the environment record.
-                            gate-warnings (get-in gate-result [:data :security/warnings])
-                            gate-review   (get-in gate-result [:data :security/review])
+                            gate-warnings (get-in launch-gate [:data :security/warnings])
+                            gate-review   (get-in launch-gate [:data :security/review])
                              ;; :egress/open? says whether the capsule can reach any
                              ;; host, for the governed open-egress warning
                              ;; (N11-delta-2 EG.41).
@@ -269,7 +275,7 @@
                 gateway-acquire/merged-release)
                (gateway-acquire/merged-release
                 create-result
-                (attaching-on-throw create-result (if (result/ok? started) release-attempt! release-start!))))))))
+                (attaching-on-throw create-result (if (result/ok? launch-gate) release-attempt! release-start!))))))))
       ;; An acquire that finishes after the deadline, ok, holds a container
       ;; the caller has no id for: release it.
      #(when (result/ok? %)
