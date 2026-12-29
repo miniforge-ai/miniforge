@@ -17,6 +17,7 @@
 ;; limitations under the License.
 (ns ai.miniforge.model-gateway.main-test
   (:require
+   [ai.miniforge.model-gateway.limits :as limits]
    [ai.miniforge.model-gateway.main :as main]
    [ai.miniforge.model-gateway.messages :as messages]
    [ai.miniforge.model-gateway.redact :as redact]
@@ -55,7 +56,11 @@
 (deftest ^{:stratum 0} test-a-config-without-a-positive-drain-time-does-not-start
   (is (nil? (main/config-problem {:drain-ms 5000})))
   (doseq [v [nil 0 -1 1.5 "5000"]]
-    (is (= :drain-ms-invalid (main/config-problem {:drain-ms v})) (pr-str v))))
+    (is (= :drain-ms-invalid (main/config-problem {:drain-ms v})) (pr-str v)))
+  (testing "given a :drain-ms at the bound → it starts; one past it, or Long/MAX_VALUE → it does not"
+    (is (nil? (main/config-problem {:drain-ms limits/max-drain-ms})))
+    (doseq [v [(inc limits/max-drain-ms) Long/MAX_VALUE]]
+      (is (= :drain-ms-invalid (main/config-problem {:drain-ms v})) (pr-str v)))))
 
 (deftest ^{:stratum 0} test-a-short-value-gives-no-context
   (doseq [v ["" "sk-short"]]
@@ -68,7 +73,9 @@
           (pr-str v))))
   (testing "each reason the gateway does not start has operator text"
     (doseq [k [:no-secret :value-too-short :value-blank :drain-ms-invalid]]
-      (is (str/includes? (messages/system k {:min redact/min-value-bytes}) "did not start") (name k)))
+      (is (str/includes? (messages/system k {:min redact/min-value-bytes :max limits/max-drain-ms}) "did not start")
+          (name k)))
+    (is (str/includes? (messages/system :drain-ms-invalid {:max limits/max-drain-ms}) "from 1 to 2147483647"))
     (is (str/includes? (messages/system :value-too-short {:min redact/min-value-bytes}) "16 bytes"))))
 
 ;------------------------------------------------------------------------------ Layer 1

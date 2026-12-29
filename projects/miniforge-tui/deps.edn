@@ -48,6 +48,7 @@
         ai.miniforge/kubernetes-target {:local/root "../../components/kubernetes-target"}
         ai.miniforge/phase-software-factory {:local/root "../../components/phase-software-factory"}
         ai.miniforge/llm {:local/root "../../components/llm"}
+        ai.miniforge/model-gateway {:local/root "../../components/model-gateway"}
         ai.miniforge/tool {:local/root "../../components/tool"}
         ai.miniforge/artifact {:local/root "../../components/artifact"}
         ai.miniforge/agent {:local/root "../../components/agent"}
