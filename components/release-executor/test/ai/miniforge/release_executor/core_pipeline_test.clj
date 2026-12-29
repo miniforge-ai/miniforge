@@ -530,6 +530,24 @@
           (is (str/starts-with? @seen-path "docs/pull-requests/")
               "doc lands under docs/pull-requests/ relative to the container workdir"))))))
 
+(deftest ^{:stratum 0} test-the-sandbox-pr-doc-push-leaves-submodules-alone
+  (doseq [[label step] [["step-write-pr-doc" sut/step-write-pr-doc]
+                        ["step-generate-pr-doc" sut/step-generate-pr-doc]]]
+    (testing (str label ": given a sandbox release with a PR → its one push is a force push that leaves submodules
+                  alone")
+      (let [cmds (atom [])]
+        (with-redefs [sandbox/write-file! (fn [& _] {:success? true})
+                      sandbox/exec!       (fn [_ _ cmd & _] (swap! cmds conj cmd) {:success? true :output ""})]
+          (step {:create-pr?     true
+                 :executor       :mock
+                 :environment-id "env-1"
+                 :branch         "mf/feature"
+                 :pr-number      7
+                 :pr-url         "https://github.com/o/r/pull/7"
+                 :release-meta   {:release/pr-title "feat: add thing"}}))
+        (is (= ["git push --force-with-lease --recurse-submodules=no"]
+               (filter #(str/starts-with? % "git push") @cmds)))))))
+
 ;; ============================================================================
 ;; format-files-changed
 ;; ============================================================================

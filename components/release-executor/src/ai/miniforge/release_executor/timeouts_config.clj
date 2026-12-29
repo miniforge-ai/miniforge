@@ -16,7 +16,8 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.release-executor.timeouts-config
-  "The release executor's git and gh deadlines, read from
+  "The release executor's git and gh deadlines, and the margin a PR's
+   creation time is judged with (`:release-executor/pr-created-margin-ms`), read from
    config/release-executor/timeouts.edn and checked against
    `TimeoutsConfig` when this namespace loads."
   (:require
@@ -29,17 +30,20 @@
   "Deadlines used for a key config/release-executor/timeouts.edn leaves out:
    the values that file ships with."
   {:release-executor/default-timeout-ms     (* 5 60 1000)
-   :release-executor/config-list-timeout-ms (* 30 1000)})
+   :release-executor/config-list-timeout-ms (* 30 1000)
+   :release-executor/pr-created-margin-ms   (* 5 60 1000)})
 
 (def ^{:stratum 0} config-path
   "Classpath resource holding the release executor's deadlines."
   "config/release-executor/timeouts.edn")
 
 (def ^{:stratum 0} TimeoutsConfig
-  "Each deadline is a positive whole number of milliseconds."
+  "Each deadline, and the PR creation margin, is a positive whole number
+   of milliseconds."
   [:map
    [:release-executor/default-timeout-ms [:int {:min 1}]]
-   [:release-executor/config-list-timeout-ms [:int {:min 1}]]])
+   [:release-executor/config-list-timeout-ms [:int {:min 1}]]
+   [:release-executor/pr-created-margin-ms [:int {:min 1}]]])
 
 ;------------------------------------------------------------------------------ Layer 1
 

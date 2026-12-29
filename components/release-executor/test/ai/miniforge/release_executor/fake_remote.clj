@@ -38,8 +38,11 @@
    :pushed {} :prs []
    :effect-store-dir (str (fs/create-temp-dir {:prefix "release-effects-"}))})
 
-(defn- ^{:stratum 0} command-line [command]
-  (if (string? command) command (str/join " " command)))
+(defn- ^{:stratum 0} command-line
+  "COMMAND as one line, without the `-R <repository>` a gh PR command
+   carries (`pr-lookup/pinned-argv`)."
+  [command]
+  (str/replace (if (string? command) command (str/join " " command)) #"^(gh pr \S+) -R \S+" "$1"))
 
 (defn- ^{:stratum 0} ok
   ([] (ok ""))
@@ -60,15 +63,17 @@
   (last (str/split line #"\s+")))
 
 (defn- ^{:stratum 0} pr-lines
-  "gh's lines for the PRs whose head branch is named `branch`, newest
-   first. A PR with a :fork-owner is from that owner's fork, the others
-   from the base repository, o/r; like gh, it lists both."
-  [prs branch]
+  "gh's lines for the PRs whose head branch is named `branch` and, when
+   `base` is given, whose base is `base`, newest first, each ending in its
+   base and createdAt. A PR with a :fork-owner is from that owner's fork,
+   the others from the base repository, o/r; like gh, it lists both."
+  [prs branch base]
   (->> prs
-       (filter #(= branch (:head %)))
+       (filter #(and (= branch (:head %)) (or (nil? base) (= base (:base %)))))
        reverse
        (map #(str (:number %) "\t" (:url %) "\t" (:state %) "\t" (:head-sha %)
-                  "\t" (:fork-owner % "o") "\tr\t" (some? (:fork-owner %))))
+                  "\t" (:fork-owner % "o") "\tr\t" (some? (:fork-owner %))
+                  "\t" (:base %) "\t" (:created-at % "")))
        (str/join "\n")))
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -100,7 +105,7 @@
       (str/starts-with? line "git commit -m")
       (do (swap! state #(-> % (assoc :dirty? false) (update :commits inc))) (ok))
       (str/starts-with? line "git rev-parse HEAD") (ok sha)
-      (str/starts-with? line "git push -u origin ")
+      (str/starts-with? line "git push -u --recurse-submodules=no origin ")
       (do (swap! state assoc-in [:pushed (last-word line)] sha) (ok))
       (str/starts-with? line "git remote get-url --push")
       (ok (get @state :push-url (get @state :origin-url "git@github.com:o/r.git")))
@@ -112,13 +117,17 @@
       (and (:gh-down? @state) (str/starts-with? line "gh pr list"))
       (fail "error connecting to api.github.com")
       (str/starts-with? line "gh pr list --head ")
-      (ok (pr-lines prs (nth (str/split line #"\s+") 4)))
+      (ok (pr-lines prs (nth (str/split line #"\s+") 4) (second (re-find #"--base (\S+)" line))))
       (str/starts-with? line "gh pr create")
       (let [n (inc (count prs))
             url (str "https://github.com/o/r/pull/" n)]
         (swap! state update :prs conj {:number n :url url :state "OPEN" :head head
-                                       :head-sha (get-in @state [:pushed head])})
+                                       :head-sha (get-in @state [:pushed head])
+                                       :base (second (re-find #"--base (\S+)" line))
+                                       :created-at (str (java.time.Instant/now))})
         (ok url))
+      (str/starts-with? line "gh pr view --json baseRefName ")
+      (ok (str (some #(when (= (last-word line) (:url %)) (:base %)) prs)))
       :else (ok))))
 
 ;------------------------------------------------------------------------------ Layer 2
