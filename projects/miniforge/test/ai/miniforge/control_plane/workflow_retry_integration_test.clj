@@ -47,12 +47,17 @@
       (is (anomaly/any-anomaly? ((retry/launcher changed) id plan actor))))
     (doseq [bad [(update plan :event/sequence-number inc)
                  (assoc plan :checkpoint/generation (random-uuid))
+                 (assoc plan :checkpoint/digest (apply str (repeat 64 "0")))
+                 (update plan :authority/fence-generation inc)
                  (assoc plan :workflow/attempt-id (random-uuid))
                  (assoc plan :execution/mode :local)
                  (dissoc plan :execution/mode)]]
-      ;; Even matching the transport to a stale retained plan cannot bypass the live checks.
-      (let [stale (retry/launcher (assoc host :read-retry! (constantly bad)))]
-        (is (anomaly/any-anomaly? (stale id bad actor)))))))
+      ;; Present the same stale plan at both reads. Consumption must be unreachable.
+      (let [called? (atom false)
+            consume! (fn [& _] (reset! called? true) false)
+            stale (retry/launcher (assoc host :read-retry! (constantly bad) :consume-retry! consume!))]
+        (is (anomaly/any-anomaly? (stale id bad actor)))
+        (is (false? @called?))))))
 
 (defn- ^{:stratum 0} check-launch! [host plan {:keys [actor consumed launched stream prior]}]
   (let [result ((retry/launcher host) (:workflow/id prior) plan actor)
