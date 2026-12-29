@@ -182,10 +182,10 @@ release and drain (#3348, #3376). Nothing in the acquire path called them. This 
    throw is suppressed on what propagates, the throw or the Error in its cause chain; and `gateway-acquire/start!`
    over the real `start!`, whose throw has an Error cause, keeps the record when the removal fails and when it throws
    an Error, which puts the record a level down in the suppressed tree.
-5. On this head, the 27 dag-executor namespaces this branch touches or relies on pass: 376 tests, 2175 assertions. The
+5. On this head, the 27 dag-executor namespaces this branch touches or relies on pass: 392 tests, 2285 assertions. The
    project tests that drive an OCI acquire against a fake runtime (`environment_deadline_integration_test`,
    `oci_output_integration_test`) pass: 27 tests, 86 assertions. Tests that call a real runtime were not run, since they
-   could build images. The slowest new test takes 24 ms. On 4fd7381ce1, eight mutants of the wiring were each caught:
+   could build images. The slowest new test takes 25 ms. On 4fd7381ce1, eight mutants of the wiring were each caught:
    the gateway release dropped from `release-attempt!`, from the `removing-unless-ok` cleanup and from
    `release-environment!`; the attach skipped; the image build and the gate run after a refusal; a failed start ignored;
    the env-config not replaced, which leaves the credential in the capsule env; and a factory without `gateways`. On
@@ -225,7 +225,7 @@ No caller sets `:model-gateway/backend` until #3265's wiring, so no run changes 
 
 MINIFORGE_PR_BUDGET_OVERRIDE: the lines past 595 fix confirmed review findings in this PR's own change.
 
-The PR is at 1110 reportable lines. It was at 595 before Copilot's review of 4fd7381ce1, whose threads found faults
+The PR is at 1113 reportable lines. It was at 595 before Copilot's review of 4fd7381ce1, whose threads found faults
 in this PR's own acquire and release:
 
 1. The rollback removed the sidecar by its label (5068349562).
