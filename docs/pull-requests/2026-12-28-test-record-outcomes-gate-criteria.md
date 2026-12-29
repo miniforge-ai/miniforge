@@ -1,0 +1,84 @@
+<!--
+  Title: Miniforge.ai
+  Author: Christopher Lester (christopher@miniforge.ai)
+  Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+-->
+
+# test: the record outcomes gate's criteria
+
+## Layer
+
+Qualification, test code only: the judges of the scenario behind `bb qualify pipeline/record-outcomes`.
+
+## Overview
+
+One judge for each of the six acceptance criteria of #2423. A judge reads what the harness gathered, a run for each
+fixture, and returns the criterion's result: its status, the fixtures it judged, their runs, and a reason when it fails.
+
+## Motivation
+
+Second of the three PRs that replace the single gate PR, which was over the size limit. It also closes two gaps a
+review found in that PR's criteria.
+
+## Changes in Detail
+
+1. `record-outcomes-evidence`: reads a run: its outcomes, its totals, a stage's run, a record's delivery, how it ended.
+2. `record-outcomes-expected`: what the runs have to leave, worked out from the fixtures. It has the ending of a failed
+   run and of a partial one, the rule a rejection names, and the ids each run has to have under each delivery.
+3. `record-outcomes-criteria`: the six judges.
+4. Six reasons in the qualification message catalog.
+
+| Criterion | Runs it judges |
+|-----------|----------------|
+| `:outcomes/every-record` | Every run whose validator gave a verdict, failed ones included |
+| `:outcomes/by-state` | The partial run: 7 rejected, 90 delivered, 2 failed, 1 unknown, by id and in its totals |
+| `:outcomes/policy` | The partial run, and two under `:require-complete` |
+| `:outcomes/verdict-or-error` | The partial run; a timeout, an unreadable answer and an unregistered validator |
+| `:outcomes/receipts` | The partial run, and malformed, contradictory, duplicate and missing receipts |
+| `:outcomes/recovery` | The partial run, its recovery, and a second recovery whose stage says a repeat does no harm |
+
+The exit statuses a run has to end with, 1 for a failure and 3 for a partial run, are written out in
+`record-outcomes-expected`. They are not read from the code under test.
+
+### What the review found
+
+1. Both `:require-complete` runs could report their accepted records as delivered and pass. The policy criterion now
+   checks each run's deliveries by id and in the totals. The run with a rejection has to say that no delivery was
+   attempted. The run whose sink does not take every record has to say which were delivered, failed and unknown.
+2. A run with broken receipts could report confirmed deliveries in its totals and pass. The receipts criterion now
+   requires the totals to say that every delivery is unknown.
+
+One check, `delivered-as-expected?`, does both for every run that reaches its publish stage.
+
+## Testing Plan
+
+`record-outcomes-criteria-integration-test`:
+
+1. Every criterion passes on what the runs left, and gives no reason.
+2. Each result has its criterion's id, the fixtures it judged, and the runs of those fixtures only.
+3. 61 changes to that evidence each fail the criterion that judges them, with a reason. Among them: a record never sent
+   reported as delivered, totals that confirm a failed delivery, and totals that confirm deliveries after a broken
+   receipt.
+4. Two more changes, made alike in the run and its two recoveries, fail the every-record criterion: no processing
+   totals, and totals that say every record failed.
+
+Every check a judge makes has a change that only that check refuses. To find the gaps, each check was removed in turn
+and the test run again; 14 of the 61 changes and the test of point 2 were added for checks whose removal no test
+noticed.
+
+Gathering the evidence runs every fixture. That took 440 ms when measured in a JVM that had run the fixtures once
+already, over the 100 ms limit for a test in a component or base, so the test is in `projects/data-foundry/test`.
+
+## Deployment Plan
+
+None.
+
+## Related Issues/PRs
+
+Part of #2423 (tracker #2421). Builds on the harness PR; the gate PR builds on this one.
+
+## Checklist
+
+- [x] Every criterion of the issue has a judge.
+- [x] Every judge fails on wrong evidence.
+- [x] No production code changes.
