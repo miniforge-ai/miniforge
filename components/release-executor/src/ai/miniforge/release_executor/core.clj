@@ -198,21 +198,6 @@
                  (str/replace #"^-|-$" ""))]
     (str date "-" slug ".md")))
 
-(defn- ^{:stratum 0} render-pr-doc
-  "Render a docs/pull-requests/ markdown file from release metadata."
-  [{:keys [release/pr-title release/pr-description release/commit-message]}
-   {:keys [pr-number pr-url branch]}]
-  (str "<!--\n"
-       "  Title: Miniforge.ai\n"
-       "  Author: Christopher Lester (christopher@miniforge.ai)\n"
-       "  Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.\n"
-       "-->\n\n"
-       "# " (or commit-message pr-title "Release") "\n\n"
-       (when pr-url
-         (str "**PR:** [#" pr-number "](" pr-url ")\n"
-              "**Branch:** `" branch "`\n\n"))
-       (or pr-description "") "\n"))
-
 (defn- ^{:stratum 0} format-files-changed
   "Format a list of files changed from code artifacts as a markdown bullet list."
   [code-artifacts]
@@ -959,51 +944,6 @@
          tests-md "\n\n"
          "## Review Decision\n\n"
          review-md "\n")))
-
-(defn ^{:stratum 1} step-write-pr-doc
-  "Write a docs/pull-requests/ markdown file, stage it, and amend the commit.
-   Runs after step-create-pr so PR number/URL are available.
-   Skipped when :create-pr? is false (no PR → no PR doc needed).
-
-   NOTE: This step is retained for compatibility but is NOT in the active
-   pipeline — step-generate-pr-doc (below) supersedes it.  The sandbox/*
-   calls here are intentionally left without host-mode dispatch to signal
-   that this path should not be re-added to the pipeline; remove when safe."
-  [state]
-  (cond
-    (failed? state)           state
-    (not (:create-pr? state)) state
-    :else
-    (let [{:keys [release-meta pr-number pr-url branch
-                  executor environment-id logger]} state
-          ;; The doc and its file name are committed and pushed: redact both.
-          filename (pr-doc-filename (redaction/redact (:release/pr-title release-meta)))
-          rel-path (str "docs/pull-requests/" filename)
-          content  (redaction/redact
-                    (render-pr-doc release-meta
-                                   {:pr-number pr-number
-                                    :pr-url    pr-url
-                                    :branch    branch}))]
-      (try
-        (let [write-r (sandbox/write-file! executor environment-id rel-path content)]
-          (if (result/succeeded? write-r)
-            (do
-              (when logger
-                (log/info logger :release-executor :pr-doc-written
-                          {:data {:path rel-path}}))
-              (sandbox/exec! executor environment-id (str "git add " rel-path))
-              (sandbox/exec! executor environment-id "git commit --amend --no-edit --no-verify")
-              (sandbox/exec! executor environment-id (str "git push --force-with-lease " push-auth/no-submodules-arg)
-                             (assoc (gh-exec-opts state) :git-credentials? true)))
-            (when logger
-              (log/warn logger :release-executor :pr-doc-write-failed
-                        {:message (:error write-r)}))))
-        state
-        (catch Exception e
-          (when logger
-            (log/warn logger :release-executor :pr-doc-write-failed
-                      {:message (.getMessage e)}))
-          state)))))
 
 (defn ^{:stratum 1} render-pr-body-fallback
   "Render a structured GitHub PR body when the releaser agent didn't produce one.
