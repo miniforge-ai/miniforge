@@ -36,12 +36,14 @@ release and drain (#3348, #3376). Nothing in the acquire path called them. This 
 
 1. `oci-cli/gateway-acquire`, new:
    1. `prepare`: for a launch with the key `:model-gateway/backend`, whatever its value, the refusals before anything
-      exists, in order: a value that is not a backend's keyword, nil and false included (`:gateway/backend-unnamed`,
-      which names the value's type and never the value), an agent backend (`launch/agent-backend`) other than the
-      gateway's (`:gateway/backend-mismatch`, naming both backends), an executor with no gateway records
-      (`:egress/gateway-unrecorded`), the profile's capabilities, its topology (`:none` and `:full` refused), then
-      `gateway/resolve-gateway`'s, as §5.8.9 step 1 orders them. Each check runs only once those before it pass, so
-      a refusal is never replaced by a later check's. On success, the env-config the security gate checks and what
+      exists, in order: an executor with no gateway records (`:egress/gateway-unrecorded`), then as §5.8.9 step 1
+      orders them a profile with no gateway (`:none`, `:full` and any profile outside
+      `topology/profile-capabilities`), the profile's capabilities, a value that is not a backend's keyword, nil and
+      false included (`:gateway/backend-unnamed`, which names the value's type and never the value), an agent
+      backend (`launch/agent-backend`) other than the gateway's (`:gateway/backend-mismatch`, naming both backends),
+      then `gateway/resolve-gateway`'s. A refusal before the backend checks names the backend by `backend-label`, its
+      type for anything but a keyword. Each check runs only once those before it pass, so a refusal is never
+      replaced by a later check's. On success, the env-config the security gate checks and what
       `start!` takes,
       with a new token (§5.8.3 item 1). The env-config names the agent backend `prepare` checked under
       `:agent-backend`, so the gate and the launch plan use that backend. Without the key, the env-config unchanged.
@@ -206,11 +208,22 @@ release and drain (#3348, #3376). Nothing in the acquire path called them. This 
     2. `oci-cli/gateway-image`'s `build!`: when the build returned a failure and deleting its context throws an
        Error or an interrupt, the build's failure is attached to that throw before it propagates, so the acquire's
        `:outcomes` holds it. An ok build is not attached. Since the merge of main cfdd72c0c3, the git helper's image
-       build runs through the same `build!` body under its own image key, so its directory removal is marked and
-       carries a failed build the same way, as is Change 18's mark.
+       build runs through the same `build!` body under its own image key, so a fatal throw from its directory
+       removal is marked (Change 18) and carries a failed build in the same way.
     3. `oci-cli/gateway-sidecar`'s `start!`: when a step throws and the first release fails, that release's result
        is attached to the throw as an outcome as well as kept with the release record, so the acquire's `:outcomes`
        holds it once.
+20. For the review of b0f392e379:
+    1. `oci-cli/gateway-acquire`'s `late-release!` docstring states what `cleanup/after-failure!` does with a log
+       that throws: an Exception is suppressed onto the release's throw; an Error or an interrupt is rethrown in its
+       place, with the release's throw suppressed on it and the interrupt flag set again.
+    2. `oci-cli/gateway-sidecar`'s `release!`: a program directory removal that throws now carries the first failure
+       of the steps before it, else `:egress/gateway-release-failed` for the directory
+       (`:gateway/program-dir-remove-threw`), with the evidence either way. It no longer carries `:released? true`.
+       The other `attaching-on-throw` calls in this PR attach a failure, or the result of a step that completed
+       before the guarded one ran.
+    3. `oci-cli/gateway-acquire`'s `prepare` checks in §5.8.9 step 1's order, after the executor's records (Change
+       1 item 1). The executor-records refusal and the `:none` refusal name the backend by `backend-label`.
 
 ### Known limits
 
@@ -348,6 +361,12 @@ release and drain (#3348, #3376). Nothing in the acquire path called them. This 
    flag on every throw; a failed build not attached to the cleanup's Error; an ok build attached; the first release
    of a start that throws not attached; and that release attached twice. The three mutants of the review of
    174b7f452a are each still caught.
+   For the review of b0f392e379, five more are each caught: a late release whose log's throw is swallowed; a
+   directory removal that throws carrying an ok release; the raw backend in the `:none` refusal; the raw backend in
+   the executor-records refusal; and `prepare`'s earlier order. `gateway_acquire_test` covers the order and a
+   credential-like string backend under `:none`, `:full` and an executor with no records, checked over the printed
+   result. `oci_cli_gateway_test` covers a late release whose log throws an Error or an interrupt, and
+   `gateway_sidecar_test` a directory removal that throws after a full removal and after a failed network removal.
 6. A probe against this machine's rootful Podman 5.8.3 ran on an earlier version of this work, which carried #3330's
    gateway program and predates the task image build in the acquire. It used a local stub upstream and a visibly fake
    key, and removed everything it created:
@@ -365,11 +384,17 @@ release and drain (#3348, #3376). Nothing in the acquire path called them. This 
 
 No caller sets `:model-gateway/backend` until #3265's wiring, so no run changes on merge.
 
+A launch config with more than one fault reports the first in this order: an executor with no gateway records, a
+profile with no gateway, the profile's capabilities, the backend value, the agent backend, then the declaration and
+the credential. A refusal names a backend by its type until the backend has been checked. For example, a nil
+backend under the `:none` profile is refused with `:egress/gateway-needs-network`, where it was
+`:egress/credential-not-substitutable` before this review.
+
 ## Size
 
 MINIFORGE_PR_BUDGET_OVERRIDE: the lines past 595 fix confirmed review findings in this PR and its gateway paths.
 
-The PR is at 1930 reportable lines. It was at 595 before Copilot's review of 4fd7381ce1, whose threads found faults
+The PR is at 1971 reportable lines. It was at 595 before Copilot's review of 4fd7381ce1, whose threads found faults
 in this PR's own acquire and release:
 
 1. The rollback removed the sidecar by its label (5068349562).
@@ -454,6 +479,9 @@ name filter became that function's fourth argument.
 
 It was at 1880 before the fixes for Copilot's review of e322187af9, which found three more in this PR's code
 (5089253774, 5089253868 and 5089253927). Change 19 fixes them, and Testing Plan 2 and 5 cover them.
+
+It was at 1930 before the fixes for Copilot's review of b0f392e379, which found three more in this PR's code
+(5090304008, 5090304125 and 5090304209). Change 20 fixes them, and Testing Plan 2 and 5 cover them.
 
 ## Related Issues/PRs
 
