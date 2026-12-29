@@ -2,7 +2,7 @@
 ;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.control-plane.interface.workflow-continuation
-  "Class 1. Ordinary ownership-changing continuation in the protected controller."
+  "Class 1. Running, paused or blocked continuation in the protected controller."
   (:require [ai.miniforge.control-plane.boundary.workflow-continuation :as boundary]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -19,8 +19,9 @@
    :execution/machine-context, :execution/machine-state, :execution/phase-results,
    :from-state, :from-phase and :skipping.
    :authorize-resume? must confirm policy, nonterminal state and reconciled effects for
-   actor, claims, owner and selection. :consume-resume! durably consumes permission for
-   actor, prior owner and selection. :retain-resume! commits owner, receipt
+   actor, claims, owner and selection. Confirm that the owner may be displaced.
+   :consume-resume! durably consumes permission for actor, prior owner and selection.
+   :retain-resume! commits owner, receipt
    and typed checkpoint reference together. Never parse the signed message.
    :prepare-resume! takes owner, claims and context and rechecks live grant, isolation
    and revocation before returning a synchronous handoff. Reconcile uncertain results."

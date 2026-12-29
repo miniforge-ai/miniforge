@@ -22,6 +22,7 @@
    Agent: :implementer
   Default gates: :implement :gates in config/phase/defaults.edn"
   (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.phase.interface :as phase]
    [ai.miniforge.phase.interface.gate :as phase-gate]
    [ai.miniforge.phase-software-factory.capsule-checkout :as capsule-checkout]
@@ -69,18 +70,25 @@
         ;; Decided and built on every round: a retry, and a redirect from
         ;; verify or review, get the checkout as the previous round left it.
         eligible (impl-context/context-source ctx worktree-path)
+        ;; A governed run's pack is read from the commit's blobs.
         built (when (= :worktree eligible)
-                (impl-context/build-context-pack worktree-path files-in-scope))
-        ;; A governed run's host pack is used only when its files' bytes
-        ;; are the capsule's, and both checkouts are still at the commit
-        ;; the scanned tree is of.
-        pack-ctx (when (and built (or (not governed?)
-                                      (and (impl-context/pack-matches-capsule? ctx worktree-path built)
-                                           (impl-context/pack-at-capsule-commit? ctx worktree-path built))))
-                   built)
+                (impl-context/build-context-pack worktree-path files-in-scope (when governed? {:source :commit})))
+        pack (when-not (anomaly/anomaly? built) built)
+        ;; A governed run's pack is used only when its files' bytes in the
+        ;; capsule are the blobs it was read from, and both checkouts are
+        ;; still at the commit the scanned tree is of.
+        differences (when (and governed? pack) (impl-context/pack-differences ctx worktree-path pack))
+        pack-ctx (when (and pack (or (not governed?)
+                                     (and (= [] differences)
+                                          (impl-context/pack-at-capsule-commit? ctx worktree-path pack))))
+                   pack)
         ;; A governed run reads its files from the capsule either way; with
         ;; no pack it has no repository map.
         context-source (if (and governed? (nil? pack-ctx)) :capsule eligible)
+        context-cause (when (and governed? (nil? pack-ctx)) (impl-context/no-pack-cause eligible built differences))
+        ;; A local run with no pack reads its files from disk, so why it has
+        ;; none is said only by this anomaly.
+        context-unbuilt (when (and (not governed?) (anomaly/anomaly? built)) built)
         existing-files (vec (impl-context/resolve-existing-files ctx pack-ctx worktree-path files-in-scope))
         ;; Thesium Codex blackboard pin (SPEC §7.4): pinned FIRST so the
         ;; worries render before the content they apply to.
@@ -149,7 +157,10 @@
     {:task task
      :rules-manifest manifest
      :codex-outcome codex-outcome
-     :context-source context-source}))
+     :context-source context-source
+     :context-cause context-cause
+     :context-differences differences
+     :context-unbuilt context-unbuilt}))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -388,10 +399,16 @@
         implementer-agent (agent/create-implementer {:logger logger})
         ;; Restores the count the workflow clears per attempt, so :budget :iterations binds.
         ctx (impl-context/with-prior-retry-state ctx)
-        {:keys [task rules-manifest codex-outcome context-source]} (build-implement-task ctx)
+        {:keys [task rules-manifest codex-outcome context-source context-cause context-differences context-unbuilt]}
+        (build-implement-task ctx)
         _ (when (and (= :capsule context-source) (not= :capsule (get ctx :execution/context-source)))
             (log/warn logger :implement :implement/context-from-capsule
-                      {:message (messages/t :implement/context-from-capsule)}))
+                      (impl-context/no-pack-warning context-cause context-differences)))
+        ;; Each round builds the pack again, so each local round whose build fails says so.
+        _ (when context-unbuilt
+            (log/warn logger :implement :implement/context-pack-unbuilt
+                      {:message (:anomaly/message context-unbuilt)
+                       :implement/cause (get-in context-unbuilt [:anomaly/data :implement/cause])}))
         ;; Resolved once and carried: the artifact collector, the
         ;; :no-secrets gate and every later persistence boundary
         ;; measure the change from the same resume-aware base.

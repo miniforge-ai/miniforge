@@ -421,11 +421,11 @@
             (is host-pack-built?)
             (is (some? (:task/repo-map task)))))
         (testing "given the capsule's file changed while its git still reads clean at
-                  that commit → the pack is built and not used"
+                  that commit → the pack is built and not used, and the file is named"
           (spit (io/file capsule-dir "src" "a.clj") "(ns a) ;; capsule")
-          (let [{:keys [task context-source host-pack-built?]} (build-task (ctx sha))]
+          (let [{:keys [task context-source host-pack-built? context-cause context-differences]} (build-task (ctx sha))]
             (is host-pack-built?)
-            (is (= :capsule context-source))
+            (is (= [:capsule :files-differ ["src/a.clj"]] [context-source context-cause context-differences]))
             (is (nil? (:task/repo-map task)))))
         (testing "given task B's placeholder at the host's commit and its capsule
                   at task A's → no host pack, and its files read from the capsule's checkout"
@@ -456,3 +456,33 @@
                 (is host-pack-built?)
                 (is (= :capsule context-source))
                 (is (nil? (:task/repo-map task)))))))))))
+
+(deftest ^{:stratum 2} test-a-host-checkout-filter-changes-nothing-a-governed-pack-holds
+  (with-host-worktree
+    (fn [{:keys [path capsule-dir]}]
+      ;; The host's own config smudges src/a.clj to upper case on checkout and
+      ;; cleans it back, so its file differs from the blob while status reads
+      ;; clean. The capsule holds the blob's bytes.
+      (doseq [root [path capsule-dir]]
+        (spit (io/file root ".gitattributes") "src/a.clj filter=upper\n"))
+      (git! path "config" "filter.upper.smudge" "tr a-z A-Z")
+      (git! path "config" "filter.upper.clean" "tr A-Z a-z")
+      (git! path "add" ".gitattributes")
+      (git! path "commit" "-q" "-m" "filter")
+      (io/delete-file (io/file path "src" "a.clj"))
+      (git! path "checkout" "--" "src/a.clj")
+      (let [sha (git! path "rev-parse" "HEAD")]
+        (testing "given the smudged host file → status reads it clean"
+          (is (= "(NS A)" (slurp (io/file path "src" "a.clj"))))
+          (is (= sha (impl-context/host-head path nil))))
+        (testing "given a governed run → its pack holds the commit's bytes, not the host's"
+          (is (= ["(ns a)" "(NS A)"]
+                 (for [opts [{:source :commit} nil]]
+                   (->> (impl-context/build-context-pack path ["src/a.clj"] opts)
+                        :context-pack :files (filter #(= "src/a.clj" (:path %))) first :content)))))
+        (testing "given the capsule at that commit with the blob's bytes → the pack is used"
+          (let [{:keys [task context-source host-pack-built?]}
+                (build-task (governed-ctx path capsule-dir (capsule sha)))]
+            (is host-pack-built?)
+            (is (= :worktree context-source))
+            (is (some? (:task/repo-map task)))))))))
