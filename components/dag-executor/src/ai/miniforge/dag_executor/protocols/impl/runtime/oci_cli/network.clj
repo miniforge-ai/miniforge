@@ -87,18 +87,21 @@
                                        :value value :expected expected})
               {:fact fact :value value}))
 
-(defn ^{:stratum 0} runtime-facts
+(defn ^{:stratum 0} read-runtime-facts
   "The live facts the registry's `:isolated-network-qualified` entry
-   names, read with one `info` call, as a map of field to string; nil when
-   the runtime declares none or its output does not parse. A caller reads
-   them once per run and passes them to `check-isolated`."
-  [descriptor]
-  (when-let [{:keys [info-format fields]} (registry/flag (descriptor/kind descriptor)
-                                                         :isolated-network-qualified)]
-    (let [r      (run-runtime-timed default-release-timeout-ms descriptor "info" "--format" info-format)
+   names, read with one `info` call within TIMEOUT-MS, as {:facts map}, a
+   map of field to string, or nil when the runtime declares none or its
+   output does not parse; with :timed-out? true as well when that bound
+   stopped the call."
+  [descriptor timeout-ms]
+  (if-let [{:keys [info-format fields]} (registry/flag (descriptor/kind descriptor)
+                                                       :isolated-network-qualified)]
+    (let [r      (run-runtime-timed timeout-ms descriptor "info" "--format" info-format)
           values (str/split (str/trim (get r :out "")) #"\|" -1)]
-      (when (and (zero? (:exit r)) (= (count fields) (count values)))
-        (zipmap fields values)))))
+      (cond-> {:facts (when (and (zero? (:exit r)) (= (count fields) (count values)))
+                        (zipmap fields values))}
+        (:timed-out? r) (assoc :timed-out? true)))
+    {:facts nil}))
 
 (defn- ^{:stratum 0} owned-networks
   "The networks labeled with `attempt`, as a map of name to immutable id,
@@ -175,6 +178,12 @@
       (vec (remove str/blank? (str/split (get r :out "") #"\s+"))))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} runtime-facts
+  "The facts `read-runtime-facts` reads within `default-release-timeout-ms`.
+   A caller reads them once per run and passes them to `check-isolated`."
+  [descriptor]
+  (:facts (read-runtime-facts descriptor default-release-timeout-ms)))
 
 (defn ^{:stratum 1} at-least?
   "True when release version `v` is `floor` or later. False when either is

@@ -147,7 +147,7 @@
               "--label" "ai.miniforge.launch-attempt=attempt-1" "n1-net"]
              argv)))))
 
-(deftest ^{:stratum 1} test-the-create-is-bounded-by-the-time-it-is-given
+(deftest ^{:stratum 1} test-the-create-and-the-facts-read-are-bounded-by-the-time-they-are-given
   (let [timed (fn [reply f]
                 (let [seen (atom [])]
                   (with-redefs [oci-run/run-runtime-timed (fn [ms _d & args] (swap! seen conj [ms (first args)])
@@ -155,14 +155,19 @@
                     [(f) @seen])))
         create (fn [& ms] #(apply network/create-network! podman "n1" "mfs0123abcd45" "attempt-1"
                                   [:isolated-network-create] ms))]
-    (testing "given no bound, as the gateway calls it → the create waits the release default"
-      (is (= [[oci-run/default-release-timeout-ms "network"]] (second (timed {} (create))))))
-    (testing "given a bound of 5 s → the create waits 5 s"
-      (is (= [[5000 "network"]] (second (timed {} (create 5000))))))
-    (testing "given a create that bound stops → a :timeout failure naming the network and the bound"
+    (testing "given no bound, as the gateway calls them → the create and the info call wait the release default"
+      (is (= [[oci-run/default-release-timeout-ms "network"]] (second (timed {} (create)))))
+      (is (= [[oci-run/default-release-timeout-ms "info"]] (second (timed {} #(network/runtime-facts podman))))))
+    (testing "given a bound of 5 s → the create and the info call wait 5 s"
+      (is (= [[5000 "network"]] (second (timed {} (create 5000)))))
+      (is (= [[5000 "info"]] (second (timed {} #(network/read-runtime-facts podman 5000))))))
+    (testing "given a create or an info call that bound stops → a :timeout failure naming the network and the
+              bound, and facts marked :timed-out?"
       (let [[r] (timed {:exit 124 :timed-out? true} (create 5000))]
         (is (= :timeout (get-in r [:error :code])))
-        (is (= {:network "n1" :timeout-ms 5000} (get-in r [:error :data])))))
+        (is (= {:network "n1" :timeout-ms 5000} (get-in r [:error :data]))))
+      (is (= {:facts nil :timed-out? true}
+             (first (timed {:exit 124 :timed-out? true} #(network/read-runtime-facts podman 5000))))))
     (testing "given a runtime that exits 124 itself → the create's own failure, not a timeout"
       (is (= :egress/network-create-failed (get-in (first (timed {:exit 124} (create 5000))) [:error :code]))))))
 

@@ -174,7 +174,7 @@
   (let [calls (atom [])
         step! (fn [step arg] (swap! calls conj [step arg]))]
     (with-redefs [oci-img/ensure-image!          (fn [_ k & _] (step! :ensure k) (result/ok {}))
-                  network/runtime-facts          (fn [_] qualified-facts)
+                  network/read-runtime-facts     (fn [_ _] {:facts qualified-facts})
                   oci-img/resolve-image!         (fn [_ image] (step! :digest image) {:digest digest :sidecar "git-helper"})
                   network/create-network!        (fn [_ net _ _ create _] (step! :network [net create]) (result/ok {:network net}))
                   oci-run/run-runtime-timed      (fn [_ _ & argv] (step! :run (vec argv))
@@ -195,7 +195,7 @@
                           [(assoc qualified-facts :version "5.8.2") :version]
                           [nil :info]]]
       (let [calls (atom [])]
-        (with-redefs [network/runtime-facts   (fn [_] facts)
+        (with-redefs [network/read-runtime-facts (fn [_ _] {:facts facts})
                       oci-img/ensure-image!   (fn [& _] (swap! calls conj :ensure) (result/ok {}))
                       network/create-network! (fn [& _] (swap! calls conj :network) (result/ok {}))]
           (let [r (git-helper/launch! descriptor "c1" "a1" (deadline-in 90000) nil)]
@@ -204,7 +204,7 @@
             (is (= [] @calls)))))))
   (testing "given Docker, which passes no options for the network → no facts are read"
     (let [read? (atom false)]
-      (with-redefs [network/runtime-facts (fn [_] (reset! read? true) nil)
+      (with-redefs [network/read-runtime-facts (fn [_ _] (reset! read? true) {:facts nil})
                     oci-img/ensure-image! (fn [& _] (result/err :stop "stop"))]
         (is (= :stop (get-in (git-helper/launch! {:runtime/kind :docker} "c1" "a1" (deadline-in 90000) nil) [:error :code])))
         (is (false? @read?))))))
@@ -313,12 +313,12 @@
 (deftest ^{:stratum 1} test-an-interrupt-during-the-preflight-is-thrown
   (testing "given an interrupt while Podman `info` or the image's preparation runs, whose runtime command fails with
             the interrupt set → InterruptedException with the interrupt set, and no network or container is made"
-    (doseq [[case facts prepare] [["info" (fn [_] (.interrupt (Thread/currentThread)) nil)
+    (doseq [[case facts prepare] [["info" (fn [_ _] (.interrupt (Thread/currentThread)) {:facts nil})
                                    (fn [_ _] (result/ok {:digest digest}))]
-                                  ["image" (fn [_] qualified-facts)
+                                  ["image" (fn [_ _] {:facts qualified-facts})
                                    (fn [_ _] (.interrupt (Thread/currentThread)) (result/err :stopped "stopped"))]]]
       (let [calls (atom [])]
-        (with-redefs [network/runtime-facts     facts
+        (with-redefs [network/read-runtime-facts facts
                       git-helper/prepare-image! prepare
                       network/create-network!   (fn [& _] (swap! calls conj :network) (result/ok {}))]
           (let [[r thrown]   (try+ [(git-helper/launch! descriptor "c1" "a1" (deadline-in 90000) nil)]
@@ -336,7 +336,7 @@
           stopped (promise)
           calls   (atom [])]
       (with-redefs [future-cancel                     (cancel-once-started started)
-                    network/runtime-facts             (fn [_] qualified-facts)
+                    network/read-runtime-facts        (fn [_ _] {:facts qualified-facts})
                     oci-img/ensure-image!             (fn [& _] (deliver started true)
                                                         (try+ (Thread/sleep 3000) (result/ok {})
                                                               (catch InterruptedException _
@@ -360,7 +360,7 @@
           stopped (promise)
           got     (promise)
           calls   (atom [])]
-      (with-redefs [network/runtime-facts             (fn [_] qualified-facts)
+      (with-redefs [network/read-runtime-facts        (fn [_ _] {:facts qualified-facts})
                     oci-img/ensure-image!             (fn [& _] (deliver started true)
                                                         (try+ (Thread/sleep 3000) (result/err :not-stopped "not stopped")
                                                               (catch InterruptedException _
@@ -388,7 +388,7 @@
             naming the image, and no network or container is made"
     (doseq [label [nil "task-gateway"]]
       (let [calls (atom [])]
-        (with-redefs [network/runtime-facts   (fn [_] qualified-facts)
+        (with-redefs [network/read-runtime-facts (fn [_ _] {:facts qualified-facts})
                       oci-img/ensure-image!   (fn [& _] (result/ok {}))
                       oci-img/resolve-image!  (fn [& _] {:digest digest :sidecar label})
                       network/create-network! (fn [& _] (swap! calls conj :network) (result/ok {}))]
@@ -404,7 +404,7 @@
   (let [launched (fn [deadline-ms clock]
                    (let [calls (atom [])]
                      (with-redefs [git-helper/now-ms         clock
-                                   network/runtime-facts     (fn [_] (swap! calls conj :facts) qualified-facts)
+                                   network/read-runtime-facts (fn [_ _] (swap! calls conj :facts) {:facts qualified-facts})
                                    git-helper/prepare-image! (fn [_ s] (swap! calls conj [:prepare (:prepare-timeout-ms s)])
                                                                (result/ok {:digest digest}))
                                    git-helper/start!         (fn [& _] (swap! calls conj :start) (result/ok helper))]
@@ -465,6 +465,27 @@
         (is (true? interrupted?))
         (is (= [[:network 20000] :remove] calls))))))
 
+(deftest ^{:stratum 1} test-the-runtime-check-is-bounded-by-the-time-left
+  ;; launch! with the facts read stubbed by FACTS (given its timeout), the
+  ;; preparation and start stubbed, the clock at `clock-ms`: [result calls].
+  (let [launched (fn [deadline-ms facts]
+                   (let [calls (atom [])]
+                     (with-redefs [git-helper/now-ms          (constantly clock-ms)
+                                   network/read-runtime-facts (fn [_ ms] (swap! calls conj [:facts ms]) (facts))
+                                   git-helper/prepare-image!  (fn [& _] (swap! calls conj :prepare) (result/ok {:digest digest}))
+                                   git-helper/start!          (fn [& _] (swap! calls conj :start) (result/ok helper))]
+                       [(git-helper/launch! descriptor "c1" "a1" deadline-ms nil) @calls])))
+        read     (constantly {:facts qualified-facts})]
+    (testing "given 5 s left → the runtime's info call waits 5 s; with no deadline, the release default"
+      (is (= [[:facts 5000] :prepare :start] (second (launched (+ clock-ms 5000) read))))
+      (is (= [[:facts oci-run/default-release-timeout-ms] :prepare :start] (second (launched nil read)))))
+    (testing "given an info call that its bound stops → :timeout naming the helper, not an unqualified runtime, and
+              the image is not prepared"
+      (let [[r calls] (launched (+ clock-ms 5000) (constantly {:facts nil :timed-out? true}))]
+        (is (= :timeout (get-in r [:error :code])))
+        (is (str/includes? (get-in r [:error :message]) "c1-git"))
+        (is (= [[:facts 5000]] calls))))))
+
 (deftest ^{:stratum 1} test-a-preparation-cancelled-during-the-image-check-builds-nothing
   (testing "given the preparation's bound passing while `image inspect` runs, which the runtime command ends with
             exit 130 and the interrupt set, as it does → :timeout naming the image, and no build starts"
@@ -473,7 +494,7 @@
           returned (promise)
           calls    (atom [])]
       (with-redefs [future-cancel         (cancel-once-started checking)
-                    network/runtime-facts (fn [_] qualified-facts)
+                    network/read-runtime-facts (fn [_ _] {:facts qualified-facts})
                     oci-img/ensure-image! (fn [& args] (let [r (apply ensure args)] (deliver returned r) r))
                     oci-run/run-runtime   (fn [_ & args]
                                             (swap! calls conj (vec (take 2 args)))
@@ -694,7 +715,7 @@
   (testing "given a deadline that passes once the network exists → :timeout naming the helper, no run, and the network
             removed"
     (let [[r calls] (launch-with nil 0 "git version 2.56.1\n" (+ clock-ms 30000)
-                                 (stepped-clock [clock-ms clock-ms clock-ms (+ clock-ms 30000)]))]
+                                 (stepped-clock [clock-ms clock-ms clock-ms clock-ms (+ clock-ms 30000)]))]
       (is (= :timeout (get-in r [:error :code])))
       (is (str/includes? (get-in r [:error :message]) "c1-git"))
       (is (= [:ensure :digest :network :remove :remove-network] (steps calls))))))

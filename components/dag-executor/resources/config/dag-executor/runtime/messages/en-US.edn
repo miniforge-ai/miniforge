@@ -71,6 +71,7 @@
   :oci/git-helper-image-unmarked "The local image {image} does not carry the label ai.miniforge.sidecar={label} that the git helper's Dockerfile sets; remove that image so the next launch builds it"
   :oci/git-helper-start-failed "Could not start the git helper container {name}: {err}"
   :oci/git-helper-start-timeout "Starting the git helper container {name} took longer than {ms} ms"
+  :oci/git-helper-facts-timeout "Reading the runtime's facts for git helper {name} took longer than {ms} ms"
   :oci/git-helper-run-no-id "Starting the git helper container {name} printed no full container id"
   :oci/git-helper-git-too-old "The git helper image's git ({version}) is older than {floor}, which checking a bundle's objects needs"
   :oci/git-helper-version-timeout "The git helper's git --version did not finish before its deadline"

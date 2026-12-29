@@ -378,7 +378,9 @@
    settings' uid must not be the capsule's, a runtime that passes options
    to make the helper's network isolated must be qualified for them on
    every fact the registry names (`network/check-isolated` on its
-   `network/runtime-facts`), the image is built when missing, never
+   `network/read-runtime-facts`, within `process/default-release-timeout-ms`
+   or the time left, whichever is less, a read that bound stops being a
+   :timeout failure), the image is built when missing, never
    pulled, and its digest resolved, within :prepare-timeout-ms or the
    time left before DEADLINE-MS, whichever is less (`prepare-image!`).
    A deadline that has passed before the runtime check, or before the
@@ -404,7 +406,13 @@
              (result/err :git-helper/shared-uid (messages/t :oci/git-helper-shared-uid {:uid (:uid s)})))
            (passed (some-> deadline-ms (- (now-ms))))
            (when (registry/flag kind :isolated-network-create)
-             (let [qualified (settled (network/check-isolated descriptor (network/runtime-facts descriptor)))]
+             (let [ms        (capped process/default-release-timeout-ms (some-> deadline-ms (- (now-ms))))
+                   read      (network/read-runtime-facts descriptor ms)
+                   qualified (settled (if (:timed-out? read)
+                                        (result/err :timeout (messages/t :oci/git-helper-facts-timeout
+                                                                         {:name (:container helper) :ms ms})
+                                                    {:timeout-ms ms})
+                                        (network/check-isolated descriptor (:facts read))))]
                (when (result/err? qualified) qualified)))
            (let [left (some-> deadline-ms (- (now-ms)))]
              (or (passed left)
