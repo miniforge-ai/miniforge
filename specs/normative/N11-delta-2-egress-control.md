@@ -649,9 +649,9 @@ host path, and these rules:
 2. `--cap-drop=ALL`, `--read-only`, `--security-opt=no-new-privileges`, a numeric non-root user, and item 6's
    limits, each given once with the registry's value. A boolean flag counts only as the runtime reads it: in
    `--http-proxy false` Podman reads `false` as the image.
-3. One host mount: the program directory, read-only. No runtime socket, no other bind mount, volume or
-   writable bind. The only tmpfs is the secret path of item 1, with item 1's options, and the registry's flag
-   that stops the runtime adding its own writable mounts is present (item 7).
+3. One host mount: the program directory, read-only, given as `-v` or `--volume`. No `--mount`, runtime socket,
+   other bind mount, volume or writable bind. The only tmpfs is the secret path of item 1, with item 1's options,
+   and the registry's flag that stops the runtime adding its own writable mounts is present (item 7).
 4. Attachment only to the networks §5.8.2 gives the sidecar for the launch's profile.
 5. No published port (`-p`, `--publish`, `-P`, `--publish-all`).
 6. The image as the id §8.3's build produced (`sha256:<64 hex>`), with `--pull=never`.
