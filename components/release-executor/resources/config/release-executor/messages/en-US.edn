@@ -15,7 +15,7 @@
 
   ;; gh auth
   :gh/auth-login-hint "Run: gh auth login"
-  :gh/auth-login-host-hint "Run: gh auth login --hostname {host}. With only an enterprise token (GH_ENTERPRISE_TOKEN), set GH_HOST to {host} where gh runs."
+  :gh/auth-login-host-hint "Run: gh auth login --hostname {host}. With a token alone, set GH_HOST to {host} where gh runs, and the token in GH_TOKEN for a subdomain of ghe.com, or in GH_ENTERPRISE_TOKEN for any other host (GitHub Enterprise Server)."
   :gh/install-hint "Install: brew install gh"
 
   ;; token scope: a read of origin stopped before it wrote an error

@@ -587,7 +587,8 @@
   "Check gh CLI auth, of origin's host (:pr-host) when it is known.
    Dispatches to git/check-gh-auth! (host) or sandbox/check-gh-auth!
    (sandbox). For a host other than github.com the failure's hint names
-   the host, and GH_HOST for a login from an enterprise token alone."
+   the host, and for a login from a token alone, GH_HOST and the variable
+   gh reads the token from for that host."
   [state]
   (cond
     (failed? state)           state

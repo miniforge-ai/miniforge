@@ -49,8 +49,10 @@ mf config init | edit | reset | validate
   `GH_TOKEN`. The release uses the token only when
   origin's host and every URL `git remote -v` lists are on github.com;
   otherwise gh authenticates as it does on its own, for example from
-  `gh auth login --hostname <host>`, or from `GH_ENTERPRISE_TOKEN` with
-  `GH_HOST` set to the host. A release on the host runs each `gh pr`
+  `gh auth login --hostname <host>`, or from a token with `GH_HOST` set
+  to the host: gh reads `GH_TOKEN` for github.com and a subdomain of
+  ghe.com, and `GH_ENTERPRISE_TOKEN` for any other host (GitHub
+  Enterprise Server). A release on the host runs each `gh pr`
   command against origin's repository, through `-R` and `GH_REPO` and
   `GH_HOST`.
 - `MINIFORGE_RUNTIME` - Container runtime; see [Container runtime](#container-runtime).

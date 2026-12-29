@@ -37,10 +37,12 @@ Otherwise, such as for GitHub Enterprise, gh
 authenticates as it does on its own, for example from
 `gh auth login --hostname <host>`. The release checks gh's login for that
 host alone. gh knows a host from a saved login or from `GH_HOST`, not
-from an enterprise token (`GH_ENTERPRISE_TOKEN`), so a runner with only
-that token sets `GH_HOST` to the host. A release on the host runs each
-`gh pr` command against origin's repository, through `-R` and
-`GH_REPO` and `GH_HOST`, whatever other remotes the checkout has.
+from a token, so a runner with only a token sets `GH_HOST` to the host.
+gh reads `GH_TOKEN` for github.com and a subdomain of ghe.com, and
+`GH_ENTERPRISE_TOKEN` for any other host (GitHub Enterprise Server). A
+release on the host runs each `gh pr` command against origin's
+repository, through `-R` and `GH_REPO` and `GH_HOST`, whatever other
+remotes the checkout has.
 
 ## Environment Variables
 

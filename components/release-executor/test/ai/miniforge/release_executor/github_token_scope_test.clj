@@ -453,8 +453,9 @@
 
 (deftest ^{:stratum 2} test-a-failed-login-check-for-another-host-names-the-host-and-gh-host
   (testing "given gh's login check failing for a GitHub Enterprise Server origin →
-            the hint names that host and GH_HOST"
+            the hint names that host, GH_HOST, and the token variable for ghe.com and for any other host"
     (let [hint (msg/t :gh/auth-login-host-hint {:host ghes-host})]
+      (is (every? #(str/includes? hint %) [ghes-host "GH_HOST" "GH_TOKEN" "ghe.com" "GH_ENTERPRISE_TOKEN"]))
       (is (= hint (get-in (first (sandbox-release ghes-origin :auth-exit no-login-exit)) [:failure :hint])))
       (is (= hint (get-in (first (host-release ghes-origin :auth-exit no-login-exit)) [:failure :hint])))))
   (testing "given it failing for a github.com origin → the plain login hint"
