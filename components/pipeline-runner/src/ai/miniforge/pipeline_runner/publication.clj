@@ -115,9 +115,10 @@
 (defn ^{:stratum 1} left-open
   "The names of the publish stages that did not do what `policy` asks, by
    the `record-outcomes` of a run. In a run that recovers none, such a stage
-   has failed it. A recovery also has the earlier run's deliveries, and two
-   kinds of stage leave those open and fail nothing: one that was not spawned
-   again, and one that wrote over its target when its sink confirmed nothing."
+   failed, or the run stopped before it started. A recovery also has the
+   earlier run's deliveries, and two kinds of stage leave those open and
+   fail nothing: one that was not spawned again, and one that wrote over its
+   target when its sink confirmed nothing."
   [policy record-outcomes]
   (into (sorted-set)
         (comp (remove (comp (partial enough? policy) val)) (map key))

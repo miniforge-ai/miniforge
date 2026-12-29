@@ -25,13 +25,15 @@ size limit, so two things were left for this one:
 
 1. No test ran the case through `execute-pipeline`. The rules had a test of their own.
 2. The docstring of `publication/left-open` said that a stage of this run that did not do what the policy asks has
-   failed the run. This stage did not, and it completed.
+   failed the run. This stage did not, and it completed. Nor did a stage that never started because another one
+   stopped the run.
 
 ## Changes in Detail
 
 1. `recovery-test`: `test-an-overwrite-that-nothing-confirms-fails-the-run`, with a sink that answers `nil`.
-2. `publication/left-open`: the docstring names the two kinds of stage that leave earlier deliveries open and fail
-   nothing. One was not spawned again. The other wrote over its target when its sink confirmed nothing.
+2. `publication/left-open`: the docstring says that in a run that recovers none, such a stage failed or the run
+   stopped before it started. It names the two kinds of stage that leave earlier deliveries open and fail nothing. One
+   was not spawned again. The other wrote over its target when its sink confirmed nothing.
 
 No behavior changes.
 
