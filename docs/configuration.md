@@ -52,9 +52,13 @@ mf config init | edit | reset | validate
   `gh auth login --hostname <host>`, or from a token with `GH_HOST` set
   to the host: gh reads `GH_TOKEN` for github.com and a subdomain of
   ghe.com, and `GH_ENTERPRISE_TOKEN` for any other host (GitHub
-  Enterprise Server). A release on the host runs each `gh pr`
-  command against origin's repository, through `-R` and `GH_REPO` and
-  `GH_HOST`.
+  Enterprise Server). A release, on the host and in the sandbox, runs
+  each `gh pr` command against origin's repository: through `-R`, and
+  on the host also `GH_REPO` and `GH_HOST`. A release that opens a PR
+  fails before gh runs, as `:pr-repository-unknown`, when origin names
+  no repository: a local path, a `file://` URL, or an SSH address on a
+  host other than github.com, such as a GitHub Enterprise Server SSH
+  origin or an SSH host alias. Give such an origin an https URL.
 - `MINIFORGE_RUNTIME` - Container runtime; see [Container runtime](#container-runtime).
 - `MINIFORGE_NETWORK_MONITOR` - Set to `off` (or `false`, `0`, `no`) to turn
   off the network-drop monitor. During a streaming CLI call (`:claude`,

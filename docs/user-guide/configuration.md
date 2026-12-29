@@ -40,9 +40,14 @@ host alone. gh knows a host from a saved login or from `GH_HOST`, not
 from a token, so a runner with only a token sets `GH_HOST` to the host.
 gh reads `GH_TOKEN` for github.com and a subdomain of ghe.com, and
 `GH_ENTERPRISE_TOKEN` for any other host (GitHub Enterprise Server). A
-release on the host runs each `gh pr` command against origin's
-repository, through `-R` and `GH_REPO` and `GH_HOST`, whatever other
-remotes the checkout has.
+release, on the host and in the sandbox, runs each `gh pr` command
+against origin's repository, whatever other remotes the checkout has:
+through `-R`, and on the host also `GH_REPO` and `GH_HOST`. A release
+that opens a PR fails before gh runs, as `:pr-repository-unknown`, when
+origin names no repository: a local path, a `file://` URL, or an SSH
+address on a host other than github.com, such as a GitHub Enterprise
+Server SSH origin or an SSH host alias. Give such an origin an https
+URL.
 
 ## Environment Variables
 

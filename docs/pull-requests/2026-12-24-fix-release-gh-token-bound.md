@@ -609,6 +609,14 @@ Copilot's review of cd787ad9ad:
    gets no answer leaves the stored record as it was; the release fails
    as `:pr-unconfirmed` with one PR.
 
+Copilot's review of f9406acbe4:
+
+1. Thread 5086621632: `docs/configuration.md` and
+   `docs/user-guide/configuration.md` say that a release on the host and
+   in the sandbox runs each `gh pr` command against origin's repository,
+   and that an origin naming no repository, such as an SSH origin on a
+   GitHub Enterprise Server host or an SSH host alias, needs an https URL.
+
 ### Merge with main
 
 The merge of main 4cd53933f7 took in #3449 and #3519, which look a PR
@@ -648,7 +656,7 @@ conflict and defines each name once. The PR's count is unchanged.
 
 ### Size
 
-`bb pr-budget` counts 3363 reportable lines against main aa66e49aef,
+`bb pr-budget` counts 3372 reportable lines against main 3fb3a4c08f,
 over its 600 line limit. The PR counted 529 before the reviews of
 50d28a1ed9 and e5dee03706, 890 before the review of 3f45be3abd, 1518
 before the merge with main 4cd53933f7, and 1757 before the review of
@@ -682,9 +690,10 @@ and tests and the test fake's base filter, then 48 for the parse
 without a catch and a crash-matrix row through the effect store. The
 review of cd787ad9ad adds 47: 3 for the creation check reading the
 record's dispatch time and 44 for the crash-matrix row of later
-attempts.
+attempts. The merge with main 3fb3a4c08f adds none, and the review of
+f9406acbe4 adds 9 in the configuration docs.
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 2592 lines fix review findings, the last 47 a lookup time and its row; 230 from main.
+MINIFORGE_PR_BUDGET_OVERRIDE: 2601 lines fix review findings, the last 9 the configuration docs; 230 from main.
 
 ## Testing Plan
 
