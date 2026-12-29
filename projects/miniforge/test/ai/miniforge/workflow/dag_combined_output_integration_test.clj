@@ -249,6 +249,21 @@
       (is (= "old\n" (repo-file "old.txt")) "a changed file")
       (is (nil? (repo-file "src/new.txt")) "an added file"))))
 
+(deftest ^{:stratum 2} test-a-clean-filter-the-repository-s-config-names-stops-the-landing-before-its-probes
+  (testing "given a clean filter in the repository's config and a tracked file git must re-read → the
+            landing is refused naming the filter, the filter never runs, and nothing lands"
+    (commit-file! *repo* ".gitattributes" "*.txt filter=mark\n" "attributes")
+    (task-branch! "task-c" "main" {"src/c.txt" "c\n"})
+    (let [output (combined/combine! (run-context {:c "task-c"}) {:c {:task/id :c}} #{:c})
+          ran    (fs/file *repo* ".git" "filter-ran")]
+      (run-git! *repo* "config" "filter.mark.clean" (str "touch '" ran "'; cat"))
+      (fs/set-last-modified-time (fs/file *repo* "old.txt") (java.time.Instant/now))
+      (let [landed (combined/land! *repo* output)]
+        (is (= :fault (:anomaly/type landed)))
+        (is (str/includes? (:anomaly/message landed) "filter.mark.clean"))
+        (is (not (fs/exists? ran)) "the filter did not run")
+        (is (nil? (repo-file "src/c.txt")))))))
+
 (deftest ^{:stratum 2} a-configured-whitespace-rule-does-not-change-what-lands-test
   (doseq [[rule path] [["fix" "src/b.txt"] ["error" "src/c.txt"]]]
     (testing (str "given config that sets apply.whitespace to " rule " → the committed bytes land")

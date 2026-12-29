@@ -205,8 +205,14 @@
   [worktree combined]
   (let [sha  (:commit-sha combined)
         base (merge-git/run-git worktree "merge-base" "HEAD" sha)]
-    (if-not (zero? (:exit base))
+    (cond
+      (:config-refusal base)
+      (git-failure :fault :dag/combined-landing-failed {} base)
+
+      (not (zero? (:exit base)))
       (git-failure :conflict :dag/combined-no-base {:sha sha} base)
+
+      :else
       (with-patch-file
         (fn [patch-file]
           (let [from    (str/trim (:out base))

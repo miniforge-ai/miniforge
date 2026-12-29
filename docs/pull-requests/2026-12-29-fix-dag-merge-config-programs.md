@@ -12,7 +12,10 @@ The config listing a multi-parent merge makes before each checked git step now a
 repository's own config (local and worktree scopes, included files counted) sets a key that names a program git runs,
 or config that can name one. The keys are those of the dag-executor's command-config registry, less an exempt list in
 `config/workflow/dag/merge-program-keys.edn`. The merge fails with `:anomalies/dag-multi-parent-merge-failed`,
-`:merge/reason :config-programs` and `:merge/program-keys`. The six hook-free steps run as before.
+`:merge/reason :config-programs` and `:merge/program-keys`, each key without the user and password an address in it
+can hold. The four steps that read objects, refs or the index (`rev-parse`, `merge-base`, `cat-file`, `ls-files`)
+skip only the hook check; `worktree prune` and `worktree remove` skip both, so a refused merge still removes its
+worktree.
 
 ## Motivation
 
@@ -39,13 +42,25 @@ or config that can name one. The keys are those of the dag-executor's command-co
    2. `dag-merge-program-keys`: loads that file against its schema when the namespace loads; `refused-key?` is true
       for a key the registry matches and the exempt list does not.
    3. `dag-merge-git/config-refusal` lists once and refuses on hook keys, as before, or else on refused program keys.
-      Its refusal holds `:program-keys` beside `:hook-keys`, and its `:err` is the workflow catalog's message.
+      Its refusal holds `:program-keys` beside `:hook-keys`, and its `:err` is the workflow catalog's message. Each
+      key it names goes through `pr-lifecycle/config-key-without-userinfo`, the function the rebase's message uses,
+      now on the pr-lifecycle interface.
    4. `dag-merge-anomaly/config-refusal-anomaly` gives `:merge/reason :config-programs`, `:merge/program-keys` and the
       new message `:dag.merge/config-programs` for a program refusal. The resolution loop takes the reason and keys
       from it.
-4. A text conversion (`diff.<driver>.textconv`) in the repository's own config now stops the landing of a DAG's
+   5. `program-free-steps` holds `worktree prune` and `worktree remove`, the only steps with no config check. The
+      readers in `hook-free-steps` get the program check and no hook check.
+   6. `dag-merge-attempt/prepare-effective-parents` runs the merge step's check once before it reads a parent, so a
+      refused config gives the refusal's anomaly rather than that of the read it stopped.
+   7. `merge-program-keys.edn` gains `:merge/unexempt-program-keys`: the registry's git-lfs custom-transfer entry,
+      which an exempt key does not outweigh, so `alias.` and `pager.` keys holding a custom-transfer path are
+      refused. Its schema takes only registry entries there.
+   8. `dag-combined-output/land!` fails as a fault, naming the keys, when its first step is refused.
+4. The landing of a DAG's combined output runs its first step, `merge-base`, under the program check, so a refused
+   config stops it before `one-task/verified-tree?` runs its probes.
+5. A text conversion (`diff.<driver>.textconv`) in the repository's own config now stops the landing of a DAG's
    combined output, which ran its diff past the conversion before; the combine's textconv row asserts that.
-5. `I-DAG-MULTI-PARENT-MERGE` §3.1 describes the check, and its test table gains a row.
+6. `I-DAG-MULTI-PARENT-MERGE` §3.1 describes the check, and its test table gains a row.
 
 ## Refused and left
 
@@ -66,9 +81,12 @@ or config that can name one. The keys are those of the dag-executor's command-co
 
 1. Component tests:
    1. `dag-merge-git-test`: each checked step is refused for program keys, with them; the anomaly for a program
+      refusal; each reader step starts under a hook key alone and is refused for program keys or an unlistable
+      config; the two cleanup steps start with no listing; a credential key's user and password are left out of the
       refusal.
    2. `dag-merge-program-keys-test`: one sample key per refused and exempt entry; every registry entry matches a sample
-      and every exempt entry a registry key; the exempt file's schema.
+      and every exempt entry a registry key; `alias.` and `pager.` custom-transfer keys refused; the file's schema,
+      including an unexempt entry outside the registry.
    3. `release-executor.config-hooks-limit-test/test-the-listing-holds-the-repository-s-own-keys`: only local and
       worktree keys.
 2. Project tests, real git (`dag-merge-config-programs-integration-test`):
@@ -79,7 +97,8 @@ or config that can name one. The keys are those of the dag-executor's command-co
    5. Best warm runs of three: 610, 465, 496 and 597 ms.
 3. `dag-combined-output-integration-test`: its textconv row now defines `diff.upper.textconv` in the repository's
    config after the combine and asserts that the landing fails naming that key and lands nothing, where before the
-   landing ran its diff past the text conversion.
+   landing ran its diff past the text conversion. A new row defines a clean filter after the combine and touches a
+   tracked file: the landing fails as a fault naming the filter, the filter does not run, and nothing lands.
 4. `dag-merge-deadline-integration-test` runs its git steps in a fresh repository it creates, not in the checkout
    the tests run from, whose own config this check now reads.
 5. From projects/miniforge with `-M:test:integration`: those namespaces with the merge, combine, resolution, exec and
@@ -99,10 +118,22 @@ or config that can name one. The keys are those of the dag-executor's command-co
    8. The anomaly's reason, keys or message for a program refusal dropped (three mutants): killed by items 1.1 and 2.
    9. The resolution loop's reason or program keys dropped (two mutants): killed by item 2.1.
    10. The registry given an entry no sample key matches: killed by item 1.2.
+7. Eight mutants for the review's fixes, each killed, and with each restored the merge-git, program-key,
+   config-programs, config-hooks and combine namespaces pass again (55 tests, 295 assertions): the readers exempt
+   again, the cleanup steps checked, the hook check on the readers, the user and password kept, the unexempt list
+   ignored, its schema left open, the check before the first read removed, and the refused landing reported as a
+   conflict. The namespaces of item 5 with the merge-git and program-key tests: 85 tests, 408 assertions, 0 failures.
 
 ## Limits
 
-1. A checkout made by `actions/checkout` with its default persisted credentials has an `includeIf.gitdir:…path`
+What a refused config now stops besides a merge step:
+
+1. `dag-plan/brick-exists-at`, the plan's probe of which bricks the spec branch has, runs `cat-file` on the host
+   repository. A refused config makes it answer absent, so `plan->dag-tasks` adds a dependency on any task the plan
+   says creates that brick.
+2. A multi-parent task whose parents collapse to one commit fails with the refusal, as one that needs a merge does.
+3. A config git cannot list stops the readers too.
+4. A checkout made by `actions/checkout` with its default persisted credentials has an `includeIf.gitdir:…path`
    entry in its local config. A multi-parent merge or a combine in that checkout is refused, naming the entry, until
    the checkout uses `persist-credentials: false` or the include moves to the global or system config.
 
@@ -115,7 +146,13 @@ or config that can name one. The keys are those of the dag-executor's command-co
 
 ## Size
 
-599 reportable lines in five commits and a merge of #3678, measured against #3678, under the 600-line budget.
+717 reportable lines in seven commits and a merge of #3678, measured against #3678, over the 600-line budget.
+The first five commits came to 599. The last two answer the review of this check: the reader steps it now covers, the
+user and password left out of its messages, and the git-lfs keys no exemption outweighs. Each closes a way past the
+same refusal, so splitting them into another PR would ship this check with those ways open.
+
+MINIFORGE_PR_BUDGET_OVERRIDE: the review's four fixes belong to the program-key check this PR adds; splitting them out
+would ship the check with known ways past it.
 
 ## Related
 
