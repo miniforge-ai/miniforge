@@ -169,8 +169,9 @@
    children at the deadline: stopping the runtime CLI on the host would
    leave them running. The deadline runs from `started` (System/nanoTime
    units), so time the caller spent first comes out of the command's
-   budget; the runtime CLI's stdin closes then. The host bounds the CLI a
-   little later."
+   budget; the runtime CLI's stdin closes then. The host bounds the CLI
+   later, so the call can return after the command's deadline;
+   `env-deadline/host-grace-ms` says by how much."
   [descriptor container-id command opts started]
   (let [close-at (exec-deadline started opts)
         timeout-ms (some-> close-at env-deadline/budget-ms)

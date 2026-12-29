@@ -152,7 +152,8 @@
 
 (defn- ^{:stratum 0} bounded-test-timeout
   "TIMEOUT-MS cut to TIME-LEFT-MS, the time left before the run's
-   deadline, when the run has one; at least 1 ms."
+   deadline, when the run has one; at least 1 ms. The command stops then,
+   and the call can return later (`unless-run-ended`)."
   [timeout-ms time-left-ms]
   (cond-> timeout-ms
     time-left-ms (-> (min time-left-ms) (max 1))))
@@ -487,7 +488,9 @@
    before the run's deadline as the tests start. A failure that runs no
    tests when the run in CTX was cancelled, or reached its deadline,
    before they start, as when either lands while verify waits for a
-   test-run slot."
+   test-run slot. In a capsule, tests cut to the run's deadline stop at
+   it, but the call can return after it: dag-executor's
+   `env-deadline/host-grace-ms` says by how much."
   [ctx timeout-ms run-tests]
   (let [time-left (run-control/time-left-ms ctx)]
     (cond
