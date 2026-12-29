@@ -124,6 +124,25 @@
   (testing "given a file path that starts with -, as the repository's URL, with protocol.file.allow always in global config → refused as an option"
     (is (= :fix/target-option (outcome [(entry "protocol.file.allow" "always" "global")] "-srv/r" :fetch)))))
 
+(deftest ^{:stratum 2} test-an-address-that-names-a-user-or-password-is-refused
+  (testing "given url rules that give an https address with a user, a token as the user, a user and password, an empty user or an empty user and password, or an ssh:// address with a password, empty or not, for a fetch or a push → refused, and neither the message nor the data holds the user or password"
+    (doseq [base ["https://us3r@github.com/" "https://ghp_x@github.com/" "https://us3r:pa55@github.com/" "https://@github.com/"
+                  "https://:@github.com/" "ssh://git:pa55@github.com/" "ssh://us3r:@github.com/"]
+            [variable direction] [["insteadof" :fetch] ["pushinsteadof" :push]]]
+      (let [listing [(entry (str "url." base "." variable) "https://github.com/")]
+            {:keys [message data]} (:error (sut/check rules/rules listing url direction))]
+        (is (= :fix/target-userinfo (:problem data)) (str base " " direction))
+        (is (not-any? #(str/includes? (pr-str [message data]) %) ["ghp_x" "us3r" "pa55" "git:"]) base))))
+  (testing "given an scp-like or ssh:// address with a user alone, a user holding a percent-encoded : in an scp-like address, or an @ in the path → the address"
+    (doseq [address ["git@github.com:o/r" "ssh://git@github.com/o/r" "u%3Ap@github.com:o/r"]]
+      (is (= address (outcome [(entry (str "url." address ".insteadof") url)] :fetch)) address))
+    (is (= "https://github.com/o/r@x" (outcome [] "https://github.com/o/r@x" :fetch))))
+  (testing "given an https address whose user holds a percent-encoded : or @ → refused as naming no host, the user not named"
+    (doseq [base ["https://us3r%3Apa55@github.com/" "https://us3r%40x@github.com/"]]
+      (let [{:keys [message data]} (:error (sut/check rules/rules [(entry (str "url." base ".insteadof") "https://github.com/")] url :fetch))]
+        (is (= :fix/target-no-host (:problem data)) base)
+        (is (not (str/includes? (pr-str [message data]) "us3r")) base)))))
+
 (deftest ^{:stratum 2} test-an-address-with-no-slash-is-refused
   (testing "given url rules that make https://git.example/repo.git the scp-like git.example:repo.git, for a fetch or a push → refused, the message naming git's remotes/ and branches/ files; given git.example:/repo.git → allowed"
     (let [repo-url "https://git.example/repo.git"]
