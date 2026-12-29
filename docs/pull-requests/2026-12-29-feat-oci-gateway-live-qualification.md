@@ -90,8 +90,9 @@ No runtime needs a different form, so `registry.edn` gains no override.
    1. `test-the-rollbacks-listing-removes-the-capsule-and-leaves-its-sidecar`: a capsule and a sidecar under one
       attempt label. The rollback's listing removes the capsule and leaves the sidecar. It uses the pinned Alpine
       3.19 base already in the store and never pulls.
-   2. `test-a-gateway-launch-whose-attach-fails-leaves-nothing`: it first checks this host's facts. A host that
-      does not qualify prints a `SKIP` line naming the test and the reason, and runs nothing. On a qualified host a
+   2. `test-a-gateway-launch-whose-attach-fails-leaves-nothing`: it first checks this host's facts. It returns
+      without asserting when `MINIFORGE_LIVE_GATEWAY` is not 1, and on a host whose facts do not qualify, where the
+      launch is refused before it creates anything. Its docstring names both cases. On a qualified host a
       gateway launch reads the live facts, starts the sidecar and creates the capsule, and its attach is then made
       to fail. The test requires `:egress/network-attach-failed` and the created capsule. No capsule,
       sidecar, network or record is left, and the result holds no credential value. It uses a visibly fake key

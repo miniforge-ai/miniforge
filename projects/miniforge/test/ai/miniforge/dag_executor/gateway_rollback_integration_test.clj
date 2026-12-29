@@ -21,9 +21,11 @@
    Alpine 3.19 base (`image`) local and never pulls. The second runs a
    gateway launch end to end in the minimal task image, so it builds that
    image and the gateway image when they are absent: it runs only with
-   MINIFORGE_LIVE_GATEWAY=1. Each
-   says when it skips, uses a visibly fake credential, sends no request,
-   and removes what it creates, under names of its own."
+   MINIFORGE_LIVE_GATEWAY=1, and returns without asserting when this
+   host's Podman facts do not qualify for isolated networks, since the
+   launch is then refused before it creates anything. Each uses a visibly
+   fake credential, sends no request, and removes what it creates, under
+   names of its own."
   (:require
    [ai.miniforge.dag-executor.protocols.executor :as proto]
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
@@ -90,17 +92,20 @@
         (finally
           (runtime "rm" "-f" "-t" "0" capsule sidecar))))))
 
-(deftest ^{:stratum 2 :integration true} test-a-gateway-launch-whose-attach-fails-leaves-nothing
+(deftest ^{:stratum 2
+           :integration true
+           :doc "A qualified live gateway launch whose attach fails leaves nothing.
+                 It returns without asserting in two cases: when
+                 MINIFORGE_LIVE_GATEWAY is not 1, because it builds the task
+                 and gateway images when they are absent; and when this
+                 host's Podman facts do not qualify for isolated networks,
+                 because the launch is then refused before it creates
+                 anything, so there is no attach to fail."}
+  test-a-gateway-launch-whose-attach-fails-leaves-nothing
   (let [qualified (delay (network/check-isolated podman (network/runtime-facts podman)))]
     (cond
-      (not= "1" (System/getenv "MINIFORGE_LIVE_GATEWAY"))
-      (println "SKIP test-a-gateway-launch-whose-attach-fails-leaves-nothing: set MINIFORGE_LIVE_GATEWAY=1;"
-               "it builds the task and gateway images when they are absent")
-
-      (not (result/ok? @qualified))
-      (println "SKIP test-a-gateway-launch-whose-attach-fails-leaves-nothing: this host's Podman does not qualify"
-               "for isolated networks:" (get-in @qualified [:error :message]))
-
+      (not= "1" (System/getenv "MINIFORGE_LIVE_GATEWAY")) nil
+      (not (result/ok? @qualified))                      nil
       :else
       (let [task-id (str (random-uuid))
             attempt (str (random-uuid))
