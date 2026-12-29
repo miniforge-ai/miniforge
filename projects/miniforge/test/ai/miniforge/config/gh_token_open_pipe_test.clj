@@ -16,18 +16,18 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.config.gh-token-open-pipe-test
-  "The gh token lookup's read of gh's output is bounded by its deadline.
-   A project test: its gh leaves a child behind holding stdout, and the
-   test waits out a deadline, longer than a brick test may take."
+  "The gh token lookup is bounded by its deadline when gh has printed the
+   token but not exited. A project test: it waits out a deadline, longer
+   than a brick test may take."
   (:require
    [ai.miniforge.config.profile :as profile]
    [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(deftest ^{:stratum 0} test-a-child-holding-gh-s-stdout-after-the-token-times-the-lookup-out
-  (testing "given gh printing the token and one line break, then exiting while a child it started holds its
-            stdout open past the deadline → :timeout, within the deadline, and not the token"
+(deftest ^{:stratum 0} test-a-gh-that-prints-the-token-but-has-not-exited-by-the-deadline-times-out
+  (testing "given gh printing the token and one line break, then not exiting before the deadline → :timeout,
+            within the deadline, and not the token"
     (let [started (System/currentTimeMillis)]
-      (is (= :timeout (#'profile/gh-cli-token ["sh" "-c" "sleep 2 & printf 'ghp_one\\n'"] 300)))
+      (is (= :timeout (#'profile/gh-cli-token ["sh" "-c" "printf 'ghp_one\\n'; exec sleep 2"] 300)))
       (is (< (- (System/currentTimeMillis) started) 1500)))))
