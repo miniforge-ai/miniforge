@@ -44,7 +44,9 @@ files.
    docstring says so, and a project test shows both cases.
 5. `fix-gpg-home` (new):
    1. `home`: the gpg home for an environment, as gpg finds it: GNUPGHOME when set and not empty, else `.gnupg` in
-      HOME. A leading `~/` is HOME; a relative home stays relative, as gpg takes it from the directory it runs in.
+      HOME. A leading `~/` is HOME; a relative home stays relative, as gpg takes it from the directory it runs in,
+      which for the fix loop's git is the worktree. `check` refuses a relative home, since `inside?` counts a
+      relative path as inside, so none is passed on.
       Nil when neither GNUPGHOME nor HOME is set and not empty, or a `~/` home has no HOME: gpg then takes the home
       from the password database, which the JVM's `user.home` need not match.
    2. `conf-paths`: the entries of the home named `common.conf`, or the `.conf` file of gpg, gpgsm, gpg-agent,
@@ -82,8 +84,8 @@ verifier, and the pinned options set `fetch.recurseSubmodules=false`, so no nest
       missing home outside and a linked `pubring.kbx` pass, the first giving its home. The refusal names the path from
       the worktree and not the file's content.
    3. `test-a-gpg-home-the-check-cannot-know-or-list-is-refused` (new): no GNUPGHOME and no HOME is refused as
-      `:no-home`; an execute-only home outside is refused as `:unlisted`, naming it. The second row is skipped when
-      the process runs as root, which can list the directory.
+      `:no-home`; an execute-only home outside is refused as `:unlisted`, naming it. The second row asserts nothing
+      when the process runs as root, which can list the directory, as the test's `:doc` says.
 4. `fix-gate-test`: the stubbed check takes the direction. For :local the gate runs the gpg home check on the clean
    environment, returns its refusal, and on success sets GNUPGHOME to the home it gives; for :fetch and :push it does
    not run it and sets no GNUPGHOME.

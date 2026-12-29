@@ -78,7 +78,9 @@
             (is (str/includes? msg ".gh"))
             (is (not (str/includes? msg "s3cr3t")))))))))
 
-(deftest ^{:stratum 1} test-a-gpg-home-the-check-cannot-know-or-list-is-refused
+(deftest ^{:stratum 1
+           :doc "The :unlisted row asserts nothing when the process runs as root, which can list an execute-only directory; the :no-home row runs as any user."}
+  test-a-gpg-home-the-check-cannot-know-or-list-is-refused
   (testing "given no GNUPGHOME and no HOME → refused as :no-home; given a home outside that this user cannot list (skipped when the process runs as root, which lists it) → refused as :unlisted, naming it"
     (with-dirs
       (fn [{:keys [at ctx]}]
