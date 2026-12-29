@@ -212,7 +212,24 @@
   (testing "given a local run → the flag sets no limit"
     (is (not (contains? (time-limit/with-run-time-limit
                           configured-workflow {:execution-mode :local :max-time-seconds 5400} start-ms)
-                        :run-time-limit)))))
+                        :run-time-limit))))
+  (testing "given a deadline already in opts and a flag that ends 30 s before it → the flag's"
+    (is (= {:time-limit-ms 30000 :deadline-ms (+ start-ms 30000)}
+           (:run-time-limit (time-limit/with-run-time-limit
+                              {:workflow/id :test}
+                              {:execution-mode :governed :max-time-seconds 30 :run-time-limit run-limit}
+                              start-ms))))))
+
+(deftest ^{:stratum 2} test-a-runs-limit-computed-again-is-the-first
+  (doseq [[setup workflow opts] [["--max-time" configured-workflow {:execution-mode :governed :max-time-seconds 5400}]
+                                 ["a workflow limit" configured-workflow {:execution-mode :governed}]
+                                 ["neither" {:workflow/id :test} {:execution-mode :governed}]]]
+    (testing (str "given " setup ", the limit computed again a second later, as the runner
+                   does after the CLI → the CLI's limit")
+      (let [first-opts (time-limit/with-run-time-limit workflow opts start-ms)]
+        (is (some? (:run-time-limit first-opts)))
+        (is (= (:run-time-limit first-opts)
+               (:run-time-limit (time-limit/with-run-time-limit workflow first-opts (+ start-ms 1000)))))))))
 
 (deftest ^{:stratum 2} test-a-run-limit-expires-at-its-deadline
   (is (false? (time-limit/expired? nil start-ms)) "no limit never expires")
