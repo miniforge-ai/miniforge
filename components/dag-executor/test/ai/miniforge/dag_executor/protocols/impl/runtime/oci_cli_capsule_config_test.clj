@@ -21,6 +21,7 @@
    locks the command runs with."
   (:require
    [ai.miniforge.dag-executor.protocols.executor :as proto]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli-test-support
     :refer [fake-token recorded-clone-url recorded-remote-executor]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.capsule-config :as cc]
@@ -281,28 +282,54 @@
       (is (= failed (cc/workspace-config-failure failed recorded-clone-url))))))
 
 (deftest ^{:stratum 2} test-a-stopped-listing-returns-the-stop-without-its-output
-  (testing "given a listing the call's deadline stopped → its exit code and :timed-out?, and none of its output"
+  (testing "given a listing the call's deadline stopped → its exit code and :timed-out?, the text
+            naming the stop as stderr, and none of its output"
     (let [r (cc/workspace-config-failure timed-out-listing recorded-clone-url)]
       (is (result/ok? r))
       (is (= runtime-process/timeout-exit-code (get-in r [:data :exit-code])))
       (is (true? (:timed-out? r)))
+      (is (= (messages/t :oci/workspace-config-listing-timed-out) (get-in r [:data :stderr])))
       (is (not (str/includes? (pr-str r) planted)))))
-  (testing "given an interrupted listing → its exit code, not a refusal, and none of its output"
+  (testing "given an interrupted listing → its exit code, not a refusal, the text naming the
+            interrupt as stderr, and none of its output"
     (let [r (cc/workspace-config-failure interrupted-listing recorded-clone-url)]
       (is (result/ok? r))
       (is (= runtime-process/interrupted-exit-code (get-in r [:data :exit-code])))
+      (is (= (messages/t :oci/workspace-config-listing-interrupted) (get-in r [:data :stderr])))
       (is (not (str/includes? (pr-str r) planted)))))
   (testing "given a stopped listing and no recorded clone URL → the stop"
     (is (true? (:timed-out? (cc/workspace-config-failure timed-out-listing nil))))))
 
 (deftest ^{:stratum 2} test-a-stopped-listing-stops-the-credentialed-command
-  (testing "given a listing the deadline or an interrupt stopped → execute! returns that stop, and only the listing ran"
-    (doseq [[label listing exit-code] [["timed out" timed-out-listing runtime-process/timeout-exit-code]
-                                       ["interrupted" interrupted-listing runtime-process/interrupted-exit-code]]]
+  (testing "given a listing the deadline or an interrupt stopped → execute! returns that stop with
+            the listing's text as stderr, and only the version read and the listing ran"
+    (doseq [[label listing exit-code k]
+            [["timed out" timed-out-listing runtime-process/timeout-exit-code
+              :oci/workspace-config-listing-timed-out]
+             ["interrupted" interrupted-listing runtime-process/interrupted-exit-code
+              :oci/workspace-config-listing-interrupted]]]
       (let [[r execs] (execute listing {:git-credentials? true})]
         (is (= exit-code (get-in r [:data :exit-code])) label)
         (is (= (:timed-out? listing) (:timed-out? r)) label)
+        (is (= (messages/t k) (get-in r [:data :stderr])) label)
         (is (= [cc/version-argv cc/listing-argv] (map first execs)) label)))))
+
+(deftest ^{:stratum 2} test-a-stopped-version-read-names-the-version-read-not-the-listing
+  (testing "given a version read the deadline or an interrupt stopped → execute! returns that stop
+            with the version read's text as stderr, never the listing's, none of its output, and
+            only the read ran"
+    (doseq [[label versioned k listing-k]
+            [["timed out" timed-out-listing :oci/git-version-read-timed-out
+              :oci/workspace-config-listing-timed-out]
+             ["interrupted" interrupted-listing :oci/git-version-read-interrupted
+              :oci/workspace-config-listing-interrupted]]]
+      (let [[r execs] (execute (listed cloned) {:git-credentials? true} versioned)]
+        (is (= (get-in versioned [:data :exit-code]) (get-in r [:data :exit-code])) label)
+        (is (= (:timed-out? versioned) (:timed-out? r)) label)
+        (is (= (messages/t k) (get-in r [:data :stderr])) label)
+        (is (not= (messages/t listing-k) (get-in r [:data :stderr])) label)
+        (is (not (str/includes? (pr-str r) planted)) label)
+        (is (= [cc/version-argv] (map first execs)) label)))))
 
 (deftest ^{:stratum 2} test-a-credentialed-command-runs-only-after-a-clean-workspace-config
   (let [hooked (listed (conj cloned ["local" "core.hookspath" planted]))]
