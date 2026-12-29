@@ -86,6 +86,9 @@
         ;; no pack it has no repository map.
         context-source (if (and governed? (nil? pack-ctx)) :capsule eligible)
         context-cause (when (and governed? (nil? pack-ctx)) (impl-context/no-pack-cause eligible built differences))
+        ;; A local run with no pack reads its files from disk, so why it has
+        ;; none is said only by this anomaly.
+        context-unbuilt (when (and (not governed?) (anomaly/anomaly? built)) built)
         existing-files (vec (impl-context/resolve-existing-files ctx pack-ctx worktree-path files-in-scope))
         ;; Thesium Codex blackboard pin (SPEC §7.4): pinned FIRST so the
         ;; worries render before the content they apply to.
@@ -156,7 +159,8 @@
      :codex-outcome codex-outcome
      :context-source context-source
      :context-cause context-cause
-     :context-differences differences}))
+     :context-differences differences
+     :context-unbuilt context-unbuilt}))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -395,11 +399,16 @@
         implementer-agent (agent/create-implementer {:logger logger})
         ;; Restores the count the workflow clears per attempt, so :budget :iterations binds.
         ctx (impl-context/with-prior-retry-state ctx)
-        {:keys [task rules-manifest codex-outcome context-source context-cause context-differences]}
+        {:keys [task rules-manifest codex-outcome context-source context-cause context-differences context-unbuilt]}
         (build-implement-task ctx)
         _ (when (and (= :capsule context-source) (not= :capsule (get ctx :execution/context-source)))
             (log/warn logger :implement :implement/context-from-capsule
                       (impl-context/no-pack-warning context-cause context-differences)))
+        ;; Each round builds the pack again, so each local round whose build fails says so.
+        _ (when context-unbuilt
+            (log/warn logger :implement :implement/context-pack-unbuilt
+                      {:message (:anomaly/message context-unbuilt)
+                       :implement/cause (get-in context-unbuilt [:anomaly/data :implement/cause])}))
         ;; Resolved once and carried: the artifact collector, the
         ;; :no-secrets gate and every later persistence boundary
         ;; measure the change from the same resume-aware base.

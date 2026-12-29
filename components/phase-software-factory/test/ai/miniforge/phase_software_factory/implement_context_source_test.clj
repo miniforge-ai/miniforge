@@ -189,8 +189,10 @@
 
 (deftest ^{:stratum 1} test-implement-records-and-reports-its-context-source
   (let [logged (atom [])
-        enter (fn [ctx]
+        unbuilt-logged (atom [])
+        enter (fn [ctx & {:keys [pack]}]
                 (with-redefs [impl-context/host-git (host-git-at host-sha)
+                              impl-context/build-context-pack (fn [_ _ _] pack)
                               phase/load-guidance-addendum (constantly nil)
                               agent/create-implementer (fn [_] {:type :mock-implementer})
                               agent/invoke (fn [_ _ _]
@@ -199,8 +201,10 @@
                                                               (response/success (:output implementer-result)
                                                                                 {:metrics (:metrics implementer-result)}))
                               log/warn (fn [_ _ event data]
-                                         (when (= :implement/context-from-capsule event)
-                                           (swap! logged conj data)))]
+                                         (case event
+                                           :implement/context-from-capsule (swap! logged conj data)
+                                           :implement/context-pack-unbuilt (swap! unbuilt-logged conj data)
+                                           nil))]
                   ((:enter (phase/get-phase-interceptor {:phase :implement}))
                    (assoc ctx :phase-config {:phase :implement}))))
         first-entry (enter (governed-ctx "/host/worktree" (capsule (atom []) task-a-sha "")))]
@@ -223,7 +227,18 @@
       (let [entry (enter (assoc (governed-ctx "/host/worktree" (capsule (atom []) task-a-sha ""))
                                 :execution/context-source :worktree))]
         (is (= 2 (count @logged)))
-        (is (= :capsule (:execution/context-source entry)))))))
+        (is (= :capsule (:execution/context-source entry)))))
+    (testing "given a local run whose pack cannot be built → a warning naming the cause, from the catalog, on
+              each round, since each round builds the pack again"
+      (let [unbuilt (with-redefs [repo-index/build-index (constantly nil)]
+                      (impl-context/build-context-pack "/host/worktree" ["src/a.clj"] nil))
+            local   (dissoc (governed-ctx "/host/worktree" (capsule (atom []) host-sha "")) :execution/mode)]
+        (enter local :pack unbuilt)
+        (is (= [{:message (:anomaly/message unbuilt) :implement/cause :scan-failed}] @unbuilt-logged))
+        (is (str/includes? (:message (first @unbuilt-logged)) "(scan-failed)"))
+        (enter local :pack unbuilt)
+        (is (= 2 (count @unbuilt-logged)))
+        (is (= 2 (count @logged)) "and no warning that the capsule is the source")))))
 
 (deftest ^{:stratum 1} test-a-status-gives-its-commit-only-when-clean
   (testing "given a clean status → its commit"
