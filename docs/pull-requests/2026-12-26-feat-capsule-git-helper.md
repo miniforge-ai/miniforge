@@ -117,7 +117,7 @@ version, so a helper running an older git is refused.
 | `executor/docker/Dockerfile.git-helper` (new) | The helper image: Alpine 3.25 by index digest; git, openssh-client-default and ca-certificates at pinned versions; gh 2.107.0 from a build stage that installs curl 8.24.0-r0 and checks the tarball's sha256; the label `ai.miniforge.sidecar=git-helper`. |
 | `runtime/images.edn` | The `:git-helper` entry, marked `:sidecar? true`; the comment says its Dockerfile's label names the entry's key. |
 | `runtime/images.clj` | `buildable-images`, every entry but `:default`; `task-runner-images` leaves out the sidecars. Stratum metadata, and the lookups read the catalog directly. |
-| `oci_cli/image.clj`, `oci_cli.clj` | The catalog of images built here is `buildable-images`, renamed from `task-runner-images`; the build, the never-pull lookups and `ensure-all-images!` read it. New `sidecar-repository-image`; `ensure-task-image!` refuses a sidecar's image as `:sidecar-image`. `ensure-image!`'s `:unknown-image-key` carries a catalog message, with the key and the catalog's keys as data. New `image-identity`, `identity-inspect-format` and `sidecar-image-refusal`; `image-config-digest` is replaced by `image-identity`, and `resolve-image-digest!` is renamed `resolve-image!` and returns `{:digest :sidecar}`; the acquire refuses an image with the sidecar label. `build-image!`'s `:build-failed` and `:dockerfile-not-found` carry catalog messages, their old maps as data. |
+| `oci_cli/image.clj`, `oci_cli.clj` | The catalog of images built here is `buildable-images`, renamed from `task-runner-images`; the build, the never-pull lookups and `ensure-all-images!` read it. New `sidecar-repository-image`; `ensure-task-image!` refuses a sidecar's image as `:sidecar-image`. `ensure-image!`'s `:unknown-image-key` carries a catalog message, with the key and the catalog's keys as data. New `image-identity`, `identity-inspect-format` (it names the inspect result's Go field `.ID` and reads the label inside `with .Labels`) and `sidecar-image-refusal`; `image-config-digest` is replaced by `image-identity`, and `resolve-image-digest!` is renamed `resolve-image!` and returns `{:digest :sidecar}`; the acquire refuses an image with the sidecar label. `build-image!`'s `:build-failed` and `:dockerfile-not-found` carry catalog messages, their old maps as data. |
 | `oci_cli/container.clj` | New `helper-attempt-label`; `remove-attempt-containers` takes a label, `attempt-label` by default. |
 | `executor.clj` | `task-runner-images` is `images/task-runner-images`. Behavior change: `prepare-docker-executor!` refuses an `:image-type` outside that list as `:unknown-image-key`, also with a custom `:image` or `:ensure-image? false`, where it used to return an executor; the default `:minimal` is in the list. Its message is a catalog message naming the key and the task images. |
 | `runtime/registry.edn` | Podman's `:private-pid` (`--pid=private`), `:no-implicit-tmpfs` (`--read-only-tmpfs=false`) and `:default-mounts-mask` (`--tmpfs /run/secrets:ro,nosuid,nodev,noexec,size=1k`) run options. |
@@ -152,25 +152,26 @@ version, so a helper running an older git is refused.
 
 ### Size
 
-The PR has 1704 reportable lines against main cd8382c035, over the 600
+The PR has 1716 reportable lines against main cd8382c035, over the 600
 budget. It had 963 before the second review, which added 267, 1230
 before the third, which added 353: 105 in source, 245 in tests and 3
 in the Dockerfile, 1583 before the fourth, which added 94: 33 in
-source and 61 in tests, and 1677 before the fifth, which added 27: 29
-in tests, less 2 in source. Of the third review's test lines, 129 are in
+source and 61 in tests, 1677 before the fifth, which added 27: 29
+in tests, less 2 in source, and 1704 before the identity template's
+fix, which added 12: 6 in source and 6 in tests. Of the third review's test lines, 129 are in
 `oci_cli_test.clj` and `oci_cli_test_support.clj`, most of them a move:
 the two `with-acquisition-timeout` tests go up to stratum 0 and
 `cancel-once-started` to the support file, and each moved line counts
 once removed and once added.
 
-1. Source, 661: `git_helper.clj` 306, `image.clj` 129 (the catalog
+1. Source, 667: `git_helper.clj` 306, `image.clj` 135 (the catalog
    rename, the sidecar refusal and label, and the build messages),
    `git_helper_settings.clj` 74, `git_version.clj` 39, `container.clj`
    37, `images.clj` 33, `oci_cli.clj` 22, `executor.clj` 19 and
    `launch.clj` 2.
-2. Tests, 986: `oci_cli_git_helper_test.clj` 479,
+2. Tests, 992: `oci_cli_git_helper_test.clj` 479,
    `git_helper_image_integration_test.clj` 135, `oci_cli_test.clj` 116,
-   `oci_cli_image_test.clj` 94, `git_helper_runtime_version_test.clj`
+   `oci_cli_image_test.clj` 100, `git_helper_runtime_version_test.clj`
    56, `executor_image_type_test.clj` 36,
    `oci_cli_security_gate_test.clj` 30, `oci_cli_test_support.clj` 20,
    `images_test.clj` 12, `dockerfile_pins_test.clj` 4,
@@ -181,7 +182,7 @@ The helper's launch and its image are one change: the integration test
 launches the built image through `launch!` and removes it through
 `remove!`, so neither is checked without the other.
 
-MINIFORGE_PR_BUDGET_OVERRIDE: the helper and its image are one change; 986 of the 1704 lines are tests.
+MINIFORGE_PR_BUDGET_OVERRIDE: the helper and its image are one change; 992 of the 1716 lines are tests.
 
 ### First review
 
@@ -266,6 +267,19 @@ MINIFORGE_PR_BUDGET_OVERRIDE: the helper and its image are one change; 986 of th
    the merge of main cd8382c035), and throws the interrupt with the flag
    set, so `prepare-image!`'s own catch of the interrupt is removed.
 
+### The identity template on Docker
+
+CI's `executor-test` failed on 25d27452ce: every acquire of a
+digest-pinned image was refused as having no local digest. The template
+that reads an image's id and sidecar label named the JSON key `.Id`. The
+Docker CLI runs an inspect template on its typed result first, whose Go
+field is `ID`, and when that fails runs it on the inspect JSON with
+missing keys as errors. The JSON of an image with no labels has no
+`Labels` key, so the inspect failed. The template now names `.ID` and
+reads the label inside `with .Labels`; Podman accepts both forms. No
+test here runs Go templates on Docker: CI's `executor-test`, whose
+`docker-executor-*` tests acquire a pinned image on Docker, covers it.
+
 ### Merge with main
 
 The merge of main 05087880ab took main's cljfmt layout in the acquire
@@ -332,7 +346,9 @@ Run with a temporary `MINIFORGE_HOME` and a CI-like git config
    no image; a task image's key is ensured. In `oci-cli-image-test`:
    `ensure-task-image!` refuses the helper's image by its tag, another
    tag and a digest, present or not, with no runtime call;
-   `image-identity` reads the digest and the sidecar label; a failed
+   `image-identity` reads the digest and the sidecar label; the
+   identity template names `.ID` and reads the label inside
+   `with .Labels`; a failed
    build and a missing Dockerfile carry their messages. In
    `oci-cli-security-gate-test`: an image with the sidecar label, under
    a name that is not a sidecar's, is refused as `:sidecar-image` with
@@ -450,6 +466,19 @@ review's fix; the commit after it changes only this doc:
    `with-acquisition-timeout`, 1 failure.
 4. clj-kondo: 0 errors, 0 warnings on the changed files. stratum-lint
    passes.
+
+On 8e32967353, with the identity template's fix:
+
+1. Items 1 to 5: 263 tests over the same 16 namespaces, 1561
+   assertions, 0 failures, 0 errors; `oci-cli-image-test` has 24, and
+   the other counts are as above. Item 5 passed in 14.2 s.
+2. `executor-test`'s `docker-executor-*` tests need Docker, which this
+   host does not run, so they did not run here; CI runs them.
+3. On Podman 5.8.3 the template prints the helper image's id and
+   `git-helper`, and alpine's id and an empty line.
+4. Nine mutants, each caught and restored: the seven above, with the
+   same counts; the template naming `.Id`, 2 failures; the label read
+   without `with .Labels`, 1 failure.
 
 On the first pushed head, a8fc8ffb72, the image was built with
 `podman build --pull=never` on Podman 5.8.3, linux/arm64. Its ID was
