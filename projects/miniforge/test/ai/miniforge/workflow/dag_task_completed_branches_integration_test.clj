@@ -26,6 +26,7 @@
    [ai.miniforge.workflow-resume.interface :as workflow-resume]
    [ai.miniforge.workflow.context :as context]
    [ai.miniforge.workflow.dag-loop :as dag-loop]
+   [ai.miniforge.workflow.dag-resilience :as resilience]
    [ai.miniforge.workflow.dag-sub-workflow :as sub]
    [ai.miniforge.workflow.dag-task-execution :as task-execution]
    [ai.miniforge.workflow.execution-dag :as execution-dag]
@@ -43,6 +44,23 @@
   [task-id extra]
   (task-execution/workflow-result->dag-result
    task-id (name task-id) (merge {:success? true :artifact {:artifact/id (name task-id)} :metrics {}} extra)))
+
+(deftest ^{:stratum 0 :integration true} test-a-resume-from-a-written-pause-gives-uuid-task-ids
+  (testing "given a written :dag/paused event whose completed tasks have
+            UUID ids and a checkpoint without completed ids → the resume
+            gives those ids as UUIDs"
+    (fs/with-temp-dir [dir {:prefix "mf-task-completed-"}]
+      (let [stream (es/create-event-stream {:sinks [(file-sink/file-sink {:base-dir (str dir)})]})
+            wf-id  (random-uuid)
+            a      (random-uuid)]
+        (resilience/emit-dag-paused! stream wf-id [a :k] :rate-limit)
+        (is (:ok? (es/drain! stream)))
+        (is (= #{a :k}
+               (:completed-dag-tasks
+                (with-redefs [checkpoints/run-checkpoint-root (constantly nil)
+                              checkpoints/read-checkpoint-manifest (constantly nil)
+                              checkpoints/load-checkpoint-data (fn [& _] {:machine-snapshot {}})]
+                  (workflow-resume/reconstruct-context (str dir) (str wf-id))))))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -97,6 +115,42 @@
                                        (dag/ok {:task-id (:task/id task-def) :status :implemented})))
           (is (= #{a} (:completed-dag-tasks reconstructed)))
           (is (= "task/env-a" (:branch @seen))))))))
+
+(deftest ^{:stratum 1 :integration true} test-a-resume-from-uuid-file-events-alone-skips-the-finished-tasks
+  (testing "given file events of finished tasks with UUID ids and a
+            checkpoint without completed ids → the resume's DAG runs only
+            the dependent, which gets its parent's written branch"
+    (fs/with-temp-dir [dir {:prefix "mf-task-completed-"}]
+      (let [stream (es/create-event-stream {:sinks [(file-sink/file-sink {:base-dir (str dir)})]})
+            wf-id  (random-uuid)
+            a      (random-uuid)
+            c      (random-uuid)
+            ran    (atom [])]
+        (dag-loop/emit-completed-checkpoints!
+         [a] {a (task-execution/workflow-result->dag-result
+                 a "a" {:success? true :artifact {:artifact/id "a"} :metrics {}
+                        :task-branch "task/env-a" :task-commit-sha sha})}
+         stream wf-id)
+        (is (:ok? (es/drain! stream)))
+        (let [reconstructed (with-redefs [checkpoints/run-checkpoint-root (constantly nil)
+                                          checkpoints/read-checkpoint-manifest (constantly nil)
+                                          checkpoints/load-checkpoint-data
+                                          (fn [& _] {:machine-snapshot {}})]
+                              (workflow-resume/reconstruct-context (str dir) (str wf-id)))
+              run (context/create-context {:workflow/id :resumed :workflow/version "1.0.0"
+                                           :workflow/pipeline [{:phase :plan}]}
+                                          {:task "Test"}
+                                          {:execution-mode :local :branch "main" :repo-path "."
+                                           :pre-completed-dag-tasks (:completed-dag-tasks reconstructed)
+                                           :pre-completed-dag-branches (:completed-dag-branches reconstructed)})]
+          (dag-loop/execute-dag-loop {a {:task/id a :task/description "a" :task/deps []}
+                                      c {:task/id c :task/description "c" :task/deps [a]}}
+                                     (#'execution-dag/dag-context run) (log/create-logger {:min-level :error})
+                                     (fn [task-def ctx]
+                                       (swap! ran conj [(:task/id task-def) (:branch (sub/task-sub-opts ctx task-def))])
+                                       (dag/ok {:task-id (:task/id task-def) :status :implemented})))
+          (is (= #{a} (:completed-dag-tasks reconstructed)))
+          (is (= [[c "task/env-a"]] @ran)))))))
 
 (comment
   (clojure.test/run-tests 'ai.miniforge.workflow.dag-task-completed-branches-integration-test))

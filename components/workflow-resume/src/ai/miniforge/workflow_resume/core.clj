@@ -60,10 +60,13 @@
   (true? (:dag-paused? reconstructed)))
 
 (defn ^{:stratum 0} extract-completed-dag-tasks
+  "The ids of the tasks the `:dag/task-completed` events name, in the form
+   the DAG keys its tasks by (`normalize-task-id`): a file event holds a
+   UUID id as a string."
   [events]
   (->> events
        (filter #(= :dag/task-completed (:event/type %)))
-       (map :dag/task-id)
+       (map (comp workflow-checkpoints/normalize-task-id :dag/task-id))
        set))
 
 (defn ^{:stratum 0} extract-completed-dag-artifacts
@@ -121,11 +124,13 @@
        vec))
 
 (defn ^{:stratum 0} extract-dag-pause-info
+  "The last `:dag/paused` event's completed task ids, in the form the DAG
+   keys its tasks by (`normalize-task-id`), and its reason."
   [events]
   (when-let [pause-event (->> events
                               (filter #(= :dag/paused (:event/type %)))
                               last)]
-    {:completed-task-ids (set (:dag/completed-task-ids pause-event))
+    {:completed-task-ids (set (map workflow-checkpoints/normalize-task-id (:dag/completed-task-ids pause-event)))
      :pause-reason (:dag/pause-reason pause-event)}))
 
 (def ^{:stratum 0} completed-outcomes
