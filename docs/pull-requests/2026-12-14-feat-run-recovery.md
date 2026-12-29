@@ -45,9 +45,11 @@ send the other ninety a second time.
    2. `outcomes-by-record` joins the outcomes of both runs (`recovery/outcomes-after`) and puts the earlier run's id
       in the new run, under `:pipeline-run/recovers`.
    3. `failure` fails a run whose outcomes show too few deliveries at some publish stage. That happens when a spawn
-      function asked for the stage in the earlier run only. Under `:require-complete` it also fails a run that keeps
-      a record no stage finished with, one the source no longer returns. Under `:allow-partial` that record makes
-      the run `:partial`.
+      function asked for the stage in the earlier run only. It also happens when a stage that writes its whole
+      target wrote over what the earlier run delivered and its sink did not confirm the write. The message names
+      the stages and says that records are not delivered there, or not known to be; it does not say why. Under
+      `:require-complete` it also fails a run that keeps a record no stage finished with, one the source no longer
+      returns. Under `:allow-partial` that record makes the run `:partial`.
    4. `failure` also asks `recovery/kept-from` about a publish stage of the earlier run that this run does not
       have. Such a stage cannot refuse to publish beside a rejection. So under `:require-complete` the run fails
       when a rejection may have kept its record from that stage, and names the stage.
