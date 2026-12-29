@@ -145,6 +145,12 @@
   (skip-remaining-tasks! run-atom)
   (ended progress true))
 
+(defn ^{:stratum 1} halt
+  "End a run whose `progress` has :halted, the anomaly that its journal gave:
+   return what `finish` does, as a failed run. Its tasks stay as they are."
+  [progress]
+  (ended progress true))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} inputs

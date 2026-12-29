@@ -91,7 +91,10 @@
           (is (= [false ["read-ledger"]] [(:passed? result) (mapv :token (:errors result))])))
         (finally (fs/delete-tree dir))))))
 
-(deftest ^{:stratum 0} test-a-file-read-tells-an-answer-from-a-lookup-that-fails
+(deftest ^{:stratum 0
+           :doc "Its rows of a directory the reader cannot search run only where this process cannot search a directory with mode
+                 ---------; as root it can, and the test then asserts only the other rows."}
+  test-a-file-read-tells-an-answer-from-a-lookup-that-fails
   (let [dir    (temp-git-repo {"a.clj" "(ns a)\n" "locked/f.clj" "(ns f)\n"})
         link!  (fn [link target] (fs/create-sym-link (fs/path dir link) (fs/path target)))
         locked (fs/path dir "locked")
@@ -109,9 +112,7 @@
           (doseq [path ["dangling" "loop-a" "dangling/x.clj"]]
             (is (= [nil #{[:exited 4]}] (read-path ctx path)) path))))
       (fs/set-posix-file-permissions locked "---------")
-      (if (fs/executable? locked)
-        (println "SKIPPED test-a-file-read-tells-an-answer-from-a-lookup-that-fails, unsearchable rows:"
-                 "this process can search a directory with mode ---------, as root can")
+      (when-not (fs/executable? locked)
         (doseq [ctx [{:execution/worktree-path dir} (capsule-ctx dir)]]
           (testing "given a file or a missing name under a directory the reader cannot search, a link to one, or a path through a link to that directory → nil, noted as exit 4"
             (doseq [path ["locked/f.clj" "locked/missing.clj" "link-locked" "ldir/f.clj"]]
@@ -120,7 +121,10 @@
         (fs/set-posix-file-permissions locked "rwxr-xr-x")
         (fs/delete-tree dir)))))
 
-(deftest ^{:stratum 0} test-a-producer-whose-lookup-fails-denies-as-unfinished
+(deftest ^{:stratum 0
+           :doc "It runs only where this process cannot search a directory with mode ---------; as root it can, and
+                 the test then asserts nothing."}
+  test-a-producer-whose-lookup-fails-denies-as-unfinished
   (let [producer "(ns producer)\n(defn read-ledger [] {:skipped 0})\n"
         dir      (temp-git-repo {"src/producer.clj" producer
                                  "src/report.clj"   "(ns report (:require [producer :as p]))\n(defn n [] (p/read-ledger))\n"})
@@ -131,9 +135,7 @@
       (fs/delete (fs/path dir "src/producer.clj"))
       (fs/create-sym-link (fs/path dir "src/producer.clj") (fs/path locked "producer.clj"))
       (fs/set-posix-file-permissions locked "---------")
-      (if (fs/executable? locked)
-        (println "SKIPPED test-a-producer-whose-lookup-fails-denies-as-unfinished:"
-                 "this process can search a directory with mode ---------, as root can")
+      (when-not (fs/executable? locked)
         (testing "given the only changed file, a producer, made a link to an unchanged copy under a directory the reader cannot search → denied with the unfinished error, not skipped"
           (let [r ((:check (registry/get-gate :stale-references)) {} {:execution/worktree-path dir})]
             (is (false? (:passed? r)))
