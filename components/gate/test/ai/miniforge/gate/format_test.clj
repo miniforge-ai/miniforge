@@ -235,9 +235,9 @@
   (let [[dir base] (attempt (config-edn rewrite))
         ctx        (assoc (host-ctx dir) :execution/git-env (failing-find-env))
         result     (check dir base ctx)]
-    (testing "given a find that fails → denied, with nothing rewritten"
+    (testing "given a find that fails → denied as a failed read, with nothing rewritten"
       (is (false? (:passed? result)))
-      (is (= :format-unlisted-changes (-> result :errors first :type)))
+      (is (= :format-git-unfinished (-> result :errors first :type)))
       (is (= "(ns a)  \n" (contents dir "src/a.clj"))))))
 
 (deftest ^{:stratum 2} test-a-formatter-a-signal-ended-never-finished
