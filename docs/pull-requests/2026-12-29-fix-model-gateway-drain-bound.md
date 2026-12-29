@@ -34,8 +34,8 @@ technical ceiling, not a product setting.
 
 6. `projects/data-foundry`, `projects/miniforge-core` and `projects/miniforge-tui` list `model-gateway`: their
    `dag-executor` now requires its interface. The lines are the ones #3575 adds.
-
-No component gains a dependency: `dag-executor`'s deps.edn already lists `model-gateway`, and `llm` is unchanged.
+7. `components/dag-executor/deps.edn` lists `model-gateway`, which `oci-cli/gateway` now requires, so the component
+   loads through its own declared dependencies. The line is the one #3575 adds. `llm` is unchanged.
 
 ## Testing Plan
 
@@ -57,6 +57,8 @@ No component gains a dependency: `dag-executor`'s deps.edn already lists `model-
    `gateway_config_integration_test`: 2 tests, 12 assertions, 0 failures.
 5. Lint on every changed file: cljfmt, clj-kondo with 0 errors and 0 warnings, stratum lint with no rewrite, and
    markdownlint.
+6. From `components/dag-executor`, `clojure -M` requiring `oci-cli.gateway` through the component's own deps.edn
+   fails without change 7, unable to locate `ai/miniforge/model_gateway/interface`, and loads with it.
 
 ## Deployment Plan
 
