@@ -159,12 +159,15 @@
     (git! (file "stuck") "config" "include.path" "fifo")
     (serve! (file "stuck"))
     (with-redefs-fn {#'git-dirs/git-deadline-ms 300}
-      #(let [write   (future (context-write "src/a.clj"))
-             in-time (deref write 5000 ::late)]
-         ;; A git with no deadline still waits on the FIFO: free it, so the test ends either way.
-         (release-fifo! (file "stuck" ".git" "fifo") write)
-         (is (not= ::late in-time) "within 5 s of a 300 ms deadline")
-         (is (refused? in-time)))))
+      #(let [write (future (context-write "src/a.clj"))]
+         (try
+           (let [in-time (deref write 5000 ::late)]
+             ;; A git with no deadline still waits on the FIFO: free it, so the test ends either way.
+             (release-fifo! (file "stuck" ".git" "fifo") write)
+             (is (not= ::late in-time) "within 5 s of a 300 ms deadline")
+             (is (refused? in-time)))
+           ;; If the FIFO tries run out, interrupt the write, so git-lines kills its git.
+           (finally (future-cancel write))))))
   (testing "given a .git that is a link to nothing → every write is refused"
     (.mkdirs (file "dangling"))
     (Files/createSymbolicLink (.toPath (file "dangling" ".git")) (.toPath (io/file "metadata")) (no-attributes))

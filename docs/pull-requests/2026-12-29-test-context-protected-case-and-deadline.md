@@ -48,6 +48,8 @@ read, and a dangling link out of the worktree.
       result to come in that time. The deadline is 300 ms, and the write runs one git command.
    2. Then `release-fifo!` frees the FIFO the config includes, so a write still waiting on git ends. Only then do
       the assertions run, so a late write fails them instead of leaving its git waiting.
+   3. A `finally` cancels the future. If `release-fifo!`'s tries run out with the write still waiting, that
+      interrupts it, and `git-lines` kills its git on the way out.
 3. `release-fifo!`, new in `context_protected_fixtures.clj`: while the future is not done, at most 20 times, it
    opens the FIFO for reading and writing, waits up to 200 ms for the future, closes the FIFO, and waits up to
    1000 ms more. Opening a FIFO for both does not block. A git blocked opening it for reading then goes on and
