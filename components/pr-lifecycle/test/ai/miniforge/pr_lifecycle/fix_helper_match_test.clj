@@ -64,13 +64,16 @@
     (str base "/" exec) 40))
 
 (deftest ^{:stratum 0} test-exempt-and-unregistered-keys-are-not-judged
-  (testing "given registry keys that are pinned, expanded or never read, and keys outside the registry → not judged; given registry keys with no exemption → judged"
+  (testing "given registry keys that are pinned, expanded or never read, and keys outside the registry → not judged; given registry keys with no exemption, also with a carriage return, U+0085, U+2028 or U+2029 in a subsection → judged, and a credential helper key with one is a credential helper key"
     (doseq [k ["core.hookspath" "include.path" "includeif.onbranch:main.path" "alias.st" "sendemail.tocmd"
                "user.name" "core.autocrlf" "my.credential.helper.y"]]
       (is (not (sut/judged? rules/rules dag/command-config-keys k)) k))
     (doseq [k ["core.pager" "core.sshcommand" "hook.pre.command" "credential.helper" "filter.x.clean"
-               "diff.external" "merge.x.driver" "remote.origin.uploadpack"]]
-      (is (sut/judged? rules/rules dag/command-config-keys k) k))))
+               "diff.external" "merge.x.driver" "remote.origin.uploadpack"
+               "filter.x\ry.clean" "filter.x\u0085y.clean" "filter.x\u2028y.clean" "filter.x\u2029y.clean"]]
+      (is (sut/judged? rules/rules dag/command-config-keys k) (pr-str k)))
+    (doseq [c ["\r" "\u0085" "\u2028" "\u2029"]]
+      (is (sut/credential-key? rules/rules (str "credential.https://x" c "y.helper")) (pr-str c)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

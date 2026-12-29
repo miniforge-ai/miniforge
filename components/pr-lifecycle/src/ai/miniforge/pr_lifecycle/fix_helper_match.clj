@@ -35,14 +35,17 @@
   "git-credential-")
 
 (defn ^{:stratum 0} matches?
-  "True when key `k` matches one of `regexes` whole."
+  "True when key `k` matches one of `regexes` whole, `.` matching any
+   character, a line terminator included: git takes a subsection name
+   holding a carriage return, U+0085, U+2028 or U+2029."
   [regexes k]
-  (boolean (some #(re-matches (re-pattern %) k) regexes)))
+  (boolean (some #(re-matches (re-pattern (str "(?s)" %)) k) regexes)))
 
 (defn ^{:stratum 0} credential-key?
-  "True when key `k` is a credential helper key of `rules`."
+  "True when key `k` is a credential helper key of `rules`, `.` matching
+   any character, as in `matches?`."
   [rules k]
-  (boolean (re-matches (re-pattern (:fix-helpers/credential-helper-key rules)) k)))
+  (boolean (re-matches (re-pattern (str "(?s)" (:fix-helpers/credential-helper-key rules))) k)))
 
 (defn ^{:stratum 0} entry-text
   "`prefix` and program word `word`, then each of `args` after one space."
