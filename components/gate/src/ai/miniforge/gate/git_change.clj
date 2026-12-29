@@ -510,10 +510,11 @@
    PATH's blob at BASE (against nothing when there is no base blob), or
    nil when git cannot diff them. Both versions are written under DIR as
    NAME and NAME-base and diffed on the host, with CTX's
-   :execution/git-env when it has one."
+   :execution/git-env when it has one, under CTX's watch (`watch-only`):
+   a diff that gives no answer is noted as `run` notes one."
   [ctx base path text dir name]
   (let [shown (base-text ctx base path)
         old   (if shown (doto (io/file dir (str name "-base")) (spit shown)) (io/file "/dev/null"))
         new   (doto (io/file dir name) (spit text))]
-    (run (select-keys ctx [:execution/git-env])
+    (run (merge (watch-only ctx) (select-keys ctx [:execution/git-env]))
          (git-argv "diff" "--no-index" "-U0" "--" (str old) (str new)) #{0 1})))

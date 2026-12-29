@@ -20,9 +20,12 @@
    failed in turn through the executor: the gate as registered denies as
    unfinished, and `gate/outgoing-secrets`, which runs the check directly
    before a commit or push, finds the worktree uninspectable. Neither
-   passes. A failed removal of the scratch index changes neither."
-  (:require [ai.miniforge.gate.git-fixtures :refer [capsule-ctx head-of temp-git-repo]]
+   passes. A failed removal of the scratch index changes neither. A
+   failed diff of the artifact's own version against its base denies the
+   gate as unfinished."
+  (:require [ai.miniforge.gate.git-fixtures :refer [capsule-ctx ended git-failed head-of temp-git-repo]]
             [ai.miniforge.gate.interface :as gate]
+            [ai.miniforge.subprocess.interface :as subprocess]
             [babashka.fs :as fs]
             [clojure.java.shell :as shell]
             [clojure.string :as str]
@@ -47,6 +50,15 @@
                 {:ok? true :data {:exit-code 128 :stdout ""}}
                 (real executor env-id cmd opts))))))
 
+(defn- ^{:stratum 0} diff-answered-by
+  "REAL, `subprocess/run-bounded`, with the artifact version's diff
+   (`git diff --no-index`) answered by ENDING instead of run."
+  [real ending]
+  (fn [argv opts]
+    (if (some #{"--no-index"} argv)
+      ending
+      (real argv opts))))
+
 (defn- ^{:stratum 0} types
   "[the registered gate's error types, outgoing-secrets' error types] on CTX."
   [ctx]
@@ -69,6 +81,24 @@
         (doseq [text reads]
           (testing (str "given the read holding " text " exiting 128 → the gate denies as unfinished, outgoing-secrets as uninspectable")
             (is (= [[:no-secrets-git-unfinished] [:worktree-uninspectable]] (types (failing ctx text))) text))))
+      (finally (fs/delete-tree dir)))))
+
+(deftest ^{:stratum 1} test-a-failed-artifact-diff-denies-as-unfinished
+  (let [dir      (temp-git-repo {"a.py" "x = 1\n"})
+        base     (head-of dir)
+        artifact {:code/files [{:path "a.py" :content "x = 4\n"}]}
+        real     subprocess/run-bounded
+        verdict  (fn [ctx run-bounded]
+                   (with-redefs [subprocess/run-bounded run-bounded]
+                     (mapv :type (:errors (gate/check-gate :no-secrets artifact ctx)))))]
+    (try
+      (doseq [ctx [{:execution/worktree-path dir} (capsule-ctx dir)]]
+        (let [ctx (assoc ctx :execution/task-base-refs [base])]
+          (testing "given the artifact's version diffed against its base → passes"
+            (is (= [] (verdict ctx real))))
+          (testing "given that diff exiting 128 or timing out → denied as unfinished"
+            (doseq [ending [git-failed (ended :timed-out)]]
+              (is (= [:no-secrets-git-unfinished] (verdict ctx (diff-answered-by real ending))) (pr-str ending))))))
       (finally (fs/delete-tree dir)))))
 
 ;------------------------------------------------------------------------------ Rich Comment
