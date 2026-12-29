@@ -53,7 +53,10 @@ it into them.
    its network.
 4. Its git must be 2.56 or later (`git-version/floors` :bundle-fsck),
    the git its image pins, or `launch!` removes the helper and fails
-   (`:git-helper/git-too-old`).
+   (`:git-helper/git-too-old`). A `git --version` stopped at its
+   deadline fails as `:timeout`, and one that fails, exits other than 0
+   or prints no version as `:git-helper/version-check-failed`, naming
+   the exit and what it printed.
 5. `start!` removes what it made once, out of reach of an interrupt,
    unless every step passed with no interrupt pending. A failure is
    returned, a throw rethrown, and an interrupt, one that came during
@@ -64,8 +67,9 @@ it into them.
    which throws an Error or interrupt first). A throw that is neither,
    with an interrupt pending after the removal, is thrown as
    `InterruptedException` with that throw suppressed on it. An Error or
-   an interrupt the removal throws after a returned failure ends the
-   launch; an interrupt is thrown with this thread's flag set
+   an interrupt the removal throws after a returned failure, itself or
+   as another exception's cause, ends the launch: that Error or
+   interrupt is thrown, an interrupt with this thread's flag set
    (`cleanup/propagate!`). Any other throw of the removal is reported in
    the failure's data.
 6. Before the helper starts, `launch!` builds its image when it is
@@ -113,7 +117,7 @@ version, so a helper running an older git is refused.
 | File | Change |
 |------|--------|
 | `oci_cli/git_helper.clj` (new) | `helper-for`, `run-argv` (the runtime's `:no-pull` flag is one argument), `interrupted`, `version-refusal`, `gate-refusal`, `capped`, `now-ms`, `remove!`, `removal-problem`, `prepare-image!`, `start!`, `launch!`. Signature: `(launch! descriptor capsule-name attempt deadline-ms packaged)`, where `deadline-ms` is an epoch millisecond or nil, and `(start! descriptor settings helper digest deadline-ms)`. |
-| `oci_cli/git_helper_settings.clj` (new) | `default-settings`, `Settings` (`:image-key` an enum of the `:sidecar?` keys of `images.edn`), `Packaged`, `settings`, `tmpfs-options`. |
+| `oci_cli/git_helper_settings.clj` (new) | `default-settings`, `Settings` (`:image-key` an enum of the `:sidecar?` keys of `images.edn`; `:cpus` above 0), `Packaged`, `settings`, `tmpfs-options`. |
 | `config/dag-executor/runtime/git-helper.edn` (new) | The packaged settings, `:prepare-timeout-ms` among them. |
 | `executor/docker/Dockerfile.git-helper` (new) | The helper image: Alpine 3.25 by index digest; git, openssh-client-default and ca-certificates at pinned versions; gh 2.107.0 from a build stage that installs curl 8.24.0-r0 and checks the tarball's sha256; the label `ai.miniforge.sidecar=git-helper`. |
 | `runtime/images.edn` | The `:git-helper` entry, marked `:sidecar? true`; the comment says its Dockerfile's label names the entry's key. |
@@ -124,7 +128,7 @@ version, so a helper running an older git is refused.
 | `runtime/registry.edn` | Podman's `:private-pid` (`--pid=private`), `:no-implicit-tmpfs` (`--read-only-tmpfs=false`) and `:default-mounts-mask` (`--tmpfs /run/secrets:ro,nosuid,nodev,noexec,size=1k`) run options. |
 | `oci_cli/git_version.clj` | The `:bundle-fsck` floor, 2.56, the image's git; `version` and `at-least?`; `below?` reads `version`. |
 | `oci_cli/launch.clj` | `keep-alive-command` is public: the helper stops by the deadline `launch!` is given. |
-| `runtime/messages/en-US.edn` | Sixteen messages: the helper's refusals, settings that are not a map, an interrupted launch, a removal that does not finish, the image preparation's timeout, a deadline passed before the start or before the git check, an image without its label, an unknown image key, a sidecar's image used as a task's, and a failed build or a missing Dockerfile. |
+| `runtime/messages/en-US.edn` | Eighteen messages: the helper's refusals, settings that are not a map, an interrupted launch, a removal that does not finish, the image preparation's timeout, a deadline passed before the start or before the git check, a git check stopped at its deadline or printing no version, an image without its label, an unknown image key, a sidecar's image used as a task's, and a failed build or a missing Dockerfile. |
 | `oci_cli_git_helper_test.clj` (new) | The helper's unit tests. |
 | `git_helper_runtime_version_test.clj` (new, project) | The runtime qualification check against a stand-in CLI, which starts a process per call. |
 | `git_helper_image_integration_test.clj` (new, project) | On Podman, the helper launched from the built image: its confinement, its mount table, its packages, its git refusing crafted bundles, and its removal. |
@@ -153,7 +157,7 @@ version, so a helper running an older git is refused.
 
 ### Size
 
-The PR has 1702 reportable lines against main d1bab827c0, over the 600
+The PR has 1751 reportable lines against main d1bab827c0, over the 600
 budget. It had 963 before the second review, which added 267, 1230
 before the third, which added 353: 105 in source, 245 in tests and 3
 in the Dockerfile, 1583 before the fourth, which added 94: 33 in
@@ -162,21 +166,22 @@ in tests, less 2 in source, 1704 before the identity template's
 fix, which added 12: 6 in source and 6 in tests, and 1716 before the
 merge of main 30189e0da5, which took 14 away: main's own change to
 `images.clj` now matches 15 of this PR's lines there, and
-`images_test.clj` has one more. Of the third review's test lines, 129 are in
+`images_test.clj` has one more. The sixth review added 49 to the 1702: 13 in
+source and 36 in tests. Of the third review's test lines, 129 are in
 `oci_cli_test.clj` and `oci_cli_test_support.clj`, most of them a move:
 the two `with-acquisition-timeout` tests go up to stratum 0 and
 `cancel-once-started` to the support file, and each moved line counts
 once removed and once added.
 
-1. Source, 652: `git_helper.clj` 306, `image.clj` 135 (the catalog
+1. Source, 665: `git_helper.clj` 318, `image.clj` 135 (the catalog
    rename, the sidecar refusal and label, and the build messages),
-   `git_helper_settings.clj` 74, `git_version.clj` 39, `container.clj`
+   `git_helper_settings.clj` 75, `git_version.clj` 39, `container.clj`
    37, `oci_cli.clj` 22, `executor.clj` 19, `images.clj` 18 and
    `launch.clj` 2.
-2. Tests, 993: `oci_cli_git_helper_test.clj` 479,
+2. Tests, 1029: `oci_cli_git_helper_test.clj` 516,
    `git_helper_image_integration_test.clj` 135, `oci_cli_test.clj` 116,
    `oci_cli_image_test.clj` 100, `git_helper_runtime_version_test.clj`
-   56, `executor_image_type_test.clj` 36,
+   55, `executor_image_type_test.clj` 36,
    `oci_cli_security_gate_test.clj` 30, `oci_cli_test_support.clj` 20,
    `images_test.clj` 13, `dockerfile_pins_test.clj` 4,
    `dockerfile_home_test.clj` 2 and `session_mount_test.clj` 2.
@@ -186,7 +191,7 @@ The helper's launch and its image are one change: the integration test
 launches the built image through `launch!` and removes it through
 `remove!`, so neither is checked without the other.
 
-MINIFORGE_PR_BUDGET_OVERRIDE: the helper and its image are one change; 993 of the 1702 lines are tests.
+MINIFORGE_PR_BUDGET_OVERRIDE: the helper and its image are one change; 1029 of the 1751 lines are tests.
 
 ### First review
 
@@ -317,6 +322,28 @@ The merge of main d1bab827c0 had no conflict. It took in #3624 and
 the docstring #3657 gives `exec-in-container` in `container.clj`, a
 file this PR also changes.
 
+### Sixth review
+
+1. `version-refusal` reports a `git --version` stopped at its deadline
+   (`:timed-out?`) as `:timeout`, and an exec that fails, exits other
+   than 0 or prints no version as `:git-helper/version-check-failed`,
+   with the exit and what it printed or why the exec failed.
+   `:git-helper/git-too-old` is for a version read below the floor.
+2. After a returned failure, a removal that throws an exception whose
+   cause is an Error or an `InterruptedException` ends the launch with
+   that cause (`cleanup/fatal-cause`), as `cleanup/after-failure!` does
+   for a throw, so the interrupt flag is set for an interrupt the
+   removal wraps.
+3. `:cpus` must be above 0: Docker reads 0 as no CPU limit.
+4. The message for a deadline passed before the git check no longer
+   says the helper was removed; a removal that does not finish is in
+   `:git-helper/removal`.
+5. The test of a start stopped by a throw checks that the interrupt
+   flag is set after the rethrow, and clears it.
+6. The runtime qualification test's qualified row expects the image's
+   two inspections and `:git-helper/image-unmarked`, so a launch that
+   stops after `info` with another error fails it.
+
 ## Testing Plan
 
 Run with a temporary `MINIFORGE_HOME` and a CI-like git config
@@ -354,15 +381,21 @@ Run with a temporary `MINIFORGE_HOME` and a CI-like git config
    image without its label, or with another value, is refused before
    any network; the run's and the git check's timeouts are capped by the
    time left, and a deadline passed while the container starts is
-   `:timeout` with the helper removed and no git check; a Podman fact
+   `:timeout` with the helper removed and no git check, and its message
+   does not say the helper was removed; a git check stopped at its
+   deadline is `:timeout`, and one that fails or prints no version is
+   `:git-helper/version-check-failed`; a removal's wrapped interrupt is
+   thrown with the flag set; `:cpus` 0 is refused; a Podman fact
    the registry does not qualify is refused naming the fact, before any
    image, network or container; a helper whose container stays keeps
    its network.
 2. `git-helper-runtime-version-test` (new, project test): against a
    stand-in runtime CLI, Podman 5.7.2, Podman 5.8.3 run rootless, or
    `info` output it cannot read, is refused naming the fact before any
-   network or container; the qualified facts pass the check, and no
-   container runs from the stand-in's image; Docker reads no facts.
+   network or container; the qualified facts pass the check to the
+   image's two inspections, where the stand-in's image, which has no
+   sidecar label, is refused as `:git-helper/image-unmarked`; Docker
+   reads no facts.
 3. `executor-image-type-test` (new): `prepare-docker-executor!` refuses
    `:image-type :git-helper` with a message naming the key and ensures
    no image; a task image's key is ensured. In `oci-cli-image-test`:
@@ -406,6 +439,25 @@ Run with a temporary `MINIFORGE_HOME` and a CI-like git config
    `bb lint:stratum-files` passes on them.
 
 ### Results
+
+On da4d79ba1a, with the sixth review's fixes; the commit after it
+changes only this doc:
+
+1. Items 1 to 5, with `oci-cli.gateway-image-test` and
+   `oci-cli.gateway-test`: 297 tests, 1750 assertions, 0 failures, 0
+   errors. The namespaces have the same test counts as on 9fc067ed89;
+   the new cases are rows of existing tests. Item 5 passed in 12.6 s,
+   and `git-helper-runtime-version-test` took 1.1 s.
+2. Eighteen mutants, each caught and restored: the eleven of 9fc067ed89, with
+   `removal-fatal-kept-as-data` now against the new form, and seven for
+   this review: the message saying the helper was removed, 1 failure; a
+   timed-out check read as a version, 2; a failed check reported as too
+   old, 4; the removal's wrapper thrown in place of its interrupt, 3;
+   `:cpus` 0 accepted, 2 failures and 2 errors; the rollback rethrowing
+   without setting the flag, 8; a qualified runtime stopped after `info`
+   with another error, 2.
+3. clj-kondo: 0 errors, 0 warnings on the changed files. stratum-lint
+   passes.
 
 On 7b0ac7c362, after the merge with main 05087880ab; the commit after
 it changes only this doc:
