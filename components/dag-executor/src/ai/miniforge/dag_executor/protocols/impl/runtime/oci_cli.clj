@@ -205,11 +205,18 @@
                           #(gateway-acquire/start! descriptor gateways (get-in prepared [:data :launch])
                                                    (gateway-acquire/image-wait-ms env-config)))
                   ;; The gate runs again after the gateway's start, with the
-                  ;; time left then, so the capsule's keep-alive ends by the
-                  ;; deadline whatever the start took. A deadline passed by
+                  ;; time left then, so the capsule's keep-alive does not
+                  ;; include the time the start took. The keep-alive counts
+                  ;; from the capsule's own start, in whole seconds rounded
+                  ;; up (`launch/keep-alive-command`). A deadline passed by
                   ;; then launches nothing, and the gateway goes as for a
-                  ;; failed start. The record takes this gate's warnings.
-                 launch-gate (if (result/ok? started) (cleaning-up-on-throw release-start! gate!) started)
+                  ;; failed start. A launch without a gateway keeps its one
+                  ;; gate. The record takes the warnings of the gate the
+                  ;; capsule launches from.
+                 launch-gate (cond
+                               (not (result/ok? started))        started
+                               (get-in prepared [:data :launch]) (cleaning-up-on-throw release-start! gate!)
+                               :else                             gate-result)
                   ;; Launch FROM the gate-checked plan: its digest as the
                   ;; immutable image reference, the plan itself as the
                   ;; execution plan — what runs is what was checked.

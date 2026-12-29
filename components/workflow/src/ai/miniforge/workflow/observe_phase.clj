@@ -27,6 +27,7 @@
             [ai.miniforge.phase.interface.gate :as phase-gate]
             [ai.miniforge.pr-lifecycle.interface :as pr-lifecycle]
             [ai.miniforge.response.interface :as response]
+            [ai.miniforge.workflow.messages :as messages]
             [ai.miniforge.workflow.observe-phase.config :as config]
             [ai.miniforge.workflow.observe-phase.worklist :as worklist]
             [clojure.string :as str]))
@@ -55,6 +56,23 @@
       :else (when-let [pr-info (response/release-pr-info
                                 (get-in ctx [:execution/phase-results :release]))]
               [pr-info]))))
+
+(defn- ^{:stratum 0} pr-infos->pr-numbers
+  [pr-infos]
+  (into #{}
+        (keep (fn [pr-info]
+                (some #(get pr-info %) [:pr/number :pr-number :pr/id])))
+        pr-infos))
+
+(defn- ^{:stratum 0} make-skip-result
+  [ctx start-time reason]
+  (-> ctx
+      (assoc-in [:phase :name] :observe)
+      (assoc-in [:phase :started-at] start-time)
+      (assoc-in [:phase :status] :completed)
+      (assoc-in [:phase :result]
+                (response/success {:observe/status :skipped
+                                   :observe/reason reason}))))
 
 (defn ^{:stratum 0} leave-observe
   "Post-processing for Observe phase. Records evidence and duration metrics."
@@ -85,10 +103,11 @@
 
    Reads PR info from context (set by Release phase) and starts the PR
    monitor loop on a DETACHED future, then returns immediately with
-   `:observe/status :monitoring`. The monitor polls each PR until a
-   terminal condition (all merged, budget exhausted, closed externally,
-   or no open PRs) — but that can take up to :abandon-after-hours, so it
-   must not block the workflow thread. The future is exposed on ctx at
+   `:observe/status :monitoring`. The monitor watches only the run's own
+   PRs: their numbers go into the monitor config as `:pr-numbers`. It
+   polls until a terminal condition (all merged, budget exhausted, closed
+   externally, or no open PRs) — but that can take up to :abandon-after-hours,
+   so it must not block the workflow thread. The future is exposed on ctx at
    `:execution/pr-monitor-future` for a long-lived deployment to await or
    cancel; a one-shot run completes the SDLC and exits.
 
@@ -96,42 +115,34 @@
    disk (best-effort). This enables resume across process restarts without
    holding state in memory.
 
-   Skips (status :skipped) when there are no PRs to observe or no
-   self-author can be resolved.
+   Skips (status :skipped) when: there are no PRs to observe, all pr-infos
+   lack an extractable PR number, or no self-author can be resolved.
 
    pr-lifecycle is a direct dependency of the workflow component."
   [ctx]
-  (let [pr-infos (resolve-pr-infos ctx)
-        start-time (System/currentTimeMillis)]
-
-    (if (empty? pr-infos)
+  (let [pr-infos   (resolve-pr-infos ctx)
+        start-time (System/currentTimeMillis)
+        pr-numbers (pr-infos->pr-numbers pr-infos)]
+    (cond
+      (empty? pr-infos)
       ;; No PRs to observe — skip phase. :started-at lets the lifecycle run
       ;; the :leave handler, which reads the gate outcome.
-      (-> ctx
-          (assoc-in [:phase :name] :observe)
-          (assoc-in [:phase :started-at] start-time)
-          (assoc-in [:phase :status] :completed)
-          (assoc-in [:phase :result]
-                    (response/success {:observe/status :skipped
-                                       :observe/reason "No PRs to observe"})))
+      (make-skip-result ctx start-time (messages/t :observe/no-prs))
 
-      (let [logger (get-in ctx [:execution/logger])
-            generate-fn (get-in ctx [:execution/generate-fn])
-            event-bus (get-in ctx [:execution/event-bus])
-            monitor-config (config/resolve-monitor-config ctx logger generate-fn event-bus)
-            self-author (:self-author monitor-config)]
+      (empty? pr-numbers)
+      ;; Without numbers the monitor would watch every open PR by the author.
+      (make-skip-result ctx start-time (messages/t :observe/no-pr-numbers))
+
+      :else
+      (let [logger        (get-in ctx [:execution/logger])
+            generate-fn   (get-in ctx [:execution/generate-fn])
+            event-bus     (get-in ctx [:execution/event-bus])
+            monitor-config (-> (config/resolve-monitor-config ctx logger generate-fn event-bus)
+                               (assoc :pr-numbers pr-numbers))
+            self-author   (:self-author monitor-config)]
         (if (str/blank? self-author)
-         ;; Without a self-author, poll-open-prs would shell `gh pr list
-         ;; --author <nil>` and the loop would retry forever. Skip with an
-         ;; explicit reason instead of spinning — surfaces as data, not a hang.
-          (-> ctx
-              (assoc-in [:phase :name] :observe)
-              (assoc-in [:phase :started-at] start-time)
-              (assoc-in [:phase :status] :completed)
-              (assoc-in [:phase :result]
-                        (response/success
-                         {:observe/status :skipped
-                          :observe/reason "No self-author resolved (gh unauthenticated?) — cannot poll PRs"})))
+          ;; Without a self-author the classifier cannot skip the monitor's own comments.
+          (make-skip-result ctx start-time (messages/t :observe/no-self-author))
           (let [monitor       (pr-lifecycle/create-pr-monitor monitor-config)
                ;; Persist the worklist before detaching the future so a
                ;; process restart can resume monitoring without re-running
@@ -159,11 +170,11 @@
                                                   {:message (ex-message t)}))
                                      {:observe/monitor-error (ex-message t)})))
                 result-data {:observe/status :monitoring
-                             :observe/prs-monitored (count pr-infos)
+                             :observe/prs-monitored (count pr-numbers)
                              :observe/monitor-detached? true}]
             (when logger
               (log/info logger :observe :observe/monitor-detached
-                        {:data {:prs-monitored (count pr-infos)
+                        {:data {:prs-monitored (count pr-numbers)
                                 :self-author self-author}}))
             (-> ctx
                 (assoc-in [:phase :name] :observe)

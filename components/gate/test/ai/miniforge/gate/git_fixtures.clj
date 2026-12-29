@@ -18,7 +18,8 @@
 (ns ai.miniforge.gate.git-fixtures
   "Temporary git repositories, and governed-run contexts over them, for the
    gate tests that read a checkout."
-  (:require [ai.miniforge.gate.timeouts-config :as timeouts-config]
+  (:require [ai.miniforge.gate.temp-dirs :as temp-dirs]
+            [ai.miniforge.gate.timeouts-config :as timeouts-config]
             [clojure.java.io :as io]
             [clojure.java.shell :as shell]
             [clojure.string :as str])
@@ -29,9 +30,10 @@
 
 (defn ^{:stratum 0} temp-git-repo
   "A git repo with FILES ({path content}) committed at HEAD, in a fresh
-   temp directory. Returns the directory as a string."
+   directory under the gate tests' run root (`temp-dirs/temp-dir!`).
+   Returns the directory as a string."
   [files]
-  (let [dir (str (Files/createTempDirectory "mf-gate-test" (make-array FileAttribute 0)))]
+  (let [dir (temp-dirs/temp-dir! "mf-gate-test")]
     (shell/sh "git" "-C" dir "init" "-q")
     (shell/sh "git" "-C" dir "config" "user.email" "test@test")
     (shell/sh "git" "-C" dir "config" "user.name" "test")
@@ -162,7 +164,7 @@
   "This process's environment with a `find` that always fails first on
    PATH: as :execution/git-env, the gate's checks on the host run with it."
   []
-  (let [bin  (str (Files/createTempDirectory "mf-gate-bin" (make-array FileAttribute 0)))
+  (let [bin  (temp-dirs/temp-dir! "mf-gate-bin")
         find (io/file bin "find")]
     (spit find "#!/bin/sh\nexit 1\n")
     (.setExecutable find true)
@@ -196,14 +198,14 @@
 (defn ^{:stratum 1} outside-file!
   "A file outside every checkout holding TEXT. Returns its path."
   [text]
-  (let [path (str (Files/createTempFile outside-prefix ".clj" (make-array FileAttribute 0)))]
+  (let [path (temp-dirs/temp-file! outside-prefix ".clj")]
     (spit path text)
     path))
 
 (defn ^{:stratum 1} outside-dir!
   "An empty directory outside every checkout. Returns its path."
   []
-  (str (Files/createTempDirectory outside-prefix (make-array FileAttribute 0))))
+  (temp-dirs/temp-dir! outside-prefix))
 
 (defn ^{:stratum 1} attempt
   "A repo whose base commit holds CONFIG (none when nil), src/a.clj,

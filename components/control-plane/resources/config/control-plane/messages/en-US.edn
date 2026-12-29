@@ -8,6 +8,9 @@
   :workflow-continuation/refused "The controller could not authorize workflow continuation."
   :workflow-continuation/uncertain "Reconcile workflow ownership and the journal before retrying."
 
+  :workflow-task/unavailable "No eligible runtime was confirmed for this task. Check isolation and policy."
+  :workflow-task/uncertain "Reconcile task submission and contain any unverified environment before retrying."
+
   ;; full stop
   :full-stop/requested "Full stop requested for this workflow."
   :full-stop/refused "Full stop requires current authorization and verified approval for this run."

@@ -159,9 +159,11 @@
 
 (defn- ^{:stratum 0} https-url?
   "True when `s` parses as a URI whose scheme is https, in any case, that
-   names a host, gives no port or one from 1 to 65535, and has no query or
-   fragment, empty ones included: the relay appends each request's path
-   and query to it (§5.8.1, §5.8.5). `URI` parses any digits as the port,
+   names a host, has no userinfo, gives no port or one from 1 to 65535,
+   and has no query or fragment, empty ones included: the relay appends
+   each request's path and query to it (§5.8.1, §5.8.5). With a host the
+   authority is server-based, so `URI` gives its userinfo, empty for
+   `https://@host`, and nil for none. `URI` parses any digits as the port,
    and gives -1 for none."
   [s]
   (try+
@@ -169,6 +171,7 @@
           port (.getPort u)]
       (boolean (and (some-> (.getScheme u) (.equalsIgnoreCase "https"))
                     (not (str/blank? (.getHost u)))
+                    (nil? (.getRawUserInfo u))
                     (or (= -1 port) (<= 1 port 65535))
                     (nil? (.getRawQuery u))
                     (nil? (.getRawFragment u)))))

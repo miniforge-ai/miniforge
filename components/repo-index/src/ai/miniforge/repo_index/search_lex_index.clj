@@ -17,10 +17,13 @@
 ;; limitations under the License.
 (ns ai.miniforge.repo-index.search-lex-index
   "Index construction for `repo-index.search-lex`: tokens, document
-   entries read from disk, the inverted index and corpus stats."
+   entries read from disk or from the commit's blobs, the inverted index
+   and corpus stats."
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
-            [ai.miniforge.repo-index.factory :as factory]))
+            [ai.miniforge.repo-index.blob-content :as blob-content]
+            [ai.miniforge.repo-index.factory :as factory]
+            [ai.miniforge.repo-index.scanner-git :as scanner-git]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -33,7 +36,8 @@
 
 ;; Index construction
 (defn- ^{:stratum 0} read-file-content
-  "Read file content from disk. Returns nil for binary/unreadable files."
+  "Read file content from disk as UTF-8, a binary file too. Returns nil for
+   a path that is not a regular file or cannot be read."
   [repo-root path]
   (try
     (let [f (io/file repo-root path)]
@@ -67,9 +71,24 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} build-doc-entry
+(defn- ^{:stratum 1} doc-entry
+  "The document entry for PATH with CONTENT."
+  [path content]
+  (let [tokens (tokenize content)]
+    (factory/->doc-entry path (count tokens) (frequencies tokens) content)))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} build-doc-entry
   "Build a document entry for the inverted index."
   [repo-root {:keys [path]}]
   (when-let [content (read-file-content repo-root path)]
-    (let [tokens (tokenize content)]
-      (factory/->doc-entry path (count tokens) (frequencies tokens) content))))
+    (doc-entry path content)))
+
+(defn ^{:stratum 2} blob-doc-entries
+  "`build-doc-entry` for each of FILES from its blob in REPO-ROOT, for an
+   index with `:source :commit`: one `scanner-git/read-blobs!` with
+   `blob-content/text`. Nil when git does not give every blob."
+  [repo-root files]
+  (when-let [contents (scanner-git/read-blobs! repo-root (mapv :blob-sha files) blob-content/text)]
+    (mapv (fn [{:keys [path]} content] (doc-entry path content)) files contents)))
