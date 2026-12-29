@@ -34,8 +34,10 @@
 
 (def ^{:stratum 0} utf-8-environment
   "The JVM's environment with a UTF-8 locale, which the guard's reads must
-   not depend on."
-  (assoc (into {} (System/getenv)) "LC_ALL" "C.UTF-8" "LANG" "C.UTF-8"))
+   not depend on, and git reading no global or system config, so the
+   snapshot holds the fixture repository's config alone."
+  (assoc (into {} (System/getenv))
+         "LC_ALL" "C.UTF-8" "LANG" "C.UTF-8" "GIT_CONFIG_GLOBAL" "/dev/null" "GIT_CONFIG_NOSYSTEM" "1"))
 
 (defn ^{:stratum 0} write-config!
   "REPO's `.git/config` as `git init` wrote it (ORIGINAL), then TEXT, each

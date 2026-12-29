@@ -45,13 +45,16 @@ as `\xHH`.
    internal form.
 4. The `host-git-guard` namespace docstring says how the guard reads config and refs.
 5. `host-git-guard-lfs-integration-test` compares the keys of its drift report as `encoding/readable-report` shows
-   them, since the guard keeps a key as git's bytes. Its subsection spelled with `ſ` is two bytes in that form.
+   them, since the guard keeps a key as git's bytes. Its subsection spelled with `ſ` is two bytes in that form. The
+   guard still matches all five keys; only the form they are compared in changed.
+6. The encoding tests' environment (`encoding-fixtures/utf-8-environment`) also sets `GIT_CONFIG_GLOBAL=/dev/null` and
+   `GIT_CONFIG_NOSYSTEM=1`, so a snapshot holds the fixture repository's config alone.
 
 ## Testing Plan
 
 1. `host-git-guard.encoding-test` (new, in the component). Items 1.3 to 1.6 run real git in a repository from
    `git init` whose own `.git/config` gets the bytes, with `shell/*sh-env*` bound to the JVM's environment with
-   `LC_ALL` and `LANG` set to `C.UTF-8`:
+   `LC_ALL` and `LANG` set to `C.UTF-8` and no global or system config:
    1. `test-read-options-set-the-c-locale-and-one-char-per-byte`: `LC_ALL` is `C`, other variables are kept, and the
       output encoding is ISO-8859-1.
    2. `test-readable-shows-utf-8-as-text-and-other-bytes-escaped`: `é` in UTF-8 shows as `é`, byte 0xFF as `\xFF`,
@@ -83,10 +86,13 @@ as `\xHH`.
    6. `remote-tracking-refs` without the read options: killed by item 1.6.
 7. On the JVM, with `command-config-test` and `host-git-guard-lfs-integration-test` added: 34 tests, 187 assertions, 0
    failures, 0 errors.
+8. The same 34 tests with the JVM's `GIT_CONFIG_SYSTEM` naming a file that holds a URL rewrite: 0 failures. With the
+   environment of Changes item 6 left without its two variables, items 1.3 and 1.5 fail on the extra rewrite; restored,
+   the 34 pass.
 
 ## Size
 
-280 reportable lines in four commits and a merge of main, under the 600-line budget.
+282 reportable lines in five commits and a merge of main, under the 600-line budget.
 
 ## Deployment Plan
 
