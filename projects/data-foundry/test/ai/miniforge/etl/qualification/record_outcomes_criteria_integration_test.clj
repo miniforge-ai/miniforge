@@ -25,6 +25,7 @@
    [ai.miniforge.etl.qualification.record-outcomes-expected :as expected]
    [ai.miniforge.etl.qualification.record-outcomes-fixtures :as fx]
    [ai.miniforge.etl.qualification.record-outcomes-observe :as observe]
+   [clojure.set :as set]
    [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -48,6 +49,10 @@
   [:file :pipeline-run/record-counts :records/by-delivery (:publish fx/stage-names)])
 
 (def ^{:stratum 0} ^:private first-id (first fx/ids))
+
+(def ^{:stratum 0} ^:private judged-fixtures
+  "The fixtures whose rules gave a verdict, so that their run leaves a file of judged records."
+  (into fx/deliveries (concat fx/complete-policy fx/broken-receipts)))
 
 (def ^{:stratum 0} ^:private open-ids
   "The records the first run leaves open: the failed ones and the unknown one."
@@ -96,9 +101,21 @@
 
 (defn- ^{:stratum 0} counted-twice [outcomes] (conj outcomes (first outcomes)))
 
+(defn- ^{:stratum 0} first-under-the-last-id
+  "`outcomes` with the first record's outcome under the last record's id, so that their number stays."
+  [outcomes]
+  (into [(assoc (first outcomes) :record/id (last fx/ids))] (rest outcomes)))
+
 (defn- ^{:stratum 0} without-verdicts [outcomes] (mapv #(dissoc % :record/verdict) outcomes))
 
 (defn- ^{:stratum 0} without-rules [outcomes] (mapv #(dissoc % :rule/ids) outcomes))
+
+(defn- ^{:stratum 0} without-rule-stages [outcomes] (mapv #(dissoc % :rule/stages) outcomes))
+
+(defn- ^{:stratum 0} with-rules
+  "Every outcome in `outcomes` naming the rule that rejects, as if it had rejected the record."
+  [outcomes]
+  (mapv #(assoc % :rule/ids expected/rejecting-rules) outcomes))
 
 (defn- ^{:stratum 0} without-first-rejected
   "`outcomes` without that of the first record the rule rejects."
@@ -109,6 +126,15 @@
   "`outcomes` with each rejection reported as a record no rule checked."
   [outcomes]
   (mapv #(cond-> % (= :rejected (:record/verdict %)) (assoc :record/verdict :unchecked)) outcomes))
+
+(defn- ^{:stratum 0} with-rejections-unchecked
+  "`file` with each rejection as a record no rule checked: in its outcomes, which name no rule, and in its totals."
+  [file]
+  (let [rejected? (comp #{:rejected} :record/verdict)
+        unjudged  #(-> % (assoc :record/verdict :unchecked) (dissoc :rule/ids :rule/stages))]
+    (-> file
+        (update :pipeline-run/record-outcomes (partial mapv #(cond-> % (rejected? %) unjudged)))
+        (update-in [:pipeline-run/record-counts :records/by-verdict] set/rename-keys {:rejected :unchecked}))))
 
 (defn- ^{:stratum 0} without-deliveries [outcomes] (mapv #(assoc % :record/deliveries {}) outcomes))
 
@@ -129,6 +155,10 @@
 (defn- ^{:stratum 0} without-processing-totals [counts] (dissoc counts :records/by-processing))
 
 (defn- ^{:stratum 0} without-total [counts] (dissoc counts :records/total))
+
+(defn- ^{:stratum 0} without-verdict-totals [counts] (dissoc counts :records/by-verdict))
+
+(defn- ^{:stratum 0} with-an-accepted-record-more [counts] (update-in counts [:records/by-verdict :accepted] inc))
 
 (defn- ^{:stratum 0} taken-again
   "`taken` when the service has taken the first record once more."
@@ -154,11 +184,22 @@
         (is (seq faults))
         (is (= (set (map :fixture/id faults)) (set (keys runs))))))))
 
+(deftest ^{:stratum 1} test-verdict-totals-must-count-the-verdicts
+  (doseq [{:fixture/keys [id]} judged-fixtures
+          [tamper label] [[without-verdict-totals "no verdict totals"]
+                          [with-an-accepted-record-more "an accepted record more in the totals than in the outcomes"]]]
+    (testing (str "the file of " (name id) " with " label " → the criterion fails with a reason")
+      (let [r (criteria/every-record (update-in @observed (cons id counts-path) tamper))]
+        (is (= :status/fail (:criterion/status r)))
+        (is (string? (:criterion/reason r)))))))
+
 (def ^{:stratum 1} ^:private wrong-evidence
   "[criterion path tamper label]: evidence that a run did the wrong thing,
    made by applying `tamper` at `path` in what the runs left."
   [[criteria/every-record (cons :partial outcomes-path) pop "a record missing"]
    [criteria/every-record (cons :recovery outcomes-path) counted-twice "a record counted twice"]
+   [criteria/every-record (cons :recovery outcomes-path) first-under-the-last-id "a record under another's id"]
+   [criteria/every-record [:duplicate :file] with-rejections-unchecked "rejections as unchecked, totals in step"]
    [criteria/every-record (cons :partial outcomes-path) without-verdicts "no verdicts"]
    [criteria/every-record [:repeatable-recovery] (constantly nil) "a run missing"]
    [criteria/every-record (cons :partial outcomes-path) as-unprocessed "processing failed"]
@@ -168,6 +209,9 @@
    [criteria/every-record (concat [:partial] counts-path [:records/total]) dec "a total that leaves a record out"]
    [criteria/every-record (cons :partial outcomes-path) unchecked-for-rejected "a rejection reported as unchecked"]
    [criteria/every-record (cons :partial outcomes-path) without-deliveries "accepted records without a delivery"]
+   [criteria/every-record (cons :recovery outcomes-path) without-rules "a recovery's rejections without their rules"]
+   [criteria/every-record (cons :malformed outcomes-path) without-rule-stages "rejections that name no stage"]
+   [criteria/every-record (cons :complete-with-failures outcomes-path) with-rules "accepted records that name a rule"]
    [criteria/by-state (cons :partial outcomes-path) as-delivered "unknown reported as delivered"]
    [criteria/by-state (concat [:partial] counts-path [:records/by-verdict :rejected]) dec "totals off"]
    [criteria/by-state (cons :partial delivery-totals-path) (constantly accepted-delivered) "delivery totals off"]

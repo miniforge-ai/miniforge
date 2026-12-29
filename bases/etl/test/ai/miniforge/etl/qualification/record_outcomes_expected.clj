@@ -69,6 +69,11 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(def ^{:stratum 1} rejection
+  "What the outcome of a rejected record says of the rules: the ones that
+   rejected it, and the stage they did so at."
+  {:rule/ids rejecting-rules :rule/stages {(:check fx/stage-names) rejecting-rules}})
+
 (def ^{:stratum 1} ^:private sound-deliveries
   "The deliveries of each run whose sink's receipts are sound."
   {:partial                  {:delivered fx/delivered :failed fx/failed :unknown fx/unknown nil fx/rejected}

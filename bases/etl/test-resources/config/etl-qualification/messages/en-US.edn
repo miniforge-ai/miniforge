@@ -88,7 +88,7 @@
   "A generic path was not read, or names the Temporal SDK."
 
   :reason/every-record
-  "A run's file did not have exactly one outcome for each record, an outcome did not keep its states apart, or the totals did not say each record was processed."
+  "A run's file did not have exactly one outcome for each record, an outcome did not keep its states apart, a rejection did not name its rules and their stage, or the totals did not say each record was processed and count the verdicts."
 
   :reason/by-state
   "The records rejected, delivered, failed and unknown were not those of the fixture, by id or in the totals."

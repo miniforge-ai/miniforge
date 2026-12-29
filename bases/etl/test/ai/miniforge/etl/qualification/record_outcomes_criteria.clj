@@ -75,11 +75,14 @@
 (defn- ^{:stratum 0} separate-states?
   "Whether the outcome says that the record was processed, as no stage of
    these runs fails to, what the rules said of it and, unless they rejected
-   it, how its delivery ended."
+   it, how its delivery ended. A rejection names its rules and their
+   stage, and no other outcome names a rule."
   [{:record/keys [processing verdict] :as outcome}]
   (and (= :processed processing)
        (contains? #{:accepted :rejected} verdict)
-       (= (= :accepted verdict) (some? (evidence/delivery outcome)))))
+       (= (= :accepted verdict) (some? (evidence/delivery outcome)))
+       (= (if (= :rejected verdict) expected/rejection {})
+          (select-keys outcome (keys expected/rejection)))))
 
 (defn- ^{:stratum 0} delivered-as-expected?
   "Whether the file of the run of `fixture-id` has each record under the
@@ -95,13 +98,15 @@
 
 (defn- ^{:stratum 1} whole-file?
   "Whether the run's file has one outcome for each record, in order, each
-   processed and with its states apart, and totals that say so."
+   processed and with its states apart, and totals that say so and count
+   the verdicts of those outcomes."
   [run]
   (let [outcomes (evidence/outcomes run)
         counts   (evidence/counts run)]
     (and (= fx/ids (mapv :record/id outcomes))
          (= fx/record-count (:records/total counts))
          (= {:processed fx/record-count} (:records/by-processing counts))
+         (= (frequencies (map :record/verdict outcomes)) (:records/by-verdict counts))
          (every? separate-states? outcomes))))
 
 (defn- ^{:stratum 1} gave-no-verdict?
@@ -204,8 +209,9 @@
 
 (defn ^{:stratum 2} every-record
   "The file of each run whose rules gave a verdict has one outcome for each
-   of the records, whatever the policy and the sink made of them, and its
-   totals say each was processed."
+   of the records, whatever the policy and the sink made of them. Each
+   rejection names its rules, and the totals say each record was processed
+   and count the verdicts."
   [observed]
   (let [fixtures (into fx/deliveries (concat fx/complete-policy fx/broken-receipts))]
     (result :outcomes/every-record :reason/every-record fixtures observed
