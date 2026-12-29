@@ -43,6 +43,7 @@
    [ai.miniforge.llm.interface :as llm]
    [ai.miniforge.logging.interface :as log]
    [ai.miniforge.model-gateway.interface :as model-gateway]
+   [ai.miniforge.resource-cleanup.interface :as cleanup]
    [slingshot.slingshot :refer [throw+ try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -203,7 +204,9 @@
    (`left`), which holds no secret, and so is an ok release whose capsule
    was not removed (`:released? false`), with that flag; the result is
    unchanged. A throw is then
-   rethrown, which on the deadline path ends with the body's thread."
+   rethrown, which on the deadline path ends with the body's thread; its
+   log runs through `cleanup/after-failure!`, so a log that throws is
+   suppressed onto it and never replaces it."
   [logger gateways environment-id release!]
   (let [logged! (fn [data]
                   (log/warn logger :dag-executor :oci/late-release-failed
@@ -213,8 +216,8 @@
                                              :gateway-left (left gateways environment-id nil))}))
         r       (try+ (release!)
                       (catch Object _
-                        (logged! {:exception-class (.getName (class (:throwable &throw-context)))})
-                        (throw+)))]
+                        (let [t (:throwable &throw-context)]
+                          (cleanup/after-failure! t #(logged! {:exception-class (.getName (class t))})))))]
     (cond
       (not (result/ok? r))                    (logged! {:code (get-in r [:error :code])})
       (false? (get-in r [:data :released?]))  (logged! {:released? false}))

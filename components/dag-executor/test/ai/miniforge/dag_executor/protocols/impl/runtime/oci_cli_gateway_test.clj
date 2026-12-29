@@ -196,6 +196,13 @@
       (let [[r entries] (run (constantly (result/ok {:released? false})))]
         (is (= {:released? false} (:data r)))
         (is (= [false] (map #(get-in % [:data :released?]) entries)))))
+    (testing "given a late release that throws and a log that throws → the release's throw, the log's suppressed"
+      (let [e (try+ (with-redefs [log/warn (fn [& _] (throw (IllegalStateException. "FAKE sink")))]
+                      (gateway-acquire/late-release! (first (log/collecting-logger)) gateways "cap"
+                                                     (fn [] (throw (java.io.IOException. "FAKE rm")))))
+                    (catch Object _ (:throwable &throw-context)))]
+        (is (= "FAKE rm" (ex-message e)))
+        (is (= ["FAKE sink"] (map ex-message (.getSuppressed ^Throwable e))))))
     (testing "given a late release that succeeds → nothing logged"
       (is (empty? (second (run (constantly (result/ok {:released? true})))))))))
 
