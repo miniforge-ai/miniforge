@@ -444,11 +444,11 @@
                          {:result r :thrown thrown :interrupted? (Thread/interrupted) :calls @calls}))))
         ok       (fn [net] (result/ok {:network net}))]
     (testing "given a deadline that has passed before the network is created → :timeout naming the helper, and no
-              network create or run"
+              network create, run or removal, since nothing was made"
       (let [{:keys [result calls]} (started! clock-ms ok)]
         (is (= :timeout (get-in result [:error :code])))
         (is (str/includes? (get-in result [:error :message]) "c1-git"))
-        (is (not-any? #(or (= :run %) (and (vector? %) (= :network (first %)))) calls))))
+        (is (= [] calls) "no network create, run or removal")))
     (testing "given 20 s left before the create → the create waits 20 s, under the release default; with no deadline,
               the default"
       (is (= [:network 20000] (first (:calls (started! (+ clock-ms 20000) ok)))))
@@ -468,9 +468,9 @@
 (deftest ^{:stratum 1} test-the-runtime-check-is-bounded-by-the-time-left
   ;; launch! with the facts read stubbed by FACTS (given its timeout), the
   ;; preparation and start stubbed, the clock at `clock-ms`: [result calls].
-  (let [launched (fn [deadline-ms facts]
+  (let [launched (fn [deadline-ms facts & [clock]]
                    (let [calls (atom [])]
-                     (with-redefs [git-helper/now-ms          (constantly clock-ms)
+                     (with-redefs [git-helper/now-ms          (or clock (constantly clock-ms))
                                    network/read-runtime-facts (fn [_ ms] (swap! calls conj [:facts ms]) (facts))
                                    git-helper/prepare-image!  (fn [& _] (swap! calls conj :prepare) (result/ok {:digest digest}))
                                    git-helper/start!          (fn [& _] (swap! calls conj :start) (result/ok helper))]
@@ -484,6 +484,11 @@
       (let [[r calls] (launched (+ clock-ms 5000) (constantly {:facts nil :timed-out? true}))]
         (is (= :timeout (get-in r [:error :code])))
         (is (str/includes? (get-in r [:error :message]) "c1-git"))
+        (is (= [[:facts 5000]] calls))))
+    (testing "given 5 s left at the deadline check and the clock at the deadline by the next read → the info call
+              still waits the 5 s that check read, never a bound of zero, and the image is not prepared"
+      (let [[r calls] (launched (+ clock-ms 5000) read (stepped-clock [clock-ms (+ clock-ms 5000)]))]
+        (is (= :timeout (get-in r [:error :code])))
         (is (= [[:facts 5000]] calls))))))
 
 (deftest ^{:stratum 1} test-a-preparation-cancelled-during-the-image-check-builds-nothing
@@ -557,6 +562,29 @@
         (is (= :timeout (get-in r [:error :code])))
         (is (not (str/includes? (get-in r [:error :message]) "removed")))
         (is (= "c1-git" (get-in r [:error :data :git-helper/removal :container])))))))
+
+(deftest ^{:stratum 2} test-a-git-check-that-passes-after-the-deadline-removes-the-helper
+  (testing "given a git check that passes but returns once the deadline has passed, as the exec's host grace allows
+            → :timeout naming the helper, and the helper removed once"
+    (let [calls (atom [])]
+      (with-redefs [network/create-network!   (fn [_ net & _] (result/ok {:network net}))
+                    git-helper/now-ms         (stepped-clock [clock-ms clock-ms clock-ms (+ clock-ms 20000)])
+                    oci-run/run-runtime-timed (fn [& _] started)
+                    oci-ctr/exec-in-container (fn [& _] (swap! calls conj :exec) (version-result "git version 2.56.1\n" 0))
+                    git-helper/remove!        (fn [_ _] (swap! calls conj :remove) (result/ok {:released? true}))]
+        (let [r (git-helper/start! descriptor helper-settings/default-settings helper digest (+ clock-ms 20000))]
+          (is (= :timeout (get-in r [:error :code])))
+          (is (str/includes? (get-in r [:error :message]) "c1-git"))
+          (is (= [:exec :remove] @calls))))))
+  (testing "given a git check that passes with time left → ok, and no removal"
+    (let [calls (atom [])]
+      (with-redefs [network/create-network!   (fn [_ net & _] (result/ok {:network net}))
+                    git-helper/now-ms         (stepped-clock [clock-ms clock-ms clock-ms (+ clock-ms 19999)])
+                    oci-run/run-runtime-timed (fn [& _] started)
+                    oci-ctr/exec-in-container (fn [& _] (swap! calls conj :exec) (version-result "git version 2.56.1\n" 0))
+                    git-helper/remove!        (fn [_ _] (swap! calls conj :remove) (result/ok {:released? true}))]
+        (is (result/ok? (git-helper/start! descriptor helper-settings/default-settings helper digest (+ clock-ms 20000))))
+        (is (= [:exec] @calls))))))
 
 (deftest ^{:stratum 2} test-an-interrupt-during-the-launch-removes-the-helper-and-throws
   (testing "given an interrupt during `git --version`, which the runtime command answers with exit 130, or one
@@ -715,7 +743,7 @@
   (testing "given a deadline that passes once the network exists → :timeout naming the helper, no run, and the network
             removed"
     (let [[r calls] (launch-with nil 0 "git version 2.56.1\n" (+ clock-ms 30000)
-                                 (stepped-clock [clock-ms clock-ms clock-ms clock-ms (+ clock-ms 30000)]))]
+                                 (stepped-clock [clock-ms clock-ms clock-ms (+ clock-ms 30000)]))]
       (is (= :timeout (get-in r [:error :code])))
       (is (str/includes? (get-in r [:error :message]) "c1-git"))
       (is (= [:ensure :digest :network :remove :remove-network] (steps calls))))))

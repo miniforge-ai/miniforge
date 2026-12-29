@@ -65,6 +65,7 @@
   :oci/git-helper-settings-invalid "The git helper's settings are not valid at {key}"
   :oci/git-helper-settings-not-map "The git helper's settings must be a map, not a {type}"
   :oci/git-helper-deadline-passed "The capsule's deadline passed before git helper {name} started, so it was not started"
+  :oci/git-helper-deadline-passed-after-check "The capsule's deadline passed while git helper {name} had its git checked"
   :oci/git-helper-deadline-passed-at-check "The capsule's deadline passed while git helper {name} started, before its git was checked"
   :oci/git-helper-shared-uid "The git helper's uid {uid} is the capsule's, and the helper needs a user of its own"
   :oci/git-helper-image-not-local "The git helper image {image} has no local digest"
