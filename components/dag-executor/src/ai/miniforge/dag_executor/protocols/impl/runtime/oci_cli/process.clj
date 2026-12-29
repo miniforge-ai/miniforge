@@ -151,8 +151,10 @@
 
    When `timeout-ms` is nil or <= 0 the call is unbounded (identical to the
    pre-fix behaviour). On timeout the process tree is destroyed forcibly and
-   {:exit 124 :out \"\" :err <message>} is returned; callers that check
-   `(zero? :exit)` surface this as a command failure without special-casing.
+   {:exit 124 :out \"\" :err <message> :timed-out? true} is returned; callers
+   that check `(zero? :exit)` surface this as a command failure without
+   special-casing, and :timed-out? tells it from a command that exited 124
+   itself.
    The deadline covers reading stdout and stderr to end-of-stream as well
    (`await-output!`): a child the CLI left holding either open cannot hold
    the call past it, and the call times out rather than return output that
@@ -175,9 +177,10 @@
               (run! runtime-process/cancel-drain! drains)
               (binding [*out* *err*]
                 (println (messages/t :oci/command-timeout-log {:ms timeout-ms})))
-              {:exit 124
-               :out  ""
-               :err  (messages/t :oci/command-timeout {:ms timeout-ms})})
+              {:exit       124
+               :out        ""
+               :err        (messages/t :oci/command-timeout {:ms timeout-ms})
+               :timed-out? true})
             (exited-text-result process drains)))
         (catch InterruptedException e
           (runtime-process/destroy-process-tree! process)

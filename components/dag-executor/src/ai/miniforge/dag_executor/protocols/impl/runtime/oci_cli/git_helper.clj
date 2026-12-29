@@ -254,13 +254,14 @@
    left the start is a :timeout failure. Else it gates the plan whose
    keep-alive stops the helper by then (`gate-refusal`), starts the
    container from that plan (`run-argv`) within :start-timeout-ms or the
-   time left, whichever is less (`capped`), reads the time left again,
-   and checks its git (`version-refusal`) within :version-timeout-ms or
-   that time left; with none left then, a :timeout failure. The git
-   check names the container by the full id `run -d` printed, and a run
-   that printed none fails as :git-helper/start-failed. The keep-alive is
-   relative, as the capsule's is, so the helper can outlive the deadline
-   by the time its start took. Ok data: HELPER with :id, that full id. Unless all of these pass
+   time left, whichever is less (`capped`), a start that bound stops
+   being a :timeout failure, reads the time left again, and checks its
+   git (`version-refusal`) within :version-timeout-ms or that time left;
+   with none left then, a :timeout failure. The git check names the
+   container by the full id `run -d` printed, and a run that printed
+   none fails as :git-helper/start-failed. The keep-alive is relative,
+   as the capsule's is, so the helper can outlive the deadline by the
+   time its start took. Ok data: HELPER with :id, that full id. Unless all of these pass
    with no interrupt pending, what was made is removed (`remove!`), once
    and out of reach of an interrupt, and then a failure is returned, a
    throw rethrown, and a pending interrupt (a runtime command answers one
@@ -284,8 +285,9 @@
                         passed? (and left (not (pos? left)))
                         refusal (when (and (result/ok? created) (not passed?))
                                   (gate-refusal descriptor digest (launch/keep-alive-command left)))
+                        start-ms (capped (:start-timeout-ms settings) left)
                         run     (when (and (result/ok? created) (not passed?) (nil? refusal))
-                                  (apply process/run-runtime-timed (capped (:start-timeout-ms settings) left) descriptor
+                                  (apply process/run-runtime-timed start-ms descriptor
                                          (run-argv kind settings helper digest left)))
                         ;; The full container id `run -d` printed.
                         id      (str/trim (str (:out run)))
@@ -297,6 +299,10 @@
                               (result/err :timeout (messages/t :oci/git-helper-deadline-passed {:name (:container helper)})
                                           {:deadline-ms deadline-ms})
                               refusal refusal
+                              (:timed-out? run)
+                              (result/err :timeout (messages/t :oci/git-helper-start-timeout
+                                                               {:name (:container helper) :ms start-ms})
+                                          {:timeout-ms start-ms})
                               (not (zero? (:exit run)))
                               (result/err :git-helper/start-failed
                                           (messages/t :oci/git-helper-start-failed

@@ -527,7 +527,14 @@
       (is (= 124 (:exit result))
           "exit 124 mirrors the GNU timeout(1) convention for a killed-by-timeout command")
       (is (clojure.string/includes? (:err result) "100")
-          "error message includes the timeout-ms so operators can distinguish from a real failure"))))
+          "error message includes the timeout-ms so operators can distinguish from a real failure")
+      (is (true? (:timed-out? result))))))
+
+(deftest ^{:stratum 0} test-a-command-that-exits-124-itself-is-not-marked-timed-out
+  (testing "given a command that exits 124 itself within the timeout → exit 124, not marked timed out"
+    (let [result ((private-fn 'run-runtime-timed) 5000 {:runtime/executable "/bin/sh"} "-c" "exit 124")]
+      (is (= 124 (:exit result)))
+      (is (not (contains? result :timed-out?))))))
 
 (deftest ^{:stratum 0} run-runtime-process-timed-fires-on-deadline-test
   (testing "returns exit 124 with empty byte arrays when the subprocess exceeds the timeout"

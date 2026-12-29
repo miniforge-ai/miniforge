@@ -570,7 +570,17 @@
         (is (str/includes? (get-in r [:error :message]) "c1-git") (pr-str out))
         (is (= [:ensure :digest :network :run :remove :remove-network] (steps calls)) (pr-str out))
         (is (= [:remove ["a1" oci-ctr/helper-attempt-label]] (first (filter (comp #{:remove} first) calls)))
-            (pr-str out))))))
+            (pr-str out)))))
+  (testing "given a start that the runner's own timeout stops → :timeout naming the container and its bound; a
+            runtime that exits 124 itself → :git-helper/start-failed; the helper removed either way"
+    (let [[r calls] (launch-with nil {:exit 124 :out "" :err "deadline" :timed-out? true} "git version 2.56.1\n")]
+      (is (= :timeout (get-in r [:error :code])))
+      (is (str/includes? (get-in r [:error :message]) "c1-git"))
+      (is (str/includes? (get-in r [:error :message]) "90000"))
+      (is (= [:ensure :digest :network :run :remove :remove-network] (steps calls))))
+    (let [[r calls] (launch-with nil {:exit 124 :out "" :err "exited 124"} "git version 2.56.1\n")]
+      (is (= :git-helper/start-failed (get-in r [:error :code])))
+      (is (= [:ensure :digest :network :run :remove :remove-network] (steps calls))))))
 
 (deftest ^{:stratum 2} test-the-helper-stops-by-the-capsules-deadline-read-just-before-it-starts
   (testing "given a deadline 30 s after the clock once the network exists → the helper's keep-alive is 30 s"
