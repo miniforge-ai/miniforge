@@ -20,7 +20,8 @@
    :from-state, :from-phase and :skipping.
    :authorize-resume? must confirm policy, nonterminal state and reconciled effects for
    actor, claims, owner and selection. :consume-resume! durably consumes permission for
-   actor, prior owner and selection. :retain-resume! confirms durable owner and receipt.
+   actor, prior owner and selection. :retain-resume! commits owner, receipt
+   and typed checkpoint reference together. Never parse the signed message.
    :prepare-resume! takes owner, claims and context and rechecks live grant, isolation
    and revocation before returning a synchronous handoff. Reconcile uncertain results."
   [host]

@@ -40,7 +40,7 @@
                                {:keys [actor request claims context selection stream event]} owner]
   (if (and (continuation/unchanged? host request selection)
            (true? (authorize-resume? actor claims owner selection))
-           (history/publish! host stream owner event)
+           (history/publish! host stream owner event (:reference selection))
            (continuation/unchanged? host request selection)
            (true? (authorize-resume? actor claims owner selection)))
     (prepare-resume! owner claims context)

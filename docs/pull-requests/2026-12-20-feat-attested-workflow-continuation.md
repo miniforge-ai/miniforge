@@ -20,9 +20,10 @@ which data was restored or whether the journal recorded the change.
 Require a qualified controller, a pinned subject, matching active ownership and a selected generation.
 Check the protected history, policy and reconstructed state before consuming the authorization.
 Fence the old owner and recheck the selection under dispatch exclusion. Append and retain the next
-resume receipt before the host can hand off work. The controller includes the exact selected
-generation and digest in the signed `:checkpoint/reference`. This optional field uses the N3
-minor payload version 1.2.0. Readers retain the 1.0.0 and 1.1.0 forms.
+resume receipt before the host can hand off work. For phase events the signed `:checkpoint/reference`
+identifies the selected generation and digest. This optional field uses N3 minor version 1.2.0.
+When no phase applies, N3 section 3.21 requires 1.1.0. Include both identifiers in the signed
+message for this form. Retain the structured reference with either receipt, independent of its display text.
 Keep storage locks through preparation and handoff even when the caller is interrupted or times out.
 
 ## Testing Plan

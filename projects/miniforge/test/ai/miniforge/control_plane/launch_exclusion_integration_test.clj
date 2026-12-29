@@ -1,7 +1,7 @@
 ;; Title: Miniforge.ai
 ;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
 ;; Licensed under the Apache License, Version 2.0.
-(ns ai.miniforge.control-plane.launch-exclusion-test
+(ns ai.miniforge.control-plane.launch-exclusion-integration-test
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.control-plane.launch-exclusion :as exclusion]
             [ai.miniforge.execution-grant.interface :as grant]
@@ -36,7 +36,7 @@
                      (.interrupt (Thread/currentThread))
                      :withdrawn)))))
 
-(deftest ^{:stratum 0} callbacks-retained-after-return-cannot-use-storage
+(deftest ^{:stratum 0 :integration true} callbacks-retained-after-return-cannot-use-storage
   (let [late (atom nil)
         calls (atom [])]
     (with-redefs [grant/with-run-attempt! (fn [_ _ _ prepare] (reset! late prepare) :withdrawn)]
@@ -66,7 +66,7 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(deftest ^{:stratum 2} early-return-keeps-the-writer-out-until-the-worker-leaves
+(deftest ^{:stratum 2 :integration true} early-return-keeps-the-writer-out-until-the-worker-leaves
   (doseq [reason [:timeout :interrupt] stage [:prepare :handoff]]
     (let [{:keys [storage withdrawn release finished worker] :as state} (signals)
           blocked (partial block! state)

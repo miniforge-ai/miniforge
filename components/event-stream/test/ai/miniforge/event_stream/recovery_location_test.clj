@@ -68,6 +68,8 @@
            (events/publish! stream (assoc (recovery/draft id kind) :event/version "1.1.0")))))
     (let [resume (recovery/draft id :workflow/resumed)
           reference {:checkpoint/generation (random-uuid) :checkpoint/digest (apply str (repeat 64 "a"))}]
+      (is (anomaly/any-anomaly?
+           (events/publish! stream (assoc resume :from-phase :workflow/no-phase :event/version "1.2.0"))))
       (doseq [[version value] [["1.0.0" reference] ["1.1.0" reference]
                                ["1.2.0" (dissoc reference :checkpoint/generation)]
                                ["1.2.0" (assoc reference :checkpoint/digest "wrong")]]]

@@ -56,9 +56,10 @@
     [:and workflow/ScopeIdentity Resumed
      [:multi {:dispatch :event/version}
       ["1.0.0" [:map [:from-phase [:not [:= :workflow/no-phase]]]
-                [:checkpoint/reference {:optional true} [:not :any]]]]
-      ["1.1.0" [:map [:checkpoint/reference {:optional true} [:not :any]]]]
-      ["1.2.0" [:map [:checkpoint/reference {:optional true} Reference]]]]]]
+                [:checkpoint/reference {:optional true} :nil]]]
+      ["1.1.0" [:map [:checkpoint/reference {:optional true} :nil]]]
+      ["1.2.0" [:map [:from-phase [:not [:= :workflow/no-phase]]]
+                [:checkpoint/reference {:optional true} [:maybe Reference]]]]]]]
    [:workflow/spec-hash-mismatch [:and workflow/Identity Drift]]])
 
 (comment ::workflow-recovery-contracts)

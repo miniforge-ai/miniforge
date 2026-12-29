@@ -11,12 +11,16 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn ^{:stratum 0} draft [clock id context selection]
-  (merge (select-keys context [:from-state :from-phase :skipping])
-         {:workflow/id id :event/id (random-uuid) :event/type :workflow/resumed
-          :checkpoint/reference (:reference selection)
-          :event/version "1.2.0" :event/timestamp (Date/from (clock))
-          :scope/type :workflow :message (messages/t :workflow-continuation/resumed)}))
+(defn ^{:stratum 0} draft [clock id context {:keys [reference]}]
+  (let [message (messages/t :workflow-continuation/resumed reference)
+        base (select-keys context [:from-state :from-phase :skipping])
+        event (assoc base :workflow/id id :event/id (random-uuid) :event/type :workflow/resumed
+                     :event/timestamp (Date/from (clock)) :scope/type :workflow :message message)]
+    ;; N3 section 3.21 pins no-phase to 1.1.0. Authenticate the identifiers in
+    ;; the signed message and retain the typed reference independently.
+    (if (= :workflow/no-phase (:from-phase context))
+      (assoc event :event/version "1.1.0")
+      (assoc event :event/version "1.2.0" :checkpoint/reference reference))))
 
 (defn- ^{:stratum 0} ordered? [history]
   (let [starts (map first (partition-by first history))
@@ -51,11 +55,11 @@
          (ordered? history)
          (true? (inspect! host (:workflow/id prior) history (constantly true))))))
 
-(defn ^{:stratum 1} publish! [{:keys [controller retain-resume!] :as host} history owner event]
+(defn ^{:stratum 1} publish! [{:keys [controller retain-resume!] :as host} history owner event reference]
   (let [receipt (inspect! host (:workflow/id owner) history #(journal/append! % controller owner event))]
     (and (journal/verified? controller owner receipt)
          (= (count history) (:event/sequence-number receipt))
          (= event (select-keys receipt (keys event)))
-         (true? (retain-resume! owner receipt)))))
+         (true? (retain-resume! owner receipt reference)))))
 
 (comment ::authenticated-history)

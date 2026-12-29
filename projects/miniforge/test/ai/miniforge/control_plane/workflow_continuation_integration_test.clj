@@ -70,7 +70,7 @@
          :read-history! (fn [_] @stream)
          :authorize-resume? (fn [principal verified _ _] (and (= principal actor) (= verified claims)))
          :consume-resume! (fn [_ owner _] (and (= prior owner) (compare-and-set! consumed false true)))
-         :retain-resume! (fn [owner receipt] (swap! stream conj [owner receipt]) true)
+         :retain-resume! (fn [owner receipt _] (swap! stream conj [owner receipt]) true)
          :prepare-resume! (fn [owner _ context]
                             (fn [] (swap! launched conj [owner context @stream]) ::handed-off))))
 
@@ -147,11 +147,26 @@
           (is (some? (:selection current)))
           (verify-restart directory (:controller target) prior @stream current))))))
 
+(defn- ^{:stratum 1} nonphase! [{:keys [target actor subject stream]}]
+  (let [rebuild (fn [& args] (assoc (apply restore args) :from-phase :workflow/no-phase))
+        stored (atom nil)
+        retain (fn [owner receipt ref] (reset! stored ref) ((:retain-resume! target) owner receipt ref))
+        host (assoc target :restore rebuild :retain-resume! retain)]
+    (is (= ::handed-off ((continuation/resumer host) subject actor)))
+    (let [[owner receipt] (peek @stream)
+          {:checkpoint/keys [generation digest]} @stored]
+      (is (journal/verified? (:controller target) owner receipt))
+      (is (not (journal/verified? (:controller target) owner (assoc receipt :message "changed"))))
+      (is (= :workflow/no-phase (:from-phase receipt)))
+      (is (and (= "1.1.0" (:event/version receipt)) (not (contains? receipt :checkpoint/reference))))
+      (is (and (uuid? generation) (string? digest) (.endsWith ^String (:message receipt) (str generation " " digest)))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2 :integration true} paused-continuation
   (native/call-with-root
    (fn [root]
+     (support/with-directory #(nonphase! (scenario! root %)))
      (doseq [fault [nil :lost :revoked :stopped :stale]]
        (support/with-directory
          (fn [directory]

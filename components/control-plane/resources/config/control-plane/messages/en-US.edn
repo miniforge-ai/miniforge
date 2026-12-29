@@ -4,7 +4,7 @@
   :initial-attempt/refused "The controller could not confirm a new workflow attempt."
   :initial-attempt/unavailable "Workflow ownership is uncertain. Reconcile authority before retrying."
 
-  :workflow-continuation/resumed "Workflow resumed"
+  :workflow-continuation/resumed "Workflow resumed from checkpoint {generation} {digest}"
   :workflow-continuation/refused "The controller could not authorize workflow continuation."
   :workflow-continuation/uncertain "Reconcile workflow ownership and the journal before retrying."
 
