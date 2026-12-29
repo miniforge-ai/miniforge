@@ -1,0 +1,94 @@
+<!--
+  Title: Miniforge.ai
+  Author: Christopher Lester (christopher@miniforge.ai)
+  Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+-->
+
+# fix(workflow): a governed DAG task merges its parents in its capsule
+
+## Overview
+
+A governed DAG task with more than one dependency no longer runs the host merge of its parents. `task-sub-opts` passes
+its capsule the parents' branches and the commits their tasks pushed, as `:workspace/merge-parents`, and the capsule
+merges them when it is acquired (`capsule-merge/merge-parents!`, #3361). A merge error there fails the task with the
+DAG's multi-parent anomaly for that error. A local run's task merges on the host as before.
+
+## Motivation
+
+1. A governed task pushes its branch to the run's remote; the host repository does not have it. The host merge of a
+   governed fan-in task therefore could not resolve its parents and failed the task with
+   `:anomalies/dag-multi-parent-branch-unresolvable`.
+2. #3361 added the merge in the capsule and #3366 gave each governed task's result the commit it pushed
+   (`:task-commit-sha`). This PR connects them.
+3. #3366's `test-a-governed-task-whose-last-push-failed-fails` and `test-a-governed-task-whose-last-commit-was-held-fails`
+   show a task whose work is not on the remote fails, so a registered parent's commit is on its branch.
+
+## Changes in Detail
+
+1. `dag-loop/register-batch-branches!` records each task's `:task-commit-sha` as `:commit-sha` in the branch registry.
+2. `dag-sub-workflow/task-sub-opts`, in a governed run (`:execution/mode`), for a task with more than one dependency:
+   1. Reads each dependency's registered branch and commit, in dependency order, and drops a later parent at the same
+      commit as an earlier one (`dag/collapse-duplicate-tips`).
+   2. One parent left: `:branch` is that parent's. More: `:branch` is the first parent's, and
+      `:workspace/merge-parents` lists every parent's branch and commit.
+   3. A dependency with no branch or commit recorded gives `:dag/merge-anomaly`, so the task fails before anything is
+      acquired: `:anomalies/dag-multi-parent-branch-unresolvable` with `:merge/reason :not-pushed` and the new
+      message `:dag.merge/parent-not-pushed`.
+3. `runner-preparation/acquire-environment` and `runner-environment/acquire-execution-environment!` pass
+   `:workspace/merge-parents` into the capsule's environment config.
+4. New `dag-merge-capsule-anomaly` namespace: `acquisition-anomaly` maps the error code of an acquisition failure to
+   the multi-parent anomaly the host merge gives for the same failure, keeping the error's message, parents, conflicted
+   paths and git output. `:merge-parent-stale` and `:merge-parent-unresolvable` both map to branch-unresolvable, with
+   `:merge/reason :stale` or `:unresolvable`. Kubernetes' `:merge-parents-unsupported` maps to strategy-unsupported.
+5. `dag-task-execution/execute-single-task` fails a task whose acquisition failed with such an error with that anomaly
+   under `:merge/anomaly`, as a host merge failure does, and marks it as no rate limit. Other failures are unchanged.
+6. `I-DAG-MULTI-PARENT-MERGE` gains §7.2.1 on governed runs.
+
+## Behaviour difference from a local run
+
+A governed task whose parents conflict fails with the conflicted paths. No resolution loop runs: the host loop edits a
+host worktree, which a governed run does not use for the task's work.
+
+## Limits
+
+1. A run resumed from a checkpoint registers only the tasks it runs again. A governed multi-parent task whose parent
+   finished in an earlier attempt fails with `:merge/reason :not-pushed` and names that parent.
+2. Kubernetes capsules refuse merge parents, so a governed multi-parent task there fails as strategy-unsupported.
+3. The DAG's combined output after its last tasks still uses the host merge. A later PR handles it for governed runs.
+
+## Testing
+
+1. Component rows (`dag-governed-parents-test`, `dag-merge-capsule-anomaly-test`, `dag-task-execution-test`):
+   1. A governed task passes both parents with their commits in dependency order, and the host merge never runs.
+   2. A parent the registry lacks, or one with no commit, fails the task with the not-pushed anomaly and no `:branch`.
+   3. Two parents at one commit collapse to `:branch` alone.
+   4. A local task still calls the host merge and passes no merge parents.
+   5. The capsule's environment config, built through `acquire-environment`, holds the first parent's branch and both
+      parents.
+   6. Each capsule merge error code maps to its category; another code, or a failure that is no acquisition failure,
+      maps to nothing.
+   7. A capsule conflict thrown by `environment-records/build` fails the task with the conflict anomaly, its message
+      and its paths.
+   8. The registry records the commit a task last pushed.
+2. Project row `dag-governed-parents-integration-test`, with real git: governed tasks `:a` and `:b` push their branches
+   to a remote; task `:c` gets both parents at the commits on the remote, and the host repository has no merge ref.
+3. The four namespaces above plus `dag-orchestrator-test`, `dag-task-environment-test` and
+   `merge-parent-branches-integration-test`: 80 tests, 298 assertions, 0 failures.
+4. 18 mutants, one per changed behaviour, each killed by a new row.
+5. Warm timings, best of three: each component row under 2 ms; the project row 962 ms, so it is under
+   `projects/miniforge/test`.
+
+## Size
+
+382 reportable lines in three commits, measured against #3687, under the 600-line budget.
+
+## Related Issues/PRs
+
+1. #3361 added the capsule merge; #3366 added `:task-commit-sha`.
+
+## Checklist
+
+- [x] A governed multi-parent task's capsule gets its parents with their pushed commits
+- [x] A capsule merge error fails the task with the multi-parent anomaly for that error
+- [x] A local task still merges on the host
+- [x] Each behaviour change has a test, and a mutant each test kills
