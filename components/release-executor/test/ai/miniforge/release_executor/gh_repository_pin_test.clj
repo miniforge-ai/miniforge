@@ -240,6 +240,18 @@
         (is (= 5 (get-in result [:metrics :pr-number])))
         (is (nil? (gh-call calls "create")))))))
 
+(deftest ^{:stratum 2} test-a-host-publication-whose-origin-moved-since-preparation-fails-before-gh-runs
+  (testing "given a prepared map naming github.com/up/r and origin naming github.com/me/r → the publication fails
+            naming both, and gh never runs"
+    (let [[result calls] (host-publish origin [["origin" origin]] :prepared-keys {:pr-repository "github.com/up/r"})]
+      (is (= :pr-repository-differs (get-in result [:errors 0 :type])))
+      (is (re-find #"github.com/me/r.*github.com/up/r" (get-in result [:errors 0 :message])))
+      (is (empty? calls))))
+  (testing "given it naming origin's repository in another case → the PR opens in origin's"
+    (let [[result calls] (host-publish origin [["origin" origin]] :prepared-keys {:pr-repository "GitHub.com/ME/r"})]
+      (is (:success? result))
+      (is (= origin-repository (flag-value (first (gh-call calls "create")) "-R"))))))
+
 (deftest ^{:stratum 2} test-an-origin-that-names-no-repository-fails-before-gh-runs
   (testing "given an origin at a local path or an SSH address off github.com → the release fails naming the
             repository, and gh never runs"

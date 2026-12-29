@@ -26,6 +26,7 @@
   :scope/origin-percent-encoded "origin's URL holds a %, so nothing is pushed and no PR is opened; set origin to its address written without percent-encoding, such as https://github.com/<owner>/<repo>.git"
   :scope/origin-repository-unknown "origin's URL names no <host>/<owner>/<repo> gh can run against (an SSH address must be on github.com), so no PR is opened; an https origin such as https://github.com/<owner>/<repo>.git works"
   :scope/target-repository-differs "the release is for {target}, but origin is {origin}, the only repository gh runs against, so no PR is opened"
+  :scope/origin-moved "origin is now {origin}, not {prepared}, the repository the release was prepared for, so nothing is pushed and no PR is opened"
   :scope/target-repository-sandbox "the release is for {target}, which only a host release checks against origin, so no PR is opened"
 
   ;; pr creation

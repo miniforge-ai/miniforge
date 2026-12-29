@@ -444,6 +444,29 @@
       (is (= :worktree-moved (-> published :errors first :type)))
       (is (not-any? #(clojure.string/includes? % "git push") @cmds)))))
 
+(deftest ^{:stratum 1} publish-release-refuses-an-origin-moved-since-preparation-test
+  (let [with-origin (fn [url] (assoc publishable-responses
+                                     "git remote get-url origin" {:exit-code 0 :stdout (str url "\n") :stderr ""}))
+        context     (fn [exec] {:executor exec :environment-id "mock-env" :worktree-path "/tmp/wt" :create-pr? true})
+        [exec-p]    (create-mock-executor :responses (with-origin "https://github.com/o/r.git"))
+        prepared    (core/prepare-release (make-workflow-state) (context exec-p) {:release-meta test-release-meta})]
+    (testing "given a sandbox preparation whose origin is github.com/o/r → the prepared map names that repository"
+      (is (= "github.com/o/r" (get-in prepared [:prepared :pr-repository]))))
+    (testing "given origin moved to another repository before publication → it fails naming both, with nothing
+              pushed and no gh run"
+      (let [[exec cmds] (create-mock-executor :responses (with-origin "https://github.com/x/r.git"))
+            published   (pipeline/publish-release (:prepared prepared) (context exec))]
+        (is (= :pr-repository-differs (-> published :errors first :type)))
+        (is (re-find #"github.com/x/r.*github.com/o/r" (-> published :errors first :message)))
+        (is (not-any? #(clojure.string/includes? % "git push") @cmds))
+        (is (not-any? #(clojure.string/starts-with? % "gh ") @cmds))))
+    (testing "given origin naming the same repository in another case → it publishes"
+      (let [[exec] (create-mock-executor :responses (with-origin "https://github.com/O/R.git"))]
+        (is (:success? (pipeline/publish-release (:prepared prepared) (context exec))))))
+    (testing "given a prepared map without the repository → it publishes, as before"
+      (let [[exec] (create-mock-executor :responses (with-origin "https://github.com/x/r.git"))]
+        (is (:success? (pipeline/publish-release (dissoc (:prepared prepared) :pr-repository) (context exec))))))))
+
 (deftest ^{:stratum 1} publish-release-refuses-staged-changes-test
   (testing "publish pushes nothing when a change was staged after prepare, HEAD unchanged"
     (let [responses {"git symbolic-ref" {:exit-code 0 :stdout "refs/remotes/origin/main\n" :stderr ""}

@@ -285,12 +285,15 @@
   "What publish-release needs from a prepared pipeline state, as plain
    data: no runtime handles or credentials, and code artifacts without
    file content (publish renders paths only). The §7.7.2 answer-channel
-   keys ride along, so publish-release's result carries them too."
+   keys ride along, so publish-release's result carries them too, and so
+   does :pr-repository, the repository preparation read from origin,
+   which publication requires origin still to name
+   (`step-scope-github-token`)."
   [state]
   (let [strip-content (fn [artifact]
                         (update artifact :code/files
                                 (fn [files] (mapv #(dissoc % :content) files))))]
-    (-> (select-keys state [:branch :base-branch :commit-sha :release-meta
+    (-> (select-keys state [:branch :base-branch :commit-sha :release-meta :pr-repository
                             :write-metrics :workflow-data
                             :codex-answers :codex-answer-log])
         (assoc :code-artifacts (mapv strip-content (:code-artifacts state))))))
@@ -513,6 +516,11 @@
    userinfo, host or path, fails the release, on the host and in the
    sandbox, before anything is pushed or gh runs.
 
+   A STATE that already holds a :pr-repository, as a publication's does
+   when its prepared map carries one, fails when origin no longer names
+   that repository, ignoring case: nothing is pushed and gh does not run.
+   A prepared map without one is published as before.
+
    STATE also gets :pr-repository, origin's `<host>/<owner>/<repo>`
    (`push-auth/url-repository`), the one repository every host-mode gh
    PR command runs against, whatever other remotes the checkout has. A
@@ -550,6 +558,7 @@
           host      (some-> url push-auth/url-host)
           repository (some-> url push-auth/url-repository)
           target    (:target-repository state)
+          prepared  (:pr-repository state)
           pinned    (assoc state :pr-repository repository)
           token     (:github-token state)
           remotes-r (when (and token (= push-auth/trusted-host host))
@@ -560,6 +569,9 @@
 
         (push-auth/percent-encoded? url)
         (fail state :origin-percent-encoded (msg/t :scope/origin-percent-encoded))
+
+        (and prepared (not (.equalsIgnoreCase ^String (str prepared) (str repository))))
+        (fail state :pr-repository-differs (msg/t :scope/origin-moved {:prepared prepared :origin (or repository "")}))
 
         (and (:host-mode? state) (:create-pr? state) (nil? repository))
         (fail state :pr-repository-unknown (msg/t :scope/origin-repository-unknown))
