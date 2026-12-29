@@ -60,6 +60,24 @@
    they name."
   ["git" "remote" "get-url" "--push" "--all" "origin"])
 
+(defn ^{:stratum 0} pinned-argv
+  "ARGV, a `gh pr <command> ...`, with `-R REPOSITORY` after the command,
+   or ARGV as it is for nil REPOSITORY. REPOSITORY is
+   `<host>/<owner>/<repo>`, as `push-auth/url-repository` reads origin.
+   Every gh PR command the host runs goes through it."
+  [argv repository]
+  (if repository
+    (let [[gh pr command & more] argv]
+      (into [gh pr command "-R" repository] more))
+    argv))
+
+(defn ^{:stratum 0} create-argv
+  "gh command opening a PR from `head` (gh's own detection when nil) into
+   `base`, titled `title` with `body`."
+  [title body base head]
+  (cond-> ["gh" "pr" "create" "--title" title "--body" (or body "") "--base" base]
+    head (into ["--head" head])))
+
 (def ^{:stratum 0} default-base
   "The base a release's PR goes into when the release names none."
   "main")

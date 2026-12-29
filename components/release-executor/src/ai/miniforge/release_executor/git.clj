@@ -118,15 +118,6 @@
   (when repository
     {"GH_REPO" repository "GH_HOST" (first (str/split repository #"/"))}))
 
-(defn- ^{:stratum 0} pinned-argv
-  "ARGV, a `gh pr <command> ...`, with `-R REPOSITORY` after the command,
-   or ARGV as it is for nil REPOSITORY."
-  [argv repository]
-  (if repository
-    (let [[gh pr command & more] argv]
-      (into [gh pr command "-R" repository] more))
-    argv))
-
 (defn- ^{:stratum 0} branch-refspec
   "Full refspec pushing local `branch` to the same-named branch on the
    remote. Without an explicit destination, remote.origin.push can remap
@@ -344,11 +335,6 @@
   "True when a gh error indicates a PR already exists for the current branch."
   [error]
   (boolean (some-> error str/lower-case (str/includes? "already exists"))))
-
-(defn- ^{:stratum 0} pr-create-argv
-  [title body base head]
-  (cond-> ["gh" "pr" "create" "--title" title "--body" (or body "") "--base" base]
-    head (into ["--head" head])))
 
 (defn- ^{:stratum 0} reuse-branch!
   "Check out `branch-name`, which `git checkout -b` could not create, when it
@@ -724,13 +710,13 @@
 
 (defn- ^{:stratum 1} gh-edit-pr-body!
   "Run `gh pr edit <n> --body <body>` on the host against `repository`
-   (`pinned-argv`, `repo-env`), injecting `github-token` as GH_TOKEN.
+   (`pr-lookup/pinned-argv`, `repo-env`), injecting `github-token` as GH_TOKEN.
    `body` is published as given; callers go through edit-pr-body!, which
    redacts it first.
    Returns {:success? bool :output string :error string}."
   [worktree-path pr-number body github-token repository]
   (try
-    (let [r (shell/run-bounded (pinned-argv ["gh" "pr" "edit" (str pr-number) "--body" (or body "")] repository)
+    (let [r (shell/run-bounded (pr-lookup/pinned-argv ["gh" "pr" "edit" (str pr-number) "--body" (or body "")] repository)
                                (gh-shell-opts worktree-path github-token (repo-env repository)))]
       (if (zero? (:exit r))
         (result/shell-success {:output (get r :out "")})
@@ -740,12 +726,12 @@
 
 (defn ^{:stratum 1} pr-base!
   "The base branch of the PR at `pr-url`, via `gh pr view` on the host
-   against `repository` (`pinned-argv`, `repo-env`), with `github-token`
+   against `repository` (`pr-lookup/pinned-argv`, `repo-env`), with `github-token`
    as GH_TOKEN: {:success? true :base name}, or a failure carrying gh's
    error."
   [worktree-path pr-url github-token repository]
   (try
-    (let [r (shell/run-bounded (pinned-argv (pr-lookup/base-argv pr-url) repository)
+    (let [r (shell/run-bounded (pr-lookup/pinned-argv (pr-lookup/base-argv pr-url) repository)
                                (gh-shell-opts worktree-path github-token (repo-env repository)))]
       (if (zero? (:exit r))
         (result/shell-success {:base (str/trim (get r :out ""))})
@@ -767,7 +753,7 @@
 (defn- ^{:stratum 1} reuse-existing-pr!
   "Resolve the PR already open (`open-pr-lookup` of `named`), so a release
    retry reuses it instead of opening a duplicate. gh runs against
-   `named`'s :pr-repository (`pinned-argv`, `repo-env`).
+   `named`'s :pr-repository (`pr-lookup/pinned-argv`, `repo-env`).
    Falls back to a failure carrying that lookup's error (not the original
    create error) when it does not find the PR — so retries are
    debuggable."
@@ -775,7 +761,7 @@
   (try
     (let [{:keys [argv pick unresolved none]} (open-pr-lookup named)
           repository (:pr-repository named)
-          r   (shell/run-bounded (pinned-argv argv repository)
+          r   (shell/run-bounded (pr-lookup/pinned-argv argv repository)
                                  (gh-shell-opts worktree-path github-token (repo-env repository)))
           out (pick (get r :out ""))]
       (if-let [pr (and (zero? (:exit r)) (parse-pr-ref (str out)))]
@@ -850,7 +836,7 @@
 
 (defn ^{:stratum 2} find-pr!
   "Look up the PR `branch` already has into `base`, in any state, via gh
-   on the host in `repository`, `<host>/<owner>/<repo>` (see pr-lookup, `pinned-argv`,
+   on the host in `repository`, `<host>/<owner>/<repo>` (see pr-lookup, `pr-lookup/pinned-argv`,
    `repo-env`). Only a PR from the repository origin pushes to counts
    (`look-up-head`): another fork's PR from a branch of the same name is
    not this release's. Returns {:success? true :pr pr-or-nil}, or a failure
@@ -863,7 +849,7 @@
      (or
       stopped
       (try
-        (let [r (shell/run-bounded (pinned-argv (pr-lookup/lookup-argv branch base) repository)
+        (let [r (shell/run-bounded (pr-lookup/pinned-argv (pr-lookup/lookup-argv branch base) repository)
                                    (gh-shell-opts worktree-path github-token (repo-env repository)))]
           (if (zero? (:exit r))
             (result/shell-success {:pr (pr-lookup/parse-lookup head-repository (get r :out ""))})
@@ -1025,7 +1011,7 @@
    signature and inherits the ambient environment.
 
    With a :repository in `pr-opts`, `<host>/<owner>/<repo>`, gh opens and
-   looks up the PR there (`pinned-argv`, `repo-env`); the release
+   looks up the PR there (`pr-lookup/pinned-argv`, `repo-env`); the release
    pipeline passes origin's. With none, gh picks it from the checkout.
 
    Secrets in the title and body are replaced with the redaction marker
@@ -1047,7 +1033,7 @@
          stopped
          (some-> branch validate-safe-branch-name)
          (try
-           (let [result (shell/run-bounded (pinned-argv (pr-create-argv title body base head) repository)
+           (let [result (shell/run-bounded (pr-lookup/pinned-argv (pr-lookup/create-argv title body base head) repository)
                                            (gh-shell-opts worktree-path github-token (repo-env repository)))]
              (cond
                (zero? (:exit result))
