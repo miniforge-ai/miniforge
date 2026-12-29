@@ -28,6 +28,7 @@
    [ai.miniforge.workflow.context :as context]
    [ai.miniforge.workflow.execution-dag :as execution-dag]
    [ai.miniforge.workflow.dag-merge :as dag-merge]
+   [ai.miniforge.workflow.dag-orchestrator :as dag-orch]
    [ai.miniforge.workflow.dag-sub-workflow :as sut]
    [ai.miniforge.workflow.governed-environment :as governed]
    [ai.miniforge.workflow.runner-environment :as env]
@@ -48,6 +49,9 @@
   {:execution-mode :governed :branch "main" :repo-path "."
    :executor-config {:docker {:image "docker.io/example/task:latest"}}})
 
+(def ^{:stratum 0} ^:private workflow
+  {:workflow/id :governed-dag :workflow/version "1.0.0" :workflow/pipeline [{:phase :plan}]})
+
 (defn- ^{:stratum 0} with-registry
   "CONTEXT with a branch registry holding ENTRIES, as `execute-dag-loop`
    installs it."
@@ -56,13 +60,28 @@
          (atom (reduce-kv dag/register-branch (dag/create-branch-registry) entries))))
 
 (defn- ^{:stratum 0} run-context
-  "A run in MODE whose branch registry holds ENTRIES."
-  [mode entries]
-  {:execution/opts {:execution-mode mode :branch "main" :repo-path "."
-                    :executor-config {:docker {:image "docker.io/example/task:latest"}}}
-   :dag/branch-registry (atom (reduce-kv dag/register-branch (dag/create-branch-registry) entries))})
+  "The DAG context of a standard run with OPTS (`execution-dag/dag-context`
+   over the run context `create-context` builds) whose branch registry
+   holds ENTRIES."
+  [opts entries]
+  (assoc (#'execution-dag/dag-context
+          (context/create-context {:workflow/id :governed-dag :workflow/version "1.0.0"
+                                   :workflow/pipeline [{:phase :plan}]}
+                                  {:task "Test"} opts))
+         :dag/branch-registry (atom (reduce-kv dag/register-branch (dag/create-branch-registry) entries))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} configurable-dag-context
+  "The DAG context a configurable run with the flat options OPTS gives its
+   DAG: `run-configurable-workflow` passes OPTS to `create-context` and to
+   `execute-dag-for-plan`, which builds it."
+  [opts]
+  (let [seen (atom nil)]
+    (with-redefs [dag-orch/execute-plan-as-dag (fn [_ dag-context] (reset! seen dag-context) {:success? true})]
+      (configurable-dag/execute-dag-for-plan (context/create-context workflow {:task "Test"} opts)
+                                             {:plan/tasks []} opts {}))
+    @seen))
 
 (def ^{:stratum 1} ^:private pushed
   "The registry entries of parents :a and :b, each at the commit it pushed."
@@ -74,7 +93,7 @@
    merge throws, so a call to it fails the row."
   [entries]
   (with-redefs [dag-merge/merge-parent-branches! (fn [& _] (throw (ex-info "host merge ran" {})))]
-    (sut/task-sub-opts (run-context :governed entries) task-c)))
+    (sut/task-sub-opts (run-context governed-run-opts entries) task-c)))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -103,7 +122,7 @@
 (deftest ^{:stratum 2} test-a-governed-task-of-a-stopped-run-acquires-nothing
   (testing "given a stopped run → the merge-stopped anomaly, and no :branch or merge parents"
     (let [opts (with-redefs [dag-merge/merge-parent-branches! (fn [& _] (throw (ex-info "host merge ran" {})))]
-                 (sut/task-sub-opts (assoc (run-context :governed pushed)
+                 (sut/task-sub-opts (assoc (run-context governed-run-opts pushed)
                                            :control-state (doto (es/create-control-state) es/cancel!))
                                     task-c))]
       (is (= :anomalies/dag-merge-stopped (get-in opts [:dag/merge-anomaly :anomaly/category])))
@@ -113,7 +132,7 @@
   (doseq [strategy [:sequential-merge :pile-on-merge]]
     (testing (str "given a governed task asking for " strategy " → strategy-unsupported, naming the capsule's one")
       (let [opts (with-redefs [dag-merge/merge-parent-branches! (fn [& _] (throw (ex-info "host merge ran" {})))]
-                   (sut/task-sub-opts (run-context :governed pushed) (assoc task-c :task/merge-strategy strategy)))
+                   (sut/task-sub-opts (run-context governed-run-opts pushed) (assoc task-c :task/merge-strategy strategy)))
             anomaly (:dag/merge-anomaly opts)]
         (is (= :anomalies/dag-multi-parent-strategy-unsupported (:anomaly/category anomaly)))
         (is (= strategy (:merge/strategy anomaly)))
@@ -133,22 +152,19 @@
     (let [calls (atom 0)
           opts (with-redefs [dag-merge/merge-parent-branches!
                              (fn [_ _] (swap! calls inc) (dag/ok {:branch "refs/miniforge/dag-base/merged"}))]
-                 (sut/task-sub-opts (run-context :local pushed) task-c))]
+                 (sut/task-sub-opts (run-context (assoc governed-run-opts :execution-mode :local) pushed) task-c))]
       (is (= 1 @calls))
       (is (= "refs/miniforge/dag-base/merged" (:branch opts)))
       (is (not (contains? opts :workspace/merge-parents))))))
 
 (deftest ^{:stratum 2} test-every-dag-context-of-a-governed-run-takes-the-capsule-merge
-  (testing "given a governed run's DAG context as the runner builds it, from
-            the run context (`execution-dag/dag-context`) or a configurable
-            workflow's (`configurable-dag/build-dag-context`) → its task
+  (testing "given a governed run's DAG context as each run kind builds it:
+            a standard run's (`execution-dag/dag-context`) or a configurable
+            run's, from its flat options (`execute-dag-for-plan`) → its task
             acquires a governed environment and its capsule gets the parents"
-    (let [run (context/create-context {:workflow/id :governed-dag :workflow/version "1.0.0"
-                                       :workflow/pipeline [{:phase :plan}]}
-                                      {:task "Test"} governed-run-opts)
-          contexts {:execution-dag    (#'execution-dag/dag-context run)
-                    :configurable-dag (#'configurable-dag/build-dag-context
-                                       run {:execution/opts governed-run-opts} {})}]
+    (let [contexts {:execution-dag    (#'execution-dag/dag-context
+                                       (context/create-context workflow {:task "Test"} governed-run-opts))
+                    :configurable-dag (configurable-dag-context governed-run-opts)}]
       (doseq [[builder dag-context] contexts]
         (let [opts (with-redefs [dag-merge/merge-parent-branches! (fn [& _] (throw (ex-info "host merge ran" {})))]
                      (sut/task-sub-opts (with-registry dag-context pushed) task-c))]
