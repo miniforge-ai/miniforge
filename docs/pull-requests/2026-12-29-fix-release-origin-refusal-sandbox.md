@@ -9,7 +9,7 @@
 ## Layer
 
 `release-executor`: the sandbox push path in `sandbox` and `sandbox/commands`, and the release steps in `core` that
-call it. Stacked on #3716, which adds the same check to host pushes.
+call it. On main after #3716, which adds the same check to host pushes.
 
 ## Overview
 
