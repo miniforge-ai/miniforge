@@ -20,7 +20,7 @@
    every read is of the capsule's checkout, a real git repository the fake
    executor runs in (`git-fixtures/capsule-ctx`), while the host worktree
    path does not exist."
-  (:require [ai.miniforge.gate.git-fixtures :refer [capsule-ctx temp-git-repo]]
+  (:require [ai.miniforge.gate.git-fixtures :refer [capsule-ctx head-of persist-attempt! temp-git-repo]]
             [ai.miniforge.gate.registry :as registry]
             [ai.miniforge.gate.stale-references.check]
             [babashka.fs :as fs]
@@ -43,11 +43,13 @@
   ((:check (registry/get-gate :stale-references)) artifact ctx))
 
 (defn- ^{:stratum 0} timing-out
-  "CTX whose executor stops every command that runs git grep at its deadline."
-  [ctx]
+  "CTX whose executor stops every command that runs git grep at its
+   deadline, recording in SEEN each command it is given."
+  [ctx seen]
   (update ctx :execution/execute-fn
           (fn [execute!]
             (fn [executor env-id cmd opts]
+              (swap! seen conj cmd)
               (if (str/includes? cmd "grep")
                 {:ok? false :timed-out? true :error {:code :timeout :message "deadline"}}
                 (execute! executor env-id cmd opts))))))
@@ -86,13 +88,25 @@
       (is (str/includes? (-> r :errors first :message) "/workspace")))))
 
 (deftest ^{:stratum 2} test-a-governed-read-that-times-out-denies
-  (testing "given a capsule whose search for consumers is stopped at its deadline → denied as unfinished, never passed"
-    (let [dir (checkout)]
+  (testing "given a capsule whose search for consumers is stopped at its deadline → denied as unfinished, never passed, and no read runs after it"
+    (let [dir  (checkout)
+          seen (atom [])]
       (fs/delete (fs/path dir producer))
-      (let [r (gate-check {:code/files [{:path producer :action :delete}]} (timing-out (capsule-ctx dir)))]
+      (let [r (gate-check {:code/files [{:path producer :action :delete}]} (timing-out (capsule-ctx dir) seen))]
         (is (false? (:passed? r)))
         (is (= [:stale-references-git-unfinished] (mapv :type (:errors r))))
-        (is (string? (-> r :errors first :check/unfinished)))))))
+        (is (string? (-> r :errors first :check/unfinished)))
+        (is (str/includes? (last @seen) "grep"))
+        (is (= 1 (count (filter #(str/includes? % "grep") @seen))))))))
+
+(deftest ^{:stratum 2} test-a-governed-retry-is-measured-from-the-task-base
+  (testing "given a capsule checkout whose committed attempt removed a def a consumer calls, an empty artifact and the task base → denied, naming the def and the consumer"
+    (let [dir  (checkout)
+          base (head-of dir)]
+      (persist-attempt! dir {producer "(ns producer)\n(defn load-ledger [] 0)\n"})
+      (let [r (gate-check {:code/files []} (assoc (capsule-ctx dir) :execution/task-base-refs [base]))]
+        (is (false? (:passed? r)))
+        (is (= [["read-ledger" [consumer]]] (mapv (juxt :token :files) (:errors r))))))))
 
 (comment
   (clojure.test/run-tests 'ai.miniforge.gate.stale-references-governed-integration-test))

@@ -24,7 +24,8 @@ files that still use a removed name) runs where the other gates' reads run.
    (`:stale-references/stale` and `:stale-references/hit`). Paths are relative to the checkout.
 3. A checkout below its repository's top is refused with `:git-change/below-top`, which names the checkout (the
    capsule's workdir in a governed run).
-4. A read that does not finish denies with `:stale-references/git-unfinished`, which names how it ended.
+4. A read that does not finish denies with `:stale-references/git-unfinished`, which names how it ended. No read
+   runs after it, so a capsule that stops answering costs one read's deadline, not one per remaining path.
 5. A changed path that is absolute or has a `..` segment is no longer read for its content now; before, it was read
    under the worktree.
 
@@ -61,23 +62,27 @@ files that still use a removed name) runs where the other gates' reads run.
 
 1. Project rows in `stale-references-governed-integration-test`, the gate as registered on `git-fixtures/capsule-ctx`
    over a real repository, with no host worktree:
-   1. An attempt that deleted a producer whose def a consumer calls, with an empty artifact, is denied (388 ms).
-   2. A def renamed on disk, the artifact naming only the path, is denied (380 ms).
-   3. A capsule checkout below its repository's top is refused, naming the capsule's workdir (159 ms).
-   4. A consumer search the capsule stops at its deadline denies as unfinished (267 ms).
+   1. An attempt that deleted a producer whose def a consumer calls, with an empty artifact, is denied (401 ms).
+   2. A def renamed on disk, the artifact naming only the path, is denied (356 ms).
+   3. A capsule checkout below its repository's top is refused, naming the capsule's workdir (139 ms).
+   4. A consumer search the capsule stops at its deadline denies as unfinished, and no command runs after it (254 ms).
+   5. A retry whose attempt committed a def's removal, with an empty artifact and the task base, is denied (440 ms).
 2. `git-change-run-test`: the gate's git runs in the capsule under the configured deadline and not on the host; on a
    local run it runs in the worktree.
 3. `git-unfinished-gates-test`: on a local run, a worktree below its repository's top is refused by the checkout's
    probe; an executor's error or exit 1 denies stale-references as it does lint and format.
-4. The gate's other rows now pass the worktree in the context.
+4. The gate's other rows now pass the worktree in the context. In `checkout-below-top-integration-test`, the row whose
+   capsule checkout is the repository's top and whose host worktree is `src/` now expects the gate to read the capsule
+   and pass; the refusal of a capsule checkout below its top is the governed row in item 1.3.
 5. The stale-references, git-change, unfinished, failed-read, answer-exit and decide namespaces with the project rows:
-   127 tests, 740 assertions, 0 failures.
-6. Four mutants, each killed: reads to the host again, the content read to the host, the listing without deletions,
-   and the gate's git built apart from `git-change`'s.
+   128 tests, 744 assertions, 0 failures.
+6. Six mutants, each killed: reads to the host again, the content read to the host, the listing without deletions,
+   the gate's git built apart from `git-change`'s, reads that go on after one gave no answer, and a base that is
+   always `HEAD`.
 
 ## Size
 
-271 reportable lines in three commits, under the 600-line budget.
+299 reportable lines in four commits, under the 600-line budget.
 
 ## Checklist
 

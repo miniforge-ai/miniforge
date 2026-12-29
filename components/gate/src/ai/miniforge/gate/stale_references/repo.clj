@@ -26,6 +26,7 @@
    read takes the gate's CTX, so one that gives no answer counts against
    the check."
   (:require [ai.miniforge.gate.git-change :as git-change]
+            [ai.miniforge.gate.git-change-watch :as watch]
             [ai.miniforge.gate.stale-references :as refs]
             [clojure.string :as str]))
 
@@ -36,9 +37,12 @@
    exits outside `answers`, the exits its caller reads as answers, or
    gives no answer otherwise. Its argv is `git-change/git-argv`'s, run by
    `git-change/answer-argv`, so git's exit 1 is 3, under
-   `git-change/run`'s deadline and interrupt handling."
+   `git-change/run`'s deadline and interrupt handling. Nil, with nothing
+   run, once a read watched under CTX has given no answer
+   (`watch/unfinished?`): the check is denied by then."
   [ctx answers sub & args]
-  (git-change/run ctx (git-change/answer-argv (apply git-change/git-argv sub args)) answers))
+  (when-not (watch/unfinished? ctx)
+    (git-change/run ctx (git-change/answer-argv (apply git-change/git-argv sub args)) answers)))
 
 (defn- ^{:stratum 0} grep-hit
   [path line]
@@ -50,12 +54,13 @@
 
 (defn ^{:stratum 0} after-content
   "The content of `path` in CTX's checkout, or nil when `path` is not
-   `git-change/relative-path?` (no read runs), is not a regular file
-   (following links) or cannot be read: a FIFO or a device is never
-   opened. A path that cannot be shown to be a regular file or not, and a
-   read that fails, are noted (`git-change/file-text`)."
+   `git-change/relative-path?` or a read under CTX has given no answer
+   (no read runs), is not a regular file (following links) or cannot be
+   read: a FIFO or a device is never opened. A path that cannot be shown
+   to be a regular file or not, and a read that fails, are noted
+   (`git-change/file-text`)."
   [ctx path]
-  (when (git-change/relative-path? path)
+  (when (and (git-change/relative-path? path) (not (watch/unfinished? ctx)))
     (git-change/file-text ctx path)))
 
 (defn ^{:stratum 0} change-base
