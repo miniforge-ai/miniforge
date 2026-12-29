@@ -151,7 +151,7 @@
         stages [{:stage/id :check :stage/name "Check" :stage/dependencies [:ingest]}
                 {:stage/id :side :stage/name "Side" :stage/dependencies [:ingest]}
                 publish]
-        wrote  {:stage/id :publish :status :completed :publish/deliveries []}
+        wrote  {:stage/id :publish :status :completed :publish/accounted? true :publish/deliveries []}
         ran    {:stages stages :stage-runs [{:stage/id :check :quality-report {}} {:stage/id :side} wrote]}
         ids    {:ingest ["a" "b" "r" "q" "w"]}
         after  #(recovery/outcomes-after before {:sink %} ran ids now)
@@ -171,11 +171,14 @@
   (let [unsure (assoc (outcome "c" {"Publish" :unknown "Mirror" :delivered}) :delivery/errors {"Publish" "timeout"})
         side   (assoc (rejected "x" "Side") :record/deliveries {"Publish" :delivered})
         before [unsure side (outcome "idle" {}) (outcome "gone" {"Publish" :delivered})]
-        ran    {:stage/id :publish :status :completed :publish/deliveries []}
+        ran    {:stage/id :publish :status :completed :publish/accounted? true :publish/deliveries []}
         idle   [(outcome "c" {"Publish" :not-attempted "Mirror" :not-attempted})]
-        broke  (assoc ran :status :failed)
-        threw  (assoc broke :publish/deliveries [{:record/id "new" :record/delivery :unknown}])
-        partly (update threw :publish/deliveries conj {:record/id "newer" :record/delivery :delivered})
+        failed (assoc ran :status :failed)
+        broke  (dissoc failed :publish/accounted?)
+        lost   {:record/id "new" :record/delivery :unknown}
+        threw  (assoc broke :publish/deliveries [lost])
+        partly (assoc failed :publish/deliveries [lost {:record/id "newer" :record/delivery :delivered}])
+        none   (assoc failed :publish/deliveries [{:record/id "new" :record/delivery :failed}])
         doubt  #(assoc % :record/deliveries {"Publish" :unknown})
         doubts [unsure (doubt side) (outcome "idle" {}) (doubt (outcome "gone" {}))]
         gone   [(outcome "c" {"Mirror" :delivered}) (assoc side :record/deliveries {}) (outcome "idle" {})]
@@ -183,12 +186,16 @@
                  (recovery/outcomes-after before {:sink sink} {:stages [publish] :stage-runs [run]} {} now))]
     (testing "the target is written again → the stage's deliveries and their errors go, and all else stays"
       (is (= gone (after whole-output-sink ran []))))
-    (testing "its sink accounts for one record of two → the target was written again"
+    (testing "its sink delivered one record of two → the target was written again"
       (is (= gone (after whole-output-sink partly []))))
+    (testing "its sink wrote an empty target, and the stage's spawn then failed → the target was written again"
+      (is (= gone (after whole-output-sink failed []))))
     (testing "the stage does not get to its sink → it replaces nothing"
       (is (= before (after whole-output-sink {:stage/id :publish} []))))
     (testing "its sink gives no account of what it wrote → what it delivered before is unknown, and nothing goes"
       (is (= doubts (after whole-output-sink threw []))))
+    (testing "its sink says that it delivered none of its records → what it delivered before is unknown"
+      (is (= doubts (after whole-output-sink none []))))
     (testing "it has no record to send and its sink fails → what it delivered before is unknown, and nothing goes"
       (is (= doubts (after whole-output-sink broke []))))
     (testing "a sink that does not write its whole output → the earlier deliveries stay as they were"

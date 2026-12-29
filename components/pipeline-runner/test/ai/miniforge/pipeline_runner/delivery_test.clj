@@ -102,6 +102,7 @@
     (testing (str "no records, and the sink answers " (pr-str (keys answer)) " → the stage does not complete")
       (let [result (publish-with (stage :publish []) [] connected (constantly answer) {})]
         (is (= :failed (:status result)))
+        (is (nil? (:publish/accounted? result)))
         (is (= "the sink is down" (:error-message result)))))))
 
 (deftest ^{:stratum 2} test-a-failed-spawn-keeps-the-deliveries
@@ -112,9 +113,13 @@
       (is (= :failed (:status result)))
       (is (= "timed out" (:error-message result)))
       (is (= [:delivered :delivered :delivered] (map :record/delivery (:publish/deliveries result))))
+      (is (true? (:publish/accounted? result)))
       (is (= :permanent-failure (get-in result [:stage/outcome :stage.outcome/kind]))))))
 
 (deftest ^{:stratum 2} test-each-receipt-becomes-a-delivery
+  (testing "no records, and the sink answers with no receipts → the stage completes, its sink accounted for"
+    (let [result (publish-with (stage :publish []) [] connected conn/acknowledge-all {})]
+      (is (= [:completed [] true] ((juxt :status :publish/deliveries :publish/accounted?) result)))))
   (testing "every record acknowledged → the stage completes, with each record delivered"
     (let [result (publish-with connected conn/acknowledge-all)]
       (is (= :completed (:status result)))
@@ -123,6 +128,7 @@
     (let [result (publish-with connected one-of-each)]
       (is (= :failed (:status result)))
       (is (= :delivery (:error-kind result)))
+      (is (true? (:publish/accounted? result)))
       (is (= [{:record/id "0" :record/delivery :delivered}
               {:record/id "1" :record/delivery :failed :delivery/error "quota exceeded"}
               {:record/id "2" :record/delivery :unknown}]
@@ -140,6 +146,7 @@
       (let [result (publish-with connected answer)]
         (is (= :failed (:status result)))
         (is (= expected (get result error-key)))
+        (is (nil? (:publish/accounted? result)))
         (is (= [:unknown :unknown :unknown] (map :record/delivery (:publish/deliveries result))))
         (is (= :permanent-failure (get-in result [:stage/outcome :stage.outcome/kind])))))))
 
