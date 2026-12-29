@@ -14,8 +14,7 @@ are judged for a :local command and not for a :fetch or a :push. The gate's pinn
 a push under the gate starts no signer whatever the config says. For a :local command, which can sign, the gate also
 refuses a gpg home, or a gpg configuration file in it, that the worktree or a git dir can change.
 
-Part of the stack that replaces PR #2263. Stacked on #3701 (`fix/pr-fix-git-pins-2`), which is not merged yet; this
-PR targets that branch.
+Part of the stack that replaces PR #2263. Builds on #3701 (`fix/pr-fix-git-pins-2`), now merged; this PR targets main.
 
 ## Motivation
 
@@ -125,11 +124,11 @@ verifier, and the pinned options set `fetch.recurseSubmodules=false`, so no nest
 
 ## Size
 
-394 reportable lines, under the 600-line budget: 147 source, 247 test, counted from #3701's head. Six commits, of
+394 reportable lines, under the 600-line budget: 147 source, 247 test, counted from main. Six commits, of
 150 lines (the directions, the push signing pin and their tests), 153 (`fix-gpg-home`, the gate's call and their unit
 tests), 40 (the real-gpg project test), 5 (that test's bound) and 110 (the unknown and unlisted home refusals, any-case
-conf names, the GNUPGHOME pin and the test's gpg link) and 2 (a test's `:doc`), three merges of #3701's branch, and
-this doc.
+conf names, the GNUPGHOME pin and the test's gpg link) and 2 (a test's `:doc`), three merges of #3701's branch, a
+merge of main, and this doc.
 
 ## Deployment Plan
 
@@ -152,7 +151,7 @@ Limits:
 ## Related Issues/PRs
 
 Part of the stack that replaces PR #2263 (`fix/pr-monitor-cli-wiring`), which was over the 600-line PR budget.
-Stacked on #3701 (`fix/pr-fix-git-pins-2`). When #3701 merges, this PR's base moves to main and main is merged in.
+Builds on #3701 (`fix/pr-fix-git-pins-2`), merged; main is merged in.
 
 ## Checklist
 
