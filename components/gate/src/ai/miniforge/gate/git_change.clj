@@ -381,18 +381,19 @@
            distinct
            vec))))
 
-(defn ^{:stratum 1} file-text
-  "PATH's content in CTX's checkout, or nil when PATH is not a regular file
-   (following links) or cannot be read. Shown not to be one
-   (`regular-file-cat`'s exit 3) is an answer; a path that cannot be shown
-   either way and a read that fails are noted as `run` notes one
-   (`watch/noted`)."
+(defn ^{:stratum 1} file-read
+  "{:text :failed?} for PATH in CTX's checkout. :text is its content when
+   PATH is a regular file (following links), else nil. Shown not to be
+   one (`regular-file-cat`'s exit 3) is an answer, :failed? false; a path
+   that cannot be shown either way and a read that fails are :failed?
+   true, and noted as `run` notes one (`watch/noted`)."
   [ctx path]
-  (let [r (watch/noted ctx (runner/attempt ctx ["sh" "-c" regular-file-cat "sh" path]
-                                           (:gate/git-timeout-ms timeouts-config/timeouts))
-                       #{0 3})]
-    (when (= 0 (:exit r))
-      (str (:out r)))))
+  (let [answers #{0 3}
+        r       (watch/noted ctx (runner/attempt ctx ["sh" "-c" regular-file-cat "sh" path]
+                                                 (:gate/git-timeout-ms timeouts-config/timeouts))
+                             answers)]
+    {:text    (when (= 0 (:exit r)) (str (:out r)))
+     :failed? (some? (watch/ending r answers))}))
 
 (defn ^{:stratum 1} base-text
   "PATH's content at BASE, or nil when BASE has no blob at PATH or git
@@ -444,6 +445,12 @@
       result)))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} file-text
+  "PATH's content in CTX's checkout, or nil when PATH is not a regular file
+   (following links) or cannot be read (`file-read`)."
+  [ctx path]
+  (:text (file-read ctx path)))
 
 (defn ^{:stratum 2} capsule-file-head
   "At most MAX-BYTES plus one byte of PATH in a governed CTX's capsule

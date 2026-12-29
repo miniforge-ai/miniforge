@@ -68,18 +68,23 @@
               [path content]))))
 
 (defn- ^{:stratum 0} checkout-sources
-  "{:sources [[path text] ...] :unreadable [path ...]} for the Clojure-family
-   files CTX's checkout changes against `git-change/base-or-head`; nil when
-   that does not resolve or the changes cannot be listed."
+  "{:sources [[path text] ...] :unreadable [path ...] :failed [path ...]}
+   for the Clojure-family files CTX's checkout changes against
+   `git-change/base-or-head`: :unreadable for a file shown not to be a
+   regular file, :failed for one whose read gave no answer
+   (`git-change/file-read`). Nil when the base does not resolve or the
+   changes cannot be listed."
   [artifact ctx]
   (some->> (git-change/base-or-head artifact ctx)
            (git-change/changed-paths ctx)
            (filter edited-forms/form-file?)
            (reduce (fn [acc path]
-                     (if-let [text (git-change/file-text ctx path)]
-                       (update acc :sources conj [path text])
-                       (update acc :unreadable conj path)))
-                   {:sources [] :unreadable []})))
+                     (let [{:keys [text failed?]} (git-change/file-read ctx path)]
+                       (cond
+                         text    (update acc :sources conj [path text])
+                         failed? (update acc :failed conj path)
+                         :else   (update acc :unreadable conj path))))
+                   {:sources [] :unreadable [] :failed []})))
 
 (defn- ^{:stratum 0} unreadable-error
   [path]
@@ -122,8 +127,8 @@
         checkout   (when checkout? (checkout-sources artifact ctx))
         sources    (filter clojure-source? (concat carried (:sources checkout)))
         textless   (when (and file (empty? carried) (edited-forms/form-file? file)) [file])
-        failed     (map #(assoc (unreadable-error %) :check/from-failed-read true) (:unreadable checkout))
-        unreadable (concat failed (map unreadable-error textless))
+        failed     (map #(assoc (unreadable-error %) :check/from-failed-read true) (:failed checkout))
+        unreadable (concat failed (map unreadable-error (concat (:unreadable checkout) textless)))
         unlisted   (when (and checkout? (nil? checkout)) [(uninspectable-error ctx)])
         nothing    (when-not (or file checkout? (seq carried)) [(nothing-to-check-error)])
         errors     (distinct (concat (keep read-error sources) unreadable unlisted nothing))]

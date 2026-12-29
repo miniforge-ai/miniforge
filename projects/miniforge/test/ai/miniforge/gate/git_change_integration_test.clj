@@ -24,7 +24,8 @@
    be a regular file from one whose lookup fails, on the host and through a
    capsule's exec, and the gate's verdict on each, and on a change that
    only deletes a producer. The syntax gate's verdict on a changed file
-   that links to a file that is not there. The base read of a path
+   that links to a file that is not there, and on one beside it that
+   links to a directory. The base read of a path
    spelled with `.` or empty segments, and the secrets gate's verdict on
    an artifact that names an unchanged file so."
   (:require [ai.miniforge.gate.git-change :as git-change]
@@ -166,4 +167,17 @@
         (doseq [ctx [{:execution/worktree-path dir} (capsule-ctx dir)]]
           (let [r ((:check (registry/get-gate :syntax)) {} ctx)]
             (is (= [[:syntax-git-unfinished true]] (mapv (juxt :type (comp string? :check/unfinished)) (:errors r)))))))
+      (finally (fs/delete-tree dir)))))
+
+(deftest ^{:stratum 0} test-a-completed-read-s-error-is-kept-when-another-read-fails
+  (let [dir (temp-git-repo {"src/a.clj" "(ns a)\n"})]
+    (try
+      (fs/create-dirs (fs/path dir "src/d"))
+      (fs/create-sym-link (fs/path dir "src/dir.clj") (fs/path dir "src/d"))
+      (fs/create-sym-link (fs/path dir "src/link.clj") (fs/path dir "src/missing.clj"))
+      (testing "given a changed file that links to a directory and one that links to a file that is not there → the unfinished error and the directory link's unreadable error, on the host and in a capsule"
+        (doseq [ctx [{:execution/worktree-path dir} (capsule-ctx dir)]]
+          (let [r ((:check (registry/get-gate :syntax)) {} ctx)]
+            (is (= [[:syntax-git-unfinished nil] [:file-unreadable "src/dir.clj"]]
+                   (mapv (juxt :type (comp :file :location)) (:errors r)))))))
       (finally (fs/delete-tree dir)))))
