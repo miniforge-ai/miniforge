@@ -115,7 +115,8 @@
 (defn ^{:stratum 2} check
   "dag/ok {:listing :context :exec-path} when the git config the git
    commands in the worktree at `worktree-path` read, from `git-env`, names
-   only helpers the allowlist approves (`refusals`): the listing judged
+   only helpers the allowlist approves for a command of `direction`
+   (`fix-helper-rules/for-direction`, `refusals`): the listing judged
    (`parse-listing`), the path context it was judged in
    (`fix-helper-paths/context`) and git's exec path, for the gate to build
    the command from (`fix-gate`). Else dag/err :fix-helper-refused
@@ -131,7 +132,7 @@
    gitdir:, hasconfig:remote.*.url:) as the checkout meets them now, so
    run this on the HEAD, branch and remotes the git command it guards
    runs on, right before that command."
-  [worktree-path git-env]
+  [worktree-path git-env direction]
   (let [worktree-path (.getAbsolutePath (io/file worktree-path))
         out (partial git-out worktree-path git-env)
         exec-path (some-> (out ["--exec-path"]) (str/replace #"\n\z" ""))
@@ -141,12 +142,12 @@
     (if-not (and exec-path (= 3 (count roots)) listing)
       (dag/err :fix-helper-unreadable (messages/system-t :fix/helper-config-unreadable {:path worktree-path}))
       (let [ctx (helper-paths/context worktree-path roots git-env exec-path (:fix-helpers/max-links rules/rules))
-            refused (refusals ctx rules/rules dag/command-config-keys listing)]
+            refused (refusals ctx (rules/for-direction rules/rules direction) dag/command-config-keys listing)]
         (if (seq refused)
           (refused-error worktree-path exec-path refused)
           (dag/ok {:listing listing :context ctx :exec-path exec-path}))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
-  (check "." (into {} (System/getenv)))
+  (check "." (into {} (System/getenv)) :fetch)
   :leave-this-here)

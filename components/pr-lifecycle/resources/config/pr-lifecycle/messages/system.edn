@@ -245,6 +245,15 @@
   :fix/helper-config-unreadable
   "The git config of {path} could not be listed, or its top level, git dirs or git's exec path read, so its helpers cannot be checked"
 
+  :fix/gpg-home-unknown
+  "With neither GNUPGHOME nor HOME set, the gpg home a signing git command reads is not known"
+  :fix/gpg-home-unlisted
+  "The gpg home, {path} from the worktree, cannot be listed, so the gpg configuration files in it cannot be checked"
+  :fix/signer-unsafe
+  "Git runs the signing program {program} by name, and the worktree or a git dir can change which file that is: an entry of PATH or git's exec path is empty, relative or in them, or a file of that name is"
+  :fix/gpg-home-inside
+  "The gpg home or a gpg configuration file a signing git command reads, {path} from the worktree, is in the worktree or a git dir, which can change the programs gpg starts"
+
   ;; fix-target — the address a fix loop git command reaches the PR repository at
   :fix/target-refused
   "The address git would use for the PR repository is refused: {reason}"
