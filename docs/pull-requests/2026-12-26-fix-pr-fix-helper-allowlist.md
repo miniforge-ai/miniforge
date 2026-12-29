@@ -73,7 +73,8 @@ that the program the value names is a file the worktree cannot change.
    run is not restarted.
 
 Keys in the registry with no entry and no exemption, such as `core.pager` and `core.editor`, are refused with any
-value.
+value. Among them are the keys git-lfs runs, which the registry lists since #3666: an extension's `clean` and
+`smudge`, and a custom transfer agent's `path` and `args`, in the spellings git-lfs reads.
 
 The limit of `path-status`: a helper installed at a path holding any other character, such as a space, a letter
 outside ASCII, `~` or `%`, is refused even when that path is safe, with a message that says the program is found
@@ -102,6 +103,9 @@ PATH finds it, or when it is installed at a path spelled with the accepted chara
    5. `test-a-path-the-shell-would-not-read-as-written-is-refused`: a program found in a PATH directory, or an
       entry's `:paths` file, whose path holds `$( )`, a space, a `;` or a `%` is refused as
       `:program-path-not-literal` with its path; the bare name is still accepted.
+   6. `test-the-keys-git-lfs-runs-are-judged`: an extension's `clean` and `smudge` keys and a custom transfer
+      agent's `path` and `args` keys, also in another case, with İ for i, with ſ for s, and an agent's `path` in
+      another section, are judged; git-lfs keys that run nothing are not.
 3. `fix-helpers-test`:
    1. `test-a-listing-is-read-as-scope-origin-key-and-value`: values with newlines, empty values, keys without
       values, and malformed output.
@@ -122,17 +126,22 @@ PATH finds it, or when it is installed at a path spelled with the accepted chara
       gives a refusal naming the path, and a message saying the program is found there, not that it is not found.
    9. `test-a-root-keeps-a-carriage-return-git-prints`: a git dir whose path ends in a carriage return, beside the
       same path without it, and a PATH entry in the first: the value is refused.
+   10. `test-a-command-git-lfs-runs-is-refused`: each of those commands, also under the İ and ſ spellings, is refused
+       as not on the allowlist.
 4. `fix-helpers-integration-test` (miniforge project, real git):
    1. `test-the-check-judges-every-scope-and-an-included-file`: approved helpers pass; refused values in the global
       config, an included file and the command scope (`GIT_CONFIG_COUNT`) are each named by key, scope and origin;
       a credential short name passes when git's exec path holds `git`; a directory that is no repository is
       unreadable.
-   2. `test-a-never-read-key-runs-nothing-on-the-fix-loop-subcommands`: every never-read key, and an alias named
+   2. `test-the-commands-git-lfs-runs-are-refused-under-the-keys-git-lists`: commands set with the section and name
+      in capitals, a subsection in mixed case, İ for i, ſ for s, and an agent's `path` in another section are each
+      refused, under the key git lists.
+   3. `test-a-never-read-key-runs-nothing-on-the-fix-loop-subcommands`: every never-read key, and an alias named
       for each subcommand, set to a script that leaves a marker; each of the 16 subcommands the fix loop runs
       succeeds and leaves no marker, while the same script run as an alias does.
-5. Under babashka: the three component namespaces, 16 tests, 126 assertions passed; the project namespace, 2 tests,
-   79 assertions passed.
-6. Under babashka, 60 mutants, all killed, with the restored namespaces passing.
+5. Under babashka: the three component namespaces, 18 tests, 142 assertions passed; the project namespace, 3 tests,
+   80 assertions passed.
+6. Under babashka, 80 mutants, all killed, with the restored namespaces passing.
    Among them: each schema constraint loosened, regexes matched in part, args joined without spaces, an absolute
    path not checked for its place, file type or execute bit, a credential full name accepted as a short name, the
    shell's `git` not compared, the unresolved reason dropped, exempt keys judged, the listing's framing not
@@ -141,28 +150,31 @@ PATH finds it, or when it is installed at a path spelled with the accepted chara
    fixes: `(?s)` dropped from `matches?` and from `credential-key?`; the exec path trimmed of whitespace; a relative
    worktree path kept; any absolute path accepted, `%` accepted, the found file's path or an entry's path not
    checked, a path not accepted read as unresolved, the refusal or its message without the path. Then 2 for the
-   next two fixes: a refused key kept whole, and the roots split on any line ending.
-7. On the JVM, the three component namespaces, `*warn-on-reflection*` on and no warning in the new namespaces: 16 tests,
-   126 assertions, 0 failures, 0 errors. Six passes in one JVM, each even pass in reverse order: 96 tests, 756
-   assertions. The slowest best warm pass was 14 ms (`test-a-path-the-shell-would-not-read-as-written-is-refused`,
-   first pass 51 ms). The project namespace, six passes in one JVM: 2 tests and 79 assertions on the first pass, 12
-   tests and 474 assertions in all, 0 failures, 0 errors.
+   next two fixes: a refused key kept whole, and the roots split on any line ending. Then 7 for the git-lfs rows: the
+   registry's git-lfs entry dropped, its custom transfer `path` entry dropped, and the git-lfs entry taken only in
+   its two lowercase spellings.
+7. On the JVM, the three component namespaces, `*warn-on-reflection*` on and no warning in the new namespaces: 18 tests,
+   142 assertions, 0 failures, 0 errors. Six passes in one JVM, each even pass in reverse order: 108 tests, 852
+   assertions. The slowest best warm pass was 15 ms (`test-a-path-the-shell-would-not-read-as-written-is-refused`,
+   first pass 21 ms); the two new component tests took 1 ms or less. The project namespace, six passes in one JVM: 3
+   tests and 80 assertions on the first pass, 18 tests and 480 assertions in all, 0 failures, 0 errors; the new
+   git-lfs test's best warm pass was 355 ms.
 
 ## Size
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 731 of 600 reportable lines (282 source, 449 test), counted from #3624's head
-(`fix/pr-fix-helper-paths`, caea93f560). The PR was at 596 when Copilot's review found four defects in code it
-adds: a key whose subsection holds a line terminator not matched, git's exec path trimmed of its whitespace, a
-relative worktree path refusing every bare helper, and a program path inserted into a value the shell would not read
-as written. Each is fixed here, with its tests, so that none reaches main through this PR. A later review found two
-more, fixed here the same way: a refused key named with the user and password a URL in it can hold, and a root git
-prints ending in a carriage return read without it.
+MINIFORGE_PR_BUDGET_OVERRIDE: 765 of 600 reportable lines (282 source, 483 test), counted from main (2e7c7ee414). The PR
+was at 596 when Copilot's review found four defects in code it adds: a key whose subsection holds a line terminator not
+matched, git's exec path trimmed of its whitespace, a relative worktree path refusing every bare helper, and a program
+path inserted into a value the shell would not read as written. Each is fixed here, with its tests, so that none reaches
+main through this PR. A later review found two more, fixed here the same way: a refused key named with the user and
+password a URL in it can hold, and a root git prints ending in a carriage return read without it. A third found the
+commands git-lfs runs not judged: #3666 added their keys to the registry, and the rows here show them refused.
 
 Commits: 99 lines (the allowlist file, its schema and the registry in the dag-executor interface), 188
 (`fix-helper-match`), 178 (`fix-helpers` and its messages), 102 (the project test), 43 (an interrupt of `check`'s git
 reads rethrown), 20 (`(?s)`), 25 (the exec path), 24 (a relative worktree path), 105 (`path-status`), 18 (a refused
-key named without the user and password in its URL), 26 (a root keeps a carriage return) and 7 (the `inside?`
-docstring). Each is under the 200-line commit budget; merges add no lines to the count.
+key named without the user and password in its URL), 26 (a root keeps a carriage return), 7 (the `inside?`
+docstring) and 38 (the git-lfs rows). Each is under the 200-line commit budget; merges add no lines to the count.
 
 ## Deployment Plan
 
@@ -178,9 +190,8 @@ allowlist; never values, so a credential in a value does not reach a log.
 ## Related Issues/PRs
 
 Part of the stack that replaces PR #2263 (`fix/pr-monitor-cli-wiring`), which was over the 600-line PR budget.
-Follows #3623 (`fix/pr-fix-command-config-keys`, merged). Stacked on #3624 (`fix/pr-fix-helper-paths`), and merges
-after it. Replaces the
-helper check of #3436 (`fix/pr-fix-helper-rules`).
+Follows #3623 (`fix/pr-fix-command-config-keys`), #3624 (`fix/pr-fix-helper-paths`) and #3666
+(`fix/command-config-lfs-keys`), all merged. Replaces the helper check of #3436 (`fix/pr-fix-helper-rules`).
 
 ## Checklist
 
