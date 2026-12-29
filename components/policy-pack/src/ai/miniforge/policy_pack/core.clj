@@ -74,8 +74,15 @@
    Returns:
    - {:passed? bool
       :violations [...]
+      :blocking [...]
+      :require-approval [...]
       :warnings [...]
-      :errors [...]}
+      :audits [...]
+      :rules-checked [rule-id ...]
+      :read-only? bool}
+
+   `:rules-checked` names each rule that applied to the artifact and ran, in
+   the order they ran.
 
    A rule whose `:file-globs` or `:exclude-globs` holds a pattern that does
    not compile fails the check with one blocking entry naming the rule, key
@@ -111,6 +118,7 @@
      :require-approval (mapv detection/violation->error require-approval)
      :warnings (mapv detection/violation->warning warnings)
      :audits (mapv detection/violation->warning audits)
+     :rules-checked (mapv :rule/id applicable)
      :read-only? (boolean (:read-only? context))}))
 
 ;------------------------------------------------------------------------------ Layer 1

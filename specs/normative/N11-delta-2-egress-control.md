@@ -466,9 +466,10 @@ answers it with `204` and no body, never contacts the upstream for it, and recor
 (§5.8.10). Such a route needs no token (§5.8.5).
 
 The upstream is the declared `:upstream`, unless the miniforge process env sets the backend's base-URL variable
-(§5.2). That value then replaces `:upstream`. It MUST be an `https` URL with a host, a port from 1 to 65535 if
-it gives one, and no query or fragment, since the relay appends each request's path and query to it (§5.8.5), or
-the acquisition fails with `:egress/gateway-upstream-invalid`. The capsule never chooses the upstream.
+(§5.2). That value then replaces `:upstream`. It MUST be an `https` URL with a host, no userinfo, a port from 1
+to 65535 if it gives one, and no query or fragment, since the relay appends each request's path and query to it
+(§5.8.5), or the acquisition fails with `:egress/gateway-upstream-invalid`. The capsule never chooses the
+upstream.
 
 The acquisition fails with `:egress/credential-not-substitutable`, before it creates anything, when:
 
@@ -806,8 +807,9 @@ A `Basic` envelope is never built, because the gateway sends the value in its ow
    sidecar the runtime reports stopped fails the start, ready line or not. The delivery and each read of the
    sidecar's stdout and state name it by the full container id its `run` printed, not by its name. A `run` that
    prints no full id fails the start.
-4. Gate the capsule's launch again, with the time left before the run's deadline then, so its keep-alive ends by
-   that deadline whatever step 3 took. A deadline passed by then creates nothing, and steps 2 and 3 are undone as
+4. Gate the capsule's launch again, with the time left before the run's deadline then, so its keep-alive does not
+   include the time step 3 took. The keep-alive counts from the capsule's own start, in whole seconds rounded up
+   (`launch/keep-alive-command`). A deadline passed by then creates nothing, and steps 2 and 3 are undone as
    for a failed start. Create the capsule from that plan on its network, with §5.8.3's env and the ownership label.
 5. Bootstrap the workspace (N11 §4.2).
 
@@ -1755,7 +1757,8 @@ PR. Paths are under `components/dag-executor/src/ai/miniforge/dag_executor/` unl
   directory once the capsule is gone, even when the gateway's release throws, and keeps a failed sidecar release
   under `[:error :data :model-gateway]`; a release whose sidecar release fails keeps the capsule's own release under
   `:capsule`, and one whose sidecar release throws carries the capsule's release on the throw. A start whose own
-  removal fails or throws keeps the record it left, a thrown start's from anywhere in the throw's suppressed tree
+  removal fails or throws keeps the record it left, the program directory's alone when staging threw or the
+  sidecar's gate failed and its delete threw too, a thrown start's from anywhere in the throw's suppressed tree
   (`throwables/suppressed-tree`, which visits each throwable once), under the capsule's name, unless another record
   holds that name, so a release can try again. A start that fails,
   returned or thrown, lists no capsule: it releases its own gateway once, a kept record included, and deletes its
