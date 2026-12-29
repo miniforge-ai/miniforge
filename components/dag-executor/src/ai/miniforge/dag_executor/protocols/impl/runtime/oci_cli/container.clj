@@ -43,14 +43,19 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} container-name-prefix
-  "Prefix for generated container names: <prefix><task-id-slice>-<attempt-slice>."
+  "Prefix for generated container names: <prefix><task-id-slice>-<attempt-slug>."
   "miniforge-task-")
 
 (def ^{:stratum 0} container-name-uuid-slice
-  "Number of characters to take from the task UUID, and from the launch
-   attempt's, when constructing the container name. Eight is enough
-   collision space for a single-host workflow."
+  "Number of characters to take from the task UUID when constructing the
+   container name. Eight is enough collision space for a single-host
+   workflow; the attempt keeps all of its bits (`attempt-slug`)."
   8)
+
+(def ^{:stratum 0} attempt-slug-width
+  "Characters of a launch attempt in a container name: 128 bits in base 36
+   take at most 25."
+  25)
 
 (defn- ^{:stratum 0} runtime-default-resources
   "Per-runtime memory, cpu and process-count defaults sourced from the
@@ -274,6 +279,14 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} attempt-slug
+  "Launch `attempt`'s UUID as `attempt-slug-width` base-36 characters,
+   `[0-9a-z]`, zero-padded on the left. Every bit is kept, so two attempts
+   never share it, and the sidecar's name built on it stays a DNS label."
+  [attempt]
+  (let [digits (.toString (BigInteger. ^String (str/replace (str attempt) "-" "") 16) 36)]
+    (str (str/join (repeat (- attempt-slug-width (count digits)) "0")) digits)))
+
 (defn ^{:stratum 1} remove-attempt-containers
   "Remove each container named `container-name` that launch `attempt`
    made, found by its name and `attempt-label`; the gateway's sidecar
@@ -294,14 +307,6 @@
                                 (every? #(zero? (:exit (run-runtime-timed default-release-timeout-ms
                                                                           descriptor "rm" "-f" %)))
                                         ids))})))
-
-(defn ^{:stratum 1} container-name-for
-  "The container a task's capsule runs in, for launch `attempt`. The attempt
-   is in the name, so no two acquisitions share a capsule's name, nor the
-   sidecar's and network's names derived from it (N11-delta-2 §5.8.9)."
-  [task-id attempt]
-  (str container-name-prefix (subs (str task-id) 0 container-name-uuid-slice)
-       "-" (subs (str attempt) 0 container-name-uuid-slice)))
 
 (defn ^{:stratum 1} open-egress?
   "True when a capsule launched from `execution-plan` has open egress: its
@@ -363,6 +368,15 @@
          r)))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} container-name-for
+  "The container a task's capsule runs in, for launch `attempt`. The attempt
+   is in the name whole (`attempt-slug`), so no two acquisitions share a
+   capsule's name, nor the sidecar's and network's names derived from it
+   (N11-delta-2 §5.8.9)."
+  [task-id attempt]
+  (str container-name-prefix (subs (str task-id) 0 container-name-uuid-slice)
+       "-" (attempt-slug attempt)))
 
 ;; ============================================================================
 ;; Container Operations

@@ -41,16 +41,33 @@
 (deftest ^{:stratum 0} test-release-looks-for-every-name-a-gateway-can-have
   (is (= ["c-gateway" "c-net"] (topology/expected-names "c"))))
 
+(deftest ^{:stratum 0} test-an-attempt-is-25-base-36-characters-that-keep-every-bit
+  (let [zero "00000000-0000-0000-0000-000000000000"
+        ones "ffffffff-ffff-ffff-ffff-ffffffffffff"
+        a    "0f1e2d3c-4b5a-4978-8796-a5b4c3d2e1f0"
+        b    "0f1e2d3c-4b5a-4978-8796-a5b4c3d2e1f1"]
+    (testing "given the zero and the all-ones UUID → 25 characters each, the zero one all zeros"
+      (is (= (apply str (repeat 25 "0")) (oci-ctr/attempt-slug zero)))
+      (is (= "f5lxx1zz5pnorynqglhzmsp33" (oci-ctr/attempt-slug ones))))
+    (testing "given any attempt → only [0-9a-z], and it reads back as the UUID's 128 bits"
+      (doseq [u [zero ones a b]]
+        (is (re-matches #"[0-9a-z]{25}" (oci-ctr/attempt-slug u)) u)
+        (is (= (BigInteger. ^String (str/replace u "-" "") 16) (BigInteger. ^String (oci-ctr/attempt-slug u) 36)) u)))
+    (testing "given two attempts that differ in one bit → two strings, and two capsule names"
+      (is (not= (oci-ctr/attempt-slug a) (oci-ctr/attempt-slug b)))
+      (is (not= (oci-ctr/container-name-for a a) (oci-ctr/container-name-for a b))))))
+
 (deftest ^{:stratum 0} test-every-name-is-a-dns-label-each-runtime-accepts
-  (let [uuid    "0f1e2d3c-4b5a-4978-8796-a5b4c3d2e1f0"
-        capsule (oci-ctr/container-name-for uuid uuid)
-        names   (cons capsule (topology/expected-names capsule))]
+  (doseq [uuid ["0f1e2d3c-4b5a-4978-8796-a5b4c3d2e1f0" "ffffffff-ffff-ffff-ffff-ffffffffffff"
+                "00000000-0000-0000-0000-000000000000"]
+          :let [capsule (oci-ctr/container-name-for uuid uuid)
+                names   (cons capsule (topology/expected-names capsule))]]
     (testing "given a task id and an attempt → the capsule's and its gateway's names, the longest the sidecar's"
-      (is (= [32 40 36] (map count names))))
+      (is (= [49 57 53] (map count names)) uuid))
     (testing "given those names → each a DNS label of at most 63 characters, as the base URL's host must be"
-      (is (every? #(re-matches #"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?" %) names)))
+      (is (every? #(re-matches #"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?" %) names) uuid))
     (testing "given those names → each matches Docker's, Podman's and nerdctl's name pattern"
-      (is (every? #(re-matches #"[a-zA-Z0-9][a-zA-Z0-9_.-]+" %) names)))))
+      (is (every? #(re-matches #"[a-zA-Z0-9][a-zA-Z0-9_.-]+" %) names) uuid))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

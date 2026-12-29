@@ -422,7 +422,10 @@
             (is (= [:stop :remove] (take-last 2 (steps calls))) "its capsule first")))))))
 
 (deftest ^{:stratum 2} test-a-late-release-of-an-earlier-acquisition-leaves-a-later-one
-  (let [attempts (atom ["11111111-0000-4000-8000-000000000000" "22222222-0000-4000-8000-000000000000"])]
+  ;; The two attempts share their first 8 hex characters and differ in their last bit.
+  (let [first-attempt  "11111111-0000-4000-8000-000000000000"
+        second-attempt "11111111-0000-4000-8000-000000000001"
+        attempts       (atom [first-attempt second-attempt])]
     (with-fake-runtime {#'oci-ctr/new-attempt #(ffirst (swap-vals! attempts rest))}
       (fn [calls]
         (let [ex      (executor)
@@ -431,8 +434,10 @@
               later   (get-in (acquire! ex fx/governed) [:data :environment-id])]
           (reset! calls [])
           (proto/release-environment! ex earlier)
-          (testing "given two acquisitions of one task → each its own capsule name"
-            (is (= [(support/capsule-name task-id "11111111") (support/capsule-name task-id "22222222")] [earlier later])))
+          (testing "given two acquisitions of one task whose attempts share a prefix → each its own capsule name"
+            (is (= [(support/capsule-name task-id first-attempt) (support/capsule-name task-id second-attempt)]
+                   [earlier later]))
+            (is (not= earlier later)))
           (testing "given a second release of the earlier one after the later acquired → nothing of the later is touched"
             (is (not-any? #{later} (mapcat rest @calls)))
             (is (contains? @(:gateways ex) later))))))))

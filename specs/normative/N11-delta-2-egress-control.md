@@ -824,8 +824,12 @@ It reads the stopped sidecar's stdout (§5.8.10) and then removes it. A capsule 
 sidecar: release still stops and removes it, since a sidecar kept beside a capsule release could not stop would keep
 that capsule's path to the credential, and release returns the capsule's failure.
 
-Each acquisition's names hold its ownership id: the capsule's name carries the first 8 characters of the
-attempt UUID, and the sidecar's and networks' names derive from the capsule's. A later acquisition of the same
+Each acquisition's names hold its ownership id: the capsule's name carries all 128 bits of the attempt UUID, as
+25 base-36 characters, zero-padded, and the sidecar's and networks' names derive from the capsule's. The
+capsule's name is 49 characters, its network's 53 and its sidecar's 57, each a DNS label of at most 63. The name
+does not show the UUID's usual form: the gateway's record, kept under the capsule's name, holds the attempt UUID,
+and each container and network of the attempt carries it in its `ai.miniforge.launch-attempt` label, so an
+operator matches an attempt to its resources by name. A later acquisition of the same
 task never reuses a name, so a release of an earlier one, however late, names none of the later one's resources,
 and a resource an earlier attempt left does not block a later create. Release learns the ownership id only from
 the executor's record of the acquisition, and never derives it from a resource found by name, the capsule's
@@ -1842,8 +1846,8 @@ PR. Paths are under `components/dag-executor/src/ai/miniforge/dag_executor/` unl
   run flags and its `:private-tmpfs-options` (§5.8.4), which only `sidecar-run-args` and `check-sidecar` read, and the
   gateway network's `:gateway-route-metric` options (§5.8.2), which only `topology` names.
 - **Naming and release.** The capsule's name, which is also its environment id, is `miniforge-task-`, the first
-  8 characters of the task id, `-`, and the first 8 characters of the launch attempt's UUID
-  (`container-name-prefix`, `container-name-uuid-slice`, `container-name-for`, `oci_cli/container.clj`), so no
+  8 characters of the task id, `-`, and the launch attempt's UUID as 25 base-36 characters (`attempt-slug`,
+  `container-name-prefix`, `container-name-uuid-slice`, `container-name-for`, `oci_cli/container.clj`), so no
   two acquisitions share a name. Each launch attempt labels its container `ai.miniforge.launch-attempt` with that
   UUID (`new-attempt`, `attempt-label`), and a create that fails or throws removes every container of the capsule's
   name with that attempt's label (`remove-attempt-containers`). The environment record keeps `:container-id` and
