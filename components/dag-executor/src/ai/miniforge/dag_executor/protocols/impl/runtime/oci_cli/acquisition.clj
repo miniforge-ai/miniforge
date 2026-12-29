@@ -70,20 +70,28 @@
   (when (some? outcome)
     (suppress-where-rethrown! t (ex-info "acquire outcome" {::outcome outcome}))))
 
+(defn ^{:stratum 0} mark-cleanup-throw!
+  "Marks `t`, the throw of a cleanup, with its class name on a suppressed
+   ex-info, put on `t` and on the Error or interrupt in its cause chain
+   (`suppress-where-rethrown!`), so `acquire-failed-result` names it
+   whichever throwable is rethrown. A throw already marked is not marked
+   again."
+  [^Throwable t]
+  (when-not (some #(contains? (ex-data %) ::cleanup-throw) (.getSuppressed t))
+    (suppress-where-rethrown! t (ex-info "cleanup throw" {::cleanup-throw (.getName (class t))}))))
+
 (defn- ^{:stratum 0} acquire-failed-result
   "The :acquire-failed error for `throwable`, with every outcome attached to
    it or to what it suppresses (`attach-outcome!`) under :outcomes, and
-   the class name of every other throwable it suppresses, a cleanup's own
-   throw, under :cleanup-throws. Only class names: a message can hold a
-   path. The ex-infos that carry an outcome or a release record are data,
-   not throws, and are left out. What a failed gateway release left
+   the class name of each cleanup's own throw, marked where the cleanup
+   threw (`mark-cleanup-throw!`), under :cleanup-throws, whether that throw
+   was suppressed or is the one rethrown. Only class names: a message can
+   hold a path. What a failed gateway release left
    (`gateway-acquire/rollback-release!`) is under :gateway-left."
   [throwable]
   (let [tree     (suppressed-tree throwable)
         outcomes (into [] (keep #(::outcome (ex-data %))) tree)
-        carrier? #(or (contains? (ex-data %) ::outcome) (contains? (ex-data %) :release-record))
-        cleanups (into [] (comp (remove #(identical? % throwable)) (remove carrier?) (map #(.getName (class %))))
-                       tree)
+        cleanups (into [] (keep #(::cleanup-throw (ex-data %))) tree)
         left     (some #(get-in % [:error :data :gateway-left]) outcomes)]
     (result/err :acquire-failed
                 (or (ex-message throwable) (messages/t :oci/acquire-failed))
@@ -97,12 +105,14 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} attaching-on-throw
-  "(f), whose throw is rethrown with `outcome`, a result in hand before it
-   ran, attached (`attach-outcome!`), so a cleanup that throws never loses
-   the failure or the other cleanup's outcome it follows."
+  "(f), a cleanup, whose throw is marked as a cleanup's
+   (`mark-cleanup-throw!`) and rethrown with `outcome`, a result in hand
+   before it ran, attached (`attach-outcome!`), so a cleanup that throws
+   never loses the failure or the other cleanup's outcome it follows."
   [outcome f]
   (try+ (f)
         (catch Object _
+          (mark-cleanup-throw! (:throwable &throw-context))
           (attach-outcome! (:throwable &throw-context) outcome)
           (throw+))))
 
@@ -112,11 +122,16 @@
    the failure, an Error or an interrupt is rethrown in preference, and no
    suppression cycle forms. The cleanup's result is attached
    (`attach-outcome!`) to the throw and to its fatal cause, which
-   `after-failure!` rethrows in its place."
+   `after-failure!` rethrows in its place. A throw of (cleanup!) is marked
+   as a cleanup's (`mark-cleanup-throw!`) before `after-failure!` sees it."
   [cleanup! f]
   (try+ (f)
         (catch Object _
-          (let [t (:throwable &throw-context)]
+          (let [t        (:throwable &throw-context)
+                cleanup! #(try+ (cleanup!)
+                                (catch Object _
+                                  (mark-cleanup-throw! (:throwable &throw-context))
+                                  (throw+)))]
             (cleanup/after-failure! t #(attach-outcome! t (cleanup!)))))))
 
 (defn- ^{:stratum 1} call-acquire-body

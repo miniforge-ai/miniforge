@@ -176,6 +176,21 @@ release and drain (#3348, #3376). Nothing in the acquire path called them. This 
        it for a failed result.
 
     N11-delta-2 §5.8.9 and Annex A say so.
+17. For the review of f41d88068e:
+    1. `oci-cli/acquisition`: `attaching-on-throw` and `cleaning-up-on-throw` mark a cleanup's throw where it
+       throws (`mark-cleanup-throw!`): a suppressed ex-info with its class name, on the throw and on the Error or
+       interrupt in its cause chain, once per throw. `acquire-failed-result` names the marked throws under
+       `:cleanup-throws`, so a cleanup's Error that `after-failure!` rethrows is named, and the failure it replaced
+       is not.
+    2. `late-release!` logs a release that throws through `cleanup/after-failure!`, so a log that throws is
+       suppressed onto the release's throw. A failed release whose capsule was not removed either adds
+       `:capsule-released? false` to its log.
+    3. `:oci/late-release-failed`, `:oci/late-acquire-left`, the two docstrings, the executor's comment, §5.8.9
+       and Annex A say the acquire finished after its caller stopped waiting, at its deadline or on an interrupt.
+       `acquisition_interrupt_integration_test/test-an-interrupted-caller-cancels-the-body-and-hands-its-result-to-abandon`
+       covers the interrupt path.
+    4. The registry `:flags` vectors for network create, attach and remove (§8.2) are a separate PR after this
+       stack.
 
 ### Known limits
 
@@ -256,7 +271,11 @@ release and drain (#3348, #3376). Nothing in the acquire path called them. This 
    `acquire-failed-result`; an ok late release with `:released? false` is logged once with that flag; and an
    acquire whose create fails after its deadline, with both gateway releases failing, is logged once with its code
    and `:gateway-left`, with no token.
-5. On this head, the 29 dag-executor namespaces this branch touches or relies on pass: 427 tests, 2501 assertions. The
+   For the review of f41d88068e: the failure table's `:cleanup-throws` column names each cleanup's own throw,
+   rethrown or suppressed (an IOException create with an AssertionError delete gives the AssertionError); a late
+   release that throws while its log throws gives the release's throw with the log's suppressed; and a late release
+   whose gateway and capsule both fail is logged once with both.
+5. On this head, the 29 dag-executor namespaces this branch touches or relies on pass: 428 tests, 2515 assertions. The
    project tests that drive an OCI acquire against a fake runtime (`environment_deadline_integration_test`,
    `oci_output_integration_test`), `dir_trust_id_integration_test`, #3642's `acquisition_interrupt_integration_test`
    and main's `capsule_time_limit_test`, which ran on this machine's Podman with the minimal task image already in
@@ -298,6 +317,8 @@ release and drain (#3348, #3376). Nothing in the acquire path called them. This 
    For the review of 5537788cee, five more are each caught: the first release's marker kept over the retry's
    complete evidence; a retry's throw without the first failure; a first release's throw without what is left; an
    ok late release with `:released? false` not logged; and a failed late acquire not logged.
+   For the review of f41d88068e, three more are each caught: cleanup throws inferred from the tree again; the
+   log run before the rethrow; and the capsule's flag dropped from the log.
 6. A probe against this machine's rootful Podman 5.8.3 ran on an earlier version of this work, which carried #3330's
    gateway program and predates the task image build in the acquire. It used a local stub upstream and a visibly fake
    key, and removed everything it created:
@@ -319,7 +340,7 @@ No caller sets `:model-gateway/backend` until #3265's wiring, so no run changes 
 
 MINIFORGE_PR_BUDGET_OVERRIDE: the lines past 595 fix confirmed review findings in this PR and its gateway paths.
 
-The PR is at 1763 reportable lines. It was at 595 before Copilot's review of 4fd7381ce1, whose threads found faults
+The PR is at 1796 reportable lines. It was at 595 before Copilot's review of 4fd7381ce1, whose threads found faults
 in this PR's own acquire and release:
 
 1. The rollback removed the sidecar by its label (5068349562).
@@ -390,6 +411,10 @@ them.
 
 It was at 1642 before the fixes for Copilot's review of 5537788cee, which found four more in this PR's code
 (5084708993, 5084709041, 5084709094 and 5084709139). Change 16 fixes them, and Testing Plan 4 and 5 cover them.
+
+It was at 1763 before the fixes for Copilot's review of f41d88068e, which found four more in this PR's code
+(5085364136, 5085364249, 5085364305 and 5085364359). Change 17 fixes them, and Testing Plan 4 and 5 cover them.
+A fifth (5085364209) is the §8.2 registry vectors, a separate PR.
 
 ## Related Issues/PRs
 
