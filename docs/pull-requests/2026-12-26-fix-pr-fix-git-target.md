@@ -193,7 +193,7 @@ again.
 ## Size
 
 626 reportable lines, 26 over the 600-line budget: 280 source, 346 test, counted from #3626's head
-(`fix/pr-fix-helper-allowlist`, 027dfb1b30). Eighteen commits change code, of 166 lines (the rules file, its schema and
+(`fix/pr-fix-helper-allowlist`, f74d830fbd). Eighteen commits change code, of 166 lines (the rules file, its schema and
 `fix-target-url`), 190 (`fix-target`, its messages and its address tests), 86 (the listing-entry tests and the project
 test), 22 (the rules' named defaults), 77 (an authority that names no host, and the port in what two addresses share),
 50 (an authority outside printable ASCII, and ASCII lowercasing), 35 (a :// address whose authority holds a `%` names no
