@@ -11,8 +11,8 @@
 Adds the fix loop's helper allowlist and `fix-helpers/check`, which lists a worktree's git config and refuses each
 value of a key that runs a program unless the allowlist approves that exact value. Part of the stack that replaces
 PR #2263. It follows #3623 (`fix/pr-fix-command-config-keys`, merged), which made the registry of such keys data,
-and is stacked on #3624 (`fix/pr-fix-helper-paths`, not yet merged), which finds the file a helper's name runs. It
-adds no caller: a later PR of this stack runs `check` before the fix loop's git commands.
+and #3624 (`fix/pr-fix-helper-paths`, merged), which finds the file a helper's name runs. It adds no caller: a later
+PR of this stack runs `check` before the fix loop's git commands.
 
 ## Motivation
 
@@ -35,9 +35,12 @@ that the program the value names is a file the worktree cannot change.
    against it when the namespace loads, with a default link limit of 40. A bad file, or a key regex that does not
    compile, throws.
 3. `fix-helper-match` (new):
-   1. `judged?`: a key is judged when it matches the registry (`dag/command-config-keys`, added to the
-      dag-executor interface) and no exempt key. `matches?` and `credential-key?` compile their patterns with
-      `(?s)`, so `.` also matches the carriage return, U+0085, U+2028 and U+2029 that git takes in a subsection name.
+   1. `judged?`: a key is judged when it matches the registry (`dag/command-config-keys`, added to the dag-executor
+      interface) and no exempt key, or when more than one registry regex matches it (`several-readings?`). Such a key is
+      refused whatever its value, even when an exemption or an allowlist entry matches it: neither is tied to one
+      registry regex, so neither is taken to cover every reading. `matches?` and `credential-key?` compile their
+      patterns with `(?s)`, so `.` also matches the carriage return, U+0085, U+2028 and U+2029 that git takes in a
+      subsection name.
    2. `allowed`: the exact texts an entry allows for a key, each the prefix, a program form and the args, joined by
       single spaces. The program forms are its bare name, the file that name is found as, and each of its paths.
       A found file or a path is accepted only when `path-status` accepts its spelling: absolute, with ASCII letters,
@@ -57,13 +60,14 @@ that the program the value names is a file the worktree cannot change.
 4. `fix-helpers` (new): `check` runs `git --exec-path`, `git rev-parse` for the top level and git dirs, and `git config
    --show-origin --show-scope --includes --list -z` under the fix path's deadline. It takes a relative worktree path
    from the directory this process runs in, git's exec path as git prints it less the newline it ends with, and the top
-   level and git dirs as lines of git's output split on newlines only, so a path ending in a carriage return keeps it.
-   It returns nil when every judged value is allowed, else `:fix-helper-refused`, whose message names each refused key,
-   without the user and password a URL in it can hold (`checkout-config/without-userinfo`, which this PR makes public),
-   with its scope, origin and reason, and the path a `:program-path-not-literal` refusal names, and leaves the value
-   out. It returns `:fix-helper-unreadable` when any of the three cannot be read. includeIf conditions are met as the
-   checkout is now, so the caller runs `check` on the HEAD, branch and remotes of the command it guards, right before
-   it. An interrupt of these reads, returned by `bounded-git/run` with the thread's flag set or thrown, throws
+   level and git dirs as lines of git's output split on newlines only, so a path ending in a carriage return keeps it. A
+   key that more than one registry regex matches is refused as not on the allowlist whatever its value. It returns nil
+   when every judged value is allowed, else `:fix-helper-refused`, whose message names each refused key, without the
+   user and password a URL in it can hold (`checkout-config/without-userinfo`, which this PR makes public), with its
+   scope, origin and reason, and the path a `:program-path-not-literal` refusal names, and leaves the value out. It
+   returns `:fix-helper-unreadable` when any of the three cannot be read. includeIf conditions are met as the checkout
+   is now, so the caller runs `check` on the HEAD, branch and remotes of the command it guards, right before it. An
+   interrupt of these reads, returned by `bounded-git/run` with the thread's flag set or thrown, throws
    InterruptedException with the flag set, and an Error is rethrown, so a cancelled fix loop does not read as an
    unreadable config.
 5. Seven messages in `messages/system.edn` for the refusals.
@@ -106,6 +110,10 @@ PATH finds it, or when it is installed at a path spelled with the accepted chara
    6. `test-the-keys-git-lfs-runs-are-judged`: an extension's `clean` and `smudge` keys and a custom transfer
       agent's `path` and `args` keys, also in another case, with İ for i, with ſ for s, and an agent's `path` in
       another section, are judged; git-lfs keys that run nothing are not.
+   7. `test-a-key-two-registry-entries-match-is-judged-whatever-one-exempts`:
+      `alias.lfs.customtransfer.agent.path`, which the alias and custom transfer regexes match, is judged and read
+      two ways; `alias.st` is not judged; `credential.helper` is read one way; with a second registry regex for
+      `alias.x`, which concerns no git-lfs key, `alias.x` is judged.
 3. `fix-helpers-test`:
    1. `test-a-listing-is-read-as-scope-origin-key-and-value`: values with newlines, empty values, keys without
       values, and malformed output.
@@ -128,6 +136,10 @@ PATH finds it, or when it is installed at a path spelled with the accepted chara
       same path without it, and a PATH entry in the first: the value is refused.
    10. `test-a-command-git-lfs-runs-is-refused`: each of those commands, also under the İ and ſ spellings, is refused
        as not on the allowlist.
+   11. `test-a-value-one-reading-of-a-key-approves-is-refused-under-another`: an empty helper under
+       `credential.lfs.customtransfer.agent.path.helper` and `./run.sh` under `alias.lfs.customtransfer.agent.path`
+       are refused; an empty `credential.helper` is not. With a second registry regex for `credential.x.helper`, an
+       empty helper there is refused, and with the shipped registry it is not.
 4. `fix-helpers-integration-test` (miniforge project, real git):
    1. `test-the-check-judges-every-scope-and-an-included-file`: approved helpers pass; refused values in the global
       config, an included file and the command scope (`GIT_CONFIG_COUNT`) are each named by key, scope and origin;
@@ -139,7 +151,7 @@ PATH finds it, or when it is installed at a path spelled with the accepted chara
    3. `test-a-never-read-key-runs-nothing-on-the-fix-loop-subcommands`: every never-read key, and an alias named
       for each subcommand, set to a script that leaves a marker; each of the 16 subcommands the fix loop runs
       succeeds and leaves no marker, while the same script run as an alias does.
-5. Under babashka: the three component namespaces, 18 tests, 142 assertions passed; the project namespace, 3 tests,
+5. Under babashka: the three component namespaces, 20 tests, 151 assertions passed; the project namespace, 3 tests,
    80 assertions passed.
 6. Under babashka, 80 mutants, all killed, with the restored namespaces passing.
    Among them: each schema constraint loosened, regexes matched in part, args joined without spaces, an absolute
@@ -152,29 +164,33 @@ PATH finds it, or when it is installed at a path spelled with the accepted chara
    checked, a path not accepted read as unresolved, the refusal or its message without the path. Then 2 for the
    next two fixes: a refused key kept whole, and the roots split on any line ending. Then 7 for the git-lfs rows: the
    registry's git-lfs entry dropped, its custom transfer `path` entry dropped, and the git-lfs entry taken only in
-   its two lowercase spellings.
-7. On the JVM, the three component namespaces, `*warn-on-reflection*` on and no warning in the new namespaces: 18 tests,
-   142 assertions, 0 failures, 0 errors. Six passes in one JVM, each even pass in reverse order: 108 tests, 852
-   assertions. The slowest best warm pass was 15 ms (`test-a-path-the-shell-would-not-read-as-written-is-refused`,
-   first pass 21 ms); the two new component tests took 1 ms or less. The project namespace, six passes in one JVM: 3
-   tests and 80 assertions on the first pass, 18 tests and 480 assertions in all, 0 failures, 0 errors; the new
-   git-lfs test's best warm pass was 355 ms.
+   its two lowercase spellings. Then 5 for a key read two ways: `judged?` without its `several-readings?` branch
+   (killed by both new tests), `refusals` without it, and `several-readings?` counting from one regex or from three.
+7. On the JVM, the three component namespaces, `*warn-on-reflection*` on and no warning in the new namespaces: 20 tests,
+   151 assertions, 0 failures, 0 errors. Six passes in one JVM, each even pass in reverse order: 120 tests, 906
+   assertions. The slowest best warm pass was 15 ms (`test-a-path-the-shell-would-not-read-as-written-is-refused`);
+   the four new component tests took 1 ms or less. The project namespace, six passes in one JVM: 3 tests and 80
+   assertions on the first pass, 18 tests and 480 assertions in all, 0 failures, 0 errors; the git-lfs test's best
+   warm pass was 349 ms.
 
 ## Size
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 765 of 600 reportable lines (282 source, 483 test), counted from main (2e7c7ee414). The PR
+MINIFORGE_PR_BUDGET_OVERRIDE: 809 of 600 reportable lines (295 source, 514 test), counted from main (2e7c7ee414). The PR
 was at 596 when Copilot's review found four defects in code it adds: a key whose subsection holds a line terminator not
 matched, git's exec path trimmed of its whitespace, a relative worktree path refusing every bare helper, and a program
 path inserted into a value the shell would not read as written. Each is fixed here, with its tests, so that none reaches
 main through this PR. A later review found two more, fixed here the same way: a refused key named with the user and
 password a URL in it can hold, and a root git prints ending in a carriage return read without it. A third found the
-commands git-lfs runs not judged: #3666 added their keys to the registry, and the rows here show them refused.
+commands git-lfs runs not judged: #3666 added their keys to the registry, and the rows here show them refused. A
+fourth found that an exemption or allowlist entry for one regex of the registry also approved a key that another
+regex matches; such a key is now refused whatever its value.
 
 Commits: 99 lines (the allowlist file, its schema and the registry in the dag-executor interface), 188
 (`fix-helper-match`), 178 (`fix-helpers` and its messages), 102 (the project test), 43 (an interrupt of `check`'s git
-reads rethrown), 20 (`(?s)`), 25 (the exec path), 24 (a relative worktree path), 105 (`path-status`), 18 (a refused
-key named without the user and password in its URL), 26 (a root keeps a carriage return), 7 (the `inside?`
-docstring) and 38 (the git-lfs rows). Each is under the 200-line commit budget; merges add no lines to the count.
+reads rethrown), 20 (`(?s)`), 25 (the exec path), 24 (a relative worktree path), 105 (`path-status`), 18 (a refused key
+named without the user and password in its URL), 26 (a root keeps a carriage return), 7 (the `inside?` docstring), 38
+(the git-lfs rows) and 60 (a key read two ways). Each is under the 200-line commit budget; merges add no lines to the
+count.
 
 ## Deployment Plan
 
