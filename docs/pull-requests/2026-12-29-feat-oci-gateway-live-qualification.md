@@ -37,9 +37,9 @@ main before the first PR that lets a production path set `:model-gateway/backend
    that fails (`info` fails, times out or does not parse) returns nil and is not kept: that launch is refused as
    `:info`, and the next gateway launch reads again. A deref that finds nothing kept reads under a lock, so
    concurrent gateway launches make one read and share it. A launch waiting on that lock waits as long as the read
-   takes, up to the `info` call's 120 s bound. An interrupt ends its wait with `InterruptedException`. A record built
-   without `runtime-facts`, as tests do, refuses a
-   gateway launch whose profile needs an isolated network, as facts that could not be read (`:info`).
+   takes, up to the `info` call's 120 s bound. An interrupt ends its wait with `InterruptedException`. A record
+   built without `runtime-facts`, as tests do, refuses a gateway launch whose profile needs an isolated network, as
+   facts that could not be read (`:info`).
 3. `oci-cli/network`: `kept-once-read`, the deref-able above, and the `runtime-facts` docstring says a caller keeps
    a successful read.
 4. `gateway_rollback_integration_test` (new, in `projects/miniforge/test`): two live Podman tests, described in
