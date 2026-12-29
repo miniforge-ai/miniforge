@@ -63,6 +63,7 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.session-files :as session-files]
    [ai.miniforge.dag-executor.result :as result]
    [ai.miniforge.dag-executor.workspace :as workspace]
+   [ai.miniforge.logging.interface :as log]
    [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -173,7 +174,9 @@
                   ;; model gateway's sidecar starts, and is recorded, before
                   ;; the capsule (§5.8.9), and is released after it.
                   ;; Each rollback runs the capsule's removal, releases
-                  ;; the gateway, then deletes the directory once the
+                  ;; the gateway, a failed release tried once more and
+                  ;; one that fails again naming what it left
+                  ;; (`rollback-release!`), then deletes the directory once the
                   ;; capsule is gone, so a directory that cannot be deleted
                   ;; never keeps the gateway. A removal that throws still
                   ;; releases the gateway and keeps the directory, and so
@@ -185,8 +188,8 @@
                   ;; gateway's outcome, which the failure it follows keeps;
                   ;; a throw carries that outcome.
                  rollback! (fn [remove-capsule!]
-                             (let [release-gateway! #(gateway-acquire/release! descriptor gateways
-                                                                               container-name attempt)
+                             (let [release-gateway! #(gateway-acquire/rollback-release! descriptor gateways
+                                                                                        container-name attempt)
                                    capsule (cleaning-up-on-throw release-gateway! remove-capsule!)
                                    delete-dir! #(when (get-in capsule [:data :released?])
                                                   (some-> session-dir session-files/delete-tree!))
@@ -284,9 +287,12 @@
                 create-result
                 (attaching-on-throw create-result (if (result/ok? launch-gate) release-attempt! release-start!))))))))
       ;; An acquire that finishes after the deadline, ok, holds a container
-      ;; the caller has no id for: release it.
+      ;; the caller has no id for: release it, logging a release that
+      ;; fails or throws.
      #(when (result/ok? %)
-        (proto/release-environment! this (get-in % [:data :environment-id])))))
+        (let [environment-id (get-in % [:data :environment-id])]
+          (gateway-acquire/late-release! (:logger this) gateways environment-id
+                                         (fn [] (proto/release-environment! this environment-id)))))))
 
   (execute! [_this environment-id command opts]
     (try
@@ -406,7 +412,8 @@
       :network     (:network config)
       :git-remotes (atom {})
       :gateways    (atom {})
-      :session-root (delay (session-files/root!))})))
+      :session-root (delay (session-files/root!))
+      :logger      (get config :logger (log/create-logger {:min-level :info :output :edn}))})))
 
 ;------------------------------------------------------------------------------ Layer 2
 
