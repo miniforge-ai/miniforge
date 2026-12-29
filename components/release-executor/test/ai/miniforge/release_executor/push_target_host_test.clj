@@ -44,6 +44,27 @@
    ["force-push!" #(git/force-push! "/tmp/wt" "feat/x" %) "push"]
    ["remote-branch-sha!" #(git/remote-branch-sha! "/tmp/wt" "feat/x" %) "ls-remote"]])
 
+(deftest ^{:stratum 0} test-remote-branch-sha-gives-the-refusal-before-comparing-urls
+  (doseq [[given reply expected reads]
+          [["no remote named origin"
+            {push-auth/origin-target-argv        {:exit 1 :out "" :err ""}
+             ["git" "remote" "get-url" "origin"] {:exit 2 :out "" :err "error: No such remote 'origin'"}}
+            :origin-unconfigured [push-auth/origin-target-argv]]
+           ["a push URL with a % that differs from the fetch URL"
+            {push-auth/origin-target-argv        {:exit 0 :out "remote.origin.url https://github.com/o/r.git\n" :err ""}
+             ["git" "remote" "get-url" "origin"] {:exit 0 :out "https://github.com/o/r.git\n" :err ""}
+             push-auth/push-url-argv             {:exit 0 :out "https://github.com/o/r%41.git\n" :err ""}}
+            :origin-percent-encoded [push-auth/origin-target-argv push-auth/push-url-argv]]]]
+    (testing (str "given " given " → refused as " expected " after only the check's reads")
+      (let [ran (atom [])
+            r   (with-redefs [shell/parent-env  (constantly {})
+                              shell/run-bounded (fn [args _opts]
+                                                  (swap! ran conj (vec args))
+                                                  (get reply (vec args) {:exit 2 :out "" :err "unexpected"}))]
+                  (git/remote-branch-sha! "/tmp/wt" "feat/x" "ghp_test"))]
+        (is (= expected (:refusal r)))
+        (is (= reads @ran))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} push-with-keys
@@ -91,6 +112,7 @@
             ;; would clear a pending interrupt itself.
             pending? (Thread/interrupted)]
         (is (= :origin-config-unread (:refusal r)))
+        (is (:interrupted? r) "the refusal keeps the read's :interrupted?")
         (is (not-any? #(some #{word} %) @ran))
         (is pending?)))))
 
@@ -110,6 +132,9 @@
                   (call token))]
         (is (not (:success? r)))
         (is (= expected (:refusal r)))
+        (is (= (when (= :stopped case) {:timed-out? true})
+               (not-empty (select-keys r [:timed-out? :interrupted? :anomaly])))
+            "only a refusal on a stopped read carries its stop flag")
         (is (not-any? #(some #{word} %) @ran))))))
 
 (deftest ^{:stratum 2} test-a-host-command-the-reads-allow-runs

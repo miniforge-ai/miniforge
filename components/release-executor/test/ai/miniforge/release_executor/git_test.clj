@@ -382,23 +382,27 @@
     {:exit 0 :out "" :err ""}))
 
 (deftest ^{:stratum 0} remote-branch-sha-stops-at-a-stopped-get-url-test
-  (testing "a get-url call stopped at its deadline is the lookup's result: the second get-url and the ls-remote do not run"
+  (testing "given the check's first read stopped at its deadline → it is the lookup's result, and nothing else runs"
     (let [calls (atom [])]
       (with-redefs [shell/run-bounded (fn [args opts]
-                                        (swap! calls conj [args (:timeout-ms opts)])
+                                        (swap! calls conj [(vec args) (:timeout-ms opts)])
                                         {:exit shell/timeout-exit-code :out "" :err "timed out" :timed-out? true})]
         (let [r (git/remote-branch-sha! "/tmp/wt" "fix/x" nil)]
           (is (:timed-out? r))
-          (is (= [[["git" "remote" "get-url" "origin"] git/config-list-timeout-ms]] @calls))))))
-  (testing "a second get-url stopped at its deadline is the result, and the ls-remote does not run"
+          (is (= [[push-auth/origin-target-argv git/config-list-timeout-ms]] @calls))))))
+  (testing "given the check allows and the get-url of origin stopped at its deadline → it is the result, and the ls-remote
+            does not run"
     (let [calls (atom [])]
-      (with-redefs [shell/run-bounded (fn [args _]
-                                        (if (= 1 (count (swap! calls conj args)))
-                                          {:exit 0 :out "git@github.com:o/r.git\n" :err ""}
-                                          {:exit shell/timeout-exit-code :out "" :err "timed out" :timed-out? true}))]
+      (with-redefs [shell/run-bounded (origin-read/answering "git@github.com:o/r.git"
+                                                             (fn [args _]
+                                                               (swap! calls conj (vec args))
+                                                               (if (= push-auth/push-url-argv (vec args))
+                                                                 {:exit 0 :out "git@github.com:o/r.git\n" :err ""}
+                                                                 {:exit shell/timeout-exit-code :out "" :err "timed out"
+                                                                  :timed-out? true})))]
         (let [r (git/remote-branch-sha! "/tmp/wt" "fix/x" nil)]
           (is (:timed-out? r))
-          (is (= 2 (count @calls))))))))
+          (is (= [push-auth/push-url-argv ["git" "remote" "get-url" "origin"]] @calls)))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

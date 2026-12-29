@@ -414,8 +414,8 @@
    it runs, so an origin a hook repointed after
    `step-scope-github-token` gets no token. {:env <retry env>} when the
    token may go, else {:skip <message key>}: a read that fails or is
-   stopped reads as no value, so the token does not go. {:refuse <message
-   key>} when the first reads, of where the push goes, refuse the command
+   stopped reads as no value, so the token does not go. {:refuse [<message
+   key> <read>]} when the first reads, of where the push goes, refuse the command
    (`push-auth/push-target-refusal`): the rest are not run. Without
    GITHUB-TOKEN only those reads run, and nil means the command may run. After a read stopped at its deadline or interrupted,
    the rest are not run: they read the same config and would only wait
@@ -869,32 +869,34 @@
    on the host: {:success? true :sha sha-or-nil} (nil: no such branch),
    or a failure when the remote did not answer. Only the exact ref is read
    (`dag/ls-remote-sha`). The two `git remote get-url` calls that check where
-   the push goes run through the `config-reader` ls-remote's check uses;
+   the push goes run through the `config-reader` ls-remote's check uses,
+   after that check (`push-auth/push-target-refusal`) allows the read;
    the first one that times out or is interrupted is the result, and the
    second does not run after the first stopped. An interrupt fails the
    call with :interrupted? and the thread's interrupt flag set."
   [worktree-path branch github-token & [git-args]]
-  (or
-   (validate-safe-branch-name branch)
-   (let [read     (config-reader #(bounded-exec! worktree-path % config-list-timeout-ms) git-args)
-         stopped? #(or (:timed-out? %) (:interrupted? %))
-         fetch    (read ["git" "remote" "get-url" "origin"])
-         ;; Both calls read the same config: after a stop the second would
-         ;; only wait out its deadline too.
-         pushes   (when-not (stopped? fetch) (read push-auth/push-url-argv))
-         stopped  (first (filter stopped? [fetch pushes]))]
-     ;; ls-remote asks origin's fetch URL; it speaks for the push only when
-     ;; the push goes there and nowhere else.
-     (cond
-       stopped
-       stopped
+  (let [read (config-reader #(bounded-exec! worktree-path % config-list-timeout-ms) git-args)]
+    (or
+     (validate-safe-branch-name branch)
+     (some-> (push-auth/push-target-refusal read) push-auth/origin-refusal)
+     (let [stopped? #(or (:timed-out? %) (:interrupted? %))
+           fetch    (read ["git" "remote" "get-url" "origin"])
+           ;; Both calls read the same config: after a stop the second would
+           ;; only wait out its deadline too.
+           pushes   (when-not (stopped? fetch) (read push-auth/push-url-argv))
+           stopped  (first (filter stopped? [fetch pushes]))]
+       ;; ls-remote asks origin's fetch URL; it speaks for the push only when
+       ;; the push goes there and nowhere else.
+       (cond
+         stopped
+         stopped
 
-       (not (and (result/succeeded? fetch) (result/succeeded? pushes)
-                 (= [(:output fetch)] (remove str/blank? (str/split-lines (:output pushes))))))
-       (result/shell-failure (msg/t :push/probe-destination-differs))
+         (not (and (result/succeeded? fetch) (result/succeeded? pushes)
+                   (= [(:output fetch)] (remove str/blank? (str/split-lines (:output pushes))))))
+         (result/shell-failure (msg/t :push/probe-destination-differs))
 
-       :else
-       (ls-remote-branch-sha! worktree-path branch github-token git-args read)))))
+         :else
+         (ls-remote-branch-sha! worktree-path branch github-token git-args read))))))
 
 (defn ^{:stratum 2} edit-pr-body!
   "Update the body of an existing PR using gh CLI on the host. Secrets in

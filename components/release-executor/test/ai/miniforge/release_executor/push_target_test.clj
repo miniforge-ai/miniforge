@@ -68,13 +68,13 @@
     (testing (str "given " given " → " (or expected "no refusal") ", after " (count reads) " read(s)")
       (let [ran (atom [])
             run (fn [argv] (swap! ran conj argv) (if (= push-auth/origin-target-argv argv) keys-r urls-r))]
-        (is (= expected (push-auth/push-target-refusal run)))
+        (is (= expected (first (push-auth/push-target-refusal run))))
         (is (= reads @ran))))))
 
 (deftest ^{:stratum 0} test-origin-refusal-names-the-failure-type
   (doseq [k [:push/origin-group :push/origin-unconfigured :push/origin-config-unread :push/origin-percent-encoded]]
     (testing (str "given " k " → a failure with its message and :refusal " (keyword (name k)))
-      (let [r (push-auth/origin-refusal k)]
+      (let [r (push-auth/origin-refusal [k {:exit 1}])]
         (is (not (result/succeeded? r)))
         (is (= (msg/t k) (:error r)))
         (is (= (keyword (name k)) (:refusal r)))))))

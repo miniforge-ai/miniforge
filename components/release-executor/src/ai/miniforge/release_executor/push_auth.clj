@@ -197,12 +197,15 @@
       (or (not= "remote.origin.url" k) (str/blank? v)) :push/origin-unconfigured)))
 
 (defn ^{:stratum 0} origin-refusal
-  "The failure of a command refused for message key K of
-   `push-target-refusal`, with :refusal naming the failure type:
-   :origin-group, :origin-unconfigured, :origin-config-unread or
-   :origin-percent-encoded."
-  [k]
-  (result/shell-failure (msg/t k) {:refusal (keyword (name k))}))
+  "The failure of a command refused by `push-target-refusal`'s [K R],
+   with :refusal naming the failure type: :origin-group,
+   :origin-unconfigured, :origin-config-unread or
+   :origin-percent-encoded. When R, the read refused on, was stopped at
+   its deadline or interrupted, its :timed-out?, :interrupted? and
+   :anomaly are kept."
+  [[k r]]
+  (result/shell-failure (msg/t k) (merge {:refusal (keyword (name k))}
+                                         (select-keys r [:timed-out? :interrupted? :anomaly]))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -279,14 +282,17 @@
     (token-env (carried-token github-token))))
 
 (defn ^{:stratum 2} push-target-refusal
-  "The message key of the first refusal from the reads of where `git push
+  "[message key, read] of the first refusal from the reads of where `git push
    origin` goes, each made with RUN, a fn of an argv returning an
    `exec!`-shaped result, else nil: `origin-target-argv`, judged by
    `origin-target-refusal`, then, only when that allows the push,
    `push-url-argv`, judged by `push-url-refusal`."
   [run]
-  (or (origin-target-refusal (run origin-target-argv))
-      (push-url-refusal (run push-url-argv))))
+  (let [keys-r (run origin-target-argv)]
+    (if-let [k (origin-target-refusal keys-r)]
+      [k keys-r]
+      (let [urls-r (run push-url-argv)]
+        (some-> (push-url-refusal urls-r) (vector urls-r))))))
 
 (defn ^{:stratum 2} retry-plan
   "Decide whether origin may get the token, for the push retry and, read
