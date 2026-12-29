@@ -31,9 +31,19 @@
    [ai.miniforge.pipeline-config.interface :as pc]
    [ai.miniforge.pipeline-plan.interface :as plan]
    [ai.miniforge.pipeline-runner.interface :as pr-run]
-   [ai.miniforge.schema.interface :as schema]))
+   [ai.miniforge.schema.interface :as schema]
+   [clojure.java.io :as io]
+   [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} ^:private path-separator
+  "Stands between the two paths of a request key: a line break, which a
+   path does not have in practice."
+  "\n")
+
+(defn- ^{:stratum 0} canonical-path [file]
+  (.getCanonicalPath (io/file file)))
 
 (defn- ^{:stratum 0} bind-with
   "Bind admitted `plan` with `supplied` ({:environment <as written>}) and
@@ -72,17 +82,26 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} run-key
+  "The key that names the run of the pipeline at `pipeline-path` with the
+   environment at `env-path`: `context`'s :request/key, or both files'
+   canonical paths. So a pack has one key however its paths are written,
+   and another one for each environment it runs with."
+  [pipeline-path env-path context]
+  (let [paths (map canonical-path [pipeline-path env-path])]
+    (get context :request/key (str/join path-separator paths))))
+
 (defn- ^{:stratum 1} admit-and-bind
-  "Admit the pipeline with the environment as written, under `context`'s
-   :request/key or, when it has none, `pipeline-path`, and bind the plan to
-   connectors built from the same read of the environment. Returns
+  "Admit the pipeline with the environment as written, under `request-key`,
+   and bind the plan to connectors built from the same read of the
+   environment. Returns
    `(schema/success :admission {:plan :bind :pipeline :connectors})`, where
    :bind binds a plan as the backend's worker will; otherwise the admission
    or bind failure."
-  [pipeline-path {:keys [pipeline written env-config]} context]
+  [request-key {:keys [pipeline written env-config]}]
   (let [{:keys [connectors resolution-context]} (inputs/instantiate env-config)
         bind     (partial bind-with {:environment written} resolution-context)
-        admitted (plan/admit {:request/key         (get context :request/key pipeline-path)
+        admitted (plan/admit {:request/key         request-key
                               :request/pipeline    pipeline
                               :request/environment written}
                              nil)
@@ -110,8 +129,9 @@
   "Execute the pipeline at `pipeline-path` using the environment at
    `env-path`. The pipeline is admitted as a plan, with the environment as
    written, under `context`'s :request/key or, when it has none, the
-   pipeline path; stage ids derive from that key and the stage names, so
-   running the same pack under the same key gives the same ids. The plan
+   canonical paths of both files; stage ids derive from that key and the
+   stage names, so running the same pack under the same key gives the same
+   ids, however its paths are written. The plan
    runs on the execution backend `context` names under :execution/backend,
    :local when it names none; a kind this runner does not have fails the
    run before any stage runs. Each call builds its own local backend, so
@@ -149,7 +169,7 @@
      (if failed
        failed
        (let [context   (:context ready)
-             admission (admit-and-bind pipeline-path (:inputs loaded) context)]
+             admission (admit-and-bind (run-key pipeline-path env-path context) (:inputs loaded))]
          (if (schema/failed? admission)
            admission
            (let [admitted (:admission admission)
@@ -160,7 +180,7 @@
 
 (defn ^{:stratum 2} validate-pack
   "Load the pipeline at `pipeline-path` with `env-path`, admit and bind it
-   as `run-pack` does under the pipeline path as its request key, without
+   as `run-pack` does for a context without a request key, without
    executing it, then preflight it against its connectors and the built-in
    transforms and rules. Surfaces any loader, env, admission, binding or
    preflight failure, so a pack that validates is one `run-pack` admits."
@@ -168,7 +188,7 @@
   (let [loaded (inputs/load-inputs pipeline-path env-path)]
     (if (schema/failed? loaded)
       loaded
-      (let [admission (admit-and-bind pipeline-path (:inputs loaded) {})]
+      (let [admission (admit-and-bind (run-key pipeline-path env-path {}) (:inputs loaded))]
         (if (schema/failed? admission)
           admission
           (preflighted (:admission admission)))))))

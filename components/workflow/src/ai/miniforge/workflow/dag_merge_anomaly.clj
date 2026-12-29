@@ -99,10 +99,14 @@
   "Anomaly: a parent's registered branch could not be rev-parsed in
    the host repo. Usually the registry is out of sync with the repo
    (test scaffolding without the actual branches, or a registry
-   carry-over after a force-push that rewrote the branch's tip)."
+   carry-over after a force-push that rewrote the branch's tip). Its
+   message names the git the merge needs when git refused the merge's
+   options (`:git/too-old?`, `dag-merge-git/git-too-old`)."
   [parent git-result]
   {:anomaly/category :anomalies/dag-multi-parent-branch-unresolvable
-   :anomaly/message  (messages/t :dag.merge/branch-unresolvable)
+   :anomaly/message  (messages/t (if (:git/too-old? git-result)
+                                   :dag.merge/git-too-old
+                                   :dag.merge/branch-unresolvable))
    :merge/parent     parent
    :git/exit-code    (:exit git-result)
    :git/stderr       (:err git-result)})
