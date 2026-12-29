@@ -20,6 +20,7 @@
    a registered function are named, and what the pin of them is."
   (:require
    [ai.miniforge.content-hash.interface :as content-hash]
+   [ai.miniforge.etl.code-origin :as origin]
    [ai.miniforge.etl.code-pin :as code-pin]
    [ai.miniforge.etl.code-pin-sample :as sample-ns]
    [ai.miniforge.etl.recover-fixtures :as fx]
@@ -40,8 +41,18 @@
   "ai/miniforge/etl/code_pin_sample.cljc")
 
 (def ^{:stratum 0} ^:private clj-kept
-  "A namespace kept in a .clj file."
-  'ai.miniforge.etl.code-pin)
+  "A namespace kept in a .clj file, inside an archive."
+  'clojure.string)
+
+(def ^{:stratum 0} ^:private long-ago
+  "A time before this process started, in milliseconds, for a file that the
+   tests write to count as not written since."
+  1700000000000)
+
+(def ^{:stratum 0} ^:private before-every-write
+  "A process start earlier than any file was written: each file may hold
+   something else than the process loaded."
+  0)
 
 (def ^{:stratum 0} ^:private no-such-ending
   "File endings that no namespace's source has."
@@ -90,20 +101,17 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} twice-after-a-write
+  "What two calls of `read` give in a process that started before every
+   file was written."
+  [read]
+  (with-redefs [origin/started (constantly before-every-write)]
+    [(read) (read)]))
+
 (defn- ^{:stratum 1} registered-functions []
   (let [known   {:top sample-ns/kept :var #'sample-ns/kept}
         unknown {:made made-by-another :numbered without-a-name :typed typed-at-a-repl}]
     (code-pin/registered {:transforms (merge known unknown {:none nil}) :logger identity})))
-
-(deftest ^{:stratum 1} test-a-namespace-is-hashed-from-its-source-file
-  (let [endings   @#'code-pin/source-extensions
-        from-file (content-hash/content-hash (slurp (io/resource sample-file)))]
-    (testing "given a namespace with dashes, kept in a .cljc file → its name, and the hash of that file's text"
-      (is (= [(str sample) from-file] (source-hash endings sample))))
-    (testing "given a namespace kept in a .clj file → hashed as well"
-      (is (= (str clj-kept) (first (source-hash endings clj-kept)))))
-    (testing "given a namespace with no file of the endings → nil"
-      (is (nil? (source-hash no-such-ending sample))))))
 
 (deftest ^{:stratum 1} test-a-pin-is-the-hash-of-its-namespaces-sources
   (let [endings @#'code-pin/source-extensions
@@ -114,16 +122,6 @@
       (is (not= (sources-hash endings [sample]) (sources-hash endings [sample clj-kept]))))
     (testing "given namespaces without a source → nil, not the hash of nothing"
       (is (nil? (sources-hash no-such-ending [sample]))))))
-
-(deftest ^{:stratum 1} test-an-archive-is-named-by-its-bytes
-  (let [algorithm @#'code-pin/digest-algorithm
-        jar       (io/file fx/*dir* library)
-        _         (spit jar abc)
-        classpath (str/join File/pathSeparator [(str fx/*dir*) (str jar) (str (io/file fx/*dir* missing-library))])]
-    (testing "given a file → its name, and the digest of its bytes"
-      (is (= [library abc-digest] (#'code-pin/archive algorithm (str jar)))))
-    (testing "given a classpath with a directory, a file and an entry that is not there → the file alone"
-      (is (= [[library abc-digest]] (#'code-pin/archives algorithm classpath))))))
 
 (deftest ^{:stratum 1} test-a-pin-covers-sources-and-archives
   (let [pin  #'code-pin/pin
@@ -137,6 +135,35 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
+(deftest ^{:stratum 2} test-a-namespace-is-hashed-from-its-source-file
+  (let [endings   @#'code-pin/source-extensions
+        from-file (content-hash/content-hash (slurp (io/resource sample-file)))]
+    (testing "given a namespace with dashes, kept in a .cljc file → its name, and the hash of that file's text"
+      (is (= [(str sample) from-file] (source-hash endings sample))))
+    (testing "given a namespace kept in a .clj file → hashed as well"
+      (is (= (str clj-kept) (first (source-hash endings clj-kept)))))
+    (testing "given a file written since the process started → its name, and another identity at each read"
+      (let [[once again] (twice-after-a-write #(source-hash endings sample))]
+        (is (= [(str sample) (str sample)] (map first [once again])))
+        (is (not= once again))))
+    (testing "given a source inside an archive, in a process that started before every write → the same at each read"
+      (is (apply = (twice-after-a-write #(source-hash endings clj-kept)))))
+    (testing "given a namespace with no file of the endings → nil"
+      (is (nil? (source-hash no-such-ending sample))))))
+
+(deftest ^{:stratum 2} test-an-archive-is-named-by-its-bytes
+  (let [algorithm @#'code-pin/digest-algorithm
+        jar       (doto (io/file fx/*dir* library) (spit abc) (.setLastModified long-ago))
+        classpath (str/join File/pathSeparator [(str fx/*dir*) (str jar) (str (io/file fx/*dir* missing-library))])]
+    (testing "given a file → its name, and the digest of its bytes"
+      (is (= [library abc-digest] (#'code-pin/archive algorithm (str jar)))))
+    (testing "given a file written since the process started → its name, and another identity at each read"
+      (let [[once again] (twice-after-a-write #(#'code-pin/archive algorithm (str jar)))]
+        (is (= [library library] (map first [once again])))
+        (is (not= once again))))
+    (testing "given a classpath with a directory, a file and an entry that is not there → the file alone"
+      (is (= [[library abc-digest]] (#'code-pin/archives algorithm classpath))))))
+
 (deftest ^{:stratum 2} test-a-registered-function-is-known-by-its-namespaces-source
   (let [[once again] [(registered-functions) (registered-functions)]
         known        [(.getName (class sample-ns/kept)) (content-hash/content-hash (slurp (io/resource sample-file)))]]
@@ -149,6 +176,8 @@
       (testing (str "given a function that " label " → its class, and an identity of that read alone")
         (is (= (.getName (class function)) (first (get-in once [:transforms k]))))
         (is (not= (get-in once [:transforms k]) (get-in again [:transforms k])))))
+    (testing "given a function whose file was written since the process started → an identity of that read alone"
+      (is (apply not= (map #(get-in % [:transforms :top]) (twice-after-a-write registered-functions)))))
     (testing "given a keyword that holds nothing → nothing, at every read"
       (is (contains? (:transforms once) :none))
       (is (= [nil nil] (map #(get-in % [:transforms :none]) [once again]))))
