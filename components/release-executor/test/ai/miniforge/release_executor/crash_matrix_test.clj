@@ -28,6 +28,7 @@
    [ai.miniforge.effect-transaction.interface :as fx]
    [ai.miniforge.release-executor.fake-remote :as remote]
    [ai.miniforge.release-executor.pipeline :as pipeline]
+   [ai.miniforge.release-executor.pr-lookup :as pr-lookup]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]))
 
@@ -61,20 +62,42 @@
 
 (defn ^{:stratum 0} release!
   "Release run `origin` over the fake remote `state` with `before`/`after`
-   hooks. A crash returns ::crashed."
-  [state origin before after]
-  (try
-    (pipeline/execute-release-phase
-     {:workflow/artifacts [] :workflow/spec {:spec/description "Add the feature"}}
-     {:executor (remote/executor state before after) :environment-id "fake-env"
-      :worktree-path "/tmp/wt" :create-pr? true
-      :provenance {:workflow (random-uuid) :origin origin}
-      :effect-store-dir (:effect-store-dir @state)}
-     {:release-meta {:release/branch-name "feature/x"
-                     :release/commit-message "feat: add the feature"
-                     :release/pr-title "feat: add the feature"
-                     :release/pr-body "## Summary\nAdds the feature"}})
-    (catch Error _ ::crashed)))
+   hooks, its context merged with CONTEXT, such as a :base-branch. A crash
+   returns ::crashed."
+  ([state origin before after] (release! state origin before after {}))
+  ([state origin before after context]
+   (try
+     (pipeline/execute-release-phase
+      {:workflow/artifacts [] :workflow/spec {:spec/description "Add the feature"}}
+      (merge {:executor (remote/executor state before after) :environment-id "fake-env"
+              :worktree-path "/tmp/wt" :create-pr? true
+              :provenance {:workflow (random-uuid) :origin origin}
+              :effect-store-dir (:effect-store-dir @state)}
+             context)
+      {:release-meta {:release/branch-name "feature/x"
+                      :release/commit-message "feat: add the feature"
+                      :release/pr-title "feat: add the feature"
+                      :release/pr-body "## Summary\nAdds the feature"}})
+     (catch Error _ ::crashed))))
+
+(defn- ^{:stratum 0} mid-effect
+  "RECORD when it is left mid-effect, else nil."
+  [record]
+  (when (#{:committing :unknown-outcome} (:effect/state record)) record))
+
+(defn- ^{:stratum 0} unfetchable-parent
+  "A hook that makes the fetch of feat/parent fail, as for a parent branch
+   not on origin."
+  [_state line]
+  (when (str/starts-with? line "git fetch origin feat/parent")
+    {:exit-code 1 :stdout "" :stderr "fatal: couldn't find remote ref feat/parent"}))
+
+(defn- ^{:stratum 0} unanswered-lookup
+  "A hook that makes the lookup into every base, a `gh pr list` with no
+   `--base`, fail, so the reconciling probe gets no answer."
+  [_state line]
+  (when (and (str/starts-with? line "gh pr list") (not (str/includes? line "--base")))
+    {:exit-code 1 :stdout "" :stderr "HTTP 502"}))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -119,6 +142,88 @@
           r2     (release! state origin (fn [_ _]) (fn [_ _]))]
       (is (= ::crashed r1))
       (is (one-pr-and-success? {:resumed r2 :state @state})))))
+
+(deftest ^{:stratum 1} test-a-stored-pending-creation-is-settled-by-its-own-pr-only
+  (testing "given a creation the run died in after gh opened the PR, which GitHub then retargeted to another base →
+            the pending record read back from the store holds an Instant, the lookup into every base takes the PR as
+            the creation's, and the release fails as :pr-unconfirmed with no second PR"
+    (let [state  (atom (remote/initial-state))
+          origin (random-uuid)
+          _      (release! state origin (fn [_ _]) (crash-on "gh pr create"))
+          stored (fx/list-records (:effect-store-dir @state))
+          _      (swap! state update-in [:prs 0] assoc :base "feat/other")
+          again  (release! state origin (fn [_ _]) (fn [_ _]))]
+      (is (some #(instance? java.time.Instant (:effect/updated-at %)) stored)
+          "the store reads :effect/updated-at back as an Instant")
+      (is (= :pr-unconfirmed (-> again :errors first :type)))
+      (is (= 1 (count (:prs @state))))))
+  (testing "given a creation the run died in before gh opened a PR, and only an older PR from the branch into another
+            base → the stored record's lookup does not take it: the creation stays pending, the release fails as
+            :pr-unresolved, and no PR is opened"
+    (let [state  (atom (remote/initial-state))
+          origin (random-uuid)
+          _      (release! state origin (crash-on "gh pr create") (fn [_ _]))
+          _      (swap! state update :prs conj
+                        {:number 1 :url "https://github.com/o/r/pull/1" :state "MERGED" :head (:head @state)
+                         :head-sha "sha-old" :base "feat/old" :created-at "2020-01-01T00:00:00Z"})
+          again  (release! state origin (fn [_ _]) (fn [_ _]))]
+      (is (= :pr-unresolved (-> again :errors first :type)))
+      (is (= 1 (count (:prs @state))))
+      (is (some #(#{:committing :unknown-outcome} (:effect/state %))
+                (fx/list-records (:effect-store-dir @state)))
+          "the creation stays pending"))))
+
+(deftest ^{:stratum 1} test-later-attempts-judge-a-pending-creation-by-its-first-dispatch
+  (testing "given a creation the run died in after gh opened the PR, which GitHub created 5 s after the dispatch and
+            then retargeted, and two later attempts → each attempt's probe compares createdAt with the first
+            dispatch's time, read from a stored record no attempt advanced first; the PR is matched and the release
+            fails as :pr-unconfirmed with no second PR, whether the first later lookup answers or not"
+    (doseq [[case second-hook second-type] [["the first later lookup answers" (fn [_ _]) :pr-unconfirmed]
+                                            ["the first later lookup gets no answer" unanswered-lookup
+                                             :pr-unresolved]]]
+      (let [state   (atom (remote/initial-state))
+            origin  (random-uuid)
+            _       (release! state origin (fn [_ _]) (crash-on "gh pr create"))
+            pending (some mid-effect (fx/list-records (:effect-store-dir @state)))
+            at      (:effect/updated-at pending)
+            _       (swap! state update-in [:prs 0] assoc :base "feat/other"
+                           :created-at (str (.plusSeconds ^java.time.Instant at 5)))
+            seen    (atom [])
+            again!  (fn [hook]
+                      (with-redefs [pr-lookup/this-creation? (let [f pr-lookup/this-creation?]
+                                                               (fn [pr intended recorded-at margin]
+                                                                 (swap! seen conj recorded-at)
+                                                                 (f pr intended recorded-at margin)))]
+                        (-> (release! state origin hook (fn [_ _])) :errors first :type)))
+            retry-1 (again! second-hook)
+            stored  (some mid-effect (fx/list-records (:effect-store-dir @state)))
+            retry-2 (again! (fn [_ _]))]
+        (is (some? pending) case)
+        (is (= second-type retry-1) case)
+        (when (= :pr-unresolved retry-1)
+          (is (= pending stored) (str case ": the attempt that got no answer left the record as it was")))
+        (is (= :pr-unconfirmed retry-2) case)
+        (is (seq @seen) case)
+        (is (every? #{at} @seen) case)
+        (is (= 1 (count (:prs @state))) case)))))
+
+(deftest ^{:stratum 1} test-a-retry-into-another-base-settles-only-a-pr-opened-after-the-dispatch
+  (testing "given a release into feat/parent that died after gh opened its PR, and a retry whose feat/parent fetch
+            fails, so it releases into main → the lookup into every base takes the PR GitHub created after the
+            dispatch, and the release fails as :pr-unconfirmed naming feat/parent; given that PR created before the
+            dispatch less the margin → the creation stays pending as :pr-unresolved; one PR either way"
+    (doseq [[case created expected] [["created after the dispatch" nil :pr-unconfirmed]
+                                     ["created before the dispatch" "2020-01-01T00:00:00Z" :pr-unresolved]]]
+      (let [state  (atom (remote/initial-state))
+            origin (random-uuid)
+            _      (release! state origin (fn [_ _]) (crash-on "gh pr create") {:base-branch "feat/parent"})
+            _      (when created (swap! state assoc-in [:prs 0 :created-at] created))
+            again  (release! state origin unfetchable-parent (fn [_ _]) {:base-branch "feat/parent"})]
+        (is (= "feat/parent" (get-in @state [:prs 0 :base])) case)
+        (is (= expected (-> again :errors first :type)) case)
+        (when (= :pr-unconfirmed expected)
+          (is (str/includes? (str (-> again :errors first :message)) "\"feat/parent\"") case))
+        (is (= 1 (count (:prs @state))) case)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
