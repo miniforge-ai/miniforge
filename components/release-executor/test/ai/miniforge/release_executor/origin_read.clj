@@ -18,7 +18,7 @@
 (ns ai.miniforge.release-executor.origin-read
   "Stand-ins for the read of origin's push target
    (`push-auth/origin-target-argv`), which runs before each push and
-   ls-remote."
+   ls-remote, on the host and in the sandbox."
   (:require
    [ai.miniforge.release-executor.push-auth :as push-auth]))
 
@@ -29,6 +29,12 @@
    remote group."
   [url]
   {:exit 0 :out (str "remote.origin.url " url "\n") :err ""})
+
+(defn ^{:stratum 0} sandbox-reply
+  "The executor's reply in the sandbox to that read for an origin at URL
+   with no remote group."
+  [url]
+  {:exit-code 0 :stdout (str "remote.origin.url " url) :stderr ""})
 
 ;------------------------------------------------------------------------------ Layer 1
 

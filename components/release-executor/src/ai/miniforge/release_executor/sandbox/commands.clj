@@ -27,7 +27,9 @@
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.release-executor.pr-lookup :as pr-lookup]
+   [ai.miniforge.release-executor.push-auth :as push-auth]
    [ai.miniforge.release-executor.result :as result]
+   [ai.miniforge.release-executor.timeouts-config :as timeouts-config]
    [ai.miniforge.redaction.interface :as redaction]
    [clojure.string :as str]))
 
@@ -134,7 +136,38 @@
   {:added   (count (re-seq #"(?m)^\+.*\(deftest " (or diff-text "")))
    :removed (count (re-seq #"(?m)^-.*\(deftest " (or diff-text "")))})
 
+(defn ^{:stratum 0} config-read-opts
+  "EXEC-OPTS for a git read of the sandbox's config: without its :env, so
+   it runs without the token, and stopped at the deadline for a config
+   listing, or at a shorter :timeout-ms the caller sets, since config can
+   be a FIFO that holds the read with no end."
+  [exec-opts]
+  (let [limit (get timeouts-config/timeouts :release-executor/config-list-timeout-ms)]
+    (-> (dissoc exec-opts :env)
+        (update :timeout-ms #(if (and % (pos? %)) (min % limit) limit)))))
+
+(defn ^{:stratum 0} origin-target-failure
+  "Nil when the sandbox's git config gives origin a configured URL, sets
+   no remote group named origin, and no URL a push to origin goes to
+   holds a `%`, else `push-auth/origin-refusal`: the reads of
+   `push-auth/push-target-refusal`, each made with READ, a
+   `config-reader`, so a read that fails or is stopped refuses too. Run
+   before each command that pushes to origin or reads origin's branch for
+   the push, on any executor, the worktree executor's included."
+  [read]
+  (some-> (push-auth/push-target-refusal read) push-auth/origin-refusal))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} config-reader
+  "One reader of the sandbox's git config for the check before one
+   command: a fn of an argv that runs it with `config-read-opts` and gives
+   each argv's first result again when asked again, so the refusal and
+   the reads after it judge the same reads. They judge the config as it
+   stood when it was read."
+  [executor env-id exec-opts]
+  (let [opts (config-read-opts exec-opts)]
+    (memoize (fn [argv] (exec! executor env-id argv opts)))))
 
 (defn ^{:stratum 1} validate-safe-container-path
   "Return nil when `path` is safe to interpolate into a single-quoted shell argument
