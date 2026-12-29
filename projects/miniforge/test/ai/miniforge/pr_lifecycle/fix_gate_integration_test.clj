@@ -19,14 +19,17 @@
   "The gate against real git: the fix loop's git commands run under its
    triple, a program the config plants does not run, a config that would
    move a command elsewhere is refused, a partial clone's missing object
-   is not fetched, and a signer runs for no fetch or push. Project tests: each
-   builds real repositories, which takes longer than a brick test may."
+   is not fetched, a signer runs for no fetch or push, and a signer reads
+   the gpg home the gate checks, where gpg 2.4 or later is on PATH.
+   Project tests: each builds real repositories, which takes longer than
+   a brick test may."
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.git-repo-fixtures :refer [branch git! marker-script! pushed-repo! repo!]]
    [ai.miniforge.pr-lifecycle.bounded-git :as bounded-git]
    [ai.miniforge.pr-lifecycle.fix-gate :as sut]
    [babashka.fs :as fs]
+   [clojure.java.shell :as shell]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]))
 
@@ -56,6 +59,15 @@
       (empty? xs) out
       (and (= "-c" a) (contains? kvs b)) (recur (drop 2 xs) out)
       :else (recur (rest xs) (conj out a)))))
+
+(defn ^{:stratum 0} gpg-reading-common-conf
+  "The gpg on this process's PATH when it is 2.4 or later, which reads
+   common.conf from its home; nil otherwise. `gpg --version` starts no
+   daemon."
+  []
+  (when-let [gpg (fs/which "gpg")]
+    (let [[_ major minor] (re-find #"(\d+)\.(\d+)" (:out (shell/sh (str gpg) "--version")))]
+      (when (and major (>= (+ (* 100 (parse-long major)) (parse-long minor)) 204)) (str gpg)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -221,6 +233,32 @@
           (is (not (fs/exists? (at "ran"))))
           (is (signs? push ["--signed"]))
           (is (signs? unpinned [])))))))
+
+(deftest ^{:stratum 2
+           :doc "Runs only where gpg 2.4 or later is on PATH; elsewhere it asserts nothing. gpg runs with GNUPGHOME and HOME in the test's temp dir, and its config names a script that records its arguments and exits as keyboxd, gpg-agent and dirmngr, so gpg starts none of them and no process is left to stop."}
+  test-a-signer-reads-the-gpg-home-the-gate-checks
+  (testing "given gpg 2.4 or later, and a gpg home outside the worktree whose common.conf names a recording script as keyboxd → the :local gate passes and a signed commit-tree under its triple runs the script with that home as --homedir; given the same home in the worktree → the :local gate refuses, naming it from the worktree"
+    (when-let [gpg (gpg-reading-common-conf)]
+      (with-repo "fix-gate-gpg-home-"
+        (fn [{:keys [base worktree env]}]
+          (let [at #(str (fs/path base %))
+                env (update env "PATH" str ":" (fs/parent gpg))
+                home! (fn [dir]
+                        (fs/create-dirs dir)
+                        (fs/set-posix-file-permissions dir "rwx------")
+                        (spit (str (fs/path dir "common.conf")) (str "use-keyboxd\nkeyboxd-program " (at "rec.sh") "\n"))
+                        (spit (str (fs/path dir "gpg.conf")) (str "agent-program " (at "rec.sh") "\ndirmngr-program " (at "rec.sh") "\n"))
+                        dir)
+                inside (str (fs/path worktree ".gh"))]
+            (spit (at "rec.sh") (str "#!/bin/sh\nprintf '%s\\n' \"$@\" >> '" (at "ran") "'\nexit 1\n"))
+            (fs/set-posix-file-permissions (at "rec.sh") "rwx------")
+            (let [local (sut/gate worktree (assoc env "GNUPGHOME" (home! (at "gh"))) nil :local)
+                  tree (str/trim (:out (run (:data local) worktree ["write-tree"])))]
+              (is (dag/ok? local))
+              (run (:data local) worktree ["commit-tree" "-S" tree "-m" "signed"])
+              (is (= ["--homedir" (at "gh")] (take 2 (str/split-lines (slurp (at "ran")))))))
+            (home! inside)
+            (is (= ".gh" (get-in (sut/gate worktree (assoc env "GNUPGHOME" inside) nil :local) [:error :data :path])))))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
