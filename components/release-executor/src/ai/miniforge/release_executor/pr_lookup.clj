@@ -20,7 +20,8 @@
    release reuses it instead of opening a second one, and name the head a
    new PR is opened from. Shared by the host (git) and sandbox backends;
    each runs `lookup-argv` its own way."
-  (:require [ai.miniforge.release-executor.push-auth :as push-auth]
+  (:require [ai.miniforge.release-executor.messages :as msg]
+            [ai.miniforge.release-executor.push-auth :as push-auth]
             [ai.miniforge.release-executor.result :as result]
             [clojure.string :as str]))
 
@@ -182,14 +183,22 @@
 (defn ^{:stratum 2} head-from-lookups
   "The PR head from create-pr!'s two git lookups, the shell-results of
    `branch-argv` and `push-url-argv`. {:stopped r} when either was
-   interrupted or timed out: gh must not start. Else {:branch b :head h
-   :repository r}: the first two nil when no branch was read, the last nil
-   when the URLs do not name one repository."
+   interrupted or timed out, or, with r a failure saying so, when a push
+   URL holds a `%` (`push-auth/percent-encoded?`): gh must not start.
+   Else {:branch b :head h :repository r}: the first two nil when no
+   branch was read, the last nil when the URLs do not name one
+   repository."
   [branch-r url-r]
-  (if-let [stopped (first (filter stopped? [branch-r url-r]))]
-    {:stopped stopped}
-    (let [branch    (lookup-output branch-r)
-          push-urls (lookup-output url-r)]
-      {:branch     branch
-       :head       (some->> branch (head-ref push-urls))
-       :repository (push-repository push-urls)})))
+  (let [stopped   (first (filter stopped? [branch-r url-r]))
+        push-urls (lookup-output url-r)]
+    (cond
+      stopped {:stopped stopped}
+
+      (some push-auth/percent-encoded? (str/split-lines (str push-urls)))
+      {:stopped (result/shell-failure (msg/t :pr/push-url-encoded))}
+
+      :else
+      (let [branch (lookup-output branch-r)]
+        {:branch     branch
+         :head       (some->> branch (head-ref push-urls))
+         :repository (push-repository push-urls)}))))

@@ -17,6 +17,7 @@
 ;; limitations under the License.
 (ns ai.miniforge.release-executor.pr-lookup-test
   (:require
+   [ai.miniforge.release-executor.messages :as msg]
    [ai.miniforge.release-executor.pr-lookup :as pr-lookup]
    [clojure.test :refer [deftest is testing]]))
 
@@ -147,12 +148,14 @@
     (testing "given push URLs that name several repositories, or none → no repository"
       (doseq [urls ["git@github.com:o/r.git\ngit@github.com:o/r-mirror.git\n" "/srv/git/r.git" ""]]
         (is (nil? (:repository (pr-lookup/head-from-lookups branch-r (read-ok urls)))) (pr-str urls))))
-    (testing "given a push URL that holds a % → no repository and a bare head; beside one that names a
-              repository → that one"
-      (doseq [url ["https://github.com/o/my%2Dr.git" "ssh://git@github.com/o/my%2Dr.git" "git@github.com:o/my%2Dr.git"]]
-        (is (= {:branch "mf/x" :head "mf/x" :repository nil} (pr-lookup/head-from-lookups branch-r (read-ok url))) url))
-      (is (= "o/r" (:repository (pr-lookup/head-from-lookups
-                                 branch-r (read-ok "git@github.com:o/r.git\nhttps://github.com/o/my%2Dr.git\n"))))))
+    (testing "given a push URL that holds a %, alone or beside one that names a repository → {:stopped <a
+              failure saying so>}: gh does not start"
+      (doseq [urls ["https://github.com/o/my%2Dr.git" "ssh://git@github.com/o/my%2Dr.git" "git@github.com:o/my%2Dr.git"
+                    "git@github.com:o/r.git\nhttps://github.com/o/my%2Dr.git\n" "https://u%40x@github.com/o/r.git"]]
+        (let [{:keys [stopped] :as head} (pr-lookup/head-from-lookups branch-r (read-ok urls))]
+          (is (= [:stopped] (keys head)) urls)
+          (is (false? (:success? stopped)) urls)
+          (is (= (msg/t :pr/push-url-encoded) (:error stopped)) urls))))
     (testing "given an interrupted or timed-out lookup → {:stopped <that result>}"
       (let [interrupted {:success? false :output "" :error "cancelled" :interrupted? true}
             timed-out   {:success? false :output "" :error "deadline" :timed-out? true}]
