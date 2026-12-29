@@ -509,6 +509,10 @@
    that cannot be read, or a URL with no host `url-host` reads, gives no
    :pr-host and no token.
 
+   An origin URL that holds a `%` (`push-auth/percent-encoded?`), in its
+   userinfo, host or path, fails the release, on the host and in the
+   sandbox, before anything is pushed or gh runs.
+
    STATE also gets :pr-repository, origin's `<host>/<owner>/<repo>`
    (`push-auth/url-repository`), the one repository every host-mode gh
    PR command runs against, whatever other remotes the checkout has. A
@@ -553,6 +557,9 @@
       (cond
         (stopped? url-r)
         (fail state :origin-read-stopped (stop-message url-r url-argv))
+
+        (push-auth/percent-encoded? url)
+        (fail state :origin-percent-encoded (msg/t :scope/origin-percent-encoded))
 
         (and (:host-mode? state) (:create-pr? state) (nil? repository))
         (fail state :pr-repository-unknown (msg/t :scope/origin-repository-unknown))

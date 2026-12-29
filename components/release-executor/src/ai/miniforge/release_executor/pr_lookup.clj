@@ -20,7 +20,8 @@
    release reuses it instead of opening a second one, and name the head a
    new PR is opened from. Shared by the host (git) and sandbox backends;
    each runs `lookup-argv` its own way."
-  (:require [ai.miniforge.release-executor.result :as result]
+  (:require [ai.miniforge.release-executor.push-auth :as push-auth]
+            [ai.miniforge.release-executor.result :as result]
             [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -63,13 +64,15 @@
    suffix, or nil. Any host and port will do, and scp-style SSH needs no
    user, since ssh's own config can give one. A lone letter before the `:`
    is then a Windows drive, as git reads it. An owner can hold a `_`: a
-   managed user's login does."
+   managed user's login does. nil for an address that holds a `%`
+   (`push-auth/percent-encoded?`)."
   [url]
-  (some->> (or (re-matches #"(?i)(?:https?|ssh|git|git\+ssh|ssh\+git)://[^/]+/(.+)" (str url))
-               (re-matches #"(?:[^@/]+@[^@:/]+|[^@:/]{2,}):/?([^/].*)" (str url)))
-           second
-           (re-matches #"([A-Za-z0-9][A-Za-z0-9_-]*/[^/]+?)(?:\.git)?/?")
-           second))
+  (when-not (push-auth/percent-encoded? url)
+    (some->> (or (re-matches #"(?i)(?:https?|ssh|git|git\+ssh|ssh\+git)://[^/]+/(.+)" (str url))
+                 (re-matches #"(?:[^@/]+@[^@:/]+|[^@:/]{2,}):/?([^/].*)" (str url)))
+             second
+             (re-matches #"([A-Za-z0-9][A-Za-z0-9_-]*/[^/]+?)(?:\.git)?/?")
+             second)))
 
 (defn- ^{:stratum 0} sole-name
   "The one owner or repository `names` hold, as first written, or nil when

@@ -147,6 +147,12 @@
     (testing "given push URLs that name several repositories, or none → no repository"
       (doseq [urls ["git@github.com:o/r.git\ngit@github.com:o/r-mirror.git\n" "/srv/git/r.git" ""]]
         (is (nil? (:repository (pr-lookup/head-from-lookups branch-r (read-ok urls)))) (pr-str urls))))
+    (testing "given a push URL that holds a % → no repository and a bare head; beside one that names a
+              repository → that one"
+      (doseq [url ["https://github.com/o/my%2Dr.git" "ssh://git@github.com/o/my%2Dr.git" "git@github.com:o/my%2Dr.git"]]
+        (is (= {:branch "mf/x" :head "mf/x" :repository nil} (pr-lookup/head-from-lookups branch-r (read-ok url))) url))
+      (is (= "o/r" (:repository (pr-lookup/head-from-lookups
+                                 branch-r (read-ok "git@github.com:o/r.git\nhttps://github.com/o/my%2Dr.git\n"))))))
     (testing "given an interrupted or timed-out lookup → {:stopped <that result>}"
       (let [interrupted {:success? false :output "" :error "cancelled" :interrupted? true}
             timed-out   {:success? false :output "" :error "deadline" :timed-out? true}]

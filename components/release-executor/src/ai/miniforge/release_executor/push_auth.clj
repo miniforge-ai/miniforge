@@ -49,6 +49,15 @@
    cannot point gh, or a token, at another repository or host."
   {"GH_REPO" ""})
 
+(defn ^{:stratum 0} percent-encoded?
+  "True when URL, a remote's address, holds a `%` anywhere: in its
+   userinfo, its host or its path. The release names one repository from
+   an address as it is written, so it refuses such an address
+   (`url-host` and `url-repository` read none from it, and the release's
+   origin check fails on it)."
+  [url]
+  (str/includes? (str url) "%"))
+
 (defn ^{:stratum 0} ssh-address?
   "True when URL is one of the SSH addresses `url-host` reads a host
    from: an ssh:// URL, or an scp-like [user@]host:path, with no scheme,
@@ -149,8 +158,9 @@
    with characters a DNS name does not have, since gh is given it as an
    argument, and for a URL with a scheme whose host `https-url` and
    `authority-host` read differently, as when a ?, # or \\ comes before an
-   @, and for a remote-helper address, `<transport>::<address>`, which git
-   hands to `git-remote-<transport>` and which names no host here."
+   @, for a remote-helper address, `<transport>::<address>`, which git
+   hands to `git-remote-<transport>` and which names no host here, and for
+   an address that holds a `%` (`percent-encoded?`)."
   [url]
   (let [[https-host] (https-url url)
         authority    (authority-host url)
@@ -160,6 +170,7 @@
                :else (when-let [[_ scp-host] (re-matches #"([^@/:\\]{2,}):(?!//).+" (str url))]
                        (.toLowerCase ^String scp-host java.util.Locale/ROOT)))]
     (when (and host
+               (not (percent-encoded? url))
                (re-matches #"[a-z0-9][a-z0-9.-]*" host)
                (not (re-find #"^[A-Za-z0-9][A-Za-z0-9+.-]*::" (str url))))
       host)))

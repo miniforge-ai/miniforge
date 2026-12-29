@@ -287,6 +287,26 @@
         (is (some? argv) (pr-str url))
         (is (= cleared-repo (:extra-env opts)) (pr-str url))))))
 
+(deftest ^{:stratum 2} test-an-origin-that-holds-a-percent-sign-fails-the-release
+  (testing "given an origin with %2D in its path (https, ssh:// or scp-style), or a % in its host or userinfo →
+            the release fails as :origin-percent-encoded, with the message saying to set origin without
+            percent-encoding, on the host and in the sandbox, and gh does not run"
+    (doseq [url ["https://github.com/team/my%2Drepo.git" "ssh://git@github.com/team/my%2Drepo.git"
+                 "git@github.com:team/my%2Drepo.git" "https://git%68ub.com/team/r.git"
+                 "https://x-access%3Atoken@github.com/team/r.git"]]
+      (let [[state calls] (sandbox-release url)]
+        (is (= {:type :origin-percent-encoded :message (msg/t :scope/origin-percent-encoded)} (:failure state)) url)
+        (is (str/includes? (get-in state [:failure :message]) "without percent-encoding") url)
+        (is (nil? (auth-call calls)) url))
+      (let [[state [argv]] (host-release url)]
+        (is (= :origin-percent-encoded (get-in state [:failure :type])) url)
+        (is (nil? argv) url))))
+  (testing "given the same origin written without percent-encoding → the release goes on with the token"
+    (let [[state] (host-release "https://github.com/team/my-repo.git")]
+      (is (not (core/failed? state)))
+      (is (= token (:github-token state)))
+      (is (= "github.com/team/my-repo" (:pr-repository state))))))
+
 (deftest ^{:stratum 2} test-a-token-anomaly-with-no-type-of-its-own-fails-with-the-anomaly-s-type
   (testing "given a token anomaly whose data has no :type and a github.com origin →
             the release fails with the anomaly's own type and its text"

@@ -89,7 +89,15 @@
     (doseq [url ["/srv/r.git" "file:///srv/r.git" "git@ghes.example.com:me/r.git" "https://github.com/me/r/pulls"
                  "https://github.com/me/.." "https://github.com/-me/r" "https://github.com/me/r.git?x=1"
                  "github.com::https://github.com/me/r.git"]]
-      (is (nil? (push-auth/url-repository url)) url))))
+      (is (nil? (push-auth/url-repository url)) url)))
+  (testing "given a % in the path of an https, ssh:// or scp-style address, or in its host or userinfo → no host
+            and no repository"
+    (doseq [url ["https://github.com/me/my%2Dr.git" "ssh://git@github.com/me/my%2Dr.git" "git@github.com:me/my%2Dr.git"
+                 "https://git%68ub.com/me/r.git" "https://me%40x:pw@github.com/me/r.git"]]
+      (is (push-auth/percent-encoded? url) url)
+      (is (nil? (push-auth/url-host url)) url)
+      (is (nil? (push-auth/url-repository url)) url))
+    (is (not (push-auth/percent-encoded? "https://github.com/me/my-r.git")))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
