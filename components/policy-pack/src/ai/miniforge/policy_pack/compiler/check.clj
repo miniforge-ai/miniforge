@@ -70,7 +70,12 @@
        (some? (:llm-client context))
        (fn? (:complete-fn context))))
 
-(defn- ^{:stratum 0} violation-with-rule
+(defn ^{:stratum 0} violation-with-rule
+  "A detector's `violation` as a finding: the detector's own keys
+   (`:type`, `:message`, `:matches`, `:artifact-path` and the like), with
+   the `:rule-id` and `:severity` of the `rule` that found it unless the
+   detector set them. The policy gate's check-fn and the external PR
+   evaluation both report violations in this shape."
   [rule violation]
   (assoc violation
          :rule-id  (or (:rule-id violation) (:rule/id rule))

@@ -58,12 +58,12 @@
 
 (defn ^{:stratum 0} capture-merge! [calls _directory _number _policy context]
   (reset! calls (assoc context :provider-repository
-                      (:out (process/sh "bb" "-e" "(print (str (System/getenv \"GH_REPO\") \"|\" (System/getenv \"GIT_DIR\") \"|\" (System/getenv \"GH_HOST\")))")))))
+                       (:out (process/sh "bb" "-e" "(print (str (System/getenv \"GH_REPO\") \"|\" (System/getenv \"GIT_DIR\") \"|\" (System/getenv \"GH_HOST\")))")))))
 
 (deftest ^{:stratum 0} direct-github-cli-commands-override-an-inherited-api-host
   (let [seen (atom nil)]
     (binding [process/*defaults* (assoc process/*defaults* :extra-env {"GH_HOST" "github.internal.invalid"
-                                                                    "GIT_WORK_TREE" "/other/repository"})]
+                                                                       "GIT_WORK_TREE" "/other/repository"})]
       (with-redefs [process/sh (fn [options & _] (reset! seen options) {:exit 0 :out "version"})]
         (is (= "version" (state/execute! "/tmp" "gh" "--version")))
         (is (= state/github-host (get-in @seen [:extra-env "GH_HOST"])))
@@ -275,7 +275,7 @@
 (deftest ^{:stratum 1} test-mismatched-source-repository-is-rejected-before-fetch-or-paid-work
   (let [calls (atom [])]
     (with-redefs [state/execute! (fn [_ & args] (swap! calls conj args)
-                                  (if (= "git" (first args)) "https://github.com/other/repo.git" "other/repo"))]
+                                   (if (= "git" (first args)) "https://github.com/other/repo.git" "other/repo"))]
       (is (thrown? Exception (command/plan! "/tmp/source" "" (state/configuration) {} (now)))))
     (is (not-any? #(some #{"fetch"} %) @calls))))
 
@@ -304,16 +304,16 @@
     (is (= "experiment_incomparable" (evidence/failure-reason record nil candidate)))
     (is (= "baseline_already_satisfied" (evidence/failure-reason record (receipt record "baseline" 0) candidate)))
     (doseq [[before after] [[(assoc-in baseline [:counts :error] 1) candidate]
-                           [(assoc-in baseline [:counts :fail] 0) candidate]
-                           [baseline (assoc candidate :head_commit f/merged-sha)]
-                           [baseline (assoc candidate :test_digest (apply str (repeat 64 "b")))]
-                           [(assoc-in baseline [:counts :error] nil) candidate]
-                           [baseline (assoc candidate :exit nil)]
-                           [baseline (assoc candidate :exit "0")]
-                           [baseline (assoc-in candidate [:counts :pass] 0)]
-                           [baseline (assoc-in candidate [:counts :pass] nil)]
-                           [baseline (assoc-in candidate [:counts :pass] 2)]
-                           [baseline (assoc-in candidate [:counts :test] 0)]]]
+                            [(assoc-in baseline [:counts :fail] 0) candidate]
+                            [baseline (assoc candidate :head_commit f/merged-sha)]
+                            [baseline (assoc candidate :test_digest (apply str (repeat 64 "b")))]
+                            [(assoc-in baseline [:counts :error] nil) candidate]
+                            [baseline (assoc candidate :exit nil)]
+                            [baseline (assoc candidate :exit "0")]
+                            [baseline (assoc-in candidate [:counts :pass] 0)]
+                            [baseline (assoc-in candidate [:counts :pass] nil)]
+                            [baseline (assoc-in candidate [:counts :pass] 2)]
+                            [baseline (assoc-in candidate [:counts :test] 0)]]]
       (is (not (evidence/improved? record before after))))))
 
 (deftest ^{:stratum 1} test-already-satisfied-is-a-table-outcome-without-an-adoption-claim
@@ -329,8 +329,8 @@
     (with-redefs [lifecycle/attempt-merge (partial capture-merge! seen)
                   state/verify-source! (fn [& _] nil)]
       (binding [process/*defaults* (update process/*defaults* :extra-env merge
-                                          {"GH_REPO" "other/repository" "GIT_DIR" "/not-the-task-repository"
-                                           "GH_HOST" "github.internal.invalid"})]
+                                           {"GH_REPO" "other/repository" "GIT_DIR" "/not-the-task-repository"
+                                            "GH_HOST" "github.internal.invalid"})]
         (github/merge! "/tmp" (state/configuration) record)
         (is (= "other/repository" (get-in process/*defaults* [:extra-env "GH_REPO"])))
         (is (= "github.internal.invalid" (get-in process/*defaults* [:extra-env "GH_HOST"])))))

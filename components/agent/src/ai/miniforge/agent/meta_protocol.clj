@@ -199,12 +199,12 @@
       (= :next-N-phases scope) (assoc :intervention/n n))))
 
 (defrecord MetaAgentConfig
-  [id                    ; Keyword ID (:progress-monitor, :test-quality, etc.)
-   name                  ; Human-readable name
-   can-halt?             ; Can this agent halt the workflow?
-   check-interval-ms     ; How often to run health checks
-   priority              ; :high, :medium, :low - affects check ordering
-   enabled?])            ; Is this meta-agent active?
+           [id                    ; Keyword ID (:progress-monitor, :test-quality, etc.)
+            name                  ; Human-readable name
+            can-halt?             ; Can this agent halt the workflow?
+            check-interval-ms     ; How often to run health checks
+            priority              ; :high, :medium, :low - affects check ordering
+            enabled?])            ; Is this meta-agent active?
 
 (defn create-meta-config
   "Create a meta-agent configuration.
@@ -247,28 +247,28 @@
 (comment
   ;; Example meta-agent implementation
   #_(defrecord ProgressMonitorAgent [monitor-state]
-    MetaAgent
-    (check-health [this workflow-state]
-      (let [timeout-check (check-timeout @monitor-state)]
-        (if timeout-check
-          (create-health-check
-           :progress-monitor
-           :halt
-           (:message timeout-check)
-           (:stats timeout-check))
-          (create-health-check
-           :progress-monitor
-           :healthy
-           "Workflow making progress"
-           (get-stats @monitor-state)))))
+      MetaAgent
+      (check-health [this workflow-state]
+        (let [timeout-check (check-timeout @monitor-state)]
+          (if timeout-check
+            (create-health-check
+             :progress-monitor
+             :halt
+             (:message timeout-check)
+             (:stats timeout-check))
+            (create-health-check
+             :progress-monitor
+             :healthy
+             "Workflow making progress"
+             (get-stats @monitor-state)))))
 
-    (get-meta-config [this]
-      (create-meta-config
-       {:id :progress-monitor
-        :name "Progress Monitor"
-        :can-halt? true
-        :check-interval-ms 30000
-        :priority :high}))
+      (get-meta-config [this]
+        (create-meta-config
+         {:id :progress-monitor
+          :name "Progress Monitor"
+          :can-halt? true
+          :check-interval-ms 30000
+          :priority :high}))
 
-    (reset-state! [this]
-      (reset! monitor-state (create-progress-monitor {})))))
+      (reset-state! [this]
+        (reset! monitor-state (create-progress-monitor {})))))

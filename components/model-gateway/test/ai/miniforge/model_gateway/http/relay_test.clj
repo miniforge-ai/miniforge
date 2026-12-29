@@ -284,7 +284,7 @@
 (deftest ^{:stratum 2} test-a-buffered-body-cut-short-gets-502-and-none-of-the-body
   (doseq [framing [{"content-length" ["100"]} {"transfer-encoding" ["chunked"]}]]
     (let [[out sends] (relay (ctx {:status 200 :headers (assoc framing "content-type" ["application/json"])
-                              :body (chunks-stream ["{\"partial\":" "true"] true)}))]
+                                   :body (chunks-stream ["{\"partial\":" "true"] true)}))]
       (is (= {:status 502 :reason :upstream-interrupted} out))
       (is (= 1 (count sends)))
       (is (not (str/includes? (str (:body (ffirst sends))) "partial"))))))
@@ -292,14 +292,14 @@
 (deftest ^{:stratum 2} test-buffered-bodies-are-sent-whole-or-refused
   (testing "an error body arrives whole, redacted, with no framing headers"
     (let [[out [[r close?]]] (relay (ctx {:status 401 :headers {"content-length" ["40"]}
-                                     :body (chunks-stream [(str "{\"bad\":\"" value "\"}")] false)}))]
+                                          :body (chunks-stream [(str "{\"bad\":\"" value "\"}")] false)}))]
       (is (= {:status 401 :reason nil} out))
       (is (= [401 {} (str "{\"bad\":\"" fixture/token "\"}") true]
              [(:status r) (:headers r) (text (:body r)) close?]))))
   (testing "a body over the limit"
     (is (= :response-too-large
            (:reason (first (relay (ctx {:status 200 :headers {}
-                                   :body (chunks-stream [(apply str (repeat 5000 "x"))] false)}))))))))
+                                        :body (chunks-stream [(apply str (repeat 5000 "x"))] false)}))))))))
 
 (deftest ^{:stratum 2} test-each-content-coding-is-decoded-and-redacted-or-refused
   (doseq [coding ["gzip" "deflate"]]
@@ -338,17 +338,19 @@
            (is (= reason (:reason out)) label)))
       (is @closed label))))
 
-(deftest ^{:stratum 2} test-a-204-and-a-304-are-sent-with-no-body-and-no-length
+(deftest ^{:stratum 2} test-a-bodyless-status-is-sent-in-one-closing-send-with-no-body
   (doseq [[status headers] [[204 {"content-length" ["0"]}]
                             [304 {"etag" ["\"v1\""] "cache-control" ["max-age=60"] "content-length" ["12"]}]
                             [304 {"etag" ["\"v2\""] "content-encoding" ["gzip"]}]
                             [304 {"etag" ["\"v3\""] "content-encoding" ["br"]}]
-                            [304 {"etag" ["\"v4\""] "content-type" ["text/event-stream"]}]]]
+                            [304 {"etag" ["\"v4\""] "content-type" ["text/event-stream"]}]
+                            [205 {"content-type" ["text/event-stream"]}]
+                            [205 {"content-length" ["0"]}]]]
     (testing (pr-str status headers)
       (let [[out [[r close?] :as sends]] (relay (ctx {:status status :headers headers :body (chunks-stream [] true)}))]
         (is (= {:status status :reason nil} out) "neither decoded, refused for its coding, streamed nor read")
         (is (= [status nil true 1] [(:status r) (:body r) close? (count sends)])
-            "one send with a nil body, so http-kit writes no length")
+            "one closing send with a nil body, so http-kit writes no length, or 0 for a 205")
         (is (= (dissoc headers "content-length" "content-encoding") (:headers r))
             "the validators stay and the framing and coding go")))))
 

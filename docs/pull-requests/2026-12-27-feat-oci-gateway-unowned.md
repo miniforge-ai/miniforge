@@ -56,10 +56,12 @@ and #3265 waits for it.
    4. `gateway-acquire-test/test-release-forgets-only-a-released-gateway` and
       `oci-cli-gateway-test/test-a-launch-without-the-key-gets-no-gateway` check which releases run the check and with
       which names.
-2. 26 dag-executor test namespaces, the gateway's, the OCI executor's, `session-mount-test`, `executor-test`,
-   `interface-test` and the host executors': 366 tests, 2101 assertions, 0 failures. A wrapper around the runtime
-   runner recorded each of the check's listings that no test faked: none. Project tests `environment-deadline` and
-   `oci-output`, on fake runtimes: 27 tests, 86 assertions, 0 failures. The slowest new test takes 8 ms.
+2. 29 dag-executor test namespaces, the gateway's with `dir-trust-test` and `throwables-test`, the OCI executor's
+   with `environment-deadline-test`, `session-mount-test`, `executor-test`, `interface-test` and the host
+   executors': 419 tests, 2416 assertions, 0 failures. A wrapper
+   around the runtime runner recorded each of the check's listings that no test faked: none. Project tests
+   `environment-deadline` and `oci-output`, on fake runtimes, `dir-trust-id-integration` and
+   `acquisition-interrupt-integration`: 30 tests, 155 assertions, 0 failures. The slowest new test takes 8 ms.
 3. Mutants, each caught by a failing test:
    1. `release!` with no record and no attempt returns nil without the check.
    2. Networks left out of what the check found.

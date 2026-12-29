@@ -17,16 +17,20 @@
 ;; limitations under the License.
 (ns ai.miniforge.repo-index.interface
   "Public API for the repo-index component.
+   API surface class 1 (internal domain boundary): in-process, EDN maps.
 
    Provides repository scanning, repo map generation, and file retrieval.
 
    Layer 0: Schema re-exports, index/map/search building, and index lookups
    Layer 1: Single-file retrieval and repo-map text convenience
    Layer 2: Batch file retrieval"
-  (:require [ai.miniforge.repo-index.messages :as messages]
+  (:require [ai.miniforge.anomaly.interface :as anomaly]
+            [ai.miniforge.repo-index.blob-content :as blob-content]
+            [ai.miniforge.repo-index.messages :as messages]
             [ai.miniforge.repo-index.schema :as schema]
             [ai.miniforge.repo-index.factory :as factory]
             [ai.miniforge.repo-index.scanner :as scanner]
+            [ai.miniforge.repo-index.scanner-git :as scanner-git]
             [ai.miniforge.repo-index.repo-map :as repo-map]
             [ai.miniforge.repo-index.search-lex :as search-lex]
             [clojure.java.io :as io]
@@ -85,13 +89,21 @@
    (or from before an edit) can be wrong for this one. A cache looked up
    after the scan saved no work either.
 
+   With `{:source :commit}` it reads no working-tree file: line counts and
+   `get-file` come from the blobs of HEAD's tree (`scanner/scan-commit`),
+   the index records `:source :commit`, and `build-search-index` refuses it.
+
    Arguments:
    - repo-root - Path to the repository root
+   - opts      - Optional map: :source, `:commit` or absent
 
    Returns:
    - RepoIndex map, or nil if not a git repo"
-  [repo-root]
-  (scanner/scan repo-root))
+  ([repo-root] (scanner/scan repo-root))
+  ([repo-root {:keys [source]}]
+   (if (= :commit source)
+     (scanner/scan-commit repo-root)
+     (scanner/scan repo-root))))
 
 ;; Repo map
 (defn ^{:stratum 0} repo-map
@@ -115,13 +127,22 @@
    Should be called once after build-index; the result is reusable for
    multiple queries within the same session.
 
+   An index with `:source :commit` gets an `:unsupported` anomaly, subtype
+   `:anomalies.repo-index/search-commit-unsupported`, since the search
+   index reads files on disk; `anomaly/anomaly?` tells it from a search
+   index with no documents.
+
    Arguments:
    - repo-index - RepoIndex map from build-index
 
    Returns:
-   - SearchIndex map (opaque, pass to search-lex)"
+   - SearchIndex map (opaque, pass to search-lex), or that anomaly"
   [repo-index]
-  (search-lex/build-search-index repo-index))
+  (if (= :commit (:source repo-index))
+    (anomaly/sub-anomaly :unsupported :anomalies.repo-index/search-commit-unsupported
+                         (messages/t :anomalies.repo-index/search-commit-unsupported)
+                         {:repo-index/source :commit})
+    (search-lex/build-search-index repo-index)))
 
 (defn ^{:stratum 0} search-lex
   "Search the codebase by keyword using BM25 ranking.
@@ -164,6 +185,15 @@
     (catch Exception _
       nil)))
 
+(defn- ^{:stratum 0} read-blob-limited
+  "`read-file-limited` for RECORD's blob in REPO-ROOT, for an index with
+   `:source :commit`: its first MAX-LINES lines (`blob-content/first-lines`),
+   which keeps no byte past them. Nil when git cannot read the blob."
+  [repo-root {:keys [path blob-sha]} max-lines]
+  (when-let [[{:keys [content lines truncated?]}]
+             (scanner-git/read-blobs! repo-root [blob-sha] (blob-content/first-lines max-lines))]
+    (factory/->file-content path content lines truncated?)))
+
 (defn ^{:stratum 0} find-files
   "Find files in the index matching a predicate."
   [index pred]
@@ -178,6 +208,7 @@
 
 (defn ^{:stratum 1} get-file
   "Read a single file's contents from disk, using the index for validation.
+   An index with `:source :commit` reads the file's blob instead.
 
    Arguments:
    - index     - RepoIndex map
@@ -190,14 +221,16 @@
   ([index file-path] (get-file index file-path {}))
   ([index file-path opts]
    (let [max-lines (get opts :max-lines 500)]
-     (when (find-in-index index file-path)
-       (read-file-limited (:repo-root index) file-path max-lines)))))
+     (when-let [record (find-in-index index file-path)]
+       (if (= :commit (:source index))
+         (read-blob-limited (:repo-root index) record max-lines)
+         (read-file-limited (:repo-root index) file-path max-lines))))))
 
 (defn ^{:stratum 1} files-by-language
   "Get all non-generated files for a given language."
   [index language]
   (find-files index
-    (fn [f] (and (= (:language f) language) (not (:generated? f))))))
+              (fn [f] (and (= (:language f) language) (not (:generated? f))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

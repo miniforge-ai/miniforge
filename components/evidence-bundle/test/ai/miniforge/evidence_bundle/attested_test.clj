@@ -12,7 +12,7 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} candidate [id bundle-id]
+(defn ^{:stratum 0} candidate [id bundle-id]
   {:evidence-bundle/id bundle-id :evidence-bundle/workflow-id id
    :evidence-bundle/created-at #inst "2026-09-30T00:00:00Z"
    :evidence-bundle/version "1.0.0"
@@ -45,7 +45,8 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} seal-after-redaction-and-require-the-original-joins
-  (let [context (assoc (fixtures/fixture) :bundle-id (random-uuid) :verify-links? (constantly true))
+  (let [context (assoc (fixtures/fixture) :bundle-id (random-uuid) :verify-links? (constantly true)
+                       :phase-receipts [] :phase-artifacts {})
         base (candidate (get-in context [:expected :workflow/id]) (:bundle-id context))
         now (java.time.Instant/now)
         bundle (evidence/seal context (assoc base :password "sensitive") now)]
@@ -69,7 +70,8 @@
       (is (not (evidence/verified? context (rehash bad)))))))
 
 (deftest ^{:stratum 1} bind-the-persisted-representation
-  (let [context (assoc (fixtures/fixture) :bundle-id (random-uuid) :verify-links? (constantly true))
+  (let [context (assoc (fixtures/fixture) :bundle-id (random-uuid) :verify-links? (constantly true)
+                       :phase-receipts [] :phase-artifacts {})
         base (candidate (get-in context [:expected :workflow/id]) (:bundle-id context))
         now (java.util.Date.)
         bundle (evidence/seal context base now)
@@ -90,7 +92,8 @@
     (is (nil? (evidence/seal context (assoc base :extension/data {:record/binding {} :time now}) now)))))
 
 (deftest ^{:stratum 1} bound-payload-and-metadata-before-scanning
-  (let [context (assoc (fixtures/fixture) :bundle-id (random-uuid) :verify-links? (constantly true))
+  (let [context (assoc (fixtures/fixture) :bundle-id (random-uuid) :verify-links? (constantly true)
+                       :phase-receipts [] :phase-artifacts {})
         base (candidate (get-in context [:expected :workflow/id]) (:bundle-id context))
         now (java.time.Instant/now)]
     (doseq [value [(repeat nil) (nth (iterate vector nil) 256)]]

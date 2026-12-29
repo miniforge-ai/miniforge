@@ -398,9 +398,9 @@
                           :execution/execute-fn exec!}
                          (support/session-files-context calls))]
       (is (thrown? Exception
-            (session/with-session context
-              (fn [_session]
-                (throw (ex-info "test error" {}))))))
+                   (session/with-session context
+                     (fn [_session]
+                       (throw (ex-info "test error" {}))))))
       (is (some #(str/starts-with? % "rm -rf '/tmp/miniforge-artifacts-") @log))
       (is (= :remove (first (last @calls)))))))
 

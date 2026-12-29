@@ -15,7 +15,7 @@
 
 (defn- ^{:stratum 0} reference-errors [states]
   (filterv some? [(guards/validate-guard-references states)
-                 (actions/validate-action-references states)]))
+                  (actions/validate-action-references states)]))
 
 (defn- ^{:stratum 0} unreachable-phase [unreachable {:keys [phase state-id]}]
   (when (contains? unreachable state-id) phase))

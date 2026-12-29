@@ -128,12 +128,12 @@
         identity (chain-identity chain-def chain-result)]
     (redaction/redact
      (cond-> (merge identity {:chain-evidence/id (random-uuid)
-                             :chain-evidence/step-count step-count
-                             :chain-evidence/status status
-                             :chain-evidence/duration-ms (:chain/duration-ms chain-result)
-                             :chain-evidence/step-summaries summaries
-                             :chain-evidence/metrics metrics
-                             :chain-evidence/created-at (java.time.Instant/now)})
+                              :chain-evidence/step-count step-count
+                              :chain-evidence/status status
+                              :chain-evidence/duration-ms (:chain/duration-ms chain-result)
+                              :chain-evidence/step-summaries summaries
+                              :chain-evidence/metrics metrics
+                              :chain-evidence/created-at (java.time.Instant/now)})
        (:step-bundles opts)
        (assoc :chain-evidence/step-bundles (:step-bundles opts))))))
 

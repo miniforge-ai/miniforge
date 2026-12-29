@@ -112,7 +112,7 @@
     :task-status (:tasks (state/get-dag-state state))
     :workflows (state/get-workflows state)
     :evidence (let [es (state/get-evidence-state state)]
-                 (concat (:trains es) (:workflows es)))
+                (concat (:trains es) (:workflows es)))
     :fleet (:trains (state/get-fleet-state state))
     []))
 

@@ -62,8 +62,8 @@
         (update :decision/agent-id str)
         (update :decision/created-at str)
         (cond->
-          (:decision/resolved-at decision) (update :decision/resolved-at str)
-          (:decision/deadline decision)    (update :decision/deadline str)))))
+         (:decision/resolved-at decision) (update :decision/resolved-at str)
+         (:decision/deadline decision)    (update :decision/deadline str)))))
 
 (defn- ^{:stratum 0} error-response [status message]
   {:status status
@@ -224,8 +224,8 @@
       (if-not decision-id
         (error-response 400 (messages/t :cp/error-invalid-decision-id))
         (if-let [resolved (cp/resolve-decision! decision-manager decision-id
-                                                 (:resolution body)
-                                                 (:comment body))]
+                                                (:resolution body)
+                                                (:comment body))]
           (do
             ;; Try to unblock the agent
             (try

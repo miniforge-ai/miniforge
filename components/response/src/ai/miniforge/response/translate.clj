@@ -384,12 +384,12 @@
 
   ;; Log data
   (anomaly->log-data (anomaly/anomaly :anomalies.agent/llm-error "Model returned 500"
-                                       {:anomaly/phase :implement
-                                        :anomaly.agent/role :implementer}))
+                                      {:anomaly/phase :implement
+                                       :anomaly.agent/role :implementer}))
 
   ;; Event data
   (anomaly->event-data (anomaly/anomaly :anomalies/timeout "Phase timed out"
-                                         {:anomaly/phase :verify}))
+                                        {:anomaly/phase :verify}))
 
   ;; Coercion from legacy shapes
   (coerce {:status :error :error {:message "bad input"}})

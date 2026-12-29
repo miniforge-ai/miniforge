@@ -180,13 +180,13 @@
    problems persists. The strict signal still drives termination."
   [review]
   (let [llm-pairs   (->> (get review :review/issues [])
-                          (filter (comp actionable-severities :severity))
-                          (map (fn [{:keys [severity file]}]
-                                 [severity (or file "")])))
+                         (filter (comp actionable-severities :severity))
+                         (map (fn [{:keys [severity file]}]
+                                [severity (or file "")])))
         gate-pairs  (->> (get review :review/gate-results [])
-                          (remove :passed?)
-                          (map (fn [{:keys [gate-id]}]
-                                 [:blocking (str ":gate/" (name (or gate-id :unknown)))])))]
+                         (remove :passed?)
+                         (map (fn [{:keys [gate-id]}]
+                                [:blocking (str ":gate/" (name (or gate-id :unknown)))])))]
     (->> (concat llm-pairs gate-pairs)
          set)))
 

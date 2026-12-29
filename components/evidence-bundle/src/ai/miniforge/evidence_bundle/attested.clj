@@ -6,6 +6,7 @@
   (:require [ai.miniforge.content-hash.interface :as hash]
             [ai.miniforge.evidence-bundle.attempt-history :as history]
             [ai.miniforge.evidence-bundle.attested-wire :as wire]
+            [ai.miniforge.evidence-bundle.phase-provenance :as phases]
             [ai.miniforge.evidence-bundle.publication-validation :as publication]
             [ai.miniforge.workflow-identity.interface :as identity]))
 
@@ -18,10 +19,15 @@
   (and (uuid? bundle-id) (= bundle-id (:evidence-bundle/id bundle))
        (= (:workflow/id expected) (:evidence-bundle/workflow-id bundle))
        (not-any? #(contains? bundle %) [:workflow/attempt-id :authority/fence-generation
-                                         :evidence/runtime-class :evidence/signature])))
+                                        :evidence/runtime-class :evidence/signature])))
 
-(defn- ^{:stratum 0} linked? [{:keys [verify-links?]} bundle]
-  (and (fn? verify-links?) (true? (verify-links? bundle))))
+(defn- ^{:stratum 0} verified-history [context]
+  (when-let [fields (history/verified-fields context)]
+    (when-let [{:keys [links latest]} (phases/verified context)]
+      {:fields (cond-> fields (seq links) (assoc :evidence/phase-links links)) :latest latest})))
+
+(defn- ^{:stratum 0} linked? [{:keys [verify-links?]} latest bundle]
+  (and (fn? verify-links?) (phases/matched? latest bundle) (true? (verify-links? bundle))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -34,14 +40,14 @@
         (:valid? (publication/validate bundle))
         (wire/reopened-with-exception-handling bundle)
         (identity/record-valid? controller (scope context) :evidence/bundle (str bundle-id) bundle)
-        (when-let [fields (history/verified-fields context)]
-          (and (= fields (select-keys bundle (keys fields))) (linked? context bundle))))))
+        (when-let [{:keys [fields latest]} (verified-history context)]
+          (and (= fields (select-keys bundle (keys fields))) (linked? context latest bundle))))))
 
 (defn- ^{:stratum 1} bind-candidate [{:keys [controller bundle-id] :as context} candidate sealed-at]
   (when (and (map? candidate) (matches? context candidate))
-    (when-let [fields (history/verified-fields context)]
+    (when-let [{:keys [fields latest]} (verified-history context)]
       (when-let [dated (wire/prepared candidate fields sealed-at)]
-        (when (and (= fields (select-keys dated (keys fields))) (linked? context dated))
+        (when (and (= fields (select-keys dated (keys fields))) (linked? context latest dated))
           (identity/bind-record controller (scope context) :evidence/bundle (str bundle-id) dated))))))
 
 ;------------------------------------------------------------------------------ Layer 2

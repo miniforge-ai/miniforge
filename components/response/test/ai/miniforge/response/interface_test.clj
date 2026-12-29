@@ -186,9 +186,9 @@
   (testing "creates summary of chain"
     (let [chain (-> (r/create :workflow)
                     (r/add-success :plan {:artifacts [{:type :plan}]
-                                         :metrics {:tokens 100}})
+                                          :metrics {:tokens 100}})
                     (r/add-failure :impl :anomalies.phase/agent-failed
-                                  {:error "timeout"}))
+                                   {:error "timeout"}))
           summary (r/summarize chain)]
       (is (= :workflow (:operation summary)))
       (is (false? (:succeeded? summary)))
@@ -602,15 +602,15 @@
 
   (testing "converts builder error shape"
     (let [anom (r/coerce {:status :error
-                                          :error {:message "bad input"}})]
+                          :error {:message "bad input"}})]
       (is (r/anomaly-map? anom))
       (is (= "bad input" (:anomaly/message anom)))))
 
   (testing "converts gate result shape"
     (let [anom (r/coerce {:gate/passed? false
-                                          :gate/id :syntax
-                                          :gate/errors [{:code :syntax-error
-                                                         :message "parse error"}]})]
+                          :gate/id :syntax
+                          :gate/errors [{:code :syntax-error
+                                         :message "parse error"}]})]
       (is (r/anomaly-map? anom))
       (is (= :anomalies.gate/validation-failed (:anomaly/category anom)))
       (is (= 1 (count (:anomaly.gate/errors anom))))))
@@ -627,14 +627,14 @@
 
   (testing "converts ad-hoc code/message shape"
     (let [anom (r/coerce {:code :generation-error
-                                          :message "LLM failed"})]
+                          :message "LLM failed"})]
       (is (r/anomaly-map? anom))
       (is (= "LLM failed" (:anomaly/message anom)))
       (is (= :generation-error (:anomaly/legacy-code anom)))))
 
   (testing "accepts custom default category"
     (let [anom (r/coerce {:success false :error "oops"}
-                                         :anomalies/timeout)]
+                         :anomalies/timeout)]
       (is (= :anomalies/timeout (:anomaly/category anom)))))
 
   (testing "handles unknown shape as fallback"

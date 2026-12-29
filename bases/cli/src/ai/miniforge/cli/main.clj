@@ -379,7 +379,7 @@
     (catch Error fatal (throw fatal))
     (catch Object failure
       (display/print-error (messages/t :status/read-failed
-                            {:message (util/caught-message failure (:throwable &throw-context))}))
+                                       {:message (util/caught-message failure (:throwable &throw-context))}))
       (cmd-shared/exit! 1))))
 
 (defn ^{:stratum 0} version-cmd [_m] (version/print!))
@@ -464,7 +464,7 @@
    ;; Run command. The spec declares every option run-cmd or its delegates
    ;; read: the spec workflow, the plan executor (--quiet) and, with
    ;; --resume, resume-workflow (--quiet, --run-id, --correlation-id,
-   ;; --from-phase), the same flags `resume` declares.
+   ;; --from-phase, --no-pr), the same flags `resume` declares.
    {:cmds ["run"]
     :fn run-cmd
     :args->opts [:spec]
@@ -474,6 +474,7 @@
            :resume          {:alias :r}
            :backend         {:coerce :keyword :alias :b}
            :execution-mode  {:coerce :keyword :alias :m}
+           :max-time        {:coerce :string}
            :no-pr           {:coerce :boolean}
            :quiet           {:coerce :boolean :alias :q}
            :run-id          {}
@@ -489,6 +490,7 @@
     :spec {:workflow-id {:alias :w}
            :resume      {:alias :r}
            :pin         {:coerce :boolean}
+           :no-pr       {:coerce :boolean}
            :quiet       {:coerce :boolean :alias :q}
            :run-id      {}
            :correlation-id {}
@@ -775,7 +777,7 @@
    tui-launcher))
 
 (when-let [start-fleet-tui! (util/optional-composition-var 'ai.miniforge.tui-views.interface
-                                                      'start-fleet-tui!)]
+                                                           'start-fleet-tui!)]
   (cmd-shared/register-optional-fn!
    'ai.miniforge.tui-views.interface/start-fleet-tui!
    start-fleet-tui!))

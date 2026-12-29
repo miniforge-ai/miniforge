@@ -35,7 +35,7 @@
   (let [failure (Error. "fixture fatal listing")]
     (with-redefs [knowledge/list-learnings (partial fail! failure)]
       (try+ (cleanup/promote-mature-learnings! :store)
-        (is false "fatal failure must propagate")
-        (catch Error caught (is (identical? failure caught)))))))
+            (is false "fatal failure must propagate")
+            (catch Error caught (is (identical? failure caught)))))))
 
 (comment ::knowledge-cleanup-regressions)

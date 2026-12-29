@@ -59,14 +59,14 @@
                   outcome
                   (try
                     (let [fetch-ref (worktree/run-git "-C" host-repo-path "fetch"
-                                             bundle-path (str branch ":" restore-ref))]
+                                                      bundle-path (str branch ":" restore-ref))]
                       (if-not (zero? (:exit fetch-ref))
                         (failure "git fetch from bundle failed" fetch-ref)
                         (let [branch-sha  (worktree/run-git "-C" host-repo-path "rev-parse" branch)
                               restore-sha (worktree/run-git "-C" host-repo-path "rev-parse" restore-ref)
                               ancestor    (worktree/run-git "-C" host-repo-path "merge-base" "--is-ancestor"
-                                                   (str/trim (:out restore-sha))
-                                                   (str/trim (:out branch-sha)))]
+                                                            (str/trim (:out restore-sha))
+                                                            (str/trim (:out branch-sha)))]
                           (cond
                             (not (zero? (:exit branch-sha)))
                             (failure "git rev-parse branch failed" branch-sha)
@@ -95,7 +95,7 @@
                 outcome)))]
     (try
       (let [r (worktree/run-git "-C" host-repo-path "fetch"
-                       bundle-path (str branch ":" branch))]
+                                bundle-path (str branch ":" branch))]
         (if (zero? (:exit r))
           (result/ok {:restored? true :branch branch :bundle-path bundle-path})
           (if (str/includes? (get r :err "")

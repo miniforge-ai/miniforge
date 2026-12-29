@@ -54,7 +54,7 @@
   (let [turn (ticket/issue :expired (ref false) fixture/budget)
         entered (promise)]
     (is (= :withdrawn (outcome (coordinator/submit! (assoc turn :until (System/nanoTime))
-                                                   (partial deliver entered)))))
+                                                    (partial deliver entered)))))
     (is (= :next (coordinator/submit! (ticket/issue :next (ref false) fixture/budget) start!)))
     (is (not (realized? entered)))))
 
@@ -80,10 +80,10 @@
         delayed (future
                   (handoff!
                    (dosync
-                     (deliver snapshot [@(:phase turn) @(:stopped? turn)])
-                     (if (true? (fixture/await-signal resume))
-                       (transition! turn loser)
-                       ::timed-out))))]
+                    (deliver snapshot [@(:phase turn) @(:stopped? turn)])
+                    (if (true? (fixture/await-signal resume))
+                      (transition! turn loser)
+                      ::timed-out))))]
     (try+
       (is (= [:pending false] (fixture/await-signal snapshot)))
       (let [first-result (handoff! (dosync (transition! turn winner)))]

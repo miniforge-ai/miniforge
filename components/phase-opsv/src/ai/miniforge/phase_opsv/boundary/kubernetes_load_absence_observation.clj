@@ -27,8 +27,8 @@
         resource (get-in record [:effect/observed :kubernetes/resource])
         path (str (get-in record [:effect/proposal :kubernetes/request :path]) "/" (:name resource))
         observed (anomaly/let-ok [_before (target/confirm! settings until roots)
-                                 pod (http/read-resource! settings until path nil)
-                                 _after (target/confirm! settings until roots)]
+                                  pod (http/read-resource! settings until path nil)
+                                  _after (target/confirm! settings until roots)]
                    {:load/resource-state (state record pod) :kubernetes/resource resource})]
     (if (anomaly/anomaly? observed) (unresolved observed) observed)))
 

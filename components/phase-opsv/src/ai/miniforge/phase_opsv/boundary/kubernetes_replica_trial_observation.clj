@@ -16,7 +16,7 @@
 
 (defn- ^{:stratum 0} capture! [input]
   (let [load (get-in input [:recovery/input :load])
-          provider (dissoc (:trial/provider input) :kubernetes/context)]
+        provider (dissoc (:trial/provider input) :kubernetes/context)]
     (anomaly/let-ok [acquired (native/observe! provider (:declaration load) (:request load))]
       (baseline/observation acquired))))
 

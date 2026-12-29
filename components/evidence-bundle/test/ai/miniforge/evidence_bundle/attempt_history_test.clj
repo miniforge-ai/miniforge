@@ -24,7 +24,7 @@
   {:evidence/execution-mode :governed :evidence/runtime-class :k8s
    :evidence/runtime-id (str (random-uuid)) :execution/constraints-digest (:execution/constraints-digest claims)})
 
-(defn- ^{:stratum 0} descriptor [id]
+(defn ^{:stratum 0} descriptor [id]
   (let [digest "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         now (java.util.Date.)]
     {:artifact/id (random-uuid) :artifact/type :test-results :artifact/size-bytes 3
@@ -130,6 +130,6 @@
             records (mapv #(history/observe context % runtime) attempts)]
         (is (every? some? records))
         (is (= valid? (some? (history/verified-fields
-                             (assoc context :owners attempts :observations records)))))))))
+                              (assoc context :owners attempts :observations records)))))))))
 
 (comment (fixture))

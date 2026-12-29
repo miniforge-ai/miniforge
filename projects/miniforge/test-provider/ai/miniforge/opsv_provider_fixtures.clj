@@ -82,7 +82,7 @@
         prepared (actuation/prepare-governed-pr candidate decision)
         registered (authorize! authority prepared)
         payload (dissoc prepared :effect/id :workflow-run/id :pr/payload-hash
-                                :pr/governance-hash :opsv/envelope :opsv/evidence-bundle-id)]
+                        :pr/governance-hash :opsv/envelope :opsv/evidence-bundle-id)]
     {:root root :effects effects :authority authority :decision decision
      :grant registered :payload payload}))
 

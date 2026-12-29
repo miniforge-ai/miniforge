@@ -86,7 +86,7 @@
     (is (= :fault (:anomaly/type (contract/write-value contract/ArtifactRef (assoc artifact :size-bytes -1)))))
     (is (= :fault (:anomaly/type (contract/write-value contract/ArtifactRef (assoc artifact :media-type "text/html\n")))))
     (is (= :fault (:anomaly/type (contract/write-value contract/Receipts
-                                                      {:receipts [(assoc receipt :accepted true)]}))))))
+                                                       {:receipts [(assoc receipt :accepted true)]}))))))
 
 (deftest ^{:stratum 1} test-cursor-reads-back
   (testing "given a cursor the service spelled → its position and hash, the position a long"

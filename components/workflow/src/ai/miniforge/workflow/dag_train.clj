@@ -77,7 +77,7 @@
     :manager  PRTrainManager instance
     :train    PRTrain map}"
   [dag-result plan-tasks & {:keys [train-name event-stream logger]
-                             :or {train-name "DAG PR Train"}}]
+                            :or {train-name "DAG PR Train"}}]
   (let [pr-infos (:pr-infos dag-result)
         _ (when (and logger (seq pr-infos))
             (log/info logger :dag-train :train/assembling
@@ -88,14 +88,14 @@
         manager (pr-train/create-manager {:event-stream event-stream})
         dag-id (or (:dag-id dag-result) (random-uuid))
         train-id (pr-train/create-train manager train-name dag-id
-                                         "Auto-assembled from DAG execution")
+                                        "Auto-assembled from DAG execution")
 
         ;; Add each PR to the train
         _ (doseq [{:keys [pr-number pr-url branch task-id]} pr-infos]
             (let [title (str "Task " (when task-id (subs (str task-id) 0 8)))]
               (pr-train/add-pr manager train-id
-                                "repo" ; repo placeholder — will be set from worktree
-                                pr-number pr-url branch title)))
+                               "repo" ; repo placeholder — will be set from worktree
+                               pr-number pr-url branch title)))
 
         ;; Link dependencies using DAG topology
         dag-deps-map (build-dag-deps-map plan-tasks)
@@ -128,9 +128,9 @@
      {:task/id :d :task/dependencies [:b :c]}])
 
   (def result (create-train-from-dag-result
-                {:pr-infos mock-pr-infos}
-                mock-plan-tasks
-                :train-name "Diamond DAG Test"))
+               {:pr-infos mock-pr-infos}
+               mock-plan-tasks
+               :train-name "Diamond DAG Test"))
 
   ;; PR 101 (task A) should have no deps, blocks [102 103]
   ;; PR 104 (task D) should depend on [102 103]

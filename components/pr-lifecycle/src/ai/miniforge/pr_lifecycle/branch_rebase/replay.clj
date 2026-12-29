@@ -17,13 +17,18 @@
 ;; limitations under the License.
 (ns ai.miniforge.pr-lifecycle.branch-rebase.replay
   "Replay a branch's commits on another commit, in a repository made for
-   it that reads the checkout's objects and not its config. No merge
-   driver or filter that the checkout names runs there, and no process at
-   work in the checkout moves its HEAD. A replay that stops, or is
-   interrupted, leaves nothing in the checkout to take back."
+   it that reads the checkout's objects, and of its config only what says
+   who commits and how a commit is signed. No merge driver or filter that
+   the checkout names runs there, and no process at work in the checkout
+   moves its HEAD. A replay that stops, or is interrupted, leaves nothing
+   in the checkout to take back."
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
+   [ai.miniforge.pr-lifecycle.bounded-git :as bounded-git]
+   [ai.miniforge.pr-lifecycle.branch-rebase.checkout-config :as checkout-config]
+   [ai.miniforge.pr-lifecycle.branch-rebase.origin-config :as origin-config]
    [ai.miniforge.pr-lifecycle.fix-stage :as fix-stage]
+   [ai.miniforge.redaction.interface :as redaction]
    [ai.miniforge.release-executor.interface :as release]
    [babashka.fs :as fs]
    [clojure.string :as str]
@@ -31,23 +36,27 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:private true :stratum 0} signature-settings
-  "Matches the settings, as `git config --null` lists them, that say who
-   commits, and whether and with which key a commit is signed: all that a
-   replay takes from the checkout's config."
-  #"(?s)(user\.(name|email|signingkey)|committer\.(name|email)|commit\.gpgsign|gpg\.format)(\n.*)?")
-
 (def ^{:private true :stratum 0} replay-args
   "Global git options for the replay's repository. Its sparse checkout
    names no file, so none is written but one that a conflict is in. It
    does no upkeep: the objects it reads are not its own."
-  ["-c" "core.sparseCheckout=true" "-c" "core.sparseCheckoutCone=false" "-c" "maintenance.auto=false" "-c" "gc.auto=0"])
+  ;; With a promisor named, git accepts that a file it does not write is missing. Lazy fetching is off, so it asks none.
+  ["-c" "core.sparseCheckout=true" "-c" "core.sparseCheckoutCone=false" "-c" "remote.none.promisor=true" "-c" "maintenance.auto=false" "-c" "gc.auto=0"])
 
 (defn ^{:stratum 0} git
-  "`fix-stage/git-result` of `args` in `dir`: dag/ok of git's trimmed
-   output, or dag/err with its error."
+  "`fix-stage/git-result` of `args` in `dir`, which reads only the objects
+   the repository has: dag/ok of git's trimmed output, or dag/err."
   [dir & args]
-  (apply fix-stage/git-result dir (release/local-git-env) nil args))
+  (apply fix-stage/git-result dir (checkout-config/own-objects-env) nil args))
+
+(defn- ^{:stratum 0} piped
+  "`git` of `args`, given `in`, text or a file, on stdin."
+  [dir in & args]
+  (let [{:keys [exit out err]} (bounded-git/run dir (fix-stage/git-env (checkout-config/own-objects-env) nil)
+                                                (concat fix-stage/fix-git-args args) {:in in})]
+    (if (zero? exit)
+      (dag/ok (str/trim out))
+      (dag/err :git-failed (redaction/redact (str/trim (str err)))))))
 
 (defn ^{:stratum 0} commit-of
   "Names commit `sha` and nothing else: git takes a bare id for a branch
@@ -60,23 +69,26 @@
   [branch]
   (str "refs/heads/" branch))
 
+(defn ^{:stratum 0} checkout-git
+  "`fix-stage/git-result` of `args` in the checkout `worktree-path`, once
+   `origin-config/checked` lets git run there. In a partial clone git can
+   fetch the objects of the files it writes."
+  [worktree-path & args]
+  (dag/when-let-ok [_checked (origin-config/checked worktree-path)]
+    (apply fix-stage/git-result worktree-path (release/local-git-env) nil args)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} checkout-git
-  "`git` of `args` in the checkout `worktree-path`, refused while its
-   config defines a hook: a process at work there can add one meanwhile."
-  [worktree-path & args]
-  (dag/when-let-ok [_no-hooks (fix-stage/check-hooks worktree-path)]
-    (apply git worktree-path args)))
-
-(defn- ^{:stratum 1} signature-args
-  "dag/ok of the global git options that give the replay the
-   `signature-settings` of `worktree-path`, or dag/err when git cannot
-   list them. A setting with no value has no `=`, and is true."
-  [worktree-path]
-  (dag/when-let-ok [{settings :data} (git worktree-path "config" "--null" "--list")]
-    (dag/ok (mapcat (fn [setting] ["-c" (str/replace-first setting "\n" "=")])
-                    (filter (partial re-matches signature-settings) (str/split settings #"\u0000"))))))
+(defn- ^{:stratum 1} keep!
+  "Give the repository of `worktree-path`, as one pack, the objects that
+   the replay in `dir` wrote on commit `base`. That runs no program."
+  [worktree-path dir base]
+  ;; Not by a fetch, which would take `dir` through the url rewrites of the checkout's config.
+  ;; pack.packSizeLimit could split the pack into several files. A file per object would take minutes for a large replay.
+  (let [packs (str (fs/path dir ".git" "replay"))]
+    (dag/when-let-ok [{id :data} (piped dir (str "HEAD\n^" base "\n") "-c" "pack.packSizeLimit=0"
+                                        "pack-objects" "-q" "--revs" "--local" packs)]
+      (piped worktree-path (fs/file (str packs "-" id ".pack")) "index-pack" "--stdin"))))
 
 (defn- ^{:stratum 1} repository!
   "Make `dir`, an empty directory, a repository that reads the objects of
@@ -105,13 +117,14 @@
   [worktree-path base tip]
   (let [dir (str (fs/create-temp-dir {:prefix "miniforge-rebase-"}))]
     (try+
-     (dag/when-let-ok [_ready (repository! dir worktree-path tip)
-                       {signature :data} (signature-args worktree-path)
-                       _replayed (apply git dir (concat replay-args signature ["rebase" "--merge" (commit-of base)]))
-                       {sha :data} (git dir "rev-parse" "--verify" (commit-of "HEAD"))
-                       _kept (checkout-git worktree-path "fetch" "--quiet" "--no-tags" "--no-recurse-submodules" dir "HEAD")]
-       (dag/ok sha))
-     (finally (try+ (fs/delete-tree dir) (catch Exception _ nil))))))
+      (dag/when-let-ok [_ready (repository! dir worktree-path tip)
+                        {settings :data} (origin-config/checked worktree-path)
+                        _replayed (apply git dir (concat replay-args (checkout-config/signature-args worktree-path settings)
+                                                         ["rebase" "--merge" (commit-of base)]))
+                        {sha :data} (git dir "rev-parse" "--verify" (commit-of "HEAD"))
+                        _kept (keep! worktree-path dir base)]
+        (dag/ok sha))
+      (finally (try+ (fs/delete-tree dir) (catch Exception _ nil))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment (commits! "/path/to/worktree" "<base sha>" "<tip sha>"))

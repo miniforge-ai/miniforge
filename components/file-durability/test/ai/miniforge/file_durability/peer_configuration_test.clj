@@ -39,17 +39,17 @@
   (let [config (peer-config)
         valid (:peer/classpath config)]
     (doseq [invalid [nil "" "." (File. "classes")
-                    (str valid File/pathSeparator)
-                    (str valid File/pathSeparator File/pathSeparator valid)
-                    (str "." File/pathSeparator valid)
-                    (str valid File/pathSeparator ".")]]
+                     (str valid File/pathSeparator)
+                     (str valid File/pathSeparator File/pathSeparator valid)
+                     (str "." File/pathSeparator valid)
+                     (str valid File/pathSeparator ".")]]
       (is (false? (m/validate spec/Peer (assoc config :peer/classpath invalid)))))))
 
 (deftest ^{:stratum 2} test-missing-fields-or-unrecognized-launch-options-are-not-peer-configuration
   (let [config (peer-config)]
     (doseq [invalid [(dissoc config :peer/executable)
-                    (dissoc config :peer/classpath)
-                    (assoc config :peer/arguments ["--eval"])]]
+                     (dissoc config :peer/classpath)
+                     (assoc config :peer/arguments ["--eval"])]]
       (is (false? (m/validate spec/Peer invalid))))))
 
 (comment (clojure.test/run-tests 'ai.miniforge.file-durability.peer-configuration-test))

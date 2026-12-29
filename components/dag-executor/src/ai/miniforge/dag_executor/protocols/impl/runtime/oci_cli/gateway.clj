@@ -54,9 +54,19 @@
   "The largest request or buffered response body, in bytes (§5.8.5, §5.8.7)."
   (* 32 1024 1024))
 
-(def ^{:stratum 0} secret-wait-ms
-  "How long the gateway waits for its secret before it exits."
+(def ^{:stratum 0} default-secret-wait-ms
+  "How long the gateway waits for its secret before it exits, when the
+   declaration gives no `:secret-wait-ms`. The active value is the
+   backend's `:secret-wait-ms` in backends.edn (§5.8.1)."
   30000)
+
+(def ^{:stratum 0} default-build-timeout-ms
+  "The fallback for the longest the gateway image build may run, when the
+   declaration gives no `:build-timeout-ms`. The active value is the
+   backend's `:build-timeout-ms` in backends.edn (§5.8.1). A first build
+   pulls the JDK base image and downloads babashka. One image serves every
+   backend, so a build already running keeps the ceiling it started with."
+  (* 15 60 1000))
 
 (def ^{:stratum 0} mount-path
   "Where the sidecar sees the host directory holding the program (`src/`)
@@ -147,13 +157,20 @@
              "UTF-8"))
 
 (defn- ^{:stratum 0} https-url?
-  "True when `s` parses as a URI whose scheme is https, in any case, and
-   that names a host."
+  "True when `s` parses as a URI whose scheme is https, in any case, that
+   names a host, gives no port or one from 1 to 65535, and has no query or
+   fragment, empty ones included: the relay appends each request's path
+   and query to it (§5.8.1, §5.8.5). `URI` parses any digits as the port,
+   and gives -1 for none."
   [s]
   (try+
-    (let [u (URI. (str s))]
+    (let [u    (URI. (str s))
+          port (.getPort u)]
       (boolean (and (some-> (.getScheme u) (.equalsIgnoreCase "https"))
-                    (not (str/blank? (.getHost u))))))
+                    (not (str/blank? (.getHost u)))
+                    (or (= -1 port) (<= 1 port 65535))
+                    (nil? (.getRawQuery u))
+                    (nil? (.getRawFragment u)))))
     (catch Exception _ false)))
 
 (defn ^{:stratum 0} ready?
@@ -221,15 +238,15 @@
    count equals the request lines before it. Else
    `{:evidence/model-gateway-unavailable why}`: `:not-drained` without a
    drained line last, `:count-mismatch` with the two counts otherwise.
-   Neither the ready line nor the drained line is a request line. The last
-   line is taken as written, before unreadable and ready lines are dropped,
-   so a drained line any line follows, a blank one included, does not end
-   the output: only the line end that closes the output is dropped."
+   Only a line that carries a `:route` is a request line, so neither the
+   ready line nor an earlier drained line is one. The last line is taken
+   as written, before unreadable and ready lines are dropped, so a drained
+   line any line follows, a blank one included, does not end the output:
+   only the line end that closes the output is dropped."
   [out]
   (let [entries (mapv log-entry (str/split (str/replace (str out) #"\r?\n\z" "") #"\r?\n" -1))
         drained (peek entries)
-        lines   (into [] (comp (filter some?) (remove :model-gateway/ready))
-                      (when (seq entries) (pop entries)))]
+        lines   (into [] (filter :route) (when (seq entries) (pop entries)))]
     (cond
       (not (:model-gateway/drained drained))
       {:evidence/model-gateway-unavailable {:reason :not-drained}}
@@ -249,8 +266,9 @@
    miniforge's own env.
 
    Ok data: :backend, :declaration, :credential-names, :upstream (with no
-   trailing `/`, since the gateway appends the request's path), and :value,
-   a function of no arguments returning the value."
+   trailing `/`, since the gateway appends the request's path),
+   :build-timeout-ms (the declaration's, else `default-build-timeout-ms`),
+   and :value, a function of no arguments returning the value."
   [backend declaration credential-names env-config process-env]
   (if (nil? declaration)
     (refused :egress/credential-not-substitutable :gateway/no-declaration {:backend backend})
@@ -286,6 +304,7 @@
                     :declaration      declaration
                     :credential-names (set credential-names)
                     :upstream         upstream
+                    :build-timeout-ms (get declaration :build-timeout-ms default-build-timeout-ms)
                     :value            (constantly v)})))))
 
 (defn ^{:stratum 1} drain-ms
@@ -297,7 +316,9 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} gateway-config
-  "The non-secret configuration the gateway reads from its mounted file."
+  "The non-secret configuration the gateway reads from its mounted file.
+   Its `:drain-ms` is `drain-ms`'s, and its `:secret-wait-ms` the
+   declaration's (§5.8.1), else `default-secret-wait-ms`."
   [{:keys [declaration upstream] :as resolved}]
   {:declaration    declaration
    :upstream       upstream
@@ -306,13 +327,13 @@
    :max-body       max-body
    :max-event      max-event
    :secret-file    secret-file
-   :secret-wait-ms secret-wait-ms})
+   :secret-wait-ms (get declaration :secret-wait-ms default-secret-wait-ms)})
 
 (defn ^{:stratum 2} deliver-args
-  "`exec` argv that delivers the secret on stdin (§5.8.4 item 2). The
-   script writes stdin to an owner-only file in the tmpfs and renames it
-   into place, so the gateway never reads a partial secret; the argv holds
-   only paths."
-  [sidecar]
-  ["exec" "-i" sidecar "sh" "-c"
+  "`exec` argv that delivers the secret on stdin to `container`, the
+   sidecar's full id (§5.8.4 item 2). The script writes stdin to an
+   owner-only file in the tmpfs and renames it into place, so the gateway
+   never reads a partial secret; the argv holds only paths."
+  [container]
+  ["exec" "-i" container "sh" "-c"
    (str "umask 077 && cat > " secret-dir "/secret.tmp && mv " secret-dir "/secret.tmp " secret-file)])

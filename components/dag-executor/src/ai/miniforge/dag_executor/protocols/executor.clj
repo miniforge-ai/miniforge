@@ -75,7 +75,9 @@
      - environment-id: ID from acquire-environment!
      - command: Command to execute (string or vector)
      - opts: Execution options
-       {:timeout-ms long        ; Command timeout
+       {:timeout-ms long        ; Command timeout. A container executor's
+                                ; call can return after it
+                                ; (`env-deadline/host-grace-ms`)
         :env map                ; Additional env vars
         :workdir string         ; Override working directory
         :capture-output? bool   ; Capture stdout/stderr
@@ -181,15 +183,15 @@
 ;; Environment Record
 ;; ============================================================================
 (defrecord ^{:stratum 0} ExecutionEnvironment
-  [environment-id
-   executor-type
-   task-id
-   workdir
-   repo-url
-   branch
-   created-at
-   status
-   metadata])
+           [environment-id
+            executor-type
+            task-id
+            workdir
+            repo-url
+            branch
+            created-at
+            status
+            metadata])
 
 ;------------------------------------------------------------------------------ Layer 1
 

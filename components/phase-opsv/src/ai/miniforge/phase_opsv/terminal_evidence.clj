@@ -24,7 +24,7 @@
 (defn- ^{:stratum 1} retain-failure-events [ctx failure]
   (let [output (model/retained-output failure)
         retained (if (retained-events? ctx output) output
-                   (events/retain-actuation-events ctx output))]
+                     (events/retain-actuation-events ctx output))]
     (assoc-in failure [:anomaly/data :opsv/phase-output] retained)))
 
 ;------------------------------------------------------------------------------ Layer 2

@@ -94,7 +94,7 @@
 ;; Tests
 (deftest ^{:stratum 0} detail-defaults-follow-the-current-catalog
   (let [catalog (assoc (messages/catalog) :evidence/unknown-value "inconnu"
-                                         :evidence/missing-value "absent")]
+                       :evidence/missing-value "absent")]
     (with-redefs [messages/catalog (constantly catalog)]
       (let [fields (:fields (bundles/bundle-detail-spec))]
         (is (= "absent" (get-in fields [0 2 :default])))
@@ -108,6 +108,18 @@
         (is (.contains output (str (:evidence-bundle/workflow-id bundle))))
         (is (.contains output "completed"))
         (is (not (.contains output "refused")))))))
+
+(deftest ^{:stratum 0} content-hash-alone-cannot-verify-runtime-evidence
+  (let [bundle (f/bundle {:evidence/execution-mode :governed :evidence/runtime-id "private-provider"})
+        show (with-redefs [shared/call-optional-provider (constantly bundle)]
+               (with-out-str (sut/evidence-show-cmd {:id "canonical-bundle"})))
+        listing (with-redefs [shared/call-optional-provider (constantly [bundle])]
+                  (with-out-str (sut/evidence-list-cmd {})))]
+    (doseq [output [show listing]]
+      (is (.contains output "completed"))
+      (is (.contains output (messages/t :workflow-history/unverified)))
+      (is (not (.contains output "private-provider")))
+      (is (not (.contains output "governed"))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

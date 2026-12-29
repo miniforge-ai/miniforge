@@ -102,10 +102,10 @@
     ;; The milestone carries the REAL outcome — never a false :success on a
     ;; failure result (that produced the ✓-then-✗ double-emit).
     (phase/emit-phase-milestone! updated-ctx :plan
-      (merge {:outcome     (phase/outcome result succeeded-or-done?)
-              :duration-ms duration-ms
-              :tokens      (get metrics :tokens 0)}
-             termination))
+                                 (merge {:outcome     (phase/outcome result succeeded-or-done?)
+                                         :duration-ms duration-ms
+                                         :tokens      (get metrics :tokens 0)}
+                                        termination))
     updated-ctx))
 
 (defn ^{:stratum 0} error-plan
@@ -163,7 +163,7 @@
 
   ;; Get with overrides
   (phase/get-phase-interceptor {:phase :plan
-                                   :budget {:tokens 20000}})
+                                :budget {:tokens 20000}})
 
   ;; Check defaults
   (phase/phase-defaults :plan)

@@ -16,19 +16,9 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 ;;
-;; Documented shape for :runner/defaults (not currently validated at load time):
-;;
-;;   [:map {:closed false}
-;;    [:max-phases                     {:optional true} :int]
-;;    [:max-redirects                  {:optional true} :int]
-;;    [:max-infra-retries              {:optional true} :int]
-;;    [:max-consecutive-phase-retries  {:optional true} :int]
-;;    [:max-backoff-ms                 {:optional true} :int]
-;;    [:backoff-base-ms                {:optional true} :int]
-;;    [:pause-poll-interval-ms         {:optional true} :int]
-;;    [:default-workdir                {:optional true} :string]
-;;    [:task-branch-prefix             {:optional true} :string]
-;;    [:default-docker-image           {:optional true} :string]]
+;; The shape of :runner/defaults is `defaults-schema` in
+;; ai.miniforge.workflow.runner-defaults-resource, checked when this file
+;; loads: a value that fails it fails the load.
 
 {:runner/defaults
  {;; Pipeline execution limits
@@ -42,8 +32,25 @@
   :max-infra-retries      1
   :max-consecutive-phase-retries 3
   :max-backoff-ms         30000
+  ;; How long a DAG merge's worktree cleanup (`git worktree remove`, then
+  ;; `prune`) may run past the run's deadline, so a merge stopped at the
+  ;; deadline does not leave its worktree registered.
+  :merge-cleanup-grace-ms 10000
+  ;; How long a DAG merge's git step gets between SIGTERM and SIGKILL, to
+  ;; remove its lock files. The stop waits this long up to three times
+  ;; (after SIGTERM, after SIGKILL, and for the output), and all three come
+  ;; out of the time left before the run's deadline, each at most a
+  ;; quarter of it, so the stop ends by the deadline.
+  :merge-git-stop-grace-ms 2000
   :backoff-base-ms        1000
   :pause-poll-interval-ms 1000
+  ;; Wall-clock limit of a governed run given no `mf run --max-time`,
+  ;; whose workflow sets no [:workflow/config :max-total-time-seconds],
+  ;; and that no deadline of a run that started it bounds: 6 hours, a
+  ;; positive number of seconds. A DAG task's run takes its parent's
+  ;; deadline instead. Its capsule stops itself once the limit has
+  ;; passed (N11 §2.2).
+  :governed-time-limit-seconds 21600
 
   ;; Environment defaults
   :default-workdir        "/workspace"

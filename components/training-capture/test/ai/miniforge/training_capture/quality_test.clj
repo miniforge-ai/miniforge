@@ -67,16 +67,16 @@
 
   (testing "never goes below 0.0"
     (is (= 0.0 (tc/compute-quality-score
-                 {:validation-result :failed
-                  :escalated? true
-                  :human-override? true
-                  :production-incident? true}))))
+                {:validation-result :failed
+                 :escalated? true
+                 :human-override? true
+                 :production-incident? true}))))
 
   (testing "never goes above 1.0"
     (is (= 1.0 (tc/compute-quality-score
-                 {:validation-result :passed
-                  :iterations-to-pass 1
-                  :phase-succeeded? true})))))
+                {:validation-result :passed
+                 :iterations-to-pass 1
+                 :phase-succeeded? true})))))
 
 ;; ---------------------------------------------------------------------------- Labeling
 

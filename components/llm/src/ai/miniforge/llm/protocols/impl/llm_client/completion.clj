@@ -94,20 +94,20 @@
                    :exit 1}
                   (f cmd)))]
     (with-meta
-     (fn
-       ([cmd] (f cmd))
-       ([cmd opts]
-        (case @arity
-          :one (one cmd opts)
-          :two (f cmd opts)
-          (try
-            (let [r (f cmd opts)]
-              (reset! arity :two)
-              r)
-            (catch clojure.lang.ArityException _
-              (reset! arity :one)
-              (one cmd opts))))))
-     (meta f))))
+      (fn
+        ([cmd] (f cmd))
+        ([cmd opts]
+         (case @arity
+           :one (one cmd opts)
+           :two (f cmd opts)
+           (try
+             (let [r (f cmd opts)]
+               (reset! arity :two)
+               r)
+             (catch clojure.lang.ArityException _
+               (reset! arity :one)
+               (one cmd opts))))))
+      (meta f))))
 
 (defn ^{:stratum 0} log-prompt-sent [logger backend prompt]
   (when logger

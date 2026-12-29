@@ -20,8 +20,11 @@
    wall-clock timeout and keeps its bounded cleanup from being interrupted."
   (:require
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.throwables
+    :refer [suppress-where-rethrown! suppressed-tree]]
    [ai.miniforge.dag-executor.result :as result]
-   [slingshot.slingshot :refer [try+]]))
+   [ai.miniforge.resource-cleanup.interface :as cleanup]
+   [slingshot.slingshot :refer [throw+ try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -58,34 +61,52 @@
                 (throw thrown)
                 (::value r))))))))
 
+(defn ^{:stratum 0} attach-outcome!
+  "Adds `outcome`, a result an acquire had in hand when `t` was thrown (a
+   failure, or a cleanup's outcome), as a suppressed ex-info, which
+   `acquire-failed-result` reads, to `t` and to its fatal cause
+   (`suppress-where-rethrown!`). nil adds nothing."
+  [^Throwable t outcome]
+  (when (some? outcome)
+    (suppress-where-rethrown! t (ex-info "acquire outcome" {::outcome outcome}))))
+
 (defn- ^{:stratum 0} acquire-failed-result
+  "The :acquire-failed error for `throwable`, with every outcome attached to
+   it or to what it suppresses (`attach-outcome!`) under :outcomes."
   [throwable]
-  (result/err :acquire-failed
-              (or (ex-message throwable) (messages/t :oci/acquire-failed))
-              (cond-> {:surface :acquire-environment!
-                       :exception-class (.getName (class throwable))}
-                (ex-data throwable) (assoc :exception-data (ex-data throwable)))))
+  (let [outcomes (into [] (keep #(::outcome (ex-data %)))
+                       (suppressed-tree throwable))]
+    (result/err :acquire-failed
+                (or (ex-message throwable) (messages/t :oci/acquire-failed))
+                (cond-> {:surface :acquire-environment!
+                         :exception-class (.getName (class throwable))}
+                  (ex-data throwable) (assoc :exception-data (ex-data throwable))
+                  (seq outcomes)      (assoc :outcomes outcomes)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} removing-unless-ok
-  "(f), the part of an acquire after its container started. Unless it
-   returns an ok result, whether it returns an error or throws (a failed
-   env-file write, an interrupt), (remove!) runs first, out of reach of an
-   interrupt (`without-interrupt`): only an ok result gives the caller an
-   environment id to release the container with. A returned error and
-   what (remove!) returned go to `merge-removal`, whose value is the result, so
-   the removal's outcome stays with the failure it follows."
-  [remove! f merge-removal]
-  (let [ok?     (volatile! false)
-        removed (volatile! nil)
-        r       (try
-                  (let [r (f)]
-                    (vreset! ok? (result/ok? r))
-                    r)
-                  (finally
-                    (when-not @ok? (vreset! removed (without-interrupt remove!)))))]
-    (if @ok? r (merge-removal r @removed))))
+(defn ^{:stratum 1} attaching-on-throw
+  "(f), whose throw is rethrown with `outcome`, a result in hand before it
+   ran, attached (`attach-outcome!`), so a cleanup that throws never loses
+   the failure or the other cleanup's outcome it follows."
+  [outcome f]
+  (try+ (f)
+        (catch Object _
+          (attach-outcome! (:throwable &throw-context) outcome)
+          (throw+))))
+
+(defn ^{:stratum 1} cleaning-up-on-throw
+  "(f). When it throws, (cleanup!) runs and the throw is rethrown through
+   `cleanup/after-failure!`: what the cleanup throws is suppressed onto
+   the failure, an Error or an interrupt is rethrown in preference, and no
+   suppression cycle forms. The cleanup's result is attached
+   (`attach-outcome!`) to the throw and to its fatal cause, which
+   `after-failure!` rethrows in its place."
+  [cleanup! f]
+  (try+ (f)
+        (catch Object _
+          (let [t (:throwable &throw-context)]
+            (cleanup/after-failure! t #(attach-outcome! t (cleanup!)))))))
 
 (defn- ^{:stratum 1} call-acquire-body
   [body-fn]
@@ -95,6 +116,22 @@
       (acquire-failed-result t))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} removing-unless-ok
+  "(f), the part of an acquire after its container started. Unless it
+   returns an ok result, whether it returns an error or throws (a failed
+   env-file write, an interrupt), (remove!) runs first, out of reach of an
+   interrupt (`without-interrupt`): only an ok result gives the caller an
+   environment id to release the container with. A returned error and
+   what (remove!) returned go to `merge-removal`, whose value is the result;
+   a (remove!) that throws carries that error (`attaching-on-throw`). A
+   throw is rethrown with what (remove!) gave (`cleaning-up-on-throw`). So the
+   removal's outcome stays with the failure it follows."
+  [remove! f merge-removal]
+  (let [r (cleaning-up-on-throw #(without-interrupt remove!) f)]
+    (if (result/ok? r)
+      r
+      (merge-removal r (attaching-on-throw r #(without-interrupt remove!))))))
 
 (defn ^{:stratum 2} with-acquisition-timeout
   "Run `body-fn` (zero-arity) with a wall-clock deadline. Returns the
@@ -109,7 +146,16 @@
    the deadline comes first decides: a body that finishes after the
    deadline hands its result to `abandon!` (one argument, run out of reach
    of the cancelling interrupt, which can still land after the body
-   returns: `without-interrupt`) to release what it acquired.
+   returns: `without-interrupt`) to release what it acquired. The body's
+   result is recorded as it finishes, so a caller that finds the body
+   finished takes the result from there and does not wait for the body's
+   thread again.
+
+   An interrupt of the calling thread while it waits ends the wait as the
+   deadline does: the body is cancelled, a result it still returns goes to
+   `abandon!`, as does one it returned just then, and the caller gets the
+   InterruptedException with its interrupt flag set again, with a throw of
+   that cancel or `abandon!` suppressed on it (`cleanup/after-failure!`).
 
    `timeout-ms` of `nil` or `<= 0` disables the timeout (tests that
    pre-mock the executor wholesale rely on this escape hatch).
@@ -121,19 +167,26 @@
      in `ExecutionException`; this fn captures the original throwable so
      callers receive explicit failure data instead of exception control
      flow.
-   - `future-cancel` only interrupts the worker thread; it does NOT
-     interrupt owned child processes now that runtime calls use
-     ProcessBuilder directly instead of `clojure.java.shell/sh`."
+   - `future-cancel` only interrupts the worker thread. A runtime
+     command the worker is waiting on stops then: the process runners
+     destroy its process tree when interrupted
+     (`process/run-runtime-timed`)."
   [timeout-ms body-fn abandon!]
   (if (or (nil? timeout-ms) (not (pos? timeout-ms)))
     (call-acquire-body body-fn)
     (let [state (atom :running)
           fut (future
                 (let [r (call-acquire-body body-fn)]
-                  (when-not (compare-and-set! state :running :finished)
+                  (when-not (compare-and-set! state :running {::ok r})
                     (without-interrupt #(abandon! r)))
                   {::ok r}))
-          deref-result (deref fut timeout-ms ::timeout)]
+          deref-result (try+ (deref fut timeout-ms ::timeout)
+                             (catch InterruptedException _
+                               (cleanup/after-failure!
+                                (:throwable &throw-context)
+                                #(if (compare-and-set! state :running :abandoned)
+                                   (future-cancel fut)
+                                   (without-interrupt (fn [] (abandon! (::ok @state))))))))]
       (cond
         (not= ::timeout deref-result)
         (::ok deref-result)
@@ -148,6 +201,7 @@
                       {:timeout-ms timeout-ms
                        :surface :acquire-environment!}))
 
-        ;; The body finished as the deadline fired: its result is the caller's.
+        ;; The body finished as the deadline fired: its result, recorded in
+        ;; `state`, is the caller's.
         :else
-        (::ok @fut)))))
+        (::ok @state)))))

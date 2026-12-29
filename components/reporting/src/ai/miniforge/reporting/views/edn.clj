@@ -40,7 +40,7 @@
   ;; Test EDN rendering
   (println (render-edn {:status :running
                         :workflows [{:id 1 :name "Pipeline"}
-                                   {:id 2 :name "Deploy"}]
+                                    {:id 2 :name "Deploy"}]
                         :meta {:cycle 42}}))
 
   (println (render-edn [1 2 3 4 5]))

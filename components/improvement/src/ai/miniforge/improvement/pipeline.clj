@@ -39,7 +39,7 @@
   [state proposal-id]
   (update-in state [:proposals proposal-id]
              assoc :improvement/status :approved
-                   :improvement/approved-at (java.util.Date.)))
+             :improvement/approved-at (java.util.Date.)))
 
 (defn- mark-deployed
   "Pure state update: mark a proposal as deployed and track it."

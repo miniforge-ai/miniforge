@@ -314,7 +314,7 @@
           _ (state/transition-task! run-atom tid :running nil)
           ret (sut/handle-task-event run-atom
                                      (sut/create-dispatch-event tid :failed
-                                                                 :error {:type :timeout})
+                                                                :error {:type :timeout})
                                      (ctx))]
       (is (result/ok? ret))
       (is (= :failed (get-in @run-atom [:run/tasks tid :task/status])))
@@ -405,8 +405,8 @@
           a (random-uuid) b (random-uuid)
           run-atom (run-atom-with [(task-def a) (task-def b)])
           c (sut/create-scheduler-context
-              :max-parallel 4
-              :execute-task-fn (fn [tid _ctx] (swap! executed conj tid)))]
+             :max-parallel 4
+             :execute-task-fn (fn [tid _ctx] (swap! executed conj tid)))]
       (sut/schedule-iteration run-atom c)
       (is (= #{a b} @executed)))))
 

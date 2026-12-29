@@ -41,7 +41,7 @@
    [["get" "namespace"] (fx/namespace-read fx/uid)]
    [["get" observation/listed-kinds]
     (fx/result 0 (json/generate-string {:kind "List" :items [{:kind "DaemonSet" :metadata {:name "agent" :uid "a1" :generation 1
-                                                                                     :annotations {:deprecated.daemonset.template.generation "1"}}
+                                                                                           :annotations {:deprecated.daemonset.template.generation "1"}}
                                                               :status {:observedGeneration 1 :desiredNumberScheduled 1 :currentNumberScheduled 1
                                                                        :numberReady 1 :updatedNumberScheduled 1}}
                                                              {:kind "Pod" :metadata {:name "agent-0" :labels {:pod-template-generation "1"}
@@ -62,7 +62,7 @@
 (def ^{:stratum 0} answered-200
   "A read of an HTTP check's pod whose probe wrote status 200."
   (fx/result 0 (json/generate-string {:status {:containerStatuses [{:name manifests/check-container-name
-                                                                     :state {:terminated {:exitCode 0 :message "200"}}}]}})))
+                                                                    :state {:terminated {:exitCode 0 :message "200"}}}]}})))
 
 ;------------------------------------------------------------------------------ Layer 1
 

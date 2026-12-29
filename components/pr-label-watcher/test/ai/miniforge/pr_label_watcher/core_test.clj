@@ -50,8 +50,8 @@
 (defn- ^{:stratum 0} merge-event
   ([labels]            (merge-event labels "merge-sha-abc"))
   ([labels merge-sha]  {:pr/number    42
-                         :pr/labels    (set labels)
-                         :pr/merge-sha merge-sha}))
+                        :pr/labels    (set labels)
+                        :pr/merge-sha merge-sha}))
 
 (defn- ^{:stratum 0} ancestry-table-fn
   "Stub ancestry predicate driven by a `{[base merge] bool}` table —
@@ -149,9 +149,9 @@
     (let [registry {"a-fix"   (assoc dogfood-fix-action :action :rebase-and-resume)
                     "b-fix"   (assoc dogfood-fix-action :action :rebase-and-resume)}
           payloads (sut/match (merge-event #{"a-fix" "b-fix"})
-                              registry
-                              [wf-old]
-                              (ancestry-table-fn {}))]
+                     registry
+                     [wf-old]
+                     (ancestry-table-fn {}))]
       (is (= 2 (count payloads)))
       (is (= ["a-fix" "b-fix"]
              (map :pr-label/label payloads))
@@ -177,17 +177,17 @@
 (deftest ^{:stratum 2} match-empty-vector-when-no-labels-match-test
   (testing "PR with no registry-labels produces no payloads"
     (is (= [] (sut/match (merge-event #{"unrelated"})
-                         test-registry
-                         [wf-old]
-                         (ancestry-table-fn {}))))))
+                test-registry
+                [wf-old]
+                (ancestry-table-fn {}))))))
 
 (deftest ^{:stratum 2} match-payload-shape-test
   (testing "match payload contains all the keys the meta-agent needs"
     (let [[payload :as payloads]
           (sut/match (merge-event #{"dogfood-fix"})
-                     test-registry
-                     [wf-old]
-                     (ancestry-table-fn {}))]
+            test-registry
+            [wf-old]
+            (ancestry-table-fn {}))]
       (is (= 1 (count payloads))
           "one matching label → one payload")
       (is (= 42                       (:pr/number payload)))
@@ -202,9 +202,9 @@
 (deftest ^{:stratum 2} match-includes-only-applicable-workflows-test
   (testing "match filters out workflows that already have the fix (base IS ancestor)"
     (let [[payload] (sut/match (merge-event #{"dogfood-fix"})
-                               test-registry
-                               [wf-old wf-recent wf-no-base-sha]
-                               (ancestry-table-fn {["recent-sha" "merge-sha-abc"] true}))]
+                      test-registry
+                      [wf-old wf-recent wf-no-base-sha]
+                      (ancestry-table-fn {["recent-sha" "merge-sha-abc"] true}))]
       (is (= 1 (count (:matched-workflows payload)))
           "wf-old matches (not ancestor), wf-recent skipped (ancestor), wf-no-base-sha skipped (no base)")
       (is (= (:workflow/id wf-old)
@@ -214,9 +214,9 @@
   (testing "label matched but every workflow already has the fix → empty matched-workflows, payload still emitted"
     ;; Observability: operator sees \"label fired but nothing to do\".
     (let [[payload] (sut/match (merge-event #{"dogfood-fix"})
-                               test-registry
-                               [wf-recent]
-                               (ancestry-table-fn {["recent-sha" "merge-sha-abc"] true}))]
+                      test-registry
+                      [wf-recent]
+                      (ancestry-table-fn {["recent-sha" "merge-sha-abc"] true}))]
       (is (some? payload)
           "payload IS emitted on label-match-but-no-applicable-workflows")
       (is (= [] (:matched-workflows payload))))))

@@ -28,7 +28,7 @@
 
 (defn- ^{:stratum 0} check-once [dispatch fixture]
   (let [pending (wire/completed (wire/response
-                                (json/generate-string (fixtures/response (:pod fixture)))))
+                                 (json/generate-string (fixtures/response (:pod fixture)))))
         [result calls] (fixtures/execute-response fixture pending dispatch)]
     (is (= :succeeded (:effect/state result)))
     (is (= 1 (count (fixtures/mutations calls))))))

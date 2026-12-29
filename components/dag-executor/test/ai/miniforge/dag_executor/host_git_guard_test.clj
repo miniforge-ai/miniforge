@@ -68,7 +68,8 @@
 
 (deftest ^{:stratum 0} command-config-pattern-selects-keys-that-run-programs-test
   (let [pattern  (re-pattern sut/command-config-pattern)
-        watched? #(boolean (re-matches pattern %))]
+        watched? #(boolean (re-matches pattern %))
+        found?   #(boolean (re-find pattern %))]
     (testing "given a key that runs a program or loads config → watched"
       (doseq [k ["core.hookspath" "core.fsmonitor" "core.sshcommand" "core.askpass"
                  "core.pager" "core.editor" "sequence.editor" "pager.log" "alias.st"
@@ -84,7 +85,7 @@
                  "web.browser" "help.browser" "instaweb.httpd" "guitool.lint.cmd"
                  "trailer.sign.command" "trailer.sign.cmd" "imap.tunnel"
                  "sendemail.tocmd" "sendemail.work.cccmd" "sendemail.smtpserver"
-                 "tar.tar.xz.command"]]
+                 "tar.tar.xz.command" "hook.lint.command" "hook.command"]]
         (is (watched? k) k)))
     (testing "given a neighbouring key that runs nothing → not watched"
       (doseq [k ["core.autocrlf" "core.bare" "user.name" "remote.origin.url"
@@ -92,7 +93,10 @@
                  "credential.usehttppath" "gpg.format" "include.pathx"
                  "submodule.standards/miniforge.update" "man.custom.manual"
                  "trailer.sign.key" "sendemail.smtppass" "gc.auto" "tar.umask"]]
-        (is (not (watched? k)) k)))))
+        (is (not (watched? k)) k)))
+    (testing "given a key that holds a watched key's name, searched for as `git config --get-regexp` searches → not found"
+      (doseq [k ["include.pathx" "x.alias.st" "core.pagerx" "my.credential.helper.y"]]
+        (is (not (found? k)) k)))))
 
 (deftest ^{:stratum 0} config-entry-keeps-the-key-stable-test
   (testing "given CRLF between key and value → the key keeps its name"

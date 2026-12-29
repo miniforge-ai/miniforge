@@ -206,10 +206,10 @@
           task-id     (or (get opts :task-id) environment-id)
           message     (or (get opts :message) archive/default-commit-message)]
       (archive/archive-bundle! worktree-path
-                       {:archive-dir archive-dir
-                        :task-id     task-id
-                        :base-ref    base-ref
-                        :message     message})))
+                               {:archive-dir archive-dir
+                                :task-id     task-id
+                                :base-ref    base-ref
+                                :message     message})))
 
   (restore-workspace! [_this _environment-id opts]
     ;; Pull a previously-persisted bundle back into the host repo object DB.

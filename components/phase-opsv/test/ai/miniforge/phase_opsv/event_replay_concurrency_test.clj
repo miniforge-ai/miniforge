@@ -23,8 +23,8 @@
 
 (defn- ^{:stratum 0} retry-event [event-stream]
   (stream/actuation-emitted event-stream (random-uuid) (random-uuid)
-    {:opsv/requested-actuation-mode :recommend-only :opsv/effective-actuation-mode :recommend-only
-     :opsv/governed-effects [] :opsv/pr-refs [] :opsv/apply-refs []}))
+                            {:opsv/requested-actuation-mode :recommend-only :opsv/effective-actuation-mode :recommend-only
+                             :opsv/governed-effects [] :opsv/pr-refs [] :opsv/apply-refs []}))
 
 (defn- ^{:stratum 0} competing-publication [thread event-stream event]
   (deliver thread (Thread/currentThread))

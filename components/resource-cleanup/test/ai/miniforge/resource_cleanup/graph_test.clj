@@ -17,7 +17,7 @@
 
 (defn- ^{:stratum 1} retained-failure [primary secondary]
   (try+ (cleanup/after-failure! primary (partial propagate secondary))
-    (catch Object _ (:throwable &throw-context))))
+        (catch Object _ (:throwable &throw-context))))
 
 (deftest ^{:stratum 1} preexisting-cycles-terminate
   (let [primary (failure) secondary (failure) intermediate (failure)]

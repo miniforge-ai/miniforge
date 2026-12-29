@@ -21,7 +21,7 @@
 (defn ^{:stratum 0} exited-pod [pod container-id]
   (let [exit {"name" "task" "state" {"terminated" {"exitCode" 137 "containerID" container-id}}}]
     (assoc pod "spec" {"restartPolicy" "Never" "containers" [{"name" "task"}]}
-               "status" {"phase" "Failed" "containerStatuses" [exit]})))
+           "status" {"phase" "Failed" "containerStatuses" [exit]})))
 
 ;------------------------------------------------------------------------------ Layer 1
 

@@ -118,9 +118,9 @@
                             :second-half-quality q2
                             :regression regression}
           :signal/message (msg/t :signal/quality-regression
-                                {:q1 (format "%.2f" (double q1))
-                                 :q2 (format "%.2f" (double q2))
-                                 :pct (format "%.0f" (* 100 regression))})}]))))
+                                 {:q1 (format "%.2f" (double q1))
+                                  :q2 (format "%.2f" (double q2))
+                                  :pct (format "%.0f" (* 100 regression))})}]))))
 
 (defn- ^{:stratum 1} extract-high-iteration-signals
   "Extract signals from phases requiring many inner loop iterations."
@@ -166,8 +166,8 @@
 (comment
   (extract-signals
    {:slo-checks [{:breached? true :sli/name :SLI-1 :slo/target 0.85
-                   :slo/actual 0.70 :slo/tier :standard}]
+                  :slo/actual 0.70 :slo/tier :standard}]
     :failure-events (repeat 5 {:failure/class :failure.class/timeout
-                                :timestamp (java.util.Date.)})})
+                               :timestamp (java.util.Date.)})})
 
   :leave-this-here)

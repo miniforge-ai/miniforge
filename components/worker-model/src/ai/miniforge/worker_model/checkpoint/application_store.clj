@@ -49,8 +49,8 @@
         existing (read! ledger policy-revision candidate)]
     (cond
       (nil? existing) (anomaly/let-ok [receipt (evaluate! options candidate)
-                                      _ (store/write-entry! ledger key nil receipt)
-                                      current (read! ledger policy-revision candidate)]
+                                       _ (store/write-entry! ledger key nil receipt)
+                                       current (read! ledger policy-revision candidate)]
                         (if (= receipt current) current (refused)))
       (= :anomalies.worker-model/checkpoint-application-conflict (anomaly/subtype existing)) existing
       (anomaly/anomaly? existing)

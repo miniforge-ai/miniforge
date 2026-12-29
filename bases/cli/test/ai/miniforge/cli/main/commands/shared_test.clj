@@ -38,8 +38,8 @@
 
   (testing "interrupted providers restore the thread interrupt flag"
     (with-redefs [sut/optional-functions {'example/interrupted
-                                           (fn []
-                                             (throw (InterruptedException. "stop")))}]
+                                          (fn []
+                                            (throw (InterruptedException. "stop")))}]
       (let [result       (sut/call-optional-provider 'example/interrupted)
             interrupted? (Thread/interrupted)]
         (is (nil? result))

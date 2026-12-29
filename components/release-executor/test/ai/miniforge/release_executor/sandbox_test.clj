@@ -27,7 +27,8 @@
    [ai.miniforge.release-executor.pr-lookup :as pr-lookup]
    [ai.miniforge.release-executor.sandbox :as sandbox]
    [ai.miniforge.release-executor.shell :as shell]
-   [ai.miniforge.release-executor.sandbox.commands :as commands]))
+   [ai.miniforge.release-executor.sandbox.commands :as commands]
+   [ai.miniforge.release-executor.timeouts-config :as timeouts-config]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -83,16 +84,16 @@
 (deftest ^{:stratum 0} exec-executor-error-includes-output-test
   (testing "exec! includes :output even when the executor itself errors (not just a nonzero exit)"
     (let [failing-exec (reify
-                          dag/TaskExecutor
-                          (executor-type [_] :mock)
-                          (available? [_] (dag/ok {:available? true}))
-                          (acquire-environment! [_ _ _] (dag/ok {}))
-                          (execute! [_ _env-id _command _opts]
-                            (dag/err :executor-unavailable "container is gone"))
-                          (copy-to! [_ _ _ _] (dag/ok {}))
-                          (copy-from! [_ _ _ _] (dag/ok {}))
-                          (release-environment! [_ _] (dag/ok {}))
-                          (environment-status [_ _] (dag/ok {:status :running})))
+                         dag/TaskExecutor
+                         (executor-type [_] :mock)
+                         (available? [_] (dag/ok {:available? true}))
+                         (acquire-environment! [_ _ _] (dag/ok {}))
+                         (execute! [_ _env-id _command _opts]
+                           (dag/err :executor-unavailable "container is gone"))
+                         (copy-to! [_ _ _ _] (dag/ok {}))
+                         (copy-from! [_ _ _ _] (dag/ok {}))
+                         (release-environment! [_ _] (dag/ok {}))
+                         (environment-status [_ _] (dag/ok {:status :running})))
           result (sandbox/exec! failing-exec "env-1" "git status")]
       (is (not (:success? result)))
       (is (contains? result :output)
@@ -116,16 +117,16 @@
             :output (e.g. the executor-error branch, which always includes
             :output \"\") rather than producing an empty branch name"
     (let [failing-exec (reify
-                          dag/TaskExecutor
-                          (executor-type [_] :mock)
-                          (available? [_] (dag/ok {:available? true}))
-                          (acquire-environment! [_ _ _] (dag/ok {}))
-                          (execute! [_ _env-id _command _opts]
-                            (dag/err :executor-unavailable "container is gone"))
-                          (copy-to! [_ _ _ _] (dag/ok {}))
-                          (copy-from! [_ _ _ _] (dag/ok {}))
-                          (release-environment! [_ _] (dag/ok {}))
-                          (environment-status [_ _] (dag/ok {:status :running})))]
+                         dag/TaskExecutor
+                         (executor-type [_] :mock)
+                         (available? [_] (dag/ok {:available? true}))
+                         (acquire-environment! [_ _ _] (dag/ok {}))
+                         (execute! [_ _env-id _command _opts]
+                           (dag/err :executor-unavailable "container is gone"))
+                         (copy-to! [_ _ _ _] (dag/ok {}))
+                         (copy-from! [_ _ _ _] (dag/ok {}))
+                         (release-environment! [_ _] (dag/ok {}))
+                         (environment-status [_ _] (dag/ok {:status :running})))]
       (is (= "main" (sandbox/detect-default-branch failing-exec "env-1"))))))
 
 (deftest ^{:stratum 0} push-probe-asks-one-checkout-test
@@ -530,6 +531,40 @@
         (is (some? cmd))
         (is (clojure.string/includes? cmd "--title"))
         (is (clojure.string/includes? cmd "--base main"))))))
+
+(deftest ^{:stratum 2} find-pr-takes-only-the-push-repositorys-pr-test
+  (let [listed "9\thttps://github.com/o/r/pull/9\tOPEN\tb\tforker\tr\ttrue\n7\thttps://github.com/o/r/pull/7\tOPEN\ta\to\tr\tfalse\n"
+        gh?    #(clojure.string/includes? (cmd-str %) "gh pr list")
+        find!  (fn [url-reply]
+                 (let [[exec cmds] (create-mock-executor
+                                    :responses {(cmd-str pr-lookup/push-url-argv) url-reply
+                                                "gh pr list" (exit-0 listed)})]
+                   [(sandbox/find-pr! exec "env-1" "mf/x" {}) @cmds]))]
+    (testing "given a newer PR from another fork's branch of that name → the push repository's"
+      (is (= 7 (get-in (first (find! (exit-0 "git@github.com:o/r.git\n"))) [:pr :pr-number])))
+      (is (= 9 (get-in (first (find! (exit-0 "git@github.com:forker/r.git\n"))) [:pr :pr-number]))))
+    (testing "given no push URL to read → the base repository's"
+      (is (= 7 (get-in (first (find! {:exit-code 2 :stdout "" :stderr "error: No such remote"})) [:pr :pr-number]))))
+    (testing "given a push URL lookup stopped at its deadline → that failure, gh not run"
+      (let [[r cmds] (find! {:exit-code 124 :stdout "" :stderr "timed out"})]
+        (is (not (:success? r)))
+        (is (:timed-out? r))
+        (is (not-any? gh? cmds))))))
+
+(deftest ^{:stratum 2} find-pr-bounds-its-read-of-origin-test
+  (let [limit (:release-executor/config-list-timeout-ms timeouts-config/timeouts)
+        run   (fn [exec-opts]
+                (let [calls (atom {})]
+                  (with-redefs [commands/exec! (fn [_executor _env-id command opts]
+                                                 (swap! calls assoc command opts)
+                                                 {:success? true :output ""})]
+                    (sandbox/find-pr! nil "env-1" "mf/x" exec-opts))
+                  (get @calls pr-lookup/push-url-argv)))]
+    (testing "the read of origin has the config deadline, and no token"
+      (doseq [exec-opts [{} {:env {"GH_TOKEN" "tok"}} {:timeout-ms 0} {:timeout-ms (inc limit)}]]
+        (is (= {:timeout-ms limit} (run exec-opts)) (pr-str (keys exec-opts)))))
+    (testing "a shorter deadline of the caller's stands"
+      (is (= {:timeout-ms (dec limit)} (run {:timeout-ms (dec limit)}))))))
 
 (deftest ^{:stratum 2} create-pr-names-checked-out-branch-test
   (let [gh-cmds (fn [cmds] (filter #(clojure.string/includes? (cmd-str %) "gh pr create") cmds))

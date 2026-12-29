@@ -74,9 +74,9 @@
         observe! http/observe!]
     (with-redefs [dispatch/dispatch! (partial confirm-admission-return! returned dispatch/dispatch!)
                   http/observe! (fn [& args]
-                                 (is (realized? returned))
-                                 (reset! observed (stop-status! stopped))
-                                 (apply observe! args))]
+                                  (is (realized? returned))
+                                  (reset! observed (stop-status! stopped))
+                                  (apply observe! args))]
       (let [[result calls] (recovery/execute stopped)]
         (is (= :succeeded (:effect/state result)))
         (is (= 1 (count (recovery/mutations calls))))
@@ -130,7 +130,7 @@
                       http/observe! (partial signal-observer! returned observing http/observe!)]
           (let [stop! (partial stop-and-release! scenario)
                 [result calls] (trial/with-pending-response scenario pending
-                                  (partial run-trial-while-stopping! stop! pending observing))]
+                                 (partial run-trial-while-stopping! stop! pending observing))]
             (is (= :succeeded (:effect/state result)))
             (is (= 1 (count (trial/mutations calls))))
             ;; Reading the closed forward fence does not issue another stop.

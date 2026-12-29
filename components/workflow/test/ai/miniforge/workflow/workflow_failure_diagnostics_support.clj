@@ -14,7 +14,7 @@
   ;; leave-implement adds a summary but retains the response error and its data.
   {:name :implement :status :failed :error {:message summary}
    :result {:status :error :error {:message "Socket stalled"
-                                  :data {:exception/class "java.net.SocketTimeoutException"}}}})
+                                   :data {:exception/class "java.net.SocketTimeoutException"}}}})
 
 (defn- ^{:stratum 0} gate-phase []
   {:name :verify :status :failed :phase/status :failed

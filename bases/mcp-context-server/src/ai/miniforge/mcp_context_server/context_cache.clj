@@ -28,10 +28,12 @@
    estimation, line slicing, glob matching, grep over one file), `state`
    (the cache atom, roots, recording and flushing misses, reads and
    answers, saving the cache file), `read-write` (read-through, loading
-   the cache, write paths) and `search` (grep and glob with shell
-   fallbacks). The aliases in Layer 0 keep the moved definitions' names
+   the cache, write paths), `protected` (the paths no write may change),
+   `git-dirs` (where a write lands and where git keeps the metadata) and
+   `search` (grep and glob with shell fallbacks). The aliases in Layer 0 keep the moved definitions' names
    here for callers."
-  (:require [ai.miniforge.mcp-context-server.context-cache.read-write :as read-write]
+  (:require [ai.miniforge.mcp-context-server.context-cache.protected :as protected]
+            [ai.miniforge.mcp-context-server.context-cache.read-write :as read-write]
             [ai.miniforge.mcp-context-server.context-cache.search :as search]
             [ai.miniforge.mcp-context-server.context-cache.state :as state]
             [ai.miniforge.mcp-context-server.context-cache.text :as text]
@@ -89,10 +91,6 @@
   "Alias of `text/glob-matches?`."
   text/glob-matches?)
 
-(def ^{:stratum 0} grep-file
-  "Alias of `text/grep-file`."
-  text/grep-file)
-
 (def ^{:stratum 0} load-cache!
   "Alias of `read-write/load-cache!`."
   read-write/load-cache!)
@@ -127,13 +125,21 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} grep-response
-  "Build MCP response from grep results. Returns formatted matches or
-   a no-matches message when empty."
-  [results]
+  "Build MCP response from a grep's {:matches :total}: the formatted
+   matches, and a line saying how many there were when not all are shown,
+   or a no-matches message when there are none."
+  [{:keys [matches total]}]
   (text-response
-    (if (seq results)
-      (text/format-grep-results results)
-      (msg/t :context/no-grep-matches))))
+   (cond
+     (empty? matches)
+     (msg/t :context/no-grep-matches)
+
+     (< (count matches) total)
+     (str (text/format-grep-results matches) "\n"
+          (msg/t :context/grep-matches-capped {:shown (count matches) :total total}))
+
+     :else
+     (text/format-grep-results matches))))
 
 ;; `handle-submit` (the artifact.edn metadata channel) removed: the artifact is
 ;; the worktree/container diff (promotion); the curator derives the summary.
@@ -157,21 +163,28 @@
   [params]
   (let [matches (search/glob-with-union (get params "pattern"))]
     (text-response
-      (if (seq matches)
-        (str/join "\n" matches)
-        (msg/t :context/no-glob-matches)))))
+     (if (seq matches)
+       (str/join "\n" matches)
+       (msg/t :context/no-glob-matches)))))
 
 (defn- ^{:stratum 1} with-write-target
   "Call `f` with the file `path` names in the worktree (write-root) and return
-   its response. A path that leads out of the worktree is refused, and so is a
-   file with other hard links. An exception from `f` becomes an error response."
+   its response. A path that leads out of the worktree is refused, and so are
+   git metadata, the config files the tool policy protects
+   (`protected/protected?`) and a file with other hard links. An exception, from
+   those checks or from `f`, becomes an error response."
   [path f]
   (let [target (read-write/resolve-write-path path)]
     (if (read-write/within-write-root? target)
       (try
-        (if (read-write/hard-linked? target)
+        (cond
+          (protected/protected? (state/write-root) target)
+          (error-response (msg/t :context/write-protected {:path path}))
+
+          (read-write/hard-linked? target)
           (error-response (msg/t :context/write-hard-linked {:path path}))
-          (f (io/file target)))
+
+          :else (f (io/file target)))
         (catch Exception e
           (error-response (msg/t :context/write-failed
                                  {:path path :error (ex-message e)}))))
@@ -196,7 +209,7 @@
    worktree (write-root) and refreshes the cache so a later context_read returns
    the new content. Agent-agnostic edit path — works for any MCP client and,
    unlike native Write/Edit, needs no prior native Read of the file. Paths are
-   relative to the worktree; absolute paths and `..` escapes are rejected."
+   relative to the worktree; `with-write-target` says which are refused."
   [params]
   (let [path    (get params "path")
         content (get params "content")]
@@ -234,6 +247,6 @@
   "Handler for context_grep MCP tool."
   [params]
   (grep-response
-    (search/grep-with-fallback (get params "pattern")
-                        (get params "path")
-                        (get params "glob"))))
+   (search/grep-with-union (get params "pattern")
+                           (get params "path")
+                           (get params "glob"))))
