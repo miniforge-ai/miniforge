@@ -31,6 +31,7 @@
    [ai.miniforge.release-executor.push-auth :as push-auth]
    [ai.miniforge.release-executor.result :as result]
    [ai.miniforge.release-executor.sandbox :as sandbox]
+   [ai.miniforge.release-executor.timeouts-config :as timeouts-config]
    [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -76,7 +77,11 @@
    With a run id, opening the PR is an effect transaction keyed on the run
    and the branch (see effects). A creation an earlier attempt left
    mid-effect is settled by a lookup into every base
-   (`pr-lookup/any-base`): a listed PR is judged as a recorded one below,
+   (`pr-lookup/any-base`). A listed PR into another base counts only when
+   GitHub created it at or after the record's time, less
+   `:release-executor/pr-created-margin-ms` (`pr-lookup/this-creation?`,
+   which compares this host's clock with GitHub's); any other leaves the
+   creation pending. A PR that counts is judged as a recorded one below,
    its base read back, so one GitHub retargeted fails the release rather
    than being opened again; none means it never opened and it is opened
    now. A PR the record names
@@ -195,10 +200,19 @@
                  ;; Into every base: GitHub may have retargeted a PR the
                  ;; earlier attempt opened, which the base-filtered lookup
                  ;; would miss and the creation would then repeat.
-                 (fn [_] (let [f (lookup pr-lookup/any-base)]
-                           (when (result/succeeded? f)
-                             {:effect/observed (some-> (:pr f) pr-observed)
-                              :effect/matched? (some? (:pr f))}))))
+                 ;; A PR into another base counts only when GitHub created it
+                 ;; after this record (`pr-lookup/this-creation?`): an older
+                 ;; PR from the same branch leaves the creation pending.
+                 (fn [record]
+                   (let [f  (lookup pr-lookup/any-base)
+                         pr (:pr f)]
+                     (when (result/succeeded? f)
+                       (cond
+                         (nil? pr) {:effect/observed nil :effect/matched? false}
+                         (pr-lookup/this-creation? pr intended (:effect/at record)
+                                                   (get timeouts-config/timeouts
+                                                        :release-executor/pr-created-margin-ms))
+                         {:effect/observed (pr-observed pr) :effect/matched? true})))))
                 (let [r (create)]
                   (if (result/succeeded? r)
                     {:outcome :done :observed (pr-observed r) :ran? true}

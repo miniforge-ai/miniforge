@@ -21,12 +21,14 @@
    (`pipeline/step-create-pr`, `git/pr-base!`, `sandbox/pr-base!`)."
   (:require
    [ai.miniforge.release-executor.effects :as effects]
+   [ai.miniforge.release-executor.fake-remote :as remote]
    [ai.miniforge.release-executor.git :as git]
    [ai.miniforge.release-executor.pipeline :as pipeline]
    [ai.miniforge.release-executor.pr-lookup :as pr-lookup]
    [ai.miniforge.release-executor.sandbox :as sandbox]
    [ai.miniforge.release-executor.sandbox.commands :as commands]
    [ai.miniforge.release-executor.shell :as shell]
+   [ai.miniforge.release-executor.timeouts-config :as timeouts-config]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]))
 
@@ -36,15 +38,31 @@
   "The PR the creation record names."
   "https://github.com/me/r/pull/7")
 
+(deftest ^{:stratum 0} test-the-fakes-base-filtered-lookup-misses-a-retargeted-pr
+  (testing "given a PR the fake remote opened into feat/parent and GitHub then retargeted to main → a lookup into
+            feat/parent lists none, one into every base lists it"
+    (let [state (atom (assoc (remote/initial-state) :head "feat/x"))
+          exec  (remote/executor state)
+          find  (fn [base] (:pr (sandbox/find-pr! exec "fake-env" "feat/x" base "github.com/o/r" {})))]
+      (sandbox/create-pr! exec "fake-env" {:title "t" :body "b" :base-branch "feat/parent"
+                                           :repository "github.com/o/r"} {})
+      (is (= "feat/parent" (:base (first (:prs @state)))) "precondition: opened into feat/parent")
+      (swap! state assoc-in [:prs 0 :base] "main")
+      (is (nil? (find "feat/parent")))
+      (is (= 1 (:pr-number (find pr-lookup/any-base))))
+      (is (= "main" (:pr-base (find pr-lookup/any-base)))))))
+
 (defn- ^{:stratum 0} settled
-  "`effects/transact!` for a creation an earlier attempt left mid-effect,
-   settled as the effect store does: the reconciling lookup's match settles
-   it, no match runs the creation again."
+  "`effects/transact!` for a creation an earlier attempt left mid-effect
+   at 12:00:00Z on this host's clock, settled as the effect store does: the reconciling
+   lookup's match settles it, no match runs the creation again, and no
+   answer leaves it pending, unresolved."
   [_dir _key _proposal effect-fn probe-fn]
-  (let [probed (probe-fn {})]
-    (if (:effect/matched? probed)
-      {:outcome :done :observed (:effect/observed probed) :ran? false}
-      (do (effect-fn) {:outcome :done :observed {} :ran? true}))))
+  (let [probed (probe-fn {:effect/at (java.time.Instant/parse "2026-12-29T12:00:00Z")})]
+    (cond
+      (nil? probed)              {:outcome :unresolved :detail :no-answer}
+      (:effect/matched? probed)  {:outcome :done :observed (:effect/observed probed) :ran? false}
+      :else                      (do (effect-fn) {:outcome :done :observed {} :ran? true}))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -76,15 +94,30 @@
                                  :context {:effect-store-dir "/tmp/effects"}})
        @calls])))
 
+(deftest ^{:stratum 1} test-the-sandbox-base-read-is-bounded
+  (testing "given no :timeout-ms, or one that is not positive → the read stops at the configured default; given a
+            positive one → that"
+    (let [seen (atom [])]
+      (with-redefs [commands/exec! (fn [_ _ _ opts] (swap! seen conj (:timeout-ms opts))
+                                     {:success? true :output "main"})]
+        (doseq [opts [{} {:timeout-ms 0} {:timeout-ms -5} {:timeout-ms 1234}]]
+          (sandbox/pr-base! nil "env" recorded "github.com/me/r" opts))
+        (is (= [(get timeouts-config/timeouts :release-executor/default-timeout-ms)
+                (get timeouts-config/timeouts :release-executor/default-timeout-ms)
+                (get timeouts-config/timeouts :release-executor/default-timeout-ms)
+                1234]
+               @seen))))))
+
 (defn- ^{:stratum 1} retargeted
   "The PR step of a release of feat/x into feat/parent at commit SHA, on
    the host unless SANDBOX?, whose earlier creation timed out mid-effect.
-   GitHub has since retargeted that PR, #7, to main and merged it: `gh pr
-   list` shows it only when no base is given, and `gh pr view` reads main.
-   [the state, each gh argv]."
-  [sha sandbox?]
+   GitHub lists one PR, #7, into main, merged, created at CREATED-AT (as
+   GitHub's clock reads it), such as the creation's PR after GitHub
+   retargeted it: `gh pr list` shows it only when no base is given, and
+   `gh pr view` reads main. [the state, each gh argv]."
+  [sha sandbox? created-at]
   (let [calls (atom [])
-        merged (str "7\t" recorded "\tMERGED\t" sha "\tme\tr\tfalse\n")
+        merged (str "7\t" recorded "\tMERGED\t" sha "\tme\tr\tfalse\tmain\t" created-at "\n")
         reply  (fn [argv]
                  (case (nth argv 2)
                    "list"   (if (some #{"--base"} argv) "" merged)
@@ -143,11 +176,20 @@
     (testing (str side ": given a creation left mid-effect whose PR GitHub retargeted to main and merged → the
                   reconciling lookup lists every base and finds it, the release fails as :pr-unconfirmed naming
                   both bases, and gh opens no PR")
-      (let [[state calls] (retargeted sha sandbox?)
-            message       (get-in state [:failure :message])]
-        (is (= :pr-unconfirmed (get-in state [:failure :type])))
-        (is (str/includes? message "\"main\""))
-        (is (str/includes? message "\"feat/parent\""))
+      (doseq [created ["2026-12-29T12:00:05Z" "2026-12-29T11:58:00Z"]]
+        (let [[state calls] (retargeted sha sandbox? created)
+              message       (get-in state [:failure :message])]
+          (is (= :pr-unconfirmed (get-in state [:failure :type])) created)
+          (is (str/includes? message "\"main\"") created)
+          (is (str/includes? message "\"feat/parent\"") created)
+          (is (nil? (:pr-number state)) created)
+          (is (not-any? #(= "create" (nth % 2)) calls) created)
+          (is (= [true false] (map #(boolean (some #{"--base"} %)) (filter #(= "list" (nth % 2)) calls)))
+              created))))
+    (testing (str side ": given a creation left mid-effect and only an older PR from the branch into main, created
+                  before the record less the margin → it is not taken as the creation's: the creation stays pending,
+                  the release fails as :pr-unresolved, and gh opens no PR")
+      (let [[state calls] (retargeted sha sandbox? "2026-12-29T10:00:00Z")]
+        (is (= :pr-unresolved (get-in state [:failure :type])))
         (is (nil? (:pr-number state)))
-        (is (not-any? #(= "create" (nth % 2)) calls))
-        (is (= [true false] (map #(boolean (some #{"--base"} %)) (filter #(= "list" (nth % 2)) calls))))))))
+        (is (not-any? #(#{"create" "view"} (nth % 2)) calls))))))

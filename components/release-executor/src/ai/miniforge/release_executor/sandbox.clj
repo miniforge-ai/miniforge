@@ -235,10 +235,13 @@
   "The base branch of the PR at `pr-url`, via `gh pr view` in the
    sandbox against `repository` (`pr-lookup/pinned-argv`):
    {:success? true :base name}, or the failed command's result.
-   Optional exec-opts supports :env for GH_TOKEN."
+   Optional exec-opts supports :env for GH_TOKEN. The read stops at its
+   :timeout-ms, or at `:release-executor/default-timeout-ms` when that is
+   not positive."
   [executor env-id pr-url repository exec-opts]
-  (let [r (commands/exec! executor env-id (pr-lookup/pinned-argv (pr-lookup/base-argv pr-url) repository)
-                          exec-opts)]
+  (let [limit (get timeouts-config/timeouts :release-executor/default-timeout-ms)
+        r     (commands/exec! executor env-id (pr-lookup/pinned-argv (pr-lookup/base-argv pr-url) repository)
+                              (update exec-opts :timeout-ms #(if (and % (pos? %)) % limit)))]
     (if (result/succeeded? r)
       (result/shell-success {:base (:output r)})
       r)))
