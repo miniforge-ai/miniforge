@@ -134,13 +134,7 @@ release and drain (#3348, #3376). Nothing in the acquire path called them. This 
    so they would call the real runtime CLI. It follows in its own PR, which fakes those listings, and that PR must
    be on main before #3265 merges.
 2. `:restricted` is refused (`:egress/capability-missing`), as #3334 records.
-3. The sidecar runs `ai.miniforge.model-gateway.main`, which #3330 adds along with its entry in `program-files`.
-   Until #3330 is on main, a sidecar started from this branch has no entry point to run, so `start!` fails
-   (`:egress/gateway-start-failed`) before any capsule exists. No caller sets the key until #3265, which needs #3330
-   on main first.
-4. The rollback's capsule listing gains `--no-trunc` from #3576, which is on main, when main is merged up the stack
-   into this branch.
-5. Two acquisitions of one task share the capsule's name, and so the gateway record's key, until #3605 gives each
+3. Two acquisitions of one task share the capsule's name, and so the gateway record's key, until #3605 gives each
    launch attempt its own capsule name.
 
 ## Testing Plan
@@ -182,10 +176,11 @@ release and drain (#3348, #3376). Nothing in the acquire path called them. This 
    throw is suppressed on what propagates, the throw or the Error in its cause chain; and `gateway-acquire/start!`
    over the real `start!`, whose throw has an Error cause, keeps the record when the removal fails and when it throws
    an Error, which puts the record a level down in the suppressed tree.
-5. On this head, the 27 dag-executor namespaces this branch touches or relies on pass: 392 tests, 2285 assertions. The
+5. On this head, the 28 dag-executor namespaces this branch touches or relies on pass: 407 tests, 2370 assertions. The
    project tests that drive an OCI acquire against a fake runtime (`environment_deadline_integration_test`,
-   `oci_output_integration_test`) pass: 27 tests, 86 assertions. Tests that call a real runtime were not run, since they
-   could build images. The slowest new test takes 25 ms. On 4fd7381ce1, eight mutants of the wiring were each caught:
+   `oci_output_integration_test`) and `dir_trust_id_integration_test` pass: 28 tests, 88 assertions. Tests that call a
+   real runtime were not run, since they could build images. The slowest new test takes 25 ms. On 4fd7381ce1, eight
+   mutants of the wiring were each caught:
    the gateway release dropped from `release-attempt!`, from the `removing-unless-ok` cleanup and from
    `release-environment!`; the attach skipped; the image build and the gate run after a refusal; a failed start ignored;
    the env-config not replaced, which leaves the credential in the capsule env; and a factory without `gateways`. On
@@ -197,7 +192,7 @@ release and drain (#3348, #3376). Nothing in the acquire path called them. This 
    returned start failure listing capsules; a thrown start failure not releasing the gateway; the outcomes not read; the
    create catch losing its own exception; `removing-unless-ok` not attaching its cleanup's result; the capsule's data
    dropped from a failed sidecar release; the refused value printed in the message; the checked agent backend left out
-   of the env-config; and the outcome put on the wrapper when an Error cause is rethrown. On this head, seven more,
+   of the env-config; and the outcome put on the wrapper when an Error cause is rethrown. On 63daa15074, seven more,
    for the review of c1c445bf93, are each caught: an outcome or record not also put on the Error cause; a release that
    throws without the record; the record read only from the throw's own suppressed list; a rollback's capsule removal
    that throws skipping the gateway's release; the same in `release-environment!`; the credential resolved before the
@@ -214,8 +209,7 @@ release and drain (#3348, #3376). Nothing in the acquire path called them. This 
    4. Release took 6.7 s and returned two evidence lines. The value is in no result, and no record or resource is
       left.
 
-   It has not been rerun on this head, which lacks #3330's entry point (known limit 3), and the gateway and task
-   images are not built on this machine now.
+   It has not been rerun on this head, and the gateway and task images are not built on this machine now.
 
 ## Deployment Plan
 
@@ -225,7 +219,7 @@ No caller sets `:model-gateway/backend` until #3265's wiring, so no run changes 
 
 MINIFORGE_PR_BUDGET_OVERRIDE: the lines past 595 fix confirmed review findings in this PR's own change.
 
-The PR is at 1113 reportable lines. It was at 595 before Copilot's review of 4fd7381ce1, whose threads found faults
+The PR is at 1114 reportable lines. It was at 595 before Copilot's review of 4fd7381ce1, whose threads found faults
 in this PR's own acquire and release:
 
 1. The rollback removed the sidecar by its label (5068349562).
@@ -261,8 +255,8 @@ Changes 1, 2 and 5 do this, and Testing Plan 1, 2.4, 2.8, 4 and 5 cover it.
 1. #3265, which sets the key, under the condition above.
 2. #3376, the drain, which this branch is stacked on, and #3348, the sidecar's start and release.
 3. #3331, the launch plan's gateway env, and #3334, the topology.
-4. #3330, the gateway program and its entry point, whose program files the sidecar mounts (known limit 3).
-5. #3576, the rollback listing's `--no-trunc` (known limit 4), and #3605, per-attempt capsule names (known limit 5).
+4. #3330, merged: the gateway program and its entry point, whose program files the sidecar mounts.
+5. #3576, merged: the rollback listing's `--no-trunc`. #3605, per-attempt capsule names (known limit 3).
 
 ## Checklist
 
