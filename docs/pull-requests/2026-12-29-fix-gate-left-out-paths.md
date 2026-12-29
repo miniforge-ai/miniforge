@@ -27,7 +27,9 @@ pass unchecked. The gates now say which files these are and how to give each a s
 1. `gate.lint.path-check`:
    1. `in-place-script` prints, for each path, a letter and the path, NUL-ended: `I` for a file a command may rewrite
       in place, `N` for a regular file `realpath` resolves to another name, `H` for one that resolves to itself and has
-      more than one link, and `L` for anything else. `kinds` maps the letters.
+      more than one link, and `L` for anything else. `kinds` maps the letters. It and `absent-script` read the working
+      directory with the same `x` sentinel as each resolved path, so a checkout whose name ends in a line break is
+      read as itself.
    2. `in-place` returns `{:in-place :misnamed :hard-linked}`, each in the order of the paths given, or nil when the
       check cannot run. A path holding U+FFFD is not handed to the script; it, a path the script does not print back
       as handed, and a path with an unknown letter are misnamed. `L` paths are in none of them.
@@ -49,9 +51,15 @@ pass unchecked. The gates now say which files these are and how to give each a s
       handed to the script, and nil when the script cannot run.
    2. `test-a-linter-is-given-no-linked-path`: on the host and in the capsule, the hard-linked file now denies for a
       linter of the changed files and passes for one of the repository.
-   3. `test-a-linter-is-given-no-path-text-cannot-name`: the file named with a byte that is not UTF-8 now denies as
-      misnamed. macOS refuses such a name, so these rows run on Linux only.
-2. `format-test`: the same rows for the :format gate.
+   3. `test-a-working-directory-whose-name-ends-in-a-line-break-is-read-as-itself` (new): in a directory named `r`
+      and a line break, a file is in place and a deleted path absent.
+   4. `test-a-linter-is-given-no-path-text-cannot-name`: the file named with a byte that is not UTF-8 now denies as
+      misnamed. macOS refuses such a name, so these rows run only where `undecodable-names?` holds (Linux), and the
+      test prints a SKIP line elsewhere; the row that the unchanged U+FFFD file is not rewritten runs everywhere. In
+      CI on Linux, at 7ef8f80bcc, the polylith suite ran `path-check-test` (7 tests, 52 assertions) and `format-test`
+      (14 tests, 55 assertions) with 0 failures and 0 errors in each of the three projects; the same counts on macOS
+      had 6 and 4 failures, all in these rows.
+2. `format-test`: the same rows for the :format gate, with its own SKIP line.
 3. `git-failed-read-test`: its stand-in for `in-place` returns the new shape.
 4. `left-out-paths-integration-test` (new, projects/miniforge/test, real git), for each gate, the lint not required:
    1. `test-a-changed-file-with-a-second-link-denies`: a new `src/b.clj` that is a second link to `.git/config` is
@@ -61,27 +69,27 @@ pass unchecked. The gates now say which files these are and how to give each a s
       the base, changed on disk as `src/case.clj`, is named as misnamed and is unchanged. It runs only where the file
       system ignores case, such as macOS by default.
    3. `test-a-changed-symbolic-link-passes-with-a-warning`: a new symbolic link passes with the left-out warning.
-5. Under babashka, 11 mutants, all killed: a hard-linked file marked in place; a file resolving to another name taken
+5. Under babashka, 15 mutants, all killed: a hard-linked file marked in place; a file resolving to another name taken
    as its own; a symbolic link taken as a regular file; each of the four refusals dropped; a refusal naming paths no
    entry covers; a hard-linked file also named as left out; an unknown letter taken as in place; a U+FFFD path handed
-   to the script.
-6. Under babashka, at the merge of main 67efd83b76, the gate's 62 component and project test namespaces: 557 tests, 2648
-   assertions, 10 failures and 1 error. The failures are the ten rows whose file name is not UTF-8, as on the JVM: macOS
-   refuses such a name, so they cannot run on macOS, and they run in CI on Linux. The error is
+   to the script; the working directory read without the sentinel, in each of the two scripts; and the not-UTF-8
+   rows run without the guard, in each of the two tests (they then fail on macOS).
+6. Under babashka, on macOS, the gate's 62 component and project test namespaces: 558 tests, 2648 assertions, 0
+   failures and 1 error, with the two SKIP lines. The error is
    `test-a-capsule-read-passes-on-an-interrupt-or-error-an-exec-carries`, which errs under babashka on main too and
    which this PR does not change.
-7. On the JVM, `*warn-on-reflection*` on and no warning in the changed namespaces. `path-check-test`, `format-test`
-   and `git-failed-read-test`: 28 tests and 143 assertions on the first pass, 0 errors, and 10 failures, all in the
-   rows whose file name is not UTF-8, which macOS refuses to create; 6 of them fail on main too. The new component
-   test's best warm pass was 1 ms or less. The project namespace, six passes in one JVM: 3 tests and 12 assertions on
-   the first pass, 18 tests and 72 assertions in all, 0 failures, 0 errors; its tests' best warm passes were 637 to
-   657 ms, so they are project tests.
+7. On the JVM, on macOS, `*warn-on-reflection*` on and no warning in the changed namespaces. `path-check-test`,
+   `format-test` and `git-failed-read-test`: 29 tests and 133 assertions on the first pass, 0 failures, 0 errors,
+   with the two SKIP lines. The new component tests' best warm passes were 1 ms or less and 36 ms. The project
+   namespace, six passes in one JVM: 3 tests and 12 assertions on the first pass, 18 tests and 72 assertions in all,
+   0 failures, 0 errors; its tests' best warm passes were 637 to 657 ms, so they are project tests.
 
 ## Size
 
-327 reportable lines from main (67efd83b76), under the 600-line budget: 165 source, 162 test. Three commits, of 105 (the
-in-place check sorts each path, with what the gates do unchanged), 141 (the refusals and their messages) and 85 (the
-project test).
+377 reportable lines from main (67efd83b76), under the 600-line budget: 169 source, 208 test. Five commits change
+code, of 105 (the in-place check sorts each path, with what the gates do unchanged), 141 (the refusals and their
+messages), 85 (the project test), 21 (the working directory read with the sentinel) and 51 (the not-UTF-8 rows run
+only where the file system takes such a name).
 
 ## Deployment Plan
 
