@@ -79,9 +79,9 @@ release and drain (#3348, #3376). Nothing in the acquire path called them. This 
    with the time left before the run's deadline then, and the capsule launches from that plan, so its keep-alive
    does not include the time the start took. The keep-alive counts from the capsule's own start, in whole seconds
    rounded up (`launch/keep-alive-command`). A deadline passed by then launches nothing, and the start's
-   rollback releases the gateway. The record takes that gate's warnings. A start that fails, returned or thrown,
-   created no capsule,
-   so its rollback lists none: it releases this attempt's gateway once, a record the start left included, and deletes
+   rollback releases the gateway. A launch without a gateway is gated once, as before. The record takes the
+   warnings of the gate the capsule launched from. A start that fails, returned or thrown, created no capsule, so
+   its rollback lists none: it releases this attempt's gateway once, a record the start left included, and deletes
    the session directory. A create that throws stays the failure, with its rollback's outcome, or what the rollback
    threw, attached. `release-environment!` releases the gateway after the capsule, whether or not the capsule's
    release succeeded. An Error in the capsule's release, which its unchanged `try` does not catch, still releases the
@@ -138,6 +138,11 @@ release and drain (#3348, #3376). Nothing in the acquire path called them. This 
    the capsule's launch again with the time left after the gateway's start.
 10. N11-delta-2 §5.8.1's refusal list gains a backend that is not a keyword and an agent backend other than the
     gateway's.
+11. `oci-cli/gateway-sidecar`: after a start step's returned failure, a release that throws carries that failure
+    on its throw too (`attaching-on-throw`), so the acquire's `:outcomes` keep why the start failed. A staging
+    throw whose directory delete also throws carries the attempt and the directory under `:release-record`
+    (`carrying-record`, which the release's throw path now shares), so the start keeps that record. `release!` of
+    a record with no sidecar, a program directory's alone, lists no container.
 
 ### Known limits
 
@@ -190,18 +195,22 @@ release and drain (#3348, #3376). Nothing in the acquire path called them. This 
       deadline gives `:timeout`, runs no capsule and releases the sidecar. The record holds the second gate's
       warnings alone, and a second gate that throws releases the sidecar. The fixture gives `prepare` an empty
       process env, never this host's, and a row checks it.
+   10. A launch without the key runs the security gate once.
 3. `oci_cli_test.clj`: the rollback's listing names the attempt label and the capsule's name.
 4. `network_test.clj`: `connect!`'s argv and its failure. `gateway_sidecar_test.clj`: a removal that fails after a
    throw is suppressed on what propagates, the throw or the Error in its cause chain; and `gateway-acquire/start!`
    over the real `start!`, whose throw has an Error cause, keeps the record when the removal fails and when it throws
    an Error, which puts the record a level down in the suppressed tree. A delivery that fails, whose release then
-   throws an Error, keeps the record too. `throwables_test.clj`: the walk's first-seen order on an acyclic tree, and
+   throws an Error, keeps the record too, and the throw carries the delivery's failure. A staging write that
+   throws, whose delete then throws, keeps the directory's record, and that record's release lists no container
+   and deletes the directory. `throwables_test.clj`: the walk's first-seen order on an acyclic tree, and
    a two-node cycle visited once.
-5. On this head, the 29 dag-executor namespaces this branch touches or relies on pass: 416 tests, 2395 assertions. The
+5. On this head, the 29 dag-executor namespaces this branch touches or relies on pass: 418 tests, 2405 assertions. The
    project tests that drive an OCI acquire against a fake runtime (`environment_deadline_integration_test`,
-   `oci_output_integration_test`), `dir_trust_id_integration_test` and #3642's
-   `acquisition_interrupt_integration_test` pass: 30 tests, 155 assertions. Tests that call a real runtime were not
-   run, since they could build images. No new test takes 50 ms. On 4fd7381ce1, eight mutants of the wiring were each
+   `oci_output_integration_test`), `dir_trust_id_integration_test`, #3642's `acquisition_interrupt_integration_test`
+   and main's `capsule_time_limit_test`, which ran on this machine's Podman with the minimal task image already in
+   the store, pass: 33 tests, 167 assertions. No test that builds an image was run. No new test takes 50 ms after
+   its first pass, and no first pass takes 100 ms. On 4fd7381ce1, eight mutants of the wiring were each
    caught:
    the gateway release dropped from `release-attempt!`, from the `removing-unless-ok` cleanup and from
    `release-environment!`; the attach skipped; the image build and the gate run after a refusal; a failed start ignored;
@@ -224,7 +233,9 @@ release and drain (#3348, #3376). Nothing in the acquire path called them. This 
    host env passed to `prepare`; the plain `release!` after a returned start failure; the gateway release in
    `release-environment!` without the capsule's result; the directory not deleted when the gateway release throws;
    one gate only; the first gate's warnings on the record; the attempt's rollback after a refused second gate; and a
-   second gate that throws without the start's rollback.
+   second gate that throws without the start's rollback. For the review of dc06b68d8a, four more are each caught:
+   the second gate run on every launch; the release after a returned start failure without that failure on its
+   throw; the staging delete's throw without the record; and a record with no sidecar listed.
 6. A probe against this machine's rootful Podman 5.8.3 ran on an earlier version of this work, which carried #3330's
    gateway program and predates the task image build in the acquire. It used a local stub upstream and a visibly fake
    key, and removed everything it created:
@@ -247,8 +258,8 @@ No caller sets `:model-gateway/backend` until #3265's wiring, so no run changes 
 MINIFORGE_PR_BUDGET_OVERRIDE: the lines past 595 fix confirmed review findings in this PR's own change; 352 more
 are main's #3624 and #3657, in the diff until the base branch takes main.
 
-The PR is at 1272 reportable lines of its own. Until #3376 takes main d1bab827c0, this PR's diff against #3376 also
-holds #3624 and #3657, 352 lines, so `bb pr-budget` counts 1624. It was at 595 before Copilot's review of
+The PR is at 1333 reportable lines of its own. Until #3376 takes main d1bab827c0, this PR's diff against #3376 also
+holds #3624 and #3657, 352 lines, so `bb pr-budget` counts 1685. It was at 595 before Copilot's review of
 4fd7381ce1, whose threads found faults in this PR's own acquire and release:
 
 1. The rollback removed the sidecar by its label (5068349562).
@@ -288,7 +299,16 @@ Copilot's reviews of 9fafe2b8a9 and 174cb1d7d8:
 5. `suppressed-tree` did not end on two throwables that suppress each other (5082123197).
 6. The lifecycle tests gave `prepare` this host's process env (5082123274).
 
-Changes 1.3, 2 and 5 fix them, and Testing Plan 2.9 and 4 cover them.
+Changes 1.3, 2 and 5 fix them, and Testing Plan 2.9 and 4 cover them. It was at 1272 before the fixes for
+Copilot's review of dc06b68d8a:
+
+1. A launch without a gateway was gated twice (5082624480).
+2. A release that threw after a returned start failure lost that failure (5082624526).
+3. A staging throw whose directory delete threw left no record (5082624593).
+4. §5.8.9 step 4 said the keep-alive ends by the deadline; it counts from the capsule's start, rounded up to whole
+   seconds (5082624568).
+
+Changes 2, 9 and 11 fix them, and Testing Plan 2.10 and 4 cover them.
 
 ## Related Issues/PRs
 
