@@ -170,6 +170,12 @@
       (is (= :exited (:outcome result)))
       (is (= {"MINIFORGE_RUN_TEST" "one" "MINIFORGE_RUN_COUNT" "2"} (printed-env (:out result)))))))
 
+(deftest ^{:stratum 2} test-a-held-command-runs-in-the-given-environment
+  (testing "given :env and :record! → the command has that map, beside what the shell that held it adds"
+    (let [result (run-in-tmp ["/usr/bin/env" "-0"] {:env {"MINIFORGE_RUN_TEST" "one"} :record! (constantly true)})]
+      (is (= :exited (:outcome result)))
+      (is (= {"MINIFORGE_RUN_TEST" "one"} (dissoc (printed-env (:out result)) "PWD" "SHLVL" "OLDPWD" "_"))))))
+
 (deftest ^{:stratum 2} test-a-command-reading-stdin-sees-end-of-file
   (testing "given a command that reads its input → it ends instead of waiting out the deadline"
     (let [result (run-in-tmp ["cat"] {})]

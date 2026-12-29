@@ -29,12 +29,18 @@
    to read the declaration from, the check is skipped with a warning: the
    gate never guesses, and never reads the declaration from the worktree.
    The :lint gate denies instead when a git read gave no answer (see
-   `ai.miniforge.gate.lint`)."
+   `ai.miniforge.gate.lint`).
+
+   A linter can rewrite the files it is given, so it is given only changed
+   paths that name a regular, singly linked file at that very path, as a
+   formatter is (see lint.path-check); the gate names those it leaves out,
+   and denies with them when the lint is required."
   (:require [ai.miniforge.gate.git-change :as git-change]
             [ai.miniforge.gate.lint.base :as lint-base]
             [ai.miniforge.gate.lint.command :as command]
             [ai.miniforge.gate.lint.declaration :as declaration]
             [ai.miniforge.gate.lint.finding :as finding]
+            [ai.miniforge.gate.lint.path-check :as path-check]
             [ai.miniforge.gate.messages :as messages]
             [clojure.string :as str]))
 
@@ -74,19 +80,49 @@
                                                           :errors (pr-str errors)})}
                  (= :unreadable status) (assoc :check/from-failed-read true))]}))
 
+(defn- ^{:stratum 0} left-out-entry
+  "The entry naming the changed paths that a linter of the changed files
+   in DECL covers but was not given (CHANGES, see `checked-changes`): an
+   error when DECL requires the lint, else a warning; nil when there are
+   none. A linter of the whole repository checks them either way."
+  [{:keys [linters required?]} {:keys [changed in-place]}]
+  (let [file-linters (remove declaration/repository-linter? linters)
+        message-key  (if required? :lint/required-left-out :lint/left-out)]
+    (path-check/left-out-entry :lint-left-out message-key file-linters changed in-place)))
+
+(defn- ^{:stratum 0} checked-changes
+  "The paths the checkout changed and deleted against BASE (only NAMED
+   among them, when given), and the ones of each a linter may be given:
+   {:changed :deleted :in-place :absent}. Only a linter of the whole
+   repository among LINTERS is given deleted paths. Nil when git cannot
+   list them or they cannot be checked."
+  [ctx base linters named]
+  (let [only-named #(if (and % named) (filterv #{named} %) %)
+        deleted    (only-named (declaration/deleted-paths ctx base))
+        changed    (when deleted (only-named (declaration/changed-paths ctx base)))
+        givable    (when (some declaration/repository-linter? linters) deleted)
+        in-place   (when changed (path-check/in-place ctx changed))
+        absent     (when in-place (path-check/absent ctx givable))]
+    (when absent
+      {:changed changed :deleted deleted :in-place in-place :absent absent})))
+
 (defn- ^{:stratum 0} linter-entries
-  "LINTER run over the changed PATHS it names, and for a linter of the
-   whole repository the DELETED paths it names too: nil when it names none
-   of them or passed, else its gate errors (`lint-base/outcome`), or a
-   warning when the base tree (EXPORT, a delay) already reports all its
-   findings, or for a linter of the whole repository, its one entry
-   (`lint-base/repository-outcome`)."
-  [ctx base export paths deleted linter]
-  (let [repository? (= :repository (get linter :scope))
-        files       (declaration/linter-paths linter (cond-> paths repository? (into deleted)))
-        run         (when (seq files) (command/run-linter ctx linter files))]
+  "LINTER run over the paths of CHANGES (`checked-changes`) it is given:
+   the changed ones it names, and for a linter of the whole repository the
+   deleted ones too. Nil when it does not run or passed, else its gate
+   errors (`lint-base/outcome`), or a warning when the base tree (EXPORT,
+   a delay) already reports all its findings, or for a linter of the
+   whole repository, its one entry (`lint-base/repository-outcome`). A
+   linter of the changed files runs when it is given a path; one of the
+   whole repository when it names a changed or deleted path, given or not,
+   since the paths only decide that it runs."
+  [ctx base export {:keys [changed deleted in-place absent]} linter]
+  (let [repo? (declaration/repository-linter? linter)
+        files (declaration/linter-paths linter (cond-> in-place repo? (into absent)))
+        runs? (seq (if repo? (declaration/linter-paths linter (into changed deleted)) files))
+        run   (when runs? (command/run-linter ctx linter files))]
     (when (and run (not (finding/passed? run)))
-      (if repository?
+      (if repo?
         [(lint-base/repository-outcome ctx base export linter files run)]
         (lint-base/outcome ctx base export linter files run)))))
 
@@ -95,22 +131,24 @@
 (defn- ^{:stratum 1} declared-result
   "Every linter DECL declares, run over the files changed against BASE,
    and a linter of the whole repository over the files deleted too (only
-   NAMED among them, when given). All of them run, so one denial
-   carries every failing linter's findings, and, when DECL is required,
-   the files no linter covers. Findings the base already reports are
-   warnings. When git cannot list the changed files, the declared check
-   cannot run: denied."
-  [ctx base {:keys [linters] :as decl} named]
-  (let [only-named  #(if (and % named) (filterv #{named} %) %)
-        deleted     (declaration/deleted-paths ctx base)
-        paths       (when deleted (only-named (declaration/changed-paths ctx base)))
-        gone        (when paths (only-named deleted))
-        entries     (lint-base/with-base-tree ctx base #(into [] (mapcat (partial linter-entries ctx base % paths gone)) linters))
+   NAMED among them, when given; see `checked-changes`). All of them run,
+   so one denial carries every failing linter's findings, and, when DECL
+   is required, the files no linter covers or could be given. Findings the
+   base already reports are warnings, as are, when DECL is not required,
+   the files left out. When git cannot list the changed files, or they
+   cannot be checked, the declared check cannot run: denied."
+  [ctx base {:keys [linters required?] :as decl} named]
+  (let [changes     (checked-changes ctx base linters named)
+        entries     (lint-base/with-base-tree ctx base #(into [] (mapcat (partial linter-entries ctx base % changes)) linters))
         lint-errors (into [] (remove lint-base/base-finding?) entries)
-        warnings    (filterv lint-base/base-finding? entries)
-        uncovered   (uncovered-error decl paths)
-        errors      (if paths
-                      (cond-> lint-errors uncovered (conj uncovered))
+        uncovered   (uncovered-error decl (get changes :changed))
+        left-out    (left-out-entry decl changes)
+        warnings    (cond-> (filterv lint-base/base-finding? entries)
+                      (and left-out (not required?)) (conj left-out))
+        errors      (if changes
+                      (cond-> lint-errors
+                        uncovered                (conj uncovered)
+                        (and left-out required?) (conj left-out))
                       [{:type    :lint-unlisted-changes
                         :message (messages/t :lint/no-changes)
                         :check/from-failed-read true}])]

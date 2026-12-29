@@ -178,7 +178,7 @@ The limits that do apply live in shipped resources:
 3. A governed run's time limit: 6 hours, `:governed-time-limit-seconds`
    in `components/workflow/resources/config/workflow/runner/defaults.edn`.
    The run and its capsule stop at it, and the DAG task runs it starts
-   stop no later.
+   stop at it too.
    `:max-total-time-seconds` in a workflow's `:workflow/config` sets it for
    that workflow, and `mf run --max-time` for one run: seconds, or minutes
    or hours with `m` or `h`, such as `90m`. The flag wins. A local run has
@@ -219,18 +219,23 @@ commit, so an edit in the task's worktree does not change them.
 
 - Each `:command` runs from the repository root, with the changed files whose extension the entry lists appended.
   `:timeout-ms` (default 5 minutes) and `:max-runs` (default 3) are optional. A linter that checks the whole
-  repository sets `:scope :repository`: the changed and deleted paths only decide that it runs. A formatter has no
-  `:scope`.
+  repository sets `:scope :repository`: the changed and deleted paths only decide that it runs, and it is given those
+  that pass the check below, possibly none. A formatter has no `:scope`.
+- A command can rewrite the files it is given, so neither gate gives one a changed path that is not a regular file, is a
+  symbolic link, passes through one, or has more than one hard link, nor one whose name is not UTF-8, holds U+FFFD, or
+  would not reach the command unchanged (a non-ASCII name under a POSIX locale). A `:scope :repository` linter is given
+  a deleted path only while nothing is there and no directory on its way is a link; what it reads beyond the paths it
+  is given is up to its command. A warning names the changed paths that a formatter, or a linter without
+  `:scope :repository`, covers but was not given; with `:lint/required? true`, those a linter covers deny the change
+  instead. When this check cannot run where the checkout is, the gate denies.
 - A command that cannot start where the checkout is, reaches its deadline on every run, or is ended by a signal (an
   out-of-memory kill, say) found nothing wrong with the change. When the implementer's turn succeeded and every gate
   that denied the change did so only for such commands,
   the run ends instead of returning the change to the implementer. Otherwise the implementer gets the other findings,
   without these. Declare only tools the run's environment has.
 - The `:format` gate runs the formatters in the order they are declared, before the `:lint` gate. Each rewrites its
-  files in place, and the phase's commit keeps what it wrote. A formatter is not given a changed path that is a
-  symbolic link, passes through one, or is a file with more than one hard link, nor one whose name is not UTF-8 or
-  holds U+FFFD. A formatter that exits nonzero denies the phase with its output. One stopped for writing more output
-  than the run keeps counts as one that reached its deadline.
+  files in place, and the phase's commit keeps what it wrote. A formatter that exits nonzero denies the phase with its
+  output. One stopped for writing more output than the run keeps counts as one that reached its deadline.
 - The `:lint` gate denies the phase when a linter exits nonzero, with its output, unless the task's base commit already
   fails the same way. A failing linter runs again on the base's copy of the files; when that run reports everything
   the change's run did (for a `:scope :repository` linter, prints each of its lines), the failure is a warning
