@@ -91,35 +91,42 @@
           (runtime "rm" "-f" "-t" "0" capsule sidecar))))))
 
 (deftest ^{:stratum 2 :integration true} test-a-gateway-launch-whose-attach-fails-leaves-nothing
-  (if-not (= "1" (System/getenv "MINIFORGE_LIVE_GATEWAY"))
-    (println "SKIP test-a-gateway-launch-whose-attach-fails-leaves-nothing: set MINIFORGE_LIVE_GATEWAY=1;"
-             "it builds the task and gateway images when they are absent")
-    (let [task-id (str (random-uuid))
-          attempt (str (random-uuid))
-          capsule (oci-ctr/container-name-for task-id attempt)
-          sidecar (gateway/sidecar-name-for capsule)
-          net     (network/network-name-for capsule)
-          ex      (assoc (oci-cli/create-oci-cli-executor {:runtime-kind :podman :image (images/image :minimal)})
-                         :session-root nil)
-          create  oci-ctr/create-container
-          created (atom nil)]
-      (try
-        (with-redefs [oci-ctr/new-attempt      (constantly attempt)
-                      oci-ctr/create-container (fn [& args] (reset! created (apply create args)))
-                      network/connect!         (constantly (result/err :egress/network-attach-failed "refused by the test"))]
-          (let [r (proto/acquire-environment! ex task-id launch)]
-            (testing "given a live Podman → the launch passes its live facts and fails at the attach, or is unqualified"
-              (is (contains? #{:egress/network-attach-failed :egress/runtime-unqualified} (get-in r [:error :code]))
-                  (pr-str (select-keys (:error r) [:code :message :data])))
-              (when (= :egress/network-attach-failed (get-in r [:error :code]))
-                (is (result/ok? @created) "the capsule was created before the attach failed")))
-            (testing "given a failed attach after the create → no capsule, sidecar, network or record is left"
-              (is (not (exists? "container" capsule)))
-              (is (not (exists? "container" sidecar)))
-              (is (not (exists? "network" net)))
-              (is (empty? @(:gateways ex))))
-            (testing "given the failed acquire → its result holds no credential value"
-              (is (not (str/includes? (pr-str r) fake-key))))))
-        (finally
-          (runtime "rm" "-f" "-t" "0" capsule sidecar)
-          (runtime "network" "rm" net))))))
+  (let [qualified (delay (network/check-isolated podman (network/runtime-facts podman)))]
+    (cond
+      (not= "1" (System/getenv "MINIFORGE_LIVE_GATEWAY"))
+      (println "SKIP test-a-gateway-launch-whose-attach-fails-leaves-nothing: set MINIFORGE_LIVE_GATEWAY=1;"
+               "it builds the task and gateway images when they are absent")
+
+      (not (result/ok? @qualified))
+      (println "SKIP test-a-gateway-launch-whose-attach-fails-leaves-nothing: this host's Podman does not qualify"
+               "for isolated networks:" (get-in @qualified [:error :message]))
+
+      :else
+      (let [task-id (str (random-uuid))
+            attempt (str (random-uuid))
+            capsule (oci-ctr/container-name-for task-id attempt)
+            sidecar (gateway/sidecar-name-for capsule)
+            net     (network/network-name-for capsule)
+            ex      (assoc (oci-cli/create-oci-cli-executor {:runtime-kind :podman :image (images/image :minimal)})
+                           :session-root nil)
+            create  oci-ctr/create-container
+            created (atom nil)]
+        (try
+          (with-redefs [oci-ctr/new-attempt      (constantly attempt)
+                        oci-ctr/create-container (fn [& args] (reset! created (apply create args)))
+                        network/connect!         (constantly (result/err :egress/network-attach-failed "refused by the test"))]
+            (let [r (proto/acquire-environment! ex task-id launch)]
+              (testing "given a qualified live Podman → the launch passes its live facts, creates the capsule, then fails at the attach"
+                (is (= :egress/network-attach-failed (get-in r [:error :code]))
+                    (pr-str (select-keys (:error r) [:code :message :data])))
+                (is (result/ok? @created) "the capsule was created before the attach failed"))
+              (testing "given a failed attach after the create → no capsule, sidecar, network or record is left"
+                (is (not (exists? "container" capsule)))
+                (is (not (exists? "container" sidecar)))
+                (is (not (exists? "network" net)))
+                (is (empty? @(:gateways ex))))
+              (testing "given the failed acquire → its result holds no credential value"
+                (is (not (str/includes? (pr-str r) fake-key))))))
+          (finally
+            (runtime "rm" "-f" "-t" "0" capsule sidecar)
+            (runtime "network" "rm" net)))))))
