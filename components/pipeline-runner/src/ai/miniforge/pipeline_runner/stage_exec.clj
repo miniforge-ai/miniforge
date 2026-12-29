@@ -88,16 +88,18 @@
       (not known-family?)  (unknown-family-result stage-def)
       :else                (run-stage stage-def connectors context inputs))))
 
-(defn- ^{:stratum 1} outcome
-  "The typed outcome of a stage result. The number of records a domain rule
-   rejected is kept under :stage.outcome/rejected; a rejection is a record's
-   outcome, not a stage failure."
-  [result rejected]
+(defn ^{:stratum 1} with-outcome
+  "`result` with its typed outcome under :stage/outcome. The number of
+   records a domain rule rejected is kept under :stage.outcome/rejected; a
+   rejection is a record's outcome, not a stage failure."
+  [result]
   (let [kind      (outcome-kind result)
-        artifacts (record-artifacts result)]
-    {:stage.outcome/kind      kind
-     :stage.outcome/rejected  rejected
-     :stage.outcome/artifacts artifacts}))
+        rejected  (rejected-count result)
+        artifacts (record-artifacts result)
+        outcome   {:stage.outcome/kind      kind
+                   :stage.outcome/rejected  rejected
+                   :stage.outcome/artifacts artifacts}]
+    (assoc result :stage/outcome outcome)))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -115,10 +117,9 @@
    missing, throws or returns a malformed answer fails the stage; the
    requests must be plain data, as a plan's stages are."
   [stage-def connectors context inputs]
-  (let [ran    (attempt-stage stage-def connectors context inputs)
-        result (with-spawns stage-def context ran)]
-    ;; Counted before the spawn: one that fails takes the records away.
-    (assoc result :stage/outcome (outcome result (rejected-count ran)))))
+  (->> (attempt-stage stage-def connectors context inputs)
+       (with-spawns stage-def context)
+       with-outcome))
 
 (comment
   (execute-stage {:stage/id (random-uuid) :stage/name "N" :stage/family :normalize

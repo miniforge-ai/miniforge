@@ -16,14 +16,18 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.etl.code-pin-test
-  "The code pin: which file holds a namespace's source, and what the pin of
-   a set of namespaces is."
+  "The code pin: which file holds a namespace's source, how an archive and
+   a registered function are named, and what the pin of them is."
   (:require
    [ai.miniforge.content-hash.interface :as content-hash]
    [ai.miniforge.etl.code-pin :as code-pin]
-   [ai.miniforge.etl.code-pin-sample]
+   [ai.miniforge.etl.code-pin-sample :as sample-ns]
+   [ai.miniforge.etl.recover-fixtures :as fx]
    [clojure.java.io :as io]
-   [clojure.test :refer [deftest is testing]]))
+   [clojure.string :as str]
+   [clojure.test :refer [deftest is testing use-fixtures]])
+  (:import
+   [java.io File]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -43,6 +47,41 @@
   "File endings that no namespace's source has."
   [".no-such-ending"])
 
+(def ^{:stratum 0} ^:private library
+  "The name of an archive, as a library's jar has one."
+  "library.jar")
+
+(def ^{:stratum 0} ^:private missing-library
+  "The name of a classpath entry that is not there."
+  "gone.jar")
+
+(def ^{:stratum 0} ^:private abc
+  "The text that the tests write as an archive's bytes."
+  "abc")
+
+(def ^{:stratum 0} ^:private abc-digest
+  "The SHA-256 digest of the three bytes of `abc`, in hex."
+  "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+
+(def ^{:stratum 0} ^:private sources
+  "The hash of some sources."
+  "the hash of some sources")
+
+(def ^{:stratum 0} ^:private made-by-another
+  "A function that another function made."
+  (constantly []))
+
+(def ^{:stratum 0} ^:private without-a-name
+  "A function at the top of a namespace that the compiler numbers, since no
+   var holds it."
+  (first [(fn [records] records)]))
+
+(def ^{:stratum 0} ^:private typed-at-a-repl
+  "The var of a top-level function whose namespace has no source file, as
+   one typed at a REPL."
+  (binding [*ns* (create-ns 'ai.miniforge.etl.code-pin-no-source)]
+    (eval '(clojure.core/defn kept [records] records))))
+
 (defn- ^{:stratum 0} source-hash [extensions n]
   (#'code-pin/source-hash extensions (the-ns n)))
 
@@ -50,6 +89,11 @@
   (#'code-pin/sources-hash extensions (map the-ns names)))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} registered-functions []
+  (let [known   {:top sample-ns/kept :var #'sample-ns/kept}
+        unknown {:made made-by-another :numbered without-a-name :typed typed-at-a-repl}]
+    (code-pin/registered {:transforms (merge known unknown {:none nil}) :logger identity})))
 
 (deftest ^{:stratum 1} test-a-namespace-is-hashed-from-its-source-file
   (let [endings   @#'code-pin/source-extensions
@@ -70,3 +114,46 @@
       (is (not= (sources-hash endings [sample]) (sources-hash endings [sample clj-kept]))))
     (testing "given namespaces without a source → nil, not the hash of nothing"
       (is (nil? (sources-hash no-such-ending [sample]))))))
+
+(deftest ^{:stratum 1} test-an-archive-is-named-by-its-bytes
+  (let [algorithm @#'code-pin/digest-algorithm
+        jar       (io/file fx/*dir* library)
+        _         (spit jar abc)
+        classpath (str/join File/pathSeparator [(str fx/*dir*) (str jar) (str (io/file fx/*dir* missing-library))])]
+    (testing "given a file → its name, and the digest of its bytes"
+      (is (= [library abc-digest] (#'code-pin/archive algorithm (str jar)))))
+    (testing "given a classpath with a directory, a file and an entry that is not there → the file alone"
+      (is (= [[library abc-digest]] (#'code-pin/archives algorithm classpath))))))
+
+(deftest ^{:stratum 1} test-a-pin-covers-sources-and-archives
+  (let [pin  #'code-pin/pin
+        jars [[library abc-digest]]]
+    (testing "given sources and archives → the hash of the sources, and the hash of the archives"
+      (is (= {:code/sources sources :code/archives (content-hash/content-hash jars)} (pin sources jars))))
+    (testing "given an archive with other bytes → another pin"
+      (is (not= (pin sources jars) (pin sources [[library sources]]))))
+    (testing "given no sources → nil, whatever the archives"
+      (is (nil? (pin nil jars))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-a-registered-function-is-known-by-its-namespaces-source
+  (let [[once again] [(registered-functions) (registered-functions)]
+        known        [(.getName (class sample-ns/kept)) (content-hash/content-hash (slurp (io/resource sample-file)))]]
+    (testing "given a top-level function of a namespace with a source file, and its var → its class and the file's hash, at every read"
+      (is (= {:top known :var known} (select-keys (:transforms once) [:top :var])))
+      (is (= {:top known :var known} (select-keys (:transforms again) [:top :var]))))
+    (doseq [[label k function] [["another function made" :made made-by-another]
+                                ["the compiler numbered" :numbered without-a-name]
+                                ["a namespace without a source file holds" :typed @typed-at-a-repl]]]
+      (testing (str "given a function that " label " → its class, and an identity of that read alone")
+        (is (= (.getName (class function)) (first (get-in once [:transforms k]))))
+        (is (not= (get-in once [:transforms k]) (get-in again [:transforms k])))))
+    (testing "given a keyword that holds nothing → nothing, at every read"
+      (is (contains? (:transforms once) :none))
+      (is (= [nil nil] (map #(get-in % [:transforms :none]) [once again]))))
+    (testing "given a registry the context does not have, and a key that is no registry → an empty registry, and the key left out"
+      (is (= {} (:spawn-fns once)))
+      (is (= #{:transforms :spawn-fns} (set (keys once)))))))
+
+(use-fixtures :each fx/in-temp-dir)

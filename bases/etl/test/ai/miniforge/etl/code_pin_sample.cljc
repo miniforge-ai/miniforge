@@ -18,5 +18,12 @@
 (ns ai.miniforge.etl.code-pin-sample
   "A namespace kept in a .cljc file, for the tests of the code pin.")
 
+;------------------------------------------------------------------------------ Layer 0
+
+(defn ^{:stratum 0} kept
+  "A top-level function, for a run to register as a transform."
+  [records _config]
+  records)
+
 (comment
-  (ns-name *ns*))
+  (kept [1] {}))

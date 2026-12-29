@@ -145,19 +145,25 @@
    :git/stderr       (:err git-result)})
 
 (defn ^{:stratum 0} config-refusal-anomaly
-  "Anomaly: a merge step outside `merge-git/hook-free-steps` did not run,
-   because the config sets hook keys or git could not list it
+  "Anomaly: a merge step outside `merge-git/program-free-steps` did not run,
+   because the repository's own config sets hook keys, or program keys
+   (:merge/reason :config-programs), or git could not list it
    (`merge-git/config-refusal`). Nil when GIT-RESULT is no such refusal."
   [task-id git-result]
-  (when-let [{:keys [step hook-keys]} (:config-refusal git-result)]
-    {:anomaly/category :anomalies/dag-multi-parent-merge-failed
-     :anomaly/message  (if (seq hook-keys)
-                         (messages/t :dag.merge/config-hooks {:step step :keys (str/join ", " hook-keys)})
-                         (messages/t :dag.merge/config-unchecked {:step step}))
-     :task/id          task-id
-     :merge/reason     :config-hooks
-     :merge/hook-keys  (vec hook-keys)
-     :git/stderr       (:err git-result)}))
+  (when-let [{:keys [step hook-keys program-keys]} (:config-refusal git-result)]
+    (cond-> {:anomaly/category :anomalies/dag-multi-parent-merge-failed
+             :anomaly/message  (cond
+                                 (seq hook-keys)
+                                 (messages/t :dag.merge/config-hooks {:step step :keys (str/join ", " hook-keys)})
+                                 (seq program-keys)
+                                 (messages/t :dag.merge/config-programs {:step step :keys (str/join ", " program-keys)})
+                                 :else
+                                 (messages/t :dag.merge/config-unchecked {:step step}))
+             :task/id          task-id
+             :merge/reason     (if (seq program-keys) :config-programs :config-hooks)
+             :merge/hook-keys  (vec hook-keys)
+             :git/stderr       (:err git-result)}
+      (seq program-keys) (assoc :merge/program-keys (vec program-keys)))))
 
 (defn ^{:stratum 0} ref-write-failed-anomaly
   "Anomaly: merge succeeded but `git update-ref` for the namespaced

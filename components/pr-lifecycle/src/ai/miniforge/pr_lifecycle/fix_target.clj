@@ -89,7 +89,9 @@
   "The message key and params that say why `rules` refuse `address`,
    which `listing`'s url rules make of the PR repository's `url` for
    `direction` :fetch or :push, or nil: an address, or a user or host of
-   it (`fix-target-url/url-parts`), that starts with -, a transport other
+   it (`fix-target-url/url-parts`), that starts with -, a user in an https
+   address or a password in any, empty or not (https credentials come from
+   a credential helper on the allowlist), a transport other
    than the rules' (or file, on the operator's protocol.file.allow), a port other than the
    one the rules give the transport, no host (`fix-target-url/url-parts`),
    an address with no /, another repository or none it can name, or an
@@ -104,6 +106,8 @@
     (cond
       (some #(some-> ^String % (str/starts-with? "-")) [address user host])
       [:fix/target-option {}]
+      (or (and (= "https" scheme) (contains? parts :user)) (contains? parts :password))
+      [:fix/target-userinfo {}]
       (not (or (contains? schemes scheme) (and (= "file" scheme) (file-allowed? listing))))
       [:fix/target-scheme {:scheme scheme}]
       (and port (not= port (get schemes scheme)))
