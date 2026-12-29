@@ -330,7 +330,8 @@
    the :topology (`gateway-topology/topology`'s data), the :resolved
    gateway (`gateway/resolve-gateway`'s data), the run's :token, the
    gateway's :program-files, and :image-wait-ms, the longest the image
-   build may hold the acquisition (`gateway-image/ensure-image!`). The
+   build may hold the acquisition (`gateway-image/ensure-image!`); a build
+   it starts runs at most the resolved gateway's :build-timeout-ms. The
    image, the program directory and the gate come first, before any
    network or container exists.
 
@@ -344,7 +345,7 @@
    step the interrupt ended, which leaves the flag set, is still removed."
   [descriptor {:keys [attempt container-name topology resolved token program-files image-wait-ms] :as launch}]
   (let [sidecar (gateway/sidecar-name-for container-name)
-        image   (gateway-image/ensure-image! descriptor image-wait-ms)
+        image   (gateway-image/ensure-image! descriptor image-wait-ms (:build-timeout-ms resolved))
         id      (get-in image [:data :image])
         staged  (when id (stage-program! program-files (gateway/gateway-config resolved) attempt))
         dir     (get-in staged [:data :dir])

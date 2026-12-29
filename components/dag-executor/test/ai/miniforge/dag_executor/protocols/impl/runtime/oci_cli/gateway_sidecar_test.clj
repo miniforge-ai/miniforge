@@ -61,6 +61,7 @@
    :declaration {:credential-env "ANTHROPIC_API_KEY" :token-env "ANTHROPIC_AUTH_TOKEN"
                  :base-url-env "ANTHROPIC_BASE_URL" :upstream "https://api.anthropic.com"}
    :upstream    "https://api.anthropic.com"
+   :build-timeout-ms 900000
    :value       (constantly "sk-ant-api03-FAKE-TEST-VALUE-notarealkey0notarealkey0")})
 
 (def ^{:stratum 0} evidence-line {:route "POST /v1/messages" :status 200 :reason nil :ms 12})
@@ -197,7 +198,7 @@
   [rt f]
   (with-redefs [process/run-runtime-timed         (:timed rt)
                 process/run-runtime-process-timed (:process rt)
-                gateway-image/ensure-image!       (fn [_d _wait] (result/ok {:image image-id :built? false}))]
+                gateway-image/ensure-image!       (fn [_d _wait _build] (result/ok {:image image-id :built? false}))]
     (f)))
 
 (deftest ^{:stratum 1} test-the-program-directory-holds-the-files-and-config-readable-by-all
@@ -419,12 +420,25 @@
   (let [rt (fake-runtime {})]
     (with-redefs [process/run-runtime-timed         (:timed rt)
                   process/run-runtime-process-timed (:process rt)
-                  gateway-image/ensure-image!       (fn [_d _wait] (result/err :egress/gateway-image-building "FAKE" {}))]
+                  gateway-image/ensure-image!       (fn [_d _wait _build] (result/err :egress/gateway-image-building "FAKE" {}))]
       (is (= :egress/gateway-image-building (get-in (sidecar/start! podman (launch)) [:error :code]))))
     (with-runtime rt #(is (= :security-policy-violation
                              (get-in (sidecar/start! podman (assoc (launch) :token (subs image-id 7 50))) [:error :code]))
                           "a token the gate finds in the argv"))
     (is (empty? @(:calls rt)) "no runtime command ran")))
+
+(deftest ^{:stratum 2} test-start-gives-the-image-build-the-resolved-gateways-ceiling
+  (testing "given a resolved gateway whose :build-timeout-ms is 1800000 → the image build is given 1800000"
+    (let [seen (atom [])
+          rt   (fake-runtime {})]
+      (with-redefs [process/run-runtime-timed         (:timed rt)
+                    process/run-runtime-process-timed (:process rt)
+                    gateway-image/ensure-image!       (fn [_d wait build]
+                                                        (swap! seen conj [wait build])
+                                                        (result/err :egress/gateway-image-building "FAKE" {}))]
+        (sidecar/start! podman (assoc-in (launch) [:resolved :build-timeout-ms] 1800000)))
+      (is (= [[1000 1800000]] @seen) "the acquisition's wait and the declared ceiling")
+      (is (empty? @(:calls rt)) "no runtime command ran"))))
 
 (deftest ^{:stratum 2} test-a-gate-refusal-keeps-the-refusal-when-its-directory-cannot-be-removed
   (let [rt     (fake-runtime {})

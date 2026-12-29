@@ -46,7 +46,8 @@ same name from another acquisition stays.
 1. `oci-cli/gateway_sidecar.clj`, new:
    1. `start!` takes the ownership id, the capsule's name, the topology, the resolved gateway, the token, the
       program's classpath files and the longest wait for the image build. In order:
-      1. `gateway-image/ensure-image!`.
+      1. `gateway-image/ensure-image!`, with the resolved gateway's `:build-timeout-ms`, the longest a build it
+         starts may run.
       2. `stage-program!`.
       3. `gateway-gate/check-sidecar` on the argv `gateway/sidecar-run-args` builds. A refusal deletes the program
          directory and runs no runtime command; a deletion that fails goes under the refusal's `:cleanup` and into its
@@ -141,7 +142,8 @@ same name from another acquisition stays.
       is set, and the flag is set again afterwards. A removal that fails after a failed start is reported under
       `:cleanup` and in the message, with the record under `:release-record` and no secret in the failure. A throw
       while the program directory is filled removes it.
-   5. A refused image, or a token the gate finds in the argv, runs no runtime command. A gate refusal whose program
+   5. A refused image, or a token the gate finds in the argv, runs no runtime command. The image build is given
+      the resolved gateway's `:build-timeout-ms`. A gate refusal whose program
       directory cannot be deleted returns the refusal, not a throw, with the failed removal under `:cleanup` and in
       its message and the record under `:release-record`, and still runs no runtime command.
    6. A record with another ownership id, or with one that starts this one's, removes nothing, keeps the

@@ -1756,9 +1756,10 @@ PR. Paths are under `components/dag-executor/src/ai/miniforge/dag_executor/` unl
   alone with `--iidfile`, for at most the ceiling it is given (`resolve-gateway`'s `:build-timeout-ms`: the
   declaration's, else `default-build-timeout-ms`, 15 minutes, in `gateway.clj`), and keeps the id the build wrote,
   per runtime kind, executable and Dockerfile sha256, reusing
-  it only while `image inspect` finds that id. `start!` (`oci_cli/gateway_sidecar.clj`) calls it and runs the image as
-  a sidecar (§5.8.9 steps 1 to 3): it stages the program directory once `dir-trust/check-made-dir`
-  (`oci_cli/dir_trust.clj`) passes it and its real path's parents, gates the `run` argv, creates the networks, runs
+  it only while `image inspect` finds that id. `start!` (`oci_cli/gateway_sidecar.clj`) calls it with the resolved
+  gateway's `:build-timeout-ms` and runs the image as a sidecar (§5.8.9 steps 1 to 3): it stages the program
+  directory once `dir-trust/check-made-dir` (`oci_cli/dir_trust.clj`) passes it and its real path's parents, gates
+  the `run` argv, creates the networks, runs
   the sidecar with the acquisition's ownership label, delivers the secret on its stdin and waits for the ready line,
   then for the runtime to report the sidecar running.
   `release!` reads the sidecar's evidence lines, then removes it, the networks that carry the label and the program
