@@ -126,7 +126,7 @@
     (close [_ _handle] {:connector/status :closed})
     conn/SourceConnector
     (discover [_ _handle _opts] {:schemas []})
-    (extract [_ _handle _schema-name _opts] (called :extract) extracted)
+    (extract [_ _handle _schema-name _opts] (or (called :extract) extracted))
     (checkpoint [_ _handle _connector-id _cursor-state] {})))
 
 (defn- ^{:stratum 1} sink
@@ -168,7 +168,8 @@
 (defn ^{:stratum 2} run-on
   "Run the pipeline with `owned` as its journal, nil for none. Each call to
    a connector or transform is added to atom `calls`. `during` maps a call,
-   :extract, :split or :publish, to a function that runs during it.
+   :extract, :split or :publish, to a function that runs during it; what
+   one for :extract or :split answers, unless nil, is what the call gives.
    `configs` adds to the stages' configs, by stage name, and `context` to
    the run's context."
   ([owned calls during] (run-on owned calls during {} {}))

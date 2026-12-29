@@ -33,11 +33,17 @@ No caller passes `:pipeline-run/owned` yet; `etl run` will, in a later PR of #24
 
 1. New namespace `pipeline-runner.journal`:
    1. `start!` records that an attempt at a stage starts. It also records whether the stage may run again when nobody
-      knows how the attempt ended: any stage but a publish stage may, and a publish stage may when its config has
-      `:publish/repeatable? true` or when it writes its whole target each time.
+      knows how the attempt ended. Any stage but a publish stage may. A publish stage may when its config has
+      `:publish/repeatable? true`, or when a repeat replaces what the attempt wrote: the stage hands its sink a
+      `:publish-mode` other than `:append`, which the runner takes to write the sink's whole target. A sink whose
+      every publish writes an output of its own is left out: `:pipeline-output` writes under a new run id each
+      time it connects, unless its config names one, so a repeat could leave two outputs. A stage on such a sink
+      repeats only when its config says so.
    2. `record!` stores the stage's result and ends the attempt. The store refuses a result that does not read back
       from EDN as it was, such as a record that holds an object. The stage then fails as `:not-storable`, without
-      its records, and that is what the journal and the run go on with.
+      its records, and that is what the journal and the run go on with. When the pipeline declares a record id,
+      the ids of those records stay on the result, under `:stage/read-ids`, as they do when a spawn fails. The
+      run's record outcomes then name each of them as failed. `record!` takes the run's context for that.
    3. `run-identity` gives the id and creation time of the owned run's execution. The pipeline run takes both, so
       every process that goes on with it reports the same run.
 2. `scheduler/step!` asks the journal before the stage starts and after it ended. If either write fails, the
@@ -54,8 +60,8 @@ No caller passes `:pipeline-run/owned` yet; `etl run` will, in a later PR of #24
 
 ## Testing Plan
 
-1. `journal-integration-test`, six tests. They are in `projects/data-foundry/test` because a journalled run waits
-   for the disk: they take 63 to 751 ms each on the JVM.
+1. `journal-integration-test`, seven tests. They are in `projects/data-foundry/test` because a journalled run waits
+   for the disk: they take 58 to 777 ms each on the JVM.
    1. A run with a journal has the outcomes of one without, and the store has every stage completed.
    2. The run has the id and creation time of its execution in the store.
    3. Each attempt says whether it may repeat, for a publish stage that adds, one whose config allows a repeat, and
@@ -63,10 +69,17 @@ No caller passes `:pipeline-run/owned` yet; `etl run` will, in a later PR of #24
    4. When another process takes the run before its first stage, during a transform or during a publish, no stage
       starts after that, the run fails with the `:conflict` anomaly, and the deliveries made so far are reported.
    5. A run that is cancelled, and lost before its journal says so, ends failed.
-   6. A stage whose record holds an object fails as not storable, the next stage is skipped, and the journal holds.
-2. `progress-test` gains one test: a run whose progress is halted ends failed, and none of its stages starts.
-3. The component's other tests are unchanged. With the new ones, 154 tests and 814 assertions pass on the JVM.
-4. I broke the new code in 39 places, one at a time, and ran both sets of tests on each. All 39 fail a test.
+   6. A stage whose record holds an object fails as not storable and keeps the record's id, the next stage is
+      skipped, and the journal holds.
+   7. A record that cannot be stored still has an outcome. One that an ingest read and one that a transform made
+      are each reported as failed.
+2. `journal-test`, one test in the component, of which stages may repeat: a stage that publishes nothing, a
+   publish stage that appends, one with another mode, one on a sink that writes an output of its own, and one
+   whose config allows a repeat.
+3. `progress-test` gains one test: a run whose progress is halted ends failed, and none of its stages starts.
+4. The component's other tests are unchanged. With the new ones, 156 tests and 822 assertions pass on the JVM.
+5. I broke the new code in 46 places, one at a time, and ran both sets of tests on each. 45 fail a test. The
+   other one, a halted run that goes on, keeps the tests from ending.
 
 Not covered here: going on with a journalled run in another process, and a disk that fails or fills while the
 journal writes. The first is the next PR. The store's own tests cover what it returns when a write fails.
