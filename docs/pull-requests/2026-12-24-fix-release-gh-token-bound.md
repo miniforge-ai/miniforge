@@ -583,7 +583,10 @@ Copilot's review of f90b0e44cc:
    `timeouts.edn` (`pr-lookup/this-creation?`). A PR into the release's
    base counts as before. When the lookup lists only an older PR into
    another base, the probe gives no answer: the creation stays pending
-   and the release fails as `:pr-unresolved`.
+   and the release fails as `:pr-unresolved`. The record's `:effect/at`
+   reads back from the effect store as an Instant, and createdAt is
+   parsed without a catch (`DateTimeFormatter/parseUnresolved`); text
+   that is not an ISO-8601 UTC time does not count.
 2. Thread 5085210875: `sandbox/pr-base!` runs within the caller's
    positive `:timeout-ms`, or `:release-executor/default-timeout-ms`.
 3. Thread 5085210928: the test fake's `gh pr list` filters by `--base`
@@ -624,7 +627,7 @@ of the five keys once.
 
 ### Size
 
-`bb pr-budget` counts 3268 reportable lines against main aa66e49aef,
+`bb pr-budget` counts 3316 reportable lines against main aa66e49aef,
 over its 600 line limit. The PR counted 529 before the reviews of
 50d28a1ed9 and e5dee03706, 890 before the review of 3f45be3abd, 1518
 before the merge with main 4cd53933f7, and 1757 before the review of
@@ -652,11 +655,12 @@ most of them tests. The review of 67b7a64dcb adds 415, 305 of them in
 tests, and the merge with main aa66e49aef adds none. The review of
 4889f12663 adds 110: 30 in source, the opened PR's repository check
 and the lookup into every base, and 80 in tests. The review of
-f90b0e44cc adds 170: the creation-time check on the lookup into every
+f90b0e44cc adds 218: the creation-time check on the lookup into every
 base, its margin in `timeouts.edn`, the bound on the sandbox base read,
-and tests and the test fake's base filter.
+and tests and the test fake's base filter, then 48 for the parse
+without a catch and a crash-matrix row through the effect store.
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 2497 lines fix review findings, the last 170 two lookup checks and tests; 230 from main.
+MINIFORGE_PR_BUDGET_OVERRIDE: 2545 lines fix review findings, the last 218 two lookup checks and tests; 230 from main.
 
 ## Testing Plan
 
@@ -1282,7 +1286,17 @@ returning what was read, 2. The new and changed release tests take
 warnings; cljfmt reports every changed file formatted; `bb
 lint:stratum-files` passes on the changed files.
 
-For the review of f90b0e44cc, on the working tree of e280dc8978: the
+For the review of f90b0e44cc, on the working tree of 5325c4ec3d before
+its last two pr-lookup rows: the same 42 namespaces ran 477 tests and
+2238 assertions, with 0 failures and 0 errors, the crash-matrix row
+through the effect store included. With those rows, `pr-lookup-test`,
+`crash-matrix-test` and `recorded-pr-base-test` ran 23 tests and 189
+assertions, 0 failures. The parse mutants were caught and restored: a
+parse that stops early taken, 1 failure; no check of a failed parse, 1
+error; the fraction of a second dropped, 1. The probe passing the PR's
+own base was caught by the crash-matrix row as well, 6 failures.
+
+Before that, on the working tree of e280dc8978: the
 same 42 namespaces ran 476 tests and 2229 assertions, with 0 failures
 and 0 errors. All six mutants were caught and restored: the margin
 ignored, 8 failures; a PR into any base taken, 8; the probe passing
