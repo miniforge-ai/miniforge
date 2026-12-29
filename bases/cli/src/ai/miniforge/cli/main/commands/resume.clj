@@ -552,13 +552,13 @@
             completed-phases (:completed-phases reconstructed)
             _ (when-not quiet
                 (display/print-info
-                  (messages/t :resume/completed-phases
-                              {:phases (if (seq completed-phases)
-                                         (str/join ", " (map phase-label completed-phases))
-                                         (messages/t :resume/completed-phases-none))}))
+                 (messages/t :resume/completed-phases
+                             {:phases (if (seq completed-phases)
+                                        (str/join ", " (map phase-label completed-phases))
+                                        (messages/t :resume/completed-phases-none))}))
                 (display/print-info
-                  (messages/t :resume/events-found
-                              {:count (:event-count reconstructed)})))
+                 (messages/t :resume/events-found
+                             {:count (:event-count reconstructed)})))
 
             ;; From the run as recorded: a rewind drops the snapshot, which
             ;; names the workflow when no spec was recorded.
@@ -607,16 +607,16 @@
             _ (when-not quiet
                 (if (= (str resume-run-id) (str (:execution/id restored-snapshot)))
                   (display/print-info
-                    (messages/t :resume/restored-workflow-id
-                                {:workflow-id resume-run-id}))
+                   (messages/t :resume/restored-workflow-id
+                               {:workflow-id resume-run-id}))
                   (display/print-info
-                    (messages/t :resume/new-workflow-id
-                                {:workflow-id resume-run-id})))
+                   (messages/t :resume/new-workflow-id
+                               {:workflow-id resume-run-id})))
                 (when (seq remaining-pipeline)
                   (display/print-info
-                    (messages/t :resume/resuming-from-phase
-                                {:phase (phase-label start-phase)
-                                 :count (- (count full-pipeline) (count (:skipping facts)))}))))
+                   (messages/t :resume/resuming-from-phase
+                               {:phase (phase-label start-phase)
+                                :count (- (count full-pipeline) (count (:skipping facts)))}))))
 
             ;; Runtime wiring (CLI concern — stays here)
             event-stream (es/create-event-stream)
@@ -691,28 +691,28 @@
                                                             (messages/t :resume/phase-starting
                                                                         {:phase (get-in interceptor [:config :phase])}))))
                                        :on-phase-complete (fn [_ctx _interceptor _result] nil)}
-                                      no-pr? (assoc :create-pr? false)))
+                                       no-pr? (assoc :create-pr? false)))
                 final-status (:execution/status result)]
             (when-not (terminal-status? final-status)
               ;; Non-terminal status means run-pipeline returned without
               ;; advancing the FSM to a terminal state; throw so callers
               ;; get a non-zero exit and can detect the resume failure.
               (response/throw-anomaly!
-                :anomalies.workflow/resume-non-terminal
-                (messages/t :resume/non-terminal-status
-                            {:status (or final-status (messages/t :resume/status-missing))
-                             :phase (phase-label start-phase)
+               :anomalies.workflow/resume-non-terminal
+               (messages/t :resume/non-terminal-status
+                           {:status (or final-status (messages/t :resume/status-missing))
+                            :phase (phase-label start-phase)
                              ;; Where this attempt's events are: not the
                              ;; resumed run's id when it is a new attempt.
-                             :run-id resume-run-id})
-                {:workflow-id workflow-id
-                 :run-id resume-run-id
-                 :phase start-phase
-                 :status final-status}))
+                            :run-id resume-run-id})
+               {:workflow-id workflow-id
+                :run-id resume-run-id
+                :phase start-phase
+                :status final-status}))
             (when-not quiet
               (display/print-info
-                (messages/t :resume/completed-status
-                            {:status final-status})))
+               (messages/t :resume/completed-status
+                           {:status final-status})))
             result)
           (finally
             (control/release-workflow-control! resume-run-id)))))))

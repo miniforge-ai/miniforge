@@ -74,7 +74,7 @@
    {:pipeline "packs/data-foundry/risk-data/pipelines/fred-risk-data.edn"
     :environment "packs/data-foundry/risk-data/envs/fred-local.edn"
     :factor-count 137
-   :redacted-count 2}])
+    :redacted-count 2}])
 
 (defn- quality-report []
   {:report/pack-id :test

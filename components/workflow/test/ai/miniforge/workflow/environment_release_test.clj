@@ -49,7 +49,7 @@
     (try+
       (with-redefs [dag/release-environment! (partial fail! (Exception. "fixture wrapper" cause))]
         (let [caught (try+ (release! :executor :environment)
-                       (catch Object _ (:throwable &throw-context)))
+                           (catch Object _ (:throwable &throw-context)))
               flagged? (.isInterrupted (Thread/currentThread))]
           (is (identical? cause caught))
           (is (= (instance? InterruptedException cause) flagged?))))

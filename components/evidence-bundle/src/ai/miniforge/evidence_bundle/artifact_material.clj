@@ -27,7 +27,7 @@
   (and (= protection-version (get-in value [:artifact/metadata :evidence/content-protection]))
        (redaction/clean? value)
        (compliance/accurate-declarations? (merge (:artifact/metadata value)
-                                                (select-keys value [:artifact/content])))))
+                                                 (select-keys value [:artifact/content])))))
 
 (defn ^{:stratum 1} prepare [content]
   (let [protected (compliance/prepare {:artifact/content content})]

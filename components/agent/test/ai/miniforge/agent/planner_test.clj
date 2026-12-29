@@ -160,90 +160,90 @@
           (is (= :success (:status result)))
           (is (= "artifact-wins" (get-in result [:output :plan/name]))))))
 
-  (testing "accepts parseable EDN from error stdout"
-    (let [fake-llm-client {:type :fake}
-          stdout-plan {:plan/id (random-uuid)
-                       :plan/name "stdout-plan"
-                       :plan/tasks []}
-          agent (planner/create-planner {:llm-backend fake-llm-client})]
-      (with-redefs [model/resolve-llm-client-for-role
-                    (fn [_role provided] provided)
-                    artifact-session/with-session
-                    (fn [_context body-fn]
-                      {:llm-result (body-fn {:dir "/tmp/fake-session"
-                                             :workdir "/tmp/fake-workdir"
-                                             :mcp-config-path "/tmp/fake-session/mcp-config.json"
-                                             :mcp-allowed-tools []
-                                             :supervision {}
-                                             :pre-session-snapshot {}})
-                       :artifact nil
-                       :worktree-artifacts {}
-                       :context-misses nil
-                       :pre-session-snapshot {}
-                       :session-mode :host})
-                    llm/chat (fn [_client _prompt _opts]
-                               {:status :error
-                                :type "adaptive_timeout"
-                                :message "Adaptive timeout"
-                                :stdout (str "```clojure\n" (pr-str stdout-plan) "\n```")})
-                    llm/success? #(= :success (:status %))
-                    llm/get-content :content
-                    llm/get-error identity]
-        (let [result (core/invoke agent {:llm-backend fake-llm-client}
-                                  {:description "Plan this"})]
-          (is (= :success (:status result)))
-          (is (= "stdout-plan" (get-in result [:output :plan/name])))))))
-
-  (testing "retries once with submission-only prompt when analysis exists but no plan was submitted"
-    (let [fake-llm-client {:type :fake}
-          prompts (atom [])
-          call-count (atom 0)
-          submitted-plan {:plan/id (random-uuid)
-                          :plan/name "retry-plan"
-                          :plan/tasks []}
-          first-response {:status :error
-                          :type "adaptive_timeout"
-                          :message "Adaptive timeout"
-                          :stdout "Sufficient data. Architectural picture is clear.\n\nWriting the plan now."}
-          second-response {:status :success
-                           :content ""}
-          responses (atom [first-response second-response])
-          agent (planner/create-planner {:llm-backend fake-llm-client})]
-      (with-redefs [model/resolve-llm-client-for-role
-                    (fn [_role provided] provided)
-                    artifact-session/with-session
-                    (fn [_context body-fn]
-                      (let [n (swap! call-count inc)
-                            llm-result (body-fn {:dir "/tmp/fake-session"
-                                                 :workdir "/tmp/fake-workdir"
-                                                 :mcp-config-path "/tmp/fake-session/mcp-config.json"
-                                                 :mcp-allowed-tools []
-                                                 :supervision {}
-                                                 :pre-session-snapshot {}})]
-                        {:llm-result llm-result
-                         :artifact (when (= n 2) submitted-plan)
+    (testing "accepts parseable EDN from error stdout"
+      (let [fake-llm-client {:type :fake}
+            stdout-plan {:plan/id (random-uuid)
+                         :plan/name "stdout-plan"
+                         :plan/tasks []}
+            agent (planner/create-planner {:llm-backend fake-llm-client})]
+        (with-redefs [model/resolve-llm-client-for-role
+                      (fn [_role provided] provided)
+                      artifact-session/with-session
+                      (fn [_context body-fn]
+                        {:llm-result (body-fn {:dir "/tmp/fake-session"
+                                               :workdir "/tmp/fake-workdir"
+                                               :mcp-config-path "/tmp/fake-session/mcp-config.json"
+                                               :mcp-allowed-tools []
+                                               :supervision {}
+                                               :pre-session-snapshot {}})
+                         :artifact nil
                          :worktree-artifacts {}
                          :context-misses nil
                          :pre-session-snapshot {}
-                         :session-mode :host}))
-                    llm/chat (fn [_client prompt _opts]
-                               (swap! prompts conj prompt)
-                               (let [response (first @responses)]
-                                 (swap! responses rest)
-                                 response))
-                    llm/success? #(= :success (:status %))
-                    llm/get-content :content
-                    llm/get-error identity]
-        (let [result (core/invoke agent {:llm-backend fake-llm-client}
-                                  {:description "Plan this"})]
-          (is (= :success (:status result)))
-          (is (= "retry-plan" (get-in result [:output :plan/name])))
-          (is (= 2 @call-count))
-          (is (= 2 (count @prompts)))
-          (is (not (str/includes? (first @prompts) "artifact submission MCP tool")))
-          (is (str/includes? (first @prompts) ".miniforge/plan.edn"))
-          (is (str/includes? (second @prompts) "Do NOT explore further"))
-          (is (str/includes? (second @prompts) "Write `.miniforge/plan.edn`"))))))))
+                         :session-mode :host})
+                      llm/chat (fn [_client _prompt _opts]
+                                 {:status :error
+                                  :type "adaptive_timeout"
+                                  :message "Adaptive timeout"
+                                  :stdout (str "```clojure\n" (pr-str stdout-plan) "\n```")})
+                      llm/success? #(= :success (:status %))
+                      llm/get-content :content
+                      llm/get-error identity]
+          (let [result (core/invoke agent {:llm-backend fake-llm-client}
+                                    {:description "Plan this"})]
+            (is (= :success (:status result)))
+            (is (= "stdout-plan" (get-in result [:output :plan/name])))))))
+
+    (testing "retries once with submission-only prompt when analysis exists but no plan was submitted"
+      (let [fake-llm-client {:type :fake}
+            prompts (atom [])
+            call-count (atom 0)
+            submitted-plan {:plan/id (random-uuid)
+                            :plan/name "retry-plan"
+                            :plan/tasks []}
+            first-response {:status :error
+                            :type "adaptive_timeout"
+                            :message "Adaptive timeout"
+                            :stdout "Sufficient data. Architectural picture is clear.\n\nWriting the plan now."}
+            second-response {:status :success
+                             :content ""}
+            responses (atom [first-response second-response])
+            agent (planner/create-planner {:llm-backend fake-llm-client})]
+        (with-redefs [model/resolve-llm-client-for-role
+                      (fn [_role provided] provided)
+                      artifact-session/with-session
+                      (fn [_context body-fn]
+                        (let [n (swap! call-count inc)
+                              llm-result (body-fn {:dir "/tmp/fake-session"
+                                                   :workdir "/tmp/fake-workdir"
+                                                   :mcp-config-path "/tmp/fake-session/mcp-config.json"
+                                                   :mcp-allowed-tools []
+                                                   :supervision {}
+                                                   :pre-session-snapshot {}})]
+                          {:llm-result llm-result
+                           :artifact (when (= n 2) submitted-plan)
+                           :worktree-artifacts {}
+                           :context-misses nil
+                           :pre-session-snapshot {}
+                           :session-mode :host}))
+                      llm/chat (fn [_client prompt _opts]
+                                 (swap! prompts conj prompt)
+                                 (let [response (first @responses)]
+                                   (swap! responses rest)
+                                   response))
+                      llm/success? #(= :success (:status %))
+                      llm/get-content :content
+                      llm/get-error identity]
+          (let [result (core/invoke agent {:llm-backend fake-llm-client}
+                                    {:description "Plan this"})]
+            (is (= :success (:status result)))
+            (is (= "retry-plan" (get-in result [:output :plan/name])))
+            (is (= 2 @call-count))
+            (is (= 2 (count @prompts)))
+            (is (not (str/includes? (first @prompts) "artifact submission MCP tool")))
+            (is (str/includes? (first @prompts) ".miniforge/plan.edn"))
+            (is (str/includes? (second @prompts) "Do NOT explore further"))
+            (is (str/includes? (second @prompts) "Write `.miniforge/plan.edn`"))))))))
 
 (deftest ^{:stratum 0} planner-retry-answer-channel-merges-test
   ;; §7.7.2: the submission retry runs its own session with its own
@@ -1024,7 +1024,7 @@
     (let [body (apply str (repeat 300000 \z))
           pin  (codex-pin-file body)
           r    (assemble-within-budget "do the thing" [pin (big-file 100)]
-                                    "system" "codellama-34b" 0)]
+                                       "system" "codellama-34b" 0)]
       (is (true? (:shed? r)))
       (is (false? (:over-after-shed? r)))
       (is (str/includes? (:user-prompt r) "codex-consider.md"))

@@ -72,7 +72,7 @@
     (into [inventory]
           (for [check expected
                 :let [by-scope (into {} (map (fn [[scope results]]
-                                              [scope (if (get usable scope) (outcome-for results check) :status/unrun)]))
+                                               [scope (if (get usable scope) (outcome-for results check) :status/unrun)]))
                                      expected-results)
                       status (combined-status (vals by-scope))
                       reason ({:status/fail :reason/check-failed :status/unrun :reason/check-unrun} status)]]

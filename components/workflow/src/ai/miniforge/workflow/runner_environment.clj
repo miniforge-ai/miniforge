@@ -318,10 +318,10 @@
    acquisition returns."
   [environment]
   (try+ (boundary/head-sha (:worktree-path environment))
-    (catch Object _
-      (cleanup/after-failure!
-       (:throwable &throw-context)
-       #(boundary/release! (:executor environment) (:environment-id environment))))))
+        (catch Object _
+          (cleanup/after-failure!
+           (:throwable &throw-context)
+           #(boundary/release! (:executor environment) (:environment-id environment))))))
 
 (defn- ^{:stratum 0} release-acquired!
   "Release ENVIRONMENT, and the host worktree a governed capsule holds."
@@ -340,8 +340,8 @@
    returns."
   [event-stream run-id environment]
   (try+ (notifications/warn-open-egress! env-logger event-stream run-id environment)
-    (catch Object _
-      (cleanup/after-failure! (:throwable &throw-context) (partial release-acquired! environment)))))
+        (catch Object _
+          (cleanup/after-failure! (:throwable &throw-context) (partial release-acquired! environment)))))
 
 (defn ^{:stratum 1} refuse-skipped-environment-conflict!
   "Throw an :anomalies/incorrect anomaly when OPTS skip the execution
@@ -601,11 +601,14 @@
                              repo-url (assoc :repo-url repo-url)
                              branch   (assoc :branch branch)
                              repo-path (assoc :repo-path repo-path)
-                             ;; A governed run's deadline: the capsule's
-                             ;; executor gives it the time left at launch,
-                             ;; so it stops itself by then (N11 §2.2). A
-                             ;; worktree has no keep-alive to bound.
-                             (and deadline-ms (= :governed mode))
+                             ;; The run's deadline, when it has one (N11
+                             ;; §2.2). A capsule's executor gives it the
+                             ;; time left at launch, so it stops itself by
+                             ;; then. A local run has one only when its
+                             ;; caller gave it one, as a parent run does
+                             ;; its child, and its worktree executor gets
+                             ;; it too.
+                             deadline-ms
                              (assoc :deadline-ms deadline-ms))]
             (when-let [a (check-executor-for-mode
                           executor mode

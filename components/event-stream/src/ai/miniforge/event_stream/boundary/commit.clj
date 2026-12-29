@@ -28,7 +28,7 @@
 
 (defn- ^{:stratum 1} handle-thrown! [journal event object throwable]
   (let [failure (if (anomaly/any-anomaly? object) object
-                   (model/failure :fault :commit/write-failed event))
+                    (model/failure :fault :commit/write-failed event))
         critical (critical/cause throwable)]
     (fence! journal failure)
     (if critical (critical/propagate! critical) failure)))

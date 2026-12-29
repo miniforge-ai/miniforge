@@ -107,6 +107,21 @@
            (println "📝 Formatting all Markdown files...")
            (run! "markdownlint" "--fix" "."))}
 
+  fmt:clj
+  {:doc  "Format staged Clojure files with cljfmt (.cljfmt.edn) and re-stage them"
+   :requires ([fmt])
+   :task (some-> (fmt/clj-staged) (System/exit))}
+
+  fmt:clj:all
+  {:doc  "Format every tracked Clojure file with cljfmt"
+   :requires ([fmt])
+   :task (some-> (fmt/clj-all :fix) (System/exit))}
+
+  fmt:clj:check
+  {:doc  "Fail when a tracked Clojure file is not cljfmt-formatted (CI)"
+   :requires ([fmt])
+   :task (some-> (fmt/clj-all :check) (System/exit))}
+
   ;; ──────────────────────────────────────────────────────────────────────────
   ;; Commit budget — keep agent commits small + reviewable
   ;; ──────────────────────────────────────────────────────────────────────────
@@ -281,7 +296,7 @@
 
   pre-commit
   {:doc     "Run pre-commit checks (commit budget, structure, lint, format, smoke tests, graalvm). Full test suite runs in CI."
-   :depends [commit-budget poly:check lint:clj lint:stratum fmt:md test:precommit test:graalvm]
+   :depends [commit-budget poly:check lint:clj lint:stratum fmt:clj fmt:md test:precommit test:graalvm]
    :task    (println "\n✅ ALL PRE-COMMIT CHECKS PASSED\n")}
 
   ;; ──────────────────────────────────────────────────────────────────────────

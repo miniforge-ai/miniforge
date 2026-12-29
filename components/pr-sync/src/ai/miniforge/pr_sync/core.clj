@@ -280,8 +280,8 @@
           (let [data (json/parse-string out true)
                 project (get-in data [:data :project])]
             (into {}
-              (keep (partial extract-mr-diff-stats project))
-              iids))))
+                  (keep (partial extract-mr-diff-stats project))
+                  iids))))
       (catch Exception _ {}))))
 
 (defn ^{:stratum 1} error-hint
@@ -510,10 +510,10 @@
               ;; GitLab API sometimes returns MRs outside the requested state.
               ;; Post-filter to ensure we only return what was asked for.
               expected-statuses (case state
-                                 :open   #{:open :draft :merge-ready :changes-requested}
-                                 :closed #{:closed}
-                                 :merged #{:merged}
-                                 :all    nil)
+                                  :open   #{:open :draft :merge-ready :changes-requested}
+                                  :closed #{:closed}
+                                  :merged #{:merged}
+                                  :all    nil)
               filtered (if expected-statuses
                          (filterv #(contains? expected-statuses (:pr/status %)) prs)
                          prs)]

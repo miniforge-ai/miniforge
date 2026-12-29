@@ -458,8 +458,8 @@
            (get-in (sent) [:metadata :labels (keyword enforcement/parameter-label)]) (probe-refusal @read-digest)
            :else (let [labelled? (get-in (sent) [:metadata :labels (keyword manifests/check-label)])
                        {:probe/keys [policy message]} (cond
-                                                       labelled? check-pod
-                                                       (get-in (sent) [:spec :automountServiceAccountToken]) room-pod
-                                                       :else (by-kind (:kind (sent))))]
+                                                        labelled? check-pod
+                                                        (get-in (sent) [:spec :automountServiceAccountToken]) room-pod
+                                                        :else (by-kind (:kind (sent))))]
                    (failed-with (str "The x \"y\" is invalid: : ValidatingAdmissionPolicy '" policy "' with binding '" policy
                                      "' denied request: " message)))))))))

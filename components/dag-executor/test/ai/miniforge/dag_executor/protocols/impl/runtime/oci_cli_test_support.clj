@@ -40,15 +40,15 @@
 ;; Private fn accessor helper
 (defn ^{:stratum 0} private-fn [sym]
   (var-get (some #(ns-resolve % sym)
-                ['ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli
-                 'ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.acquisition
-                 'ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.capsule-git
-                 'ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container
-                 'ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.env
-                 'ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.git-credentials
-                 'ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.image
-                 'ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.launch
-                 'ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process])))
+                 ['ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli
+                  'ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.acquisition
+                  'ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.capsule-git
+                  'ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container
+                  'ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.env
+                  'ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.git-credentials
+                  'ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.image
+                  'ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.launch
+                  'ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process])))
 
 ;; Phase 2: argument-construction tests run against every supported kind so
 ;; a Podman regression in flag shaping shows up at unit-test time.

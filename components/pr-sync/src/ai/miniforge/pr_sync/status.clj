@@ -222,10 +222,10 @@
   ;; => :passed
 
   (gitlab-mr->train-pr {:iid 1 :title "Test" :state "opened" :source_branch "fix"
-                         :web_url "https://gitlab.com/g/p/-/merge_requests/1"
-                         :draft false :merge_status "can_be_merged"
-                         :head_pipeline {:status "success"}}
-                        "gitlab:g/p")
+                        :web_url "https://gitlab.com/g/p/-/merge_requests/1"
+                        :draft false :merge_status "can_be_merged"
+                        :head_pipeline {:status "success"}}
+                       "gitlab:g/p")
   ;; => {:pr/number 1, :pr/title "Test", ...}
 
   :leave-this-here)

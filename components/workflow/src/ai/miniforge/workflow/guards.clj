@@ -66,17 +66,17 @@
   [guard-key f]
   (when-not (keyword? guard-key)
     (throw (IllegalArgumentException.
-             (messages/t :guards/non-keyword-key
-                         {:value (pr-str guard-key)
-                          :class (->class-name guard-key)}))))
+            (messages/t :guards/non-keyword-key
+                        {:value (pr-str guard-key)
+                         :class (->class-name guard-key)}))))
   ;; ifn? not fn? — clj-statecharts accepts any IFn (clojure.lang.MultiFn,
   ;; keyword, set used as a predicate, etc), so the registry should too.
   (when-not (ifn? f)
     (throw (IllegalArgumentException.
-             (messages/t :guards/non-fn-value
-                         {:value     (pr-str f)
-                          :class     (->class-name f)
-                          :guard-key guard-key}))))
+            (messages/t :guards/non-fn-value
+                        {:value     (pr-str f)
+                         :class     (->class-name f)
+                         :guard-key guard-key}))))
   (swap! registry assoc guard-key f))
 
 (defn unregister-guard!
@@ -234,8 +234,8 @@
   [k]
   (or (lookup-guard k)
       (throw (IllegalStateException.
-               (messages/t :guards/unregistered-at-resolve
-                           {:guard k})))))
+              (messages/t :guards/unregistered-at-resolve
+                          {:guard k})))))
 
 (defn- resolve-guards-in-entry
   [entry]
@@ -250,7 +250,7 @@
     (keyword? transition)    transition
     (map? transition)        (resolve-guards-in-entry transition)
     (sequential? transition) (mapv (fn [t] (if (map? t) (resolve-guards-in-entry t) t))
-                                    transition)
+                                   transition)
     :else                    transition))
 
 (defn- resolve-event-transition

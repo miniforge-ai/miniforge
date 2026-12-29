@@ -650,8 +650,8 @@ Output execution logs and status reports."})
 
   ;; Execute with mock LLM
   (def mock-llm (create-mock-llm {:content "(defn hello [] \"world\")"
-                                   :usage {:input-tokens 200 :output-tokens 100}
-                                   :model "mock"}))
+                                  :usage {:input-tokens 200 :output-tokens 100}
+                                  :model "mock"}))
 
   (protocol/execute executor agent task {:llm-backend mock-llm})
   ;; => {:success true, :outputs [...], :metrics {...}}

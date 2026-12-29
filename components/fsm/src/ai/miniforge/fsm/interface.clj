@@ -152,12 +152,12 @@
   ;; Simple traffic light example
   (def traffic-light
     (define-machine
-     {:fsm/id :traffic-light
-      :fsm/initial :red
-      :fsm/states
-      {:red    {:on {:timer :green}}
-       :green  {:on {:timer :yellow}}
-       :yellow {:on {:timer :red}}}}))
+      {:fsm/id :traffic-light
+       :fsm/initial :red
+       :fsm/states
+       {:red    {:on {:timer :green}}
+        :green  {:on {:timer :yellow}}
+        :yellow {:on {:timer :red}}}}))
 
   (def s (initialize traffic-light))
   (current-state s) ;; => :red

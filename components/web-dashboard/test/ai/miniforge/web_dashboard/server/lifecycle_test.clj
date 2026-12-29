@@ -52,7 +52,7 @@
           cleanup (if same? failure (ex-info "Cleanup failure" {}))]
       (with-redefs [shutdown/stop! (fn [_] (throw cleanup))]
         (let [result (try (startup/acquire! (fn [_] (throw failure)))
-                         (catch Throwable error error))]
+                          (catch Throwable error error))]
           (is (identical? failure result))
           (is (= (if same? [] [cleanup]) (vec (.getSuppressed failure)))))))))
 
@@ -61,8 +61,8 @@
 (deftest ^{:stratum 1} startup-failure-does-not-acquire-a-listener
   (let [stream (events/create-event-stream {:sinks []})]
     (with-redefs [http/run-server (fn [handler _opts]
-                                  (is (= 503 (:status (handler {}))))
-                                  (fail!))]
+                                    (is (= 503 (:status (handler {}))))
+                                    (fail!))]
       (is (thrown? Exception (server/start-server! {:event-stream stream}))))
     (is (empty? (events/list-listeners stream)))))
 
@@ -109,7 +109,7 @@
       (with-redefs [http/server-stop! (fn [_] (stop! :http))
                     control-identity/release! (fn [s] (release! s) (stop! :identity))]
         (let [failure (try (shutdown/stop! {:server :fake :state dashboard-state
-                                          :watcher-cleanup #(stop! :watcher)})
+                                            :watcher-cleanup #(stop! :watcher)})
                            (catch Throwable error error))]
           (is (identical? (failures (first stages)) failure))
           (is (= (mapv failures (rest stages)) (vec (.getSuppressed failure))))))

@@ -60,7 +60,7 @@
     (is (compliance/accurate-declarations? prepared))
     (doseq [handling [:none :encrypted]]
       (let [declared (candidate :description (redaction/marker)
-                                 :compliance/sensitive-data true :compliance/pii-handling handling)]
+                                :compliance/sensitive-data true :compliance/pii-handling handling)]
         (is (false? (compliance/accurate-declarations? declared)))
         (is (= :redacted (:compliance/pii-handling (compliance/prepare declared))))))))
 
@@ -72,11 +72,11 @@
       (is (= :redacted (:compliance/pii-handling prepared)))
       (is (compliance/accurate-declarations? prepared))
       (is (false? (compliance/accurate-declarations?
-                    (assoc prepared :compliance/pii-handling :none))))
+                   (assoc prepared :compliance/pii-handling :none))))
       (is (false? (compliance/accurate-declarations?
-                    (assoc prepared :compliance/sensitive-data false))))
+                   (assoc prepared :compliance/sensitive-data false))))
       (is (compliance/accurate-declarations?
-            (assoc prepared :compliance/pii-handling :encrypted))))))
+           (assoc prepared :compliance/pii-handling :encrypted))))))
 
 (deftest ^{:stratum 2} recorded-pii-requires-personal-information-declaration
   (doseq [kind [:email :ssn :payment-card]]
@@ -84,7 +84,7 @@
       (is (true? (:evidence/contains-pii? prepared)))
       (is (compliance/accurate-declarations? prepared))
       (is (false? (compliance/accurate-declarations?
-                    (assoc prepared :evidence/contains-pii? false)))))))
+                   (assoc prepared :evidence/contains-pii? false)))))))
 
 (deftest ^{:stratum 2} recorded-findings-cannot-reintroduce-sensitive-values
   (doseq [placement [:field :metadata :nested]]
@@ -103,10 +103,10 @@
 
 (deftest ^{:stratum 2} repeated-preparation-preserves-content-and-hash
   (doseq [input (concat [(candidate) (recorded :redaction-marker)]
-                       (map #(candidate :description %)
-                            [(redaction/marker) synthetic-secret "000-00-0000" "alice@example.com"])
-                       (map #(candidate :compliance/sensitive-findings [(contaminated-finding %)])
-                            [:field :metadata :nested]))]
+                        (map #(candidate :description %)
+                             [(redaction/marker) synthetic-secret "000-00-0000" "alice@example.com"])
+                        (map #(candidate :compliance/sensitive-findings [(contaminated-finding %)])
+                             [:field :metadata :nested]))]
     (let [once-prepared (compliance/prepare input)
           twice-prepared (compliance/prepare once-prepared)
           findings (:compliance/sensitive-findings twice-prepared)]

@@ -25,6 +25,6 @@
 (deftest ^{:stratum 0} remediation-remains-structured
   (is (m/validate violation/remediation {:type :diff :file "example.clj" :patch "patch"}))
   (is (m/validate violation/remediation
-                 {:type :replacement :file "example.clj" :line 1 :old-value "old" :new-value "new"}))
+                  {:type :replacement :file "example.clj" :line 1 :old-value "old" :new-value "new"}))
   (doseq [value [nil "patch" {} {:type :diff :file "example.clj"}]]
     (is (not (m/validate violation/remediation value)))))

@@ -90,7 +90,7 @@
       (with-redefs [clojure.java.shell/sh
                     (fn [& args]
                       ;; Capture the state arg passed to gh
-                      (when-let [s (some #(when (and (string? %) (#{ "merged" "closed" "all"} %)) %)
+                      (when-let [s (some #(when (and (string? %) (#{"merged" "closed" "all"} %)) %)
                                          args)]
                         (reset! captured-state s))
                       {:exit 0 :out sample-merged-pr-json :err ""})]
@@ -105,7 +105,7 @@
       (spit path (pr-str {:fleet {:repos ["acme/app"]}}))
       (with-redefs [clojure.java.shell/sh
                     (fn [& args]
-                      (when-let [s (some #(when (and (string? %) (#{ "open" "merged" "closed" "all"} %)) %)
+                      (when-let [s (some #(when (and (string? %) (#{"open" "merged" "closed" "all"} %)) %)
                                          args)]
                         (reset! captured-state s))
                       {:exit 0 :out "[]" :err ""})]

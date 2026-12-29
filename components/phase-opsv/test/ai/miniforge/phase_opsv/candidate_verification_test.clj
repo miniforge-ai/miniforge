@@ -25,7 +25,7 @@
         final-id (get-in result [:opsv/phase-artifact-ids :verification-environment])
         final (artifact/read-published directory final-id)
         assembly (evidence/get-opsv-assembly (:opsv/evidence-assembly-store ctx)
-                   (get-in ctx [:execution/input :opsv/evidence-bundle-id]))]
+                                             (get-in ctx [:execution/input :opsv/evidence-bundle-id]))]
     (is (= [:prepare :verify] (operations calls)))
     (is (true? (get-in result [:opsv/verification-result :passed?])))
     (is (= :opsv-verification-report (:artifact/type retained) (:artifact/type final)))
@@ -61,22 +61,22 @@
 
 (defn- ^{:stratum 1} verify-preparation-drift [ctx directory baseline]
   (doseq [observed [(assoc-in (fixtures/observations baseline) [:runtime/target :namespace-uid] "replaced")
-                   (assoc-in (fixtures/observations baseline) [:environment-fingerprint :config-hash] "unexpected")
-                   (dissoc (fixtures/observations baseline) :environment/raw-observations)]]
+                    (assoc-in (fixtures/observations baseline) [:environment-fingerprint :config-hash] "unexpected")
+                    (dissoc (fixtures/observations baseline) :environment/raw-observations)]]
     (let [calls (atom [])
           result (fixtures/verify ctx (partial fixtures/prepare calls observed)
-                                      (partial fixtures/measure calls directory (fixtures/observations baseline)))]
+                                  (partial fixtures/measure calls directory (fixtures/observations baseline)))]
       (is (anomaly/anomaly? result))
       (is (= [:prepare] (operations calls))))))
 
 (defn- ^{:stratum 1} verify-candidate-drift [ctx directory baseline]
   (let [candidate (merge baseline (environment/changes))]
     (doseq [observed [(fixtures/observations baseline)
-                     (assoc-in (fixtures/observations candidate) [:environment-fingerprint :node-pools] ["other"])
-                     (assoc-in (fixtures/observations candidate) [:runtime/target :workload-uid] "replaced")]]
+                      (assoc-in (fixtures/observations candidate) [:environment-fingerprint :node-pools] ["other"])
+                      (assoc-in (fixtures/observations candidate) [:runtime/target :workload-uid] "replaced")]]
       (let [calls (atom [])
             result (fixtures/verify ctx (partial fixtures/prepare calls (fixtures/observations baseline))
-                                        (partial fixtures/measure calls directory observed))
+                                    (partial fixtures/measure calls directory observed))
             output (get-in result [:anomaly/data :opsv/phase-output])
             report (artifact/read-published directory (get-in output [:opsv/phase-artifact-ids :verification-environment]))]
         (is (= :conflict (:anomaly/type result)))

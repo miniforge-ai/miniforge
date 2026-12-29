@@ -67,9 +67,9 @@
       (let [bb-file (io/file dir "bb.edn")
             tasks   (when (.isFile bb-file)
                       (try+
-                       (:tasks (edn/read-string {:default tagged-literal}
-                                                (slurp bb-file)))
-                       (catch Exception _ nil)))]
+                        (:tasks (edn/read-string {:default tagged-literal}
+                                                 (slurp bb-file)))
+                        (catch Exception _ nil)))]
         (cond
           (and (map? tasks)
                (contains? tasks 'miniforge)

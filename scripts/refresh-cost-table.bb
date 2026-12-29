@@ -233,21 +233,21 @@
   [current-table mapping upstream]
   (let [current (:pricing/by-model-id current-table)]
     (reduce
-      (fn [acc [model-id current-price]]
-        (if-let [fresh (upstream-pricing upstream mapping model-id)]
-          (let [refreshed (merge current-price fresh)]
-            (cond-> (update acc :refreshed assoc model-id refreshed)
-              (not= fresh (select-keys current-price (keys fresh)))
+     (fn [acc [model-id current-price]]
+       (if-let [fresh (upstream-pricing upstream mapping model-id)]
+         (let [refreshed (merge current-price fresh)]
+           (cond-> (update acc :refreshed assoc model-id refreshed)
+             (not= fresh (select-keys current-price (keys fresh)))
               ;; :after is the entry as written, curated keys included,
               ;; so the summary matches the table.
-              (update :changed conj {:model model-id
-                                     :before current-price
-                                     :after  refreshed})))
-          (-> acc
-              (update :refreshed assoc model-id current-price)
-              (update :unmatched conj model-id))))
-      {:refreshed {} :unmatched [] :changed []}
-      current)))
+             (update :changed conj {:model model-id
+                                    :before current-price
+                                    :after  refreshed})))
+         (-> acc
+             (update :refreshed assoc model-id current-price)
+             (update :unmatched conj model-id))))
+     {:refreshed {} :unmatched [] :changed []}
+     current)))
 
 ;; ----------------------------------------------------------------- Report
 
@@ -297,9 +297,9 @@
                         {:pricing/by-model-id refreshed})
         (print-summary result)
         (System/exit
-          (if (seq unmatched)
-            (:upstream-coverage-missing exit-codes)
-            (:ok exit-codes)))))))
+         (if (seq unmatched)
+           (:upstream-coverage-missing exit-codes)
+           (:ok exit-codes)))))))
 
 (when (= *file* (System/getProperty "babashka.file"))
   (apply -main *command-line-args*))

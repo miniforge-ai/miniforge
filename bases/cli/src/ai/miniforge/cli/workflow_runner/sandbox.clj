@@ -31,7 +31,8 @@
    [ai.miniforge.cli.runtime-env :as runtime-env]
    [ai.miniforge.cli.workflow-runner.display :as display]
    [ai.miniforge.cli.workflow-runner.sandbox-clone-target :as clone-target]
-   [ai.miniforge.dag-executor.interface :as dag]))
+   [ai.miniforge.dag-executor.interface :as dag]
+   [ai.miniforge.workflow.interface :as workflow]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -56,14 +57,24 @@
 ;; both without one. A branch the remote lacks now fails acquisition rather
 ;; than silently leaving the default branch checked out. The run was refused
 ;; before this when the spec has no repository to clone.
-(defn ^{:stratum 0} prepare-sandbox [spec enriched-spec]
-  (let [prep-result (dag/prepare-runtime-executor!
-                     (runtime-env/selection-config {:image-type :clojure}))]
+;; RUN-LIMIT, a governed run's :run-time-limit, makes the capsule stop
+;; itself by the run's deadline (N11 §2.2): the executor gives it the time
+;; left as it launches, and with none left the run's timeout is thrown. nil
+;; leaves it running until release. The deadline is read first, so no
+;; runtime is probed after it. With one, the image is not built here: the
+;; OCI executor builds a missing image as it acquires the capsule, under
+;; the same deadline.
+(defn ^{:stratum 0} prepare-sandbox [spec enriched-spec run-limit]
+  (let [deadline    (workflow/capsule-deadline-ms run-limit)
+        prep-result (dag/prepare-runtime-executor!
+                     (cond-> (runtime-env/selection-config {:image-type :clojure})
+                       deadline (assoc :ensure-image? false :deadline-ms deadline)))]
     (if-not (dag/ok? prep-result)
       prep-result
       (let [executor   (:executor (dag/unwrap prep-result))
-            env-config {:repo-url (clone-target/infer-repo-url spec enriched-spec)
-                        :branch (clone-target/infer-branch spec enriched-spec)}
+            env-config (cond-> {:repo-url (clone-target/infer-repo-url spec enriched-spec)
+                                :branch (clone-target/infer-branch spec enriched-spec)}
+                         deadline (assoc :deadline-ms deadline))
             env-result (dag/acquire-environment! executor (random-uuid) env-config)]
         (if-not (dag/ok? env-result)
           env-result
@@ -76,22 +87,38 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-;; Composes Layer 0.
+;; Composes Layer 0. A sandbox that fails or returns after the run's
+;; deadline gives the run's timeout as :execution/timed-out-before-start,
+;; so the run fails with its timeout and starts no phase, as a governed run
+;; whose own acquisition times out does. A capsule returned by then is
+;; still in the context, for the run's evidence, and released with the
+;; cleanup. Any other failure is a :sandbox-error.
 (defn ^{:stratum 1} setup-sandbox-context [base-context sandbox? spec enriched-spec quiet]
   (if-not sandbox?
     [base-context nil]
     (do
       (when-not quiet
         (println (display/colorize :yellow "🐳 Setting up sandbox container...")))
-      (let [result (prepare-sandbox spec enriched-spec)]
-        (if-not (dag/ok? result)
+      (let [run-limit        (get base-context :run-time-limit)
+            [result thrown]  (workflow/call-before-deadline
+                              run-limit #(prepare-sandbox spec enriched-spec run-limit))
+            timeout          (or (when (and result (not (dag/ok? result)))
+                                   (workflow/acquisition-timeout run-limit result))
+                                 thrown)
+            {:keys [executor environment-id] :as acquired} (when (dag/ok? result) (dag/unwrap result))
+            context          (cond-> base-context
+                               acquired (merge (select-keys acquired [:executor :environment-id
+                                                                      :environment-metadata :sandbox-workdir])))
+            release          (when acquired (sandbox-release-fn executor environment-id))]
+        (cond
+          timeout
+          [(assoc context :execution/timed-out-before-start timeout) release]
+
+          (not acquired)
           [(assoc base-context :sandbox-error result) nil]
-          (let [{:keys [executor environment-id environment-metadata sandbox-workdir]} (dag/unwrap result)]
+
+          :else
+          (do
             (when-not quiet
               (println (display/colorize :green "  ✓ Sandbox container ready")))
-            [(assoc base-context
-                    :executor executor
-                    :environment-id environment-id
-                    :environment-metadata environment-metadata
-                    :sandbox-workdir sandbox-workdir)
-             (sandbox-release-fn executor environment-id)]))))))
+            [context release]))))))

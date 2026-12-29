@@ -117,8 +117,8 @@
                                  pr-lifecycle/post-review!        (fn [& _] (swap! posts inc))]
                      (reset! result (pr-review/run-pr-review!
                                      fx/*repo* (merge {:base-ref "origin/main" :post? true
-                                                        :pr-number 1 :commit-id "abc"}
-                                                       opts))))))]
+                                                       :pr-number 1 :commit-id "abc"}
+                                                      opts))))))]
     {:result @result :scans @scans :posts @posts :output output}))
 
 (deftest ^{:stratum 1} standards-whose-files-fail-to-compile-are-left-to-the-scan-test

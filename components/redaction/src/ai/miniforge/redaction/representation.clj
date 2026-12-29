@@ -31,7 +31,7 @@
 
 (defn- ^{:stratum 0} children [value]
   (cond-> (cond (map? value) (mapcat identity value)
-               (coll? value) (seq value))
+                (coll? value) (seq value))
     (meta value) (conj (meta value))))
 
 ;------------------------------------------------------------------------------ Layer 1

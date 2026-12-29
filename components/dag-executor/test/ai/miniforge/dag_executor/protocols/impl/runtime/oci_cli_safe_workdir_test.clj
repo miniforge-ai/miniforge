@@ -41,7 +41,7 @@
   (testing "given only the image's entry → entry 1, the image's left to its ENV"
     (is (= (merge {"GIT_CONFIG_COUNT" "2"} (entry 1 "/w"))
            (workspace/safe-workdir-env {} {"GIT_CONFIG_COUNT" "1" "GIT_CONFIG_KEY_0" "http.proxy"
-                                     "GIT_CONFIG_VALUE_0" "http://p:3128"} "/w"))))
+                                           "GIT_CONFIG_VALUE_0" "http://p:3128"} "/w"))))
   (testing "given the image's count blanked, as for an untrusted capsule → entry 0"
     (is (= (merge {"GIT_CONFIG_COUNT" "1"} (entry 0 "/w"))
            (workspace/safe-workdir-env {"GIT_CONFIG_COUNT" ""} {"GIT_CONFIG_COUNT" "3"} "/w")))))

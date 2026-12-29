@@ -321,17 +321,17 @@
   ;; Define a simple workflow machine
   (def workflow-machine
     (define-machine
-     {:fsm/id :workflow
-      :fsm/initial :idle
-      :fsm/context {:phase-index 0}
-      :fsm/states
-      {:idle      {:on {:start :running}}
-       :running   {:on {:phase-complete {:target :running
-                                         :actions [(assign {:phase-index inc})]}
-                        :complete :completed
-                        :fail :failed}}
-       :completed {:type :final}
-       :failed    {:type :final}}}))
+      {:fsm/id :workflow
+       :fsm/initial :idle
+       :fsm/context {:phase-index 0}
+       :fsm/states
+       {:idle      {:on {:start :running}}
+        :running   {:on {:phase-complete {:target :running
+                                          :actions [(assign {:phase-index inc})]}
+                         :complete :completed
+                         :fail :failed}}
+        :completed {:type :final}
+        :failed    {:type :final}}}))
 
   ;; Use the machine
   (def s0 (initialize workflow-machine))

@@ -491,20 +491,20 @@
   (testing "Review blocker → review"
     (is (= "review"
            (sut/readiness-blockers-summary
-             {:readiness/blockers [{:blocker/type :review :blocker/message "Needs review"}]})))))
+            {:readiness/blockers [{:blocker/type :review :blocker/message "Needs review"}]})))))
 
 (deftest ^{:stratum 0} blockers-summary-ci
   (testing "CI blocker → CI"
     (is (= "CI"
            (sut/readiness-blockers-summary
-             {:readiness/blockers [{:blocker/type :ci :blocker/message "CI failing"}]})))))
+            {:readiness/blockers [{:blocker/type :ci :blocker/message "CI failing"}]})))))
 
 (deftest ^{:stratum 0} blockers-summary-multiple
   (testing "Multiple blockers joined with comma"
     (let [summary (sut/readiness-blockers-summary
-                    {:readiness/blockers [{:blocker/type :ci :blocker/message "CI failing"}
-                                          {:blocker/type :review :blocker/message "Needs review"}
-                                          {:blocker/type :behind-main :blocker/message "Behind"}]})]
+                   {:readiness/blockers [{:blocker/type :ci :blocker/message "CI failing"}
+                                         {:blocker/type :review :blocker/message "Needs review"}
+                                         {:blocker/type :behind-main :blocker/message "Behind"}]})]
       (is (.contains summary "CI"))
       (is (.contains summary "review"))
       (is (.contains summary "rebase")))))
@@ -513,7 +513,7 @@
   (testing "Draft blocker → draft"
     (is (= "draft"
            (sut/readiness-blockers-summary
-             {:readiness/blockers [{:blocker/type :draft :blocker/message "Draft PR"}]})))))
+            {:readiness/blockers [{:blocker/type :draft :blocker/message "Draft PR"}]})))))
 
 ;; ============================================================================
 ;; derive-risk — scoring changes
@@ -559,8 +559,8 @@
   "Helper: build a minimal PR with given additions/deletions and call project-pr-row."
   [adds dels]
   (sut/project-pr-row {:pr/repo "test/repo" :pr/number 1 :pr/title "t"
-                        :pr/status :open :pr/ci-status :passed
-                        :pr/additions adds :pr/deletions dels}
+                       :pr/status :open :pr/ci-status :passed
+                       :pr/additions adds :pr/deletions dels}
                       {}))
 
 ;; ============================================================================

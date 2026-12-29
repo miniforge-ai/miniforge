@@ -44,16 +44,16 @@
     (let [file (fs/file path)]
       (when-not (fs/exists? file)
         (response/throw-anomaly! :anomalies/not-found
-                                (str "Input file not found: " path)
-                                {:path path}))
+                                 (str "Input file not found: " path)
+                                 {:path path}))
       (let [content (slurp file)
             ext (fs/extension file)]
         (case ext
           "edn" (edn/read-string content)
           "json" (json/parse-string content true)
           (response/throw-anomaly! :anomalies/unsupported
-                                  (str "Unsupported file format: " ext " (use .edn or .json)")
-                                  {:path path :extension ext}))))))
+                                   (str "Unsupported file format: " ext " (use .edn or .json)")
+                                   {:path path :extension ext}))))))
 
 (defn ^{:stratum 0} parse-inline-json [s]
   (when s
@@ -61,8 +61,8 @@
       (json/parse-string s true)
       (catch Exception e
         (response/throw-anomaly! :anomalies/fault
-                                (str "Failed to parse input JSON: " (ex-message e))
-                                {:input s})))))
+                                 (str "Failed to parse input JSON: " (ex-message e))
+                                 {:input s})))))
 
 (defn- ^{:stratum 0} execution-worktree-path
   [execution-opts]
@@ -276,18 +276,18 @@
 
            :spec/metadata
            (cond-> (merge (:spec/metadata spec) {:submitted-at (java.util.Date.)
-                    :session-id (if (some? session-id) session-id (random-uuid))
-                    :iteration iteration})
+                                                 :session-id (if (some? session-id) session-id (random-uuid))
+                                                 :iteration iteration})
              parent-task-id (assoc :parent-task-id parent-task-id)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 ;; Workflow context assembly
 (defn ^{:stratum 2} create-workflow-context [{:keys [callbacks artifact-store event-stream workflow-id
-                                       workflow-type workflow-version llm-client quiet
-                                       spec-title control-state skip-lifecycle-events
-                                       execution-opts source-dir
-                                       routing-trigger-event-id acting]}]
+                                                     workflow-type workflow-version llm-client quiet
+                                                     spec-title control-state skip-lifecycle-events
+                                                     execution-opts source-dir
+                                                     routing-trigger-event-id acting]}]
   (let [on-chunk (es/create-streaming-callback event-stream workflow-id :agent
                                                {:print? (not quiet) :quiet? quiet})
         acting (or acting (resolve-acting quiet))

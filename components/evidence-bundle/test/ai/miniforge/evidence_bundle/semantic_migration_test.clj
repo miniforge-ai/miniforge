@@ -33,7 +33,7 @@
 (deftest ^{:stratum 2} producer-rejects-unbalanced-migrations
   (doseq [[creates destroys] [[1 2] [2 1]]]
     (let [result (validator/validate-intent-impl {:intent/type :migrate}
-                                               [(migration-plan creates destroys)])]
+                                                 [(migration-plan creates destroys)])]
       (is (false? (:passed? result)))
       (is (= ["semantic-migration-balance"] (mapv :violation/rule-id (:violations result))))
       (is (= :critical (:violation/severity (first (:violations result)))))

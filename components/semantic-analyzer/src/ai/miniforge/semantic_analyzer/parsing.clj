@@ -41,8 +41,8 @@
   (cond
     (keyword? x) x
     (string? x)  (try
-                  (-> x str/trim (str/replace #"^:" "") keyword)
-                  (catch Exception _ nil))
+                   (-> x str/trim (str/replace #"^:" "") keyword)
+                   (catch Exception _ nil))
     :else        nil))
 
 (defn- ^{:stratum 0} read-single-form

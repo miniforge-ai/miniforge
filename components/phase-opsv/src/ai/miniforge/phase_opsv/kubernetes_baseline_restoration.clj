@@ -16,8 +16,8 @@
 
 (defn ^{:stratum 1} proposal-input [input plan capture]
   (proposal/proposal-input
-    (assoc-in input [:recovery/input :load :limits :opsv/duration-ms] (:recovery/duration-ms plan))
-    capture restore-parameters))
+   (assoc-in input [:recovery/input :load :limits :opsv/duration-ms] (:recovery/duration-ms plan))
+   capture restore-parameters))
 
 (comment
   (configured-for-plan? {} {})

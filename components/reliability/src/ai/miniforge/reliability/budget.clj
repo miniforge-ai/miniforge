@@ -75,7 +75,7 @@
                 error-budget-total (- 1.0 slo-target)]
             [(if (pos? error-budget-total)
                (max 0.0 (min 1.0 (/ (- error-budget-total error-rate)
-                                     error-budget-total)))
+                                    error-budget-total)))
                0.0)
              (if (pos? error-budget-total)
                (/ error-rate error-budget-total)
