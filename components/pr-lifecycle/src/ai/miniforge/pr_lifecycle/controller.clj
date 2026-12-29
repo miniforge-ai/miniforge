@@ -279,8 +279,7 @@
                                  :event-bus event-bus
                                  :logger logger}
                           resolve-fn (assoc :resolve-fn resolve-fn)))]
-      (state/record-head! controller (when (and (dag/ok? merge-result) (:rebased? (:data merge-result)))
-                                       (:new-sha (:data merge-result))))
+      (state/record-head! controller (state/pushed-head merge-result))
       (if (and (dag/ok? merge-result) (:merged? (:data merge-result)))
         (do
           (update-status! controller :merged)
@@ -351,9 +350,7 @@
            :pr/url      (:pr-url pr-result)
            :pr/branch   branch-name
            :pr/base-sha nil
-           :pr/head-sha (:commit-sha commit-result)
-           ;; This controller opened the PR, from branch-name.
-           :pr/opened-by-miniforge? true})))))
+           :pr/head-sha (:commit-sha commit-result)})))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

@@ -629,12 +629,19 @@
      ctrl)))
 
 (deftest ^{:stratum 1} test-the-controller-keeps-the-head-it-pushed-on-record
-  (doseq [[given step expected]
-          [["a CI fix that pushed c1" #(controller/handle-ci-failure! % "logs") "c1"]
-           ["a review fix that pushed c1" #(controller/handle-review-feedback! % [{:body "Fix"}]) "c1"]
-           ["a rebase that pushed r1" controller/attempt-merge! "r1"]
-           ["a CI fix that failed" #(controller/handle-ci-failure! % "logs") "abc"]
-           ["a rebase that failed" controller/attempt-merge! "abc"]]]
+  (doseq [[given step merged expected]
+          [["a CI fix that pushed c1" #(controller/handle-ci-failure! % "logs") nil "c1"]
+           ["a review fix that pushed c1" #(controller/handle-review-feedback! % [{:body "Fix"}]) nil "c1"]
+           ["a rebase that pushed r1" controller/attempt-merge! (dag/ok {:merged? false :rebased? true :new-sha "r1"}) "r1"]
+           ["a conflict resolution that pushed p1" controller/attempt-merge!
+            (dag/ok {:pushed? true :pushed-sha "p1" :resolved? true :iterations 1}) "p1"]
+           ["a rebase that pushed w1 and left the worktree behind" controller/attempt-merge!
+            (dag/err :worktree-behind "behind" {:new-sha "w1"}) "w1"]
+           ["a CI fix that failed" #(controller/handle-ci-failure! % "logs") nil "abc"]
+           ["a rebase that failed" controller/attempt-merge! (dag/err :rebase-failed "no") "abc"]
+           ["a resolution with no pushed commit" controller/attempt-merge! (dag/ok {:resolved? true}) "abc"]
+           ["a push whose outcome is unknown" controller/attempt-merge!
+            (dag/err :push-failed "timed out" {:new-sha "u1" :outcome-unknown? true}) "abc"]]]
     (testing (str "given " given " → the next fix is given a record with " expected " as its head")
       (let [heads   (atom [])
             results (atom (if (re-find #"failed" given) [(fix-failure :fix-gates-failed)] []))
@@ -646,9 +653,7 @@
         (swap! ctrl assoc :status :monitoring-review :pr (pr-info))
         (with-redefs [fix/fix-ci-failure fixed
                       fix/fix-review-feedback fixed
-                      merge/attempt-merge (constantly (if (re-find #"failed" given)
-                                                        (dag/err :rebase-failed "no")
-                                                        (dag/ok {:merged? false :rebased? true :new-sha "r1"})))]
+                      merge/attempt-merge (constantly merged)]
           (step ctrl)
           (is (= expected (get-in @ctrl [:pr :pr/head-sha])) "the record after the first step")
           (controller/handle-ci-failure! ctrl "logs"))
@@ -761,8 +766,7 @@
           (is (not (dag/err? result)))
           (is (= 42 (:pr/id result)))
           (is (= "feat/x" (:pr/branch result)))
-          (is (= "abc123" (:pr/head-sha result)))
-          (is (true? (:pr/opened-by-miniforge? result))))))))
+          (is (= "abc123" (:pr/head-sha result))))))))
 
 (deftest ^{:stratum 2} push-and-create-pr-push-failure
   (testing "Returns DAG error when push fails"

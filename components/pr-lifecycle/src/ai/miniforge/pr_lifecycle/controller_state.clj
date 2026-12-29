@@ -77,6 +77,19 @@
     (swap! controller assoc-in [:pr :pr/head-sha] sha))
   nil)
 
+(defn ^{:stratum 0} pushed-head
+  "The commit `merge-result`, an `attempt-merge` outcome, says it pushed
+   to the PR's branch, or nil: :new-sha of a rebase, :pushed-sha of a
+   conflict resolution, and :new-sha of a rebase pushed whose worktree
+   could not move to it (:worktree-behind)."
+  [merge-result]
+  (let [{:keys [rebased? resolved? new-sha pushed-sha]} (:data merge-result)]
+    (cond
+      (dag/err? merge-result) (when (= :worktree-behind (get-in merge-result [:error :code]))
+                                (get-in merge-result [:error :data :new-sha]))
+      rebased?                new-sha
+      resolved?               pushed-sha)))
+
 (defn ^{:stratum 0} fix-completion-data
   "Create history payload for a completed fix attempt."
   [fix-result]

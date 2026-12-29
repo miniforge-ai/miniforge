@@ -10,7 +10,7 @@
 
 The PR poller, the PR monitor and the PR controller record three more facts about a pull request: whether its head
 branch is in another repository, the commit a handler before this one pushed, and, for a PR the controller opened,
-that it opened it and the last commit it pushed.
+the last commit it pushed.
 
 The fields have no reader yet. They are the first layer of a series: the next PR of the series, which changes how the
 fix loop chooses the commit it starts from, reads them. Until that PR lands they are recorded and not read. If that
@@ -37,16 +37,24 @@ them kept these facts.
    `:results` are the handlers' results, in comment order, as before.
 4. `monitor-handlers`: the `:handler/fix-failed` log data names the PR number and the comment id.
 5. `controller`:
-   1. `push-and-create-pr!` marks the record of the PR it opened `:pr/opened-by-miniforge? true`. The
-      `:pr-created` history entry carries the record, so it carries the flag too.
-   2. `controller-state/record-head!` (new) records a commit as the controller's `:pr :pr/head-sha`; nil records
+   1. `controller-state/record-head!` (new) records a commit as the controller's `:pr :pr/head-sha`; nil records
       nothing. `handle-ci-failure!` and `handle-review-feedback!` call it with a successful fix's `:commit-sha`, and
-      `attempt-merge!` with the `:new-sha` of an ok result that has `:rebased? true`.
-      `branch-rebase/rebase-pr!` returns that result only after the push of the rebased commit succeeded and the
-      worktree moved to it, so `:new-sha` is the commit origin has. A failed push or a worktree that could not
-      follow is a `dag/err`, and nothing is recorded.
+      `attempt-merge!` with `controller-state/pushed-head` of the merge outcome.
+   2. `controller-state/pushed-head` (new): the commit an `attempt-merge` outcome pushed to the PR's branch, or nil.
+      1. A rebase, ok with `:rebased? true`: its `:new-sha`. `branch-rebase/rebase-pr!` returns it after the push of
+         the rebased commit succeeded and the worktree moved to it.
+      2. A conflict resolution, ok with `:resolved? true`: its `:pushed-sha`, from
+         `conflict-resolution/push-resolution!` after its push succeeded. With no `:pushed-sha`, nil.
+      3. `dag/err :worktree-behind`: its `:new-sha`. `rebase-pr!` returns it when the push succeeded and the
+         worktree could not move to the pushed commit, which origin has.
+      4. Any other outcome, a merge, an enabled auto-merge, a failed push whose outcome is unknown, or any other
+         `dag/err`, records nothing.
 
-Readers today: in src, nothing reads `:pr/cross-repository?` or `:pr/opened-by-miniforge?`. The monitor's handlers
+      `attempt-merge` has no other path that pushes the PR's branch: a merge goes through GitHub's merge request, and
+      the rebase and the resolution each push once per call. The CLI's `github` catalog calls `attempt-merge` with
+      no controller, so there is no record to keep.
+
+Readers today: in src, nothing reads `:pr/cross-repository?`. The monitor's handlers
 pass the record to `fix-loop/run-fix-loop`, which reads only `:pr/id` and `:pr/branch` and keeps the record in its
 fix context, which nothing reads. The controller's `:pr/head-sha` is read once, by the `pr-opened` event in
 `finalize-pr-creation!`, before any update. The controller's history is returned only in `run-lifecycle!`'s
@@ -71,9 +79,9 @@ Two other readers of a PR's head take it from GitHub, not from these records:
       both the list and the lookup fail as `:gh-output-unparseable`.
 2. `controller-test`:
    1. `test-the-controller-keeps-the-head-it-pushed-on-record` (new): after a CI fix, a review fix and a rebase that
-      pushed, the record has the pushed commit as its head, and the next fix is given that record; after a failed CI
-      fix and a failed rebase, the head stays as it was.
-   2. `push-and-create-pr-success`: the record is marked `:pr/opened-by-miniforge? true`.
+      pushed, a conflict resolution that pushed, and a rebase pushed whose worktree was left behind, the record has the
+      pushed commit as its head, and the next fix is given that record; after a failed CI fix, a failed rebase, a
+      resolution with no pushed commit and a push whose outcome is unknown, the head stays as it was.
 3. `monitor-batch-head-test` (new, run-cycle against a temporary miniforge home; at most 74 ms warm on the
    JVM, best of three, so a brick test):
    1. `test-each-handler-of-a-batch-gets-the-head-a-handler-before-it-pushed`: three change requests in one poll,
@@ -83,17 +91,18 @@ Two other readers of a PR's head take it from GitHub, not from these records:
       exactly the handlers' results in that order.
    2. `test-a-failed-fix-logs-its-pr-and-comment`: a change request whose fix fails logs `:handler/fix-failed` with
       the PR number and comment id.
-4. Mutation check, 13 mutants, all killed: the `--json` field and the record key dropped; the schema loosened to
-   `any?`; the monitor passing a commit without success, not passing it, and reversing the results; the log ids
-   dropped; the opened flag dropped; each of the three `record-head!` calls dropped; a failed fix recorded; and nil
-   recorded.
+4. Mutation check, 15 mutants, all killed, with the restored tests passing (62 tests, 214 assertions): the `--json`
+   field and the record key dropped; the schema loosened to `any?`; the monitor passing a commit without success, not
+   passing it, and reversing the results; the log ids dropped; each of the three `record-head!` calls dropped; a
+   failed fix recorded; nil recorded; `pushed-head` dropping the resolution's commit or the `:worktree-behind`
+   commit, and taking the `:new-sha` of any failed outcome.
 5. The pr-lifecycle namespaces touched (`pr-poller-test`, `controller-test`, `monitor-loop-test`,
    `monitor-state-persistence-test`, `monitor-handlers-test`, `monitor-batch-head-test`) pass on the JVM and in
    Babashka.
 
 ## Size
 
-193 reportable lines, under the 600-line budget: 46 source, 147 test. One commit of 193 lines, and this doc.
+203 reportable lines, under the 600-line budget: 54 source, 149 test. Two commits, of 193 and 44 lines, and this doc.
 
 ## Deployment Plan
 
