@@ -58,7 +58,9 @@
   "Makes three bundles in /tmp, each of one branch: good, a plain commit;
    dotgit, a commit whose tree has an entry named .git; noemail, a commit
    whose author has no email. Fetches each into a new bare repository with
-   transfer.fsckObjects, and prints `<branch> <exit> <refs fetched>` for each."
+   transfer.fsckObjects, and prints `<branch> <exit> <fsck message ids> <refs
+   fetched>` for each, the ids those git's fetch printed (`-` for none). A
+   step other than the fetch that fails ends the script nonzero."
   (str/join "\n"
             ["export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null"
              "d=$(mktemp -d /tmp/bundles.XXXXXX) && cd \"$d\" && git init -q src && cd src || exit 1"
@@ -74,11 +76,13 @@
              "for b in good dotgit noemail; do git bundle create -q ../$b.bundle refs/heads/$b || exit 1; done"
              "cd .."
              "for b in good dotgit noemail; do"
-             "  git init -q --bare --template= dst-$b.git"
-             (str "  git -C dst-$b.git -c transfer.fsckObjects=true -c protocol.allow=never -c protocol.file.allow=always"
-                  " fetch -q \"$d/$b.bundle\" refs/heads/$b:refs/heads/$b 2>/dev/null")
+             "  git init -q --bare --template= dst-$b.git || exit 1"
+             (str "  err=$(git -C dst-$b.git -c transfer.fsckObjects=true -c protocol.allow=never"
+                  " -c protocol.file.allow=always fetch -q \"$d/$b.bundle\" refs/heads/$b:refs/heads/$b 2>&1 >/dev/null)")
              "  x=$?"
-             "  echo \"$b $x $(git -C dst-$b.git for-each-ref --format='%(refname)')\""
+             "  ids=$(printf '%s\\n' \"$err\" | grep -oE 'hasDotgit|missingEmail' | sort -u | tr '\\n' ,)"
+             "  refs=$(git -C dst-$b.git for-each-ref --format='%(refname)') || exit 1"
+             "  echo \"$b $x ${ids:--} $refs\""
              "done"]))
 
 (def ^{:stratum 0} write-probe
@@ -104,11 +108,11 @@
   (set (keep #(get (str/split (str/trim %) #" ") 4) (str/split-lines (str mountinfo)))))
 
 (defn- ^{:stratum 0} fetched
-  "{branch [exit refs]} from `bundle-script`'s output OUT."
+  "{branch [exit ids refs]} from `bundle-script`'s output OUT."
   [out]
   (into {} (for [line (str/split-lines (str out))
-                 :let [[branch exit refs] (str/split (str/trim line) #" " 3)]]
-             [branch [exit (str refs)]])))
+                 :let [[branch exit ids refs] (str/split (str/trim line) #" " 4)]]
+             [branch [exit ids (str refs)]])))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -162,12 +166,16 @@
               (is (every? packages ["git" "openssh-client-default" "ca-certificates"]))
               (is (not (contains? packages "curl")))))
           (testing "given a bundle with a tree entry named .git, or a commit whose author has no email → the
-                    fetch fails and fetches nothing; a plain bundle fetches its branch"
-            (let [r (fetched (:out (exec "sh" "-c" bundle-script)))]
-              (is (= ["0" "refs/heads/good"] (get r "good")) (pr-str r))
-              (doseq [b ["dotgit" "noemail"]]
+                    fetch fails on git's object check, naming hasDotgit or missingEmail, and fetches nothing; a
+                    plain bundle fetches its branch"
+            (let [out (exec "sh" "-c" bundle-script)
+                  r   (fetched (:out out))]
+              (is (zero? (:exit out)) (pr-str out))
+              (is (= ["0" "-" "refs/heads/good"] (get r "good")) (pr-str r))
+              (doseq [[b id] [["dotgit" "hasDotgit,"] ["noemail" "missingEmail,"]]]
                 (is (not= "0" (first (get r b))) (pr-str r))
-                (is (= "" (second (get r b))) (pr-str r))))))
+                (is (= id (second (get r b))) (pr-str r))
+                (is (= "" (nth (get r b) 2)) (pr-str r))))))
         (finally
           (when helper
             (let [removed (git-helper/remove! podman helper)]
