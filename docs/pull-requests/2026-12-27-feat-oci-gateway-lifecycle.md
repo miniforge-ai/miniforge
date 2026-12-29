@@ -209,7 +209,7 @@ release and drain (#3348, #3376). Nothing in the acquire path called them. This 
    4. Release took 6.7 s and returned two evidence lines. The value is in no result, and no record or resource is
       left.
 
-   It has not been rerun on this head, and the gateway and task images are not built on this machine now.
+   It has not been rerun on this head.
 
 ## Deployment Plan
 
