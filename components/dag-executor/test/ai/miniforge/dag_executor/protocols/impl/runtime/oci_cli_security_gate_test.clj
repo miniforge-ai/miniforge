@@ -26,6 +26,7 @@
    [ai.miniforge.dag-executor.protocols.executor :as proto]
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli :as oci-cli]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli-test-support :as support]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.capsule-git :as cap-git]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container :as oci-ctr]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-sidecar :as gateway-sidecar]
@@ -38,6 +39,10 @@
    [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} ^:private capsule
+  "The capsule an acquire of task abcd1234efgh makes under `support/attempt`."
+  (support/capsule-name "abcd1234efgh" support/attempt))
 
 (def ^{:stratum 0} ^:private valid-digest (str "sha256:" (apply str (repeat 64 \a))))
 
@@ -320,6 +325,7 @@
    returning `bootstrap-result`."
   [executor env-config bootstrap-result]
   (with-redefs [oci-img/image-exists?          (fn [_ _] true)
+                oci-ctr/new-attempt            (constantly support/attempt)
                 oci-img/resolve-image!         (fn [_ _] {:digest valid-digest})
                 oci-img/image-env              (fn [_ _] {})
                 oci-ctr/create-container       (fn [_d container-name & _]
@@ -548,6 +554,7 @@
                     {:descriptor {:runtime/kind :docker :runtime/capabilities #{:rootless}}
                      :image      "task-runner:latest"})]
       (with-redefs [oci-img/image-exists?         (fn [_ _] true)
+                    oci-ctr/new-attempt           (constantly support/attempt)
                     oci-img/resolve-image!        (fn [_ _] {:digest valid-digest})
                     oci-img/image-env             (fn [_ _] {})
                     oci-ctr/create-container      (fn [_d container-name & _]
@@ -556,7 +563,7 @@
                     oci-ctr/remove-container      (fn [_d id] (swap! removed conj id) (result/ok {}))]
         (is (result/err? (proto/acquire-environment! executor "abcd1234efgh"
                                                      {:repo-url "https://github.com/o/r.git"})))
-        (is (= ["miniforge-task-abcd1234"] @removed))))))
+        (is (= [capsule] @removed))))))
 
 (deftest ^{:stratum 1} acquire-removes-container-when-bootstrap-throws-test
   (testing "a bootstrap that throws (a failed env-file write), or a record
@@ -570,6 +577,7 @@
                       {:descriptor {:runtime/kind :docker :runtime/capabilities #{:rootless}}
                        :image      "task-runner:latest"})]
         (with-redefs [oci-img/image-exists?          (fn [_ _] true)
+                      oci-ctr/new-attempt            (constantly support/attempt)
                       oci-img/resolve-image!         (fn [_ _] {:digest valid-digest})
                       oci-img/image-env              (fn [_ _] {})
                       oci-img/container-image-digest digest
@@ -581,7 +589,7 @@
                  (get-in (proto/acquire-environment! executor "abcd1234efgh"
                                                      {:repo-url "https://github.com/o/r.git"})
                          [:error :code])))
-          (is (= ["miniforge-task-abcd1234"] @removed)))))))
+          (is (= [capsule] @removed)))))))
 
 (deftest ^{:stratum 1} acquire-releases-container-when-it-finishes-after-the-deadline-test
   (testing "an acquire whose deadline fires during the image-digest read,
@@ -593,6 +601,7 @@
                     {:descriptor {:runtime/kind :docker :runtime/capabilities #{:rootless}}
                      :image      "task-runner:latest"})]
       (with-redefs [oci-img/image-exists?          (fn [_ _] true)
+                    oci-ctr/new-attempt            (constantly support/attempt)
                     oci-img/resolve-image!         (fn [_ _] {:digest valid-digest})
                     oci-img/image-env              (fn [_ _] {})
                     oci-ctr/create-container       (fn [_d container-name & _]
@@ -612,7 +621,7 @@
                                                    {:repo-url "https://github.com/o/r.git"
                                                     :acquisition-timeout-ms 100})
                        [:error :code])))
-        (is (= ["miniforge-task-abcd1234" false] (deref removed 5000 :not-removed)))))))
+        (is (= [capsule false] (deref removed 5000 :not-removed)))))))
 
 (deftest ^{:stratum 1} acquire-removes-container-when-interrupted-test
   (testing "a bootstrap cut short by the acquire timeout, which leaves the
@@ -791,7 +800,7 @@
                                            (result/ok {:base-branch "main"
                                                        :clone-url "git@github.com:o/r.git"}))]
       (is (result/ok? r))
-      (is (= {"miniforge-task-abcd1234"
+      (is (= {capsule
               {:repo-url  "git@github.com:o/r.git"
                :https-url "https://github.com/o/r.git"
                :clone-url "git@github.com:o/r.git"

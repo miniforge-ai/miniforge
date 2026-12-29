@@ -840,12 +840,18 @@ caller. It is released, and a release of it that fails or throws is logged with 
 `:gateway-left`, as is one whose capsule was not removed. One that failed is logged with its code when it carries
 `:gateway-left`, and no release runs.
 
-Release learns the ownership id only from the executor's record of the acquisition. It never derives the id
-from a resource found by name, the capsule's label included: a capsule of a later acquisition can reuse the
-name, and its label would then authorize removing that acquisition's sidecar and networks. With no record,
-release removes nothing of the gateway. If no sidecar or network with an expected name exists, release succeeds
-(N11 §10.2). Otherwise it fails with `:egress/gateway-unowned`, naming the resources it found, and the operator
-removes them.
+Each acquisition's names hold its ownership id: the capsule's name carries all 128 bits of the attempt UUID, as
+25 base-36 characters, zero-padded, and the sidecar's and networks' names derive from the capsule's. The
+capsule's name is 49 characters, its network's 53 and its sidecar's 57, each a DNS label of at most 63. The name
+does not show the UUID's usual form: the gateway's record, kept under the capsule's name, holds the attempt UUID,
+and each container and network of the attempt carries it in its `ai.miniforge.launch-attempt` label, so an
+operator finds an attempt's resources by that label, not by name. A later acquisition of the same
+task never reuses a name, so a release of an earlier one, however late, names none of the later one's resources,
+and a resource an earlier attempt left does not block a later create. Release learns the ownership id only from
+the executor's record of the acquisition, and never derives it from a resource found by name, the capsule's
+label included. With no record, release removes nothing of the gateway. If no sidecar or network with one of
+its own acquisition's expected names exists, release succeeds (N11 §10.2). Otherwise it fails with
+`:egress/gateway-unowned`, naming the resources it found, and the operator removes them.
 
 #### 5.8.10 Evidence
 
@@ -1630,9 +1636,9 @@ sender's, apart from the controls' own. Source NAT can hide that sender's addres
     removes the capsule, the sidecar and the networks in that order. A sidecar or network with the expected name
     and another ownership id stays. With no record of the acquisition, release removes nothing of the gateway; it
     succeeds when no resource with an expected name exists, and otherwise fails with `:egress/gateway-unowned`
-    naming those it found. A capsule of a later acquisition that reuses the name, with its own sidecar and
-    network, survives a release of the earlier acquisition that has no record, and so do its sidecar and
-    network.
+    naming those it found, and looks only for its own acquisition's names. A later acquisition of the same task
+    gets names of its own: its capsule, sidecar and network survive a release of the earlier acquisition, with
+    or without a record, and a resource the earlier one left does not stop its create.
 35. A launch with only `CLAUDE_CODE_OAUTH_TOKEN`, a `:codex` launch, a launch with no resolvable value, a
     15-byte value, and an `http` upstream override each fail before any network or container exists, with
     §5.8.1's anomaly, and no container receives the value. The gateway given a blank or 15-byte value does not
@@ -1866,16 +1872,17 @@ PR. Paths are under `components/dag-executor/src/ai/miniforge/dag_executor/` unl
   `check-capabilities`. Podman's `:flags` also hold the gateway sidecar's `:no-host-proxy-env` and `:no-runtime-tmpfs`
   run flags and its `:private-tmpfs-options` (§5.8.4), which only `sidecar-run-args` and `check-sidecar` read, and the
   gateway network's `:gateway-route-metric` options (§5.8.2), which only `topology` names.
-- **Naming and release.** The capsule's name, which is also its environment id, is `miniforge-task-` plus the
-  first 8 characters of the task id (`container-name-prefix`, `container-name-uuid-slice`,
-  `oci_cli/container.clj`). Each launch attempt labels its container `ai.miniforge.launch-attempt` with a new
-  UUID (`attempt-label`), and a create that fails or throws removes every container of the capsule's name with that
-  attempt's label (`remove-attempt-containers`). The environment record keeps `:container-id` and
+- **Naming and release.** The capsule's name, which is also its environment id, is `miniforge-task-`, the first
+  8 characters of the task id, `-`, and the launch attempt's UUID as 25 base-36 characters (`attempt-slug`,
+  `container-name-prefix`, `container-name-uuid-slice`, `container-name-for`, `oci_cli/container.clj`), so no
+  two acquisitions share a name. Each launch attempt labels its container `ai.miniforge.launch-attempt` with that
+  UUID (`new-attempt`, `attempt-label`), and a create that fails or throws removes every container of the capsule's
+  name with that attempt's label (`remove-attempt-containers`). The environment record keeps `:container-id` and
   `:container-name`, not the launch-attempt id. `release-environment!` (`protocols/impl/runtime/oci_cli.clj`)
   stops and removes the capsule by its name, then the gateway its acquisition recorded
   (`gateway-acquire/release!`). With no record, it removes nothing of a gateway and fails with
-  `:egress/gateway-unowned` while a container or network has a name the gateway would have (`check-unowned`,
-  `oci_cli/gateway_sidecar.clj`). Only an acquisition with
+  `:egress/gateway-unowned` while a container or network has a name its own acquisition's gateway would have
+  (`check-unowned`, `oci_cli/gateway_sidecar.clj`). Only an acquisition with
   `:model-gateway/backend` creates a network or a sidecar: `gateway_sidecar.clj`'s `start!` and `release!` are the
   only callers of `create-network!` and `remove-network!` (`oci_cli/network.clj`).
 - **Kubernetes.** Governed selection uses the dag-executor's `KubernetesExecutor`. Its Job spec

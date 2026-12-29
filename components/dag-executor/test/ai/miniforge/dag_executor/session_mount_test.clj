@@ -12,6 +12,7 @@
    [ai.miniforge.dag-executor.protocols.impl.host-guarded :as host-guarded]
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli :as oci-cli]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli-test-support :as support]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.capsule-git :as oci-git]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container :as oci-ctr]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-sidecar :as gateway-sidecar]
@@ -210,10 +211,11 @@
             (is (= (:mounts @gated) (:mounts @launched))))))
       (testing "given a container directory that exists → refused before create, its files kept"
         (let [task-id (random-uuid)
-              taken (io/file root (oci-ctr/container-name-for task-id) "s-1")
+              taken (io/file root (support/capsule-name task-id support/attempt) "s-1")
               created (atom false)]
           (.mkdirs taken)
-          (with-redefs [oci-ctr/create-container (fn [& _] (reset! created true) (result/err :stop "stop"))]
+          (with-redefs [oci-ctr/create-container (fn [& _] (reset! created true) (result/err :stop "stop"))
+                        oci-ctr/new-attempt (constantly support/attempt)]
             (is (= :acquire-failed (get-in (proto/acquire-environment! executor task-id {:acquisition-timeout-ms 0})
                                            [:error :code])))
             (is (false? @created))

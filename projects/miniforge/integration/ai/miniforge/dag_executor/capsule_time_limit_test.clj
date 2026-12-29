@@ -165,10 +165,13 @@
       (println "SKIP capsule-time-limit-test: podman or" image "is not present")
       (let [executor    (oci-cli/create-oci-cli-executor {:runtime-kind :podman :executable executable :image image})
             task-id     (random-uuid)
-            name        (container/container-name-for task-id)
+            attempt     (container/new-attempt)
+            name        (container/container-name-for task-id attempt)
             start-ms    (System/currentTimeMillis)
-            acquired    (proto/acquire-environment! executor task-id {:workdir "/workspace" :trust-level :trusted
-                                                                      :deadline-ms (+ start-ms limit-ms)})
+            ;; The attempt is fixed, so the capsule's name is known before the acquire, for the cleanup.
+            acquired    (with-redefs [container/new-attempt (constantly attempt)]
+                          (proto/acquire-environment! executor task-id {:workdir "/workspace" :trust-level :trusted
+                                                                        :deadline-ms (+ start-ms limit-ms)}))
             acquired-ms (System/currentTimeMillis)
             env-id      (get-in acquired [:data :environment-id])]
         (try

@@ -24,6 +24,7 @@
   (:require
    [ai.miniforge.dag-executor.protocols.executor :as proto]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli :as oci-cli]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli-test-support :as support]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.acquisition :as acq]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container :as oci-ctr]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-acquire :as gateway-acquire]
@@ -116,6 +117,7 @@
                       #'oci-ctr/stop-container            (step :stop (result/ok {}))
                       #'oci-ctr/remove-container          (step :remove (result/ok {:released? true}))
                       #'oci-ctr/remove-attempt-containers (step :remove-attempt (result/ok {:released? true}))
+                      #'oci-ctr/new-attempt               (constantly support/attempt)
                       #'llm/backends                      fx/backends}
                      overrides)]
     (with-redefs-fn fakes #(f calls))))
@@ -269,7 +271,7 @@
   (let [unowned (result/err :egress/gateway-unowned "left" {:containers ["x-gateway"] :networks ["x-net"]})]
     (with-fake-runtime {#'sidecar/check-unowned (fn [& _] unowned)}
       (fn [calls]
-        (let [released (proto/release-environment! (executor) "miniforge-task-a1b2c3d4")]
+        (let [released (proto/release-environment! (executor) (support/capsule-name task-id support/attempt))]
           (testing "given resources with the gateway's names and no record → :egress/gateway-unowned; the capsule removed"
             (is (= :egress/gateway-unowned (fx/code released)))
             (is (= ["x-gateway"] (get-in released [:error :data :containers])))
@@ -470,7 +472,7 @@
   (with-fake-runtime {}
     (fn [calls]
       (let [ex (executor)]
-        (reset! (:gateways ex) {(oci-ctr/container-name-for task-id) {:attempt "earlier" :capsule-attach ["old-net"]}})
+        (reset! (:gateways ex) {(support/capsule-name task-id support/attempt) {:attempt "earlier" :capsule-attach ["old-net"]}})
         (testing "given a record an earlier acquisition left under the name → a launch without the key joins no network"
           (is (:ok? (acquire! ex (dissoc fx/governed :model-gateway/backend))))
           (is (not-any? #{:connect} (steps calls))))))))
@@ -492,11 +494,11 @@
     (fn [calls]
       (let [ex    (executor)
             other {:attempt "another-attempt" :sidecar "held"}]
-        (reset! (:gateways ex) {(oci-ctr/container-name-for task-id) other})
+        (reset! (:gateways ex) {(support/capsule-name task-id support/attempt) other})
         (testing "given a sidecar name another acquisition holds → start fails; that gateway stays, unreleased"
           (is (= :egress/gateway-start-failed (fx/code (acquire! ex fx/governed))))
           (is (not-any? #{:sidecar-release} (steps calls)))
-          (is (= other (get @(:gateways ex) (oci-ctr/container-name-for task-id)))))))))
+          (is (= other (get @(:gateways ex) (support/capsule-name task-id support/attempt)))))))))
 
 (deftest ^{:stratum 2} test-a-capsule-release-that-throws-an-error-still-releases-its-gateway
   (let [root   (session-files/root!)
@@ -595,6 +597,27 @@
             (is (= [:container-create-failed] (map #(get-in % [:data :code]) @entries)))
             (is (some? (get-in (first @entries) [:data :gateway-left :sidecar])))
             (is (not (str/includes? (pr-str @entries) fake-token)))))))))
+
+(deftest ^{:stratum 2} test-a-late-release-of-an-earlier-acquisition-leaves-a-later-one
+  ;; The two attempts share their first 8 hex characters and differ in their last bit.
+  (let [first-attempt  "11111111-0000-4000-8000-000000000000"
+        second-attempt "11111111-0000-4000-8000-000000000001"
+        attempts       (atom [first-attempt second-attempt])]
+    (with-fake-runtime {#'oci-ctr/new-attempt #(ffirst (swap-vals! attempts rest))}
+      (fn [calls]
+        (let [ex      (executor)
+              earlier (get-in (acquire! ex fx/governed) [:data :environment-id])
+              _       (proto/release-environment! ex earlier)
+              later   (get-in (acquire! ex fx/governed) [:data :environment-id])]
+          (reset! calls [])
+          (proto/release-environment! ex earlier)
+          (testing "given two acquisitions of one task whose attempts share a prefix → each its own capsule name"
+            (is (= [(support/capsule-name task-id first-attempt) (support/capsule-name task-id second-attempt)]
+                   [earlier later]))
+            (is (not= earlier later)))
+          (testing "given a second release of the earlier one after the later acquired → nothing of the later is touched"
+            (is (not-any? #{later} (mapcat rest @calls)))
+            (is (contains? @(:gateways ex) later))))))))
 
 (deftest ^{:stratum 2} test-the-capsule-gets-the-time-left-after-its-gateway-started
   ;; The gate's clock is an atom the fake sidecar start advances, so the
