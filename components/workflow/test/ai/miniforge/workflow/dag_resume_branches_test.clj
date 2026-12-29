@@ -25,6 +25,8 @@
    [ai.miniforge.logging.interface :as log]
    [ai.miniforge.workflow.checkpoint-store :as checkpoint-store]
    [ai.miniforge.workflow.configurable-dag :as configurable-dag]
+   [ai.miniforge.workflow.context :as context]
+   [ai.miniforge.workflow.dag-orchestrator :as dag-orch]
    [ai.miniforge.workflow.dag-loop :as dag-loop]
    [ai.miniforge.workflow.dag-merge :as dag-merge]
    [ai.miniforge.workflow.dag-rate-limit :as dag-rate-limit]
@@ -43,16 +45,12 @@
 (defn- ^{:stratum 0} task [id deps]
   {:task/id id :task/description (name id) :task/deps deps})
 
-(defn- ^{:stratum 0} resumed-opts
-  "The sub-workflow opts of each task the resumed DAG of TASKS runs, by id,
-   in a run in MODE whose earlier attempt finished the ids EARLIER with
-   entries BRANCHES, each with the run's branch registry as the task saw it
-   under ::registry. The host merge throws."
-  [mode tasks earlier branches]
+(defn- ^{:stratum 0} task-opts-in
+  "The sub-workflow opts of each task the DAG of TASKS runs in the DAG
+   context CONTEXT, by id, each with the run's branch registry as the task
+   saw it under ::registry. The host merge throws."
+  [context tasks]
   (let [seen    (atom {})
-        context {:execution/opts {:execution-mode mode :branch "main" :repo-path "."}
-                 :pre-completed-ids earlier
-                 :pre-completed-branches branches}
         execute (fn [task-def ctx]
                   (swap! seen assoc (:task/id task-def)
                          (assoc (sub/task-sub-opts ctx task-def) ::registry @(:dag/branch-registry ctx)))
@@ -62,7 +60,30 @@
                                  context (log/create-logger {:min-level :error}) execute))
     @seen))
 
+(defn- ^{:stratum 0} built-dag-contexts
+  "The DAG context each run kind's builder gives a resumed run with the
+   flat options OPTS: a standard run's (`execution-dag/dag-context` over
+   `create-context`) and a configurable run's (`execute-dag-for-plan`,
+   which `run-configurable-workflow` passes OPTS)."
+  [opts]
+  (let [workflow {:workflow/id :resumed-dag :workflow/version "1.0.0" :workflow/pipeline [{:phase :plan}]}
+        run      (context/create-context workflow {:task "Test"} opts)
+        seen     (atom nil)]
+    (with-redefs [dag-orch/execute-plan-as-dag (fn [_ dag-context] (reset! seen dag-context) {:success? true})]
+      (configurable-dag/execute-dag-for-plan run {:plan/tasks []} opts {}))
+    {:standard     (#'execution-dag/dag-context run)
+     :configurable @seen}))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} resumed-opts
+  "`task-opts-in` for a run in MODE whose earlier attempt finished the ids
+   EARLIER with entries BRANCHES."
+  [mode tasks earlier branches]
+  (task-opts-in {:execution/opts {:execution-mode mode :branch "main" :repo-path "."}
+                 :pre-completed-ids earlier
+                 :pre-completed-branches branches}
+                tasks))
 
 (def ^{:stratum 1 :private true} recorded
   "The entries of tasks :a and :b, which finished in an earlier attempt."
@@ -151,6 +172,17 @@
       (is (= recorded (:pre-completed-branches (workflow-resume/resume-context (str (random-uuid)))))))
     (with-redefs [checkpoint-store/load-checkpoint-data (fn [_ _] nil)]
       (is (= {} (:pre-completed-branches (workflow-resume/resume-context (str (random-uuid)))))))))
+
+(deftest ^{:stratum 2} test-a-resume-s-records-reach-its-tasks-through-each-run-kind-s-builder
+  (doseq [[kind dag-context] (built-dag-contexts {:execution-mode :governed :branch "main" :repo-path "."
+                                                  :pre-completed-dag-tasks #{:a :b}
+                                                  :pre-completed-dag-branches (select-keys recorded [:b])})]
+    (testing (str "given a resumed governed " (name kind) " run's flat options whose :a and :b
+                  finished earlier, :b recorded → :d's capsule gets :b's branch and commit, and
+                  :c fails as not recorded for :a")
+      (let [opts (task-opts-in dag-context [(task :a []) (task :b []) (task :c [:a]) (task :d [:b])])]
+        (is (= "task/env-b" (get-in opts [:d :branch])) (name kind))
+        (is (= :not-recorded (get-in opts [:c :dag/merge-anomaly :merge/reason])) (name kind))))))
 
 (deftest ^{:stratum 2} test-every-dag-context-carries-the-restored-branches
   (testing "given a resumed run's opts with entries → the run's DAG context

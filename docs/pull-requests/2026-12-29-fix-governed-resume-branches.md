@@ -68,6 +68,9 @@ at all fails its dependent with a message to rerun the workflow from the start.
       base a fresh run gives it, no not-recorded anomaly, and the registry holds no entry for the parent.
    6. The workflow's resume interface with a checkpoint holding entries returns them, and without one an empty map.
    7. Both DAG contexts built from a resumed run's opts hold the entries.
+   8. Through each run kind's real builder (`execution-dag/dag-context` over `create-context`, and
+      `execute-dag-for-plan` with the run's flat options), a resumed governed run's records reach its tasks: a child
+      of a recorded parent gets its branch, and a child of a parent with no record fails as not recorded.
 2. `workflow-resume.core-test`: entries from completed-task events only, `{}` for one with no branch, and from a
    paused checkpoint's result in `reconstruct-context`; the interface export.
 3. Project row `dag-task-completed-branches-integration-test`: task results built by
@@ -75,19 +78,19 @@ at all fails its dependent with a message to rerun the workflow from the start.
    back with `read-workflow-events-by-id`, give each task's branch, PR branch and commit, and `{}` for a task with no
    branch. Best warm run of three: 29 ms; it writes files, so it is under `projects/miniforge/test`.
 4. `resume-test` (`mf resume`) and the new `resume-from-spec-test` (spec resume): the rerun's options carry the entries.
-5. Twenty-two mutants, installed in memory, each killed by one of those rows: no missing-record check, the check on
+5. Twenty-four mutants, installed in memory, each killed by one of those rows: no missing-record check, the check on
    every dependency, the record ignored, a `{}` record registered, the pause without entries, with only the
    registry's or only the batch's, without `{}` for a task with no branch, or with `{}` for an earlier task with no
    record, the checkpoint read dropped or reading another key, the interface on the old function, each DAG context
-   and CLI path dropping the entries, the anomaly's reason, the event filter, `{}` dropped from the events, the PR
-   branch, and `reconstruct-context` ignoring the checkpoint. With each restored, the 150 tests of those namespaces
-   and the rate-limit, resilience, configurable-DAG, governed-parents, task-execution, orchestrator and
-   runner-context tests pass: 625 assertions. Each new component row runs in under 2 ms.
+   and CLI path dropping the entries or the earlier task ids, the anomaly's reason, the event filter, `{}` dropped from
+   the events, the PR branch, and `reconstruct-context` ignoring the checkpoint. With each restored, the 151 tests of
+   those namespaces and the rate-limit, resilience, configurable-DAG, governed-parents, task-execution, orchestrator and
+   runner-context tests pass: 629 assertions. Each new component row runs in under 2 ms.
 6. The workflow component and project test namespaces fail on the same tests as on main, and on no others.
 
 ## Size
 
-358 reportable lines in five commits and two merges of #3690, measured against #3690, under the 600-line budget.
+387 reportable lines in six commits and four merges of #3690, measured against #3690, under the 600-line budget.
 
 ## Related Issues/PRs
 
