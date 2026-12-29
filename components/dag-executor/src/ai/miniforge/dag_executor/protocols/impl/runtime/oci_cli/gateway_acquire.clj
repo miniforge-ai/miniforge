@@ -91,6 +91,16 @@
     (result/ok? gateway)         (result/ok (merge (:data capsule) (dissoc (:data gateway) :released?)))
     :else                        (assoc-in gateway [:error :data :capsule] (:data capsule))))
 
+(defn ^{:stratum 0} check-qualified
+  "Ok unless `profile` needs an isolated network and the runtime's live
+   facts do not match its registry qualification (`network/check-isolated`,
+   N11-delta-2 §8.1). `runtime-facts` derefs to the executor's facts, nil
+   when it keeps none, and is read only for such a profile."
+  [descriptor profile runtime-facts]
+  (if (some #{network/isolated-capability} (get topology/profile-capabilities profile))
+    (network/check-isolated descriptor (some-> runtime-facts deref))
+    (result/ok nil)))
+
 (defn- ^{:stratum 0} keep-left-record!
   "Records `record`, what a failed start could not remove, under the
    capsule's `capsule-name` unless another record holds that name."
@@ -315,9 +325,11 @@
    (`:none` and `:full` refused), `resolve-gateway`'s, then the sidecar's
    lifetime: `:egress/gateway-unbounded` for a launch with no time limit
    (`launch/with-launch-time-limit`, read at `now-ms`) or one that gives
-   no positive lifetime (`gateway/lifetime-ms`). Otherwise `l` holds that
+   no positive lifetime (`gateway/lifetime-ms`), then the runtime's live
+   facts (`check-qualified`), read only once every earlier check passes.
+   Otherwise `l` holds that
    lifetime under :lifetime-ms. `process-env` is miniforge's own env."
-  [descriptor gateways container-name attempt env-config process-env now-ms]
+  [descriptor gateways runtime-facts container-name attempt env-config process-env now-ms]
   (if (contains? env-config :model-gateway/backend)
     (let [backend  (:model-gateway/backend env-config)
           profile  (topology/launch-profile env-config)
@@ -354,8 +366,9 @@
                                           (messages/t :gateway/lifetime-invalid {:backend backend :limit limit})
                                           {:backend backend :time-limit-ms limit})
 
-                              :else (result/ok lifetime))))]
-      (or (some #(let [r @%] (when-not (result/ok? r) r)) [named matched store caps topo resolved bounded])
+                              :else (result/ok lifetime))))
+          qualified (delay (check-qualified descriptor profile runtime-facts))]
+      (or (some #(let [r @%] (when-not (result/ok? r) r)) [named matched store caps topo resolved bounded qualified])
           (let [token   (gateway/new-token)
                 sidecar (gateway/sidecar-name-for container-name)]
             (result/ok {:env-config (gateway-env-config (assoc env-config :agent-backend @agent)

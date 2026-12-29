@@ -79,7 +79,7 @@
   "`sut/prepare` with the fixture backends, at `now`."
   [gateways env-config process-env]
   (with-redefs [llm/backends fx/backends]
-    (sut/prepare podman gateways "c" attempt env-config process-env now)))
+    (sut/prepare podman gateways (delay fx/qualified-facts) "c" attempt env-config process-env now)))
 
 (deftest ^{:stratum 1} test-start-records-the-gateway-under-the-capsules-name
   (let [gateways (atom {})
@@ -146,6 +146,27 @@
       (testing "given the record's own attempt → released and forgotten"
         (is (:ok? (sut/release! podman gateways "c" attempt)))
         (is (empty? @gateways))))))
+
+(deftest ^{:stratum 1} test-an-isolated-profile-needs-the-runtimes-qualified-facts
+  (let [run (fn [facts env-config]
+              (with-redefs [llm/backends fx/backends]
+                (sut/prepare podman (atom {}) facts "c" attempt env-config {} now)))]
+    (testing "given facts the registry's qualification accepts → a launch"
+      (is (result/ok? (run (delay fx/qualified-facts) fx/governed))))
+    (testing "given a rootless runtime → unqualified, naming the fact"
+      (let [r (run (delay (assoc fx/qualified-facts :rootless "true")) fx/governed)]
+        (is (= :egress/runtime-unqualified (fx/code r)))
+        (is (= :rootless (get-in r [:error :data :fact])))))
+    (testing "given an executor that keeps no facts, or facts that could not be read → unqualified as :info"
+      (doseq [facts [nil (delay nil)]]
+        (is (= :info (get-in (run facts fx/governed) [:error :data :fact])))))
+    (testing "given an earlier refusal or a profile without an isolated network → the facts are never read"
+      (let [facts (delay (throw (ex-info "read" {})))]
+        (is (= :egress/credential-not-substitutable
+               (fx/code (run facts (assoc fx/governed :model-gateway/backend :codex)))))
+        (is (= :egress/capability-missing (fx/code (run facts (assoc fx/governed :network-profile :restricted)))))
+        (is (= :egress/gateway-needs-network (fx/code (run facts (assoc fx/governed :network-profile :none)))))
+        (is (not (realized? facts)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

@@ -17,9 +17,11 @@
 ;; limitations under the License.
 (ns ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-fixtures
   "What the model gateway acquisition's tests share: the Claude backend's
-   declaration, a governed launch whose env carries a fake value, and the
-   check that something printed holds that value."
+   declaration, a governed launch whose env carries a fake value, live
+   facts the registry qualifies, and the check that something printed holds
+   that value."
   (:require
+   [ai.miniforge.dag-executor.protocols.impl.runtime.registry :as registry]
    [ai.miniforge.llm.interface :as llm]
    [clojure.string :as str]))
 
@@ -43,6 +45,12 @@
    :trust-level           :trusted
    :time-limit-ms         600000
    :env                   {"ANTHROPIC_API_KEY" "sk-ant-api03-FAKE-TEST-VALUE-notarealkey0notarealkey0" "KEEP" "kept"}})
+
+(def ^{:stratum 0} qualified-facts
+  "Live facts Podman's `:isolated-network-qualified` entry accepts: a
+   measured value of each field and the least version (N11-delta-2 §8.1)."
+  (let [{:keys [fields accepted min-version]} (registry/flag :podman :isolated-network-qualified)]
+    (zipmap fields (map #(if (= :version %) min-version (first (sort (get accepted %)))) fields))))
 
 (defn ^{:stratum 0} code [r] (get-in r [:error :code]))
 

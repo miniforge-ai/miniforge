@@ -1834,7 +1834,8 @@ PR. Paths are under `components/dag-executor/src/ai/miniforge/dag_executor/` unl
   require `gateway_topology.clj`; only `gateway_sidecar.clj` and tests require `gateway_gate.clj`. `create-network!`,
   `check-isolated` and `remove-network!` (`oci_cli/network.clj`) create a capsule's isolated network, check the
   runtime's qualification for it (§8.1) and remove it; only `gateway_sidecar.clj` and tests call `create-network!` and
-  `remove-network!`, and only tests call `check-isolated`. `components/model-gateway` holds the gateway's request
+  `remove-network!`, and only `check-qualified` (`oci_cli/gateway_acquire.clj`) and tests call `check-isolated`.
+  `components/model-gateway` holds the gateway's request
   checks (`request.clj`), response rules
   (`response.clj`), redaction (`redact.clj`), the relay (`http/relay.clj`, with `sse.clj`'s event framing), which
   forwards an accepted request to the upstream with the credential header swapped in and returns its response whole,
@@ -1894,7 +1895,10 @@ PR. Paths are under `components/dag-executor/src/ai/miniforge/dag_executor/` unl
   declares two: `:network-modes/isolated`, with its `:isolated-network-create` options and its
   `:isolated-network-qualified` facts (rootful Podman 5.8.3 or later with netavark 1.17.2 on Fedora CoreOS 44, kernel
   7.0.9-205.fc44.aarch64), and `:network-attach`, checked on Podman 5.8.3. `:network-modes/internal` is not declared.
-  `check-isolated` (`oci_cli/network.clj`) checks the isolated capability and its facts, and only tests call it.
+  `check-isolated` (`oci_cli/network.clj`) checks the isolated capability and its facts. `prepare` calls it through
+  `check-qualified` for a gateway launch whose profile needs `:network-modes/isolated`, once every earlier check
+  passes, with the executor's facts (`runtime-facts`). The executor keeps the first read that succeeds
+  (`network/kept-once-read`); a read that fails is not kept, and the next such launch reads again.
   `check-capabilities` (`oci_cli/gateway_topology.clj`) checks the capabilities a gateway profile needs, and
   `prepare` calls it for a launch with `:model-gateway/backend`, before anything exists. `descriptor/capable?` is
   used for the `:rootless` finding in `plan_security.clj`, in `check-isolated` and in
