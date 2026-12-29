@@ -345,6 +345,18 @@
           (is (= {:requests 0} (get-in released [:error :data :model-gateway :evidence/model-gateway])))
           (is (= :sidecar-release (last (steps calls)))))))))
 
+(deftest ^{:stratum 2} test-a-gateway-release-that-throws-keeps-the-capsules-result
+  (with-fake-runtime {#'oci-ctr/remove-container (constantly (result/ok {:released? false}))}
+    (fn [_]
+      (let [ex (executor)
+            id (get-in (acquire! ex fx/governed) [:data :environment-id])
+            e  (with-redefs [sidecar/release! (fn [& _] (throw (AssertionError. "FAKE sidecar")))]
+                 (try+ (proto/release-environment! ex id) nil
+                       (catch Object _ (:throwable &throw-context))))]
+        (testing "given a capsule not removed and a sidecar release that throws → that throw, with the capsule's result"
+          (is (= "FAKE sidecar" (ex-message e)))
+          (is (= [{:released? false}] (keep #(get-in (ex-data %) [::acq/outcome :data]) (.getSuppressed ^Throwable e)))))))))
+
 (deftest ^{:stratum 2} test-an-acquire-abandoned-at-its-deadline-releases-the-gateway
   (let [late     (promise)
         started  (promise)

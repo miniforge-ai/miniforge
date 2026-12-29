@@ -322,23 +322,23 @@
     ;; The capsule first, then its model gateway, whether or not the
     ;; capsule's release succeeded (§5.8.9). An Error in the capsule's
     ;; release still releases the gateway, and is rethrown with its outcome.
-    (let [release-gateway! #(gateway-acquire/release! descriptor gateways environment-id nil)]
-      (gateway-acquire/merged-release
-       (cleaning-up-on-throw
-        release-gateway!
-        #(try
-           (stop-container descriptor environment-id default-stop-timeout)
-           (let [removed (remove-container descriptor environment-id)]
-             ;; Keep the recorded remote until the container is really gone: a
-             ;; capsule that is still there may still have work to persist.
-             (when (get-in removed [:data :released?])
-               (some-> git-remotes (swap! dissoc environment-id))
-               (when (and session-root (realized? session-root))
-                 (some-> (session-files/mounted-dir @session-root environment-id) session-files/delete-tree!)))
-             removed)
-           (catch Exception e
-             (result/err :release-failed (.getMessage e)))))
-       (release-gateway!))))
+    ;; A gateway release that throws carries the capsule's result.
+    (let [release-gateway! #(gateway-acquire/release! descriptor gateways environment-id nil)
+          capsule (cleaning-up-on-throw
+                   release-gateway!
+                   #(try
+                      (stop-container descriptor environment-id default-stop-timeout)
+                      (let [removed (remove-container descriptor environment-id)]
+                        ;; Keep the recorded remote until the container is really gone: a
+                        ;; capsule that is still there may still have work to persist.
+                        (when (get-in removed [:data :released?])
+                          (some-> git-remotes (swap! dissoc environment-id))
+                          (when (and session-root (realized? session-root))
+                            (some-> (session-files/mounted-dir @session-root environment-id) session-files/delete-tree!)))
+                        removed)
+                      (catch Exception e
+                        (result/err :release-failed (.getMessage e)))))]
+      (gateway-acquire/merged-release capsule (attaching-on-throw capsule release-gateway!))))
 
   (environment-status [_this environment-id]
     (try
