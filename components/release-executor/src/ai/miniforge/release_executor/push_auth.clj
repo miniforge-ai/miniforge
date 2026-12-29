@@ -34,11 +34,18 @@
    It also reads the hosts of a checkout's remote URLs, and builds the
    environment every command carrying the token runs with (`token-env`),
    and the one every host-mode gh and git call runs with
-   (`cleared-repo-env`)."
+   (`cleared-repo-env`, and `host-token-env` for the token)."
   (:require
    [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} withheld
+  "What the release passes as a host command's GitHub token when the
+   scope step withheld its token, because origin is not on github.com or
+   a remote's URL is not: the command runs as `host-token-env` gives for
+   it, with GH_TOKEN and GITHUB_TOKEN blank."
+  ::withheld)
 
 (def ^{:stratum 0} trusted-host
   "The only host the token is sent to."
@@ -138,6 +145,12 @@
                   (remove str/blank? (str/split-lines (str output))))]
     (when (every? some? urls) urls)))
 
+(defn ^{:stratum 0} carried-token
+  "The token string a host command's GITHUB-TOKEN argument carries: the
+   argument when it is a string, else nil, for `withheld` as for nil."
+  [github-token]
+  (when (string? github-token) github-token))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} withheld-token-env
@@ -190,6 +203,17 @@
       host)))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} host-token-env
+  "The environment a host gh or git call starts from for its
+   GITHUB-TOKEN argument: `withheld-token-env` for `withheld`, so gh uses
+   its stored login for the host and neither GH_TOKEN nor GITHUB_TOKEN
+   from the process environment goes; `token-env` for a token; nil for
+   nil, which leaves the process environment as it is."
+  [github-token]
+  (if (= withheld github-token)
+    withheld-token-env
+    (token-env (carried-token github-token))))
 
 (defn ^{:stratum 2} retry-plan
   "Decide whether origin may get the token, for the push retry and, read

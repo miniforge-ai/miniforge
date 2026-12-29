@@ -15,7 +15,7 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-(ns ai.miniforge.etl.cursors-test
+(ns ai.miniforge.etl.cursors-integration-test
   "Cross-run cursor behaviour, exercised through `runner/run-pack`.
 
    The packs here use the `:file` connector on both ends, so a whole
