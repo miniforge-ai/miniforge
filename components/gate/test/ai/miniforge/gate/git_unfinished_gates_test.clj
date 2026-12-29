@@ -47,6 +47,16 @@
               (ended :timed-out)
               (exited 0 out)))))
 
+(defn- ^{:stratum 0} stale-probing
+  "A stand-in for `subprocess/run-bounded` under which the stale-references
+   gate's own read of its worktree's prefix, by `git -C`, gives RESULT, and
+   every other command exits 0 printing nothing, the checkout at its
+   repository's top."
+  [result]
+  (let [others (at-top (constantly (exited 0 "")))]
+    (fn [argv opts]
+      (if (every? (set argv) ["-C" "--show-prefix"]) result (others argv opts)))))
+
 (defn- ^{:stratum 0} declaring
   "A stand-in for `subprocess/run-bounded` under which a command whose argv
    holds ARG is stopped at its deadline, the base tree lists a config
@@ -99,10 +109,13 @@
     (testing "given git exits 128 → denied, marked unfinished"
       (with-redefs [subprocess/run-bounded (constantly git-failed)]
         (is (= [[:stale-references-git-unfinished true]] (unfinished-errors (gate-check :stale-references artifact))))))
-    (testing "given its first probe times out → denied, marked unfinished"
-      (with-redefs [subprocess/run-bounded (answering "--git-dir" "")]
+    (testing "given its own probe of the worktree's prefix times out → denied, marked unfinished"
+      (with-redefs [subprocess/run-bounded (stale-probing (ended :timed-out))]
         (is (= [[:stale-references-git-unfinished true]]
                (unfinished-errors (gate-check :stale-references artifact))))))
+    (testing "given that probe gives a prefix while the checkout's own probe gives none → refused as below the top, marked"
+      (with-redefs [subprocess/run-bounded (stale-probing (exited 0 "src/\n"))]
+        (is (= [[:checkout-below-top true]] (unfinished-errors (gate-check :stale-references artifact))))))
     (testing "given only the base resolution times out → denied"
       (with-redefs [subprocess/run-bounded (answering "--verify" "")]
         (is (= [[:stale-references-git-unfinished true]]
