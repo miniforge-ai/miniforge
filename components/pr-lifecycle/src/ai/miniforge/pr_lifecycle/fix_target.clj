@@ -65,8 +65,10 @@
   "Why `rules` refuse the listing entry `key` = `value` for git commands
    against `address`, or nil: :named-remote for a key of the remote named
    `address`, :remote-group for remotes.`address`, the group of remotes
-   named `address`, :partial-clone for extensions.partialclone or a true
-   remote.<name>.promisor, :http-variable for an http setting, in any url
+   named `address`, :partial-clone for extensions.partialclone, a true
+   remote.<name>.promisor or a remote.<name>.partialclonefilter of any
+   value (git 2.54 treats a remote with that key as a partial-clone
+   remote), :http-variable for an http setting, in any url
    subsection, whose variable `rules` do not allow."
   [rules address {:keys [key value]}]
   (let [remote-prefix (str "remote." address ".")]
@@ -75,7 +77,9 @@
       :named-remote
       (= (str "remotes." address) key)
       :remote-group
-      (or (= "extensions.partialclone" key) (and (re-matches #"(?s)remote\..*\.promisor" key) (git-true? value)))
+      (or (= "extensions.partialclone" key)
+          (and (re-matches #"(?s)remote\..*\.promisor" key) (git-true? value))
+          (re-matches #"(?s)remote\..*\.partialclonefilter" key))
       :partial-clone
       (and (str/starts-with? key "http.")
            (not (contains? (set (:fix-target/http-variables rules)) (subs key (inc (str/last-index-of key "."))))))
@@ -84,8 +88,9 @@
 (defn ^{:stratum 1} address-problem
   "The message key and params that say why `rules` refuse `address`,
    which `listing`'s url rules make of the PR repository's `url` for
-   `direction` :fetch or :push, or nil: a transport other than the rules'
-   (or file, on the operator's protocol.file.allow), a port other than the
+   `direction` :fetch or :push, or nil: an address, or a user or host of
+   it (`fix-target-url/url-parts`), that starts with -, a transport other
+   than the rules' (or file, on the operator's protocol.file.allow), a port other than the
    one the rules give the transport, no host (`fix-target-url/url-parts`),
    an address with no /, another repository or none it can name, or an
    address the url rules would rewrite again, for a push by either rule.
@@ -93,10 +98,12 @@
    directory's remotes/ and branches/ files, and reads a remote it finds
    there in place of the address; no config entry names it."
   [rules listing url address direction]
-  (let [{:keys [scheme host port] :as parts} (target-url/url-parts address)
+  (let [{:keys [scheme user host port] :as parts} (target-url/url-parts address)
         schemes (:fix-target/schemes rules)
         repository (target-url/repository parts schemes)]
     (cond
+      (some #(some-> ^String % (str/starts-with? "-")) [address user host])
+      [:fix/target-option {}]
       (not (or (contains? schemes scheme) (and (= "file" scheme) (file-allowed? listing))))
       [:fix/target-scheme {:scheme scheme}]
       (and port (not= port (get schemes scheme)))

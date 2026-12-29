@@ -53,7 +53,7 @@
    singly linked file where it is named, so the linter is given them all
    and no stubbed command checks them."
   [_ctx paths]
-  paths)
+  {:in-place (vec paths) :misnamed [] :hard-linked []})
 
 (def ^{:stratum 0} uncovered {:type :lint-uncovered :files ["b.txt"]})
 

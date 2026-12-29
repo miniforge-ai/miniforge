@@ -43,6 +43,9 @@
   :run/recover-another-run "etl run: {path} holds the record outcomes of run {found}, not of run {run}"
   :run/recover-unreadable "etl run: {path} could not be read — {error}"
 
+  ;; The environment's connectors, for `run` and `validate`
+  :run/connector-types-unsupported "Env references connector types not supported by this runner: {unknown}. Supported: {supported}"
+
   ;; Result emission (--out)
   :run/wrote              "  wrote: {path}"
 

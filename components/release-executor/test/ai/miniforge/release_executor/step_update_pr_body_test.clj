@@ -122,7 +122,7 @@
     (let [called (atom false)
           seen-body (atom nil)]
       (with-redefs [sandbox/edit-pr-body!
-                    (fn [_exec _env-id pr-number body _opts]
+                    (fn [_exec _env-id pr-number body _repository _opts]
                       (reset! called true)
                       (reset! seen-body body)
                       (is (= 42 pr-number))
@@ -141,7 +141,7 @@
             blocking finding on an unchanged file → the posted body lists both"
     (let [seen-body (atom nil)]
       (with-redefs [sandbox/edit-pr-body!
-                    (fn [_exec _env-id _pr-number body _opts]
+                    (fn [_exec _env-id _pr-number body _repository _opts]
                       (reset! seen-body body)
                       {:success? true})]
         (pipeline/step-update-pr-body
@@ -164,7 +164,7 @@
     (let [seen-body     (atom nil)
           agent-summary "## Summary\n- agent summary"]
       (with-redefs [sandbox/edit-pr-body!
-                    (fn [_exec _env-id _pr-number body _opts]
+                    (fn [_exec _env-id _pr-number body _repository _opts]
                       (reset! seen-body body)
                       {:success? true})]
         (-> (agent-release-state
@@ -191,16 +191,17 @@
         ;; Non-fatal — no :failure key
         (is (not (contains? result :failure)))))))
 
-(deftest ^{:stratum 2} step-update-pr-body-passes-github-token-test
-  (testing "step-update-pr-body threads github-token via gh-exec-opts"
+(deftest ^{:stratum 2} test-the-pr-body-update-carries-the-token-env
+  (testing "given a github-token → step-update-pr-body passes gh-exec-opts' env:
+            GH_TOKEN, and GH_REPO set empty"
     (let [seen-opts (atom nil)]
       (with-redefs [sandbox/edit-pr-body!
-                    (fn [_exec _env-id _pr-number _body opts]
+                    (fn [_exec _env-id _pr-number _body _repository opts]
                       (reset! seen-opts opts)
                       {:success? true})]
         (let [state (degraded-body-state {:github-token "my-token"})]
           (pipeline/step-update-pr-body state)
-          (is (= {"GH_TOKEN" "my-token"} (:env @seen-opts))))))))
+          (is (= {"GH_TOKEN" "my-token" "GH_REPO" ""} (:env @seen-opts))))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

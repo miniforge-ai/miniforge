@@ -33,7 +33,9 @@
 ;; Mock executor
 ;; ============================================================================
 (defn ^{:stratum 0} create-mock-executor
-  "Create a mock executor that succeeds for all operations."
+  "Create a mock executor that succeeds for all operations. It records each
+   command as one line, an argv joined by spaces, and reads origin as
+   https://github.com/o/r.git unless RESPONSES says otherwise."
   [& {:keys [responses default-response]
       :or {responses {}
            default-response {:exit-code 0 :stdout "" :stderr ""}}}]
@@ -44,11 +46,14 @@
        (available? [_] (dag/ok {:available? true}))
        (acquire-environment! [_ _ _] (dag/ok {:environment-id "mock-env"}))
        (execute! [_ _env-id command _opts]
-         (swap! commands conj command)
-         (let [response (or (some (fn [[substr resp]]
-                                    (when (clojure.string/includes? (str command) substr)
+         (let [line     (if (string? command) command (clojure.string/join " " command))
+               _        (swap! commands conj line)
+               response (or (some (fn [[substr resp]]
+                                    (when (clojure.string/includes? line substr)
                                       resp))
                                   responses)
+                            (when (clojure.string/starts-with? line "git remote get-url")
+                              {:exit-code 0 :stdout "https://github.com/o/r.git\n" :stderr ""})
                             default-response)]
            (dag/ok response)))
        (copy-to! [_ _ _ _] (dag/ok {}))
@@ -78,10 +83,10 @@
 ;; ============================================================================
 ;; gh-exec-opts and governed-mode token injection
 ;; ============================================================================
-(deftest ^{:stratum 0} gh-exec-opts-with-token-test
-  (testing "gh-exec-opts injects GH_TOKEN env var when github-token present"
+(deftest ^{:stratum 0} test-gh-exec-opts-carry-the-token-with-gh-repo-cleared
+  (testing "given a github-token → GH_TOKEN, and GH_REPO set empty"
     (let [gh-exec-opts (var-get (ns-resolve 'ai.miniforge.release-executor.core 'gh-exec-opts))]
-      (is (= {:env {"GH_TOKEN" "my-secret-token"}}
+      (is (= {:env {"GH_TOKEN" "my-secret-token" "GH_REPO" ""}}
              (gh-exec-opts {:github-token "my-secret-token"}))))))
 
 (deftest ^{:stratum 0} gh-exec-opts-without-token-test
@@ -381,17 +386,20 @@
                   dag/TaskExecutor
                   (executor-type [_] :mock)
                   (execute! [_ _env-id command opts]
-                    (swap! calls conj [(str command) opts])
-                    (dag/ok {:exit-code 0
-                             :stdout (cond
-                                       (clojure.string/includes? (str command) "symbolic-ref")
-                                       "refs/remotes/origin/main\n"
-                                       (clojure.string/includes? (str command) "gh pr create")
-                                       "https://github.com/o/r/pull/1"
-                                       (clojure.string/includes? (str command) "git diff")
-                                       "M src/a.clj"
-                                       :else "abc123")
-                             :stderr ""})))
+                    (let [line (if (string? command) command (clojure.string/join " " command))]
+                      (swap! calls conj [line opts])
+                      (dag/ok {:exit-code 0
+                               :stdout (cond
+                                         (clojure.string/includes? line "symbolic-ref")
+                                         "refs/remotes/origin/main\n"
+                                         (clojure.string/starts-with? line "git remote get-url")
+                                         "https://github.com/o/r.git\n"
+                                         (clojure.string/includes? line "gh pr create")
+                                         "https://github.com/o/r/pull/1"
+                                         (clojure.string/includes? line "git diff")
+                                         "M src/a.clj"
+                                         :else "abc123")
+                               :stderr ""}))))
           result (pipeline/execute-release-phase
                   (make-workflow-state)
                   {:executor exec :environment-id "mock-env" :worktree-path "/tmp/wt"
@@ -424,7 +432,7 @@
       (reset! cmds [])
       (let [published (pipeline/publish-release (:prepared prepared) context)]
         (is (:success? published))
-        (is (some #(clojure.string/includes? % "git push -u origin feature/test-change") @cmds))
+        (is (some #(clojure.string/includes? % "git push -u --recurse-submodules=no origin feature/test-change") @cmds))
         (is (some #(clojure.string/includes? % "gh pr create") @cmds))
         (is (not-any? #(clojure.string/starts-with? % "git commit -m") @cmds)
             "publish makes no new commit (it only amends the PR doc onto the release commit)")
@@ -443,6 +451,32 @@
       (is (not (:success? published)))
       (is (= :worktree-moved (-> published :errors first :type)))
       (is (not-any? #(clojure.string/includes? % "git push") @cmds)))))
+
+(deftest ^{:stratum 1} publish-release-refuses-an-origin-moved-since-preparation-test
+  (let [with-origin (fn [url] (assoc publishable-responses
+                                     "git remote get-url origin" {:exit-code 0 :stdout (str url "\n") :stderr ""}))
+        context     (fn [exec] {:executor exec :environment-id "mock-env" :worktree-path "/tmp/wt" :create-pr? true})
+        [exec-p]    (create-mock-executor :responses (with-origin "https://github.com/o/r.git"))
+        prepared    (core/prepare-release (make-workflow-state) (context exec-p) {:release-meta test-release-meta})]
+    (testing "given a sandbox preparation whose origin is github.com/o/r → the prepared map names that repository"
+      (is (= "github.com/o/r" (get-in prepared [:prepared :pr-repository]))))
+    (testing "given origin moved to another repository before publication → it fails naming both, with nothing
+              pushed and no gh run"
+      (let [[exec cmds] (create-mock-executor :responses (with-origin "https://github.com/x/r.git"))
+            published   (pipeline/publish-release (:prepared prepared) (context exec))]
+        (is (= :pr-repository-differs (-> published :errors first :type)))
+        (is (re-find #"github.com/x/r.*github.com/o/r" (-> published :errors first :message)))
+        (is (not-any? #(clojure.string/includes? % "git push") @cmds))
+        (is (not-any? #(clojure.string/starts-with? % "gh ") @cmds))))
+    (testing "given origin naming the same repository in another case → it publishes"
+      (let [[exec] (create-mock-executor :responses (with-origin "https://github.com/O/R.git"))]
+        (is (:success? (pipeline/publish-release (:prepared prepared) (context exec))))))
+    (testing "given a prepared map without the repository, and gh opening the PR in origin's x/r → it publishes,
+              as before"
+      (let [[exec] (create-mock-executor :responses (assoc (with-origin "https://github.com/x/r.git")
+                                                           "gh pr create" {:exit-code 0 :stderr ""
+                                                                           :stdout "https://github.com/x/r/pull/7"}))]
+        (is (:success? (pipeline/publish-release (dissoc (:prepared prepared) :pr-repository) (context exec))))))))
 
 (deftest ^{:stratum 1} publish-release-refuses-staged-changes-test
   (testing "publish pushes nothing when a change was staged after prepare, HEAD unchanged"
