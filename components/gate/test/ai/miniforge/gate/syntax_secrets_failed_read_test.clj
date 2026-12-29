@@ -20,7 +20,9 @@
    capability, with `subprocess/run-bounded` stubbed: a git read that
    gives no answer denies with an error marked :check/unfinished, keeping
    the errors a completed read found. A base text is read only for a
-   path the base lists, so a new file is an answer."
+   path the base lists, so a new file is an answer. A part of a watched
+   check knows its own calls' endings, and the check's watch holds them
+   too."
   (:require [ai.miniforge.gate.capabilities.gates :as gates]
             [ai.miniforge.gate.git-change :as git-change]
             [ai.miniforge.gate.git-change-watch :as watch]
@@ -81,6 +83,17 @@
         (is (= ["text" #{}] (watch/watched host-ctx #(git-change/base-text % "base" "src/a.clj")))))
       (with-redefs [subprocess/run-bounded (stub git-failed)]
         (is (= [nil #{[:exited 128]}] (watch/watched host-ctx #(git-change/base-text % "base" "src/a.clj"))))))))
+
+(deftest ^{:stratum 0} test-a-part-of-a-watched-check-has-its-own-endings
+  (let [part (fn [arg] #(git-change/run % ["git" arg]))]
+    (with-redefs [subprocess/run-bounded (fn [argv _opts] (if (some #{"bad"} argv) git-failed (exited 0 "")))]
+      (testing "given a part whose read exits 128 → that ending, which the check's watch also holds"
+        (is (= [[nil #{[:exited 128]}] #{[:exited 128]}] (watch/watched host-ctx #(watch/watched-within % (part "bad"))))))
+      (testing "given a part whose reads answer, after the check's own read exited 128 → no ending for the part"
+        (is (= [["" #{}] #{[:exited 128]}]
+               (watch/watched host-ctx (fn [ctx] (git-change/run ctx ["git" "bad"]) (watch/watched-within ctx (part "ok")))))))
+      (testing "given no watch, and a part whose read exits 128 → no ending"
+        (is (= [nil #{}] (watch/watched-within host-ctx (part "bad"))))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

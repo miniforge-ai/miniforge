@@ -24,10 +24,14 @@
    be a regular file from one whose lookup fails, on the host and through a
    capsule's exec, and the gate's verdict on each, and on a change that
    only deletes a producer. The syntax gate's verdict on a changed file
-   that links to a file that is not there."
+   that links to a file that is not there, and on one beside it that
+   links to a directory. The base read of a path
+   spelled with `.` or empty segments, and the secrets gate's verdict on
+   an artifact that names an unchanged file so."
   (:require [ai.miniforge.gate.git-change :as git-change]
             [ai.miniforge.gate.git-change-watch :as watch]
             [ai.miniforge.gate.git-fixtures :refer [capsule-ctx head-of temp-git-repo]]
+            [ai.miniforge.gate.policy]
             [ai.miniforge.gate.registry :as registry]
             [ai.miniforge.gate.syntax]
             [ai.miniforge.gate.stale-references.check :as check]
@@ -57,6 +61,22 @@
         (is (= ["(ns a)\n" "(ns a)\n" nil]
                (map #(repo/before-content {} dir base %) ["src/a.clj" "./src/a.clj" "src/"])))
         (finally (fs/delete-tree dir))))))
+
+(deftest ^{:stratum 0} test-a-path-spelled-with-dot-or-empty-segments-reads-its-base-blob
+  (let [secret    (str "api_key = '" "abcdefgh12" "'\n")
+        dir       (temp-git-repo {"src/a.py" secret})
+        base      (head-of dir)
+        spellings ["src/a.py" "./src/a.py" "src//a.py" "src/./a.py"]]
+    (try
+      (testing "given src/a.py in the base, read as src/a.py, ./src/a.py, src//a.py and src/./a.py → its content each time"
+        (is (= (repeat 4 secret) (map #(git-change/base-text {:execution/worktree-path dir} base %) spellings))))
+      (testing "given an artifact naming the base's secret-shaped src/a.py, unchanged, by each spelling → the secrets gate passes, on the host and in a capsule"
+        (doseq [ctx  [{:execution/worktree-path dir} (capsule-ctx dir)]
+                path spellings]
+          (let [artifact {:code/files [{:path path :content secret}]}
+                result   ((:check (registry/get-gate :no-secrets)) artifact (assoc ctx :execution/task-base-refs [base]))]
+            (is (= [] (mapv :type (:errors result))) path))))
+      (finally (fs/delete-tree dir)))))
 
 (deftest ^{:stratum 0} test-a-removed-def-in-a-producer-named-with-a-line-break-denies
   (testing "given a producer whose name holds a carriage return, and a change that removes a def an importer calls → the def is an error"
@@ -147,4 +167,17 @@
         (doseq [ctx [{:execution/worktree-path dir} (capsule-ctx dir)]]
           (let [r ((:check (registry/get-gate :syntax)) {} ctx)]
             (is (= [[:syntax-git-unfinished true]] (mapv (juxt :type (comp string? :check/unfinished)) (:errors r)))))))
+      (finally (fs/delete-tree dir)))))
+
+(deftest ^{:stratum 0} test-a-completed-read-s-error-is-kept-when-another-read-fails
+  (let [dir (temp-git-repo {"src/a.clj" "(ns a)\n"})]
+    (try
+      (fs/create-dirs (fs/path dir "src/d"))
+      (fs/create-sym-link (fs/path dir "src/dir.clj") (fs/path dir "src/d"))
+      (fs/create-sym-link (fs/path dir "src/link.clj") (fs/path dir "src/missing.clj"))
+      (testing "given a changed file that links to a directory and one that links to a file that is not there → the unfinished error and the directory link's unreadable error, on the host and in a capsule"
+        (doseq [ctx [{:execution/worktree-path dir} (capsule-ctx dir)]]
+          (let [r ((:check (registry/get-gate :syntax)) {} ctx)]
+            (is (= [[:syntax-git-unfinished nil] [:file-unreadable "src/dir.clj"]]
+                   (mapv (juxt :type (comp :file :location)) (:errors r)))))))
       (finally (fs/delete-tree dir)))))

@@ -39,10 +39,13 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} bodyless-statuses
-  "Statuses sent with no body and so no `Content-Length` (RFC 9110 §8.6,
-   N11-delta-2 §5.8.7 item 7). http-kit omits the length only for a nil
-   body; babashka 1.12's adds `Content-Length: 0` to an empty `204`."
-  #{204 304})
+  "Statuses sent with no body, in one closing send (N11-delta-2 §5.8.7
+   item 7): a `204` or `304` with no `Content-Length` (RFC 9110 §8.6), and
+   a `205` with http-kit's `Content-Length: 0` (RFC 9110 §15.3.6). http-kit
+   omits the length only for a nil body; babashka 1.12's adds
+   `Content-Length: 0` to an empty `204`. babashka 1.13's ends a `205`
+   after its head, so a `205` is never streamed."
+  #{204 205 304})
 
 (defn ^{:stratum 0} gateway-response
   "The gateway's own response for `reason`: `status`, the reason in
@@ -87,9 +90,9 @@
 (defn ^{:stratum 0} bodyless
   "The response to send for a `bodyless-statuses` `resp`: its status and
    relayed headers, a `304`'s validators included, and a nil body, so
-   http-kit writes no length. Its body is not read, and its content
-   coding and media type do not matter: a `304` can name a coding it
-   does not apply."
+   http-kit writes no length, or `0` for a `205`. Its body is not read,
+   and its content coding and media type do not matter: a `304` can name
+   a coding it does not apply."
   [{:keys [redactor]} {:keys [status headers]}]
   {:status status :headers (response/relayed-headers redactor headers) :body nil})
 

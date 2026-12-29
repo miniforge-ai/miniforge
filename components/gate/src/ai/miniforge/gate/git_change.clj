@@ -176,6 +176,13 @@
        (not (str/starts-with? path "/"))
        (not-any? #{".."} (str/split path #"/"))))
 
+(defn ^{:stratum 0} listed-name
+  "PATH as `git ls-tree` prints the name of what it lists: with its empty
+   and `.` segments dropped, so `./src/a.clj`, `src//a.clj` and
+   `src/./a.clj` are each src/a.clj."
+  [path]
+  (str/join "/" (remove #{"" "."} (str/split path #"/"))))
+
 (defn ^{:stratum 0} checkout?
   "True when CTX names a checkout to read: an executor (a governed run) or
    a worktree path (a local run)."
@@ -386,25 +393,27 @@
            distinct
            vec))))
 
-(defn ^{:stratum 1} file-text
-  "PATH's content in CTX's checkout, or nil when PATH is not a regular file
-   (following links) or cannot be read. Shown not to be one
-   (`regular-file-cat`'s exit 3) is an answer; a path that cannot be shown
-   either way and a read that fails are noted as `run` notes one
-   (`watch/noted`)."
+(defn ^{:stratum 1} file-read
+  "{:text :failed?} for PATH in CTX's checkout. :text is its content when
+   PATH is a regular file (following links), else nil. Shown not to be
+   one (`regular-file-cat`'s exit 3) is an answer, :failed? false; a path
+   that cannot be shown either way and a read that fails are :failed?
+   true, and noted as `run` notes one (`watch/noted`)."
   [ctx path]
-  (let [r (watch/noted ctx (runner/attempt ctx ["sh" "-c" regular-file-cat "sh" path]
-                                           (:gate/git-timeout-ms timeouts-config/timeouts))
-                       #{0 3})]
-    (when (= 0 (:exit r))
-      (str (:out r)))))
+  (let [answers #{0 3}
+        r       (watch/noted ctx (runner/attempt ctx ["sh" "-c" regular-file-cat "sh" path]
+                                                 (:gate/git-timeout-ms timeouts-config/timeouts))
+                             answers)]
+    {:text    (when (= 0 (:exit r)) (str (:out r)))
+     :failed? (some? (watch/ending r answers))}))
 
 (defn ^{:stratum 1} base-text
   "PATH's content at BASE, or nil when BASE has no blob at PATH or git
    cannot read it. `git ls-tree -z` lists PATH first and prints nothing
    for a path BASE does not hold, so a new file is an answer, not a
-   failed read; only a blob listed under PATH itself is read. Nil, with
-   no git run, for a path that is not `relative-path?`. A CTX holding
+   failed read; only a blob listed under PATH's `listed-name` is read, by
+   that name. Nil, with no git run, for a path that is not
+   `relative-path?`. A CTX holding
    :execution/base-texts (path -> text), the base contents its caller
    read and checked itself, is answered from that map alone, nil for a
    path it does not hold: git shows whatever is stored under an id,
@@ -413,11 +422,11 @@
   (when (and base path)
     (if (contains? ctx :execution/base-texts)
       (get-in ctx [:execution/base-texts path])
-      (when (and (relative-path? path)
-                 (some #(let [[meta listed] (str/split % #"\t" 2)]
-                          (and (= path listed) (str/includes? meta " blob ")))
-                       (some-> (run ctx (git-argv "ls-tree" "-z" base "--" path)) (str/split #"\u0000"))))
-        (run ctx (git-argv "cat-file" "blob" (str base ":" path)))))))
+      (when-let [listed (when (relative-path? path)
+                          (some #(let [[meta listed] (str/split % #"\t" 2)]
+                                   (when (and (= (listed-name path) listed) (str/includes? meta " blob ")) listed))
+                                (some-> (run ctx (git-argv "ls-tree" "-z" base "--" path)) (str/split #"\u0000"))))]
+        (run ctx (git-argv "cat-file" "blob" (str base ":" listed)))))))
 
 (defn ^{:stratum 1} cleanup!
   "Run ARGV, a cleanup command such as a removal, where CTX's checkout is,
@@ -459,6 +468,12 @@
       result)))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} file-text
+  "PATH's content in CTX's checkout, or nil when PATH is not a regular file
+   (following links) or cannot be read (`file-read`)."
+  [ctx path]
+  (:text (file-read ctx path)))
 
 (defn ^{:stratum 2} capsule-file-head
   "At most MAX-BYTES plus one byte of PATH in a governed CTX's capsule
@@ -525,10 +540,11 @@
    PATH's blob at BASE (against nothing when there is no base blob), or
    nil when git cannot diff them. Both versions are written under DIR as
    NAME and NAME-base and diffed on the host, with CTX's
-   :execution/git-env when it has one."
+   :execution/git-env when it has one, under CTX's watch (`watch-only`):
+   a diff that gives no answer is noted as `run` notes one."
   [ctx base path text dir name]
   (let [shown (base-text ctx base path)
         old   (if shown (doto (io/file dir (str name "-base")) (spit shown)) (io/file "/dev/null"))
         new   (doto (io/file dir name) (spit text))]
-    (run (select-keys ctx [:execution/git-env])
+    (run (merge (watch-only ctx) (select-keys ctx [:execution/git-env]))
          (git-argv "diff" "--no-index" "-U0" "--" (str old) (str new)) #{0 1})))

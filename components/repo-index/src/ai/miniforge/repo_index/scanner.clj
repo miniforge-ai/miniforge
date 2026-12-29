@@ -20,7 +20,8 @@
 
    HEAD's blobs come from `repo-index.scanner-git`; language detection and
    generated-file patterns, config-driven, from `repo-index.scanner-classify`."
-  (:require [ai.miniforge.repo-index.factory :as factory]
+  (:require [ai.miniforge.repo-index.blob-content :as blob-content]
+            [ai.miniforge.repo-index.factory :as factory]
             [ai.miniforge.repo-index.scanner-classify :as classify]
             [ai.miniforge.repo-index.scanner-git :as scanner-git]
             [clojure.java.io :as io]
@@ -58,6 +59,17 @@
           (let [p (.resolve p ^String segment)]
             (if (Files/isSymbolicLink p) :symlink (recur p more))))))))
 
+(defn- ^{:stratum 0} commit-skip-reason
+  "Why the commit source leaves ENTRY (`scanner-git/tree-entries`) out of
+   the index, or nil, from the tree alone: `:outside-tree` as `skip-reason`
+   gives it, `:submodule` for a submodule's commit, which has no blob, and
+   `:symlink` for a link (mode 120000), whose blob names its target."
+  [{:keys [path type mode]}]
+  (cond
+    (some #{"" "." ".."} (str/split path #"/" -1)) :outside-tree
+    (= "commit" type)                               :submodule
+    (= "120000" mode)                               :symlink))
+
 (defn- ^{:stratum 0} compute-language-frequencies
   "Compute language frequency map from non-generated file entries."
   [entries]
@@ -66,15 +78,37 @@
        (keep :language)
        frequencies))
 
+(defn- ^{:stratum 0} file-record
+  "The file record of a parsed blob entry with LINES lines."
+  [{:keys [path blob-sha size]} lines]
+  (factory/->file-record path blob-sha size lines
+                         (classify/detect-language path)
+                         (classify/generated-by-path? path)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} enrich-blob-entry
   "Enrich a parsed blob entry with language, line count, and generated? flag."
-  [repo-root {:keys [path blob-sha size]}]
-  (factory/->file-record path blob-sha size
-                         (or (count-lines repo-root path) 0)
-                         (classify/detect-language path)
-                         (classify/generated-by-path? path)))
+  [repo-root {:keys [path] :as entry}]
+  (file-record entry (or (count-lines repo-root path) 0)))
+
+(defn ^{:stratum 1} scan-commit
+  "`scan` from HEAD's blobs in REPO-ROOT, not the working tree, with
+   `blob-content/line-count` and git run with `scanner-git/no-fetch-env`.
+   `commit-skip-reason` gives :files-skipped. Nil when any git fails or any
+   blob is missing."
+  [repo-root]
+  (when-let [tree-sha (scanner-git/tree-sha repo-root scanner-git/no-fetch-env)]
+    (when-let [entries (scanner-git/tree-entries repo-root tree-sha scanner-git/no-fetch-env)]
+      (let [skipped (into [] (keep #(some->> (commit-skip-reason %) (hash-map :path (:path %) :reason)))
+                          entries)
+            skip?   (into #{} (map :path) skipped)
+            kept    (into [] (remove (comp skip? :path)) entries)]
+        (when-let [counts (scanner-git/read-blobs! repo-root (map :blob-sha kept) blob-content/line-count)]
+          (let [records (mapv file-record kept counts)]
+            (assoc (factory/->repo-index tree-sha repo-root records (compute-language-frequencies records))
+                   :files-skipped skipped
+                   :source :commit)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

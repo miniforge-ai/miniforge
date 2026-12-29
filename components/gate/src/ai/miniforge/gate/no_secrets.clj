@@ -42,8 +42,13 @@
    as nil. Findings beat unreadability: any secret found anywhere fails
    the gate with every finding; only when none is found and something
    could not be read is the result :worktree-uninspectable, marked
-   :check/from-failed-read. The registered gate wraps this check in
-   `git-change/failing-closed`; `gate/outgoing-secrets` calls it directly.
+   :check/from-failed-read. The findings of an artifact version whose own
+   base read or diff gave no answer under the check's watch were measured
+   against nothing, so they may be text the base already holds: they go in
+   a :secrets-detected error of their own, also marked. The registered gate
+   wraps this check in `git-change/failing-closed`, which leaves marked
+   errors out beside its unfinished denial; `gate/outgoing-secrets` calls
+   it directly, with no artifact and no watch.
 
    The base is `git-change/base-or-head`: the first resolvable of
    `git-change/base-candidates`, then HEAD. With neither an executor nor a
@@ -52,6 +57,7 @@
    Detection is redaction/pattern-secret-spans: the shared patterns,
    without the payment-card checksum that ordinary numbers in code pass."
   (:require [ai.miniforge.gate.git-change :as git-change :refer [git-argv run]]
+            [ai.miniforge.gate.git-change-watch :as watch]
             [ai.miniforge.gate.messages :as msg]
             [ai.miniforge.redaction.interface :as redaction]
             [ai.miniforge.resource-cleanup.interface :as resource-cleanup]
@@ -142,12 +148,27 @@
            (partial git-change/cleanup! ctx ["rm" "-f" "--" index (str index ".lock")])))))))
 
 (defn- ^{:stratum 1} artifact-version-findings
-  "Findings in TEXT, the artifact's version of PATH, against PATH's blob
-   at BASE (every line when there is no base blob), diffed on the host in
-   the owner-only TMP."
-  [ctx base path text tmp name]
-  (let [diff (git-change/version-diff ctx base path text tmp name)]
-    (findings path text (if diff (set (map first (git-change/added-lines diff))) (every-line text)) nil)))
+  "{:findings [...] :from-failed-read? bool} for TEXT, the artifact's
+   version of PATH, against PATH's blob at BASE (every line when there is
+   no base blob), diffed on the host in the owner-only TMP.
+   :from-failed-read? is true when BASE-FAILED?, the search for BASE gave
+   no answer, or a read or the diff of this version gave no answer under
+   CTX's watch (`watch/watched-within`): its lines are then measured
+   against nothing, and its findings may be text the base already holds."
+  [ctx base base-failed? path text tmp name]
+  (let [[diff endings] (watch/watched-within ctx #(git-change/version-diff % base path text tmp name))]
+    {:findings          (findings path text (if diff (set (map first (git-change/added-lines diff))) (every-line text)) nil)
+     :from-failed-read? (boolean (or base-failed? (seq endings)))}))
+
+(defn- ^{:stratum 1} detected
+  "The :secrets-detected error for FOUND, findings that name their
+   locations and never the matched value."
+  [found]
+  {:type      :secrets-detected
+   :message   (str (msg/t :no-secrets/detected {:locations (str/join ", " (map location-text found))})
+                   (when (some :commit found)
+                     (str " " (msg/t :no-secrets/in-history))))
+   :locations found})
 
 (defn- ^{:stratum 1} changes-findings
   "{:findings [...] :unreadable? bool} for the changes between each
@@ -183,30 +204,27 @@
    and shown to the agent, so quoting the secret would copy it into both."
   [artifact ctx]
   (let [inspect?  (git-change/checkout? ctx)
-        base      (when inspect? (git-change/base-or-head artifact ctx))
+        [base base-endings] (if inspect? (watch/watched-within ctx #(git-change/base-or-head artifact %)) [nil #{}])
         snapshot  (when base (snapshot-tree ctx))
         tmp       (git-change/scratch-dir scratch-prefix)
         parts     (try
-                    (cond-> [{:findings (vec (for [[i [path texts]] (map-indexed vector (artifact-versions artifact))
-                                                   [j text] (map-indexed vector texts)
-                                                   f (artifact-version-findings ctx base path text tmp (str i "-" j))]
-                                               f))}]
+                    (cond-> (vec (for [[i [path texts]] (map-indexed vector (artifact-versions artifact))
+                                       [j text] (map-indexed vector texts)]
+                                   (artifact-version-findings ctx base (seq base-endings) path text tmp (str i "-" j))))
                       inspect? (conj (let [commits (when base (outgoing-commits ctx base))]
                                        (cond-> (changes-findings
                                                 ctx (concat (when snapshot [[base snapshot nil]])
                                                             (for [sha commits] [(str sha "^1") sha sha])))
                                          (or (nil? snapshot) (nil? commits)) (assoc :unreadable? true)))))
                     (finally (fs/delete-tree tmp)))
-        found     (vec (distinct (mapcat :findings parts)))]
+        found     (vec (distinct (mapcat :findings (remove :from-failed-read? parts))))
+        failed    (vec (remove (set found) (distinct (mapcat :findings (filter :from-failed-read? parts)))))]
     (cond
-      (seq found)
+      (or (seq found) (seq failed))
       {:passed? false
-       :errors [{:type      :secrets-detected
-                 :message   (str (msg/t :no-secrets/detected
-                                        {:locations (str/join ", " (map location-text found))})
-                                 (when (some :commit found)
-                                   (str " " (msg/t :no-secrets/in-history))))
-                 :locations found}]}
+       :errors (cond-> []
+                 (seq found)  (conj (detected found))
+                 (seq failed) (conj (assoc (detected failed) :check/from-failed-read true)))}
 
       (some :unreadable? parts)
       {:passed? false

@@ -33,6 +33,10 @@
   "Grace for each stop phase. sleep exits on its first SIGTERM."
   2000)
 
+(def ^{:stratum 0} outliving-s
+  "Seconds a child would run if no test stopped it: far longer than any test."
+  600)
+
 (defn ^{:stratum 0} on-path?
   [program]
   (some #(.canExecute (io/file % program))
