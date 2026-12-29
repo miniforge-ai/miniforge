@@ -161,24 +161,30 @@
       (is (not-any? #(re-find #"^gh " %) @commands)))))
 
 (deftest ^{:stratum 1} test-a-pr-recorded-outside-origin-s-repository-is-not-reused
-  ;; The PR step of a release on feat/x with a run id, on the host unless
-  ;; SANDBOX?, whose lookup lists no PR, and whose creation record from an
-  ;; earlier attempt names RECORDED, into main as gh reads its base back:
-  ;; the state and each argv gh ran on the host.
-  (let [resumed (fn [recorded & [sandbox?]]
+  ;; The PR step of a release on feat/x with a run id, on the host, with
+  ;; origin's repository, each as OVERRIDES does not replace, whose lookup
+  ;; lists no PR, and whose creation record from an earlier attempt names
+  ;; RECORDED, into main as gh reads its base back: the state and each gh
+  ;; call, the host's argv or the sandbox's [:sandbox-pr-base url].
+  (let [resumed (fn [recorded & [overrides]]
                   (let [calls (atom [])]
                     (with-redefs [git/find-pr!      (fn [& _] {:success? true :pr nil})
                                   sandbox/find-pr!  (fn [& _] {:success? true :pr nil})
                                   effects/transact! (fn [& _] {:outcome :done :ran? false
                                                                :observed {:pr/number 7 :pr/url recorded}})
-                                  sandbox/pr-base!  (fn [& _] {:success? true :base "main"})
+                                  sandbox/pr-base!  (fn [_ _ url _]
+                                                      (swap! calls conj [:sandbox-pr-base url])
+                                                      {:success? true :base "main"})
                                   shell/run-bounded (fn [argv _] (swap! calls conj argv) {:exit 0 :out "main\n" :err ""})]
-                      [(pipeline/step-create-pr {:host-mode? (not sandbox?) :create-pr? true :worktree-path "/tmp/wt"
-                                                 :branch "feat/x" :base-branch "main"
-                                                 :pr-repository origin-repository :release-meta {}
-                                                 :provenance {:origin "run-1"}
-                                                 :context {:effect-store-dir "/tmp/effects"}})
-                       @calls])))]
+                      [(pipeline/step-create-pr (merge {:host-mode? true :create-pr? true :worktree-path "/tmp/wt"
+                                                        :branch "feat/x" :base-branch "main"
+                                                        :pr-repository origin-repository :release-meta {}
+                                                        :github-token "tok-4242"
+                                                        :provenance {:origin "run-1"}
+                                                        :context {:effect-store-dir "/tmp/effects"}}
+                                                       overrides))
+                       @calls])))
+        sandbox {:host-mode? false}]
     (testing "given the record naming a PR in another repository → the release fails naming it, no PR number is
               kept, and gh does not run"
       (let [[state calls] (resumed "https://github.com/up/r/pull/7")]
@@ -190,11 +196,31 @@
       (let [[state] (resumed "https://github.com/ME/r/pull/7")]
         (is (not (core/failed? state)))
         (is (= 7 (:pr-number state)))))
-    (testing "given a sandbox release whose record names a PR in another repository → it is reused: the
-              sandbox's gh, which opened it, edits it"
-      (let [[state] (resumed "https://github.com/up/r/pull/7" true)]
-        (is (not (core/failed? state)))
-        (is (= 7 (:pr-number state)))))))
+    (testing "given a sandbox release whose record names a PR in another github.com repository → it fails
+              naming it, no PR number is kept, and gh is not asked about it"
+      (let [[state calls] (resumed "https://github.com/up/r/pull/7" sandbox)]
+        (is (= :pr-repository-differs (get-in state [:failure :type])))
+        (is (re-find #"github.com/up/r/pull/7" (get-in state [:failure :message])))
+        (is (nil? (:pr-number state)))
+        (is (empty? calls))))
+    (testing "given a sandbox release whose record names a PR in origin's owner and repository on another host
+              → it fails naming it, and gh is not asked about it"
+      (let [[state calls] (resumed "https://evil.example.com/me/r/pull/7" sandbox)]
+        (is (= :pr-repository-differs (get-in state [:failure :type])))
+        (is (re-find #"evil.example.com/me/r/pull/7" (get-in state [:failure :message])))
+        (is (empty? calls))))
+    (testing "given a sandbox release with no origin repository → it fails as :pr-repository-unknown naming the
+              recorded PR, no PR number is kept, and gh is not asked about it"
+      (let [[state calls] (resumed "https://github.com/me/r/pull/7" (assoc sandbox :pr-repository nil))]
+        (is (= :pr-repository-unknown (get-in state [:failure :type])))
+        (is (re-find #"github.com/me/r/pull/7" (get-in state [:failure :message])))
+        (is (nil? (:pr-number state)))
+        (is (empty? calls))))
+    (testing "given a sandbox release whose record names a PR in origin's repository → gh reads its base once,
+              and it is reused"
+      (let [[state calls] (resumed "https://github.com/me/r/pull/7" sandbox)]
+        (is (= 7 (:pr-number state)))
+        (is (= [[:sandbox-pr-base "https://github.com/me/r/pull/7"]] calls))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

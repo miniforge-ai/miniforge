@@ -73,10 +73,13 @@
    With a run id, opening the PR is an effect transaction keyed on the run
    and the branch (see effects). A creation an earlier attempt left
    mid-effect is settled by the lookup: a listed PR is judged as above,
-   none means it never opened and it is opened now. On the host, a PR the
-   record names outside :pr-repository fails the release instead of being
-   reused: its number names another PR in that repository. A PR the record
-   names is reused only when its base, read back with `gh pr view`
+   none means it never opened and it is opened now. A PR the record names
+   outside :pr-repository, origin's repository, fails the release as
+   :pr-repository-differs instead of being reused, on the host, where its
+   number names another PR in the repository gh runs against, and in the
+   sandbox; a release with no :pr-repository fails as
+   :pr-repository-unknown. Either way gh is not asked about the PR. A PR
+   the record names is reused only when its base, read back with `gh pr view`
    (`git/pr-base!`, `sandbox/pr-base!`), is the release's base
    (`pr-lookup/default-base` when it names none). Another base, as when
    GitHub retargeted the PR after its parent merged, or a base gh cannot
@@ -109,14 +112,19 @@
                        (and (= "MERGED" (:pr-state pr)) (not= commit-sha (:pr-head-sha pr)))
                        (core/fail state :pr-merged (msg/t :pr/merged-other {:branch branch
                                                                             :pr-url (:pr-url pr)}))))
-          ;; A PR an earlier attempt recorded outside the repository host
-          ;; gh commands run against: its number names another PR there.
+          ;; A PR an earlier attempt recorded outside origin's repository,
+          ;; or with no repository to judge it by. Checked before gh reads it.
           elsewhere (fn [pr]
-                      (when (and host-mode? (:pr-repository state)
-                                 (not (url-names-repository? (:pr-repository state) (:pr-url pr))))
-                        (core/fail state :pr-repository-differs
-                                   (msg/t :pr/recorded-elsewhere {:branch branch :pr-url (:pr-url pr)
-                                                                  :repository (:pr-repository state)}))))
+                      (let [repository (:pr-repository state)]
+                        (cond
+                          (nil? repository)
+                          (core/fail state :pr-repository-unknown
+                                     (msg/t :pr/recorded-repository-unknown {:branch branch :pr-url (:pr-url pr)}))
+
+                          (not (url-names-repository? repository (:pr-url pr)))
+                          (core/fail state :pr-repository-differs
+                                     (msg/t :pr/recorded-elsewhere {:branch branch :pr-url (:pr-url pr)
+                                                                    :repository repository})))))
           intended (or base-branch pr-lookup/default-base)
           ;; A recorded PR into another base than the release's: GitHub
           ;; retargets a child PR when its parent merges, and the record may

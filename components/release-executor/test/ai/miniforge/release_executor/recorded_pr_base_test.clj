@@ -58,11 +58,11 @@
                                       (if (zero? (:exit reply))
                                         {:success? true :output (str/trim (:out reply))}
                                         {:success? false :output "" :error (:err reply)}))]
-      [(pipeline/step-create-pr (cond-> {:host-mode? (not sandbox?) :create-pr? true :worktree-path "/tmp/wt"
-                                         :branch "feat/x" :base-branch base :release-meta {}
-                                         :provenance {:origin "run-1"}
-                                         :context {:effect-store-dir "/tmp/effects"}}
-                                  (not sandbox?) (assoc :pr-repository "github.com/me/r")))
+      [(pipeline/step-create-pr {:host-mode? (not sandbox?) :create-pr? true :worktree-path "/tmp/wt"
+                                 :branch "feat/x" :base-branch base :release-meta {}
+                                 :pr-repository "github.com/me/r"
+                                 :provenance {:origin "run-1"}
+                                 :context {:effect-store-dir "/tmp/effects"}})
        @calls])))
 
 ;------------------------------------------------------------------------------ Layer 2

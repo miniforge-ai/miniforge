@@ -56,7 +56,8 @@
   :pr/recorded-other-base "A PR for branch {branch} is recorded as opened at {pr-url}, whose base is {base}, not this release's {intended}, so it is not reused"
   :pr/recorded-base-unread "A PR for branch {branch} is recorded as opened at {pr-url}, but its base could not be read, so it is not reused: {error}"
   :pr/push-url-encoded "A push URL of origin holds a %, so gh does not look up or open the PR"
-  :pr/recorded-elsewhere "A PR for branch {branch} is recorded as opened at {pr-url}, which is not in {repository}, the repository gh runs against, so it is not reused"
+  :pr/recorded-elsewhere "A PR for branch {branch} is recorded as opened at {pr-url}, which is not in {repository}, origin's repository, so it is not reused"
+  :pr/recorded-repository-unknown "A PR for branch {branch} is recorded as opened at {pr-url}, but origin's URL names no repository to check it against, so it is not reused"
 
   ;; release branch
   :branch/diverged "Release branch {branch} already exists and does not contain HEAD; not reusing it"
