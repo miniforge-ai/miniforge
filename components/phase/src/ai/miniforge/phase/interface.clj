@@ -58,7 +58,8 @@
 
 ;; Re-export registry functions
 (defn ^{:stratum 0} ensure-phase-implementations-loaded!
-  "Ensure configured phase implementations have been required."
+  "Require the configured phase implementations that are on the classpath,
+   once per process. Returns {:loaded [ns ...] :skipped [ns ...]}."
   []
   (loader/ensure-phase-implementations-loaded!))
 
