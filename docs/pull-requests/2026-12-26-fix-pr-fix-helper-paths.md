@@ -30,7 +30,8 @@ relative.
       as inside too.
    3. `context`: the real paths of the worktree and its git dirs, the PATH entries, git's exec path and the link
       limit. PATH and the exec path are unsafe when an entry is nil, empty, relative or inside, and both are unsafe
-      when the worktree or a git dir is not an absolute path that exists.
+      when the worktree or a git dir is not an absolute path that exists. The exec path is also unsafe when it holds
+      a `:`: git puts it before PATH as one entry, so a `:` in it starts another entry, which can be relative.
    4. `program-path`: the exec path, then PATH, searched for the first regular file with its owner execute bit, which
       git runs, when it is also the first this process may execute, which the shell runs. It returns that file as
       found (`:program/path`) and its real path (`:program/real-path`). It returns nil in these cases:
@@ -67,28 +68,30 @@ relative.
       resolves:
       1. an empty, relative or missing PATH, or a PATH entry in the worktree or a git dir, also not there yet or
          through a link;
-      2. an exec path in the worktree, empty or unknown;
+      2. an exec path in the worktree, empty, unknown, or holding a `:` (`<dir>:rel` and `<dir>:<dir>`);
       3. a relative or missing git dir;
       4. the worktree given through a link.
    7. `test-the-file-system-root-as-a-root-holds-every-path`: with `/` as a root, `/` and paths below it are inside;
       `/ab` is not below `/a`; a context whose worktree is `/` makes PATH and the exec path unsafe and resolves no
       name.
-2. Under babashka: 7 tests, 73 assertions passed. With a temp directory that is not behind a link: the same counts.
-3. Under babashka, 27 mutants, all killed, with the restored namespace's 7 tests and 73 assertions passing. Among
+2. Under babashka: 7 tests, 77 assertions passed. With a temp directory that is not behind a link: the same counts.
+3. Under babashka, 29 mutants, all killed, with the restored namespace's 7 tests and 77 assertions passing. Among
    them: roots compared without resolving (killed also with a temp directory not behind a link), a root's name taken
    as a prefix, one link past the limit, a relative target or `..` after a link resolved wrongly, a dangling link
    followed, relative or `..` paths walked, only the final real path judged, entries ahead of the found file or
    behind it not judged, the two lookups not compared, the exec path not searched, an unresolved or relative git dir
-   accepted, a root of `/` given a second `/`, and the root itself not followed.
-4. On the JVM, `fix-helper-paths-test`, `*warn-on-reflection*` on and no warning in `fix-helper-paths`: 7 tests, 73
-   assertions, 0 failures, 0 errors. Six passes in one JVM, each even pass in reverse order: 42 tests, 438 assertions.
-   The slowest best warm pass was 9 ms (`test-a-name-resolves-as-git-finds-it`, first pass 15 ms).
+   accepted, a root of `/` given a second `/`, the root itself not followed, an exec path holding a `:` taken as
+   safe, and a `:` judged only in PATH entries.
+4. On the JVM, `fix-helper-paths-test`, `*warn-on-reflection*` on and no warning in `fix-helper-paths`: 7 tests, 77
+   assertions, 0 failures, 0 errors. Six passes in one JVM, each even pass in reverse order: 42 tests, 462 assertions.
+   The slowest best warm pass was 9 ms (`test-a-name-resolves-as-git-finds-it`, first pass 18 ms).
 
 ## Size
 
-308 reportable lines, under the 600-line budget: 132 source, 176 test. Four commits, of 130 lines (Layers 0
-and 1, with their tests), 175 (Layer 2, with its tests), 16 (a name refused when any entry of that name is inside)
-and 31 (a root of `/`). The last two change lines of the first two, which the PR count takes once, where they end up.
+310 reportable lines, under the 600-line budget: 134 source, 176 test. Five commits, of 130 lines (Layers 0
+and 1, with their tests), 175 (Layer 2, with its tests), 16 (a name refused when any entry of that name is inside),
+31 (a root of `/`) and 16 (an exec path holding a `:`). The last three change lines of the first two, which the PR
+count takes once, where they end up.
 
 ## Deployment Plan
 
