@@ -52,6 +52,22 @@
   "The directory, beside the pipeline's file, that keeps its runs."
   ".runs")
 
+(def ^{:stratum 0} ^:private run-error
+  "The error of a run that failed."
+  "a stage failed")
+
+(def ^{:stratum 0} ^:private earlier-run
+  "The id of an earlier run that a run goes on from."
+  #uuid "5f0c1c3e-8a52-4a64-9f3a-0d6f1b7e2c11")
+
+(def ^{:stratum 0} ^:private another-run
+  "The id of another earlier run."
+  #uuid "9d2b7a10-3c44-4f0e-8e6b-4a1c5d9e7f22")
+
+(def ^{:stratum 0} ^:private no-run-id
+  "Text that is not the id of a run."
+  "not-a-run-id")
+
 (def ^{:stratum 0} ^:private other-code
   "A code pin that is not this process's."
   (delay "the pin of other code"))
@@ -63,6 +79,11 @@
 (def ^{:stratum 0} ^:private store-text
   "The text of an anomaly of the store, which is not for a person to read."
   "the store's own text")
+
+(def ^{:stratum 0} ^:private completed
+  "The result of a pipeline run that completed."
+  {:success?     true
+   :pipeline-run {:pipeline-run/status :completed}})
 
 (defn- ^{:stratum 0} own [plan context]
   (runs/own! (str (io/file fx/*dir* "pipeline.edn")) plan context))
@@ -106,6 +127,13 @@
     (end-stages! (:owned owning) plan ended)
     (run-store/release-run! (:owned owning))
     id))
+
+(defn- ^{:stratum 1} owned-after
+  "Own a run of `plan` with `context`, and end its first `ended` stages."
+  [plan context ended]
+  (let [owned (:owned (own plan context))]
+    (end-stages! owned plan ended)
+    owned))
 
 (deftest ^{:stratum 1} test-a-refusal-the-base-has-no-words-for-names-its-reason
   (testing "given something that is not an admitted plan → refused, with the store's reason in the error"
@@ -193,5 +221,88 @@
         (is (schema/succeeded? replaced) (pr-str (:error replaced)))
         (is (not= died (execution-id replaced))))
       (run-store/release-run! (:owned replaced)))))
+
+(deftest ^{:stratum 2} test-a-run-keeps-the-earlier-run-it-goes-on-from
+  (let [plan    (admitted archive)
+        resume  {:runs/unfinished :resume}
+        _       (died-after plan {:outcomes/recover earlier-run} 1)
+        other   (own plan (assoc resume :outcomes/recover another-run))
+        resumed (own plan resume)
+        kept    (runs/recovers (:owned resumed))
+        _       (run-store/release-run! (:owned resumed))
+        named   (own plan (assoc resume :outcomes/recover (str/upper-case (str earlier-run))))]
+    (testing "given a resume that names another earlier run → refused: the run is not the one that was begun"
+      (is (= :store/implementation-changed (reason other))))
+    (testing "given a resume that names none → the run goes on from the one it was begun with"
+      (is (= (str earlier-run) kept)))
+    (testing "given a resume that names the same run, spelled in capitals → resumed"
+      (is (schema/succeeded? named) (pr-str (:error named)))
+      (is (= (str earlier-run) (runs/recovers (:owned named)))))
+    (run-store/release-run! (:owned named))))
+
+(deftest ^{:stratum 2} test-a-run-that-goes-on-from-none-names-none
+  (testing "given a run begun without an earlier run → it recovers none"
+    (let [owned (owned-after (admitted archive) {} 0)]
+      (is (nil? (runs/recovers owned)))
+      (run-store/release-run! owned))))
+
+(deftest ^{:stratum 2} test-an-earlier-run-named-by-other-text-is-pinned-as-written
+  (testing "given an earlier run named by text that is no UUID → pinned as written, for that run's reader to refuse"
+    (let [owned (owned-after (admitted archive) {:outcomes/recover no-run-id} 0)]
+      (is (= no-run-id (runs/recovers owned)))
+      (run-store/release-run! owned))))
+
+(deftest ^{:stratum 2} test-runs-are-kept-where-the-caller-says
+  (testing "given :runs/directory → the run is kept there, and nothing beside the pipeline"
+    (let [elsewhere (io/file fx/*dir* "elsewhere")
+          owned     (owned-after (admitted archive) {:runs/directory (str elsewhere)} 0)]
+      (is (.isDirectory elsewhere))
+      (is (not (.exists (io/file fx/*dir* runs-directory))))
+      (run-store/release-run! owned)))
+  (testing "given a :runs/directory that is nil → beside the pipeline, as without one"
+    (let [plan  (admitted archive)
+          owned (owned-after plan {:runs/directory nil} 0)]
+      (is (= :running (status-in-store plan)))
+      (run-store/release-run! owned))))
+
+(deftest ^{:stratum 2} test-the-end-of-a-run-is-recorded
+  (testing "given a run whose stages all ended → the store has it ended, and the next run is a new one"
+    (let [plan     (admitted archive)
+          owned    (owned-after plan {} 3)
+          ended    (runs/end! owned completed)
+          status   (status-in-store plan)
+          _        (run-store/release-run! owned)
+          next-run (own plan {})]
+      (is (= [completed :completed] [ended status]))
+      (is (schema/succeeded? next-run) (pr-str (:error next-run)))
+      (run-store/release-run! (:owned next-run)))))
+
+(deftest ^{:stratum 2} test-a-run-that-is-not-over-is-left-as-it-is
+  (let [plan        (admitted archive)
+        owned       (owned-after plan {} 3)
+        nothing-ran (schema/failure :pipeline-run run-error)
+        unfinished  (assoc completed :run/unfinished? true)]
+    (testing "given a result without a run → the result as it was, and the run still running"
+      (is (= [nothing-ran :running] [(runs/end! owned nothing-ran) (status-in-store plan)])))
+    (testing "given a result marked unfinished → the result as it was, and the run still running"
+      (is (= [unfinished :running] [(runs/end! owned unfinished) (status-in-store plan)])))
+    (run-store/release-run! owned)))
+
+(deftest ^{:stratum 2} test-an-end-that-cannot-be-recorded-fails-the-run
+  (let [plan         (admitted archive)
+        owned        (owned-after plan {} 1)
+        failed       (assoc (schema/failure :pipeline-run run-error) :pipeline-run (:pipeline-run completed))
+        unrecorded   (runs/end! owned completed)
+        both         (runs/end! owned failed)
+        not-recorded (msg/t :run/end-not-recorded)
+        both-errors  (msg/t :run/failed-end-not-recorded {:error run-error})]
+    (testing "given a run with a stage that has not ended → a failure marked unfinished that keeps the run"
+      (is (= [false true (:pipeline-run completed)] ((juxt :success? :run/unfinished? :pipeline-run) unrecorded)))
+      (is (= [not-recorded :state/run-unfinished] [(:error unrecorded) (reason unrecorded)]))
+      (is (= :running (status-in-store plan))))
+    (testing "given a run that had failed → its own error stays in the message, and the anomaly is the store's refusal"
+      (is (= [both-errors :state/run-unfinished] [(:error both) (reason both)]))
+      (is (str/includes? (:error both) run-error)))
+    (run-store/release-run! owned)))
 
 (use-fixtures :each fx/in-temp-dir)
