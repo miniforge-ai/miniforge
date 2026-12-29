@@ -22,7 +22,7 @@
 
 (defn- ^{:stratum 0} evaluate-exhausted! [manager]
   (reliability/evaluate-degradation! manager
-    {[:latency :critical :7d] {:error-budget/tier :critical :error-budget/remaining 0.0}}))
+                                     {[:latency :critical :7d] {:error-budget/tier :critical :error-budget/remaining 0.0}}))
 
 ;------------------------------------------------------------------------------ Layer 1
 

@@ -105,11 +105,11 @@
   [& body]
   `(let [prefix# (str *test-dir* "/work/")]
      (with-redefs [kanban/work-dirs {:in-progress (str *test-dir* "/work/in-progress")
-                                  :done (str *test-dir* "/work/done")
-                                  :failed (str *test-dir* "/work/failed")}
+                                     :done (str *test-dir* "/work/done")
+                                     :failed (str *test-dir* "/work/failed")}
                    kanban/work-spec? (fn [provenance#]
-                                    (when-let [src# (:source-file provenance#)]
-                                      (str/starts-with? (str src#) prefix#)))]
+                                       (when-let [src# (:source-file provenance#)]
+                                         (str/starts-with? (str src#) prefix#)))]
        ~@body)))
 
 ;------------------------------------------------------------------------------ Layer 2

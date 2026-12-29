@@ -35,10 +35,10 @@
   [trigger event]
   (when-let [mapping (get-in trigger [:run :input-from-event])]
     (reduce-kv
-      (fn [acc k event-key]
-        (assoc acc k (get event event-key)))
-      {}
-      mapping)))
+     (fn [acc k event-key]
+       (assoc acc k (get event event-key)))
+     {}
+     mapping)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -46,13 +46,13 @@
   "Check if an event matches a trigger rule."
   [trigger event]
   (boolean
-    (and (= (:on trigger) (:event/type event))
-         (or (nil? (:repo trigger))
-             (= (:repo trigger) (event-value event :repo)))
-         (or (nil? (:branch-pattern trigger))
-             (re-matches (re-pattern (:branch-pattern trigger))
-                         (or (event-value event :branch) "")))
-         (or (nil? (:match trigger))
-             (every? (fn [[k v]]
-                       (= v (event-value event k)))
-                     (:match trigger))))))
+   (and (= (:on trigger) (:event/type event))
+        (or (nil? (:repo trigger))
+            (= (:repo trigger) (event-value event :repo)))
+        (or (nil? (:branch-pattern trigger))
+            (re-matches (re-pattern (:branch-pattern trigger))
+                        (or (event-value event :branch) "")))
+        (or (nil? (:match trigger))
+            (every? (fn [[k v]]
+                      (= v (event-value event k)))
+                    (:match trigger))))))

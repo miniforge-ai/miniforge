@@ -114,7 +114,7 @@
   "Render a styled text span into a buffer.
    Truncates to fit within [cols rows]."
   [[cols rows] content & [{:keys [fg bg bold? align]
-                            :or {fg :default bg :default bold? false align :left}}]]
+                           :or {fg :default bg :default bold? false align :left}}]]
   (let [buf (make-buffer [cols rows])
         lines (str/split-lines (or content ""))
         lines (take rows lines)]

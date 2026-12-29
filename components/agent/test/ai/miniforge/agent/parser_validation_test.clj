@@ -62,57 +62,57 @@
 
 (deftest ^{:stratum 0} parse-plan-response-validation-test
   (testing "parse-plan-response validates result is a map"
-    
+
     (testing "returns nil for Symbol"
       (let [response "Create"]  ; Parses as Symbol
         (is (nil? (planner-plan/parse-plan-response response)))))
-    
+
     (testing "returns nil for List"
       (let [response "(+ 1 2)"]  ; Parses as List
         (is (nil? (planner-plan/parse-plan-response response)))))
-    
+
     (testing "returns nil for Keyword"
       (let [response ":my-keyword"]  ; Parses as Keyword
         (is (nil? (planner-plan/parse-plan-response response)))))
-    
+
     (testing "returns nil for String literal"
       (let [response "\"hello\""]  ; Parses as String
         (is (nil? (planner-plan/parse-plan-response response)))))
-    
+
     (testing "returns nil for Number"
       (let [response "42"]  ; Parses as Number
         (is (nil? (planner-plan/parse-plan-response response)))))
-    
+
     (testing "returns map when valid EDN map"
       (let [response "{:plan/id #uuid \"123e4567-e89b-12d3-a456-426614174000\" :plan/name \"test\"}"]
         (is (map? (planner-plan/parse-plan-response response)))
         (is (= "test" (:plan/name (planner-plan/parse-plan-response response))))))
-    
+
     (testing "returns map from code block"
       (let [response "```clojure\n{:plan/id #uuid \"123e4567-e89b-12d3-a456-426614174000\" :plan/name \"test\"}\n```"]
         (is (map? (planner-plan/parse-plan-response response)))
         (is (= "test" (:plan/name (planner-plan/parse-plan-response response))))))
-    
+
     (testing "returns nil for unparseable content"
       (let [response "{:invalid edn"]  ; Missing closing brace and value for :invalid
         (is (nil? (planner-plan/parse-plan-response response)))))))
 
 (deftest ^{:stratum 0} parse-code-response-validation-test
   (testing "parse-code-response validates result is a map"
-    
+
     (testing "returns nil for Symbol"
       (let [response "Implement"]  ; Parses as Symbol
         (is (nil? (impl-code/parse-code-response response)))))
-    
+
     (testing "returns nil for List"
       (let [response "(defn foo [])"]  ; Parses as List
         (is (nil? (impl-code/parse-code-response response)))))
-    
+
     (testing "returns map when valid EDN map"
       (let [response "{:code/id #uuid \"123e4567-e89b-12d3-a456-426614174000\" :code/files []}"]
         (is (map? (impl-code/parse-code-response response)))
         (is (vector? (:code/files (impl-code/parse-code-response response))))))
-    
+
     (testing "returns map from code block"
       (let [response "```edn\n{:code/id #uuid \"123e4567-e89b-12d3-a456-426614174000\" :code/files []}\n```"]
         (is (map? (impl-code/parse-code-response response)))))

@@ -20,8 +20,8 @@
    rewrites them, as stratum-lint's --fix does, on the host and in the
    capsule, and what it says about those it leaves out."
   (:require [ai.miniforge.gate.git-fixtures :as git-fixture
-             :refer [attempt contents host-ctx linked-attempt linked-paths old-text outside-text
-                     undecodable-attempt]]
+             :refer [attempt contents linked-attempt linked-paths old-text outside-text
+                     undecodable-attempt worktree-ctx]]
             [ai.miniforge.gate.interface :as gate]
             [clojure.java.io :as io]
             [clojure.java.shell :as shell]
@@ -48,7 +48,7 @@
 
 (def ^{:stratum 0} places
   "Where the gate runs: [description ctx-of-dir]."
-  [["on the host" host-ctx] ["in the capsule" git-fixture/capsule-ctx]])
+  [["on the host" worktree-ctx] ["in the capsule" git-fixture/capsule-ctx]])
 
 (defn ^{:stratum 0} config-edn
   "A repo-local config declaring one linter of Clojure files that runs
@@ -112,10 +112,10 @@
 
 (deftest ^{:stratum 1} test-a-link-check-that-fails-denies
   (let [[dir base] (attempt (config-edn rewrite :changed-files))
-        result     (check base (assoc (host-ctx dir) :execution/git-env (git-fixture/failing-find-env)))]
-    (testing "given a find that fails → denied, with nothing rewritten"
+        result     (check base (assoc (worktree-ctx dir) :execution/git-env (git-fixture/failing-find-env)))]
+    (testing "given a find that fails → denied as a failed read, with nothing rewritten"
       (is (false? (:passed? result)))
-      (is (= :lint-unlisted-changes (-> result :errors first :type)))
+      (is (= :lint-git-unfinished (-> result :errors first :type)))
       (is (= "(ns a)  \n" (contents dir "src/a.clj"))))))
 
 (deftest ^{:stratum 1} test-a-repository-linter-is-given-no-deleted-path-through-a-link
@@ -139,12 +139,12 @@
 (deftest ^{:stratum 1} test-a-left-out-path-is-named
   (testing "given changed links → passes, with a warning naming them"
     (let [[dir base] (linked-attempt (config-edn rewrite :changed-files))
-          result     (check base (host-ctx dir))]
+          result     (check base (worktree-ctx dir))]
       (is (true? (:passed? result)))
       (is (= linked-paths (:files (left-out result :warnings))))))
   (testing "given changed links and :lint/required? true → denied, naming them"
     (let [[dir base] (linked-attempt (config-edn rewrite :changed-files :lint/required? true))
-          result     (check base (host-ctx dir))]
+          result     (check base (worktree-ctx dir))]
       (is (false? (:passed? result)))
       (is (= linked-paths (:files (left-out result :errors)))))))
 
@@ -154,12 +154,12 @@
   (testing "given a changed file and a deleted one → a linter of the whole repository is given both paths"
     (let [[dir base] (attempt (config-edn record :repository))]
       (io/delete-file (io/file dir "src/old.clj"))
-      (check base (host-ctx dir))
+      (check base (worktree-ctx dir))
       (is (= "ran:src/a.clj src/old.clj\n" (contents dir given-file)))))
   (testing "given only a new link → a linter of the whole repository still runs, given no path"
     (let [dir  (git-fixture/temp-git-repo {".miniforge/config.edn" (config-edn record :repository)
                                            "src/old.clj"           old-text})
           base (git-fixture/head-of dir)]
       (git-fixture/link! dir "src/alias.clj" "old.clj")
-      (check base (host-ctx dir))
+      (check base (worktree-ctx dir))
       (is (= "ran:\n" (contents dir given-file))))))

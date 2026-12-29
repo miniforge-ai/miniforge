@@ -31,8 +31,10 @@ also given deleted paths, and a path deleted because its directory became a link
    deleted paths. `left-out-entry` builds the gate entry that names the paths left out.
 2. **`:lint` filters changed paths.** `lint.check/checked-changes` lists the changed and deleted paths, then
    checks them: changed paths with `path-check/in-place`, and deleted paths with `path-check/absent`, only when a
-   `:scope :repository` linter is declared. When git cannot list the paths, or the check cannot run, the gate denies
-   with `:lint-unlisted-changes` as before; `:lint/no-changes` now says the check may be the cause.
+   `:scope :repository` linter is declared. The check runs through `git-change/run`, so when it cannot run or fails,
+   the `:lint` gate denies as for any git read that gave no answer (`:lint-git-unfinished`, from
+   `git-change/failing-closed`). The `:lint-unlisted-changes` error under it is marked `:check/from-failed-read`, as
+   before, and `:lint/no-changes` now names the check as a possible cause.
 3. **A linter of the whole repository keeps its run decision.** Its run still depends on the changed and deleted
    paths it names, before the check. It is given only those that pass, possibly none. Since it checks the whole
    repository, the paths only decide that it runs. A linter of the changed files runs only when it is given a path.

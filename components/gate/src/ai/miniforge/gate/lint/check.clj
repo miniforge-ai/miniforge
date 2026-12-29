@@ -28,6 +28,8 @@
    lint.base). With no worktree or executor to run in, or no base commit
    to read the declaration from, the check is skipped with a warning: the
    gate never guesses, and never reads the declaration from the worktree.
+   The :lint gate denies instead when a git read gave no answer (see
+   `ai.miniforge.gate.lint`).
 
    A linter can rewrite the files it is given, so it is given only changed
    paths that name a regular, singly linked file at that very path, as a
@@ -73,9 +75,10 @@
   [{:keys [status errors]}]
   (let [message-key (if (= :unreadable status) :lint/unreadable :lint/invalid)]
     {:passed? false
-     :errors  [{:type    :lint-declaration
-                :message (messages/t message-key {:path   declaration/config-path
-                                                  :errors (pr-str errors)})}]}))
+     :errors  [(cond-> {:type    :lint-declaration
+                        :message (messages/t message-key {:path   declaration/config-path
+                                                          :errors (pr-str errors)})}
+                 (= :unreadable status) (assoc :check/from-failed-read true))]}))
 
 (defn- ^{:stratum 0} left-out-entry
   "The entry naming the changed paths that a linter of the changed files
@@ -103,16 +106,16 @@
     (when absent
       {:changed changed :deleted deleted :in-place in-place :absent absent})))
 
-(defn- ^{:stratum 0} linter-entry
+(defn- ^{:stratum 0} linter-entries
   "LINTER run over the paths of CHANGES (`checked-changes`) it is given:
    the changed ones it names, and for a linter of the whole repository the
    deleted ones too. Nil when it does not run or passed, else its gate
-   error, or a warning when the base tree (EXPORT, a delay) already
-   reports all its findings, or for a linter of the whole repository,
-   already fails the same way. A linter of the changed files runs when it
-   is given a path; one of the whole repository when it names a changed
-   or deleted path, given or not, since the paths only decide that it
-   runs."
+   errors (`lint-base/outcome`), or a warning when the base tree (EXPORT,
+   a delay) already reports all its findings, or for a linter of the
+   whole repository, its one entry (`lint-base/repository-outcome`). A
+   linter of the changed files runs when it is given a path; one of the
+   whole repository when it names a changed or deleted path, given or not,
+   since the paths only decide that it runs."
   [ctx base export {:keys [changed deleted in-place absent]} linter]
   (let [repo? (declaration/repository-linter? linter)
         files (declaration/linter-paths linter (cond-> in-place repo? (into absent)))
@@ -120,7 +123,7 @@
         run   (when runs? (command/run-linter ctx linter files))]
     (when (and run (not (finding/passed? run)))
       (if repo?
-        (lint-base/repository-outcome ctx base export linter files run)
+        [(lint-base/repository-outcome ctx base export linter files run)]
         (lint-base/outcome ctx base export linter files run)))))
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -136,7 +139,7 @@
    cannot be checked, the declared check cannot run: denied."
   [ctx base {:keys [linters required?] :as decl} named]
   (let [changes     (checked-changes ctx base linters named)
-        entries     (lint-base/with-base-tree ctx base #(into [] (keep (partial linter-entry ctx base % changes)) linters))
+        entries     (lint-base/with-base-tree ctx base #(into [] (mapcat (partial linter-entries ctx base % changes)) linters))
         lint-errors (into [] (remove lint-base/base-finding?) entries)
         uncovered   (uncovered-error decl (get changes :changed))
         left-out    (left-out-entry decl changes)
@@ -147,7 +150,8 @@
                         uncovered                (conj uncovered)
                         (and left-out required?) (conj left-out))
                       [{:type    :lint-unlisted-changes
-                        :message (messages/t :lint/no-changes)}])]
+                        :message (messages/t :lint/no-changes)
+                        :check/from-failed-read true}])]
     (cond-> (if (seq errors) {:passed? false :errors errors} {:passed? true})
       (seq warnings) (assoc :warnings warnings))))
 

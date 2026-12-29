@@ -171,58 +171,58 @@
 (defmethod handle-tool "lsp_hover"
   [_ args mgr]
   (ensure-and-call mgr (:file_path args)
-    (fn [c uri] (client/hover c uri (:line args) (:character args)))))
+                   (fn [c uri] (client/hover c uri (:line args) (:character args)))))
 
 (defmethod handle-tool "lsp_definition"
   [_ args mgr]
   (ensure-and-call mgr (:file_path args)
-    (fn [c uri] (client/definition c uri (:line args) (:character args)))))
+                   (fn [c uri] (client/definition c uri (:line args) (:character args)))))
 
 (defmethod handle-tool "lsp_references"
   [_ args mgr]
   (ensure-and-call mgr (:file_path args)
-    (fn [c uri]
-      (client/references c uri (:line args) (:character args)
-                         (get args :include_declaration true)))))
+                   (fn [c uri]
+                     (client/references c uri (:line args) (:character args)
+                                        (get args :include_declaration true)))))
 
 (defmethod handle-tool "lsp_rename"
   [_ args mgr]
   (ensure-and-call mgr (:file_path args)
-    (fn [c uri]
-      (client/rename-symbol c uri (:line args) (:character args) (:new_name args)))))
+                   (fn [c uri]
+                     (client/rename-symbol c uri (:line args) (:character args) (:new_name args)))))
 
 (defmethod handle-tool "lsp_format"
   [_ args mgr]
   (ensure-and-call mgr (:file_path args)
-    (fn [c uri]
-      (client/format-document c uri {:tabSize (get args :tab_size 2)
-                                     :insertSpaces (get args :insert_spaces true)}))))
+                   (fn [c uri]
+                     (client/format-document c uri {:tabSize (get args :tab_size 2)
+                                                    :insertSpaces (get args :insert_spaces true)}))))
 
 (defmethod handle-tool "lsp_document_symbols"
   [_ args mgr]
   (ensure-and-call mgr (:file_path args)
-    (fn [c uri] (client/document-symbols c uri))))
+                   (fn [c uri] (client/document-symbols c uri))))
 
 (defmethod handle-tool "lsp_code_actions"
   [_ args mgr]
   (ensure-and-call mgr (:file_path args)
-    (fn [c uri]
-      (client/code-actions c uri
-                           {:start {:line (:start_line args) :character (:start_character args)}
-                            :end {:line (:end_line args) :character (:end_character args)}}
-                           []))))
+                   (fn [c uri]
+                     (client/code-actions c uri
+                                          {:start {:line (:start_line args) :character (:start_character args)}
+                                           :end {:line (:end_line args) :character (:end_character args)}}
+                                          []))))
 
 (defmethod handle-tool "lsp_completion"
   [_ args mgr]
   (ensure-and-call mgr (:file_path args)
-    (fn [c uri] (client/completion c uri (:line args) (:character args)))))
+                   (fn [c uri] (client/completion c uri (:line args) (:character args)))))
 
 (defmethod handle-tool "lsp_diagnostics"
   [_ args mgr]
   (ensure-and-call mgr (:file_path args)
-    (fn [c uri]
-      (Thread/sleep diagnostics-wait-ms)
-      {:result (client/get-diagnostics c uri)})))
+                   (fn [c uri]
+                     (Thread/sleep diagnostics-wait-ms)
+                     {:result (client/get-diagnostics c uri)})))
 
 (defmethod handle-tool "lsp_servers"
   [_ _args mgr]

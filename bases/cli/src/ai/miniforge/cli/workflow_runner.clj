@@ -28,6 +28,7 @@
    [ai.miniforge.cli.workflow-runner.display :as display]
    [ai.miniforge.cli.workflow-runner.execution :as execution]
    [ai.miniforge.cli.workflow-runner.execution-mode :as execution-mode]
+   [ai.miniforge.cli.workflow-runner.max-time :as max-time]
    [ai.miniforge.cli.workflow-runner.lifecycle :as lifecycle]
    [ai.miniforge.cli.workflow-runner.context :as context]
    [ai.miniforge.cli.workflow-runner.control :as control]
@@ -261,6 +262,8 @@
     (let [;; Explicit --execution-mode, else the config's; refused before
           ;; any setup when the config requires governed execution.
           mode (execution-mode/allowed-mode! opts)
+          ;; --max-time in seconds, refused for a run without a limit.
+          max-time-seconds (max-time/max-time-seconds opts mode (workflow/longest-limit-seconds))
           {:keys [load-workflow run-pipeline]} (setup/resolve-workflow-interface)
           ;; Create initial LLM client for workflow selection
           backend-override (:backend opts)
@@ -306,19 +309,19 @@
           _ (context/refuse-network-access-when-governed! mode llm-client)
           callbacks (setup/create-phase-callbacks quiet)
           base-context (let [ctx (context/create-workflow-context
-                             {:callbacks callbacks
-                              :artifact-store artifact-store
-                              :event-stream event-stream
-                              :workflow-id workflow-id
-                              :workflow-type workflow-type
-                              :workflow-version workflow-version
-                              :llm-client llm-client
-                              :quiet quiet
-                              :spec-title (:spec/title spec)
-                              :control-state control-state
-                              :skip-lifecycle-events true
-                              :execution-opts (:execution-opts opts)
-                              :source-dir (:spec/source-dir spec)})]
+                                  {:callbacks callbacks
+                                   :artifact-store artifact-store
+                                   :event-stream event-stream
+                                   :workflow-id workflow-id
+                                   :workflow-type workflow-type
+                                   :workflow-version workflow-version
+                                   :llm-client llm-client
+                                   :quiet quiet
+                                   :spec-title (:spec/title spec)
+                                   :control-state control-state
+                                   :skip-lifecycle-events true
+                                   :execution-opts (:execution-opts opts)
+                                   :source-dir (:spec/source-dir spec)})]
                         ;; Assoc repo-url, branch, and (optionally) execution-mode
                         ;; so runner.clj can clone into a container or create a
                         ;; worktree. runtime-config carries MINIFORGE_RUNTIME to
@@ -329,13 +332,20 @@
                         ;; --worktree does not override it: that path is where
                         ;; the backend preflight runs, and where the run works
                         ;; only when no task worktree can be acquired.
-                        (cond-> (assoc ctx
-                                       :repo-url repo-url
-                                       :branch branch
-                                       :repo-path (:source-root ctx)
-                                       :execution-mode mode
-                                       :runtime-config (runtime-env/selection-config))
-))
+                        ;; A governed run's time limit is set here, before
+                        ;; `setup-sandbox-context` can acquire its capsule,
+                        ;; so that capsule stops at the limit too (N11 §2.2).
+                        ;; :max-time-seconds stays in the context, so the
+                        ;; runner's own computation of the limit keeps it.
+                         (workflow/with-run-time-limit
+                           workflow
+                           (cond-> (assoc ctx
+                                          :repo-url repo-url
+                                          :branch branch
+                                          :repo-path (:source-root ctx)
+                                          :execution-mode mode
+                                          :runtime-config (runtime-env/selection-config))
+                             max-time-seconds (assoc :max-time-seconds max-time-seconds))))
           [context sandbox-cleanup] (sandbox/setup-sandbox-context base-context sandbox? spec enriched-spec quiet)
           progress-cleanup (display/start-progress! event-stream quiet)]
       (try
@@ -346,13 +356,14 @@
         (control/register-workflow-control! workflow-id control-state event-stream)
         (attach-meta-loop-feed! event-stream sli-subscriber)
         (when-not quiet
-          (display/print-workflow-header (keyword (str "adhoc-" (hash spec))) "adhoc" quiet))
+          ;; The registered id, so the operator can pass it to `workflow cancel`.
+          (display/print-workflow-header (str workflow-id) "adhoc" quiet))
         (dashboard/print-dashboard-status! quiet)
         (assert-runtime-alignment! spec context)
         (provenance/print-runtime-provenance! quiet context)
         (preflight/run-backend-preflight! quiet llm-client context)
         (let [[provenance run-input] (spec-kanban/start-spec! workflow-input
-                                                               (:spec/provenance enriched-spec))
+                                                              (:spec/provenance enriched-spec))
               ;; What the run recorded: that it threw as its owner (the
               ;; :on-run-thrown callback, called under the owner lock), or
               ;; the result it returned.
@@ -414,16 +425,16 @@
                      (catch Exception e
                        (when-not quiet
                          (println (display/colorize :red
-                                   (messages/t :workflow-runner/resume-state-failed {:error (ex-message e)}))))
+                                                    (messages/t :workflow-runner/resume-state-failed {:error (ex-message e)}))))
                        nil))]
     (when-not quiet
       (println (display/colorize :cyan
-                (messages/t :workflow-runner/resuming {:workflow-id workflow-id-str})))
+                                 (messages/t :workflow-runner/resuming {:workflow-id workflow-id-str})))
       (println (display/colorize :cyan
-                (messages/t :workflow-runner/previously-completed {:count (count (:pre-completed-ids resume-ctx))})))
+                                 (messages/t :workflow-runner/previously-completed {:count (count (:pre-completed-ids resume-ctx))})))
       (when (seq (:pre-completed-artifacts resume-ctx))
         (println (display/colorize :cyan
-                  (messages/t :workflow-runner/recovered-artifacts {:count (count (:pre-completed-artifacts resume-ctx))})))))
+                                   (messages/t :workflow-runner/recovered-artifacts {:count (count (:pre-completed-artifacts resume-ctx))})))))
     (if (and resume-ctx (seq (:pre-completed-ids resume-ctx)))
       ;; Re-run with pre-completed task IDs injected
       (let [execution-opts (-> (get opts :execution-opts {})
@@ -436,5 +447,5 @@
       (do
         (when-not quiet
           (println (display/colorize :yellow
-                    (messages/t :workflow-runner/no-completed-tasks))))
+                                     (messages/t :workflow-runner/no-completed-tasks))))
         (run-workflow-from-spec! spec opts)))))

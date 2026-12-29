@@ -439,11 +439,11 @@
 (deftest ^{:stratum 1} build-launch-plan-keeps-agent-backend-credentials-test
   (testing "an :untrusted plan keeps the credential the agent backend reads,
             named by :agent-backend or else the configured [:llm :backend]"
-    (let [env {:OPENAI_API_KEY "o" :CURSOR_API_KEY "c" :GH_TOKEN "t"}]
+    (let [env {:OPENAI_API_KEY "o" :GEMINI_API_KEY "g" :GH_TOKEN "t"}]
       (is (= {"OPENAI_API_KEY" "o"}
              (set-env (oci-gate/build-launch-plan valid-digest {:env env :agent-backend :codex}))))
-      (with-redefs [config/load-merged-config (constantly {:llm {:backend :cursor}})]
-        (is (= {"CURSOR_API_KEY" "c"}
+      (with-redefs [config/load-merged-config (constantly {:llm {:backend :gemini-api}})]
+        (is (= {"GEMINI_API_KEY" "g"}
                (set-env (oci-gate/build-launch-plan valid-digest {:env env})))))))
   (testing "an OAuth-only :claude agent keeps its CLAUDE_CODE_OAUTH_TOKEN"
     (is (= {"CLAUDE_CODE_OAUTH_TOKEN" "a"}
@@ -607,11 +607,11 @@
             VALUE_n can hold an Authorization header, not just its KEY_n"
     (is (= {"LANG" "C.UTF-8"}
            (set-env (oci-gate/build-launch-plan
-                  valid-digest
-                  {:env {"GIT_CONFIG_COUNT"   "1"
-                         "GIT_CONFIG_KEY_0"   "http.https://github.com/.extraheader"
-                         "GIT_CONFIG_VALUE_0" "Authorization: Basic eDp0b2s="
-                         "LANG"               "C.UTF-8"}}))))))
+                     valid-digest
+                     {:env {"GIT_CONFIG_COUNT"   "1"
+                            "GIT_CONFIG_KEY_0"   "http.https://github.com/.extraheader"
+                            "GIT_CONFIG_VALUE_0" "Authorization: Basic eDp0b2s="
+                            "LANG"               "C.UTF-8"}}))))))
 
 (deftest ^{:stratum 1} build-launch-plan-strips-proxy-and-git-c-credentials-test
   (testing "an :untrusted plan keeps proxy addresses without user:password@,
@@ -622,15 +622,15 @@
             "ALL_PROXY" "socks5://proxy:1080" "NO_PROXY" "localhost"
             "FTP_PROXY" "http://proxy:21" "https_proxy" "http://proxy:3128"}
            (set-env (oci-gate/build-launch-plan
-                  valid-digest
-                  {:env {"HTTPS_PROXY" "http://u:pw@proxy:3128"
-                         "http_proxy" "u:pw@proxy:8080"
-                         "ALL_PROXY" "socks5://proxy:1080"
-                         "NO_PROXY" "localhost"
-                         "FTP_PROXY" " http://u:pw@proxy:21"
-                         "https_proxy" "http://u:p@ss@proxy:3128"
-                         "all_proxy" "http://u:p/w@proxy:3128"
-                         "GIT_CONFIG_PARAMETERS" "'http.extraheader=Authorization: Basic eDp0b2s='"}}))))))
+                     valid-digest
+                     {:env {"HTTPS_PROXY" "http://u:pw@proxy:3128"
+                            "http_proxy" "u:pw@proxy:8080"
+                            "ALL_PROXY" "socks5://proxy:1080"
+                            "NO_PROXY" "localhost"
+                            "FTP_PROXY" " http://u:pw@proxy:21"
+                            "https_proxy" "http://u:p@ss@proxy:3128"
+                            "all_proxy" "http://u:p/w@proxy:3128"
+                            "GIT_CONFIG_PARAMETERS" "'http.extraheader=Authorization: Basic eDp0b2s='"}}))))))
 
 (deftest ^{:stratum 1} acquire-launches-from-checked-plan-test
   (testing "acquire-environment! creates the container from the gate-checked

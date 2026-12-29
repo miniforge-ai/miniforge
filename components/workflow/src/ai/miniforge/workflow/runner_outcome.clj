@@ -109,7 +109,7 @@
     (let [ctx' (-> final-ctx
                    (update :execution/errors conj
                            (make-execution-error :empty-completion
-                                                (messages/t :status/empty-completion))))]
+                                                 (messages/t :status/empty-completion))))]
       (if (:execution/fsm-machine ctx')
         (-> ctx'
             (assoc :execution/completed-with-warnings? true)
@@ -187,5 +187,16 @@
       (if (time-limit/expired? run-limit (clock/now-ms))
         [nil (timeout-anomaly run-limit {:timeout/cause (get thrown :anomaly/category)})]
         (throw+)))))
+
+(defn ^{:stratum 2} acquisition-timeout
+  "The run's timeout (`timeout-anomaly`) for a capsule acquisition that
+   returned FAILURE, an error result, after RUN-LIMIT's deadline had
+   passed; FAILURE's error code becomes :timeout/cause. nil before the
+   deadline or without a limit: the failure is then the acquisition's
+   own. For a caller whose acquisition returns errors as results;
+   `call-before-deadline` handles thrown ones."
+  [run-limit failure]
+  (when (time-limit/expired? run-limit (clock/now-ms))
+    (timeout-anomaly run-limit {:timeout/cause (get-in failure [:error :code])})))
 
 (comment ::runner-outcome)

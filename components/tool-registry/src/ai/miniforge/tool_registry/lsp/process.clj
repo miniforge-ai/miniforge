@@ -38,15 +38,15 @@
   #{:stopped :starting :running :stopping :error})
 
 (defrecord LSPProcess
-  [^Process process
-   ^InputStream stdin
-   ^OutputStream stdout
-   tool-id
-   command
-   started-at
-   state-atom
-   env
-   working-dir])
+           [^Process process
+            ^InputStream stdin
+            ^OutputStream stdout
+            tool-id
+            command
+            started-at
+            state-atom
+            env
+            working-dir])
 
 ;------------------------------------------------------------------------------ Layer 1
 ;; Process start/stop

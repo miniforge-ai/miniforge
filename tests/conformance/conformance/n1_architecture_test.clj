@@ -114,9 +114,9 @@
           wf-id (workflow/start wf test-workflow-spec context)]
       ;; Execute plan phase
       (workflow/advance wf wf-id
-                       {:success? true
-                        :artifacts []
-                        :phase-output {:plan/tasks ["task-1"]}})
+                        {:success? true
+                         :artifacts []
+                         :phase-output {:plan/tasks ["task-1"]}})
       (let [state (workflow/get-state wf wf-id)]
         (is (seq (:workflow/history state))
             "Workflow must record phase execution history")
@@ -137,7 +137,7 @@
       (let [state (workflow/get-state wf wf-id)
             bundle (when (contains? #{:completed :failed} (:workflow/status state))
                      (evidence/create-bundle evidence-mgr wf-id
-                                           {:workflow-state state}))]
+                                             {:workflow-state state}))]
         (when bundle
           (is (uuid? (:evidence-bundle/id bundle))
               "Evidence bundle must have UUID")
@@ -166,9 +166,9 @@
           plan-output {:plan/tasks ["task-1" "task-2"]}]
       ;; Complete plan phase with output
       (workflow/advance wf wf-id
-                       {:success? true
-                        :artifacts []
-                        :phase-output plan-output})
+                        {:success? true
+                         :artifacts []
+                         :phase-output plan-output})
       (let [state (workflow/get-state wf wf-id)
             implement-phase-ctx (get-in state [:workflow/phase-contexts :implement])]
         (is (some? implement-phase-ctx)
@@ -185,8 +185,8 @@
                          :artifact/type :code
                          :artifact/content "(defn test [] :ok)"}]
       (workflow/advance wf wf-id
-                       {:success? true
-                        :artifacts [(:artifact/id test-artifact)]})
+                        {:success? true
+                         :artifacts [(:artifact/id test-artifact)]})
       (let [state (workflow/get-state wf wf-id)]
         (is (seq (:workflow/artifacts state))
             "Workflow must track all artifacts produced")))))
@@ -209,9 +209,9 @@
               "Workflow should start in plan phase"))
 
         (workflow/advance wf wf-id
-                         {:success? true
-                          :artifacts []
-                          :phase-output {:plan/tasks ["Implement feature"]}})
+                          {:success? true
+                           :artifacts []
+                           :phase-output {:plan/tasks ["Implement feature"]}})
 
         (let [state (workflow/get-state wf wf-id)]
           (is (not= :plan (:workflow/current-phase state))
@@ -223,9 +223,9 @@
                              :artifact/type :code
                              :artifact/content "(defn feature [] :implemented)"}]
           (workflow/advance wf wf-id
-                           {:success? true
-                            :artifacts [(:artifact/id test-artifact)]
-                            :phase-output {:implement/files-changed ["feature.clj"]}})))
+                            {:success? true
+                             :artifacts [(:artifact/id test-artifact)]
+                             :phase-output {:implement/files-changed ["feature.clj"]}})))
 
       ;; Phase 3: Done
       (workflow/advance wf wf-id {:success? true :artifacts []})
@@ -242,7 +242,7 @@
       (testing "Evidence bundle is generated"
         (let [state (workflow/get-state wf wf-id)
               bundle (evidence/create-bundle evidence-mgr wf-id
-                                           {:workflow-state state})]
+                                             {:workflow-state state})]
           (is (some? bundle)
               "Evidence bundle must be created")
           (is (uuid? (:evidence-bundle/id bundle))
@@ -262,15 +262,15 @@
 
       ;; Plan phase succeeds
       (workflow/advance wf wf-id
-                       {:success? true
-                        :artifacts []
-                        :phase-output {:plan/tasks ["task-1"]}})
+                        {:success? true
+                         :artifacts []
+                         :phase-output {:plan/tasks ["task-1"]}})
 
       ;; Implement phase fails
       (workflow/advance wf wf-id
-                       {:success? false
-                        :errors [{:code :gate-failure
-                                 :message "Syntax validation failed"}]})
+                        {:success? false
+                         :errors [{:code :gate-failure
+                                   :message "Syntax validation failed"}]})
 
       (let [state (workflow/get-state wf wf-id)]
         (is (seq (:workflow/errors state))

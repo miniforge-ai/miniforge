@@ -71,9 +71,8 @@ the execution tier. A role's model is the first of these that is set:
 4. None: the backend's own default. The `codex` CLI uses its built-in
    default model. Miniforge runs it with `--ignore-user-config`, ignoring the model in `~/.codex/config.toml`.
    Set `llm.model` instead.
-   The `cursor` CLI uses its own default and `ollama` uses `codellama`. The
-   `openai-api`, `gemini-api`, `openrouter` and `openai-compat` backends
-   need a model, so set `llm.model` for them.
+   `ollama` uses `codellama`. The `openai-api`, `gemini-api`, `openrouter`
+   and `openai-compat` backends need a model, so set `llm.model` for them.
 
 The shipped defaults set no model. An environment variable overrides the
 config file key it maps to. A blank setting counts as unset, and
@@ -81,10 +80,10 @@ config file key it maps to. A blank setting counts as unset, and
 take an `anthropic/...` id without the prefix.
 
 A setting naming a catalog model the backend does not serve is skipped.
-One warning on stderr names the key, model, and backend; the next source applies. Examples are `gpt-5.4` on `claude`, or
-a
-Claude id on `codex` or `gemini-api`. `opencode`, `openrouter`,
-`openai-compat` and `cursor` route to many providers and take any model.
+One warning on stderr names the key, model, and backend; the next source
+applies. Examples are `gpt-5.4` on `claude`, or a
+Claude id on `codex` or `gemini-api`. `opencode`, `openrouter` and
+`openai-compat` route to many providers and take any model.
 A model the catalog does not know is used as given, since it may be newer
 than the catalog.
 
@@ -176,6 +175,14 @@ The limits that do apply live in shipped resources:
    block in `components/agent/resources/prompts/*.edn`.
 2. Phase retries: `:budget {:iterations N}` on a phase in the workflow
    definition.
+3. A governed run's time limit: 6 hours, `:governed-time-limit-seconds`
+   in `components/workflow/resources/config/workflow/runner/defaults.edn`.
+   The run and its capsule stop at it, and the DAG task runs it starts
+   stop no later.
+   `:max-total-time-seconds` in a workflow's `:workflow/config` sets it for
+   that workflow, and `mf run --max-time` for one run: seconds, or minutes
+   or hours with `m` or `h`, such as `90m`. The flag wins. A local run has
+   no time limit, so the flag is refused there.
 
 ## Concurrent test runs
 

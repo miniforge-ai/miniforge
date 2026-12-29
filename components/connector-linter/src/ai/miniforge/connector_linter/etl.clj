@@ -143,8 +143,8 @@
       :json        (extract-records-json output unwrap)
       :json-lines  (extract-records-json-lines output)
       :json-nested (extract-records-json-nested output
-                                                 (get mapping :mapping/parent-file)
-                                                 unwrap)
+                                                (get mapping :mapping/parent-file)
+                                                unwrap)
       :edn         (extract-records-edn output unwrap)
       nil)))
 
@@ -166,5 +166,5 @@
          (filter #(matches-filter? filter-spec %))
          (mapv (fn [record]
                  (record->violation linter-id fields severity-map record
-                                   (get record ::parent-file))))
+                                    (get record ::parent-file))))
          (filterv #(seq (:current %))))))

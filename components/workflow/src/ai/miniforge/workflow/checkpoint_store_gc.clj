@@ -181,15 +181,15 @@
    busy, I/O)."
   [root dir id cutoff-ms]
   (checkpoint-lock/with-run-lock
-   root id
-   (fn []
-     (try+
-       (cond
-         (pinned-dir? dir) {:pinned id}
-         (>= (last-change-ms dir) cutoff-ms) {:recent id}
-         :else (delete-run-dir! dir id))
-       (catch Exception e
-         (delete-failure dir id e))))))
+    root id
+    (fn []
+      (try+
+        (cond
+          (pinned-dir? dir) {:pinned id}
+          (>= (last-change-ms dir) cutoff-ms) {:recent id}
+          :else (delete-run-dir! dir id))
+        (catch Exception e
+          (delete-failure dir id e))))))
 
 (defn- ^{:stratum 1} disposition
   "What the GC does with run directory `dir`: `:recent`, `:live`,

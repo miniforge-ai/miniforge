@@ -420,5 +420,5 @@
   (testing ":decompose-pr effect type routes to handle-decompose-pr"
     (with-redefs [github/fetch-pr-diff-and-detail (mock-github-success)]
       (let [m (iface/dispatch-effect nil (effect/decompose-pr sample-pr
-                                                               (mock-decompose-success)))]
+                                                              (mock-decompose-success)))]
         (is (= :msg/decomposition-started (msg-type m)))))))

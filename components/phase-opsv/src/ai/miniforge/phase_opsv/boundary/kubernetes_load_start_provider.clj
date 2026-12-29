@@ -24,7 +24,7 @@
 
 (defn ^{:stratum 1} submit! [send! runtime record dispatch]
   (anomaly/let-ok [configured (admission/admit runtime record dispatch valid-arguments? :load/invalid-start-provider)
-                  _canonical (admission/reconstruct! runtime record start/prepare! :load/start-request-refused)]
+                   _canonical (admission/reconstruct! runtime record start/prepare! :load/start-request-refused)]
     (send! dispatch configured record #{transport/success-status}
            outcome/report outcome/refused (diagnostics))))
 

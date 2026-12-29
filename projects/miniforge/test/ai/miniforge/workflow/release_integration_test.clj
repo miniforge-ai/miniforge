@@ -57,8 +57,8 @@
   {:artifact/type :code
    :artifact/id (random-uuid)
    :artifact/content {:code/id (random-uuid)
-                     :code/language "clojure"
-                     :code/files files}})
+                      :code/language "clojure"
+                      :code/files files}})
 
 (def ^:dynamic *temp-dirs* (atom []))
 
@@ -106,7 +106,7 @@
       (is (fs/exists? file-path))
       (is (true? (release/delete-file! file-path)))
       (is (not (fs/exists? file-path)))))
-  
+
   (testing "delete-file! handles missing files gracefully"
     (let [temp-dir (create-temp-worktree)
           _ (swap! *temp-dirs* conj temp-dir)
@@ -139,8 +139,8 @@
           _ (swap! *temp-dirs* conj temp-dir)
           [logger entries] (log/collecting-logger {:min-level :debug})
           file-spec {:action :create
-                    :path "src/new_file.clj"
-                    :content "(ns new-file)"}
+                     :path "src/new_file.clj"
+                     :content "(ns new-file)"}
           result (release/process-file-action temp-dir file-spec logger)]
       (is (:success? result))
       (is (= :create (:action result)))
@@ -158,8 +158,8 @@
           _ (spit (str file-path) "old content")
           [logger entries] (log/collecting-logger {:min-level :debug})
           file-spec {:action :modify
-                    :path "existing.clj"
-                    :content "new content"}
+                     :path "existing.clj"
+                     :content "new content"}
           result (release/process-file-action temp-dir file-spec logger)]
       (is (:success? result))
       (is (= :modify (:action result)))
@@ -175,7 +175,7 @@
           _ (spit (str file-path) "content")
           [logger entries] (log/collecting-logger {:min-level :debug})
           file-spec {:action :delete
-                    :path "to_delete.clj"}
+                     :path "to_delete.clj"}
           result (release/process-file-action temp-dir file-spec logger)]
       (is (:success? result))
       (is (= :delete (:action result)))
@@ -188,42 +188,42 @@
     (let [temp-dir (create-temp-worktree)
           _ (swap! *temp-dirs* conj temp-dir)
           logger (log/create-logger {:min-level :debug})
-          
+
           ;; Create a file to be modified later
           existing-path (fs/path temp-dir "src" "existing.clj")
           _ (fs/create-dirs (fs/parent existing-path))
           _ (spit (str existing-path) "old")
-          
+
           ;; Create a file to be deleted
           to-delete-path (fs/path temp-dir "src" "delete_me.clj")
           _ (spit (str to-delete-path) "delete")
-          
+
           ;; Test create
           create-result (release/process-file-action temp-dir
-                          {:action :create
-                           :path "src/foo/bar/new.clj"
-                           :content "new"}
-                          logger)
-          
+                                                     {:action :create
+                                                      :path "src/foo/bar/new.clj"
+                                                      :content "new"}
+                                                     logger)
+
           ;; Test modify
           modify-result (release/process-file-action temp-dir
-                          {:action :modify
-                           :path "src/existing.clj"
-                           :content "modified"}
-                          logger)
-          
+                                                     {:action :modify
+                                                      :path "src/existing.clj"
+                                                      :content "modified"}
+                                                     logger)
+
           ;; Test delete
           delete-result (release/process-file-action temp-dir
-                          {:action :delete
-                           :path "src/delete_me.clj"}
-                          logger)]
-      
+                                                     {:action :delete
+                                                      :path "src/delete_me.clj"}
+                                                     logger)]
+
       (is (:success? create-result))
       (is (fs/exists? (fs/path temp-dir "src/foo/bar/new.clj")))
-      
+
       (is (:success? modify-result))
       (is (= "modified" (slurp (str existing-path))))
-      
+
       (is (:success? delete-result))
       (is (not (fs/exists? to-delete-path))))))
 
@@ -234,13 +234,13 @@
 (deftest extract-code-artifacts-test
   (testing "extract-code-artifacts filters and extracts code artifacts"
     (let [artifacts [{:artifact/type :code
-                     :artifact/content {:code/id (random-uuid)
-                                       :code/files []}}
-                    {:artifact/type :plan
-                     :artifact/content {:plan/tasks []}}
-                    {:type :code  ; old format
-                     :content {:code/id (random-uuid)
-                              :code/files []}}]
+                      :artifact/content {:code/id (random-uuid)
+                                         :code/files []}}
+                     {:artifact/type :plan
+                      :artifact/content {:plan/tasks []}}
+                     {:type :code  ; old format
+                      :content {:code/id (random-uuid)
+                                :code/files []}}]
           result (release/extract-code-artifacts artifacts)]
       (is (= 2 (count result)))
       (is (every? :code/id result)))))
@@ -280,7 +280,7 @@
           executor (release/->ReleasePhaseExecutor)
           workflow-state (create-mock-workflow-state [])
           context {:worktree-path temp-dir
-                  :logger (log/create-logger {:min-level :info})}
+                   :logger (log/create-logger {:min-level :info})}
           result (proto/execute-phase executor workflow-state context)]
       (is (false? (:success? result)))
       (is (= 1 (count (:errors result))))
@@ -301,14 +301,14 @@
           workflow-state (create-mock-workflow-state [code-artifact])
           [logger entries] (log/collecting-logger {:min-level :debug})
           context {:worktree-path temp-dir
-                  :logger logger}
+                   :logger logger}
           result (proto/execute-phase executor workflow-state context)]
-      
+
       ;; Check result
       (is (:success? result))
       (is (= 1 (count (:artifacts result))))
       (is (empty? (:errors result)))
-      
+
       ;; Check release artifact
       (let [release-artifact (first (:artifacts result))
             content (:artifact/content release-artifact)]
@@ -318,16 +318,16 @@
         (is (= 0 (:files-deleted content)))
         (is (true? (:git-staged? content)))
         (is (= (str temp-dir) (:worktree-path content))))
-      
+
       ;; Check files exist
       (is (fs/exists? (fs/path temp-dir "src/example.clj")))
       (is (fs/exists? (fs/path temp-dir "test/example_test.clj")))
-      
+
       ;; Check git staging
       (let [status (process/shell {:dir (str temp-dir) :out :string} "git status --porcelain")]
         (is (re-find #"A\s+src/example.clj" (:out status)))
         (is (re-find #"A\s+test/example_test.clj" (:out status))))
-      
+
       ;; Check logging
       (is (some #(= :release/phase-started (:log/event %)) @entries))
       (is (some #(= :release/git-staged (:log/event %)) @entries))
@@ -337,15 +337,15 @@
   (testing "execute-phase handles mixed file actions"
     (let [temp-dir (create-temp-worktree)
           _ (swap! *temp-dirs* conj temp-dir)
-          
+
           ;; Pre-create files for modify and delete
           existing-file (fs/path temp-dir "src/existing.clj")
           _ (fs/create-dirs (fs/parent existing-file))
           _ (spit (str existing-file) "old content")
-          
+
           delete-file (fs/path temp-dir "src/old.clj")
           _ (spit (str delete-file) "delete me")
-          
+
           executor (release/->ReleasePhaseExecutor)
           code-artifact (create-mock-code-artifact
                          [{:action :create
@@ -358,17 +358,17 @@
                            :path "src/old.clj"}])
           workflow-state (create-mock-workflow-state [code-artifact])
           context {:worktree-path temp-dir
-                  :logger (log/create-logger {:min-level :info})}
+                   :logger (log/create-logger {:min-level :info})}
           result (proto/execute-phase executor workflow-state context)]
-      
+
       (is (:success? result))
-      
+
       (let [content (:artifact/content (first (:artifacts result)))]
         (is (= 1 (:files-written content)))
         (is (= 1 (:files-modified content)))
         (is (= 1 (:files-deleted content)))
         (is (= 3 (:total-operations content))))
-      
+
       ;; Verify actual file states
       (is (fs/exists? (fs/path temp-dir "src/new.clj")))
       (is (= "modified" (slurp (str existing-file))))
@@ -379,22 +379,22 @@
     (let [temp-dir (create-temp-worktree)
           _ (swap! *temp-dirs* conj temp-dir)
           executor (release/->ReleasePhaseExecutor)
-          
+
           artifact1 (create-mock-code-artifact
                      [{:action :create
                        :path "src/module1.clj"
                        :content "module1"}])
-          
+
           artifact2 (create-mock-code-artifact
                      [{:action :create
                        :path "src/module2.clj"
                        :content "module2"}])
-          
+
           workflow-state (create-mock-workflow-state [artifact1 artifact2])
           context {:worktree-path temp-dir
-                  :logger (log/create-logger {:min-level :info})}
+                   :logger (log/create-logger {:min-level :info})}
           result (proto/execute-phase executor workflow-state context)]
-      
+
       (is (:success? result))
       (is (= 2 (:files-written (:artifact/content (first (:artifacts result))))))
       (is (fs/exists? (fs/path temp-dir "src/module1.clj")))
@@ -408,21 +408,21 @@
   (testing "execute-phase handles file operation errors gracefully"
     (let [temp-dir (create-temp-worktree)
           _ (swap! *temp-dirs* conj temp-dir)
-          
+
           ;; Make directory read-only to cause write failure
           ;; Note: This test may not work on all systems
           executor (release/->ReleasePhaseExecutor)
-          
+
           ;; Try to delete a non-existent file in a way that might cause an error
           code-artifact (create-mock-code-artifact
                          [{:action :create
                            :path "src/good.clj"
                            :content "good"}])
-          
+
           workflow-state (create-mock-workflow-state [code-artifact])
           context {:worktree-path temp-dir
-                  :logger (log/create-logger {:min-level :info})}
+                   :logger (log/create-logger {:min-level :info})}
           result (proto/execute-phase executor workflow-state context)]
-      
+
       ;; This should succeed in normal case
       (is (:success? result)))))

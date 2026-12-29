@@ -87,5 +87,5 @@
         gate {:gate/id (if synthetic? :hosted-native/synthetic :hosted-native/happy-path)
               :gate/title (msg/t (if synthetic? :gate/synthetic-title :gate/live-title)) :gate/issue 2510 :gate/criteria criteria}]
     (qualification/run-gate! gate #(if (m/validate config-schema config)
-                                    (scenario factory config)
-                                    {:scenario/fixtures nil :scenario/config nil :scenario/results []}) (select-keys opts [:root :command :out-dir]))))
+                                     (scenario factory config)
+                                     {:scenario/fixtures nil :scenario/config nil :scenario/results []}) (select-keys opts [:root :command :out-dir]))))

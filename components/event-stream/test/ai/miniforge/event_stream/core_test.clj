@@ -235,7 +235,7 @@
       (core/publish! stream (core/phase-started stream wf-1 :plan))
       (core/publish! stream (core/workflow-started stream wf-2))
       (let [results (core/get-events stream {:workflow-id wf-1
-                                              :event-type :workflow/started})]
+                                             :event-type :workflow/started})]
         (is (= 1 (count results)))
         (is (= wf-1 (:workflow/id (first results))))))))
 
@@ -576,9 +576,9 @@
     (let [stream (no-op-stream)
           wf-id (random-uuid)
           event (phase-events/phase-completed stream wf-id :implement
-                                       {:outcome :failure
-                                        :error {:message "compile error"
-                                                :line 42}})]
+                                              {:outcome :failure
+                                               :error {:message "compile error"
+                                                       :line 42}})]
       (is (= :failure (:phase/outcome event)))
       (is (= {:message "compile error" :line 42} (:phase/error event))))))
 
@@ -616,7 +616,7 @@
   (testing "without :comments/agent-session-id (shorter overload)"
     (let [stream (no-op-stream)
           event  (core/pr-monitor-review-comments-arrived
-                   stream "miniforge-ai/miniforge" 999 3)]
+                  stream "miniforge-ai/miniforge" 999 3)]
       (is (= :pr-monitor/review-comments-arrived (:event/type event)))
       (is (= "miniforge-ai/miniforge" (:pr/repo event)))
       (is (= 999 (:pr/number event)))
@@ -627,7 +627,7 @@
     (let [stream     (no-op-stream)
           session-id (random-uuid)
           event      (core/pr-monitor-review-comments-arrived
-                       stream "miniforge-ai/miniforge" 999 3 session-id)]
+                      stream "miniforge-ai/miniforge" 999 3 session-id)]
       (is (= session-id (:comments/agent-session-id event))))))
 
 (deftest ^{:stratum 1} pr-monitor-ci-failed-test
@@ -645,7 +645,7 @@
   (testing "without :affected/workflow-run-id (shorter overload)"
     (let [stream (no-op-stream)
           event  (core/standards-review-posted
-                   stream "miniforge-ai/miniforge" 999 :advisory)]
+                  stream "miniforge-ai/miniforge" 999 :advisory)]
       (is (= :standards-review/posted (:event/type event)))
       (is (= "miniforge-ai/miniforge" (:pr/repo event)))
       (is (= 999 (:pr/number event)))
@@ -656,6 +656,6 @@
     (let [stream  (no-op-stream)
           wf-id   (random-uuid)
           event   (core/standards-review-posted
-                    stream "miniforge-ai/miniforge" 999 :blocking wf-id)]
+                   stream "miniforge-ai/miniforge" 999 :blocking wf-id)]
       (is (= wf-id (:affected/workflow-run-id event)))
       (is (= :blocking (:review/severity event))))))

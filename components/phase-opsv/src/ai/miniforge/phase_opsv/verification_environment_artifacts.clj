@@ -18,7 +18,7 @@
 (defn ^{:stratum 0} retain! [ctx output content]
   (let [value (assoc output :opsv/verification-environment content)]
     (anomaly/let-ok [report (reporting/protect value)
-                    record (model/record ctx value model/verification-environment-material)]
+                     record (model/record ctx value model/verification-environment-material)]
       (confirmation/publish-with-exception-handling ctx record report))))
 
 (comment ::acknowledged-immutable-evidence-before-candidate-effects)

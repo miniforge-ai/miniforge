@@ -129,7 +129,7 @@
 (deftest ^{:stratum 1} test-env-entries-are-refused-before-anything-runs
   (doseq [[label run!] [["buffered" #((sut/capsule-exec-fn %) ["opencode" "run"] {:env {"K" "secret"} :stdin "p"})]
                         ["streaming" #((sut/capsule-stream-exec-fn %) ["opencode" "run"] identity
-                                       {:env {"K" "secret"} :stdin "p"})]]]
+                                                                      {:env {"K" "secret"} :stdin "p"})]]]
     (testing label
       (let [calls (atom [])
             result (run! (capsule calls))]
@@ -165,7 +165,7 @@
                     subprocess/agent-env (constantly agent-env)
                     subprocess/write-process-stdin! (fn [& _] (swap! stdin-writes inc) nil)]
         (let [result ((sut/capsule-stream-exec-fn (capsule calls)) ["claude" "-p"] on-line
-                      {:workdir "/workspace" :stdin "the prompt" :progress-monitor monitor})
+                                                                   {:workdir "/workspace" :stdin "the prompt" :progress-monitor monitor})
               [[_ _ _ cmd opts]] (calls-of calls :exec-argv)
               [[_ _ _ _ remote text]] (calls-of calls :copy-to!)]
           (is (zero? (:exit result)))

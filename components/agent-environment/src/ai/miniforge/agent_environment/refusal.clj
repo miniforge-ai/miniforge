@@ -34,10 +34,10 @@
                    :anomalies.agent-environment/grant-wrong-effect :anomalies.agent-environment/grant-wrong-principal
                    :anomalies.agent-environment/grant-denied :anomalies.agent-environment/namespace-key-ungranted}
    :invalid-input #{:anomalies.agent-environment/request-expired :anomalies.agent-environment/invalid-input
-                   :anomalies.agent-environment/ledger-export-invalid}
+                    :anomalies.agent-environment/ledger-export-invalid}
    :unsupported #{:anomalies.agent-environment/preflight-failed :anomalies.agent-environment/isolation-unavailable
-                 :anomalies.agent-environment/limits-exceeded :anomalies.agent-environment/readiness-unsupported
-                 :anomalies.agent-environment/namespace-key-unavailable}
+                  :anomalies.agent-environment/limits-exceeded :anomalies.agent-environment/readiness-unsupported
+                  :anomalies.agent-environment/namespace-key-unavailable}
    :conflict #{:anomalies.agent-environment/conflicting-request :anomalies.agent-environment/acquire-in-flight
                :anomalies.agent-environment/environment-cancelled :anomalies.agent-environment/environment-released
                :anomalies.agent-environment/environment-releasing
@@ -47,13 +47,13 @@
                :anomalies.agent-environment/ledger-conflict :anomalies.agent-environment/claim-lost
                :anomalies.agent-environment/ledger-restore-conflict}
    :unavailable #{:anomalies.agent-environment/environment-not-ready
-                 :anomalies.agent-environment/model-store-unverified
-                 :anomalies.agent-environment/key-revocation-uncertain
-                 :anomalies.agent-environment/ledger-unavailable :anomalies.agent-environment/grant-unavailable
-                 :anomalies.agent-environment/revocation-publisher-unavailable
-                 :anomalies.agent-environment/observe-interrupted :anomalies.agent-environment/observe-overloaded
-                 :anomalies.agent-environment/check-interrupted
-                 :anomalies.agent-environment/provider-interrupted}
+                  :anomalies.agent-environment/model-store-unverified
+                  :anomalies.agent-environment/key-revocation-uncertain
+                  :anomalies.agent-environment/ledger-unavailable :anomalies.agent-environment/grant-unavailable
+                  :anomalies.agent-environment/revocation-publisher-unavailable
+                  :anomalies.agent-environment/observe-interrupted :anomalies.agent-environment/observe-overloaded
+                  :anomalies.agent-environment/check-interrupted
+                  :anomalies.agent-environment/provider-interrupted}
    :timeout #{:anomalies.agent-environment/observe-timeout}})
 
 (def ^{:stratum 0} refusal-types

@@ -19,8 +19,8 @@
 
 (defn ^{:stratum 1} native-item [api-version kind]
   (mu/optional-keys
-    (mu/merge resource/Resource
-      [:map ["apiVersion" [:= api-version]] ["kind" [:= kind]] ["metadata" Metadata]])
-    ["apiVersion" "kind"]))
+   (mu/merge resource/Resource
+             [:map ["apiVersion" [:= api-version]] ["kind" [:= kind]] ["metadata" Metadata]])
+   ["apiVersion" "kind"]))
 
 (comment ::native-identity-including-unmanaged-and-unrelated-workloads)

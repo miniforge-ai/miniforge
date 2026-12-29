@@ -34,13 +34,13 @@
 (deftest ^{:stratum 2} ordinary-io-failures-do-not-prescribe-permission-changes
   (with-redefs [durability/resolve-protected-directory io-failure]
     (is (thrown-with-msg? IOException
-                         (re-pattern (java.util.regex.Pattern/quote
-                                      (messages/system :checkpoint/directory-io-failed {:path requested-path})))
-                         (directory/existing! requested-path)))))
+                          (re-pattern (java.util.regex.Pattern/quote
+                                       (messages/system :checkpoint/directory-io-failed {:path requested-path})))
+                          (directory/existing! requested-path)))))
 
 (deftest ^{:stratum 2} policy-refusals-identify-the-offending-ancestor
   (with-redefs [durability/prepare-protected-directory! policy-refusal]
     (is (thrown-with-msg? IOException
-                         (re-pattern (java.util.regex.Pattern/quote
-                                      (messages/system :checkpoint/unsafe-directory {:path unsafe-ancestor})))
-                         (directory/prepare! requested-path)))))
+                          (re-pattern (java.util.regex.Pattern/quote
+                                       (messages/system :checkpoint/unsafe-directory {:path unsafe-ancestor})))
+                          (directory/prepare! requested-path)))))

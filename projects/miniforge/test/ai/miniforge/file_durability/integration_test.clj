@@ -16,7 +16,7 @@
 
 (defn- ^{:stratum 0} with-directory [check]
   (let [root (.getCanonicalFile (.toFile (Files/createTempDirectory "file-durability-"
-                                                                 (make-array FileAttribute 0))))]
+                                                                    (make-array FileAttribute 0))))]
     (try (check root)
          (finally (doseq [file (reverse (file-seq root))] (io/delete-file file))))))
 
@@ -42,7 +42,7 @@
 
 (defn- ^{:stratum 1} check-temporary-and-symlink [directory]
   (let [file (.toFile (Files/createTempFile (.toPath directory) "record" ".tmp"
-                                          (make-array FileAttribute 0)))
+                                            (make-array FileAttribute 0)))
         link (io/file directory "link")
         bytes (.getBytes contents StandardCharsets/UTF_8)]
     (is (= file (durability/write-temporary-bytes! file bytes)))

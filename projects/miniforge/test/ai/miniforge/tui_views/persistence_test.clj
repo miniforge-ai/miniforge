@@ -71,22 +71,22 @@
           ts (java.util.Date.)]
       (try
         (write-event-file! dir wf-id
-          [{:event/type :workflow/started
-            :event/id (java.util.UUID/randomUUID)
-            :event/timestamp ts
-            :event/version "1.0.0"
-            :event/sequence-number 0
-            :workflow/id wf-id
-            :message "Workflow started"
-            :workflow/spec {:name "deploy-api"}}
-           {:event/type :workflow/completed
-            :event/id (java.util.UUID/randomUUID)
-            :event/timestamp (java.util.Date.)
-            :event/version "1.0.0"
-            :event/sequence-number 5
-            :workflow/id wf-id
-            :message "Workflow success"
-            :workflow/status :success}])
+                           [{:event/type :workflow/started
+                             :event/id (java.util.UUID/randomUUID)
+                             :event/timestamp ts
+                             :event/version "1.0.0"
+                             :event/sequence-number 0
+                             :workflow/id wf-id
+                             :message "Workflow started"
+                             :workflow/spec {:name "deploy-api"}}
+                            {:event/type :workflow/completed
+                             :event/id (java.util.UUID/randomUUID)
+                             :event/timestamp (java.util.Date.)
+                             :event/version "1.0.0"
+                             :event/sequence-number 5
+                             :workflow/id wf-id
+                             :message "Workflow success"
+                             :workflow/status :success}])
         (let [wfs (persistence/load-workflows {:dir dir})]
           (is (= 1 (count wfs)))
           (let [wf (first wfs)]
@@ -103,22 +103,22 @@
           ts (java.util.Date.)]
       (try
         (write-event-file! dir wf-id
-          [{:event/type :workflow/started
-            :event/id (java.util.UUID/randomUUID)
-            :event/timestamp ts
-            :event/version "1.0.0"
-            :event/sequence-number 0
-            :workflow/id wf-id
-            :message "Workflow started"
-            :workflow/spec {:name "build-infra"}}
-           {:event/type :workflow/phase-started
-            :event/id (java.util.UUID/randomUUID)
-            :event/timestamp (java.util.Date.)
-            :event/version "1.0.0"
-            :event/sequence-number 1
-            :workflow/id wf-id
-            :message "plan phase started"
-            :workflow/phase :plan}])
+                           [{:event/type :workflow/started
+                             :event/id (java.util.UUID/randomUUID)
+                             :event/timestamp ts
+                             :event/version "1.0.0"
+                             :event/sequence-number 0
+                             :workflow/id wf-id
+                             :message "Workflow started"
+                             :workflow/spec {:name "build-infra"}}
+                            {:event/type :workflow/phase-started
+                             :event/id (java.util.UUID/randomUUID)
+                             :event/timestamp (java.util.Date.)
+                             :event/version "1.0.0"
+                             :event/sequence-number 1
+                             :workflow/id wf-id
+                             :message "plan phase started"
+                             :workflow/phase :plan}])
         (let [wfs (persistence/load-workflows {:dir dir})]
           (is (= 1 (count wfs)))
           (let [wf (first wfs)]
@@ -135,22 +135,22 @@
           ts (java.util.Date.)]
       (try
         (write-event-file! dir wf-id
-          [{:event/type :workflow/started
-            :event/id (java.util.UUID/randomUUID)
-            :event/timestamp ts
-            :event/version "1.0.0"
-            :event/sequence-number 0
-            :workflow/id wf-id
-            :message "Workflow started"
-            :workflow/spec {:name "failing-wf"}}
-           {:event/type :workflow/failed
-            :event/id (java.util.UUID/randomUUID)
-            :event/timestamp (java.util.Date.)
-            :event/version "1.0.0"
-            :event/sequence-number 2
-            :workflow/id wf-id
-            :message "Workflow failed"
-            :error {:message "Out of tokens"}}])
+                           [{:event/type :workflow/started
+                             :event/id (java.util.UUID/randomUUID)
+                             :event/timestamp ts
+                             :event/version "1.0.0"
+                             :event/sequence-number 0
+                             :workflow/id wf-id
+                             :message "Workflow started"
+                             :workflow/spec {:name "failing-wf"}}
+                            {:event/type :workflow/failed
+                             :event/id (java.util.UUID/randomUUID)
+                             :event/timestamp (java.util.Date.)
+                             :event/version "1.0.0"
+                             :event/sequence-number 2
+                             :workflow/id wf-id
+                             :message "Workflow failed"
+                             :error {:message "Out of tokens"}}])
         (let [wfs (persistence/load-workflows {:dir dir})]
           (is (= 1 (count wfs)))
           (is (= :failed (:status (first wfs)))))
@@ -167,20 +167,20 @@
           new-ts (java.util.Date.)]
       (try
         (write-event-file! dir wf1-id
-          [{:event/type :workflow/started :event/id (java.util.UUID/randomUUID)
-            :event/timestamp old-ts :event/version "1.0.0"
-            :event/sequence-number 0 :workflow/id wf1-id
-            :message "Workflow started" :workflow/spec {:name "oldest"}}])
+                           [{:event/type :workflow/started :event/id (java.util.UUID/randomUUID)
+                             :event/timestamp old-ts :event/version "1.0.0"
+                             :event/sequence-number 0 :workflow/id wf1-id
+                             :message "Workflow started" :workflow/spec {:name "oldest"}}])
         (write-event-file! dir wf2-id
-          [{:event/type :workflow/started :event/id (java.util.UUID/randomUUID)
-            :event/timestamp new-ts :event/version "1.0.0"
-            :event/sequence-number 0 :workflow/id wf2-id
-            :message "Workflow started" :workflow/spec {:name "newest"}}])
+                           [{:event/type :workflow/started :event/id (java.util.UUID/randomUUID)
+                             :event/timestamp new-ts :event/version "1.0.0"
+                             :event/sequence-number 0 :workflow/id wf2-id
+                             :message "Workflow started" :workflow/spec {:name "newest"}}])
         (write-event-file! dir wf3-id
-          [{:event/type :workflow/started :event/id (java.util.UUID/randomUUID)
-            :event/timestamp mid-ts :event/version "1.0.0"
-            :event/sequence-number 0 :workflow/id wf3-id
-            :message "Workflow started" :workflow/spec {:name "middle"}}])
+                           [{:event/type :workflow/started :event/id (java.util.UUID/randomUUID)
+                             :event/timestamp mid-ts :event/version "1.0.0"
+                             :event/sequence-number 0 :workflow/id wf3-id
+                             :message "Workflow started" :workflow/spec {:name "middle"}}])
         (let [wfs (persistence/load-workflows {:dir dir})]
           (is (= 3 (count wfs)))
           ;; Newest first
@@ -196,11 +196,11 @@
       (try
         (doseq [[i wf-id] (map-indexed vector ids)]
           (write-event-file! dir wf-id
-            [{:event/type :workflow/started :event/id (java.util.UUID/randomUUID)
-              :event/timestamp (java.util.Date. (+ (System/currentTimeMillis) (* i 1000)))
-              :event/version "1.0.0" :event/sequence-number 0
-              :workflow/id wf-id :message "Workflow started"
-              :workflow/spec {:name (str "wf-" i)}}])
+                             [{:event/type :workflow/started :event/id (java.util.UUID/randomUUID)
+                               :event/timestamp (java.util.Date. (+ (System/currentTimeMillis) (* i 1000)))
+                               :event/version "1.0.0" :event/sequence-number 0
+                               :workflow/id wf-id :message "Workflow started"
+                               :workflow/spec {:name (str "wf-" i)}}])
           ;; Small delay to ensure distinct modification times
           (Thread/sleep 10))
         (let [wfs (persistence/load-workflows {:dir dir :limit 3})]
@@ -214,14 +214,14 @@
           ts (java.util.Date.)]
       (try
         (write-event-file! dir wf-id
-          [{:event/type :workflow/started :event/id (java.util.UUID/randomUUID)
-            :event/timestamp ts :event/version "1.0.0"
-            :event/sequence-number 0 :workflow/id wf-id
-            :message "Workflow started" :workflow/spec {:name "model-test"}}
-           {:event/type :workflow/completed :event/id (java.util.UUID/randomUUID)
-            :event/timestamp (java.util.Date.) :event/version "1.0.0"
-            :event/sequence-number 1 :workflow/id wf-id
-            :message "Workflow success" :workflow/status :success}])
+                           [{:event/type :workflow/started :event/id (java.util.UUID/randomUUID)
+                             :event/timestamp ts :event/version "1.0.0"
+                             :event/sequence-number 0 :workflow/id wf-id
+                             :message "Workflow started" :workflow/spec {:name "model-test"}}
+                            {:event/type :workflow/completed :event/id (java.util.UUID/randomUUID)
+                             :event/timestamp (java.util.Date.) :event/version "1.0.0"
+                             :event/sequence-number 1 :workflow/id wf-id
+                             :message "Workflow success" :workflow/status :success}])
         (let [m (persistence/load-workflows-into-model (model/init-model) {:dir dir})]
           (is (= 1 (count (:workflows m))))
           (is (some? (:last-updated m)))
@@ -247,10 +247,10 @@
           ts (java.util.Date.)]
       (try
         (write-event-file! dir wf-id
-          [{:event/type :workflow/started :event/id (java.util.UUID/randomUUID)
-            :event/timestamp ts :event/version "1.0.0"
-            :event/sequence-number 0 :workflow/id wf-id
-            :message "Workflow started"}])
+                           [{:event/type :workflow/started :event/id (java.util.UUID/randomUUID)
+                             :event/timestamp ts :event/version "1.0.0"
+                             :event/sequence-number 0 :workflow/id wf-id
+                             :message "Workflow started"}])
         (let [wfs (persistence/load-workflows {:dir dir})]
           ;; Anonymous workflows (no spec name) are filtered out
           (is (= 0 (count wfs))))
@@ -268,14 +268,14 @@
           wf-id (java.util.UUID/randomUUID)]
       (try
         (write-event-file! dir wf-id
-          [{:event/type :workflow/completed
-            :event/id (java.util.UUID/randomUUID)
-            :event/timestamp (java.util.Date.)
-            :event/version "1.0.0"
-            :event/sequence-number 0
-            :workflow/id wf-id
-            :message "Workflow success"
-            :workflow/status :success}])
+                           [{:event/type :workflow/completed
+                             :event/id (java.util.UUID/randomUUID)
+                             :event/timestamp (java.util.Date.)
+                             :event/version "1.0.0"
+                             :event/sequence-number 0
+                             :workflow/id wf-id
+                             :message "Workflow success"
+                             :workflow/status :success}])
         (let [wfs (persistence/load-workflows {:dir dir})]
           (is (= 0 (count wfs)) "no started event means filtered out"))
         (finally (cleanup-dir! dir))))))
@@ -286,14 +286,14 @@
           wf-id (java.util.UUID/randomUUID)]
       (try
         (write-event-file! dir wf-id
-          [{:event/type :workflow/phase-started
-            :event/id (java.util.UUID/randomUUID)
-            :event/timestamp (java.util.Date.)
-            :event/version "1.0.0"
-            :event/sequence-number 0
-            :workflow/id wf-id
-            :workflow/phase :implement
-            :message "implement phase started"}])
+                           [{:event/type :workflow/phase-started
+                             :event/id (java.util.UUID/randomUUID)
+                             :event/timestamp (java.util.Date.)
+                             :event/version "1.0.0"
+                             :event/sequence-number 0
+                             :workflow/id wf-id
+                             :workflow/phase :implement
+                             :message "implement phase started"}])
         (is (= [] (persistence/load-workflows {:dir dir})))
         (finally (cleanup-dir! dir))))))
 
@@ -304,58 +304,58 @@
           artifact-id (java.util.UUID/randomUUID)]
       (try
         (write-event-file! dir wf-id
-          [{:event/type :workflow/started
-            :event/id (java.util.UUID/randomUUID)
-            :event/timestamp (java.util.Date.)
-            :event/version "1.0.0"
-            :event/sequence-number 0
-            :workflow/id wf-id
-            :workflow/spec {:name "detail-test"}
-            :message "Workflow started"}
-           {:event/type :workflow/phase-started
-            :event/id (java.util.UUID/randomUUID)
-            :event/timestamp (java.util.Date.)
-            :event/version "1.0.0"
-            :event/sequence-number 1
-            :workflow/id wf-id
-            :workflow/phase :implement
-            :message "implement phase started"}
-           {:event/type :agent/status
-            :event/id (java.util.UUID/randomUUID)
-            :event/timestamp (java.util.Date.)
-            :event/version "1.0.0"
-            :event/sequence-number 2
-            :workflow/id wf-id
-            :agent/id :implement
-            :status/type :thinking
-            :message "Thinking"}
-           {:event/type :agent/chunk
-            :event/id (java.util.UUID/randomUUID)
-            :event/timestamp (java.util.Date.)
-            :event/version "1.0.0"
-            :event/sequence-number 3
-            :workflow/id wf-id
-            :agent/id :implement
-            :chunk/delta "hello"}
-           {:event/type :gate/failed
-            :event/id (java.util.UUID/randomUUID)
-            :event/timestamp (java.util.Date.)
-            :event/version "1.0.0"
-            :event/sequence-number 4
-            :workflow/id wf-id
-            :gate/id :lint
-            :message "lint failed"}
-           {:event/type :workflow/phase-completed
-            :event/id (java.util.UUID/randomUUID)
-            :event/timestamp (java.util.Date.)
-            :event/version "1.0.0"
-            :event/sequence-number 5
-            :workflow/id wf-id
-            :workflow/phase :implement
-            :phase/outcome :success
-            :phase/duration-ms 123
-            :phase/artifacts [artifact-id]
-            :message "implement phase success"}])
+                           [{:event/type :workflow/started
+                             :event/id (java.util.UUID/randomUUID)
+                             :event/timestamp (java.util.Date.)
+                             :event/version "1.0.0"
+                             :event/sequence-number 0
+                             :workflow/id wf-id
+                             :workflow/spec {:name "detail-test"}
+                             :message "Workflow started"}
+                            {:event/type :workflow/phase-started
+                             :event/id (java.util.UUID/randomUUID)
+                             :event/timestamp (java.util.Date.)
+                             :event/version "1.0.0"
+                             :event/sequence-number 1
+                             :workflow/id wf-id
+                             :workflow/phase :implement
+                             :message "implement phase started"}
+                            {:event/type :agent/status
+                             :event/id (java.util.UUID/randomUUID)
+                             :event/timestamp (java.util.Date.)
+                             :event/version "1.0.0"
+                             :event/sequence-number 2
+                             :workflow/id wf-id
+                             :agent/id :implement
+                             :status/type :thinking
+                             :message "Thinking"}
+                            {:event/type :agent/chunk
+                             :event/id (java.util.UUID/randomUUID)
+                             :event/timestamp (java.util.Date.)
+                             :event/version "1.0.0"
+                             :event/sequence-number 3
+                             :workflow/id wf-id
+                             :agent/id :implement
+                             :chunk/delta "hello"}
+                            {:event/type :gate/failed
+                             :event/id (java.util.UUID/randomUUID)
+                             :event/timestamp (java.util.Date.)
+                             :event/version "1.0.0"
+                             :event/sequence-number 4
+                             :workflow/id wf-id
+                             :gate/id :lint
+                             :message "lint failed"}
+                            {:event/type :workflow/phase-completed
+                             :event/id (java.util.UUID/randomUUID)
+                             :event/timestamp (java.util.Date.)
+                             :event/version "1.0.0"
+                             :event/sequence-number 5
+                             :workflow/id wf-id
+                             :workflow/phase :implement
+                             :phase/outcome :success
+                             :phase/duration-ms 123
+                             :phase/artifacts [artifact-id]
+                             :message "implement phase success"}])
         (let [detail (persistence/load-workflow-detail wf-id {:dir dir})]
           (is (= wf-id (:workflow-id detail)))
           (is (= :implement (:current-phase detail)))
@@ -384,13 +384,13 @@
           ts (java.util.Date.)]
       (try
         (let [file (write-event-file! dir wf-id
-                     [{:event/type :workflow/started
-                       :event/id (java.util.UUID/randomUUID)
-                       :event/timestamp ts
-                       :event/version "1.0.0"
-                       :event/sequence-number 0
-                       :workflow/id wf-id
-                       :workflow/spec {:name "stale-test"}}])]
+                                      [{:event/type :workflow/started
+                                        :event/id (java.util.UUID/randomUUID)
+                                        :event/timestamp ts
+                                        :event/version "1.0.0"
+                                        :event/sequence-number 0
+                                        :workflow/id wf-id
+                                        :workflow/spec {:name "stale-test"}}])]
           ;; Set file modification time to 2 hours ago
           (.setLastModified file (- (System/currentTimeMillis) (* 2 60 60 1000)))
           (let [wfs (persistence/load-workflows {:dir dir})]
@@ -404,13 +404,13 @@
           ts (java.util.Date.)]
       (try
         (write-event-file! dir wf-id
-          [{:event/type :workflow/started
-            :event/id (java.util.UUID/randomUUID)
-            :event/timestamp ts
-            :event/version "1.0.0"
-            :event/sequence-number 0
-            :workflow/id wf-id
-            :workflow/spec {:name "fresh-test"}}])
+                           [{:event/type :workflow/started
+                             :event/id (java.util.UUID/randomUUID)
+                             :event/timestamp ts
+                             :event/version "1.0.0"
+                             :event/sequence-number 0
+                             :workflow/id wf-id
+                             :workflow/spec {:name "fresh-test"}}])
         (let [wfs (persistence/load-workflows {:dir dir})]
           (is (= 1 (count wfs)))
           (is (= :running (:status (first wfs)))))
@@ -449,10 +449,10 @@
           events [(persistence/workflow-started-event wf-id {:name "test"})
                   (persistence/phase-started-event wf-id :plan)
                   (persistence/phase-completed-event wf-id :plan :success nil 5000
-                                                      {:tokens 1200 :cost-usd 0.05})
+                                                     {:tokens 1200 :cost-usd 0.05})
                   (persistence/phase-started-event wf-id :implement)
                   (persistence/phase-completed-event wf-id :implement :success nil 10000
-                                                      {:tokens 3800 :cost-usd 0.12})]
+                                                     {:tokens 3800 :cost-usd 0.12})]
           detail (persistence/detail-from-events wf-id events)]
       (is (= 5000 (:tokens detail)))
       (is (< (abs (- 0.17 (:cost-usd detail))) 0.001))
@@ -468,9 +468,9 @@
     (let [wf-id (random-uuid)
           events [(persistence/workflow-started-event wf-id {:name "test"})
                   (persistence/phase-completed-event wf-id :plan :success nil 5000
-                                                      {:tokens 1200 :cost-usd 0.05})
+                                                     {:tokens 1200 :cost-usd 0.05})
                   (persistence/workflow-completed-event wf-id :success 15000 nil
-                                                         {:tokens 5000 :cost-usd 0.20})]
+                                                        {:tokens 5000 :cost-usd 0.20})]
           detail (persistence/detail-from-events wf-id events)]
       (is (= 5000 (:tokens detail)))
       (is (= 0.20 (:cost-usd detail)))))

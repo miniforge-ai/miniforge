@@ -146,8 +146,8 @@
     (with-redefs [es/cp-decision-resolved
                   (fn [stream wf-id dec-id resolution comment]
                     (swap! built-events conj {:stream stream :wf-id wf-id
-                                             :dec-id dec-id :resolution resolution
-                                             :comment comment})
+                                              :dec-id dec-id :resolution resolution
+                                              :comment comment})
                     fake-event)
                   es/publish!
                   (fn [stream event]

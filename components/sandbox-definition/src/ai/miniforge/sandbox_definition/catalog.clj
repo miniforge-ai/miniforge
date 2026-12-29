@@ -46,6 +46,6 @@
   (when-let [inputs (data-inputs catalog data)]
     ;; A repeated reference may have distinct kinds or version requirements.
     (let [required (distinct (concat inputs (map #(vector (:artifact %) :artifact) services)
-                           (map #(vector (:check %) :check) readiness)))]
+                                     (map #(vector (:check %) :check) readiness)))]
       (when (every? (partial verified? catalog) required)
         (into {} (map (fn [[ref]] [ref (select-keys (get catalog ref) [:kind :version :sha256])])) required)))))

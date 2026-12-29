@@ -40,38 +40,38 @@
 (deftest ^{:stratum 1} path-traversal-via-dotdot-is-rejected
   (testing "relative-path with .. segments that escape repo-root returns []"
     (with-temp-root
-     (fn [root]
+      (fn [root]
        ;; Construct a traversal path that would resolve outside root.
        ;; e.g. root = /tmp/exc-traversal-<uuid>, escape = ../../../etc/passwd
-       (let [result (exc/analyze-file root "../../../etc/passwd")]
-         (is (= [] result)
-             "analyze-file must return [] when relative-path escapes repo-root"))))))
+        (let [result (exc/analyze-file root "../../../etc/passwd")]
+          (is (= [] result)
+              "analyze-file must return [] when relative-path escapes repo-root"))))))
 
 (deftest ^{:stratum 1} path-traversal-via-absolute-path-is-rejected
   (testing "absolute path that is outside repo-root returns []"
     (with-temp-root
-     (fn [root]
+      (fn [root]
        ;; Supply an absolute path outside root directly as relative-path.
        ;; io/file ignores root when the second arg is absolute on most JVMs,
        ;; so canonical resolution must still catch this.
        ;; Use java.io.tmpdir so the path exists on all platforms (including
        ;; Windows and minimal containers that lack /etc/passwd).
-       (let [outside-path (str (System/getProperty "java.io.tmpdir")
-                               java.io.File/separator
-                               "outside-the-repo-root-sentinel")
-             result       (exc/analyze-file root outside-path)]
-         (is (= [] result)
-             "analyze-file must return [] when path resolves outside repo-root"))))))
+        (let [outside-path (str (System/getProperty "java.io.tmpdir")
+                                java.io.File/separator
+                                "outside-the-repo-root-sentinel")
+              result       (exc/analyze-file root outside-path)]
+          (is (= [] result)
+              "analyze-file must return [] when path resolves outside repo-root"))))))
 
 (deftest ^{:stratum 1} legitimate-path-inside-root-is-allowed
   (testing "a path that stays inside repo-root is analyzed normally"
     (with-temp-root
-     (fn [root]
-       (let [rel "components/foo/src/ai/miniforge/foo/core.clj"
-             f   (io/file root rel)]
-         (io/make-parents f)
-         (spit f "(ns ai.miniforge.foo.core)\n(defn safe [] :ok)")
+      (fn [root]
+        (let [rel "components/foo/src/ai/miniforge/foo/core.clj"
+              f   (io/file root rel)]
+          (io/make-parents f)
+          (spit f "(ns ai.miniforge.foo.core)\n(defn safe [] :ok)")
          ;; No throws → no violations expected
-         (let [result (exc/analyze-file root rel)]
-           (is (vector? result))
-           (is (empty? result))))))))
+          (let [result (exc/analyze-file root rel)]
+            (is (vector? result))
+            (is (empty? result))))))))

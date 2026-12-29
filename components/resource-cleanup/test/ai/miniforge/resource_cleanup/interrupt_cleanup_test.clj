@@ -21,7 +21,7 @@
 
 (defn- ^{:stratum 0} thrown-by [f]
   (try+ (f) nil
-    (catch Object _ (:throwable &throw-context))))
+        (catch Object _ (:throwable &throw-context))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -41,7 +41,7 @@
     (try+
       (.interrupt (Thread/currentThread))
       (let [caught (try+ (cleanup/after-failure! original (partial interruptible-release! released))
-                     (catch Object _ (:throwable &throw-context)))
+                         (catch Object _ (:throwable &throw-context)))
             flagged? (.isInterrupted (Thread/currentThread))]
         (is @released)
         (is (identical? original caught))

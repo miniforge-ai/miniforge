@@ -20,8 +20,8 @@
    a stand-in sh script that rewrites each file it is given."
   (:require
    [ai.miniforge.gate.git-fixtures :as git-fixture
-    :refer [attempt contents failing-find-env host-ctx linked-attempt linked-paths old-text
-            outside-text undecodable-attempt]]
+    :refer [attempt contents failing-find-env linked-attempt linked-paths old-text outside-text
+            undecodable-attempt worktree-ctx]]
    [ai.miniforge.gate.interface :as gate]
    [ai.miniforge.gate.lint.command :as command]
    [clojure.java.shell :as shell]
@@ -60,7 +60,7 @@
 (defn ^{:stratum 0} check
   "Run the :format gate in DIR, measured from the commit BASE; CTX
    replaces the host worktree context."
-  ([dir base] (check dir base (host-ctx dir)))
+  ([dir base] (check dir base (worktree-ctx dir)))
   ([_dir base ctx] (gate/check-gate :format {:code/base-refs [base]} ctx)))
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -148,7 +148,7 @@
     (is (= "formatted\n" (contents dir "src/a.clj")))))
 
 (deftest ^{:stratum 2} test-a-formatter-is-given-no-linked-path
-  (doseq [[where ctx-of] [["on the host" host-ctx] ["in the capsule" git-fixture/capsule-ctx]]]
+  (doseq [[where ctx-of] [["on the host" worktree-ctx] ["in the capsule" git-fixture/capsule-ctx]]]
     (let [[dir base outside] (linked-attempt (config-edn rewrite))
           result             (check dir base (ctx-of dir))]
       (testing (str "given changed symbolic and hard links to a file outside the checkout, a link to an "
@@ -162,7 +162,7 @@
         (is (= old-text (contents dir "src/old.clj")))))))
 
 (deftest ^{:stratum 2} test-a-formatter-is-given-no-path-text-cannot-name
-  (doseq [[where ctx-of] [["on the host" host-ctx] ["in the capsule" git-fixture/capsule-ctx]]]
+  (doseq [[where ctx-of] [["on the host" worktree-ctx] ["in the capsule" git-fixture/capsule-ctx]]]
     (let [[dir base] (undecodable-attempt (config-edn rewrite))]
       (testing (str "given a changed src/<0xff>.clj beside an unchanged src/<U+FFFD>.clj, " where
                     " → neither is rewritten")
@@ -172,9 +172,9 @@
 
 (deftest ^{:stratum 2} test-a-link-check-that-fails-denies
   (let [[dir base] (attempt (config-edn rewrite))
-        ctx        (assoc (host-ctx dir) :execution/git-env (failing-find-env))
+        ctx        (assoc (worktree-ctx dir) :execution/git-env (failing-find-env))
         result     (check dir base ctx)]
-    (testing "given a find that fails → denied, with nothing rewritten"
+    (testing "given a find that fails → denied as a failed read, with nothing rewritten"
       (is (false? (:passed? result)))
-      (is (= :format-unlisted-changes (-> result :errors first :type)))
+      (is (= :format-git-unfinished (-> result :errors first :type)))
       (is (= "(ns a)  \n" (contents dir "src/a.clj"))))))

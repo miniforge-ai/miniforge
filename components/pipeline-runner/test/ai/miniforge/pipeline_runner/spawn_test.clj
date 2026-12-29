@@ -171,7 +171,7 @@
   (testing "given a stage whose config names no spawn fn → no :stage/spawns"
     (let [stage  (update (parent-stage parent-id) :stage/config dissoc :stage/spawn-fn)
           result (runner/execute-stage stage {} {} {:datasets {}
-                                                     :records  issues})]
+                                                    :records  issues})]
       (is (= :completed (:status result)))
       (is (not (contains? result :stage/spawns)))))
   (testing "given a spawn fn that returns nil → the stage completes with no children"

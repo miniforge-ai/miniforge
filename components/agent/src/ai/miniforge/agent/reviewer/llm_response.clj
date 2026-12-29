@@ -46,8 +46,7 @@
      block
    - `blocking-approval?` — an approval that lists an in-scope :blocking
      issue requests changes: a :blocking issue blocks"
-  (:require [ai.miniforge.agent.artifact-session :as artifact-session]
-            [ai.miniforge.agent.edn-response :as edn-response]
+  (:require [ai.miniforge.agent.edn-response :as edn-response]
             [ai.miniforge.agent.messages :as msg]
             [ai.miniforge.agent.result-boundary :as result-boundary]
             [ai.miniforge.agent.reviewer.issues :as issues]
@@ -258,10 +257,9 @@
                             (get @reviewer-prompts/reviewer-prompt-data
                                  :prompt/enumeration-retry-max-turns
                                  default-enumeration-retry-max-turns))
-        response     (or (artifact-session/cursor-allowlist-refusal nil llm-client retry-opts)
-                         (if on-chunk
-                           (llm/chat-stream llm-client retry-prompt on-chunk retry-opts)
-                           (llm/chat llm-client retry-prompt retry-opts)))]
+        response     (if on-chunk
+                       (llm/chat-stream llm-client retry-prompt on-chunk retry-opts)
+                       (llm/chat llm-client retry-prompt retry-opts))]
     (only-well-formed
      (result-boundary/normalize-llm-result
       {:response response :parse-response parse-review-response}))))

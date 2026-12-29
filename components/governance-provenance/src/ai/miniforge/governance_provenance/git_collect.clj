@@ -29,7 +29,7 @@
         commit-shas (set (map :commit/sha commits))
         missing-commits (remove commit-shas shas)
         prs (into [] (keep #(git/pull-request-fact exec-fn repo-root revision
-                                                    (:commit/sha %))) commits)]
+                                                   (:commit/sha %))) commits)]
     {:location location
      :blob-sha (git/blob-sha exec-fn repo-root revision (:path location))
      :commits commits

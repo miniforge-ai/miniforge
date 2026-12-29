@@ -27,7 +27,7 @@
   (provider/with-input
     (fn [{:keys [ctx input authority-directory runtime] :as fixture}]
       (let [prepared (phase/prepare-kubernetes-recovery-plan! ctx
-                       {:load input :recovery/duration-ms (get-in input [:limits :opsv/duration-ms])})
+                                                              {:load input :recovery/duration-ms (get-in input [:limits :opsv/duration-ms])})
             [record calls] (provider/commit! fixture (provider/response fixture) dispatch/dispatch!)
             stored (effect/read-record authority-directory (:effect/id record))
             pod (assoc-in (provider/native-response fixture) ["metadata" "resourceVersion"] "fresh-read-revision")]

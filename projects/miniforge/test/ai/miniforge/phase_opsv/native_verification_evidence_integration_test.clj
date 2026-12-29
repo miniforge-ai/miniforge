@@ -51,7 +51,7 @@
         completed (storage/step verified [:opsv/actuate phase/actuate])
         output (support/phase-output completed :opsv/actuate)
         record (artifact/read-published directory
-                 (get-in output [:opsv/phase-artifact-ids :verification-measurements]))]
+                                        (get-in output [:opsv/phase-artifact-ids :verification-measurements]))]
     (is (:valid? (evidence/validate-published-bundle (:opsv/evidence-bundle output))))
     (is (not (.contains (pr-str output) "person@example.com")))
     (is (not (.contains (pr-str record) "person@example.com")))
@@ -60,8 +60,8 @@
 
 (defn- ^{:stratum 0} verify-criterion-findings [ctx directory baseline]
   (let [pack (assoc-in (:opsv/experiment-pack (verification/synthesized ctx))
-                      [:experiment-pack/success-criteria :criteria]
-                      [{:criterion/id "native" :criterion/expected (native/frame "person@example.com")}])
+                       [:experiment-pack/success-criteria :criteria]
+                       [{:criterion/id "native" :criterion/expected (native/frame "person@example.com")}])
         ready (assoc-in (fixtures/legacy-email-context ctx baseline)
                         [:execution/phase-results :opsv/synthesize :result :output :opsv/experiment-pack] pack)
         verified (storage/step ready [:opsv/verify phase/verify])
@@ -82,7 +82,7 @@
         prepare (partial verification/prepare calls prepared)
         measure (partial verification/measure calls directory measured)
         ready (assoc-in (storage/configured ctx) [:execution/opts :opsv/adapter]
-                         (phase/functional-adapter identity identity prepare measure))
+                        (phase/functional-adapter identity identity prepare measure))
         verified (storage/step ready [:opsv/verify phase/verify])
         completed (storage/step verified [:opsv/actuate phase/actuate])
         output (support/phase-output completed :opsv/actuate)

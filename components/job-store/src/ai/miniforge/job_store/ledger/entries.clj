@@ -96,7 +96,7 @@
    row. It names the key's kind only, not the values in the key."
   [k]
   (refusal/refusal :unavailable :anomalies.job-store/store-unavailable {:job-store/key-kind (first k)
-                                                                         :job-store/tries max-tries}))
+                                                                        :job-store/tries max-tries}))
 
 ;------------------------------------------------------------------------------ Layer 2
 

@@ -23,7 +23,11 @@
    [ai.miniforge.ledger-store.interface :as ledger]
    [ai.miniforge.ledger-store.interface.protocol :as store]
    [ai.miniforge.sandbox-admission.account :as account]
+   [ai.miniforge.sandbox-admission.dispatch :as dispatch]
+   [ai.miniforge.sandbox-admission.issuer :as issuer]
+   [ai.miniforge.sandbox-admission.authority :as authority]
    [ai.miniforge.sandbox-admission.intent :as intent]
+   [ai.miniforge.sandbox-admission.lookup :as lookup]
    [ai.miniforge.sandbox-admission.registry :as registry]
    [ai.miniforge.sandbox-admission.reservation :as reservation]
    [ai.miniforge.sandbox-admission.delegation :as delegation]
@@ -32,7 +36,18 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:private true :stratum 0} valid? (m/validator [:tuple intent/Context intent/Request]))
+(def ^{:private true :stratum 0} valid-create?
+  ;; The context schema checks the controller. Guard keyword lookups too.
+  (let [valid (m/validator [:tuple intent/Context intent/Request])]
+    (fn [context request]
+      (try
+        (and (valid [context request])
+             (= :human (get-in context [:principal :principal/kind])))
+        (catch ClassCastException _ false)))))
+
+(def ^{:private true :stratum 0} context?
+  (let [valid (m/validator intent/Context)]
+    (fn [value] (try (valid value) (catch ClassCastException _ false)))))
 
 (defn- ^{:stratum 0} with-store! [{:keys [ledger expected gate]} run!]
   (if (and (satisfies? store/LedgerStore ledger) (ledger/durable? ledger)
@@ -52,7 +67,30 @@
   (when (delegated/valid? [context root child now])
     (delegation/allocation context root child now)))
 
+(defn- ^{:stratum 0} pinned-view! [expected context id db]
+  (let [view (lookup/view! db context id)]
+    (when (= expected (store/store-identity! db false))
+      (if (= :decode (get-in view [:anomaly/data :ledger/operation])) :not-found (or view :not-found)))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} provision-input!
+  "For the trusted issuer under the live authorization fence. Resolve
+   the original environment identifiers and request by operation ID.
+   Never return these fields to clients or use them as a grant."
+  [db context id]
+  (if (and (uuid? id) (context? context) (= :human (get-in context [:principal :principal/kind])))
+    (with-store! db #(lookup/provision-input! % context id))
+    (registry/refusal :invalid-input :invalid)))
+
+(defn ^{:stratum 1} create-view!
+  "Confirm current read access and return the original admission time when
+   available. Missing and denied operations share a refusal."
+  [db context id]
+  (if (and (uuid? id) (context? context))
+    (let [result (with-store! db (partial pinned-view! (:expected db) context id))]
+      (if (or (= :not-found result) (= id (:operation-id result))) result :unavailable))
+    :not-found))
 
 (defn ^{:stratum 1} check-execution!
   "Confirm the same live reservation at handoff. Hold the authority and
@@ -75,19 +113,73 @@
     (with-store! db #(reservation/change! % basis request finish?))
     (registry/refusal :invalid-input :invalid)))
 
+(defn ^{:stratum 1} create-observation!
+  "For the trusted audit writer. Confirm the exact request and return its
+   immutable :facts and separate :requested-at under one current read fence.
+   An older record may lack a timestamp. No result permits launch."
+  [db context request id]
+  (if (and (uuid? id) (valid-create? context request))
+    (with-store! db #(lookup/facts! % context request id))
+    (registry/refusal :invalid-input :invalid)))
+
 (defn ^{:stratum 1} record-create!
   "Create with the session, policy, authoritative objects and [:targets :plan] pin.
    Replay needs current read access. The operation ID confers no authority."
   [db context request]
-  (if (and (valid? [context request])
-           ;; No slingshot dependency. A sorted map can reject a UUID lookup.
-           (try ((some-fn nil? uuid?) (get-in context [:snapshot :controllers (get-in context [:principal :principal/id])]))
-                (catch ClassCastException _ false))
-           (= :human (get-in context [:principal :principal/kind])))
+  (if (valid-create? context request)
     (with-store! db #(registry/record-create! % context request))
     (registry/refusal :invalid-input :invalid)))
 
+(defn ^{:stratum 1} prepare-provision!
+  "Trusted standalone issuer only. No workflow or delegated requests.
+   Supply the authenticated current policy, plan and session from the service."
+  [ports live]
+  (if (authority/valid? [ports live])
+    (with-store! ports #(issuer/prepare! (assoc ports :ledger %) live))
+    (registry/refusal :invalid-input :invalid)))
+
+(defn ^{:stratum 1} commit-provision!
+  "Commit one prepared operation. Trusted inspect! must hold current service
+   authority stable through its callback. start! launches synchronously,
+   returning an owned handle or nil only on definite non-submission.
+   observe! must return the exact lease, correlation and target. Missing or
+   mismatched evidence requires reconciliation."
+  [ports prepared inspect! start! observe!]
+  (if (m/validate [:tuple authority/Ports authority/Prepared fn? fn? fn?]
+                  [ports prepared inspect! start! observe!])
+    (with-store! ports #(dispatch/commit! (assoc ports :ledger %) prepared inspect! start! observe!))
+    (registry/refusal :invalid-input :invalid)))
+
+(defn ^{:stratum 1} recover-acquisition!
+  "Trusted controller recovery only. Supply the protected tenant, operation
+   and configured provider target. Use an independent read-only probe.
+   Never expose the receipt to a client or infer present access from it."
+  [ports locator probe!]
+  (if (m/validate [:tuple authority/Ports authority/Locator fn?] [ports locator probe!])
+    (with-store! ports #(dispatch/recover! (assoc ports :ledger %) locator probe!))
+    (registry/refusal :invalid-input :invalid)))
+
+(defn ^{:stratum 1} reconcile-provision!
+  "Ask a trusted independent observer for the original acquisition after a lost
+   response. Only observed creation can resolve the effect. Missing evidence
+   never permits another dispatch. This result confers no execution authority."
+  [ports prepared probe!]
+  (if (m/validate [:tuple authority/Ports authority/Prepared fn?] [ports prepared probe!])
+    (with-store! ports #(dispatch/reconcile! (assoc ports :ledger %) prepared probe!))
+    (registry/refusal :invalid-input :invalid)))
+
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} create-facts!
+  "Return just the confirmed facts for position one or an anomaly."
+  [db context request id]
+  (anomaly/let-ok [view (create-observation! db context request id)] (:facts view)))
+
+(defn ^{:stratum 2} readable-create?
+  "Recheck operation read access for the current authenticated principal.
+   Hold the scope fence through delivery. Authorize event contents separately."
+  [db context id]
+  (map? (create-view! db context id)))
 
 (defn ^{:stratum 2} reserve!
   "Charge an authenticated allocation against the immutable root. No result authorizes dispatch."
@@ -98,5 +190,13 @@
   "Release only slots after independently confirmed termination. Keep count and spend charged."
   [db basis request]
   (change-reservation! db basis request true))
+
+(defn ^{:stratum 2} accept-create!
+  "Record the request and confirm its lookup before returning the ID.
+   Hold authority stable and retry with the same intent after uncertainty.
+   This establishes neither an audit record nor permission to launch."
+  [db context request]
+  (anomaly/let-ok [result (record-create! db context request)]
+    (with-store! db #(lookup/publish! % context request result))))
 
 (comment (record-create! nil {} {}))

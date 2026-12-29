@@ -38,13 +38,18 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} existing! [db k context request {:ledger/keys [entry] :as row}]
-  (if (and (not (anomaly/anomaly? row)) (access/readable? context entry) (= k (intent/key-for context (:request entry))))
+  (if (and (= 1 (:ledger/revision row)) (not (anomaly/anomaly? row))
+           (access/readable? context entry) (= k (intent/key-for context (:request entry))))
     (cond
       (not= row (store/confirm-entry! db k row)) (refusal :unavailable :unavailable)
       (= request (:request entry)) (select-keys entry [:operation-id])
       :else (refusal :conflict :conflict))
-    ;; Only a store-wide pin failure can distinguish this from an invisible record.
-    (anomaly/let-ok [_ (store/store-identity! db false)] (refusal :not-found :refused))))
+    ;; Report temporary store outages without exposing diagnostics or damaged records.
+    (anomaly/let-ok [_ (store/store-identity! db false)]
+      (if (and (anomaly/anomaly? row) (#{:unavailable :timeout} (:anomaly/type row))
+               (not= :decode (get-in row [:anomaly/data :ledger/operation])))
+        (refusal :unavailable :unavailable)
+        (refusal :not-found :refused)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

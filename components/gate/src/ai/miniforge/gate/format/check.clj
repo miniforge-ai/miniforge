@@ -21,7 +21,10 @@
    not read or does not match its schema; one stopped for writing more
    output than the gate keeps did not finish either. With no worktree or
    executor to run in, or no base commit to read the declaration from,
-   the check is skipped with a warning."
+   the check is skipped with a warning. The denials for a declaration
+   that does not read and for changed files git cannot list are marked
+   :check/from-failed-read, so a gate whose read did not finish holds
+   only its unfinished error (`git-change/checked`)."
   (:require [ai.miniforge.gate.git-change :as git-change]
             [ai.miniforge.gate.lint.command :as command]
             [ai.miniforge.gate.lint.declaration :as declaration]
@@ -71,6 +74,12 @@
    :errors  [{:type    error-type
               :message (messages/t message-key params)}]})
 
+(defn- ^{:stratum 0} from-failed-read
+  "DENIAL with its errors marked :check/from-failed-read: a read that
+   failed or did not finish made them."
+  [denial]
+  (update denial :errors (partial mapv #(assoc % :check/from-failed-read true))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} Declaration
@@ -108,11 +117,11 @@
       (not inspectable?)     (skipped :format/no-worktree)
       (nil? base)            (skipped :format/no-base)
       (= :unlisted status)   (skipped :format/no-listing)
-      (= :unreadable status) (denied :format-declaration :format/unreadable path)
+      (= :unreadable status) (from-failed-read (denied :format-declaration :format/unreadable path))
       (= :invalid status)    (denied :format-declaration :format/invalid
                                      (assoc path :errors (pr-str (get declared :errors))))
       (empty? formatters)    {:passed? true}
-      (nil? paths)           (denied :format-unlisted-changes :format/no-changes {})
+      (nil? paths)           (from-failed-read (denied :format-unlisted-changes :format/no-changes {}))
       (seq errors)           (with-warning {:passed? false :errors errors} left-out)
       :else                  (with-warning {:passed? true} left-out))))
 

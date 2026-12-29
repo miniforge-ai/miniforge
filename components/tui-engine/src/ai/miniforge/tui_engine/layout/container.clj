@@ -45,7 +45,7 @@
    - :fg, :bg, :bold? - Border style
    - :content-fn - (fn [[inner-cols inner-rows]] -> cell-buffer) for box contents"
   [[cols rows] & [{:keys [border title fg bg bold? content-fn]
-                    :or {border :single fg :default bg :default bold? false}}]]
+                   :or {border :single fg :default bg :default bold? false}}]]
   (when (and (>= cols 2) (>= rows 2))
     (let [chars (get box-chars border (:single box-chars))
           style {:fg fg :bg bg :bold? bold?}
@@ -64,11 +64,11 @@
           buffer (buf/buf-put-string buffer 0 (dec rows) bot-line style)
           ;; Side borders
           buffer (reduce (fn [b r]
-                        (-> b
-                            (buf/buf-put-char 0 r (assoc style :char (:v chars)))
-                            (buf/buf-put-char (dec cols) r (assoc style :char (:v chars)))))
-                      buffer
-                      (range 1 (dec rows)))]
+                           (-> b
+                               (buf/buf-put-char 0 r (assoc style :char (:v chars)))
+                               (buf/buf-put-char (dec cols) r (assoc style :char (:v chars)))))
+                         buffer
+                         (range 1 (dec rows)))]
       (if content-fn
         (let [inner-cols (- cols 2)
               inner-rows (- rows 2)
