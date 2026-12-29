@@ -398,13 +398,14 @@
              ["a partial clone that names an address with a token in its path" "https://example.invalid/[REDACTED]/r"
               [["extensions.partialClone" (str "https://example.invalid/" token "/r")]] [token]])]]
     (testing (str "given " given " → the rebase is refused, naming the remote without its user and password, redacted, "
-                  "and origin is as it was")
+                  "with a remedy that keeps origin, and origin is as it was")
       (with-stale-repo "b.txt"
         (fn [{:keys [worktree] :as repo}]
           (let [before (standing repo)]
             (doseq [args settings] (apply git! worktree "config" args))
             (let [{:keys [code message]} (:error (rebase! repo))]
               (is (= [:rebase-failed true] [code (str/includes? message (str "the remote " remote " of"))]))
+              (is (str/includes? message "Give the remote a url. A remote other than origin can instead be removed"))
               (is (not-any? #(str/includes? (str message) %) hidden) (str message)))
             (is (= before (standing repo)))))))))
 
