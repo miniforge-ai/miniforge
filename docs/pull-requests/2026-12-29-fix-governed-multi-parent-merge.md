@@ -50,9 +50,9 @@ DAG's multi-parent anomaly for that error. A local run's task merges on the host
    failure with a slingshot selector on `:anomalies.executor/acquisition-failed`; other failures, an interrupt among
    them, are handled as before. `run-mini-workflow` marks a task failed by `:dag/merge-anomaly` before its sub-workflow
    as no rate limit too.
-6. `configurable-dag/build-dag-context` gives the DAG context the run context's `:execution/opts`. A configurable run
-   passes its flat options as the DAG context, so its tasks read no `:execution/opts`, and a governed configurable
-   run's multi-parent task would have taken the host merge. A standard run's DAG context already held them.
+6. `configurable-dag/build-dag-context` gives the DAG context the run context's `:execution/opts` and
+   `:execution/input`, as a standard run's DAG context holds them: a task reads its run options from the first and,
+   when those name no repository, its `:repo-url` from the second.
 7. `I-DAG-MULTI-PARENT-MERGE` gains §7.2.1 on governed runs.
 
 ## Behaviour difference from a local run
@@ -96,19 +96,21 @@ DAG's multi-parent anomaly for that error. A local run's task merges on the host
        limit, and its sub-workflow does not run.
    13. Each failure in a task's run reaches its own handler: a capsule merge error, an acquisition failure with no
        merge error, an interrupt (which stays set), an ex-info and an exception.
+   14. A governed run whose repository URL is only in its input gives that URL to its task's run, for a standard and
+       a configurable run, each context built by its run kind's builder.
 2. Project row `dag-governed-parents-integration-test`, with real git: governed tasks `:a` and `:b` push their branches
    to a remote; task `:c` gets both parents at the commits on the remote, and the host repository has no merge ref.
 3. The four namespaces above plus `dag-orchestrator-test`, `dag-task-environment-test`,
    `merge-parent-branches-integration-test` and the configurable-run suites (`configurable-dag-test`,
-   `configurable-dag-stop-test`, `configurable-test`, `configurable-integration-test`): 107 tests, 437 assertions, 0
+   `configurable-dag-stop-test`, `configurable-test`, `configurable-integration-test`): 108 tests, 439 assertions, 0
    failures.
-4. 28 mutants, one per changed behaviour, each killed by a new row.
+4. 29 mutants, one per changed behaviour, each killed by a new row.
 5. Warm timings, best of three: each component row under 3 ms; the project row 962 ms, so it is under
    `projects/miniforge/test`.
 
 ## Size
 
-522 reportable lines in eight commits and merges of #3687, measured against #3687, under the 600-line budget.
+538 reportable lines in ten commits and merges of #3687, measured against #3687, under the 600-line budget.
 
 ## Related Issues/PRs
 
