@@ -52,6 +52,12 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} stage-ending
+  "How the run of `stage` in `run` ended: its status and, when it failed,
+   the kind of its error."
+  [run stage]
+  ((juxt :status :error-kind) (stage-run run stage)))
+
 (defn ^{:stratum 1} delivery-totals
   "The run's delivery totals for the publish stage, as its file has them."
   [run]

@@ -29,6 +29,19 @@
    exit status of a failure, and what its file says."
   [false :failed 1 :failed])
 
+(def ^{:stratum 0} refused-ending
+  "How a pipeline ends that is refused before it reads anything: whoever
+   started it is told of a failure, and there is no run and no file."
+  [false nil 1 nil])
+
+(def ^{:stratum 0} unjudged-counts
+  "The totals of a run whose validator gave no verdict: every record
+   failed, unchecked, and none has a delivery."
+  {:records/total         fx/record-count
+   :records/by-processing {:failed fx/record-count}
+   :records/by-verdict    {:unchecked fx/record-count}
+   :records/by-delivery   {}})
+
 (def ^{:stratum 0} partial-ending
   "How a run ends that published while it left records out. Its exit status
    is its own, neither that of a success nor that of a failure."

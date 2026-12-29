@@ -114,7 +114,12 @@
 
 (defn- ^{:stratum 0} completed [stage-runs] (mapv #(assoc % :status :completed :error-kind nil) stage-runs))
 
-(defn- ^{:stratum 0} failed-stages [stage-runs] (mapv #(assoc % :status :failed) stage-runs))
+(defn- ^{:stratum 0} with-status
+  "`stage-runs` with `status` as every stage's status, and nothing else changed."
+  [status stage-runs]
+  (mapv #(assoc % :status status) stage-runs))
+
+(defn- ^{:stratum 0} without-error-kinds [stage-runs] (mapv #(dissoc % :error-kind) stage-runs))
 
 (defn- ^{:stratum 0} with-rule-error [stage-runs] (mapv #(assoc % :rule-errors [:rule/threw]) stage-runs))
 
@@ -122,6 +127,8 @@
   (mapv #(assoc % :rule-errors [] :violations 0 :receipt/problems []) stage-runs))
 
 (defn- ^{:stratum 0} without-processing-totals [counts] (dissoc counts :records/by-processing))
+
+(defn- ^{:stratum 0} without-total [counts] (dissoc counts :records/total))
 
 (defn- ^{:stratum 0} taken-again
   "`taken` when the service has taken the first record once more."
@@ -170,8 +177,12 @@
    [criteria/policy (cons :partial outcomes-path) without-rules "rejections without their rules"]
    [criteria/policy (cons :partial outcomes-path) without-first-rejected "a rejection missing"]
    [criteria/policy [:complete-with-rejections :success?] (constantly true) "a refused run reported as a success"]
-   [criteria/policy [:complete-with-rejections :stage-runs] completed "a stage refused for a rejection, completed"]
-   [criteria/policy [:complete-with-failures :stage-runs] completed "a stage whose delivery failed, completed"]
+   [criteria/policy [:complete-with-rejections :stage-runs] (partial with-status :completed)
+    "a stage refused for a rejection, completed"]
+   [criteria/policy [:complete-with-rejections :stage-runs] without-error-kinds "a refusal for a rejection, of no kind"]
+   [criteria/policy [:complete-with-failures :stage-runs] (partial with-status :completed)
+    "a stage whose delivery failed, completed"]
+   [criteria/policy [:complete-with-failures :stage-runs] without-error-kinds "a failed delivery, of no kind"]
    [criteria/policy [:complete-with-rejections :requests] (constantly [[first-id]]) "published beside a rejection"]
    [criteria/policy (cons :complete-with-rejections outcomes-path) as-delivered "a record never sent, as delivered"]
    [criteria/policy (cons :complete-with-rejections delivery-totals-path) (constantly accepted-delivered)
@@ -183,10 +194,26 @@
    [criteria/policy (cons :complete-with-failures delivery-totals-path) (constantly all-delivered)
     "totals that confirm a failed delivery"]
    [criteria/verdict-or-error [:partial :stage-runs] without-evidence "no violations"]
-   [criteria/verdict-or-error [:partial :stage-runs] failed-stages "a rule's stage that did not complete"]
+   [criteria/verdict-or-error [:partial :stage-runs] (partial with-status :failed)
+    "a rule's stage that did not complete"]
    [criteria/verdict-or-error [:partial :stage-runs] with-rule-error "a rule that rejected and threw"]
    [criteria/verdict-or-error (cons :validator-timeout outcomes-path) pop "a timeout's record missing"]
    [criteria/verdict-or-error [:validator-timeout :success?] (constantly true) "a timeout reported as a success"]
+   [criteria/verdict-or-error [:validator-timeout :status] (constantly :completed) "a timed-out run, as completed"]
+   [criteria/verdict-or-error [:validator-parse-error :exit-code] (constantly 0) "a parse error exits as a success"]
+   [criteria/verdict-or-error [:validator-timeout :file :pipeline-run/status] (constantly :completed)
+    "a file that calls a timed-out run completed"]
+   [criteria/verdict-or-error [:validator-parse-error :stage-runs] (partial with-status :completed)
+    "a parse error's stage completed, its error kept"]
+   [criteria/verdict-or-error [:validator-timeout :stage-runs] without-error-kinds
+    "a timeout's stage, of no error kind"]
+   [criteria/verdict-or-error [:validator-parse-error :stage-runs] without-evidence
+    "a parse error's stage, no rule error"]
+   [criteria/verdict-or-error (concat [:validator-timeout] counts-path [:records/total]) dec "a timeout's total off"]
+   [criteria/verdict-or-error (cons :validator-parse-error counts-path) without-total "a parse error's file, no total"]
+   [criteria/verdict-or-error [:validator-unavailable :success?] (constantly true) "a refused pipeline, as a success"]
+   [criteria/verdict-or-error [:validator-unavailable :exit-code] (constantly 0)
+    "a refused pipeline exits as a success"]
    [criteria/verdict-or-error [:validator-timeout :stage-runs] completed "timeout completed"]
    [criteria/verdict-or-error [:validator-parse-error :requests] (constantly [[first-id]]) "parse error published"]
    [criteria/verdict-or-error [:validator-timeout :file] (constantly nil) "no file for a timeout"]
@@ -201,6 +228,9 @@
    [criteria/verdict-or-error [:validator-unavailable :problems] (constantly []) "unavailable rule not named"]
    [criteria/receipts [:malformed :stage-runs] without-evidence "malformed receipt not named"]
    [criteria/receipts [:contradictory :success?] (constantly true) "contradictory receipts accepted"]
+   [criteria/receipts [:malformed :stage-runs] (partial with-status :completed)
+    "a stage with a broken receipt, completed"]
+   [criteria/receipts [:contradictory :stage-runs] without-error-kinds "broken receipts, refused as no kind of error"]
    [criteria/receipts (cons :duplicate outcomes-path) as-delivered "duplicate receipts confirm"]
    [criteria/receipts (cons :duplicate delivery-totals-path) (constantly accepted-delivered)
     "a broken receipt's totals confirm deliveries"]

@@ -50,16 +50,27 @@
   [run]
   (= expected/partial-ending (evidence/ending run)))
 
-(defn- ^{:stratum 0} unjudged?
-  "Whether the run's file has every record, each failed with no verdict
-   and no delivery, by id and in its totals."
-  [run]
+(defn- ^{:stratum 0} refused-unread?
+  "Whether the pipeline was refused for `problem` before it read anything:
+   whoever started it was told of a failure, no stage ran, and there is no
+   file."
+  [run problem]
+  (and (= expected/refused-ending (evidence/ending run))
+       (= [[problem] [] nil] ((juxt :problems :stage-runs :file) run))))
+
+(defn- ^{:stratum 0} failed-unjudged?
+  "Whether the run failed, in its Check stage, as an execution error that
+   names `error`, and its file has every record, each failed with no
+   verdict and no delivery, by id and in its totals."
+  [run error]
   (let [outcomes (evidence/outcomes run)
-        states   (juxt :record/processing :record/verdict :record/deliveries)
-        totals   (juxt :records/by-processing :records/by-verdict :records/by-delivery)]
-    (and (= fx/ids (mapv :record/id outcomes))
+        states   (juxt :record/processing :record/verdict :record/deliveries)]
+    (and (= expected/failed-ending (evidence/ending run))
+         (= [:failed :execution] (evidence/stage-ending run :check))
+         (= #{error} (set (:rule-errors (evidence/stage-run run :check))))
+         (= fx/ids (mapv :record/id outcomes))
          (every? (comp #{[:failed :unchecked {}]} states) outcomes)
-         (= [{:failed fx/record-count} {:unchecked fx/record-count} {}] (totals (evidence/counts run))))))
+         (= expected/unjudged-counts (evidence/counts run)))))
 
 (defn- ^{:stratum 0} separate-states?
   "Whether the outcome says that the record was processed, as no stage of
@@ -96,27 +107,25 @@
 (defn- ^{:stratum 1} gave-no-verdict?
   "Whether the run of a validator that gives no verdict published nothing
    and ended in the error the fixture expects. A rule that does not exist
-   is refused before anything is read, and leaves no file. Another leaves
-   a file in which every record failed, unjudged."
+   is refused before anything is read, and leaves no file. Another fails
+   its Check stage, and leaves a file in which every record failed,
+   unjudged."
   [observed {:fixture/keys [id expect]}]
-  (let [run   (get observed id)
-        check (evidence/stage-run run :check)
-        told  (juxt :error-kind (comp set :rule-errors))]
-    (and (false? (:success? run))
-         (= [] (:requests run))
-         (if (= :quality-rule/unresolved expect)
-           (= [[expect] [] nil] ((juxt :problems :stage-runs :file) run))
-           (and (unjudged? run) (= [:execution #{expect}] (told check)))))))
+  (let [run          (get observed id)
+        as-expected? (if (= :quality-rule/unresolved expect) refused-unread? failed-unjudged?)]
+    (and (= [] (:requests run))
+         (as-expected? run expect))))
 
 (defn- ^{:stratum 1} receipts-refused?
-  "Whether the run of a sink with broken receipts failed, named the first
-   record with the problem the fixture expects, and confirmed no delivery,
-   by id and in its totals."
+  "Whether the run of a sink with broken receipts failed in its publish
+   stage, for its receipts, named the first record with the problem the
+   fixture expects, and confirmed no delivery, by id and in its totals."
   [observed {:fixture/keys [id expect]}]
   (let [run      (get observed id)
         problems (:receipt/problems (evidence/stage-run run :publish))
         named    (set (map (juxt :receipt/problem :receipt/record-id) problems))]
     (and (undelivered? run)
+         (= [:failed :receipts] (evidence/stage-ending run :publish))
          (contains? named [expect (first fx/ids)])
          (delivered-as-expected? observed id))))
 
@@ -125,7 +134,7 @@
    rejection sends nothing, and its file says that no delivery was
    attempted. One whose sink does not take every record says how each
    delivery ended. Under :allow-partial a run ends :partial, with an exit
-   status of its own and the rejections in its file."
+   status of its own, and its file has each rejected record with its rule."
   [observed]
   (let [{:keys [partial complete-with-rejections complete-with-failures]} observed
         rejections (filter (comp #{:rejected} :record/verdict) (evidence/outcomes partial))
@@ -133,13 +142,13 @@
     (result :outcomes/policy :reason/policy fixtures observed
             [(undelivered? complete-with-rejections)
              (= [] (:requests complete-with-rejections))
-             (= :publication (:error-kind (evidence/stage-run complete-with-rejections :publish)))
+             (= [:failed :publication] (evidence/stage-ending complete-with-rejections :publish))
              (delivered-as-expected? observed :complete-with-rejections)
              (undelivered? complete-with-failures)
-             (= :delivery (:error-kind (evidence/stage-run complete-with-failures :publish)))
+             (= [:failed :delivery] (evidence/stage-ending complete-with-failures :publish))
              (delivered-as-expected? observed :complete-with-failures)
              (published-in-part? partial)
-             (= (count fx/rejected) (count rejections))
+             (= (vec fx/rejected) (mapv :record/id rejections))
              (= #{expected/rejecting-rules} (set (map :rule/ids rejections)))])))
 
 (defn ^{:stratum 1} by-state

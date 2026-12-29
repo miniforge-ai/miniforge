@@ -22,9 +22,11 @@ review found in that PR's criteria.
 
 ## Changes in Detail
 
-1. `record-outcomes-evidence`: reads a run: its outcomes, its totals, a stage's run, a record's delivery, how it ended.
+1. `record-outcomes-evidence`: reads a run: its outcomes, its totals, a stage's run and how that stage ended, a
+   record's delivery, and how the run ended.
 2. `record-outcomes-expected`: what the runs have to leave, worked out from the fixtures. It has the ending of a failed
-   run and of a partial one, the rule a rejection names, and the ids each run has to have under each delivery.
+   run, of a partial one and of a pipeline refused before it read anything, the totals of a run whose validator gave no
+   verdict, the rule a rejection names, and the ids each run has to have under each delivery.
 3. `record-outcomes-criteria`: the six judges.
 4. Six reasons in the qualification message catalog.
 
@@ -50,21 +52,30 @@ The exit statuses a run has to end with, 1 for a failure and 3 for a partial run
 
 One check, `delivered-as-expected?`, does both for every run that reaches its publish stage.
 
+A review of this PR found two more:
+
+1. A run whose validator timed out or could not read its answer could report itself, its file or its Check stage as
+   completed, or exit with 0, and pass. Such a run now has to end as a failure, in its result, its exit status and its
+   file, with its Check stage failed as an execution error. A pipeline refused for a rule that does not exist has to
+   end as a failure with exit status 1. The publish stage of the two `:require-complete` runs and of every run with
+   broken receipts is held to the same: its status and the kind of its error are checked together.
+2. The file of such a run could leave out `:records/total`, or give 0, and pass. Its totals are now compared whole.
+
 ## Testing Plan
 
 `record-outcomes-criteria-integration-test`:
 
 1. Every criterion passes on what the runs left, and gives no reason.
 2. Each result has its criterion's id, the fixtures it judged, and the runs of those fixtures only.
-3. 61 changes to that evidence each fail the criterion that judges them, with a reason. Among them: a record never sent
+3. 75 changes to that evidence each fail the criterion that judges them, with a reason. Among them: a record never sent
    reported as delivered, totals that confirm a failed delivery, and totals that confirm deliveries after a broken
    receipt.
 4. Two more changes, made alike in the run and its two recoveries, fail the every-record criterion: no processing
    totals, and totals that say every record failed.
 
 Every check a judge makes has a change that only that check refuses. To find the gaps, each check was removed in turn
-and the test run again; 14 of the 61 changes and the test of point 2 were added for checks whose removal no test
-noticed.
+and the test run again. For a check that compares a stage's status and the kind of its error, each half was removed as
+well. 14 of the changes and the test of point 2 were added for checks whose removal no test had noticed.
 
 Gathering the evidence runs every fixture. That took 440 ms when measured in a JVM that had run the fixtures once
 already, over the 100 ms limit for a test in a component or base, so the test is in `projects/data-foundry/test`.
