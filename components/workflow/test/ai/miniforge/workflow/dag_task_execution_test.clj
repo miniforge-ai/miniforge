@@ -195,7 +195,7 @@
 (deftest ^{:stratum 1} test-a-later-push-makes-good-an-earlier-failed-one
   (testing "given a push rejected at one boundary and a later one that
             succeeds → the task is done, with the last pushed commit, and
-            its branch is registered"
+            its branch is registered with that commit"
     (let [run    (-> completed-governed-run
                      (boundary :implement (dag/ok {:persisted? true :pushed? true :commit-sha commit-1}))
                      (boundary :verify (dag/err :persist-push-failed "rejected"))
@@ -203,7 +203,8 @@
           result (task-result run)]
       (is (dag/ok? result))
       (is (= commit-2 (get-in result [:data :task-commit-sha])))
-      (is (= "task/env-1" (:branch (registered result)))))))
+      (is (= {:branch "task/env-1" :commit-sha commit-2}
+             (select-keys (registered result) [:branch :commit-sha]))))))
 
 (deftest ^{:stratum 1} test-a-governed-task-whose-last-commit-was-held-fails
   (testing "given a completed governed run whose last boundary committed its

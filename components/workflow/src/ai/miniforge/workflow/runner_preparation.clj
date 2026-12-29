@@ -99,6 +99,7 @@
                     :executor-config (:executor-config opts)
                     :runtime-config  (:runtime-config opts)
                     :resume-workspace (:resume-workspace opts)
+                    :merge-parents   (:workspace/merge-parents opts)
                     :event-stream    (:event-stream opts)
                     :run-id          (:workflow-id opts)}
           [acquired timeout] (outcome/call-before-deadline
