@@ -312,6 +312,36 @@
           (is (true? (deref stopped 5000 false)))
           (is (= [] @calls)))))))
 
+(deftest ^{:stratum 1} test-an-interrupt-during-the-image-preparation-stops-the-build
+  (testing "given the launching thread interrupted while the helper's image builds → the build is interrupted,
+            InterruptedException with the interrupt set, and no network or container is made"
+    (let [started (promise)
+          stopped (promise)
+          got     (promise)
+          calls   (atom [])]
+      (with-redefs [network/runtime-facts             (fn [_] qualified-facts)
+                    oci-img/ensure-image!             (fn [& _] (deliver started true)
+                                                        (try+ (Thread/sleep 3000) (result/err :not-stopped "not stopped")
+                                                              (catch InterruptedException _
+                                                                (deliver stopped true)
+                                                                (result/err :stopped "stopped"))))
+                    oci-img/resolve-image!            (fn [& _] (swap! calls conj :resolve) {:digest digest})
+                    network/create-network!           (fn [& _] (swap! calls conj :network) (result/ok {}))
+                    oci-run/run-runtime-timed         (fn [& _] (swap! calls conj :run) {:exit 125 :err "no"})
+                    oci-ctr/remove-attempt-containers (fn [& _] (result/ok {:released? true}))
+                    network/remove-network!           (fn [& _] (result/ok {:released? true}))]
+        (let [caller (Thread. (fn []
+                                (try+ (deliver got [:returned (git-helper/launch! descriptor "c1" "a1"
+                                                                                  (deadline-in 90000) nil)])
+                                      (catch InterruptedException _
+                                        (deliver got [:interrupted (.isInterrupted (Thread/currentThread))])))))]
+          (.start caller)
+          (deref started 5000 nil)
+          (.interrupt caller)
+          (is (= [:interrupted true] (deref got 5000 [:no-result])))
+          (is (true? (deref stopped 5000 false)))
+          (is (= [] @calls)))))))
+
 (deftest ^{:stratum 1} test-a-helper-image-without-its-dockerfiles-label-is-refused
   (testing "given a local helper image with no ai.miniforge.sidecar label, or another value → refused as unmarked,
             naming the image, and no network or container is made"

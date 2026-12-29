@@ -143,29 +143,27 @@
    the step running is interrupted, which stops its runtime command, and
    the result is a :timeout failure naming the image. An image a build
    finishes after that is left, as one built in time is. An interrupt of
-   this thread while it waits is thrown as InterruptedException with the
-   flag set, and the step then running goes on until it ends. Ok data:
-   {:digest digest}."
+   this thread while it waits interrupts the step then running in the
+   same way and is thrown as InterruptedException with the flag set. Ok
+   data: {:digest digest}."
   [descriptor {:keys [image-key prepare-timeout-ms]}]
   (let [image-ref (images/image image-key)
-        r         (try+
-                    (acquisition/with-acquisition-timeout
-                      prepare-timeout-ms
-                      #(result/and-then
-                        (image/ensure-image! descriptor image-key)
-                        (fn [_]
-                          (let [{:keys [digest sidecar]} (image/resolve-image! descriptor image-ref)]
-                            (cond
-                              (nil? digest)
-                              (result/err :git-helper/image-not-local
-                                          (messages/t :oci/git-helper-image-not-local {:image image-ref}))
-                              (not= (name image-key) sidecar)
-                              (result/err :git-helper/image-unmarked
-                                          (messages/t :oci/git-helper-image-unmarked
-                                                      {:image image-ref :label (name image-key)}))
-                              :else (result/ok {:digest digest})))))
-                      (constantly nil))
-                    (catch InterruptedException _ (cleanup/propagate! (:throwable &throw-context))))]
+        r         (acquisition/with-acquisition-timeout
+                    prepare-timeout-ms
+                    #(result/and-then
+                      (image/ensure-image! descriptor image-key)
+                      (fn [_]
+                        (let [{:keys [digest sidecar]} (image/resolve-image! descriptor image-ref)]
+                          (cond
+                            (nil? digest)
+                            (result/err :git-helper/image-not-local
+                                        (messages/t :oci/git-helper-image-not-local {:image image-ref}))
+                            (not= (name image-key) sidecar)
+                            (result/err :git-helper/image-unmarked
+                                        (messages/t :oci/git-helper-image-unmarked
+                                                    {:image image-ref :label (name image-key)}))
+                            :else (result/ok {:digest digest})))))
+                    (constantly nil))]
     (if (= :timeout (get-in r [:error :code]))
       (result/err :timeout
                   (messages/t :oci/git-helper-prepare-timeout {:image image-ref :ms prepare-timeout-ms})
