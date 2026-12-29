@@ -473,7 +473,8 @@ the keys the helper passes.
 1. Thread 5085640571: the catch around a failed launch's removal reads
    the throwable from slingshot's context, not its object, which is the
    data map when an ex-info is anywhere in the cause chain. A throw it
-   does not turn into the pending interrupt is rethrown as it came.
+   does not turn into the pending interrupt is rethrown as it came, with
+   slingshot's `throw+`.
 2. Thread 5085640647: no change. An empty `ai.miniforge.sidecar` value
    names no image key: `launch!` refuses such an image as unmarked, and
    no Dockerfile here sets one.
@@ -826,8 +827,8 @@ On the working tree of the tenth review's head: the same 13 namespaces,
 caught again. A mutant that passes slingshot's object, not the
 throwable, to the interrupt check was caught, 4 failures in
 `test-a-launch-throw-carrying-data-is-rethrown-whole`. One that
-rethrows with slingshot's `throw+` in place of `throw` survived: inside
-that catch both rethrow the same throwable.
+rethrows with `throw` in place of slingshot's `throw+` survived: inside
+that catch both rethrow the same throwable. The catch uses `throw+`.
 
 ## Deployment Plan
 

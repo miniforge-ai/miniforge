@@ -54,7 +54,7 @@
    [ai.miniforge.resource-cleanup.interface :as cleanup]
    [ai.miniforge.response.interface :as response]
    [clojure.string :as str]
-   [slingshot.slingshot :refer [try+]]))
+   [slingshot.slingshot :refer [throw+ try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -396,7 +396,7 @@
           (let [t (:throwable &throw-context)]
             (if (masked? t)
               (cleanup/propagate! (doto ^Throwable (interrupted helper) (.addSuppressed t)))
-              (throw t)))))
+              (throw+)))))
 
       :else
       ;; An Error or interrupt the removal throws ends the launch.
