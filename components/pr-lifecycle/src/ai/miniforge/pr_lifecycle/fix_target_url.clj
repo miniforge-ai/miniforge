@@ -36,15 +36,17 @@
    every digit counts, so a port too large for a long is still a port.
    An authority, which runs to the first / (to the : for scp-like), names
    no host when it holds a ?, #, backslash or a character outside
-   printable ASCII, nor a :// one with two @ or a %. No address needs a ?,
-   #, backslash, second @ or character outside printable ASCII (a host
-   outside ASCII is written in punycode), and git, curl and ssh do not
-   read them alike (curl ends an authority at a ? or #). No authority is
-   percent-decoded: an scp-like one holding a % is read as written. The
-   host is lowercased as ASCII, whatever the default locale. A scheme or
-   helper name is kept as written: git takes https, ssh and file only in
-   lowercase, and runs the remote helper git-remote-<name> for one in
-   another case. A path has scheme \"file\" and itself as :path. A file://
+   printable ASCII, or a [ or ] before an @, nor a :// one with two @ or
+   a %. No address needs a ?, #, backslash, second @, bracketed user or
+   character outside printable ASCII (a host outside ASCII is written in
+   punycode), and git, curl and ssh do not read them alike (curl ends an
+   authority at a ? or #; git's ssh transport reads an authority that
+   starts with [ as a bracketed host, and drops what follows the ]). No
+   authority is percent-decoded: an scp-like one holding a % is read as
+   written. The host is lowercased as ASCII, whatever the default locale.
+   A scheme or helper name is kept as written: git takes https, ssh and
+   file only in lowercase, and runs the remote helper git-remote-<name>
+   for one in another case. A path has scheme \"file\" and itself as :path. A file://
    URL has scheme \"file\", and a :path, what follows file://, only when
    its authority is empty. Any other address has only the :scheme it
    names: a remote helper's name before ::, or the scheme before ://.
@@ -55,7 +57,7 @@
     {:scheme helper}
     (if-let [[_ scheme rest] (re-matches #"(?s)([A-Za-z0-9][A-Za-z0-9+.-]*)://(.*)" address)]
       (let [[_ authority path] (re-matches #"(?s)([^/]*)(/.*)?" rest)
-            [_ host port] (when-not (re-find #"[?#\\%]|[^\x21-\x7E]" authority)
+            [_ host port] (when-not (re-find #"[?#\\%]|[^\x21-\x7E]|[\[\]].*@" authority)
                             (re-matches #"(?s)(?:[^@]*@)?(\[[^\]]*\]|[^@:\[\]]+)(?::(\d*))?" authority))]
         (case scheme
           ("https" "ssh") (cond-> {:scheme scheme}
@@ -65,7 +67,7 @@
           {:scheme scheme}))
       (if-let [[_ authority host path] (re-matches #"(?s)((?:[^@/:]*@)?(\[[^\]/]*\]|[^@/:\[\]]+)):(.*)" address)]
         (cond-> {:scheme "ssh"}
-          (not (re-find #"[?#\\]|[^\x21-\x7E]" authority)) (assoc :host (.toLowerCase ^String host Locale/ROOT) :port nil :path path))
+          (not (re-find #"[?#\\]|[^\x21-\x7E]|[\[\]].*@" authority)) (assoc :host (.toLowerCase ^String host Locale/ROOT) :port nil :path path))
         {:scheme "file" :path address}))))
 
 (defn ^{:stratum 0} repository

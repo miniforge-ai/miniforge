@@ -37,7 +37,7 @@
   {"https" 443 "ssh" 22})
 
 (deftest ^{:stratum 0} test-an-address-is-read-as-git-reads-it
-  (testing "given https, ssh, scp-like, file, path, remote helper and other addresses, and a helper or scheme name that starts with a digit → their transport, a scheme in another case kept as written, and for https, ssh and scp-like a lowercase host, the port (one too large for a long included) and the path; an scp-like address on an IPv4 host stays ssh"
+  (testing "given https, ssh, scp-like, file, path, remote helper and other addresses, and a helper or scheme name that starts with a digit → their transport, a scheme in another case kept as written, and for https, ssh and scp-like a lowercase host, the port (one too large for a long included) and the path; an scp-like address on an IPv4 host stays ssh; a bracketed host after a user keeps its host"
     (doseq [[address parts] [["https://github.com/o/r" {:scheme "https" :host "github.com" :port nil :path "/o/r"}]
                              ["https://u:t@GitHub.com:443/o/r.git" {:scheme "https" :host "github.com" :port 443 :path "/o/r.git"}]
                              ["HTTPS://github.com/o/r" {:scheme "HTTPS"}]
@@ -46,6 +46,8 @@
                              ["ssh://git@github.com:9223372036854775808/o/r" {:scheme "ssh" :host "github.com" :port 9223372036854775808N :path "/o/r"}]
                              ["git@GitHub.com:o/r.git" {:scheme "ssh" :host "github.com" :port nil :path "o/r.git"}]
                              ["[::1]:o/r" {:scheme "ssh" :host "[::1]" :port nil :path "o/r"}]
+                             ["git@[::1]:o/r" {:scheme "ssh" :host "[::1]" :port nil :path "o/r"}]
+                             ["ssh://git@[::1]:22/o/r" {:scheme "ssh" :host "[::1]" :port 22 :path "/o/r"}]
                              ["file:///srv/r.git" {:scheme "file" :path "/srv/r.git"}]
                              ["file://localhost/srv/r.git" {:scheme "file"}]
                              ["file://" {:scheme "file"}]
@@ -60,7 +62,7 @@
       (is (= parts (sut/url-parts address)) address))))
 
 (deftest ^{:stratum 0} test-an-authority-git-and-curl-read-apart-names-no-host
-  (testing "given an https, ssh or scp-like authority holding a ?, #, backslash or a character outside printable ASCII, or a :// one with two @ or a % → its transport and no host"
+  (testing "given an https, ssh or scp-like authority holding a ?, #, backslash, a character outside printable ASCII or a [ or ] before an @, or a :// one with two @ or a % → its transport and no host"
     (doseq [address ["https://evil?@github.com/o/r" "https://evil#@github.com/o/r" "https://evil\\@github.com/o/r"
                      "https://ev il@github.com/o/r" "https://evil\u0001@github.com/o/r" "https://a@b@github.com/o/r"
                      "https://github.com?/o/r" "ssh://evil?@github.com/o/r" "evil?@github.com:o/r" "evil#x@github.com:o/r"
@@ -70,7 +72,9 @@
                      "ssh://evil.invalid%2f@github.com/o/r" "ssh://a%40evil.invalid@github.com/o/r"
                      "ssh://git@evil.invalid%40github.com/o/r" "ssh://a%3A1@github.com/o/r" "ssh://git@github.com%3A2222/o/r"
                      "ssh://a%5B::1%5D@github.com/o/r" "ssh://git@%5B::1%5D/o/r" "https://evil%3F@github.com/o/r"
-                     "https://evil.invalid%2F@github.com/o/r"]]
+                     "https://evil.invalid%2F@github.com/o/r" "ssh://[evil.example]@github.com/o/r"
+                     "https://[evil.example]@github.com/o/r" "ssh://[a]b@github.com/o/r" "ssh://a]@github.com/o/r"
+                     "[evil.example]@github.com:o/r" "x[evil.example]@github.com:o/r" "a]@github.com:o/r"]]
       (is (= {:scheme (if (str/starts-with? address "https") "https" "ssh")} (sut/url-parts address)) address)))
   (testing "given an scp-like authority holding a % → read as written, the host after the @"
     (is (= {:scheme "ssh" :host "github.com" :port nil :path "o/r"} (sut/url-parts "evil.invalid%2F@github.com:o/r")))))
