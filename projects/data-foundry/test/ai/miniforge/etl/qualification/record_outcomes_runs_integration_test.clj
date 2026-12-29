@@ -38,6 +38,17 @@
   "What the service has taken once it has every accepted record once."
   (zipmap fx/accepted (repeat 1)))
 
+(defn- ^{:stratum 0} receipt-problems
+  "The problems the stages of `run` name in their sink's receipts."
+  [run]
+  (set (map :receipt/problem (mapcat :receipt/problems (:stage-runs run)))))
+
+(defn- ^{:stratum 0} errors
+  "The errors `run` names: what it was refused for before it read anything,
+   and what its stages say of rules that gave no verdict."
+  [run]
+  (set (concat (:problems run) (mapcat :rule-errors (:stage-runs run)))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} test-every-fixture-has-a-run
@@ -67,3 +78,11 @@
     (is (= {} (:taken (:complete-with-rejections @observed)))))
   (testing "a fault that sends its records → its service has taken them once, not beside another run's"
     (is (= taken-once (:taken (:duplicate @observed))))))
+
+(deftest ^{:stratum 1} test-a-fault-shows-in-its-run
+  (doseq [{:fixture/keys [id expect]} fx/broken-receipts]
+    (testing (str "a sink whose receipts are " (name id) " → its run names the problem the fixture expects")
+      (is (contains? (receipt-problems (get @observed id)) expect))))
+  (doseq [{:fixture/keys [id expect]} fx/broken-validators]
+    (testing (str "the fixture " (name id) " → its run names the error the fixture expects")
+      (is (contains? (errors (get @observed id)) expect)))))

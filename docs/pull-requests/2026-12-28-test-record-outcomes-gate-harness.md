@@ -45,7 +45,8 @@ found that the fake ignored the option.
    nothing.
 2. `record-outcomes-runs-integration-test`: every fixture has a run under its id. The run that leaves records out says
    what the service got. A recovery names the run before it and sends only its own records. The recoveries share a
-   service, and a fault has its own.
+   service, and a fault has its own. Each broken sink and each broken validator shows in its run as the problem or the
+   error its fixture expects.
 
 The second test runs every fixture through the entry point, which takes seconds, so it is in
 `projects/data-foundry/test`.
