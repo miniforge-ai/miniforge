@@ -22,6 +22,7 @@
   (:require
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
    [ai.miniforge.dag-executor.protocols.impl.runtime.images :as images]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway :as gateway]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-image :as gateway-image]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process :as process]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.session-files :as session-files]
@@ -65,7 +66,7 @@
 (defn- ^{:stratum 0} ensure!
   "`ensure-image!` with a wait no fake build outlasts."
   [descriptor]
-  (gateway-image/ensure-image! descriptor 5000))
+  (gateway-image/ensure-image! descriptor 5000 gateway/default-build-timeout-ms))
 
 (defn- ^{:stratum 0} instructions
   "The lines of the bundled Dockerfile for `image-key` that start with
@@ -167,7 +168,7 @@
         gate  (promise)]
     (with-redefs [process/run-runtime-timed (fake-build calls 0 id (atom true) gate)]
       (doseq [_ (range 2)]
-        (let [r (gateway-image/ensure-image! podman 10)]
+        (let [r (gateway-image/ensure-image! podman 10 gateway/default-build-timeout-ms)]
           (is (= :egress/gateway-image-building (get-in r [:error :code])))
           (is (str/includes? (get-in r [:error :message]) "still building after 10 ms"))
           (is (str/includes? (get-in r [:error :message]) "Retry the run"))))
@@ -224,7 +225,7 @@
         [e flag] (with-redefs [process/run-runtime-timed (fn [t d & args]
                                                            (swap! dirs conj (.getParentFile (io/file (last args))))
                                                            (apply interrupted-command t d args))]
-                   [(try (gateway-image/build! podman (.getBytes "FROM scratch\n")) nil
+                   [(try (gateway-image/build! podman (.getBytes "FROM scratch\n") gateway/default-build-timeout-ms) nil
                          (catch InterruptedException e e))
                     (Thread/interrupted)])]
     (testing "given a build an interrupt ends → it throws the interrupt, its flag set, not a build failure"
@@ -257,7 +258,7 @@
                                               (let [f (claim k kept build)]
                                                 (when (= 2 (swap! claims inc)) (deliver second-claimed true))
                                                 f))]
-      (is (= :egress/gateway-image-building (get-in (gateway-image/ensure-image! podman 10) [:error :code]))
+      (is (= :egress/gateway-image-building (get-in (gateway-image/ensure-image! podman 10 gateway/default-build-timeout-ms) [:error :code]))
           "the first acquisition leaves its build running in store a")
       (is (deref first-read 5000 false) "the first build has read store a before the store changes")
       (reset! store :b)
@@ -269,6 +270,16 @@
         (testing "given the next acquisition in store b → it builds there and gets the id"
           (is (= {:image id :built? true} (:data (ensure! podman))))
           (is (= 2 @builds-run)))))))
+
+(deftest ^{:stratum 1} test-the-build-runs-for-at-most-the-ceiling-it-is-given
+  (let [limits (atom [])
+        build  (fake-build (atom []) 0 id)]
+    (with-redefs [process/run-runtime-timed (fn [ms d & args]
+                                              (when (= "build" (first args)) (swap! limits conj ms))
+                                              (apply build ms d args))]
+      (testing "given a build ceiling of 1800000 ms → the build's runtime command runs for at most 1800000 ms"
+        (is (result/ok? (gateway-image/ensure-image! podman 5000 1800000)))
+        (is (= [1800000] @limits))))))
 
 (deftest ^{:stratum 1} test-an-error-in-the-build-propagates-and-is-not-kept
   (with-redefs [process/run-runtime-timed (fn [& _] (throw (AssertionError. "FAKE fatal")))]

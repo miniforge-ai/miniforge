@@ -253,6 +253,15 @@
     (testing "given a declaration with :secret-wait-ms 45000 → the gateway's config holds 45000"
       (is (= 45000 (:secret-wait-ms (gateway/gateway-config (assoc-in g [:declaration :secret-wait-ms] 45000))))))))
 
+(deftest ^{:stratum 2} test-the-resolved-gateway-carries-the-declarations-build-ceiling
+  (testing "given a declaration without :build-timeout-ms → the resolved gateway holds the fallback"
+    (is (= gateway/default-build-timeout-ms
+           (:build-timeout-ms (:data (resolve-with {"ANTHROPIC_API_KEY" fake-value}))))))
+  (testing "given a declaration with :build-timeout-ms 1800000 → the resolved gateway holds 1800000"
+    (is (= 1800000
+           (:build-timeout-ms (:data (gateway/resolve-gateway :claude (assoc declaration :build-timeout-ms 1800000)
+                                                              names {} {"ANTHROPIC_API_KEY" fake-value})))))))
+
 (deftest ^{:stratum 2} test-the-gateway-config-carries-the-declarations-drain-time
   (let [g (:data (resolve-with {"ANTHROPIC_API_KEY" fake-value}))]
     (testing "given a declaration without :drain-ms → the gateway's config holds the fallback"
