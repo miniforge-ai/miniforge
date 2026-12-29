@@ -162,6 +162,8 @@
   "Git was stopped: the repository's own config in {path} sets {keys}. A rebase takes the programs git runs only from the global or system config. To name one for this repository alone, use includeIf there."
   :rebase/repository-transport
   "Git was stopped: a remote's address in {path} needs the transport helper git-remote-{transport}. A rebase runs one only when the global or system config sets protocol.{transport}.allow to always or user, and the repository's own does not set it. Git's other limits on transports still apply."
+  :rebase/remote-unresolved
+  "Git was stopped: git finds no address for the remote {remote} of {path}, and would take its name as a path. Give the remote a url, or remove its settings."
   :rebase/local-destination
   "Not pushed: origin of {path} is a repository on this machine, whose hooks a push runs here. A rebase pushes to one only when the global or system config sets protocol.{transport}.allow to always or user, and the repository's own does not set it."
   :rebase/origin-group

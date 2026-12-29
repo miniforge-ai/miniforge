@@ -22,10 +22,10 @@
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.git-repo-fixtures :refer [branch commit-text! git! marker-script! pushed-repo! repo! sha256-format]]
+   [ai.miniforge.pr-lifecycle.bounded-git :as bounded-git]
    [ai.miniforge.pr-lifecycle.branch-rebase :as branch-rebase]
    [ai.miniforge.pr-lifecycle.branch-rebase.replay :as replay]
    [ai.miniforge.pr-lifecycle.fix-head :as fix-head]
-   [ai.miniforge.pr-lifecycle.fix-stage :as fix-stage]
    [ai.miniforge.pr-lifecycle.interface :as pr-lifecycle]
    [ai.miniforge.release-executor.interface :as release]
    [ai.miniforge.release-executor.shell :as shell]
@@ -180,9 +180,10 @@
       (finally (fs/delete-tree base)))))
 
 (deftest ^{:stratum 1} the-replay-has-the-repositorys-object-format-test
-  (testing "given a repository with SHA-256 ids → its commits are replayed"
+  (testing "given a repository with SHA-256 ids, its origin itself → its commits are replayed"
     (fs/with-temp-dir [dir {}]
       (let [repo (repo! (fs/path dir "repo") {"a.txt" "init\n"} sha256-format)
+            _    (git! repo "remote" "add" "origin" (str repo))
             base (add-file! repo "b.txt")
             _    (git! repo "checkout" "-q" "-b" branch "HEAD^")
             tip  (add-file! repo "mine.txt")
@@ -380,6 +381,39 @@
             (is (= [:rebase-failed true] [code (some? (re-find #"helper git-remote-(fd)?\." message))]))
             (is (= before (standing repo)))))))))
 
+(deftest ^{:stratum 2} test-a-remote-git-finds-no-address-for-is-refused
+  (doseq [[given remote settings]
+          [["origin with no setting" "origin" [["--remove-section" "remote.origin"]]]
+           ["origin with settings but no url" "origin" [["--unset" "remote.origin.url"]]]
+           ["origin whose url is its own name" "origin" [["remote.origin.url" "origin"]]]
+           ["a partial clone that names a remote with no setting" "lost" [["extensions.partialClone" "lost"]]]
+           ["a promisor with no url" "mirror" [["remote.mirror.promisor" "true"]]]]]
+    (testing (str "given " given " → the rebase is refused, naming the remote, and origin is as it was")
+      (with-stale-repo "b.txt"
+        (fn [{:keys [worktree] :as repo}]
+          (let [before (standing repo)]
+            (doseq [args settings] (apply git! worktree "config" args))
+            (let [{:keys [code message]} (:error (rebase! repo))]
+              (is (= [:rebase-failed true] [code (str/includes? message (str "the remote " remote " of"))])))
+            (is (= before (standing repo)))))))))
+
+(deftest ^{:stratum 2} test-an-address-git-does-not-give-stops-the-rebase
+  (testing "given git's answer for origin's address stopped at its bound, or empty → the rebase stops at that answer, and origin is as it was"
+    (with-stale-repo "b.txt"
+      (fn [repo]
+        (let [before (standing repo)
+              run    bounded-git/run]
+          (doseq [[answer expected] [[{:exit 124 :out "" :err "" :timed-out? true} [:git-failed ""]]
+                                     [{:exit 0 :out "" :err ""} [:rebase-failed true]]]
+                  :let [asked (atom 0)]]
+            (with-redefs [bounded-git/run (fn [dir env args & opts]
+                                            (if (some #{"ls-remote"} args)
+                                              (do (swap! asked inc) answer)
+                                              (apply run dir env args opts)))]
+              (let [{:keys [code message]} (:error (rebase! repo))]
+                (is (= [expected 1] [[code (if (= :rebase-failed code) (str/includes? message "the remote origin of") message)] @asked])))))
+          (is (= before (standing repo))))))))
+
 (deftest ^{:stratum 2} only-the-operator-allows-a-transport-helper-test
   (doseq [[given global for-this local expected]
           [["the global config allows → git runs it" "Always" nil nil [:remote-tip-unavailable true]]
@@ -515,13 +549,13 @@
     (with-stale-repo "b.txt"
       (fn [repo]
         (let [before (standing repo)
-              git    fix-stage/git-result]
+              run    bounded-git/run]
           (git! (:worktree repo) "config" "remote.mirror.url" "../mirror")
           (doseq [failing ["config" "ls-remote"] :let [asked (atom [])]]
-            (with-redefs [fix-stage/git-result (fn [dir env index & args]
-                                                 (if (some #{failing} args)
-                                                   (dag/err :git-failed (peek (swap! asked conj failing)))
-                                                   (apply git dir env index args)))]
+            (with-redefs [bounded-git/run (fn [dir env args & opts]
+                                            (if (some #{failing} args)
+                                              {:exit 128 :out "" :err (peek (swap! asked conj failing))}
+                                              (apply run dir env args opts)))]
               (is (= [failing [failing]] [(get-in (rebase! repo) [:error :message]) @asked]))))
           (is (= before (standing repo))))))))
 

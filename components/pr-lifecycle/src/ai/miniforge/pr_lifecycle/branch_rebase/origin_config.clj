@@ -24,10 +24,12 @@
    ask each that the config calls a promisor."
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
+   [ai.miniforge.pr-lifecycle.bounded-git :as bounded-git]
    [ai.miniforge.pr-lifecycle.branch-rebase.checkout-config :as checkout-config]
    [ai.miniforge.pr-lifecycle.branch-rebase.remote-address :as remote-address]
    [ai.miniforge.pr-lifecycle.fix-stage :as fix-stage]
    [ai.miniforge.pr-lifecycle.messages :as messages]
+   [ai.miniforge.redaction.interface :as redaction]
    [ai.miniforge.release-executor.interface :as release]
    [clojure.string :as str]))
 
@@ -43,6 +45,24 @@
   [worktree-path & args]
   (apply fix-stage/git-result worktree-path (release/local-git-env) nil args))
 
+(defn- ^{:stratum 0} fetch-address
+  "dag/ok of the address that git fetches `remote` from in the checkout
+   `worktree-path`, with the config's url rewrites applied, else dag/err.
+   Asked by the remote's name: an address can come from a file of its
+   own, which no list shows. When git finds no address for a remote it
+   answers with the name, which it then reads as a path, so that answer
+   is refused, as is an empty one. Only the line break that ends git's
+   answer is taken off before they are compared."
+  [worktree-path remote]
+  (let [{:keys [exit out err]} (bounded-git/run worktree-path (fix-stage/git-env (release/local-git-env) nil)
+                                                (concat fix-stage/fix-git-args ["ls-remote" "--get-url" "--" remote]))
+        address (str/replace (str out) #"\n\z" "")]
+    (cond
+      (not= 0 exit)          (dag/err :git-failed (redaction/redact (str/trim (str err))))
+      (#{"" remote} address) (dag/err :rebase-failed (messages/system-t :rebase/remote-unresolved
+                                                                        {:path worktree-path :remote remote}))
+      :else                  (dag/ok address))))
+
 (defn- ^{:stratum 0} remote-name
   "The remote that a setting is of, or names as the promisor, or nil."
   [{:keys [k v]}]
@@ -55,11 +75,10 @@
 (defn- ^{:stratum 1} fetch-addresses
   "dag/ok of the addresses that git can fetch from, with the config's url
    rewrites applied: origin's and those of each remote that the settings
-   `found` name."
+   `found` name (`fetch-address`)."
   [worktree-path found]
-  ;; Asked by the remote's name: an address can come from a file of its own, which no list shows.
   (reduce (fn [{addresses :data} remote]
-            (let [{address :data :as asked} (git worktree-path "ls-remote" "--get-url" "--" remote)]
+            (let [{address :data :as asked} (fetch-address worktree-path remote)]
               (if (dag/ok? asked) (dag/ok (conj addresses address)) (reduced asked))))
           (dag/ok [])
           (distinct (cons "origin" (keep remote-name found)))))
