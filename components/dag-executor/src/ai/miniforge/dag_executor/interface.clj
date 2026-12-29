@@ -21,6 +21,7 @@
   (:require
    [ai.miniforge.dag-executor.branch-registry :as branch-registry]
    [ai.miniforge.dag-executor.capsule-paths :as capsule-paths]
+   [ai.miniforge.dag-executor.command-config :as command-config]
    [ai.miniforge.dag-executor.result :as result]
    [ai.miniforge.dag-executor.scratch-commit :as scratch-commit]
    [ai.miniforge.dag-executor.state-profile :as state-profile]
@@ -37,6 +38,12 @@
    [ai.miniforge.dag-executor.workspace :as workspace]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} command-config-key-patterns
+  "The git config keys that make git or git-lfs run a program, or load
+   config that can, as regexes over the whole key as `git config --list`
+   gives it: config/dag-executor/command-config-keys.edn."
+  command-config/key-patterns)
 
 ;; Result helpers (re-exports)
 (def ^{:stratum 0} ok
