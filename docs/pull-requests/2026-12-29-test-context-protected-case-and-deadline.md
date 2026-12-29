@@ -98,7 +98,8 @@ Test-only. Nothing needs setting.
 
 ## Related Issues/PRs
 
-1. Stacked on #3646, whose doc records both gaps; it retargets main when #3646 merges.
+1. #3646, merged as 37111f655d, records both gaps in its doc. This PR was stacked on it and now targets main,
+   which is merged into this branch.
 
 ## Checklist
 
