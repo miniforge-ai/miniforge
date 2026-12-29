@@ -108,11 +108,14 @@ command that reaches the repository may use only the transport of the address th
    7. `test-the-gate-judges-the-worktree-whatever-the-process-defaults-bind`: core.sshCommand set in the worktree's
       config, and `babashka.process/*defaults*` binding GIT_DIR to another repository's git dir and PATH in
       `:extra-env`. The `:fetch` gate still refuses the worktree's core.sshCommand.
+   8. `test-a-command-without-a-gate-triple-starts-no-git`: the tests' `run` helper throws, starting no git, when the
+      triple is a refusal's nil `:data` or lacks `:env`, so a failed gate assertion cannot run git with the host's
+      environment.
 5. Under bb: the eight unit namespaces (`fix-git-pins`, `fix-gate`, `fix-helper-rules`, `fix-helpers`,
    `fix-helper-match`, `fix-helper-paths`, `fix-target`, `fix-target-url`), 49 tests and 445 assertions; the three
-   project namespaces (`fix-gate-integration`, `fix-helpers-integration`, `fix-target-integration`), 12 tests and 135
+   project namespaces (`fix-gate-integration`, `fix-helpers-integration`, `fix-target-integration`), 13 tests and 137
    assertions; 0 failures, 0 errors. clj-kondo reports 0 errors; cljfmt and stratum lint pass.
-6. Mutants, 27 of 27 killed:
+6. Mutants, 29 of 29 killed:
    1. The clean environment keeping GIT_SSL_NO_VERIFY, the trace variables, GIT_CONFIG_KEY_<n> or the repository
       variables (4).
    2. `pinned-args` without `--no-pager`; `pinned-env` without GIT_NO_LAZY_FETCH, GIT_ASKPASS, GIT_PAGER or
@@ -125,8 +128,9 @@ command that reaches the repository may use only the transport of the address th
       core.askpass not pinned, and an editor or the pager pinned by another variable or option (3).
    5. `pinned-args` without both submodule recursion options, killed by the project submodule test (1).
    6. `git-out` without `:ignore-defaults-env?`, killed by the project defaults test (1).
+   7. The `run` helper's triple guard removed, or not requiring `:env` (2).
 7. On the JVM, the eight component and three project namespaces, `*warn-on-reflection*` on and no warning in the
-   fix-loop namespaces: six passes in one JVM, each even pass in reverse order, 366 tests, 3480 assertions, 0
+   fix-loop namespaces: six passes in one JVM, each even pass in reverse order, 372 tests, 3492 assertions, 0
    failures, 0 errors. The slowest component test's best warm pass was 15 ms
    (`test-a-path-the-shell-would-not-read-as-written-is-refused`); the new component tests took 0 ms. The seven
    `fix-gate-integration-test` tests took 413 ms to 2214 ms at their best warm pass, over the 100 ms a brick test may
@@ -134,10 +138,11 @@ command that reaches the repository may use only the transport of the address th
 
 ## Size
 
-533 reportable lines, under the 600-line budget: 167 source, 366 test, counted from main. Seven commits, of 122 lines
+542 reportable lines, under the 600-line budget: 167 source, 375 test, counted from main. Eight commits, of 122 lines
 (`fix-git-env`, `fix-git-pins` and their test), 195 (the check's result, `fix-gate`, its message and tests), 40 (the
 `:by` pins, the helper config and their tests), 126 (the project gate test), 1 (a schema test row), 32 (the
-submodule test) and 31 (the process defaults option and its test), a merge of main, and this doc.
+submodule test), 31 (the process defaults option and its test) and 11 (the test helper's triple guard), two merges
+of main, and this doc.
 
 ## Deployment Plan
 
