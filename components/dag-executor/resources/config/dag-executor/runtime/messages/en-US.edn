@@ -71,7 +71,7 @@
   :oci/git-helper-start-failed "Could not start the git helper container {name}: {err}"
   :oci/git-helper-git-too-old "The git helper image's git ({version}) is older than {floor}, which checking a bundle's objects needs"
   :oci/git-helper-version-timeout "The git helper's git --version did not finish before its deadline"
-  :oci/git-helper-version-check-failed "The git helper's git --version printed no version (exit {exit}): {detail}"
+  :oci/git-helper-version-check-failed "The git helper's git --version check failed (exit {exit}): {detail}"
   :oci/git-helper-interrupted "Launching the git helper {name} was interrupted"
   :oci/git-helper-removal-incomplete "The git helper container {name} or its network {network} may not have been removed"
   :oci/git-helper-prepare-timeout "Preparing the git helper image {image} took longer than {ms} ms"

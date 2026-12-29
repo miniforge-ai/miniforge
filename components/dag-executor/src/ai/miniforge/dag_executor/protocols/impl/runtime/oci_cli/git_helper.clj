@@ -85,19 +85,19 @@
    and :git-helper/git-too-old only for a version read below the floor."
   [version-result]
   (let [floor (:bundle-fsck git-version/floors)
-        exit  (get-in version-result [:data :exit-code])
-        failed #(result/err :git-helper/version-check-failed
-                            (messages/t :oci/git-helper-version-check-failed {:exit %1 :detail %2}))]
+        ;; An exec that failed has no exit code.
+        exit  (get-in version-result [:data :exit-code] "none")]
     (cond
       (:timed-out? version-result)
       (result/err :timeout (messages/t :oci/git-helper-version-timeout))
 
-      (result/err? version-result)
-      (failed "none" (get-in version-result [:error :message]))
-
       (or (not= 0 exit) (nil? (git-version/version version-result)))
-      (failed exit (str/trim (str (git-version/version-text version-result) " "
-                                  (get-in version-result [:data :stderr]))))
+      (result/err :git-helper/version-check-failed
+                  (messages/t :oci/git-helper-version-check-failed
+                              {:exit   exit
+                               :detail (str/trim (str/join " " [(git-version/version-text version-result)
+                                                                (get-in version-result [:data :stderr])
+                                                                (get-in version-result [:error :message])]))}))
 
       (not (git-version/at-least? version-result floor))
       (result/err :git-helper/git-too-old
