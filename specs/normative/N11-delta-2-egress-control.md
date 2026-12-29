@@ -449,6 +449,7 @@ gateway program and the executor contain no backend-specific code.
 | `:provider-env` | see below | The capsule variables that take the CLI off the gateway |
 | `:drain-ms` | `5000` | How long a stopped gateway waits for requests in flight to write their lines (§5.8.10); `5000` when absent |
 | `:secret-wait-ms` | `30000` | How long a started gateway waits for its secret (§5.8.4); `30000` when absent |
+| `:build-timeout-ms` | `900000` | The longest the gateway image build may run (§8.3); `900000` when absent. One image serves every backend, so a build already running keeps the ceiling it started with |
 
 `:routes` is a vector of `{:method :path}` maps, matched exactly. A `:local` entry, always `{:status 204}`, is
 answered by the gateway itself, without contacting the upstream. Every `HEAD` route MUST be `:local`, since the
@@ -1747,12 +1748,14 @@ PR. Paths are under `components/dag-executor/src/ai/miniforge/dag_executor/` unl
   `backends.edn` declares the `:claude` backend's `:gateway` map (§5.8.1), for `ANTHROPIC_API_KEY`.
   `load-backend-data` (`components/llm/src/ai/miniforge/llm/protocols/impl/llm_client/settings.clj`) validates it as
   the file loads, and nothing but tests uses its values yet; `request.clj` and `resolve-gateway` take a map of its
-  shape. Its `:drain-ms` is 5000.
+  shape. Its `:drain-ms` is 5000 and its `:build-timeout-ms` 900000.
   `images.edn`
   declares the gateway image, `:gateway`, built from `Dockerfile.task-gateway`: the eclipse-temurin 21 JDK base
   and babashka 1.13.231, both pinned. It is never pulled, and `task-runner-images` leaves it out, so
   `ensure-all-images!` does not build it. `ensure-image!` (`oci_cli/gateway_image.clj`) builds it from the Dockerfile
-  alone with `--iidfile` and keeps the id the build wrote, per runtime kind, executable and Dockerfile sha256, reusing
+  alone with `--iidfile`, for at most the ceiling it is given (`resolve-gateway`'s `:build-timeout-ms`: the
+  declaration's, else `default-build-timeout-ms`, 15 minutes, in `gateway.clj`), and keeps the id the build wrote,
+  per runtime kind, executable and Dockerfile sha256, reusing
   it only while `image inspect` finds that id. `start!` (`oci_cli/gateway_sidecar.clj`) calls it and runs the image as
   a sidecar (§5.8.9 steps 1 to 3): it stages the program directory once `dir-trust/check-made-dir`
   (`oci_cli/dir_trust.clj`) passes it and its real path's parents, gates the `run` argv, creates the networks, runs
