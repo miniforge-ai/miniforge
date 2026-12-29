@@ -128,6 +128,8 @@
   "{variable} holds a character other than A-Z, a-z, 0-9, '.', '_', '~' or '-', so the {backend} model gateway cannot serve it."
   :gateway/credential-too-short
   "{variable} is shorter than {min} bytes, so the {backend} model gateway will not serve it. Set the full credential."
+  :gateway/drain-invalid
+  "The {backend} model gateway's declared :drain-ms is {drain-ms}; it must be a whole number from 1 to {max}. Nothing was created."
   :gateway/upstream-invalid
   "{variable} in miniforge's environment must be an https URL with a host, a port from 1 to 65535 if it gives one, and no query or fragment to be the {backend} model gateway's upstream."
   :gateway/image-env-unreadable
