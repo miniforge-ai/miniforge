@@ -44,12 +44,13 @@ implementer's prompt.
    5. `git-change/version-diff`, the host-side diff of the artifact's own version of a file against its base, runs
       under the check's watch (`watch-only`) with the context's `:execution/git-env`, so a diff that gives no answer
       is noted and the gate denies as unfinished.
-   6. `check-no-secrets` reads each artifact version's base and diff under a watch of its own
-      (`git-change-watch/watched-within`, new), whose endings also reach the check's watch. A version whose base
-      listing, base blob read or diff gave no answer was measured against nothing, so its findings may be text the
-      base already holds: they go in a `:secrets-detected` error marked `:check/from-failed-read`, which `checked`
-      leaves out beside its unfinished denial. The findings of every other version, a new file's included, stay. With
-      no watch, as from `gate/outgoing-secrets`, nothing is marked.
+   6. `check-no-secrets` searches for the base (`git-change/base-or-head`), and reads each artifact version's base and
+      diff, each under a watch of its own (`git-change-watch/watched-within`, new), whose endings also reach the check's
+      watch. A version whose base listing, base blob read or diff gave no answer, and every version when the base search
+      gave none, was measured against nothing, so its findings may be text the base already holds: they go in a
+      `:secrets-detected` error marked `:check/from-failed-read`, which `checked` leaves out beside its unfinished
+      denial. The findings of every other version, a new file's included, stay. With no watch, as from
+      `gate/outgoing-secrets`, nothing is marked.
 3. `git-change`:
    1. `base-text` lists the path with `git ls-tree -z` before it reads it, and reads only a blob listed under the
       path's `listed-name`, by the name git printed. A path the base does not hold, or holds a tree at, is an answer:
@@ -73,8 +74,9 @@ implementer's prompt.
    read fails. The secrets gate does not use this read.
 4. An artifact file named with empty or `.` segments, such as `src//a.clj`, is measured against its base blob, as
    `src/a.clj` and `./src/a.clj` are.
-5. A diff of the artifact's own version, or a listing or read of its base blob, that gives no answer denies the
-   secrets gate as unfinished. That version's findings are left out of the result: measured against nothing, they can
+5. A search for the base, a diff of the artifact's own version, or a listing or read of its base blob, that gives no
+   answer denies the secrets gate as unfinished. That version's findings, and every version's after a failed base
+   search, are left out of the result: measured against nothing, they can
    name a secret-shaped line its base already holds, which is not the implementer's to remove. The findings of every
    other version stay beside the unfinished error, and a later round whose reads complete reports that version's
    findings. `gate/outgoing-secrets` reads no artifact, and its result does not change.
@@ -116,10 +118,10 @@ implementer's prompt.
    3. `gate.git-change-integration-test/test-a-completed-read-s-error-is-kept-when-another-read-fails`: a changed file
       that links to a directory beside one that links to a file that is not there gives the unfinished error and the
       directory link's `:file-unreadable`.
-   4. `gate.no-secrets-failed-read-integration-test/test-a-version-measured-against-no-base-shows-no-finding`: a
-      version that keeps its base's secret-shaped line and adds a plain one passes. With its base listing, its blob
-      read or its diff exiting 128 or timing out, the gate gives the unfinished error alone; the check itself, watched,
-      denies with that finding marked `:check/from-failed-read`, and the watch holds the ending.
+   4. `gate.no-secrets-failed-read-integration-test/test-a-version-measured-against-no-base-shows-no-finding`: a version
+      that keeps its base's secret-shaped line and adds a plain one passes. With the base search, its base listing, its
+      blob read or its diff exiting 128 or timing out, the gate gives the unfinished error alone; the check itself,
+      watched, denies with that finding marked `:check/from-failed-read`, and the watch holds the ending.
    5. `gate.no-secrets-failed-read-integration-test/test-only-a-version-measured-against-no-base-loses-its-findings`:
       with `a.py`'s base listing exiting 128 or timing out, a secret added to `b.py`, whose reads complete, gives the
       unfinished error and `b.py`'s finding; a new file holding a secret gives its finding, also beside `a.py`'s
@@ -138,7 +140,7 @@ implementer's prompt.
       `:no-secrets-git-unfinished`, marked unfinished.
 6. Babashka, with main at 8d5c43c173 merged in: the gate component's 46 test namespaces with
    `gate.git-change-integration-test`, `gate.git-change-interrupt-integration-test` and
-   `gate.no-secrets-failed-read-integration-test`: 485 tests, 2308 assertions, 6 failures, 1 error, from tests this
+   `gate.no-secrets-failed-read-integration-test`: 485 tests, 2320 assertions, 6 failures, 1 error, from tests this
    PR does not change. Two are the rows of `format-test/test-a-formatter-is-given-no-path-text-cannot-name` and one
    is Babashka's refusal to construct a `StackOverflowError` in `git-change-test`, as #3619 reports. Four are the rows
    of `lint.path-check-test/test-a-linter-is-given-no-path-text-cannot-name`, from #3549, which check the same
@@ -147,7 +149,7 @@ implementer's prompt.
 7. The JVM, `*warn-on-reflection*` on, with main merged in: the gate component's 46 test namespaces, 466 tests, 2172
    assertions, 6 failures (the same two format-test rows and four path-check rows), 0 errors; the 14 test namespaces
    of the miniforge project and phase-software-factory that run these gates,
-   `gate.no-secrets-failed-read-integration-test` among them: 85 tests, 396 assertions, 0 failures, 0 errors. No
+   `gate.no-secrets-failed-read-integration-test` among them: 85 tests, 408 assertions, 0 failures, 0 errors. No
    reflection warning names a line this PR changes.
 8. `test-a-git-held-by-a-fifo-config-ends-at-the-deadline` and `test-lint-and-stale-references-deny-on-a-fifo-config`
    passed three times each under Babashka, on this branch and on its base.
@@ -156,9 +158,9 @@ implementer's prompt.
    other tests in `no-secrets-test`, it builds a repository. The new
    `test-a-changed-file-that-links-to-no-file-denies-syntax-as-unfinished` takes 262 ms, in projects/miniforge/test.
    `syntax-test/what-cannot-be-read-fails-the-gate-test`, one row of which this PR changes, takes 391 ms, as it did
-   before the change (428 ms). The five project tests in item 4 take 2222 ms, 1422 ms, 337 ms, 5803 ms and 3763 ms,
+   before the change (428 ms). The five project tests in item 4 take 2222 ms, 1422 ms, 337 ms, 5427 ms and 3763 ms,
    in projects/miniforge/test.
-10. Mutants: 30 of 30 killed. The syntax and no-secrets gates registered without `failing-closed`; a failed file
+10. Mutants: 33 of 33 killed. The syntax and no-secrets gates registered without `failing-closed`; a failed file
     read, the syntax gate's uninspectable error and the no-secrets gate's uninspectable error each not marked
     `:check/from-failed-read`; the scratch index removed under the watch; a failed snapshot read not uninspectable on
     the direct path; `base-text` reading without the listing, and reading a tree. With `fix/gate-git-failed-reads`
@@ -172,17 +174,19 @@ implementer's prompt.
     anyway, a part given the whole watch's endings (killed by the unit test and by the mixed row), a version never
     marked, every version marked, the marked findings' error left unmarked, a marked version's findings counted with
     the rest, the marked findings left out of the check's own result, and the completed versions' findings dropped when
-    another version's read failed.
+    another version's read failed. Then, each killed by the base-search row: the base search's endings not passed to
+    the versions, and the base searched outside a watch of its own; and every version marked as after a failed base
+    search, killed by the mixed row.
 
 ## Size
 
-510 reportable lines from the merge base with main, under the 600-line budget, in seven commits that change code and
-four merges: 156 (the syntax and secrets gates run through `failing-closed`, and `base-text` lists the path first),
-50 (the project test of each failed read on both secrets paths), 17 (the syntax rows for the file read merged in), 52
-(a base blob named with `.` or empty segments is read), 37 (a failed diff of an artifact's version denies the secrets
-gate), 66 (syntax keeps a completed read's unreadable error beside a failed one) and 166 (the secrets gate shows no
-finding of a version measured against no base). The later commits rewrite lines
-the first one added, so the total is less than the sum. The merges add no lines to the count.
+514 reportable lines from the merge base with main, under the 600-line budget, in eight commits that change code and
+four merges: 156 (the syntax and secrets gates run through `failing-closed`, and `base-text` lists the path first), 50
+(the project test of each failed read on both secrets paths), 17 (the syntax rows for the file read merged in), 52 (a
+base blob named with `.` or empty segments is read), 37 (a failed diff of an artifact's version denies the secrets
+gate), 66 (syntax keeps a completed read's unreadable error beside a failed one), 166 (the secrets gate shows no finding
+of a version measured against no base) and 20 (a version measured after a failed base search is marked). The later
+commits rewrite lines the first one added, so the total is less than the sum. The merges add no lines to the count.
 
 ## Deployment Plan
 
