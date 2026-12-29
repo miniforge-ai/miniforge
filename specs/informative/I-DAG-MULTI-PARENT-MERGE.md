@@ -187,7 +187,7 @@ git merge --no-edit \
   `--no-verify` skips only some of its events, not
   post-index-change, prepare-commit-msg, post-merge, post-commit or
   reference-transaction. So before each git step the orchestrator
-  lists that config, in the directory the step runs in, except for six
+  lists the config in the directory the step runs in, except for six
   steps that write neither a ref nor the index: `rev-parse`,
   `merge-base`, `cat-file`, `ls-files`, `worktree prune` and
   `worktree remove`, which the merge runs with `--force` (without it
@@ -199,6 +199,9 @@ git merge --no-edit \
 - Every merge git command passes `-c maintenance.auto=false
   -c gc.auto=0`, so none starts auto maintenance on the host
   repository.
+- The config check's git and each merge step's start from the same
+  environment: this process's, without the variables that bind git
+  to a repository, such as `GIT_DIR`.
 - `--no-ff` forces a real merge commit even when fast-forward is
   possible — without this, a single-effective-parent merge would
   produce no merge commit and the registry would have nothing to

@@ -116,8 +116,9 @@
        :config-refusal {:step (str/join " " step) :hook-keys (vec (distinct (get failure :config/hook-keys)))}})))
 
 (defn- ^{:stratum 1} run-git-by
-  "Git in `cwd` with `args`, stopped by DEADLINE-MS. Not started once it
-   has passed. Each of the stop's waits (`stop-waits`) gets the grace
+  "Git in `cwd` with `args` and the environment ENV, stopped by
+   DEADLINE-MS. Not started once it has passed. Each of the stop's waits
+   (`stop-waits`) gets the grace
    `runner-defaults/merge-git-stop-grace-ms`, at most a quarter of the
    time left, and all of them come out of the time left. So git gets
    SIGTERM before the deadline and time to remove its lock files, then
@@ -125,14 +126,15 @@
    by the deadline. At least a quarter of the time left goes to git, so
    its timeout is never below 1 ms. Returns `{:exit :out :err}`, exit -1
    when git did not exit on its own."
-  [deadline-ms cwd args]
+  [deadline-ms cwd args env]
   (let [left (- deadline-ms (clock/now-ms))]
     (if (<= left 0)
       {:exit -1 :out "" :err (messages/t :dag.merge/git-deadline-passed)}
       (let [grace (min (runner-defaults/merge-git-stop-grace-ms) (quot left (inc stop-waits)))
             {:keys [outcome exit out err]} (subprocess/run-bounded (into ["git" "-C" cwd] args)
                                                                    {:timeout-ms (- left (* stop-waits grace))
-                                                                    :grace-ms   grace})]
+                                                                    :grace-ms   grace
+                                                                    :env        env})]
         (case outcome
           :exited    {:exit exit :out out :err err}
           :timed-out {:exit -1 :out (or out "") :err (messages/t :dag.merge/git-deadline-passed)}
@@ -146,7 +148,9 @@
    agents wrote, and when core.hooksPath is a path in the checkout, a hook
    they wrote would run here. Only a step in `hook-free-steps` runs while
    the config sets a hook key or cannot be listed (`config-refusal`), and
-   no step starts auto maintenance (`maintenance-off-args`). Returns
+   no step starts auto maintenance (`maintenance-off-args`). Git starts
+   with `release/local-git-env`, the environment the check's git starts
+   from, without the variables that bind git to a repository. Returns
    `{:exit :out :err}` matching `clojure.java.shell/sh`. Defensive against
    shell exceptions so callers can branch on `:exit` rather than wrapping
    in try/catch. With `*deadline-ms*` bound, git is stopped at that
@@ -156,8 +160,9 @@
   (or (config-refusal cwd args)
       (let [args (concat pr-lifecycle/hooks-disabled-git-args maintenance-off-args args)]
         (try
-          (if-let [deadline-ms *deadline-ms*]
-            (run-git-by deadline-ms cwd args)
-            (apply shell/sh "git" "-C" cwd args))
+          (let [env (release/local-git-env)]
+            (if-let [deadline-ms *deadline-ms*]
+              (run-git-by deadline-ms cwd args env)
+              (apply shell/sh "git" "-C" cwd (concat args [:env env]))))
           (catch Exception e
             {:exit -1 :out "" :err (or (ex-message e) (.getName (class e)))})))))

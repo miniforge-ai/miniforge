@@ -27,8 +27,9 @@ Every merge git command also passes `-c maintenance.auto=false -c gc.auto=0`.
    on that list. The two `worktree` cleanup steps are on it so a refused merge can still remove its temp worktree.
 3. The check runs before each step, not once per merge, because the resolution loop runs an agent between the merge
    and the resolution's `add` and `commit`.
-4. The check runs in the directory the step runs in, so it lists the config that step's git reads: the host
-   repository's, plus the temp merge worktree's own for the steps run there.
+4. The check runs in the directory the step runs in: the host repository, or the temp merge worktree for the steps
+   run there. The check's git and the step's start from the same environment, `release/local-git-env`, which leaves
+   out the variables that bind git to a repository, such as `GIT_DIR`.
 5. A `git merge` or `git commit` ends by starting auto maintenance unless `maintenance.auto` is false (git 2.29 and
    later), or `git gc --auto` unless `gc.auto` is 0 (earlier git). With both off, a merge leaves no git process running
    on the host repository after it returns.
@@ -42,7 +43,8 @@ Every merge git command also passes `-c maintenance.auto=false -c gc.auto=0`.
    2. `config-refusal`: nil for an exempt step, or when `release/config-hooks-failure`, run in the step's directory,
       finds nothing. Otherwise the step's result without starting git: exit -1, the check's message as `:err`, and
       `:config-refusal` with the step and each hook key once.
-   3. `run-git` returns that refusal instead of starting git, and passes `maintenance-off-args` to every command.
+   3. `run-git` returns that refusal instead of starting git, and passes `maintenance-off-args` to every command. It
+      starts git with `release/local-git-env`, with or without the run's deadline.
 2. `dag-merge-anomaly/config-refusal-anomaly`: the anomaly, with `:dag.merge/config-hooks` naming the keys, or
    `:dag.merge/config-unchecked` when git could not list the config.
 3. Its callers return it ahead of their own failure anomalies: the worktree setup in `dag-merge-attempt`,
@@ -78,6 +80,8 @@ Every merge git command also passes `-c maintenance.auto=false -c gc.auto=0`.
    5. `test-a-refused-merge-ref-write-or-add-gives-the-config-reason`: a refused `merge` gives the config anomaly
       without listing conflicts, a refused `update-ref` gives it in place of ref-write-failed, and a refused `add` in
       the resolution's commit fails with the refusal its `:config-hooks` reason reads.
+   6. `test-merge-git-starts-without-the-hook-s-repository`: with `GIT_DIR` and `GIT_WORK_TREE` in the environment
+      `release/local-git-env` starts from, the step's git starts without both, with and without the run's deadline.
 2. In projects/miniforge/test, real git in a temp repository. The test hook creates a marker file on each event a merge
    step can run one on, post-index-change included.
    1. `dag-merge-config-hooks-integration-test/test-a-hook-the-config-defines-stops-the-merge`: two parents, the hook
@@ -91,11 +95,11 @@ Every merge git command also passes `-c maintenance.auto=false -c gc.auto=0`.
    4. `dag-combined-output-integration-test/test-one-leaf-does-not-land-when-the-config-defines-a-hook`: one leaf, the
       hook defined after the combine; the landing fails naming the keys, the leaf's file is not in the checkout, no
       marker.
-   5. Best warm runs of three: 570, 740, 649 and 521 ms.
+   5. Best warm runs of three: 611, 772, 712 and 570 ms.
 3. From projects/miniforge with `-M:test:integration`: those namespaces with `merge-parent-branches-integration-test`,
    `merge-resolution-test`, `dag-merge-exec-test`, `dag-orchestrator-test` and `push-config-integration-test`,
-   107 tests, 386 assertions, 0 failures, 0 errors, with git 2.54.0 first on `PATH` and again with git 2.48.1.
-4. Ten mutants, installed in memory. Each is killed, and with each restored the suite of item 3 passes again:
+   108 tests, 388 assertions, 0 failures, 0 errors, with git 2.54.0 first on `PATH` and again with git 2.48.1.
+4. Eleven mutants, installed in memory. Each is killed, and with each restored the suite of item 3 passes again:
    1. `add` put on the exempt list: killed by items 1.2, 1.3 and 1.5, and on git 2.54 by item 2.2, whose hook runs at
       the resolution's `add`.
    2. `step-of` taking only the subcommand, so the `worktree` steps are no longer exempt: killed by items 1.2 and 1.3.
@@ -106,6 +110,7 @@ Every merge git command also passes `-c maintenance.auto=false -c gc.auto=0`.
    7. The worktree setup without the config anomaly: killed by items 2.1 and 2.3.
    8. The ref write or `merge-failure-anomaly` without it: killed by item 1.5.
    9. The resolution's reason left as `:resolution-commit-failed`: killed by item 2.2.
+   10. `run-git` starting git with this process's environment: killed by item 1.6.
 5. With git 2.54.0 first on `PATH`, under the mutants of items 4.4 and 4.5 the hook runs and items 2.1 to 2.3 find
    their marker. With git 2.48.1, which runs no hook the config defines, those rows' other assertions kill them.
 

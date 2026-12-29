@@ -19,8 +19,8 @@
   "A merge's git under the run's deadline: the timeout and grace
    `run-git` gives `subprocess/run-bounded` leave room, before the
    deadline, for each wait of the stop that follows a timeout (N11 §2.2).
-   Its options: no auto maintenance, and no step but a hook-free one while
-   the config sets a hook key."
+   Its options: no auto maintenance, no step but a hook-free one while the
+   config sets a hook key, and the config check's environment."
   (:require
    [ai.miniforge.clock.interface :as clock]
    [ai.miniforge.pr-lifecycle.interface :as pr-lifecycle]
@@ -76,17 +76,29 @@
   "`release/config-hooks-failure`'s result for a config that sets hook keys."
   {:success? false :error "hook keys" :config/hook-keys ["hook.x.command" "hook.x.event"]})
 
+(def ^{:stratum 0} ^:private hook-env
+  "This process's environment as a git hook leaves it: GIT_DIR and
+   GIT_WORK_TREE name the hook's repository."
+  {"PATH" "/usr/bin" "GIT_DIR" "/hook/.git" "GIT_WORK_TREE" "/hook"})
+
 (defn- ^{:stratum 0} with-config-check
-  "F's result while the config check returns CHECK, with the checks made
-   and the argv of the last git started, nil when none started."
+  "F's result while the config check returns CHECK, with the checks made,
+   and the argv and environment of the last git started, nil when none
+   started."
   [check f]
   (let [checked (atom [])
-        started (atom nil)]
+        started (atom nil)
+        env     (atom nil)]
     (with-redefs [release/config-hooks-failure (fn [dir git-args] (swap! checked conj [dir git-args]) check)
-                  shell/sh                     (fn [& argv] (reset! started (vec argv)) {:exit 0 :out "" :err ""})]
+                  shell/sh                     (fn [& argv]
+                                                 (let [[git opts] (split-with string? argv)]
+                                                   (reset! started (vec git))
+                                                   (reset! env (:env (apply hash-map opts))))
+                                                 {:exit 0 :out "" :err ""})]
       {:result  (f)
        :checked @checked
-       :started @started})))
+       :started @started
+       :env     @env})))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -97,13 +109,14 @@
 
 (defn- ^{:stratum 1} run-bounded-opts
   "The options `run-git` gives `subprocess/run-bounded` with LEFT-MS
-   before its deadline."
+   before its deadline, for a config with no hook key."
   [left-ms]
   (let [seen (atom nil)]
-    (with-redefs [clock/now-ms           (constantly now-ms)
-                  subprocess/run-bounded (fn [_ opts]
-                                           (reset! seen (select-keys opts [:timeout-ms :grace-ms]))
-                                           {:outcome :exited :exit 0 :out "" :err ""})]
+    (with-redefs [clock/now-ms                 (constantly now-ms)
+                  release/config-hooks-failure (constantly nil)
+                  subprocess/run-bounded       (fn [_ opts]
+                                                 (reset! seen opts)
+                                                 {:outcome :exited :exit 0 :out "" :err ""})]
       (binding [merge-git/*deadline-ms* (+ now-ms left-ms)]
         (merge-git/run-git "." "--version")))
     @seen))
@@ -114,7 +127,15 @@
   (doseq [{:keys [left-ms timeout-ms grace-ms]} budgets]
     (testing (str "given " left-ms " ms left → git runs " timeout-ms " ms with a " grace-ms
                   " ms grace, so its stop's three waits end by the deadline")
-      (is (= {:timeout-ms timeout-ms :grace-ms grace-ms} (run-bounded-opts left-ms))))))
+      (is (= {:timeout-ms timeout-ms :grace-ms grace-ms}
+             (select-keys (run-bounded-opts left-ms) [:timeout-ms :grace-ms]))))))
+
+(deftest ^{:stratum 2} test-merge-git-starts-without-the-hook-s-repository
+  (with-redefs [release/local-git-env #(release/without-repository-env hook-env)]
+    (testing "given GIT_DIR and GIT_WORK_TREE in this process's environment → the step's git starts without both"
+      (is (= {"PATH" "/usr/bin"} (:env (run-git-with nil ["merge" "abc"])))))
+    (testing "given the same under the run's deadline → the bounded git starts without both"
+      (is (= {"PATH" "/usr/bin"} (:env (run-bounded-opts 60000)))))))
 
 (deftest ^{:stratum 2} test-merge-git-starts-no-auto-maintenance
   (testing "given any step → git runs with the hooks directory off and auto maintenance and gc off"
@@ -129,7 +150,8 @@
       (is (= {:result  {:exit -1 :out "" :err "hook keys"
                         :config-refusal {:step step :hook-keys ["hook.x.command" "hook.x.event"]}}
               :checked [["/repo" pr-lifecycle/hooks-disabled-git-args]]
-              :started nil}
+              :started nil
+              :env     nil}
              (run-git-with hooks-found args))))
     (testing (str "given git " step " and a config git cannot list → git does not start, with no keys")
       (is (= {:step step :hook-keys []}
