@@ -22,10 +22,12 @@
   (:require
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
    [ai.miniforge.dag-executor.protocols.impl.runtime.images :as images]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.acquisition :as acq]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway :as gateway]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-image :as gateway-image]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process :as process]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.session-files :as session-files]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.throwables :as throwables]
    [ai.miniforge.dag-executor.result :as result]
    [clojure.java.io :as io]
    [clojure.string :as str]
@@ -295,7 +297,23 @@
                                                (throw (java.io.IOException. "FAKE cannot delete")))]
       (let [e (is (thrown? java.util.concurrent.ExecutionException (ensure! podman)))]
         (is (instance? AssertionError (some-> e .getCause)))
-        (is (= ["FAKE cannot delete"] (map ex-message (some-> e .getCause .getSuppressed)))))))
+        (is (= ["FAKE cannot delete"] (map ex-message (some-> e .getCause .getSuppressed))))
+        (testing "given a build Error whose directory delete throws → that delete's throw marked as a cleanup's"
+          (is (= ["java.io.IOException"]
+                 (keep #(::acq/cleanup-throw (ex-data %)) (throwables/suppressed-tree (.getCause e)))))))))
+  (is (empty? @gateway-image/builds)))
+
+(deftest ^{:stratum 1} test-an-error-in-the-cleanup-after-a-build-propagates-marked
+  (let [delete session-files/delete-tree!]
+    (with-redefs [process/run-runtime-timed  (fake-build (atom []) 0 id)
+                  session-files/delete-tree! (fn [dir]
+                                               (delete dir)
+                                               (throw (AssertionError. "FAKE disk")))]
+      (let [e (is (thrown? java.util.concurrent.ExecutionException (ensure! podman)))]
+        (testing "given a build that succeeds and a directory delete that throws an Error → that Error, marked as a cleanup's"
+          (is (= "FAKE disk" (some-> e .getCause ex-message)))
+          (is (= ["java.lang.AssertionError"]
+                 (keep #(::acq/cleanup-throw (ex-data %)) (throwables/suppressed-tree (.getCause e)))))))))
   (is (empty? @gateway-image/builds)))
 
 (deftest ^{:stratum 1} test-a-failed-cleanup-keeps-a-returned-build-failure
