@@ -61,6 +61,14 @@
        (or (get-in result [:error :data :problem])
            (mapv (juxt :key :reason) (get-in result [:error :data :refused])))))))
 
+(deftest ^{:stratum 1} test-the-no-host-message-names-each-reason-an-authority-names-no-host
+  (testing "given url rules that give an ssh URL whose user holds a %, or a bracketed user → the message names a % and a [ or ] before an @"
+    (doseq [base ["ssh://a%40b@github.com/" "ssh://[evil.example]@github.com/"]
+            :let [text (get-in (sut/check rules/rules [(entry (str "url." base ".insteadof") "https://github.com/")] url :fetch)
+                               [:error :message])]]
+      (is (str/includes? text "holds a % in an https:// or ssh:// URL") base)
+      (is (str/includes? text "holds a [ or ] before an @") base))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-an-address-the-url-rules-keep-on-the-pr-repository-is-allowed

@@ -253,7 +253,7 @@
   :fix/target-file-elsewhere
   "the config's url rules give a file address of another repository, or one the fix loop does not compare: a file:// URL with an authority, a file:: helper address, an address whose path holds a %, or one with no path"
   :fix/target-no-host
-  "the config's url rules give an address whose authority names no host the fix loop reads: it is empty, holds two @, or holds a ?, #, backslash or a character outside printable ASCII"
+  "the config's url rules give an address whose authority names no host the fix loop reads: it is empty, holds two @, holds a ?, #, backslash or a character outside printable ASCII, holds a % in an https:// or ssh:// URL, or holds a [ or ] before an @"
   :fix/target-no-slash
   "the config's url rules give an address with no /, which git looks up as the name of a remote in the git directory's remotes/ and branches/ files, and would read a remote found there in place of the address"
   :fix/target-port
