@@ -229,6 +229,14 @@
       (is (= :egress/gateway-upstream-invalid
              (code (resolve-with {"ANTHROPIC_API_KEY" fake-value "ANTHROPIC_BASE_URL" url})))
           url)))
+  (testing "given an upstream override with userinfo, a lone user or an empty one → refused, naming the variable only"
+    (doseq [url ["https://FAKE-USER:FAKE-PASS@gw.example.test" "https://FAKE-USER@gw.example.test/anthropic"
+                 "https://@gw.example.test"]]
+      (let [r (resolve-with {"ANTHROPIC_API_KEY" fake-value "ANTHROPIC_BASE_URL" url})]
+        (is (= :egress/gateway-upstream-invalid (code r)) url)
+        (is (str/includes? (get-in r [:error :message]) "ANTHROPIC_BASE_URL") url)
+        (is (not (str/includes? (pr-str r) "gw.example.test")) url)
+        (is (not (str/includes? (pr-str r) "FAKE-USER")) url))))
   (testing "given an upstream override whose port is 0 or above 65535 → refused"
     (doseq [url ["https://gw.example.test:0" "https://gw.example.test:99999/anthropic"]]
       (is (= :egress/gateway-upstream-invalid
