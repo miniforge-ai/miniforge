@@ -279,7 +279,8 @@
 (defn ^{:stratum 1} start!
   "Reads the time left before DEADLINE-MS, the epoch millisecond the
    capsule must end by (nil for none): with none left the start is a
-   :timeout failure and nothing is created. Else it creates HELPER's
+   :timeout failure, nothing is created and nothing is removed. Else it
+   creates HELPER's
    network within `process/default-release-timeout-ms` or that time left,
    whichever is less (a create that bound stops is a :timeout failure),
    then reads the time left again: with none left, a :timeout failure.
@@ -290,7 +291,9 @@
    being a :timeout failure, and no container starts while an interrupt
    is pending; it reads the time left again, and checks its
    git (`version-refusal`) within :version-timeout-ms or that time left;
-   with none left then, a :timeout failure. The git check names the
+   with none left then, a :timeout failure, and the same when a check
+   that passed returned after the deadline, as the exec's host grace
+   allows (`env-deadline/host-grace-ms`). The git check names the
    container by the full id `run -d` printed, and a run that printed
    none fails as :git-helper/start-failed. The keep-alive is relative,
    as the capsule's is, so the helper can outlive the deadline by the
@@ -361,7 +364,15 @@
                                    (container/exec-in-container descriptor id ["git" "--version"]
                                                                 {:timeout-ms (capped (:version-timeout-ms settings) after)}
                                                                 (System/nanoTime)))
-                                  (result/ok (assoc helper :id id))))})
+                                  ;; The exec's host grace can return a passing check
+                                  ;; after the deadline: then the helper is removed.
+                                  (when (some-> deadline-ms (- (now-ms)) pos? not)
+                                    (result/err :timeout (messages/t :oci/git-helper-deadline-passed-after-check
+                                                                     {:name (:container helper)})
+                                                {:deadline-ms deadline-ms}))
+                                  (result/ok (assoc helper :id id))))
+                   ;; No create was attempted, so there is nothing to remove.
+                     :unattempted? (and before (not (pos? before)))})
                   (catch Object _ {:thrown (:throwable &throw-context)}))
         thrown  (or (:thrown outcome) (interrupted helper))
         undo!   #(acquisition/without-interrupt (fn [] (remove! descriptor helper)))
@@ -371,7 +382,7 @@
         ;; interrupt pending after the removal: thrown as that interrupt.
         masked? (fn [t] (and (nil? (cleanup/fatal-cause t)) (some? (interrupted helper))))]
     (cond
-      (and (nil? thrown) (result/ok? (:value outcome)))
+      (and (nil? thrown) (or (result/ok? (:value outcome)) (:unattempted? outcome)))
       (:value outcome)
 
       thrown
@@ -430,16 +441,20 @@
                                     {:deadline-ms deadline-ms})))]
        (or (when (= (registry/default kind :uid) (:uid s))
              (result/err :git-helper/shared-uid (messages/t :oci/git-helper-shared-uid {:uid (:uid s)})))
-           (passed (some-> deadline-ms (- (now-ms))))
-           (when (registry/flag kind :isolated-network-create)
-             (let [ms        (capped process/default-release-timeout-ms (some-> deadline-ms (- (now-ms))))
-                   read      (network/read-runtime-facts descriptor ms)
-                   qualified (settled (if (:timed-out? read)
-                                        (result/err :timeout (messages/t :oci/git-helper-facts-timeout
-                                                                         {:name (:container helper) :ms ms})
-                                                    {:timeout-ms ms})
-                                        (network/check-isolated descriptor (:facts read))))]
-               (when (result/err? qualified) qualified)))
+           ;; One read of the time left serves both the check and the cap,
+           ;; so the runtime check never gets a bound of zero or less, which
+           ;; `process/run-runtime-timed` would run unbounded.
+           (let [left (some-> deadline-ms (- (now-ms)))]
+             (or (passed left)
+                 (when (registry/flag kind :isolated-network-create)
+                   (let [ms        (capped process/default-release-timeout-ms left)
+                         read      (network/read-runtime-facts descriptor ms)
+                         qualified (settled (if (:timed-out? read)
+                                              (result/err :timeout (messages/t :oci/git-helper-facts-timeout
+                                                                               {:name (:container helper) :ms ms})
+                                                          {:timeout-ms ms})
+                                              (network/check-isolated descriptor (:facts read))))]
+                     (when (result/err? qualified) qualified)))))
            (let [left (some-> deadline-ms (- (now-ms)))]
              (or (passed left)
                  (result/and-then

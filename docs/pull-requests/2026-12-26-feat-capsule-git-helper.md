@@ -449,6 +449,23 @@ the keys the helper passes.
    git printed, `hasDotgit` and `missingEmail` (git 2.56.1, the image's),
    as well as the exit and the refs fetched.
 
+### Ninth review
+
+1. Thread 5085007919: `launch!` reads the time left once and uses that
+   value for both the deadline check and the runtime facts read's bound,
+   so the read never gets a bound of zero or less, which
+   `run-runtime-timed` runs unbounded. Every other bound this PR derives
+   from the time left (the network create, the run, the git check, the
+   image's preparation) is checked and capped with the same value.
+2. Thread 5085007984: a git check that passes but returns after the
+   deadline, which the exec's host grace allows, is `:timeout`, and the
+   helper is removed.
+3. Thread 5085008057: when the deadline has passed before the network is
+   created, `start!` returns `:timeout` without a removal, since nothing
+   was made.
+4. Thread 5085008124: no live Docker row; the Docker argv, the skipped
+   `info` read and the label parsing have unit rows.
+
 ## Testing Plan
 
 Run with a temporary `MINIFORGE_HOME` and a CI-like git config
@@ -783,6 +800,14 @@ The built-image test passed there in 14.5 s, after a first run that
 found `run-argv` splicing the `:no-pull` flag into the argv as
 characters; `run-argv` passes it as one argument. After it no
 `mf-helper-it-` container or network was left.
+
+On the working tree of the ninth review's head: 13 namespaces (the
+git helper, gateway, network, image, security gate and oci-cli tests,
+the runtime version test and the built-image test), 263 tests, 1837
+assertions, 0 failures. Three mutants, each caught and restored: the facts read's
+bound read from the clock again, 2 failures; no deadline check after a
+passing git check, 2 failures and 1 error; a removal after a create that
+was never attempted, 1 failure.
 
 ## Deployment Plan
 
