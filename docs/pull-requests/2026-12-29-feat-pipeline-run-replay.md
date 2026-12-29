@@ -19,8 +19,8 @@ first stage.
 
 ## Motivation
 
-Third runner PR of #2424, after the journal PR, #3694. The issue asks that a run "safely resume after process death using
-the same durable local state". The journal writes that state; this PR reads it back.
+Third runner PR of #2424, after the journal PR, #3694. The issue asks that a run "safely resume after process death
+using the same durable local state". The journal writes that state; this PR reads it back.
 
 No caller passes `:pipeline-run/owned` yet; `etl run` will, in a later PR of #2424.
 
