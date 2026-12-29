@@ -103,15 +103,23 @@
 (defn ^{:stratum 0} kept-once-read
   "A deref-able of `read!` (no arguments) that keeps its first non-nil
    result and returns it from then on. A nil result, a read that failed,
-   is not kept, so the next deref reads again."
+   is not kept, so the next deref reads again. A deref that finds nothing
+   kept reads under a lock, so concurrent derefs make one read and share
+   it; a deref waiting on that lock waits as long as the read takes, and
+   an interrupt ends its wait with InterruptedException."
   [read!]
-  (let [kept (atom nil)]
+  (let [kept (atom nil)
+        lock (java.util.concurrent.locks.ReentrantLock.)]
     (reify clojure.lang.IDeref
       (deref [_]
         (or @kept
-            (let [r (read!)]
-              (when (some? r) (reset! kept r))
-              r))))))
+            (do (.lockInterruptibly lock)
+                (try
+                  (or @kept
+                      (let [r (read!)]
+                        (when (some? r) (reset! kept r))
+                        r))
+                  (finally (.unlock lock)))))))))
 
 (defn- ^{:stratum 0} owned-networks
   "The networks labeled with `attempt`, as a map of name to immutable id,

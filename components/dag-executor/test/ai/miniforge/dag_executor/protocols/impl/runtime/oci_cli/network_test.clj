@@ -25,7 +25,8 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process :as oci-run]
    [ai.miniforge.dag-executor.result :as result]
    [clojure.string :as str]
-   [clojure.test :refer [deftest is testing]]))
+   [clojure.test :refer [deftest is testing]]
+   [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -102,6 +103,16 @@
     (testing "given the facts kept → a later deref reads nothing"
       (is (= {:rootless "false"} @facts))
       (is (= 2 @reads)))))
+
+(defn- ^{:stratum 0} waiting?
+  "Whether `t` is parked, as a thread waiting on a lock is, within 5 s."
+  [^Thread t]
+  (let [end (+ (System/nanoTime) 5000000000)]
+    (loop []
+      (cond
+        (#{Thread$State/WAITING Thread$State/TIMED_WAITING} (.getState t)) true
+        (< (System/nanoTime) end) (do (Thread/onSpinWait) (recur))
+        :else false))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -181,6 +192,45 @@
                        #(network/remove-network! podman "n1" "attempt-1"))]
     (is (= {:released? true :removed nil} (result/unwrap r)))
     (is (= [ls-argv ps-argv rm-argv ls-argv] calls))))
+
+(deftest ^{:stratum 1} test-concurrent-derefs-make-one-read
+  (let [reads   (atom 0)
+        entered (promise)
+        go      (promise)
+        facts   (network/kept-once-read #(do (swap! reads inc) (deliver entered true) @go {:rootless "false"}))
+        first-d (future @facts)
+        _       (deref entered 5000 nil)
+        waiter  (promise)
+        t       (Thread. #(deliver waiter @facts))]
+    (.start t)
+    (testing "given a read in progress and a second deref → the second waits on the lock"
+      (is (waiting? t)))
+    (deliver go true)
+    (testing "given the read done → both get its facts, read once"
+      (is (= {:rootless "false"} (deref first-d 5000 nil)))
+      (is (= {:rootless "false"} (deref waiter 5000 nil)))
+      (is (= 1 @reads)))))
+
+(deftest ^{:stratum 1} test-an-interrupted-wait-on-the-read-throws
+  (let [reads   (atom 0)
+        entered (promise)
+        go      (promise)
+        facts   (network/kept-once-read #(do (swap! reads inc) (deliver entered true) @go {:rootless "false"}))
+        first-d (future @facts)
+        _       (deref entered 5000 nil)
+        outcome (promise)
+        t       (Thread. #(deliver outcome (try+ @facts (catch InterruptedException e e))))]
+    (.start t)
+    (is (waiting? t))
+    (.interrupt t)
+    (testing "given a deref interrupted while it waits on the lock → InterruptedException, and it reads nothing"
+      (is (instance? InterruptedException (deref outcome 5000 nil)))
+      (is (= 1 @reads)))
+    (deliver go true)
+    (testing "given the first read done → its facts are kept"
+      (is (= {:rootless "false"} (deref first-d 5000 nil)))
+      (is (= {:rootless "false"} @facts))
+      (is (= 1 @reads)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
