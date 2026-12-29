@@ -46,7 +46,7 @@ the call.
 | File | Change |
 |------|--------|
 | `components/agent/resources/prompts/reviewer.edn` | New item "A second copy of a decision" after "A read with no writer". |
-| `components/agent/test/ai/miniforge/agent/prompts_test.clj` | `second-copy-of-a-decision-blocks` matches the whole new item, from its trigger to its fix. `test-reviewer-prompt-blocks-a-second-copy-of-a-decision` checks it in the reviewer prompt. |
+| `components/agent/test/ai/miniforge/agent/prompts_test.clj` | `second-copy-of-a-decision-blocks` matches the whole new item, from its trigger to its fix, and requires the item to end there. `test-reviewer-prompt-blocks-a-second-copy-of-a-decision` checks it in the reviewer prompt. |
 
 - The item names a hardcoded set of blocking actions as its example, because that was the copy in the dogfood run.
 - The item is only in the reviewer prompt. The implementer and planner prompts are unchanged.
@@ -58,6 +58,8 @@ the call.
 - Against main's reviewer prompt, the new check fails. A Python regex check with the same pattern found no match.
 - The pattern rejects four weakened texts. Two are "`:blocking` only if a test fails" and "A call to the function is
   enough". The others are a trigger that names only pasted code and an example without the hardcoded set.
+- The pattern also rejects the item with a sentence added after its fix, on the same line or the next. It still
+  matches when a new item follows this one.
 - The pre-commit hook passed for the commit.
 
 ## Deployment Plan
@@ -72,7 +74,7 @@ None. The prompts load from resources on the next run.
   Whether `:evaluation/passed?` should follow `check-artifact`'s `:passed?` on `:require-approval` violations is a
   separate decision.
 - The review retry that runs when a rejection lists no blockers has no `context_grep`, so it cannot apply this item.
-  That is fixed in a separate PR.
+  PR #3649 fixes that.
 
 ## Checklist
 

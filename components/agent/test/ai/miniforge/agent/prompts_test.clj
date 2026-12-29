@@ -173,8 +173,8 @@
 (def ^{:stratum 0} second-copy-of-a-decision-blocks
   "The reviewer item on a second copy of a decision, matched whole: its
    trigger, the trace past the call, the hardcoded-set example, the
-   blocking rule and the fix."
-  #"\*\*A second copy of a decision\*\*: when the change decides something a\s+function in the repository already decides, such as whether a check\s+passed or which group a violation falls in, find that function with\s+`context_grep` and trace the change's answer back to that function's\s+own answer\. A call to the function is not enough: the code can read\s+another field of its result, or work the answer out again beside it\.\s+A copy, such as a hardcoded set of the actions that block, can\s+disagree with the original\. Name an input on which the two give\s+different answers: that is `:blocking`, because a caller then gets\s+two answers to one question\. The fix uses the function's own answer,\s+or derives both answers from one place\.")
+   blocking rule and the fix, with nothing after the fix in the item."
+  #"\*\*A second copy of a decision\*\*: when the change decides something a\s+function in the repository already decides, such as whether a check\s+passed or which group a violation falls in, find that function with\s+`context_grep` and trace the change's answer back to that function's\s+own answer\. A call to the function is not enough: the code can read\s+another field of its result, or work the answer out again beside it\.\s+A copy, such as a hardcoded set of the actions that block, can\s+disagree with the original\. Name an input on which the two give\s+different answers: that is `:blocking`, because a caller then gets\s+two answers to one question\. The fix uses the function's own answer,\s+or derives both answers from one place\.(?=\n\s*(?:\n|- ))")
 
 (defn- ^{:stratum 0} fault-anomaly
   [f]
