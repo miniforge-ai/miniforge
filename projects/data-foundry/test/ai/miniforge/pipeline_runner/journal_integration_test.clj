@@ -79,6 +79,12 @@
       (is (= (:run/execution-id stored) (:pipeline-run/id run)))
       (is (= (:run/created-at stored) (:pipeline-run/created-at run) (:pipeline-run/started-at run))))))
 
+(deftest ^{:stratum 0} test-a-run-is-released-when-its-pipeline-is-over
+  (testing "given a run whose pipeline is over → the fixtures have released it, and its owner can write to it no more"
+    (let [owned (run-store/start-run! (store) wanted)]
+      (run-on owned (atom []) {})
+      (is (= :conflict (:anomaly/type (run-store/update-run! owned identity)))))))
+
 (defn- ^{:stratum 0} processing-after
   "{record-id its processing} after a run whose calls answer as `during`
    has it."

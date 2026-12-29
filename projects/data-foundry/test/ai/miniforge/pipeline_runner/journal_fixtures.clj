@@ -171,7 +171,8 @@
    :extract, :split or :publish, to a function that runs during it; what
    one for :extract or :split answers, unless nil, is what the call gives.
    `configs` adds to the stages' configs, by stage name, and `context` to
-   the run's context."
+   the run's context. `owned` is released when the pipeline is over, as the
+   caller of `execute-pipeline` has to; `current-state` still reads it."
   ([owned calls during] (run-on owned calls during {} {}))
   ([owned calls during configs context]
    (let [called     (partial note! calls during)
@@ -182,7 +183,10 @@
          functions  {:transforms transforms
                      :spawn-fns  {:per-record per-record}}
          journal    (when owned {:pipeline-run/owned owned})]
-     (runner/execute-pipeline (pipeline configs) connectors (merge functions context journal)))))
+     (try
+       (runner/execute-pipeline (pipeline configs) connectors (merge functions context journal))
+       (finally
+         (some-> owned run-store/release-run!))))))
 
 (comment
   (in-own-directory #(run-on nil (atom []) {})))
