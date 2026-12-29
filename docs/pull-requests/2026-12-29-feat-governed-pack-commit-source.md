@@ -14,7 +14,8 @@ placeholder worktree, not from its files on disk. The check that the pack matche
 compares the capsule's `git hash-object --no-filters` ids with the blob ids the index lists, and
 reads no host file. When a governed implement uses no pack, its warning names the cause as a
 keyword; when the capsule's files differ from the blobs, it names up to 10 of them and their count.
-A local implement still builds its pack from its worktree.
+A local implement still builds its pack from its worktree; when it cannot build one, it now logs
+a warning naming the cause.
 
 ## Motivation
 
@@ -60,7 +61,11 @@ the capsule with those blobs' ids, so the pack and the check use the same bytes.
 4. `implement.clj` `build-implement-task` passes the index options, uses a governed pack only when
    `pack-differences` gives [] and `pack-at-capsule-commit?` holds, and returns the cause and the
    differences. `enter-implement`'s `:implement/context-from-capsule` warning takes its data from
-   `no-pack-warning`.
+   `no-pack-warning`; it is logged once each time the source changes to the capsule.
+   1. For a local run whose pack cannot be built, `build-implement-task` also returns the anomaly,
+      and `enter-implement` logs `:implement/context-pack-unbuilt` with the anomaly's catalog text
+      and `:implement/cause`. It logs on every round whose build fails, since each round builds the
+      pack again. Before, a local run with no pack logged nothing.
 5. The catalog:
    1. `:implement/context-from-capsule` said no pack "from the host worktree" matched. A governed
       pack is no longer read from the host worktree's files, so it now says no context pack is used
@@ -87,6 +92,12 @@ the capsule with those blobs' ids, so the pack and the check use the same bytes.
    blob's count. A follow-up can mark map entries whose attributes set a filter.
 3. The host worktree must still be clean at the capsule's commit (`host-head`), though a governed
    pack no longer reads its files. Dropping that check is a follow-up PR.
+4. A capsule file whose checkout attributes change its bytes on disk (an eol conversion such as
+   `eol=crlf`, `ident`, a `working-tree-encoding`) never has its blob's id under `--no-filters`. So
+   a pack holding such a file gives `:files-differ`, and the run has no pack. Before, a host
+   checkout with the same attributes wrote the same bytes and matched. A check with git showed it
+   for `eol=crlf` and `ident`: after a fresh checkout, status reads clean and each file's
+   `hash-object --no-filters` id differs from its blob's, while a plain `text` file's matches.
 
 ## Testing Plan
 
@@ -104,6 +115,8 @@ the capsule with those blobs' ids, so the pack and the check use the same bytes.
       options passed to `build-index`, and an Error that propagates.
    8. A governed run passes `{:source :commit}`, a local run nil; a checkout that changes while the
       pack is built gives `:checkout-changed`; the first warning gives `:no-common-commit`.
+   9. A local run whose pack cannot be built: one `:implement/context-pack-unbuilt` warning per
+      round, with the catalog's text and `:scan-failed`, and no capsule warning.
 2. Real git, `projects/miniforge/test/.../implement_context_source_integration_test.clj`:
    1. A host whose own config smudges `src/a.clj` on checkout, so its file differs from the blob
       while status reads clean. A pack read with `{:source :commit}` holds the blob's text and one
@@ -117,6 +130,7 @@ the capsule with those blobs' ids, so the pack and the check use the same bytes.
    4. A search-index anomaly is passed on to `build-pack`.
    5. No cap on the paths named.
    6. Ids are paired with paths when their counts differ.
+   7. `enter-implement` logs no warning for a local pack that cannot be built.
 4. The phase-software-factory component tests, the workflow run 7 regression test, and the DAG
    task-scope and lint-redirect integration tests, unchanged.
 
@@ -125,10 +139,10 @@ the capsule with those blobs' ids, so the pack and the check use the same bytes.
 Run on the JVM on the changed tree, before the commits:
 
 1. The phase-software-factory component tests (44 namespaces) and the four other namespaces above: 456
-   tests, 2451 assertions, 0 failures, 0 errors.
-2. The two context-source namespaces: 30 tests, 196 assertions, 0 failures.
+   tests, 2455 assertions, 0 failures, 0 errors.
+2. The two context-source namespaces: 30 tests, 200 assertions, 0 failures.
 3. In the host filter row, status read the smudged file clean, as the row needs.
-4. All six mutants fail the tests, with the number of failing assertions:
+4. All seven mutants fail the tests, with the number of failing assertions:
    1. No `{:source :commit}`: 1, in the component test's index-options row. The integration test
       does not catch it, since a pack read from disk still lists the same blob ids.
    2. The host `hash-object` comparison: 15, in six tests, the host filter row included.
@@ -136,9 +150,11 @@ Run on the JVM on the changed tree, before the commits:
    4. The search-index anomaly passed on: 3.
    5. No cap: 3.
    6. Ids paired when the counts differ: 1.
+   7. No local warning for a pack that cannot be built: 3, all in the local row.
    After the source was restored, 0 failures.
-5. Times, best of three: each new or changed component test 0.1–1.0 ms; the host filter
-   integration test 830 ms, which is why it is under `projects/miniforge/test`.
+5. Times, best of three: each new or changed component test 0.1–1.0 ms, and the test with the local
+   warning row 3.0–5.3 ms in three runs; the host filter integration test 830 ms, which is why it is under
+   `projects/miniforge/test`.
 6. clj-kondo 0 errors and 0 warnings, cljfmt clean, stratum-lint with no rewrite after the two
    placements above, markdownlint clean.
 
@@ -151,6 +167,10 @@ Merge after #3663. Behavior changes:
    paths and count.
 3. In both modes, a search index that throws gives no pack instead of a pack without search
    results, and an interrupt during the pack build propagates instead of giving no pack.
+4. A local implement whose pack cannot be built logs `:implement/context-pack-unbuilt`, naming the
+   cause, on each such round. Before, it logged nothing.
+5. A governed pack holding a file whose checkout attributes convert it on disk gives `:files-differ`
+   and no pack (Known Limits, item 4). Before, it matched a host checkout with the same attributes.
 
 ## Related Issues/PRs
 
