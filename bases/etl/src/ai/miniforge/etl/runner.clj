@@ -32,63 +32,14 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.etl.cursors :as cursors]
    [ai.miniforge.etl.execution :as execution]
+   [ai.miniforge.etl.inputs :as inputs]
    [ai.miniforge.etl.outcomes :as outcomes]
-   [ai.miniforge.etl.registry :as registry]
    [ai.miniforge.pipeline-config.interface :as pc]
    [ai.miniforge.pipeline-plan.interface :as plan]
    [ai.miniforge.pipeline-runner.interface :as pr-run]
    [ai.miniforge.schema.interface :as schema]))
 
 ;------------------------------------------------------------------------------ Layer 0
-
-;; Env + pipeline assembly
-(defn- ^{:stratum 0} load-inputs
-  "Load the pipeline EDN and read the env EDN once. On success, returns
-   `(schema/success :inputs {:pipeline <edn> :written <env as written>
-   :env-config <env, placeholders resolved>})`: both env forms come from
-   the one read, so admission hashes the file the connectors are built
-   from. Otherwise propagates the first `schema/failure` encountered."
-  [pipeline-path env-path]
-  (let [pipeline (pc/load-pipeline pipeline-path)]
-    (if (schema/failed? pipeline)
-      pipeline
-      (let [env (pc/read-env-config env-path)]
-        (if (schema/failed? env)
-          env
-          (schema/success :inputs {:pipeline   (:pipeline pipeline)
-                                   :written    (:env-config env)
-                                   :env-config (pc/resolve-env-config (:env-config env))}))))))
-
-(defn- ^{:stratum 0} unsupported-types
-  "Connector types referenced by the env that the registry can't
-   construct. Returns a vector of keywords."
-  [env-conn-types]
-  (let [supported (set (registry/supported-types))]
-    (->> (vals env-conn-types) distinct (remove supported) vec)))
-
-(defn- ^{:stratum 0} unsupported-types-failure
-  "Produce a `schema/failure` describing the unsupported connector
-   types, listing what the runner does support for operator guidance."
-  [unknown]
-  (schema/failure
-   :pipeline-run
-   (str "Env references connector types not supported by this runner: "
-        (pr-str unknown)
-        ". Supported: " (pr-str (registry/supported-types)))))
-
-(defn- ^{:stratum 0} instantiate
-  "Instantiate live connectors from the env's connector-type declarations,
-   and the resolution context that binds stages to them, to the env's stage
-   overrides and to the built-in quality rule types. Returns
-   `{:connectors ... :resolution-context ...}`."
-  [env-config]
-  (let [env-conn-types (pc/extract-connector-types env-config)
-        instantiated   (pc/instantiate-connectors (registry/build-registry) env-conn-types)]
-    {:connectors         (:connectors instantiated)
-     :resolution-context (pc/create-resolution-context
-                          {:connector-refs (:connector-refs instantiated)
-                           :stage-configs  (pc/extract-stage-configs env-config)
-                           :rule-registry  (pc/resolve-rules (pc/create-rule-registry))})}))
 
 (defn- ^{:stratum 0} bind-with
   "Bind admitted `plan` with `supplied` ({:environment <as written>}) and
@@ -135,7 +86,7 @@
    :bind binds a plan as the backend's worker will; otherwise the admission
    or bind failure."
   [pipeline-path {:keys [pipeline written env-config]} context]
-  (let [{:keys [connectors resolution-context]} (instantiate env-config)
+  (let [{:keys [connectors resolution-context]} (inputs/instantiate env-config)
         bind     (partial bind-with {:environment written} resolution-context)
         admitted (plan/admit {:request/key         (get context :request/key pipeline-path)
                               :request/pipeline    pipeline
@@ -158,26 +109,6 @@
     (if (schema/failed? checked)
       checked
       (schema/success :pipeline pipeline))))
-
-(defn ^{:stratum 1} load-run-configuration
-  "Load the concrete pipeline/environment pair that controls one ETL run.
-
-   The returned map intentionally precedes generated stage UUIDs and timestamps,
-   which makes it stable enough for factor inventory and baseline/candidate
-   comparison. Environment placeholders are resolved exactly as they are for
-   execution; the workbench adapter redacts credential-bearing paths before
-   any configuration crosses its output boundary."
-  [pipeline-path env-path]
-  (let [loaded (load-inputs pipeline-path env-path)]
-    (if (schema/failed? loaded)
-      loaded
-      (let [inputs  (:inputs loaded)
-            unknown (unsupported-types (pc/extract-connector-types (:env-config inputs)))]
-        (if (seq unknown)
-          (unsupported-types-failure unknown)
-          (schema/success :run-configuration
-                          {:pipeline (:pipeline inputs)
-                           :environment (:env-config inputs)}))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -218,24 +149,20 @@
   ([pipeline-path env-path]
    (run-pack pipeline-path env-path {}))
   ([pipeline-path env-path context]
-   (let [loaded (load-inputs pipeline-path env-path)
+   (let [loaded (inputs/load-inputs pipeline-path env-path)
          ready  (with-earlier-run pipeline-path context)
          failed (first (filter schema/failed? [loaded ready]))]
      (if failed
        failed
-       (let [context (:context ready)
-             inputs  (:inputs loaded)
-             unknown (unsupported-types (pc/extract-connector-types (:env-config inputs)))]
-         (if (seq unknown)
-           (unsupported-types-failure unknown)
-           (let [admission (admit-and-bind pipeline-path inputs context)]
-             (if (schema/failed? admission)
-               admission
-               (let [admitted (:admission admission)
-                     primed   (cursors/prime-context (:logger context) pipeline-path (:pipeline admitted) context)]
-                 (if (schema/failed? primed)
-                   primed
-                   (execution/execute! pipeline-path admitted (with-built-in-transforms (:context primed)))))))))))))
+       (let [context   (:context ready)
+             admission (admit-and-bind pipeline-path (:inputs loaded) context)]
+         (if (schema/failed? admission)
+           admission
+           (let [admitted (:admission admission)
+                 primed   (cursors/prime-context (:logger context) pipeline-path (:pipeline admitted) context)]
+             (if (schema/failed? primed)
+               primed
+               (execution/execute! pipeline-path admitted (with-built-in-transforms (:context primed)))))))))))
 
 (defn ^{:stratum 2} validate-pack
   "Load the pipeline at `pipeline-path` with `env-path`, admit and bind it
@@ -244,17 +171,13 @@
    transforms and rules. Surfaces any loader, env, admission, binding or
    preflight failure, so a pack that validates is one `run-pack` admits."
   [pipeline-path env-path]
-  (let [loaded (load-inputs pipeline-path env-path)]
+  (let [loaded (inputs/load-inputs pipeline-path env-path)]
     (if (schema/failed? loaded)
       loaded
-      (let [inputs  (:inputs loaded)
-            unknown (unsupported-types (pc/extract-connector-types (:env-config inputs)))]
-        (if (seq unknown)
-          (unsupported-types-failure unknown)
-          (let [admission (admit-and-bind pipeline-path inputs {})]
-            (if (schema/failed? admission)
-              admission
-              (preflighted (:admission admission)))))))))
+      (let [admission (admit-and-bind pipeline-path (:inputs loaded) {})]
+        (if (schema/failed? admission)
+          admission
+          (preflighted (:admission admission)))))))
 
 (comment
   (run-pack "pipeline.edn" "env.edn" {:execution/backend :local}))
