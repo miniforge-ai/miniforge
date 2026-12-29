@@ -680,8 +680,8 @@
 
    A run released before whose PR has since merged has nothing staged and
    nothing ahead (the fetched base holds the release). When the run's
-   branch has a merged PR at HEAD, that is the same release, carried on as
-   above, not an empty one."
+   branch has a merged PR into the release's base at HEAD, that is the
+   same release, carried on as above, not an empty one."
   [state]
   (if (failed? state)
     state
@@ -704,8 +704,9 @@
                                (git/exec! worktree-path ["git" "rev-parse" "HEAD"])
                                (sandbox/exec! executor environment-id "git rev-parse HEAD"))
                       :found (if host-mode?
-                               (git/find-pr! worktree-path branch (:github-token state) (:pr-repository state))
-                               (sandbox/find-pr! executor environment-id branch
+                               (git/find-pr! worktree-path branch base-branch (:github-token state)
+                                             (:pr-repository state))
+                               (sandbox/find-pr! executor environment-id branch base-branch
                                                  (gh-exec-opts state)))}))]
       (cond
         (not (result/succeeded? stage-r))

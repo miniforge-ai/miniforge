@@ -277,17 +277,17 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} find-pr!
-  "Look up the PR `branch` already has, in any state, via gh in the sandbox
-   (see pr-lookup). Only a PR from the repository origin pushes to counts
+  "Look up the PR `branch` already has into `base`, in any state, via gh in
+   the sandbox (see pr-lookup). Only a PR from the repository origin pushes to counts
    (`look-up-head`): another fork's PR from a branch of the same name is
    not this release's. Optional exec-opts supports :env for GH_TOKEN.
    Returns {:success? true :pr pr-or-nil}, or the failed command's result.
    A stopped lookup of the head is that result, and gh does not run."
-  [executor env-id branch exec-opts]
+  [executor env-id branch base exec-opts]
   (or (commands/validate-safe-branch-name branch)
       (let [{:keys [stopped repository]} (look-up-head executor env-id branch exec-opts)]
         (or stopped
-            (let [r (commands/exec! executor env-id (pr-lookup/lookup-argv branch) exec-opts)]
+            (let [r (commands/exec! executor env-id (pr-lookup/lookup-argv branch base) exec-opts)]
               (if (result/succeeded? r)
                 (result/shell-success {:pr (pr-lookup/parse-lookup repository (:output r))})
                 r))))))

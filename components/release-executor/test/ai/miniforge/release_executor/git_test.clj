@@ -329,7 +329,7 @@
 (deftest ^{:stratum 0} a-caller-without-a-catch-keeps-an-interrupt-test
   (testing "find-pr! on an interrupted thread starts no gh, fails with :interrupted? and gh's not-started message, and leaves the flag set"
     (.interrupt (Thread/currentThread))
-    (let [[r flag?] (try [(git/find-pr! "/nonexistent" "feat/x" nil nil) (Thread/interrupted)]
+    (let [[r flag?] (try [(git/find-pr! "/nonexistent" "feat/x" "main" nil nil) (Thread/interrupted)]
                          (finally (Thread/interrupted)))]
       (is flag?)
       (is (not (:success? r)))
@@ -589,7 +589,7 @@
                    (with-redefs [shell/run-bounded (fn [argv opts]
                                                      (swap! calls conj [argv (:timeout-ms opts)])
                                                      (if (= "gh" (first argv)) (git-out listed) url-reply))]
-                     [(git/find-pr! "/tmp/wt" "mf/x" nil nil) @calls])))
+                     [(git/find-pr! "/tmp/wt" "mf/x" "main" nil nil) @calls])))
         found  (fn [url-reply] (get-in (first (find! url-reply)) [:pr :pr-number]))]
     (testing "given newer PRs from other repositories' branches of that name → the push repository's"
       (is (= 7 (found (git-out "git@github.com:o/r.git\n"))))

@@ -68,9 +68,12 @@
         (is (nil? (found repository "7\thttps://github.com/o/r/pull/7\tOPEN\tabc\n")) (pr-str repository))))))
 
 (deftest ^{:stratum 0} lookup-argv-reads-every-prs-repository-test
-  (let [argv (pr-lookup/lookup-argv "mf/x")
+  (let [argv (pr-lookup/lookup-argv "mf/x" "feat/parent")
         flag (fn [f] (second (drop-while #(not= f %) argv)))]
     (is (= "mf/x" (flag "--head")))
+    (testing "given a base → only PRs into it; given none → main's, the base a PR is created into then"
+      (is (= "feat/parent" (flag "--base")))
+      (is (= "main" (second (drop-while #(not= "--base" %) (pr-lookup/lookup-argv "mf/x" nil))))))
     (is (= "all" (flag "--state")))
     (testing "other forks' PRs cannot push the branch's own past the limit"
       (is (= (str Integer/MAX_VALUE) (flag "--limit"))))

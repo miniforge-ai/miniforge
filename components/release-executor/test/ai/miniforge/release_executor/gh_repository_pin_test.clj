@@ -120,17 +120,17 @@
   "Publish `prepared`, with PREPARED-KEYS merged in, on the host from a
    worktree on feat/x whose origin is ORIGIN-URL and whose `git remote -v`
    lists REMOTES, with CONTEXT merged into the release context. The
-   prepared check, the push and the PR doc pass; gh lists no PR, opens #7
-   and edits its blank body. Returns the result and each [argv opts] gh
-   ran with."
-  [origin-url remotes & {:keys [prepared-keys context]}]
+   prepared check, the push and the PR doc pass; gh answers as GH, a fn of
+   the argv, by default `gh-reply`: it lists no PR, opens #7 and edits its
+   blank body. Returns the result and each [argv opts] gh ran with."
+  [origin-url remotes & {:keys [prepared-keys context gh] :or {gh gh-reply}}]
   (let [calls (atom [])
         git   (assoc (on-feat-x origin-url) ["git" "remote" "-v"] (listing remotes))]
     (with-redefs [git/bounded-exec!          (fn [_ argv _] {:success? true :output (get git argv origin-url)})
                   core/step-verify-prepared  identity
                   core/step-push             identity
                   core/step-generate-pr-doc  identity
-                  shell/run-bounded          (fn [argv opts] (swap! calls conj [argv opts]) (gh-reply argv))]
+                  shell/run-bounded          (fn [argv opts] (swap! calls conj [argv opts]) (gh argv))]
       [(pipeline/publish-release (merge prepared prepared-keys)
                                  (merge {:worktree-path "/tmp/wt" :create-pr? true :github-token "tok-4242"}
                                         context))
@@ -210,6 +210,27 @@
       (is (= origin-repository (flag-value argv "-R")))
       (is (= "feat/parent" (flag-value argv "--base")))
       (is (= pinned-env (select-keys (:extra-env opts) ["GH_REPO" "GH_HOST"]))))))
+
+(deftest ^{:stratum 2} test-a-stacked-release-does-not-take-the-branch-s-pr-into-another-base
+  ;; gh as it lists feat/x's one open PR, #5 into main: for --base main, or
+  ;; with no --base.
+  (let [into-main (fn [argv]
+                    (if (and (= "list" (nth argv 2)) (#{nil "main"} (flag-value argv "--base")))
+                      {:exit 0 :out "5\thttps://github.com/me/r/pull/5\tOPEN\tabc\tme\tr\tfalse\n" :err ""}
+                      (gh-reply argv)))]
+    (testing "given feat/x's open PR into main and a release stacked on feat/parent → the lookup asks for PRs into
+              feat/parent, finds none, and gh opens #7 into feat/parent"
+      (let [[result calls] (host-publish origin [["origin" origin]] :prepared-keys {:base-branch "feat/parent"}
+                                         :gh into-main)]
+        (is (:success? result))
+        (is (= "feat/parent" (flag-value (first (gh-call calls "list")) "--base")))
+        (is (= "feat/parent" (flag-value (first (gh-call calls "create")) "--base")))
+        (is (= 7 (get-in result [:metrics :pr-number])))))
+    (testing "given the same PR and a release into main → #5 is reused and gh opens none"
+      (let [[result calls] (host-publish origin [["origin" origin]] :gh into-main)]
+        (is (:success? result))
+        (is (= 5 (get-in result [:metrics :pr-number])))
+        (is (nil? (gh-call calls "create")))))))
 
 (deftest ^{:stratum 2} test-an-origin-that-names-no-repository-fails-before-gh-runs
   (testing "given an origin at a local path or an SSH address off github.com → the release fails naming the

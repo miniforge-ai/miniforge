@@ -59,7 +59,9 @@
   "Create the pull request, unless the branch already has one.  Dispatches
    git backend based on :host-mode?.
 
-   Looks the branch's PR up first, in any state: an open PR is reused (a
+   Looks the branch's PR into the release's base up first, in any state,
+   so a stacked release into a parent branch does not take the branch's PR
+   into another base: an open PR is reused (a
    retried or resumed release), and so is a merged one whose head is this
    release's commit. A merged PR of another commit, or a closed PR, fails
    the release rather than opening another or reporting work no PR holds;
@@ -83,8 +85,8 @@
     (let [{:keys [release-meta base-branch host-mode? worktree-path
                   executor environment-id branch commit-sha]} state
           lookup   #(if host-mode?
-                      (git/find-pr! worktree-path branch (:github-token state) (:pr-repository state))
-                      (sandbox/find-pr! executor environment-id branch (core/gh-exec-opts state)))
+                      (git/find-pr! worktree-path branch base-branch (:github-token state) (:pr-repository state))
+                      (sandbox/find-pr! executor environment-id branch base-branch (core/gh-exec-opts state)))
           found    (lookup)
           existing (:pr found)
           key      (core/effect-key state effects/pr-create-class branch)

@@ -833,21 +833,21 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} find-pr!
-  "Look up the PR `branch` already has, in any state, via gh on the host
-   in `repository`, `<host>/<owner>/<repo>` (see pr-lookup, `pinned-argv`,
+  "Look up the PR `branch` already has into `base`, in any state, via gh
+   on the host in `repository`, `<host>/<owner>/<repo>` (see pr-lookup, `pinned-argv`,
    `repo-env`). Only a PR from the repository origin pushes to counts
    (`look-up-head`): another fork's PR from a branch of the same name is
    not this release's. Returns {:success? true :pr pr-or-nil}, or a failure
    carrying gh's error. An interrupted or timed-out lookup of the head is
    the failure, and gh does not run."
-  [worktree-path branch github-token repository]
+  [worktree-path branch base github-token repository]
   (or
    (validate-safe-branch-name branch)
    (let [{:keys [stopped] head-repository :repository} (look-up-head worktree-path branch)]
      (or
       stopped
       (try
-        (let [r (shell/run-bounded (pinned-argv (pr-lookup/lookup-argv branch) repository)
+        (let [r (shell/run-bounded (pinned-argv (pr-lookup/lookup-argv branch base) repository)
                                    (gh-shell-opts worktree-path github-token (repo-env repository)))]
           (if (zero? (:exit r))
             (result/shell-success {:pr (pr-lookup/parse-lookup head-repository (get r :out ""))})

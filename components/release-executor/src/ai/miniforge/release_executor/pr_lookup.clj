@@ -92,13 +92,15 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} lookup-argv
-  "gh command listing every PR, in any state, whose head is a branch named
-   `branch`, in any fork: one tab-separated `number url state head-sha
-   head-owner head-name fork?` line per PR, newest first, nothing when there
-   is none. No limit: other forks' PRs must not push the branch's own off
-   the list."
-  [branch]
-  ["gh" "pr" "list" "--head" branch "--state" "all" "--limit" every-pr
+  "gh command listing every PR, in any state, into `base` (main when nil,
+   as the PR's creation takes it) whose head is a branch named `branch`, in
+   any fork: one tab-separated `number url state head-sha head-owner
+   head-name fork?` line per PR, newest first, nothing when there is none.
+   A PR from the branch into another base is not this release's: a stacked
+   release into a parent branch opens its own. No limit: other forks' PRs
+   must not push the branch's own off the list."
+  [branch base]
+  ["gh" "pr" "list" "--head" branch "--base" (or base "main") "--state" "all" "--limit" every-pr
    "--json" "number,url,state,headRefOid,headRepositoryOwner,headRepository,isCrossRepository"
    "--jq" (str ".[] | [.number, .url, .state, .headRefOid, .headRepositoryOwner.login, .headRepository.name,"
                " .isCrossRepository] | @tsv")])

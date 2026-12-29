@@ -155,6 +155,21 @@
   "What the get-url checks of `remote-branch-sha!` read: one origin URL."
   {:exit-code 0 :stdout "https://github.com/o/r.git" :stderr ""})
 
+(deftest ^{:stratum 0} find-pr-bounds-its-read-of-origin-test
+  (let [limit (:release-executor/config-list-timeout-ms timeouts-config/timeouts)
+        run   (fn [exec-opts]
+                (let [calls (atom {})]
+                  (with-redefs [commands/exec! (fn [_executor _env-id command opts]
+                                                 (swap! calls assoc command opts)
+                                                 {:success? true :output ""})]
+                    (sandbox/find-pr! nil "env-1" "mf/x" "main" exec-opts))
+                  (get @calls pr-lookup/push-url-argv)))]
+    (testing "the read of origin has the config deadline, and no token"
+      (doseq [exec-opts [{} {:env {"GH_TOKEN" "tok"}} {:timeout-ms 0} {:timeout-ms (inc limit)}]]
+        (is (= {:timeout-ms limit} (run exec-opts)) (pr-str (keys exec-opts)))))
+    (testing "a shorter deadline of the caller's stands"
+      (is (= {:timeout-ms (dec limit)} (run {:timeout-ms (dec limit)}))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} create-pr-lookups-run-where-gh-runs-test
@@ -539,7 +554,7 @@
                  (let [[exec cmds] (create-mock-executor
                                     :responses {(cmd-str pr-lookup/push-url-argv) url-reply
                                                 "gh pr list" (exit-0 listed)})]
-                   [(sandbox/find-pr! exec "env-1" "mf/x" {}) @cmds]))]
+                   [(sandbox/find-pr! exec "env-1" "mf/x" "main" {}) @cmds]))]
     (testing "given a newer PR from another fork's branch of that name → the push repository's"
       (is (= 7 (get-in (first (find! (exit-0 "git@github.com:o/r.git\n"))) [:pr :pr-number])))
       (is (= 9 (get-in (first (find! (exit-0 "git@github.com:forker/r.git\n"))) [:pr :pr-number]))))
@@ -550,21 +565,6 @@
         (is (not (:success? r)))
         (is (:timed-out? r))
         (is (not-any? gh? cmds))))))
-
-(deftest ^{:stratum 2} find-pr-bounds-its-read-of-origin-test
-  (let [limit (:release-executor/config-list-timeout-ms timeouts-config/timeouts)
-        run   (fn [exec-opts]
-                (let [calls (atom {})]
-                  (with-redefs [commands/exec! (fn [_executor _env-id command opts]
-                                                 (swap! calls assoc command opts)
-                                                 {:success? true :output ""})]
-                    (sandbox/find-pr! nil "env-1" "mf/x" exec-opts))
-                  (get @calls pr-lookup/push-url-argv)))]
-    (testing "the read of origin has the config deadline, and no token"
-      (doseq [exec-opts [{} {:env {"GH_TOKEN" "tok"}} {:timeout-ms 0} {:timeout-ms (inc limit)}]]
-        (is (= {:timeout-ms limit} (run exec-opts)) (pr-str (keys exec-opts)))))
-    (testing "a shorter deadline of the caller's stands"
-      (is (= {:timeout-ms (dec limit)} (run {:timeout-ms (dec limit)}))))))
 
 (deftest ^{:stratum 2} create-pr-names-checked-out-branch-test
   (let [gh-cmds (fn [cmds] (filter #(clojure.string/includes? (cmd-str %) "gh pr create") cmds))
