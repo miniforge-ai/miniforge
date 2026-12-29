@@ -16,14 +16,21 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.dir-trust
-  "Whether a directory this process made, under a temporary root, can be
-   changed by a user other than its own and root: through the directory
-   itself or any directory above its real path. The rule is a predicate
-   over `{:uid :mode}` rows, the `unix:uid` and `unix:mode` attributes,
-   and the reader gives the rows; its callers turn the outcome into their
-   own refusal."
+  "Whether a directory this process makes under a temporary root can be
+   changed by a user other than this process's and root. `check-root`
+   checks the root's real path and every directory above it before
+   anything is made there; `check-made-dir` then checks the entry made in
+   it, without following a link. The rule is a predicate over
+   `{:uid :mode}` rows, the `unix:uid` and `unix:mode` attributes, against
+   this process's uid from `process-uid`; its callers turn the outcome
+   into their own refusal."
+  (:require
+   [clojure.java.io :as io]
+   [clojure.string :as str]
+   [slingshot.slingshot :refer [try+]])
   (:import
-   (java.nio.file Files LinkOption Path)))
+   (java.nio.file Files LinkOption Path)
+   (java.util.concurrent TimeUnit)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -40,12 +47,47 @@
   "Link options that read a symbolic link's own attributes."
   (into-array LinkOption [LinkOption/NOFOLLOW_LINKS]))
 
+(def ^{:stratum 0} id-program
+  "The program `process-uid` runs, by absolute path, so PATH plays no
+   part. java.base gives no uid, and this needs no class outside it, so
+   the check loads under Babashka too."
+  "/usr/bin/id")
+
+(def ^{:stratum 0} id-timeout-ms
+  "How long `process-uid` waits for `id-program` to exit."
+  5000)
+
 (defn ^{:stratum 0} unix-view?
   "True when `path`'s file system gives the `unix` attributes."
   [^Path path]
   (contains? (.supportedFileAttributeViews (.getFileSystem path)) "unix"))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} process-uid
+  "This process's effective uid, as `id-program -u` prints it, run with
+   an empty environment, or nil when that program is not executable here,
+   has not exited within `id-timeout-ms`, exits non-zero or prints no
+   number. When it has not exited in time, or the calling thread is
+   interrupted while it runs, it is stopped; after an interrupt the
+   thread's interrupt flag is set again."
+  []
+  (when (.canExecute (io/file id-program))
+    (let [pb (doto (ProcessBuilder. ^"[Ljava.lang.String;" (into-array String [id-program "-u"]))
+               (.redirectErrorStream true))
+          _  (.clear (.environment pb))
+          p  (.start pb)]
+      (.close (.getOutputStream p))
+      (with-open [out (.getInputStream p)]
+        (try+
+          (if (.waitFor p id-timeout-ms TimeUnit/MILLISECONDS)
+            (when (zero? (.exitValue p))
+              (parse-long (str/trim (slurp out))))
+            (do (.destroyForcibly p) nil))
+          (catch InterruptedException _
+            (.destroyForcibly p)
+            (.interrupt (Thread/currentThread))
+            nil))))))
 
 (defn ^{:stratum 1} trusted?
   "True when only uid `own` and root can change the directory `row`
@@ -57,29 +99,48 @@
            (pos? (bit-and mode sticky-bit)))))
 
 (defn ^{:stratum 1} dir-row
-  "`{:path :uid :mode}` of the directory `path`, not following a link."
+  "`{:path :uid :mode :dir?}` of the entry at `path`, read in one call
+   without following a link: `:dir?` is false for a link."
   [^Path path]
-  {:path (str path)
-   :uid  (Files/getAttribute path "unix:uid" no-follow)
-   :mode (Files/getAttribute path "unix:mode" no-follow)})
+  (let [attrs (Files/readAttributes path "unix:uid,mode,isDirectory" no-follow)]
+    {:path (str path)
+     :uid  (get attrs "uid")
+     :mode (get attrs "mode")
+     :dir? (boolean (get attrs "isDirectory"))}))
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} check-made-dir
-  "Checks `dir`, a directory this process has just made, against the uid
-   that owns it, which is this process's:
-   `{:status :trusted :real path}` when its real path and every directory
-   above it, the file system's root included, pass `trusted?`;
+(defn ^{:stratum 2} check-root
+  "Checks `root`, the directory a directory is to be made in, before
+   anything is made there:
+   `{:status :trusted :real path :uid own}` when this process's uid `own`
+   can be read and `root`'s real path and every directory above it, the
+   file system's root included, pass `trusted?` for it;
    `{:status :untrusted :row row}` with the first that does not, from
-   `dir` up; or `{:status :unchecked}` on a file system with no `unix`
-   attributes, which gives no owner or mode to check. An I/O failure
-   throws."
-  [^Path dir]
-  (if-not (unix-view? dir)
+   `root` up; `{:status :no-uid}` when `process-uid` gives none; or
+   `{:status :unchecked}` on a file system with no `unix` attributes,
+   which gives no owner or mode to check. Make the directory in `:real`,
+   not `root`. An I/O failure throws."
+  [^Path root]
+  (if-not (unix-view? root)
     {:status :unchecked}
-    (let [real (.toRealPath dir (make-array LinkOption 0))
-          rows (map dir-row (take-while some? (iterate #(.getParent ^Path %) real)))
-          own  (:uid (first rows))]
-      (if-let [row (first (remove (partial trusted? own) rows))]
-        {:status :untrusted :row row}
-        {:status :trusted :real real}))))
+    (if-let [own (process-uid)]
+      (let [real (.toRealPath root (make-array LinkOption 0))
+            rows (map dir-row (take-while some? (iterate #(.getParent ^Path %) real)))]
+        (if-let [row (first (remove (partial trusted? own) rows))]
+          {:status :untrusted :row row}
+          {:status :trusted :real real :uid own}))
+      {:status :no-uid})))
+
+(defn ^{:stratum 2} check-made-dir
+  "Checks `made`, the entry this process, as uid `own`, has just made in
+   the `:real` path of a root that `check-root` passed. It reads the entry
+   itself, never following a link, and never resolves its path, so `made`
+   is its real path: `{:status :trusted}` when it is a directory that
+   `own` owns and that passes `trusted?`, else
+   `{:status :not-own-dir :row row}`. An I/O failure throws."
+  [^Path made own]
+  (let [row (dir-row made)]
+    (if (and (:dir? row) (= own (:uid row)) (trusted? own row))
+      {:status :trusted}
+      {:status :not-own-dir :row row})))

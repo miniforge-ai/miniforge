@@ -41,8 +41,13 @@
   "The `git status` whose output `clean-commit` reads. The options keep
    config from hiding a change. fsmonitor is off because git starts the
    program `core.fsmonitor` names, and a task's worktree shares the config
-   that sets it with the host."
-  ["-c" "core.fsmonitor=false" "-c" "core.fileMode=true"
+   that sets it with the host. core.symlinks=true counts a tracked link
+   checked out as a plain file as a change, so on a filesystem without
+   links every tracked link reads as one. core.trustctime=true and
+   core.checkStat=default compare every stat field, so an edit that keeps
+   a file's size and modification time is still seen."
+  ["-c" "core.fsmonitor=false" "-c" "core.fileMode=true" "-c" "core.symlinks=true"
+   "-c" "core.trustctime=true" "-c" "core.checkStat=default"
    "status" "--porcelain=v2" "--branch" "--untracked-files=normal" "--ignore-submodules=none"])
 
 (def ^{:stratum 0} index-args

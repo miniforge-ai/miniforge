@@ -61,6 +61,10 @@
   "How often the sidecar's stdout is read for the ready line."
   100)
 
+(def ^{:stratum 0} container-id-pattern
+  "A full container id, as `run -d` prints it."
+  #"[0-9a-f]{64}")
+
 (defn- ^{:stratum 0} failed
   [code message-key params]
   (result/err code (messages/t message-key params) params))
@@ -77,11 +81,11 @@
     (when (zero? (:exit r)) (:out r))))
 
 (defn ^{:stratum 0} sidecar-state
-  "`:running` or `:stopped`, as the runtime reports the container named
-   `sidecar` within `timeout-ms`, else nil: a failed `inspect`, an
+  "`:running` or `:stopped`, as the runtime reports `container` (a name or
+   an id) within `timeout-ms`, else nil: a failed `inspect`, an
    interrupted or timed-out one included, reports neither."
-  [descriptor sidecar timeout-ms]
-  (let [r (run-runtime-timed timeout-ms descriptor "inspect" "--format" "{{.State.Running}}" sidecar)]
+  [descriptor container timeout-ms]
+  (let [r (run-runtime-timed timeout-ms descriptor "inspect" "--format" "{{.State.Running}}" container)]
     (when (zero? (:exit r))
       (get {"true" :running "false" :stopped} (str/trim (str (:out r)))))))
 
@@ -206,13 +210,17 @@
   (result/ok {:dir (str dir)}))
 
 (defn ^{:stratum 0} unsafe-program-dir
-  "`:egress/gateway-program-dir-unsafe` for `dir-trust/check-made-dir`'s
-   `status` and `row` on the program directory `dir`."
+  "`:egress/gateway-program-dir-unsafe` for the `status` and `row` that
+   `dir-trust/check-root` gives on the temp root `dir`, or that
+   `dir-trust/check-made-dir` gives on the program directory `dir`."
   [status row dir]
-  (let [[message-key params] (if (= :unchecked status)
-                               [:gateway/program-dir-unchecked {:dir (str dir)}]
-                               [:gateway/program-dir-unsafe
-                                {:path (:path row) :uid (:uid row) :mode (format "%o" (bit-and (:mode row) 07777))}])]
+  (let [row-params           (when row
+                               {:path (:path row) :uid (:uid row) :mode (format "%o" (bit-and (:mode row) 07777))})
+        [message-key params] (case status
+                               :unchecked   [:gateway/program-dir-unchecked {:dir (str dir)}]
+                               :no-uid      [:gateway/program-dir-no-uid {:program dir-trust/id-program}]
+                               :not-own-dir [:gateway/program-dir-not-own row-params]
+                               [:gateway/program-dir-unsafe row-params])]
     (result/err :egress/gateway-program-dir-unsafe (messages/t message-key params) params)))
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -224,28 +232,38 @@
    is secret, and the sidecar's user reads it, so it is readable by all.
    Ok `{:dir path}`, the directory's real path, or
    `:egress/gateway-program-missing` naming the first file not on the
-   classpath, before any directory exists. The JDK creates the directory
-   owner-only, in `temp-root`. Before any file is written, `dir-trust/check-made-dir`
-   checks it and each directory above its real path; when a user other
-   than this one and root can change one of them, or the file system
-   gives no owner and mode to check, the directory is deleted and the
-   result is `:egress/gateway-program-dir-unsafe`. A throw while it is
-   checked or filled removes it and propagates (`cleanup/after-failure!`).
-   The directory's name starts with `program-dir-prefix` of `attempt`."
+   classpath, before any directory exists. `dir-trust/check-root` first
+   checks `temp-root`'s real path and each directory above it; when a user
+   other than this one and root can change one of them, the file system
+   gives no owner and mode to check, or this process's uid cannot be read,
+   the result is `:egress/gateway-program-dir-unsafe` and no directory is
+   made. Otherwise the JDK creates the directory owner-only in that real
+   path, and before any file is written `dir-trust/check-made-dir` checks
+   it without following a link; when it is not a directory that this
+   process's user owns and alone can write, it is deleted and the result
+   is the same refusal; a delete that fails (`remove-program-dir!`) is
+   under its `:cleanup`, and the attempt and directory under its
+   `:release-record` (`with-cleanup`). A throw while it is checked or
+   filled removes it and propagates (`cleanup/after-failure!`). The
+   directory's name starts with `program-dir-prefix` of `attempt`."
   [files config attempt]
   (if-let [missing (first (remove io/resource files))]
     (failed :egress/gateway-program-missing :gateway/program-missing {:file missing})
-    (let [made    (Files/createTempDirectory (.toPath (io/file (temp-root))) (program-dir-prefix attempt)
-                                             (make-array FileAttribute 0))
-          remove! (partial session-files/delete-tree! (str made))]
-      (try+
-        (let [{:keys [status real row]} (dir-trust/check-made-dir made)]
-          (if (= :trusted status)
-            (fill-program! (.toFile ^Path real) files config)
-            (do (remove!)
-                (unsafe-program-dir status row made))))
-        (catch Object _
-          (cleanup/after-failure! (:throwable &throw-context) remove!))))))
+    (let [root (dir-trust/check-root (.toPath (io/file (temp-root))))]
+      (if-not (= :trusted (:status root))
+        (unsafe-program-dir (:status root) (:row root) (temp-root))
+        (let [made    (Files/createTempDirectory ^Path (:real root) (program-dir-prefix attempt)
+                                                 (make-array FileAttribute 0))
+              remove! (partial session-files/delete-tree! (str made))]
+          (try+
+            (let [{:keys [status row]} (dir-trust/check-made-dir made (:uid root))]
+              (if (= :trusted status)
+                (fill-program! (.toFile made) files config)
+                (with-cleanup (unsafe-program-dir status row made)
+                  (remove-program-dir! (str made))
+                  {:attempt attempt :program-dir (str made)})))
+            (catch Object _
+              (cleanup/after-failure! (:throwable &throw-context) remove!))))))))
 
 (defn ^{:stratum 1} run-step
   "Runs runtime `args` for step `message-key` of the sidecar's start: ok,
@@ -257,24 +275,41 @@
       (result/ok {})
       (failed :egress/gateway-start-failed message-key (assoc params :err (str/trim (str (:err r))))))))
 
+(defn ^{:stratum 1} run-sidecar!
+  "Runs the sidecar's `run` argv: ok `{:sidecar/id id}`, the full container id the
+   runtime printed, else `:egress/gateway-start-failed`, with the runtime's
+   stderr, or saying it printed no full id. The delivery and the ready wait
+   name the container by this id."
+  [descriptor sidecar argv]
+  (let [r  (run-runtime-process-timed default-release-timeout-ms descriptor argv)
+        id (str/trim (str (:out r)))]
+    (cond
+      (not (zero? (:exit r)))
+      (failed :egress/gateway-start-failed :gateway/run-failed {:sidecar sidecar :err (str/trim (str (:err r)))})
+
+      (re-matches container-id-pattern id) (result/ok {:sidecar/id id})
+
+      :else (failed :egress/gateway-start-failed :gateway/run-no-id {:sidecar sidecar}))))
+
 (def ^{:stratum 1} system-clock
   "The JVM's nanosecond clock and a sleep, the time `await-ready!` reads."
   {:clock/now-ns system-now-ns
    :clock/pause! system-pause!})
 
 (defn ^{:stratum 1} await-ready!
-  "Ok once the sidecar's stdout holds the gateway's ready line and the
-   runtime, asked after that read, reports the sidecar running, else
+  "Ok once the stdout of the sidecar's container `id` holds the gateway's
+   ready line and the runtime, asked after that read, reports that
+   container running, else
    `:egress/gateway-start-failed` at once when it reports the sidecar
    stopped, ready line or not, or once `timeout-ms` has passed on `clock`
    (`system-clock`'s keys). A failed state read accepts nothing and the
    wait goes on. Each read of the logs or the state is bounded by the time
    left, so the wait ends within `timeout-ms` and counts no read that
-   ended after it."
-  [descriptor sidecar timeout-ms {:clock/keys [now-ns pause!]}]
+   ended after it. A failure names the sidecar, `sidecar`."
+  [descriptor sidecar id timeout-ms {:clock/keys [now-ns pause!]}]
   (let [deadline (+ (now-ns) (* timeout-ms 1000000))
         left     #(quot (- deadline (now-ns)) 1000000)
-        within   (fn [read] (let [ms (left)] (when (pos? ms) (read descriptor sidecar ms))))]
+        within   (fn [read] (let [ms (left)] (when (pos? ms) (read descriptor id ms))))]
     (loop []
       (let [out   (within sidecar-out)
             state (within sidecar-state)]
@@ -337,9 +372,11 @@
    the :topology (`gateway-topology/topology`'s data), the :resolved
    gateway (`gateway/resolve-gateway`'s data), the run's :token, the
    gateway's :program-files, and :image-wait-ms, the longest the image
-   build may hold the acquisition (`gateway-image/ensure-image!`). The
+   build may hold the acquisition (`gateway-image/ensure-image!`); a build
+   it starts runs at most the resolved gateway's :build-timeout-ms. The
    image, the program directory and the gate come first, before any
-   network or container exists.
+   network or container exists. The secret's delivery and the ready wait
+   name the sidecar by the id its `run` printed (`run-sidecar!`).
 
    Ok: the record `release!` takes, with the :capsule-attach networks the
    capsule joins after `run`. On a failure, what this call created is
@@ -354,7 +391,7 @@
    set, is still removed."
   [descriptor {:keys [attempt container-name topology resolved token program-files image-wait-ms] :as launch}]
   (let [sidecar (gateway/sidecar-name-for container-name)
-        image   (gateway-image/ensure-image! descriptor image-wait-ms)
+        image   (gateway-image/ensure-image! descriptor image-wait-ms (:build-timeout-ms resolved))
         id      (get-in image [:data :image])
         staged  (when id (stage-program! program-files (gateway/gateway-config resolved) attempt))
         dir     (get-in staged [:data :dir])
@@ -377,14 +414,18 @@
           (with-cleanup gate (remove-program-dir! dir) record)
           (let [steps   (concat
                          (for [{:keys [name bridge create]} (:networks topology)]
-                           #(network/create-network! descriptor name bridge attempt create))
-                         [#(run-step descriptor :gateway/run-failed {:sidecar sidecar} argv)
-                          #(run-step descriptor :gateway/delivery-failed {:sidecar sidecar}
-                                     (gateway/deliver-args sidecar)
-                                     :stdin-bytes (gateway/secret-bytes resolved token))
-                          #(await-ready! descriptor sidecar ready-timeout-ms system-clock)])
+                           (fn [_] (network/create-network! descriptor name bridge attempt create)))
+                         [(fn [_] (run-sidecar! descriptor sidecar argv))
+                          (fn [container] (run-step descriptor :gateway/delivery-failed {:sidecar sidecar}
+                                                    (gateway/deliver-args container)
+                                                    :stdin-bytes (gateway/secret-bytes resolved token)))
+                          (fn [container] (await-ready! descriptor sidecar container ready-timeout-ms system-clock))])
+                ;; Each step gets the :sidecar/id the run step returned, nil before it.
                 started (try+
-                          (reduce (fn [_ step] (let [r (step)] (if (result/ok? r) r (reduced r)))) nil steps)
+                          (reduce (fn [done step]
+                                    (let [r (step (get-in done [:data :sidecar/id]))]
+                                      (if (result/ok? r) (result/ok (merge (:data r) (:data done))) (reduced r))))
+                                  (result/ok {}) steps)
                           (catch Object _
                             (let [t (:throwable &throw-context)]
                               (cleanup/after-failure!

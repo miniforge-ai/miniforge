@@ -214,7 +214,9 @@
    Carries the run's `:dag/test-run-slots` the same way, so every task's
    verify phase draws from the one limit on concurrent test runs, and its
    `:execution/time-limit` as `:run-time-limit`, so every task's run stops
-   at the parent's deadline.
+   at the parent's deadline: a task's workflow (`task-sub-workflow`) sets
+   no limit of its own, and the run's --max-time is not passed, so the
+   task's run takes that deadline (`runner-time-limit/with-run-time-limit`).
 
    Carries the run's `:policy-packs` when it has the key, empty or not: the
    run can skip its own verify and review because the tasks' gates ran, so
@@ -308,8 +310,8 @@
        (assoc :event-stream (get-in context [:execution/opts :event-stream]))
        (:control-state context) (assoc :control-state (:control-state context))
        (:dag/test-run-slots context) (assoc :dag/test-run-slots (:dag/test-run-slots context))
-       ;; The task's run inherits the parent's deadline (N11 §2.2), so it
-       ;; and any capsule it acquires stop no later than the parent.
+       ;; The task's run takes the parent's deadline (N11 §2.2), so it
+       ;; and any capsule it acquires stop at it.
        (:execution/time-limit context) (assoc :run-time-limit (:execution/time-limit context))
        (contains? context :policy-packs) (assoc :policy-packs (:policy-packs context))
        ;; Without it the task's worktree is cut from the process's working directory.

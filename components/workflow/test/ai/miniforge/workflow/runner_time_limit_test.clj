@@ -159,6 +159,19 @@
       (try+ (preparation/acquire-environment workflow {} {:execution-mode :governed})
             (catch map? thrown thrown)))))
 
+(deftest ^{:stratum 1} test-the-longest-limit-is-the-latest-deadline-a-long-holds
+  (let [longest (time-limit/longest-limit-seconds start-ms)]
+    (testing "given the longest limit → its deadline fits in a long, and one a second later would not"
+      (is (<= (+' start-ms (*' 1000 longest)) Long/MAX_VALUE))
+      (is (> (+' start-ms (*' 1000 (inc longest))) Long/MAX_VALUE)))
+    (testing "given the longest limit computed again 5 s later → the latest deadline a long
+              holds, with no overflow"
+      (is (= Long/MAX_VALUE
+             (get-in (time-limit/with-run-time-limit {:workflow/id :test}
+                       {:execution-mode :governed :max-time-seconds longest}
+                       (+ start-ms 5000))
+                     [:run-time-limit :deadline-ms]))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-a-governed-run-takes-its-workflow-limit-else-the-runner-default
@@ -181,6 +194,42 @@
     (is (= {:execution-mode :local}
            (time-limit/with-run-time-limit configured-workflow {:execution-mode :local} start-ms)))
     (is (= {} (time-limit/with-run-time-limit configured-workflow {} start-ms)))))
+
+(deftest ^{:stratum 2} test-a-governed-runs-max-time-takes-the-place-of-its-workflows-limit
+  (testing "given :max-time-seconds (mf run --max-time) and a workflow limit → the flag's"
+    (is (= {:time-limit-ms 5400000 :deadline-ms (+ start-ms 5400000)}
+           (:run-time-limit (time-limit/with-run-time-limit
+                              configured-workflow {:execution-mode :governed :max-time-seconds 5400} start-ms)))))
+  (testing "given a 12-hour flag, its limit computed again a second later as the runner does →
+            still 12 hours from the first, not the 6-hour default, and still 12 hours long"
+    (let [twelve-hours (* 12 60 60)
+          first-limit  (time-limit/with-run-time-limit {:workflow/id :test}
+                         {:execution-mode :governed :max-time-seconds twelve-hours}
+                         start-ms)]
+      (is (= {:time-limit-ms (* 1000 twelve-hours) :deadline-ms (+ start-ms (* 1000 twelve-hours))}
+             (:run-time-limit (time-limit/with-run-time-limit {:workflow/id :test} first-limit
+                                (+ start-ms 1000)))))))
+  (testing "given a local run → the flag sets no limit"
+    (is (not (contains? (time-limit/with-run-time-limit
+                          configured-workflow {:execution-mode :local :max-time-seconds 5400} start-ms)
+                        :run-time-limit))))
+  (testing "given a deadline already in opts and a flag that ends 30 s before it → the flag's"
+    (is (= {:time-limit-ms 30000 :deadline-ms (+ start-ms 30000)}
+           (:run-time-limit (time-limit/with-run-time-limit
+                              {:workflow/id :test}
+                              {:execution-mode :governed :max-time-seconds 30 :run-time-limit run-limit}
+                              start-ms))))))
+
+(deftest ^{:stratum 2} test-a-runs-limit-computed-again-is-the-first
+  (doseq [[setup workflow opts] [["--max-time" configured-workflow {:execution-mode :governed :max-time-seconds 5400}]
+                                 ["a workflow limit" configured-workflow {:execution-mode :governed}]
+                                 ["neither" {:workflow/id :test} {:execution-mode :governed}]]]
+    (testing (str "given " setup ", the limit computed again a second later, as the runner
+                   does after the CLI → the CLI's limit")
+      (let [first-opts (time-limit/with-run-time-limit workflow opts start-ms)]
+        (is (some? (:run-time-limit first-opts)))
+        (is (= (:run-time-limit first-opts)
+               (:run-time-limit (time-limit/with-run-time-limit workflow first-opts (+ start-ms 1000)))))))))
 
 (deftest ^{:stratum 2} test-a-run-limit-expires-at-its-deadline
   (is (false? (time-limit/expired? nil start-ms)) "no limit never expires")

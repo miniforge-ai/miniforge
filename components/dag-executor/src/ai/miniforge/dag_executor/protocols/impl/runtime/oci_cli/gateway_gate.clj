@@ -146,7 +146,9 @@
                            (every? limit? limit-flags)))
                  (conj :gateway-gate/hardening)
 
+                 ;; `--mount` takes comma-separated fields the gate does not read, so any `--mount` refuses.
                  (not (and (= [(str program-dir ":" mount-path ":ro")] (values parsed #{"-v" "--volume" "--mount"}))
+                           (empty? (values parsed #{"--mount"}))
                            (= [(str secret-dir ":" (registry/flag kind :private-tmpfs-options))]
                               (values parsed #{"--tmpfs"}))
                            (exact? :no-runtime-tmpfs)))
