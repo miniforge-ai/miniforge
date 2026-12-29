@@ -27,6 +27,7 @@
    [ai.miniforge.etl.runs :as runs]
    [ai.miniforge.pipeline-plan.interface :as plan]
    [ai.miniforge.pipeline-run-store.interface :as run-store]
+   [ai.miniforge.pipeline-runner.interface :as pr-run]
    [ai.miniforge.schema.interface :as schema]
    [clojure.java.io :as io]
    [clojure.string :as str]
@@ -84,6 +85,14 @@
   "The result of a pipeline run that completed."
   {:success?     true
    :pipeline-run {:pipeline-run/status :completed}})
+
+(defn- ^{:stratum 0} keep-all [records _config] records)
+
+(defn- ^{:stratum 0} keep-none [_records _config] [])
+
+(def ^{:stratum 0} ^:private made-by-another
+  "A function that another function made, which no later process knows."
+  (constantly []))
 
 (defn- ^{:stratum 0} own [plan context]
   (runs/own! (str (io/file fx/*dir* "pipeline.edn")) plan context))
@@ -209,6 +218,23 @@
       (is (= died (execution-id resumed))))
     (run-store/release-run! (:owned resumed))))
 
+(deftest ^{:stratum 2} test-only-the-functions-that-began-a-run-resume-it
+  (let [plan    (admitted archive)
+        began   {:transforms (assoc pr-run/built-in-transforms :keep keep-all)}
+        unnamed {:transforms {:keep made-by-another}}
+        _       (died-after plan began 1)
+        other   (own plan {:runs/unfinished :resume :transforms {:keep keep-none}})
+        resumed (own plan (assoc began :runs/unfinished :resume))
+        _       (run-store/release-run! (:owned resumed))
+        _       (died-after plan (assoc unnamed :runs/unfinished :replace) 1)
+        again   (own plan (assoc unnamed :runs/unfinished :resume))]
+    (testing "given another function under the same keyword → refused"
+      (is (= :store/implementation-changed (reason other))))
+    (testing "given the functions that began the run, the runner's built-in ones among them → resumed"
+      (is (schema/succeeded? resumed) (pr-str (:error resumed))))
+    (testing "given a run begun with a function that another function made → refused, even with that function"
+      (is (= :store/implementation-changed (reason again))))))
+
 (deftest ^{:stratum 2} test-a-process-without-a-pin-resumes-no-run
   (with-redefs [code-pin/loaded no-code]
     (let [plan     (admitted archive)
@@ -293,6 +319,7 @@
         owned        (owned-after plan {} 1)
         failed       (assoc (schema/failure :pipeline-run run-error) :pipeline-run (:pipeline-run completed))
         unrecorded   (runs/end! owned completed)
+        marked-over  (runs/end! owned (assoc completed :run/unfinished? false))
         both         (runs/end! owned failed)
         not-recorded (msg/t :run/end-not-recorded)
         both-errors  (msg/t :run/failed-end-not-recorded {:error run-error})]
@@ -300,6 +327,8 @@
       (is (= [false true (:pipeline-run completed)] ((juxt :success? :run/unfinished? :pipeline-run) unrecorded)))
       (is (= [not-recorded :state/run-unfinished] [(:error unrecorded) (reason unrecorded)]))
       (is (= :running (status-in-store plan))))
+    (testing "given a result that says the run is over → marked unfinished all the same"
+      (is (true? (:run/unfinished? marked-over))))
     (testing "given a run that had failed → its own error stays in the message, and the anomaly is the store's refusal"
       (is (= [both-errors :state/run-unfinished] [(:error both) (reason both)]))
       (is (str/includes? (:error both) run-error)))

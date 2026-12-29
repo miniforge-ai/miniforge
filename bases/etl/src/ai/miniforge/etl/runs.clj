@@ -54,10 +54,11 @@
 
 (defn- ^{:stratum 0} pinned
   "What the store takes to begin or resume a run of `plan`: the plan, and an
-   implementation that names this `code` and the earlier run it goes on
-   from, `recovers`, when it has one."
-  [plan code recovers]
-  (let [implementation (cond-> {:code/hash code} recovers (assoc :run/recovers recovers))]
+   implementation that names this `code`, the `functions` the run registers
+   and the earlier run it goes on from, `recovers`, when it has one."
+  [plan code functions recovers]
+  (let [named          {:code/pin code :run/functions functions}
+        implementation (cond-> named recovers (assoc :run/recovers recovers))]
     {:plan           plan
      :implementation implementation}))
 
@@ -81,7 +82,7 @@
   (let [own    (:error result)
         error  (msg/t (if own :run/failed-end-not-recorded :run/end-not-recorded) {:error own})
         failed (schema/failure :pipeline-run error {:anomaly cause :run/unfinished? true})]
-    (merge failed (dissoc result :success? :error :anomaly))))
+    (merge failed (dissoc result :success? :error :anomaly :run/unfinished?))))
 
 (defn- ^{:stratum 0} ended-as [status state]
   (run-store/end-run state {:status status :at (Instant/now)}))
@@ -113,10 +114,10 @@
 (defn- ^{:stratum 1} resumed
   "Own the unfinished run of `plan` in `runs`, to go on with it. It keeps
    the earlier run it goes on from, unless `named` names one."
-  [runs plan code named]
+  [runs plan code functions named]
   (let [found    (run-store/run-state runs (:plan/run-id plan))
         recovers (or named (get-in found [:run/implementation :run/recovers]))]
-    (run-store/resume-run! runs (pinned plan code recovers))))
+    (run-store/resume-run! runs (pinned plan code functions recovers))))
 
 (defn ^{:stratum 1} end!
   "Record in the store that the run of `owned` ended as `result` says, and
@@ -147,16 +148,20 @@
      :outcomes/recover  the id of the earlier run that a new run goes on
                         from. A resumed run keeps the one it has.
 
-   Only the code that began a run may resume it, so that what it stored is
-   not read another way. A process that cannot hash its code resumes none.
-   The caller releases the run when it is done with it."
+   Only the code that began a run may resume it, with the functions that
+   the run registered under :transforms and :spawn-fns, so that what it
+   stored is not read another way; see `code-pin`. A process that cannot
+   hash its code resumes none. The caller releases the run when it is done
+   with it."
   [pipeline-path plan {:runs/keys [unfinished] :outcomes/keys [recover] :as context}]
-  (let [runs    (store pipeline-path context)
-        code    @code-pin/loaded
-        named   (run-name recover)
-        begun   (run-store/start-run! runs (assoc (pinned plan code named) :replace? (= :replace unfinished)))
-        resume? (and (= :resume unfinished) (left-unfinished? begun))
-        owned   (if (and resume? code) (resumed runs plan code named) begun)]
+  (let [runs      (store pipeline-path context)
+        code      @code-pin/loaded
+        functions (code-pin/registered context)
+        named     (run-name recover)
+        pin       (pinned plan code functions named)
+        begun     (run-store/start-run! runs (assoc pin :replace? (= :replace unfinished)))
+        resume?   (and (= :resume unfinished) (left-unfinished? begun))
+        owned     (if (and resume? code) (resumed runs plan code functions named) begun)]
     (cond
       (and resume? (nil? code)) (schema/failure :pipeline-run (msg/t :run/code-unpinned))
       (anomaly/anomaly? owned)  (refusal-failure owned)
