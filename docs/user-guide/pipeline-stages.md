@@ -300,6 +300,10 @@ records whose delivery is unknown.
    from that stage.
 8. Earlier deliveries are found by the stage's name. Do not rename a publish
    stage before you recover a run: it would send every record again.
+9. A stage that writes its whole target replaces what the earlier run
+   delivered there. If its sink fails, or answers without a list of receipts,
+   nothing confirms what the target now holds. The earlier deliveries at that
+   stage then read `:unknown`, and the run fails.
 
 The command refuses to recover a run of another pipeline or of another
 `:pipeline/version`, and one without a file. It also refuses a file whose

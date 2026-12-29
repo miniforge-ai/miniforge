@@ -10,6 +10,7 @@
 
 1. `bases/etl`: reading an earlier run's file, and the option.
 2. `bases/cli`: passing the option on.
+3. `projects/data-foundry`: the integration test of a whole recovery.
 
 ## Overview
 
@@ -37,13 +38,15 @@ Seventh part of #2423. The runner can go on from an earlier run; this lets a per
 
 ## Testing Plan
 
-1. `recover-test`, through `run-pack` on local files:
-   1. One sink takes the records and the second cannot be opened. After a recovery, the first file has each record
-      once and the second has them all. The cursor moves only then.
-   2. An earlier run with its own request key is found again.
-   3. Text that is no id and a run without a file are refused. So is a file that is cut short, holds no run, holds
-      another run or has damaged outcomes. Each of the first five is refused with its own message, and nothing is
-      published.
+1. Through `run-pack` on local files, with the pack of `recover-fixtures`:
+   1. `recover-integration-test`, in `projects/data-foundry/test`. Each of its two tests runs the pack twice, and each
+      took 100 ms or more in one of seven timed runs, so they are integration tests:
+      1. One sink takes the records and the second cannot be opened. After a recovery, the first file has each record
+         once and the second has them all. The cursor moves only then.
+      2. An earlier run with its own request key is found again.
+   2. `recover-test`, in the base: text that is no id and a run without a file are refused. So is a file that is cut
+      short, holds no run, holds another run or has damaged outcomes. Each of the first five is refused with its own
+      message, and nothing is published.
 2. `report-test`: the hint appears when a record can be sent again. It does not when the only open delivery is
    unknown, or when the outcomes were kept in no file.
 3. `etl-run-test`: the CLI passes the option and returns the JVM command's exit status. It passes `false` and `nil` on
