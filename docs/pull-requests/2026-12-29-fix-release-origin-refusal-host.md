@@ -71,9 +71,9 @@ URLs the push uses, so it goes ahead only when origin names one configured URL.
    push, and neither remote moves. A group with another name leaves the push alone. The group rows check the refusal,
    which reads the config whatever git's version, not where git would send the push.
 4. `git-test`, `push-token-check-test` and `withheld-token-env-test`: their git stubs answer the new read with an origin
-   URL and no group. `git-test` and `interrupt-integration-test`: `remote-branch-sha!` stops at a stopped read of the
-   check as at a stopped `get-url`. `branch-rebase-integration-test`: with a group named origin, the read of origin's
-   tip is refused, and the hook does not run.
+   URL and no group. `git-test`, `interrupt-integration-test` and `bounded-git-integration-test`: `remote-branch-sha!`
+   stops at a stopped read of the check as at a stopped `get-url`. `branch-rebase-integration-test`: with a group named
+   origin, the read of origin's tip is refused, and the hook does not run.
 5. Mutants, each caught: group lines ignored; the read naming only the URL key; a stopped read not reported as
    unread; the retry not checked again; the reads dropping `git-args`; a reader not shared within one check; a
    refused first check going on to the retry; a refusal dropping a stopped read's flags; a refusal adding a stop flag
