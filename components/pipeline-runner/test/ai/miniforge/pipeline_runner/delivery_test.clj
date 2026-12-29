@@ -71,6 +71,16 @@
     conn/SinkConnector
     (publish [_ _handle _schema-name _records opts] (answer (:publish/record-ids opts)))))
 
+(defrecord ^{:stratum 0} ModeSink [connection handed]
+  conn/Connector
+  (connect [_ _config _auth] connection)
+  (close [_ _handle] {:connector/status :closed})
+
+  conn/SinkConnector
+  (publish [_ _handle _schema-name _records opts]
+    (reset! handed (:publish/mode opts))
+    (conn/acknowledge-all (:publish/record-ids opts))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} publish-with
@@ -94,6 +104,14 @@
       :pipeline/output-datasets []}
      {:conn/sink (sink connected records answer)}
      {})))
+
+(defn- ^{:stratum 1} mode-handed
+  "The :publish/mode that a publish stage with `config` hands its sink."
+  [config]
+  (let [handed (atom :nothing)
+        stage  (assoc (stage :publish []) :stage/config config)]
+    (runner/execute-stage stage {:conn/sink (->ModeSink connected handed)} {} {:datasets {} :records records})
+    @handed))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -179,3 +197,7 @@
              (map :record/delivery (:publish/deliveries (last (:pipeline-run/stage-runs run))))))))
   (testing "a sink that acknowledged every record → the run completes"
     (is (= :completed (get-in (run-with conn/acknowledge-all) [:pipeline-run :pipeline-run/status])))))
+
+(deftest ^{:stratum 2} test-the-sink-is-handed-the-mode-as-the-stage-has-it
+  (testing "no mode, :overwrite and one written as nil → :append, :overwrite and nil, which the recovery rules read too"
+    (is (= [:append :overwrite nil] (map mode-handed [{} {:publish-mode :overwrite} {:publish-mode nil}])))))

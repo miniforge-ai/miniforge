@@ -79,8 +79,11 @@
   (testing "the stage's mode is :overwrite, or its sink always writes its whole output → it rewrites"
     (is (true? (recovery/rewrites? nil {:stage/config {:publish-mode :overwrite}})))
     (is (true? (recovery/rewrites? whole-output-sink publish))))
-  (testing "another sink, and no :overwrite → it does not"
-    (is (false? (recovery/rewrites? (reify conn/SinkConnector) publish)))))
+  (testing "its mode is written as nil, or is one of the sink's own → it rewrites: only :append is known to add"
+    (is (= [true true] (map #(recovery/rewrites? nil {:stage/config {:publish-mode %}}) [nil :upsert]))))
+  (testing "another sink, and no mode or :append → it does not"
+    (is (false? (recovery/rewrites? (reify conn/SinkConnector) publish)))
+    (is (false? (recovery/rewrites? nil {:stage/config {:publish-mode :append}})))))
 
 (deftest ^{:stratum 2} test-only-open-deliveries-are-due
   (let [kept-a     {:record/id "a" :record/delivery :delivered}

@@ -33,6 +33,11 @@
   [declared]
   (or (:pipeline/publication declared) :require-complete))
 
+(def ^{:stratum 0} adding-mode
+  "The :publish/mode that tells a sink to add to its target. A publish
+   stage hands its sink this one when its config has no :publish-mode."
+  :append)
+
 (defn ^{:stratum 0} enough?
   "Whether a publish stage whose deliveries ended as `counts`, {delivery n},
    did what `policy` asks: it delivered every record or, under
@@ -77,6 +82,12 @@
      :error-message (msg/t :run/nothing-left-to-publish {:name stage-name :count (count rejections)})}))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} sink-mode
+  "What the publish stage with `config` hands its sink as :publish/mode:
+   its :publish-mode as it is written, a nil too, or `adding-mode`."
+  [config]
+  (get config :publish-mode adding-mode))
 
 (defn- ^{:stratum 1} left-out?
   "Whether a rule rejected the record, no stage finished with it, or some
