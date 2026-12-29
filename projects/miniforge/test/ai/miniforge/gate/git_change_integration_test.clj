@@ -23,11 +23,13 @@
    name holds a carriage return. A file read that tells a path shown not to
    be a regular file from one whose lookup fails, on the host and through a
    capsule's exec, and the gate's verdict on each, and on a change that
-   only deletes a producer."
+   only deletes a producer. The syntax gate's verdict on a changed file
+   that links to a file that is not there."
   (:require [ai.miniforge.gate.git-change :as git-change]
             [ai.miniforge.gate.git-change-watch :as watch]
             [ai.miniforge.gate.git-fixtures :refer [capsule-ctx head-of temp-git-repo]]
             [ai.miniforge.gate.registry :as registry]
+            [ai.miniforge.gate.syntax]
             [ai.miniforge.gate.stale-references.check :as check]
             [ai.miniforge.gate.stale-references.repo :as repo]
             [babashka.fs :as fs]
@@ -136,3 +138,13 @@
         (spit (str (fs/path dir "src/added.clj")) "(ns added)\n(defn f [] 1)\n")
         (is (= {:passed? true} ((:check (registry/get-gate :stale-references)) {} {:execution/worktree-path dir})))
         (finally (fs/delete-tree dir))))))
+
+(deftest ^{:stratum 0} test-a-changed-file-that-links-to-no-file-denies-syntax-as-unfinished
+  (let [dir (temp-git-repo {"src/a.clj" "(ns a)\n"})]
+    (try
+      (fs/create-sym-link (fs/path dir "src/link.clj") (fs/path dir "src/missing.clj"))
+      (testing "given a changed file that links to a file that is not there → denied with the unfinished error, marked unfinished, on the host and in a capsule"
+        (doseq [ctx [{:execution/worktree-path dir} (capsule-ctx dir)]]
+          (let [r ((:check (registry/get-gate :syntax)) {} ctx)]
+            (is (= [[:syntax-git-unfinished true]] (mapv (juxt :type (comp string? :check/unfinished)) (:errors r)))))))
+      (finally (fs/delete-tree dir)))))
