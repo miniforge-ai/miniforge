@@ -100,10 +100,10 @@
 (defn- ^{:stratum 1} by-stage-id
   "Re-key a persisted cursor map onto this run's stage ids.
 
-   The store keys by [stage-name schema-name] because that survives
-   between runs; `pipeline-runner` resolves a cursor by the `:stage/id`
-   it scheduled, which is minted fresh each run. Translating here keeps
-   each identity on its own side.
+   The store keys by [stage-name schema-name] because that is the same
+   under every request key; `pipeline-runner` resolves a cursor by the
+   `:stage/id` it scheduled, which derives from the key the plan was
+   admitted under. Translating here keeps each identity on its own side.
 
    An entry transfers only when its schema name matches the one this
    run will extract the stage under. Repointing a stage at a different
