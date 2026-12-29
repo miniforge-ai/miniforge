@@ -37,6 +37,7 @@
    [ai.miniforge.release-executor.pr-lookup :as pr-lookup]
    [ai.miniforge.release-executor.result :as result]
    [ai.miniforge.release-executor.sandbox.commands :as commands]
+   [ai.miniforge.release-executor.sandbox.gh :as gh]
    [ai.miniforge.release-executor.timeouts-config :as timeouts-config]
    [ai.miniforge.redaction.interface :as redaction]
    [clojure.string :as str]))
@@ -230,19 +231,25 @@
              result))))))
 
 (defn- ^{:stratum 0} look-up-head
-  "pr-lookup/head-from-lookups for `head-branch`, else for the branch
-   checked out in the sandbox. The git reads take `exec-opts` without its
-   :env, so they run where gh will run and without the token. Each reads
-   config, which a FIFO can hold with no end, so it stops at the deadline
-   for a config listing, or at a shorter :timeout-ms the caller sets."
+  "The PR head for `head-branch`. Outside the workspace
+   (:gh/outside-workspace?) it is `head-branch` in the repository gh
+   names, and the workspace is not read. Else pr-lookup/head-from-lookups
+   for `head-branch`, or for the branch checked out in the sandbox, named
+   with the owner of origin's push URLs. The git reads take `exec-opts`
+   without its :env and the gh keys, so they run in the workspace and
+   without the token. Each reads config, which a FIFO can hold with no
+   end, so it stops at the deadline for a config listing, or at a shorter
+   :timeout-ms the caller sets."
   [executor env-id head-branch exec-opts]
-  (let [limit (get timeouts-config/timeouts :release-executor/config-list-timeout-ms)
-        opts  (-> (dissoc exec-opts :env)
-                  (update :timeout-ms #(if (and % (pos? %)) (min % limit) limit)))]
-    (pr-lookup/head-from-lookups (if head-branch
-                                   (result/shell-success {:output head-branch})
-                                   (commands/exec! executor env-id pr-lookup/branch-argv opts))
-                                 (commands/exec! executor env-id pr-lookup/push-url-argv opts))))
+  (if (:gh/outside-workspace? exec-opts)
+    {:branch head-branch :head head-branch}
+    (let [limit (get timeouts-config/timeouts :release-executor/config-list-timeout-ms)
+          opts  (-> (dissoc exec-opts :env :gh/outside-workspace? :gh/repository)
+                    (update :timeout-ms #(if (and % (pos? %)) (min % limit) limit)))]
+      (pr-lookup/head-from-lookups (if head-branch
+                                     (result/shell-success {:output head-branch})
+                                     (commands/exec! executor env-id pr-lookup/branch-argv opts))
+                                   (commands/exec! executor env-id pr-lookup/push-url-argv opts)))))
 
 (defn ^{:stratum 0} diff-stats-range
   "Get diff stats for the changes this branch introduced since branching
@@ -278,23 +285,28 @@
 
 (defn ^{:stratum 1} find-pr!
   "Look up the PR `branch` already has, in any state, via gh in the sandbox
-   (see pr-lookup). Only a PR from the repository origin pushes to counts
-   (`look-up-head`): another fork's PR from a branch of the same name is
-   not this release's. Optional exec-opts supports :env for GH_TOKEN.
+   (see pr-lookup), against the repository (`gh/run-against-repository`).
+   Only a PR from the repository origin pushes to counts (`look-up-head`):
+   another fork's PR from a branch of the same name is not this release's.
+   Outside the workspace that is the repository gh names. Optional
+   exec-opts supports :env for GH_TOKEN and the gh keys.
    Returns {:success? true :pr pr-or-nil}, or the failed command's result.
    A stopped lookup of the head is that result, and gh does not run."
   [executor env-id branch exec-opts]
   (or (commands/validate-safe-branch-name branch)
       (let [{:keys [stopped repository]} (look-up-head executor env-id branch exec-opts)]
         (or stopped
-            (let [r (commands/exec! executor env-id (pr-lookup/lookup-argv branch) exec-opts)]
+            (let [r (gh/run-against-repository #(commands/exec! executor env-id %1 %2)
+                                               (pr-lookup/lookup-argv branch) exec-opts)]
               (if (result/succeeded? r)
                 (result/shell-success {:pr (pr-lookup/parse-lookup repository (:output r))})
                 r))))))
 
 (defn ^{:stratum 1} create-pr!
   "Create a pull request using gh CLI inside the sandbox container.
-   Optional exec-opts supports :env for GH_TOKEN injection.
+   Optional exec-opts supports :env for GH_TOKEN injection, and the gh
+   keys: outside the workspace gh runs against the recorded repository
+   (`gh/run-against-repository`).
    Returns {:success? bool :pr-number int :pr-url string :error string}.
 
    Two robustness guarantees beyond the bare gh call:
@@ -304,20 +316,25 @@
    - A branch that already has an open PR (retry/resume) reuses that PR
      rather than opening a duplicate.
 
-   The head is the branch checked out in the sandbox, named as origin's
-   (`pr-lookup/head-ref`) and passed as `--head`: gh's own head detection
-   can miss a pushed branch when the checkout has a second remote for the
-   same repository. A detached HEAD leaves the head to gh. An interrupted
-   or timed-out lookup, or an unsafe branch name, returns a failure
-   without running gh.
+   The head is `:head-branch`, or the branch checked out in the sandbox,
+   named as origin's (`pr-lookup/head-ref`) and passed as `--head`: gh's
+   own head detection can miss a pushed branch when the checkout has a
+   second remote for the same repository. A detached HEAD leaves the head
+   to gh. Outside the workspace the head is `:head-branch` in the
+   repository gh names, and a call without one fails before gh runs
+   (:pr/head-branch-required). An interrupted or timed-out lookup, or an
+   unsafe branch name, returns a failure without running gh.
 
    Title and body are LLM-written and may quote a credential the agent saw;
    secrets in them are replaced with the redaction marker before gh runs."
   ([executor env-id pr-opts] (create-pr! executor env-id pr-opts {}))
-  ([executor env-id {:keys [title body base-branch]} exec-opts]
+  ([executor env-id {:keys [title body base-branch head-branch]} exec-opts]
    (let [base (or base-branch "main")]
      (or (commands/validate-safe-branch-name base)
-         (let [{:keys [stopped branch head]} (look-up-head executor env-id nil exec-opts)]
+         (some-> head-branch commands/validate-safe-branch-name)
+         (when (and (:gh/outside-workspace? exec-opts) (nil? head-branch))
+           (result/shell-failure (msg/t :pr/head-branch-required) {:pr-url nil :pr-number nil}))
+         (let [{:keys [stopped branch head repository]} (look-up-head executor env-id head-branch exec-opts)]
            (or stopped
                (some-> branch commands/validate-safe-branch-name)
                (let [escaped-title (str/replace (redaction/redact title) "'" "'\\''")
@@ -327,7 +344,7 @@
                               " --body '" escaped-body "'"
                               " --base " base
                               (when head (str " --head " head)))
-                     r (commands/exec! executor env-id cmd exec-opts)]
+                     r (gh/run-against-repository #(commands/exec! executor env-id %1 %2) cmd exec-opts)]
                  (cond
                    (result/succeeded? r)
                    (if-let [pr (commands/parse-pr-ref (:output r ""))]
@@ -337,7 +354,9 @@
                                            {:pr-url nil :pr-number nil}))
 
                    (commands/pr-already-exists? (:error r))
-                   (commands/reuse-existing-pr! executor env-id exec-opts (:error r))
+                   (commands/reuse-existing-pr! executor env-id exec-opts
+                                                {:head-branch head-branch :head head
+                                                 :repository repository :base base})
 
                    :else
                    (result/shell-failure (:error r) (merge {:pr-url nil :pr-number nil}

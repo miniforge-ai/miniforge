@@ -134,6 +134,11 @@
                       (workspace/resolve-execution-workdir ctx "release"))
    :executor (get-in ctx [:execution/executor])
    :environment-id (get-in ctx [:execution/environment-id])
+   ;; Where release's gh commands run in the sandbox: outside the
+   ;; workspace, against the repository the executor recorded at acquire,
+   ;; when its environment metadata says so (release-executor sandbox.gh).
+   :gh/outside-workspace? (get-in ctx [:execution/environment-metadata :gh/outside-workspace?])
+   :gh/repository (get-in ctx [:execution/environment-metadata :repository])
    :logger (or (get-in ctx [:execution/logger]) logger)
    :artifact-store (get-in ctx [:execution/artifact-store])
    :event-stream (:event-stream ctx)

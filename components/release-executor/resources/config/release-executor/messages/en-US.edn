@@ -40,6 +40,11 @@
   :pr/unresolved "Whether a PR was opened for branch {branch} is unknown and GitHub could not confirm it: {detail}"
   :pr/recorded-not-found "A PR for branch {branch} is recorded as opened, but GitHub lists none"
 
+  ;; gh run outside the sandbox workspace (sandbox/gh.clj, sandbox/temp_dir.clj)
+  :gh/repository-unknown "The sandbox has no recorded repository name for gh to use, so the gh command did not run"
+  :gh/temp-dir-unusable "Could not make a directory for the gh command in the sandbox, so it did not run: {detail}"
+  :pr/head-branch-required "A PR opened outside the sandbox workspace needs the release branch's name, and none was given"
+
   ;; release branch
   :branch/diverged "Release branch {branch} already exists and does not contain HEAD; not reusing it"
 

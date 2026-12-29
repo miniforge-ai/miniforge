@@ -164,6 +164,23 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
+(defn ^{:stratum 2} open-pr-lookup
+  "The gh command that finds the PR already open, `:pick`, which takes its
+   URL from the output, and the messages for a PR it does not find. With a
+   `head-branch`, named `head` to gh, that is the one from it in
+   `repository` into `base` (`open-argv`), else the current branch's. The
+   host and sandbox backends both reuse a PR through it."
+  [{:keys [head-branch repository base]}]
+  (if head-branch
+    {:argv       (open-argv head-branch base)
+     :pick       (partial open-url repository)
+     :unresolved :pr/named-unresolved
+     :none       :pr/named-not-listed}
+    {:argv       ["gh" "pr" "view" "--json" "url" "--jq" ".url"]
+     :pick       identity
+     :unresolved :pr/reuse-unresolved
+     :none       :pr/reuse-no-url}))
+
 (defn ^{:stratum 2} head-from-lookups
   "The PR head from create-pr!'s two git lookups, the shell-results of
    `branch-argv` and `push-url-argv`. {:stopped r} when either was

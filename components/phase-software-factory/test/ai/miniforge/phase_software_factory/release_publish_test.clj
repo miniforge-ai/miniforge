@@ -52,6 +52,22 @@
       (is (false? (create-pr? {} {:create-pr? false})))
       (is (true? (create-pr? {} {}))))))
 
+(deftest ^{:stratum 0} test-the-publish-context-says-where-gh-runs
+  (let [context (fn [metadata]
+                  (release-publish/build-publish-context
+                   (cond-> {:execution/id "run" :execution/opts {:github-token "t"}}
+                     metadata (assoc :execution/environment-metadata metadata))
+                   {:worktree-path "/wt"} nil))]
+    (testing "given environment metadata outside the workspace → the context carries the flag and
+              the recorded repository"
+      (let [repository "github.com/o/r"]
+        (is (= {:gh/outside-workspace? true :gh/repository repository}
+               (select-keys (context {:gh/outside-workspace? true :repository repository})
+                            [:gh/outside-workspace? :gh/repository])))))
+    (testing "given no environment metadata → neither is set"
+      (is (nil? (:gh/outside-workspace? (context nil))))
+      (is (nil? (:gh/repository (context nil)))))))
+
 (deftest ^{:stratum 0} publish-requires-the-pr-it-was-asked-for-test
   (let [publish (fn [create-pr? exec-result]
                   (with-redefs [release-executor/publish-release (constantly exec-result)]
