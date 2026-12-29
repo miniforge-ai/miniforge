@@ -623,9 +623,10 @@ the container's configuration, which `inspect` prints, so §2.2 item 2's env fil
 3. The gateway waits up to the declaration's `:secret-wait-ms` for that file, reads it, deletes it, and only
    then binds its listener. Without the file by then, it exits.
 4. The sidecar's env is the image's `ENV` only. It inherits nothing from the miniforge process (§2.2 item 1).
-   Its non-secret configuration (upstream, routes, headers, port, `:drain-ms`) reaches it as a read-only mounted
-   EDN file. The executor takes `:drain-ms` from the declaration; the gateway has no value of its own and does not
-   start without a positive one.
+   Its non-secret configuration (upstream, routes, headers, port, `:drain-ms`, `:lifetime-ms`) reaches it as a
+   read-only mounted EDN file. The executor takes `:drain-ms` from the declaration and `:lifetime-ms` from the
+   launch's time limit (§5.8.9). The gateway has no value of its own for either, and does not start without a
+   positive whole number for each.
 5. The gateway program is the `model-gateway` component's source files, mounted read-only (§8.3). The executor
    stages them in a new directory it makes owner-only under java.io.tmpdir. Before it makes that directory, it
    checks java.io.tmpdir's real path and each directory above it, the file system's root included: each must be
@@ -798,8 +799,8 @@ A `Basic` envelope is never built, because the gateway sends the value in its ow
 `acquire-environment!` performs these steps in order when the launch carries a gateway credential:
 
 1. Resolve the profile (§5.8.2) and refuse `:none` and `:full`. Check the capabilities the profile needs
-   (§8.1), resolve and check the declaration and the value (§5.8.1), and draw the token. Gate the sidecar's
-   `run` argv (§5.8.4). Nothing exists yet, so a failure here removes nothing.
+   (§8.1), resolve and check the declaration and the value (§5.8.1), take the sidecar's lifetime (below), and
+   draw the token. Gate the sidecar's `run` argv (§5.8.4). Nothing exists yet, so a failure here removes nothing.
 2. Create the profile's networks, each labeled with the ownership id.
 3. Create and start the sidecar on them, labeled with the ownership id. Deliver the value (§5.8.4). Wait until
    the gateway reports ready on stdout and the runtime, asked after that read, reports the sidecar running. A
@@ -823,6 +824,20 @@ gateway's own wait ends before the runtime kills it, and the stop command's time
 It reads the stopped sidecar's stdout (§5.8.10) and then removes it. A capsule whose removal fails does not keep the
 sidecar: release still stops and removes it, since a sidecar kept beside a capsule release could not stop would keep
 that capsule's path to the credential, and release returns the capsule's failure.
+
+The sidecar also ends itself. Its `:lifetime-ms` is the capsule's time limit as step 1 reads it, plus the
+declaration's `:drain-ms`, plus 120 s, the bound release puts on each stop and removal. That limit is the soonest
+of the time left before the run's deadline, the launch's `:time-limit-ms` and the task's timeout (N11 §2.2). A sum
+past the largest signed 64-bit integer is that integer. The gateway counts its lifetime from its ready line. Once
+the lifetime has passed, it writes `{:model-gateway/lifetime-ended true}`, then stops as on the runtime's stop
+signal (§5.8.10) and exits with status 0. When a stop signal comes first, it writes no lifetime line. A release
+after the gateway has exited reads the same lines and removes the sidecar: the runtime's `stop` of an exited
+sidecar succeeds, and its logs keep the lines (measured on Podman 5.8.3). The capsule's limit is read again at
+step 4, and its keep-alive starts after the sidecar's ready line, so the sidecar ends at least the drain time
+plus 120 s after the capsule, less the time from that ready line to the capsule's start and the keep-alive's
+rounding up to a whole second. A launch with no time limit, or one whose limit is not a whole number of
+milliseconds or gives no positive lifetime, fails at step 1 with `:egress/gateway-unbounded`, before anything
+exists.
 
 Each acquisition's names hold its ownership id: the capsule's name carries all 128 bits of the attempt UUID, as
 25 base-36 characters, zero-padded, and the sidecar's and networks' names derive from the capsule's. The
@@ -862,6 +877,8 @@ flight, it exits without that line. The lines are whole only when that line ends
 lines precede it. Without it, release records the marker with reason `:not-drained`; with a count that differs
 from the request lines read, with `:count-mismatch`. A gateway the runtime kills at the end of the grace writes no
 last line either, so its evidence is marked missing, never cut short.
+The end of the gateway's lifetime (§5.8.9) stops it the same way, after its lifetime line. That line, like the
+ready line, is not a request line.
 
 The HTTP decoder refuses some requests before the gateway's handler runs, a method it does not support
 included, so a token-valued method never reaches the handler. Measured: babashka 1.13.231's http-kit answers
@@ -1444,6 +1461,7 @@ Baseline forbids or a host-path PersistentVolume it does not allow. Selection th
 | N11D2.EG.49 | MUST | Record `:evidence/model-gateway-unavailable` with the reason, never an empty `:evidence/model-gateway`, when release cannot read the gateway's lines whole; the reason holds none of the runtime's stderr (§5.8.10). |
 | N11D2.EG.50 | MUST | Remove the capsule before stopping the sidecar; stop it with a grace longer than `:drain-ms` and read its lines only once it has stopped; end the gateway's output with the drained line and its request count, and count the lines whole only when exactly that many precede it, else record `:not-drained` or `:count-mismatch` (§5.8.9, §5.8.10). |
 | N11D2.EG.51 | MUST | Before making the gateway program's directory, check that only uid 0 and the executor's own uid can change java.io.tmpdir's real path or any directory above it, then make the directory in that path; before writing any file, check that the entry made, read without following a link, is a directory that uid owns and alone can write; otherwise, with no POSIX owner and mode to check, or with no uid to read, fail with `:egress/gateway-program-dir-unsafe`, deleting any entry made (§5.8.4). |
+| N11D2.EG.52 | MUST | Fail a gateway launch with no time limit, or one that gives no positive lifetime, with `:egress/gateway-unbounded` before anything exists; give the gateway a lifetime of the capsule's time limit plus `:drain-ms` plus 120 s, at most the largest signed 64-bit integer; once that has passed since its ready line, the gateway writes its lifetime line, stops as on the stop signal and exits with status 0 (§5.8.9). |
 
 ### Test Obligations
 
@@ -1702,6 +1720,13 @@ sender's, apart from the controls' own. Source NAT can hide that sender's addres
 53. With another container that takes the sidecar's name once its `run` returns, the value reaches only the
     container that `run` started, and the delivery, the logs and the state reads name its full id. A `run`
     whose output is not one full container id fails the start.
+54. A launch with no time limit, and one whose limit is not a whole number of milliseconds or gives no positive
+    lifetime, fails with `:egress/gateway-unbounded` before any runtime call. The sidecar's configuration holds
+    the capsule's time limit plus `:drain-ms` plus 120 s, and a sum that would pass the largest signed 64-bit
+    integer holds that integer. A gateway whose lifetime passes with no request in flight exits with status 0
+    by itself, and its output ends with its lifetime line and then its drained line, which give whole evidence.
+    A gateway whose stop began first writes no lifetime line. A configuration without a positive whole
+    `:lifetime-ms` does not start.
 
 ---
 
@@ -1752,7 +1777,8 @@ PR. Paths are under `components/dag-executor/src/ai/miniforge/dag_executor/` unl
 - **Model gateway.** An OCI acquisition whose env-config has the key `:model-gateway/backend`, which no caller sets
   yet, gets a gateway (§5.8.9). `prepare` (`oci_cli/gateway_acquire.clj`) runs before the task image build and the
   session mount: it refuses, a value that is not a backend's keyword included, named by its type only, and an
-  agent backend other than the gateway's (`launch/agent-backend`, which `build-launch-plan` reads too), or gives
+  agent backend other than the gateway's (`launch/agent-backend`, which `build-launch-plan` reads too), and a
+  launch with no time limit or no positive lifetime (`:egress/gateway-unbounded`, `gateway/lifetime-ms`), or gives
   the env-config the gate checks, with a new token. The sidecar starts before the capsule. The gate runs again
   after the start, and the capsule launches from that plan, with the time left then, or not at all once the
   deadline has passed. The capsule, by the id its create returned, joins the networks its own launch's record names
@@ -1773,7 +1799,8 @@ PR. Paths are under `components/dag-executor/src/ai/miniforge/dag_executor/` unl
   CSPRNG bytes as base64url (§5.8.3); `capsule-env` and `sidecar-run-args` build the capsule's gateway env and the
   sidecar's `run` arguments; `secret-bytes` and `deliver-args` deliver the secret on the sidecar's stdin;
   `gateway-config` builds the gateway's config, whose drain time is the declaration's `:drain-ms`, else
-  `default-drain-ms`, 5000 (`drain-ms`); and `ready?` and `evidence` read its stdout. `topology`
+  `default-drain-ms`, 5000 (`drain-ms`), and whose lifetime is the one `lifetime-ms` gives (§5.8.9); and `ready?`
+  and `evidence` read its stdout. `topology`
   (`oci_cli/gateway_topology.clj`) gives the `:standard` profile's gateway
   network, which the sidecar and the capsule join, and refuses `:none` and `:full`; `check-sidecar`
   (`oci_cli/gateway_gate.clj`) checks a sidecar's `run` argv against §5.8.4. Only `gateway_acquire.clj` and tests
@@ -1817,6 +1844,8 @@ PR. Paths are under `components/dag-executor/src/ai/miniforge/dag_executor/` unl
   count equals them (`evidence`); otherwise it records the evidence as unavailable, with `:not-drained` or
   `:count-mismatch`. On the stop signal the gateway program stops accepting, waits up to its config's `:drain-ms` for
   requests in flight, and prints its drained line with the request count (`drain!`, `http/server.clj`, §5.8.10).
+  Once its config's `:lifetime-ms` has passed since its ready line, it prints its lifetime line and exits with
+  status 0, which runs the same drain (`end-lifetime!`, `main.clj`, §5.8.9).
 - **Forge credentials.** `gh-exec-opts`
   (`components/release-executor/src/ai/miniforge/release_executor/core.clj`) puts `GH_TOKEN` in the env of
   each release `gh` exec, and of the in-capsule `git push` and `ls-remote`. The OCI-CLI executor passes the git
