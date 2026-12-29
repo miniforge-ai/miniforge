@@ -29,9 +29,10 @@ and the final totals as they were.
    1. `due` splits a stage's records into those to send and the earlier deliveries that stand. A record is kept
       when it was delivered. It is also kept when its delivery is unknown, unless the stage's config has
       `:publish/repeatable? true`.
-   2. `rewrites?` says whether a stage writes its whole target each time: its `:publish-mode` is `:overwrite`, or
-      its sink has the protocol `WholeOutputSink`, as the pipeline-output connector does. Given only the open
-      records, such a stage would lose the others.
+   2. `rewrites?` says whether a stage writes its whole target each time: its sink is handed another mode than
+      `:append`, or has the protocol `WholeOutputSink`, as the pipeline-output connector does. Given only the open
+      records, such a stage would lose the others. Only `:append` is known to add: the file sink replaces its
+      file for every other mode, also for a `:publish-mode` written as `nil`.
    3. `outcomes-after` joins the outcomes of both runs. An earlier delivery stands wherever this run made none,
       with what the sink said went wrong, and a record the source no longer returns keeps its earlier outcome.
       A stage that writes its whole target replaces its earlier deliveries, and their errors, only when it
@@ -63,13 +64,16 @@ and the final totals as they were.
    2. `unprocessed` counts the records no stage finished with, when the policy asks for every record.
    3. `run-status` counts such a record as left out. A run whose stages all completed has none today; only a
       recovery keeps one, from the run it recovers.
+   4. `sink-mode` is the mode a publish stage hands its sink. The stage and `rewrites?` both read it there, so
+      they cannot differ. The stage hands on what it did before.
 
 ## Testing Plan
 
 1. `recovery-rules-test`, new, calls the rules with outcomes written out in the test:
    1. Of a delivered, a failed and an unknown record, only the failed one is due. The unknown one is due too
       when the stage says a repeat does no harm. A record this run did not read keeps its delivery.
-   2. A stage that overwrites, and a sink with `WholeOutputSink`, are given everything.
+   2. A stage that overwrites, and a sink with `WholeOutputSink`, are given everything. So is a stage whose
+      mode is written as `nil` or is one of the sink's own. A stage with no mode or `:append` is not.
    3. Each of the four refusals of `problem` says why.
    4. A rejection holds for a publish stage after its validate stage, and for a stage the run does not have,
       also when the record has another stage that the run does have. It holds when the record was read again
@@ -90,8 +94,10 @@ and the final totals as they were.
    7. `left-open`, `unprocessed` and `run-status` answer for a record that was kept.
 2. `delivery-test` checks the mark through `execute-stage`: it is set when the sink's receipts account for the
    records, also for an empty list of receipts and after a failed spawn. It is not set when the sink gave no
-   account, or answered no records with `nil`, `{}`, no list or something that is no map.
-3. I broke the rules in turn, 35 ways, and the mark in five. Each time one of these tests failed.
+   account, or answered no records with `nil`, `{}`, no list or something that is no map. It also checks the
+   mode a stage hands its sink: `:append` without one, and what is written otherwise, a `nil` too.
+3. I broke the rules in turn, 37 ways, the reading of the mode in two, and the mark in five. Each time one of
+   these tests failed.
 4. The runner's other tests pass unchanged.
 
 ## Deployment Plan

@@ -31,11 +31,13 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn ^{:stratum 0} rewrites?
-  "Whether publish stage `stage` writes its whole target each time, because
-   its mode is :overwrite or because its sink, `connector`, always does.
-   Given only the records still due, it would lose the others."
+  "Whether publish stage `stage` writes its whole target each time: its
+   sink, `connector`, always does, or is handed another mode than the one
+   that adds. What such a mode does is the sink's to say, and the file sink
+   replaces its file for each, a nil too. Given only the records still due,
+   the stage would lose the others."
   [connector stage]
-  (or (= :overwrite (get-in stage [:stage/config :publish-mode]))
+  (or (not= publication/adding-mode (publication/sink-mode (:stage/config stage)))
       (conn/whole-output? connector)))
 
 (defn- ^{:stratum 0} closed?
