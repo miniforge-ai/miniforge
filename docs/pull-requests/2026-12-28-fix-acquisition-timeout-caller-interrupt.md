@@ -22,7 +22,13 @@ way:
 2. When the body returned at that moment, its result goes to `abandon!`,
    since the caller does not receive it.
 3. The caller gets the InterruptedException with its interrupt flag set
-   again.
+   again. A throw of the cancel or of `abandon!` is suppressed on it
+   (`cleanup/after-failure!`).
+
+The body's result is recorded in the wait's state as the body finishes.
+When the caller finds the body finished, at the deadline or on an
+interrupt, it reads the result from there and does not wait for the
+body's thread again.
 
 Before this change the wait threw with the flag cleared, the body ran
 on, and a result it returned was not handed to `abandon!`.
@@ -31,8 +37,8 @@ on, and a result it returned was not handed to `abandon!`.
 
 | File | Change |
 |------|--------|
-| `runtime/oci_cli/acquisition.clj` | `with-acquisition-timeout` catches InterruptedException around its wait; the docstring says what an interrupt does. |
-| `acquisition_interrupt_integration_test.clj` (new, project test) | `test-an-interrupted-caller-cancels-the-body-and-hands-its-result-to-abandon` and its helpers `interrupted-caller` and `interrupted-as-the-body-returns`. |
+| `runtime/oci_cli/acquisition.clj` | `with-acquisition-timeout` catches InterruptedException around its wait and runs the cancel or `abandon!` as that exception's cleanup (`cleanup/after-failure!`). The state holds `{::ok result}` once the body finishes, in place of `:finished`, and the deadline branch and the handler read the result from it. The docstring says what an interrupt does. |
+| `acquisition_interrupt_integration_test.clj` (new, project test) | `test-an-interrupted-caller-cancels-the-body-and-hands-its-result-to-abandon` and its helpers `interrupted-caller` and `interrupted-as-the-body-returns`; `test-a-body-that-has-finished-is-not-waited-for-again` and its helper `held-after-finishing`. |
 
 ## Testing Plan
 
@@ -52,11 +58,24 @@ Run with a temporary `MINIFORGE_HOME` and a CI-like git config
    interrupt, and returns. Each time the result reaches exactly one of
    the caller and `abandon!`, and a caller that got the
    InterruptedException has its flag set.
-2. `oci-cli-test` and `oci-cli-security-gate-test`.
-3. Mutants, each run and restored in one JVM: the cancel dropped; the
+2. `test-a-body-that-has-finished-is-not-waited-for-again` (new, same
+   namespace): `held-after-finishing` holds the body's future from
+   completing once the body has returned and its result is recorded,
+   for at most three times the test's own wait. With the deadline
+   passing then, the caller gets the result at once and `abandon!` is
+   not called. With the caller interrupted then, it gets the
+   InterruptedException with its flag set and the result goes to
+   `abandon!` at once. With an `abandon!` that throws, the caller still
+   gets the InterruptedException with its flag set, and that throw is
+   among its suppressed.
+3. `oci-cli-test` and `oci-cli-security-gate-test`.
+4. Mutants, each run and restored in one JVM: the cancel dropped; the
    state change dropped; the flag not set again; the hand-off to
-   `abandon!` dropped when the body returned first.
-4. clj-kondo reports nothing on the changed files, and
+   `abandon!` dropped when the body returned first; the rethrow dropped;
+   `after-failure!` replaced by the earlier handler; the handler or the
+   deadline branch waiting on the future for the result; the result not
+   recorded in the state.
+5. clj-kondo reports nothing on the changed files, and
    `bb lint:stratum-files` passes on them.
 
 ### Results
@@ -82,9 +101,24 @@ assertions, 0 failures and 0 errors. The four mutants were again caught,
 and a fifth, the rethrow dropped so the catch returns nil, failed the
 new test 54 times.
 
+Copilot's review of bd15249de8 found that a wait for the body's future
+was left outside the interrupt handler, and that a throw of `abandon!`
+in the handler replaced the InterruptedException and left the flag
+clear. The two commits after it fix those, each with its rows in
+Testing item 2. On c47b2862aa the
+same three namespaces ran 119 tests and 555 assertions, with 0
+failures and 0 errors; the new test took 31 ms and the first 110 ms.
+All nine mutants of Testing item 4 failed the project namespace and
+were restored: the cancel dropped, 3 failures; the state change
+dropped, 55; the flag not set again, 56; the hand-off dropped, 51; the
+rethrow dropped, 60; the earlier handler, 3; the handler waiting on
+the future, 9; the deadline branch waiting on it, 1; the result not
+recorded, 53.
+
 ### Size
 
-The PR has 125 reportable lines. The test moved out of
+The PR has 195 reportable lines. It had 125 before the review of
+bd15249de8. The test moved out of
 `oci-cli-test` in two commits, the project test added first and the
 component copy removed second, since one move counts both and comes to
 205.
