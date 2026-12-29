@@ -20,6 +20,7 @@
    parts of an address the fix loop compares."
   (:require
    [ai.miniforge.pr-lifecycle.fix-target-url :as sut]
+   [babashka.fs :as fs]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]])
   (:import
@@ -35,6 +36,13 @@
 (def ^{:stratum 0} ports
   "The port of each transport, as the fix-target rules' defaults give them."
   {"https" 443 "ssh" 22})
+
+(deftest ^{:stratum 0} test-a-drive-path-is-a-path-only-on-windows
+  (testing "given a drive path, on Windows → a file path; elsewhere → an scp-like address of the one-letter host"
+    (is (= [{:scheme "file" :path "C:/srv/r"} {:scheme "ssh" :host "c" :port nil :path "/srv/r"}]
+           (for [windows? [true false]]
+             (with-redefs [fs/windows? (constantly windows?)]
+               (sut/url-parts "C:/srv/r")))))))
 
 (deftest ^{:stratum 0} test-an-address-is-read-as-git-reads-it
   (testing "given https, ssh, scp-like, file, path, remote helper and other addresses, and a helper or scheme name that starts with a digit → their transport, a scheme in another case kept as written, and for https, ssh and scp-like a lowercase host, the port (one too large for a long included) and the path; an scp-like address on an IPv4 host stays ssh; a bracketed host after a user keeps its host"

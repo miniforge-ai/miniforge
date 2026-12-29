@@ -23,6 +23,7 @@
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.pr-lifecycle.fix-target :as sut]
    [ai.miniforge.pr-lifecycle.fix-target-rules :as rules]
+   [babashka.fs :as fs]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]))
 
@@ -129,7 +130,11 @@
         (is (str/includes? text "a file:: helper address"))
         (is (not (str/includes? text "this machine"))))
       (is (= file-url (outcome [(allow "user" "system") (allow "always" "local")] file-url :push)))
-      (is (= :fix/target-scheme (outcome [(allow "always" "global") (allow "never" "global")] file-url :push))))))
+      (is (= :fix/target-scheme (outcome [(allow "always" "global") (allow "never" "global")] file-url :push)))))
+  (testing "given on Windows a drive path, and url rules that make a trusted ssh URL one → refused as a file address, since protocol.file.allow is not set"
+    (with-redefs [fs/windows? (constantly true)]
+      (is (= :fix/target-scheme (outcome [] "C:/srv/r" :push)))
+      (is (= :fix/target-scheme (outcome [(entry "url.C:/srv/.pushinsteadof" "ssh://c/srv/")] "ssh://c/srv/r" :push))))))
 
 (deftest ^{:stratum 2} test-an-address-the-url-rules-would-rewrite-again-is-refused
   (testing "given an insteadOf rule on the address → refused for a fetch and a push; given a pushInsteadOf rule on the address → refused for a push only"

@@ -23,6 +23,7 @@
    whose first value of that variable came first in the config. A push
    takes its pushInsteadOf rule when one applies, else the insteadOf one."
   (:require
+   [ai.miniforge.pr-lifecycle.branch-rebase.remote-address :as remote-address]
    [clojure.string :as str])
   (:import
    (java.util Locale)))
@@ -46,9 +47,11 @@
    written. The host is lowercased as ASCII, whatever the default locale.
    A scheme or helper name is kept as written: git takes https, ssh and
    file only in lowercase, and runs the remote helper git-remote-<name>
-   for one in another case. A path has scheme \"file\" and itself as :path. A file://
-   URL has scheme \"file\", and a :path, what follows file://, only when
-   its authority is empty. Any other address has only the :scheme it
+   for one in another case. A path has scheme \"file\" and itself as :path,
+   as does on Windows a drive path such as C:/srv/r, which git reads as a
+   path there and as scp-like elsewhere (`remote-address/local-transport`).
+   A file:// URL has scheme \"file\", and a :path, what follows file://,
+   only when its authority is empty. Any other address has only the :scheme it
    names: a remote helper's name before ::, or the scheme before ://.
    Either name is a letter or digit, then letters, digits, +, - or .,
    as git reads them, so 192.0.2.1://o/r runs a helper, not ssh."
@@ -65,7 +68,8 @@
                                         :path (or path "")))
           "file" (cond-> {:scheme "file"} (str/starts-with? rest "/") (assoc :path rest))
           {:scheme scheme}))
-      (if-let [[_ authority host path] (re-matches #"(?s)((?:[^@/:]*@)?(\[[^\]/]*\]|[^@/:\[\]]+)):(.*)" address)]
+      (if-let [[_ authority host path] (when-not (remote-address/local-transport address)
+                                         (re-matches #"(?s)((?:[^@/:]*@)?(\[[^\]/]*\]|[^@/:\[\]]+)):(.*)" address))]
         (cond-> {:scheme "ssh"}
           (not (re-find #"[?#\\]|[^\x21-\x7E]|[\[\]].*@" authority)) (assoc :host (.toLowerCase ^String host Locale/ROOT) :port nil :path path))
         {:scheme "file" :path address}))))
