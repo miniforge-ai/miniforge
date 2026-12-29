@@ -22,8 +22,9 @@ relative.
 ## Changes in Detail
 
 1. `fix-helper-paths` (new, Layers 0 to 2):
-   1. `real-path`, `under?` and `followed-paths`: a path's real path, whether it lies under a root, and every path a
-      path's resolution passes through, each link followed one hop at a time, up to a link limit.
+   1. `real-path`, `under?` and `followed-paths`: a path's real path, whether it lies under a root by whole path
+      components, and every path a path's resolution passes through, its root included, each link followed one hop
+      at a time, up to a link limit. Every absolute path lies under the root `/`.
    2. `inside?`: a path is inside when any path its resolution passes through resolves into the worktree or a git
       dir. A relative path, a path with `..`, and a chain that loops, leads to no file or passes the link limit count
       as inside too.
@@ -36,7 +37,9 @@ relative.
       1. the name holds a `/`;
       2. PATH or the exec path is unsafe;
       3. no file is found, or the two lookups pick different files;
-      4. an entry of that name up to the one found is inside, including a link or file the lookups skip.
+      4. any entry of that name on the exec path or PATH is inside, including a link or file the lookups skip. A
+         shell that cannot execute the file it finds, as when the interpreter its first line names is missing, can
+         go on to a later entry: dash and zsh do, bash stops.
 2. Only where a file is gets judged. A PATH directory or program outside the worktree and git dirs is safe here,
    whoever can write it; whether its owner could change it is for the caller to judge.
 3. The link limit is a parameter. The caller's configuration supplies it.
@@ -58,8 +61,8 @@ relative.
       1. the file found leading into the worktree, also when the worktree is given through a link;
       2. a dangling link ahead of it, or a link to a non-executable file there;
       3. an exec path entry of that name leading into the worktree;
-      4. lookups that pick different files.
-      Such an entry after the file found does not.
+      4. lookups that pick different files;
+      5. an entry of that name leading into the worktree after the file found.
    6. `test-an-unsafe-path-or-exec-path-refuses-every-name`: these make PATH or the exec path unsafe, and no name
       resolves:
       1. an empty, relative or missing PATH, or a PATH entry in the worktree or a git dir, also not there yet or
@@ -67,21 +70,25 @@ relative.
       2. an exec path in the worktree, empty or unknown;
       3. a relative or missing git dir;
       4. the worktree given through a link.
-2. Under babashka: 6 tests, 66 assertions passed. With a temp directory that is not behind a link: the same counts.
-3. Under babashka, 25 mutants, all killed, with the restored namespace's 6 tests and 66 assertions passing. Among
+   7. `test-the-file-system-root-as-a-root-holds-every-path`: with `/` as a root, `/` and paths below it are inside;
+      `/ab` is not below `/a`; a context whose worktree is `/` makes PATH and the exec path unsafe and resolves no
+      name.
+2. Under babashka: 7 tests, 73 assertions passed. With a temp directory that is not behind a link: the same counts.
+3. Under babashka, 27 mutants, all killed, with the restored namespace's 7 tests and 73 assertions passing. Among
    them: roots compared without resolving (killed also with a temp directory not behind a link), a root's name taken
    as a prefix, one link past the limit, a relative target or `..` after a link resolved wrongly, a dangling link
-   followed, relative or `..` paths walked, only the final real path judged, entries ahead of the found file not
-   judged or entries behind it judged, the two lookups not compared, the exec path not searched, and an unresolved
-   or relative git dir accepted.
-4. On the JVM, `fix-helper-paths-test`, `*warn-on-reflection*` on and no warning in `fix-helper-paths`: 6 tests, 66
-   assertions, 0 failures, 0 errors. Six passes in one JVM, each even pass in reverse order: 36 tests, 396 assertions.
-   The slowest best warm pass was 13 ms (`test-a-name-resolves-as-git-finds-it`, first pass 31 ms).
+   followed, relative or `..` paths walked, only the final real path judged, entries ahead of the found file or
+   behind it not judged, the two lookups not compared, the exec path not searched, an unresolved or relative git dir
+   accepted, a root of `/` given a second `/`, and the root itself not followed.
+4. On the JVM, `fix-helper-paths-test`, `*warn-on-reflection*` on and no warning in `fix-helper-paths`: 7 tests, 73
+   assertions, 0 failures, 0 errors. Six passes in one JVM, each even pass in reverse order: 42 tests, 438 assertions.
+   The slowest best warm pass was 9 ms (`test-a-name-resolves-as-git-finds-it`, first pass 15 ms).
 
 ## Size
 
-289 reportable lines, under the 600-line budget: 127 source, 162 test. Two commits, of 130 lines (Layers 0
-and 1, with their tests) and 175 (Layer 2, with its tests).
+308 reportable lines, under the 600-line budget: 132 source, 176 test. Four commits, of 130 lines (Layers 0
+and 1, with their tests), 175 (Layer 2, with its tests), 16 (a name refused when any entry of that name is inside)
+and 31 (a root of `/`). The last two change lines of the first two, which the PR count takes once, where they end up.
 
 ## Deployment Plan
 
@@ -97,7 +104,7 @@ cannot become the one that runs.
 
 Part of the stack that replaces PR #2263 (`fix/pr-monitor-cli-wiring`), which was over the 600-line PR budget. The
 lookup first appeared in #3436 (`fix/pr-fix-helper-rules`); this PR carries the part the next PR's helper check
-uses. Stacked on `fix/pr-fix-command-config-keys` (#3623).
+uses. Follows `fix/pr-fix-command-config-keys` (#3623), which is merged; this PR is based on main.
 
 ## Checklist
 
