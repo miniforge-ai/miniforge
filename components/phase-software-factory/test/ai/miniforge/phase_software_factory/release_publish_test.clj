@@ -140,7 +140,8 @@
           (is (= :release/invalid-token (get-in given [:anomaly/data :type])))
           (is (= source (get-in given [:anomaly/data :token/source])))
           (is (str/includes? (:anomaly/message given) (str source)))
-          (is (not (str/includes? (str given) "4242")) "the value appears nowhere"))))
+          ;; :anomaly/at prints its nanoseconds and identity hash, which can hold 4242 by chance.
+          (is (not (str/includes? (str (dissoc given :anomaly/at)) "4242")) "the value appears nowhere"))))
     (testing "given a string token, or none → the executor gets it as it is"
       (is (= "chain-token" (publish {} "chain-token")))
       (is (nil? (publish {} nil))))))
