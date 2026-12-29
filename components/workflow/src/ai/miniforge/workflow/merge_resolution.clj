@@ -332,10 +332,10 @@
                       (resolution-success (get-in commit [:output :commit-sha])
                                           (inc iteration))
                       (cond-> (terminal-result {:conflict-input conflict-input
-                                                :reason (if refusal :config-hooks :resolution-commit-failed)
+                                                :reason (get refusal :merge/reason :resolution-commit-failed)
                                                 :iterations (inc iteration)
                                                 :last-attempt-ref worktree-path})
-                        refusal (merge (select-keys refusal [:anomaly/message :merge/hook-keys :git/stderr])))))
+                        refusal (merge (select-keys refusal [:anomaly/message :merge/hook-keys :merge/program-keys :git/stderr])))))
                   ;; Verify failed: the agent's edits broke tests.
                   ;; Loop again; markers are gone (path set is empty)
                   ;; so recurrence can't fire — let budget-exhausted

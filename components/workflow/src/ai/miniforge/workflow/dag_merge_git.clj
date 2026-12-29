@@ -26,6 +26,7 @@
    [ai.miniforge.pr-lifecycle.interface :as pr-lifecycle]
    [ai.miniforge.release-executor.interface :as release]
    [ai.miniforge.subprocess.interface :as subprocess]
+   [ai.miniforge.workflow.dag-merge-program-keys :as program-keys]
    [ai.miniforge.workflow.messages :as messages]
    [ai.miniforge.workflow.runner-defaults :as runner-defaults]
    [clojure.java.shell :as shell]
@@ -60,7 +61,7 @@
   ["-c" "maintenance.auto=false" "-c" "gc.auto=0"])
 
 (def ^{:stratum 0} hook-free-steps
-  "The git steps the merge runs without the config check, as `step-of`
+  "The git steps the merge runs without the hook check, as `step-of`
    gives them. Each writes neither a ref nor the index, so it runs none of
    the hooks the config can define (hook.<name>.command, git 2.54 and
    later), which core.hooksPath does not turn off: `rev-parse`,
@@ -74,6 +75,14 @@
    checked until it is put here."
   #{["rev-parse"] ["merge-base"] ["cat-file"] ["ls-files"]
     ["worktree" "prune"] ["worktree" "remove"]})
+
+(def ^{:stratum 0} program-free-steps
+  "The git steps the merge runs without any config check: the two that
+   remove a merge's temp worktree, so a refused merge still cleans up. A
+   step that reads objects can fetch a missing one in a partial clone,
+   which runs the transport the config names, so the program check covers
+   every other step."
+  #{["worktree" "prune"] ["worktree" "remove"]})
 
 (defn ^{:stratum 0} cleanup-deadline-ms
   "The deadline a merge's cleanup git steps run by, for a merge under
@@ -106,26 +115,47 @@
   [args]
   (vec (take (if (= "worktree" (first args)) 2 1) args)))
 
+(defn ^{:stratum 0} refusal
+  "A step's result without running it: exit -1, ERR, and :config-refusal
+   with STEP, the HOOK-KEYS and the PROGRAM-KEYS."
+  [step err hook-keys program-keys]
+  {:exit           -1
+   :out            ""
+   :err            err
+   :config-refusal {:step step :hook-keys hook-keys :program-keys program-keys}})
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} config-refusal
   "Nil when ARGS, a merge step's git arguments, run a step in
-   `hook-free-steps`, or when the config git reads in CWD sets no hook key
-   (`release/config-hooks-failure`, the check `push-commit!` makes).
-   Otherwise the step's result without running it: exit -1, the check's
-   message as :err, and :config-refusal with the step and the hook keys
-   the config sets, each once, none when git could not list that config.
-   Under `*deadline-ms*` the check runs at most until the deadline, and a
-   check that fails once it has passed gives `deadline-passed`."
+   `program-free-steps`, or when the config git reads in CWD
+   (`release/repository-config-keys`, local and worktree scopes) sets no
+   hook key (`release/hook-key?`, the check `push-commit!` makes), unless
+   the step is in `hook-free-steps`, and no key `program-keys/refused-key?`
+   refuses. Otherwise the step's result without running it (`refusal`),
+   each key once and without the user and password an address in it can
+   hold: the hook keys, or else the program keys, or neither when git
+   could not list that config, with the listing's message as :err. Under `*deadline-ms*` the listing runs at
+   most until the deadline, and a listing that fails once it has passed
+   gives `deadline-passed`."
   [cwd args]
-  (when-let [step (let [step (step-of args)] (when-not (hook-free-steps step) step))]
-    (when-let [failure (release/config-hooks-failure (str cwd) pr-lifecycle/hooks-disabled-git-args
-                                                     (some-> *deadline-ms* (- (clock/now-ms))))]
-      (or (deadline-passed *deadline-ms*)
-          {:exit           -1
-           :out            ""
-           :err            (:error failure)
-           :config-refusal {:step (str/join " " step) :hook-keys (vec (distinct (get failure :config/hook-keys)))}}))))
+  (when-let [step (let [step (step-of args)] (when-not (program-free-steps step) step))]
+    (let [listed (release/repository-config-keys (str cwd) pr-lifecycle/hooks-disabled-git-args
+                                                 (some-> *deadline-ms* (- (clock/now-ms))))
+          ks     (distinct (get listed :config/keys))
+          shown  #(mapv pr-lifecycle/config-key-without-userinfo (filter % ks))
+          hooks  (if (hook-free-steps step) [] (shown release/hook-key?))
+          progs  (shown program-keys/refused-key?)
+          step   (str/join " " step)]
+      (cond
+        (not (:success? listed))
+        (or (deadline-passed *deadline-ms*) (refusal step (:error listed) [] []))
+
+        (seq hooks)
+        (refusal step (messages/t :dag.merge/config-hooks {:step step :keys (str/join ", " hooks)}) hooks [])
+
+        (seq progs)
+        (refusal step (messages/t :dag.merge/config-programs {:step step :keys (str/join ", " progs)}) [] progs)))))
 
 (defn- ^{:stratum 1} run-git-by
   "Git in `cwd` with `args` and the environment ENV, stopped by

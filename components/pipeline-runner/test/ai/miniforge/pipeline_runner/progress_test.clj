@@ -19,6 +19,7 @@
   "A run's progress as a value: what a stage's result adds to it, and what a
    run that cannot go on leaves."
   (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.pipeline-runner.progress :as progress]
    [ai.miniforge.pipeline-runner.record-fixtures :as fx]
@@ -55,6 +56,10 @@
 (def ^{:stratum 0} ^:private schema-name
   "The schema the ingest stage read."
   "notes")
+
+(def ^{:stratum 0} ^:private lost
+  "What a journal gives when another process took its run."
+  (anomaly/anomaly :conflict "another process owns the run" {}))
 
 (defn- ^{:stratum 0} task-of
   "The task of `stage`, as `run/stage->task-def` declares it."
@@ -102,3 +107,11 @@
           left     (#'run/run-pipeline-dag run-atom began {} {})]
       (is (= (assoc began :stages [publish] :failed? true) left))
       (is (= :skipped (get-in @run-atom [:run/tasks (:stage/id publish) :task/status]))))))
+
+(deftest ^{:stratum 2} test-a-halted-run-ends-failed
+  (testing "given a run whose journal could not be written → it ends failed, and no stage starts"
+    (let [run-atom (run-of [ingest])
+          halted   (assoc (progress/begin [ingest]) :halted lost)
+          left     (#'run/run-pipeline-dag run-atom halted {} {})]
+      (is (= (assoc halted :stages [ingest] :failed? true) left))
+      (is (= :pending (get-in @run-atom [:run/tasks (:stage/id ingest) :task/status]))))))

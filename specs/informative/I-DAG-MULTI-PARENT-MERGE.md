@@ -196,6 +196,17 @@ git merge --no-edit \
   key, or git cannot list it, no other step runs, and the merge fails
   with `:anomalies/dag-multi-parent-merge-failed` and
   `:merge/reason :config-hooks`.
+- The same listing stops those steps while the local or worktree
+  scope sets a key that names a program git runs, or config that can
+  name one: every key of the dag-executor's command-config registry
+  except those `config/workflow/dag/merge-program-keys.edn` lists,
+  each with the reason no merge step runs it. Filters, merge and diff
+  drivers, includes, signing programs and the programs a lazy fetch
+  runs are refused; `core.hooksPath` and `core.fsmonitor`, which the
+  merge sets on its command line, are not. The merge fails with
+  `:merge/reason :config-programs` naming the keys. A merge takes
+  these programs only from the global or system config; one for a
+  single repository goes through `includeIf` there.
 - Every merge git command passes `-c maintenance.auto=false
   -c gc.auto=0`, so none starts auto maintenance on the host
   repository.
@@ -929,6 +940,7 @@ multi-task workflows.
   | GPG signing configured in user config                                 | `--no-gpg-sign` prevents signing; merge succeeds with unsigned commit.     |
   | Pre-commit hook configured to fail                                    | `--no-verify` skips the hook; merge succeeds (orchestrator runs verify downstream). |
   | Repository config defines a hook (`hook.<name>.command`)              | `:merge/reason :config-hooks` naming the keys; only the six steps that write no ref or index run. |
+  | Repository config names a filter, merge driver or include             | `:merge/reason :config-programs` naming the keys; only the six steps that write no ref or index run. |
   | Existing namespaced ref with same input-key                           | Idempotently reuses the existing merge commit instead of creating a new one. |
   | Existing namespaced ref with same task-id but different parent SHAs   | Different `:merge/input-key` ⇒ different ref ⇒ no collision.               |
   | Octopus refuses on conflict                                           | Triggers resolution sub-workflow with conflict info, NOT a hard failure to a human. |

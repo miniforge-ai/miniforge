@@ -35,6 +35,7 @@
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.release-executor.messages :as msg]
    [ai.miniforge.release-executor.pr-lookup :as pr-lookup]
+   [ai.miniforge.release-executor.push-auth :as push-auth]
    [ai.miniforge.release-executor.result :as result]
    [ai.miniforge.release-executor.sandbox.commands :as commands]
    [ai.miniforge.release-executor.timeouts-config :as timeouts-config]
@@ -207,7 +208,8 @@
       (commands/exec! executor env-id cmd))))
 
 (defn ^{:stratum 0} push-branch!
-  "Push branch to origin inside the sandbox container.
+  "Push branch to origin inside the sandbox container, submodules left
+   alone (`push-auth/no-submodules-arg`).
    Optional opts supports :env for credential injection.
    If the push fails and opts carry GH_TOKEN, retries once with the token in
    that push's environment (`token-auth-env`), which also covers an SSH
@@ -215,7 +217,7 @@
   ([executor env-id branch-name] (push-branch! executor env-id branch-name {}))
   ([executor env-id branch-name opts]
    (or (commands/validate-safe-branch-name branch-name)
-       (let [result (commands/exec! executor env-id (str "git push -u origin " branch-name) opts)]
+       (let [result (commands/exec! executor env-id (str "git push -u " push-auth/no-submodules-arg " origin " branch-name) opts)]
          ;; A push stopped mid-way may have reached origin: retrying it over
          ;; HTTPS would hide that unknown outcome behind the retry's.
          (if (or (result/succeeded? result) (:timed-out? result) (:interrupted? result))
@@ -224,10 +226,25 @@
              (let [url-r (commands/exec! executor env-id "git remote get-url origin" opts)
                    remote-url (when (result/succeeded? url-r) (str/trim (get url-r :output "")))]
                (if-let [auth-env (commands/token-auth-env remote-url token)]
-                 (commands/exec! executor env-id (str "git push -u origin " branch-name)
+                 (commands/exec! executor env-id (str "git push -u " push-auth/no-submodules-arg " origin " branch-name)
                                  (update opts :env merge auth-env))
                  result))
              result))))))
+
+(defn ^{:stratum 0} pr-base!
+  "The base branch of the PR at `pr-url`, via `gh pr view` in the
+   sandbox against `repository` (`pr-lookup/pinned-argv`):
+   {:success? true :base name}, or the failed command's result.
+   Optional exec-opts supports :env for GH_TOKEN. The read stops at its
+   :timeout-ms, or at `:release-executor/default-timeout-ms` when that is
+   not positive."
+  [executor env-id pr-url repository exec-opts]
+  (let [limit (get timeouts-config/timeouts :release-executor/default-timeout-ms)
+        r     (commands/exec! executor env-id (pr-lookup/pinned-argv (pr-lookup/base-argv pr-url) repository)
+                              (update exec-opts :timeout-ms #(if (and % (pos? %)) % limit)))]
+    (if (result/succeeded? r)
+      (result/shell-success {:base (:output r)})
+      r)))
 
 (defn- ^{:stratum 0} look-up-head
   "pr-lookup/head-from-lookups for `head-branch`, else for the branch
@@ -274,22 +291,44 @@
       (when (result/succeeded? r)
         (commands/count-deftest (:output r ""))))))
 
+(defn ^{:stratum 0} reuse-open-pr!
+  "The open PR from `head-branch` in `repository`, the head's, into `base`,
+   via gh in the sandbox against `pr-repository` (`pr-lookup/open-argv`,
+   `pr-lookup/pinned-argv`), for a `gh pr create` that found one: a
+   release retry reuses it rather than opening a duplicate. A failure
+   carrying the lookup's error, or saying it lists none, when it does not
+   find one; with no `head-branch` (a detached HEAD), gh does not run."
+  [executor env-id {:keys [head-branch base repository pr-repository] :as named} exec-opts]
+  (let [r   (when head-branch
+              (commands/exec! executor env-id
+                              (pr-lookup/pinned-argv (pr-lookup/open-argv head-branch base) pr-repository)
+                              exec-opts))
+        url (when (result/succeeded? r) (pr-lookup/open-url repository (:output r)))]
+    (if-let [pr (some-> url commands/parse-pr-ref)]
+      (result/shell-success pr)
+      (result/shell-failure (msg/t :pr/named-unresolved
+                                   (assoc named :error (or (not-empty (:error r))
+                                                           (msg/t :pr/named-not-listed named))))
+                            {:pr-url nil :pr-number nil}))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} find-pr!
-  "Look up the PR `branch` already has, in any state, via gh in the sandbox
-   (see pr-lookup). Only a PR from the repository origin pushes to counts
+  "Look up the PR `branch` already has into `base`, in any state, via gh in
+   the sandbox against `repository` (`pr-lookup/pinned-argv`; see
+   pr-lookup). Only a PR from the repository origin pushes to counts
    (`look-up-head`): another fork's PR from a branch of the same name is
    not this release's. Optional exec-opts supports :env for GH_TOKEN.
    Returns {:success? true :pr pr-or-nil}, or the failed command's result.
    A stopped lookup of the head is that result, and gh does not run."
-  [executor env-id branch exec-opts]
+  [executor env-id branch base repository exec-opts]
   (or (commands/validate-safe-branch-name branch)
-      (let [{:keys [stopped repository]} (look-up-head executor env-id branch exec-opts)]
+      (let [{:keys [stopped] head-repository :repository} (look-up-head executor env-id branch exec-opts)]
         (or stopped
-            (let [r (commands/exec! executor env-id (pr-lookup/lookup-argv branch) exec-opts)]
+            (let [r (commands/exec! executor env-id (pr-lookup/pinned-argv (pr-lookup/lookup-argv branch base) repository)
+                                    exec-opts)]
               (if (result/succeeded? r)
-                (result/shell-success {:pr (pr-lookup/parse-lookup repository (:output r))})
+                (result/shell-success {:pr (pr-lookup/parse-lookup head-repository (:output r))})
                 r))))))
 
 (defn ^{:stratum 1} create-pr!
@@ -302,7 +341,11 @@
      phantom success — release must never ship a PR doc claiming a PR it
      never opened.
    - A branch that already has an open PR (retry/resume) reuses that PR
-     rather than opening a duplicate.
+     rather than opening a duplicate: the open PR from the head's
+     repository into `base` (`pr-lookup/open-argv`). An open PR into
+     another base is not reused, and the creation fails.
+
+   gh runs against :repository (`pr-lookup/pinned-argv`).
 
    The head is the branch checked out in the sandbox, named as origin's
    (`pr-lookup/head-ref`) and passed as `--head`: gh's own head detection
@@ -314,20 +357,14 @@
    Title and body are LLM-written and may quote a credential the agent saw;
    secrets in them are replaced with the redaction marker before gh runs."
   ([executor env-id pr-opts] (create-pr! executor env-id pr-opts {}))
-  ([executor env-id {:keys [title body base-branch]} exec-opts]
+  ([executor env-id {:keys [title body base-branch repository]} exec-opts]
    (let [base (or base-branch "main")]
      (or (commands/validate-safe-branch-name base)
-         (let [{:keys [stopped branch head]} (look-up-head executor env-id nil exec-opts)]
+         (let [{:keys [stopped branch head] head-repository :repository} (look-up-head executor env-id nil exec-opts)]
            (or stopped
                (some-> branch commands/validate-safe-branch-name)
-               (let [escaped-title (str/replace (redaction/redact title) "'" "'\\''")
-                     escaped-body (str/replace (or (redaction/redact body) "") "'" "'\\''")
-                     cmd (str "gh pr create"
-                              " --title '" escaped-title "'"
-                              " --body '" escaped-body "'"
-                              " --base " base
-                              (when head (str " --head " head)))
-                     r (commands/exec! executor env-id cmd exec-opts)]
+               (let [argv (pr-lookup/create-argv (redaction/redact title) (redaction/redact body) base head)
+                     r    (commands/exec! executor env-id (pr-lookup/pinned-argv argv repository) exec-opts)]
                  (cond
                    (result/succeeded? r)
                    (if-let [pr (commands/parse-pr-ref (:output r ""))]
@@ -337,7 +374,9 @@
                                            {:pr-url nil :pr-number nil}))
 
                    (commands/pr-already-exists? (:error r))
-                   (commands/reuse-existing-pr! executor env-id exec-opts (:error r))
+                   (reuse-open-pr! executor env-id {:head-branch branch :head (or head branch) :base base
+                                                    :repository head-repository :pr-repository repository}
+                                   exec-opts)
 
                    :else
                    (result/shell-failure (:error r) (merge {:pr-url nil :pr-number nil}
