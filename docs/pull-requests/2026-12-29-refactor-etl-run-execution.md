@@ -16,7 +16,7 @@ configuration from its new place. One message moves into the base's catalog.
 `etl.runner` read a pack's two files, built its connectors, admitted and bound the pipeline, ran the plan on a
 backend, and wrote the run's record outcomes and cursors: 330 lines. This PR moves the reading to `etl.inputs` and
 the running to `etl.execution`. `etl.runner` keeps admission, `run-pack`, `validate-pack` and `list-pipelines`, in
-184 lines. The functions move with their bodies as they were, but for the four changes listed below.
+177 lines. The functions move with their bodies as they were, but for the four changes listed below.
 
 ## Motivation
 
