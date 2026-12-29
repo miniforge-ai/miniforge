@@ -45,6 +45,12 @@
   (and (:isError response)
        (str/includes? (get-in response [:content 0 :text]) "Refusing to write")))
 
+(defn ^{:stratum 0} exited?
+  "Whether PROCESS has exited within MS ms."
+  [^Process process ms]
+  (deref (.onExit process) ms nil)
+  (not (.isAlive process)))
+
 (defn ^{:stratum 0} serve!
   "Point the server's reads and writes at the worktree `dir`."
   [dir]
@@ -56,6 +62,24 @@
 
 (defn ^{:stratum 1} file ^java.io.File [& names]
   (apply io/file *base* names))
+
+(defn ^{:stratum 1} release-fifo!
+  "Open FIFO for reading and writing, then close it, while PENDING, a
+   future, is not done or one of PROCESSES has not exited, at most 20
+   times. A git blocked opening the FIFO then reads end of file and exits
+   by itself, so a test of code that never stops waiting on it, or that
+   leaves it running, fails instead of hanging. Opening it this way does
+   not block. Returns at once when nothing is left waiting."
+  [fifo pending processes]
+  (let [settled? (fn [ms]
+                   (deref pending ms nil)
+                   (and (future-done? pending) (every? #(exited? % ms) processes)))]
+    (loop [tries 20]
+      (when (and (pos? tries) (not (settled? 0)))
+        (with-open [_ (java.io.RandomAccessFile. (str fifo) "rw")]
+          (settled? 200))
+        (settled? 1000)
+        (recur (dec tries))))))
 
 (defn ^{:stratum 1} with-repository [f]
   (let [base (.toFile (Files/createTempDirectory "context-protected-test-" (no-attributes)))
