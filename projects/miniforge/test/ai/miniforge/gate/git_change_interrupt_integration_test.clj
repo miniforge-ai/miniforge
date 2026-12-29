@@ -173,13 +173,14 @@
           (fs/delete-tree dir))))))
 
 (deftest ^{:stratum 1} test-an-interrupted-gate-fails
-  (testing "given an interrupted thread → every git step reads as nil, so the gate fails instead of passing"
+  (testing "given an interrupted thread → every git step reads as nil, so the gate denies as unfinished instead of passing"
     (let [dir (temp-git-repo {"a.py" "x = 1\n"})]
       (try
         (let [[result flag] (on-thread true #(gate/check-gate :no-secrets plain-artifact
                                                               {:execution/worktree-path dir}))]
           (is (false? (:passed? result)))
-          (is (= :worktree-uninspectable (-> result :errors first :type)))
+          (is (= [:no-secrets-git-unfinished] (mapv :type (:errors result))))
+          (is (string? (-> result :errors first :check/unfinished)))
           (is (true? flag)))
         (finally (fs/delete-tree dir))))))
 

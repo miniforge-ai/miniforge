@@ -297,10 +297,10 @@
    :secret-wait-ms (get declaration :secret-wait-ms default-secret-wait-ms)})
 
 (defn ^{:stratum 2} deliver-args
-  "`exec` argv that delivers the secret on stdin (§5.8.4 item 2). The
-   script writes stdin to an owner-only file in the tmpfs and renames it
-   into place, so the gateway never reads a partial secret; the argv holds
-   only paths."
-  [sidecar]
-  ["exec" "-i" sidecar "sh" "-c"
+  "`exec` argv that delivers the secret on stdin to `container`, the
+   sidecar's full id (§5.8.4 item 2). The script writes stdin to an
+   owner-only file in the tmpfs and renames it into place, so the gateway
+   never reads a partial secret; the argv holds only paths."
+  [container]
+  ["exec" "-i" container "sh" "-c"
    (str "umask 077 && cat > " secret-dir "/secret.tmp && mv " secret-dir "/secret.tmp " secret-file)])
