@@ -54,10 +54,10 @@
    :publish/accounted? true when the answer lists receipts: they tell what
    became of every record. `conn/check-receipts` lets an answer without a
    list pass when there were no records, and such an answer confirms no
-   write."
+   write. It reads receipts from a map only, and so does this."
   [outcome answer]
   (cond-> outcome
-    (sequential? (:publish/receipts answer)) (assoc :publish/accounted? true)))
+    (and (map? answer) (sequential? (:publish/receipts answer))) (assoc :publish/accounted? true)))
 
 ;------------------------------------------------------------------------------ Layer 1
 

@@ -124,6 +124,10 @@
     (testing (str "no records, and the sink answers " (pr-str answer) " → the stage completes, with no account")
       (let [result (publish-with (stage :publish []) [] connected (constantly answer) {})]
         (is (= [:completed [] nil] ((juxt :status :publish/deliveries :publish/accounted?) result))))))
+  (testing "no records, and the sink answers with something that is no map → no account, whatever it holds"
+    (let [answer (java.util.HashMap. {:publish/receipts []})
+          result (publish-with (stage :publish []) [] connected (constantly answer) {})]
+      (is (= [:completed [] nil] ((juxt :status :publish/deliveries :publish/accounted?) result)))))
   (testing "every record acknowledged → the stage completes, with each record delivered"
     (let [result (publish-with connected conn/acknowledge-all)]
       (is (= :completed (:status result)))

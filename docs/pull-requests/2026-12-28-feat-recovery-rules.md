@@ -90,8 +90,8 @@ and the final totals as they were.
    7. `left-open`, `unprocessed` and `run-status` answer for a record that was kept.
 2. `delivery-test` checks the mark through `execute-stage`: it is set when the sink's receipts account for the
    records, also for an empty list of receipts and after a failed spawn. It is not set when the sink gave no
-   account, or answered no records with `nil`, `{}` or no list.
-3. I broke the rules in turn, 35 ways, and the mark in four. Each time one of these tests failed.
+   account, or answered no records with `nil`, `{}`, no list or something that is no map.
+3. I broke the rules in turn, 35 ways, and the mark in five. Each time one of these tests failed.
 4. The runner's other tests pass unchanged.
 
 ## Deployment Plan
