@@ -149,7 +149,9 @@
                  ;; `--mount` takes comma-separated fields the gate does not read, so any `--mount` refuses.
                  (not (and (= [(str program-dir ":" mount-path ":ro")] (values parsed #{"-v" "--volume" "--mount"}))
                            (empty? (values parsed #{"--mount"}))
-                           (= [(str secret-dir ":" (registry/flag kind :private-tmpfs-options))]
+                           (= (into [(str secret-dir ":" (registry/flag kind :private-tmpfs-options))]
+                                    (values (parse-run-argv (cons "run" (registry/flag kind :default-mounts-mask)))
+                                            #{"--tmpfs"}))
                               (values parsed #{"--tmpfs"}))
                            (exact? :no-runtime-tmpfs)))
                  (conj :gateway-gate/mounts)

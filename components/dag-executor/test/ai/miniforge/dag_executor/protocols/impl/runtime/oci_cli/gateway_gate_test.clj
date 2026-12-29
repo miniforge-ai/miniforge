@@ -133,6 +133,22 @@
                  :gateway-gate/image)
       "an image by name"))
 
+(deftest ^{:stratum 2} test-the-mounts-rule-takes-the-runtimes-mask-only
+  (let [mask "/run/secrets:ro,nosuid,nodev,noexec,size=1k"
+        i    (.indexOf ^java.util.List argv mask)
+        drop (vec (concat (subvec argv 0 (dec i)) (subvec argv (inc i))))]
+    (testing "given Podman's argv without its mask → refused"
+      (is (contains? (rules drop) :gateway-gate/mounts)))
+    (testing "given the mask made writable → refused"
+      (is (contains? (rules (assoc argv i "/run/secrets:rw,size=1k")) :gateway-gate/mounts)))
+    (testing "given Docker, which declares no mask → its argv passes the mounts rule, and the mask added is refused"
+      (let [docker (descriptor/make-descriptor {:runtime-kind :docker})
+            dargv  (gateway/sidecar-run-args docker image "c-gateway" ["c-net"] "attempt-1" "/h/gw")
+            j      (.indexOf ^java.util.List dargv image)]
+        (is (not (contains? (rules docker dargv expect) :gateway-gate/mounts)))
+        (is (contains? (rules docker (vec (concat (subvec dargv 0 j) ["--tmpfs" mask] (subvec dargv j))) expect)
+                       :gateway-gate/mounts))))))
+
 (deftest ^{:stratum 2} test-a-refusal-names-rules-and-no-secret
   (let [r (gate/check-sidecar podman (before-image ["--privileged" "-e" (str "K=" value)]) expect)]
     (is (= :security-policy-violation (get-in r [:error :code])))

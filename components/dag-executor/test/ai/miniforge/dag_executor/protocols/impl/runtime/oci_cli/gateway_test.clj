@@ -59,12 +59,18 @@
     (is (some #{"--http-proxy=false"} argv))
     (is (some #{"--read-only-tmpfs=false"} argv))
     (is (some #{"/run/miniforge-gateway:mode=0700,U,noexec,nosuid,nodev,size=1m"} argv))
-    (is (= 1 (count (filter #{"--tmpfs"} argv))) "one tmpfs")
+    (is (= 2 (count (filter #{"--tmpfs"} argv))) "the secret tmpfs and the mask")
     (is (= 1 (count (filter #{"--mount" "-v" "--volume"} argv))) "one bind")
     (is (not-any? #{"-e" "--env-file"} argv))
     (is (= ["sha256:0123" "bb" "-cp" "/opt/miniforge-gateway/src" "-m" "ai.miniforge.model-gateway.main"
             "/opt/miniforge-gateway/config.edn"]
            (subvec argv (- (count argv) 7)))))
+  (testing "given Podman → the run args carry the registry's mask of /run/secrets; given Docker → no mask"
+    (let [args (fn [kind] (gateway/sidecar-run-args (descriptor/make-descriptor {:runtime-kind kind})
+                                                    "sha256:0123" "sc" ["net"] "attempt-1" "/h"))
+          mask ["--tmpfs" "/run/secrets:ro,nosuid,nodev,noexec,size=1k"]]
+      (is (some #{mask} (partition 2 1 (args :podman))))
+      (is (not-any? #(str/starts-with? % "/run/secrets") (args :docker)))))
   (testing "given sidecar sc → stdin goes to an owner-only temp file in the tmpfs, then is renamed into place"
     (is (= ["exec" "-i" "sc" "sh" "-c"
             (str "umask 077 && cat > /run/miniforge-gateway/secret.tmp"

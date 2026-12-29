@@ -645,8 +645,10 @@ the container's configuration, which `inspect` prints, so §2.2 item 2's env fil
    reported with the refusal, with the directory to remove.
 6. The sidecar runs with the capsule's hardening flags: `--cap-drop=ALL`, `--read-only`,
    `--security-opt=no-new-privileges`, a non-root user, and the registry's memory, CPU and process limits.
-7. Its complete mount set is the read-only root, the read-only program directory, and item 1's tmpfs. Nothing
-   else is writable. Podman's `--read-only` adds writable tmpfs mounts at `/tmp`, `/var/tmp` and `/dev/shm`
+7. Its complete mount set is the read-only root, the read-only program directory, item 1's tmpfs, and the
+   registry's `:default-mounts-mask` for the runtime: for Podman, an empty read-only tmpfs at `/run/secrets`,
+   the path its `mounts.conf` default line mounts into every container. Nothing else is writable. Podman's
+   `--read-only` adds writable tmpfs mounts at `/tmp`, `/var/tmp` and `/dev/shm`
    unless `--read-only-tmpfs=false` is given (measured on Podman 5.8.3), so the sidecar argv carries the
    registry's flag that turns them off. The gateway needs no `/tmp`: in the gateway image, with every path but
    item 1's tmpfs read-only, a babashka program using the gateway's libraries (http-kit's server and the JDK
@@ -663,8 +665,9 @@ host path, and these rules:
    limits, each given once with the registry's value. A boolean flag counts only as the runtime reads it: in
    `--http-proxy false` Podman reads `false` as the image.
 3. One host mount: the program directory, read-only, given as `-v` or `--volume`. No `--mount`, runtime socket,
-   other bind mount, volume or writable bind. The only tmpfs is the secret path of item 1, with item 1's options,
-   and the registry's flag that stops the runtime adding its own writable mounts is present (item 7).
+   other bind mount, volume or writable bind. The tmpfs mounts are the secret path of item 1, with item 1's
+   options, then the runtime's `:default-mounts-mask` as the registry gives it, and the registry's flag that
+   stops the runtime adding its own writable mounts is present (item 7).
 4. Attachment only to the networks §5.8.2 gives the sidecar for the launch's profile.
 5. No published port (`-p`, `--publish`, `-P`, `--publish-all`).
 6. The image as the id §8.3's build produced (`sha256:<64 hex>`), with `--pull=never`.
@@ -1449,7 +1452,7 @@ Baseline forbids or a host-path PersistentVolume it does not allow. Selection th
 | N11D2.EG.44 | MUST | Run the sidecar only from the id the executor's own build of the bundled context produced, never from an image found by name (§8.3). |
 | N11D2.EG.45 | MUST | Grant `:network-modes/isolated` only when every live fact the runtime's registry qualification lists holds a measured value and the version is a release at least its least version; otherwise fail with `:egress/runtime-unqualified` naming the fact (§8.1). |
 | N11D2.EG.46 | MUST | Set `NO_PROXY` and `no_proxy` in a gateway capsule's env to include the gateway, merged with any existing value (§5.8.3). |
-| N11D2.EG.47 | MUST | Give the sidecar only a read-only root, the read-only program directory and one capped `noexec` owner-only tmpfs, with the runtime's added writable mounts turned off (§5.8.4). |
+| N11D2.EG.47 | MUST | Give the sidecar only a read-only root, the read-only program directory, one capped `noexec` owner-only tmpfs and the runtime's empty read-only mask, with the runtime's added writable mounts turned off (§5.8.4). |
 | N11D2.EG.48 | MUST | Fail a gateway launch whose capsule env would hold a `:provider-env` variable non-blank with `:egress/provider-mode-unsupported`, naming it, before any network or container exists (§5.8.1). |
 | N11D2.EG.49 | MUST | Record `:evidence/model-gateway-unavailable` with the reason, never an empty `:evidence/model-gateway`, when release cannot read the gateway's lines whole; the reason holds none of the runtime's stderr (§5.8.10). |
 | N11D2.EG.50 | MUST | Remove the capsule before stopping the sidecar; stop it with a grace longer than `:drain-ms` and read its lines only once it has stopped; end the gateway's output with the drained line and its request count, and count the lines whole only when exactly that many precede it, else record `:not-drained` or `:count-mismatch` (§5.8.9, §5.8.10). |
@@ -1678,8 +1681,9 @@ sender's, apart from the controls' own. Source NAT can hide that sender's addres
     variables hold the preset host and the gateway's name.
 46. The sidecar's mounts, read from `inspect` and from `/proc/self/mounts` in the sidecar, are the read-only
     root, the read-only program directory and the secret tmpfs with `noexec`, `nosuid`, `nodev`, mode `0700`
-    and a 1 MiB cap; writing to `/tmp`, `/var/tmp` and `/dev/shm` fails. A sidecar argv with another mount, a
-    writable bind, or without the flag that stops runtime-added tmpfs mounts fails §5.8.4's gate.
+    and a 1 MiB cap, and on Podman an empty read-only tmpfs at `/run/secrets`; writing to `/tmp`, `/var/tmp` and
+    `/dev/shm` fails. A sidecar argv with another mount, a writable bind, without the runtime's mask, or without
+    the flag that stops runtime-added tmpfs mounts fails §5.8.4's gate.
 47. At release, a sidecar whose logs cannot be read, because `logs` fails, times out or passes the runner's
     capture limit, is removed with its networks, and the evidence is `:evidence/model-gateway-unavailable` with
     the reason and no `:evidence/model-gateway`. So is the evidence of a release for which no sidecar holds the
@@ -1864,8 +1868,10 @@ PR. Paths are under `components/dag-executor/src/ai/miniforge/dag_executor/` unl
   `prepare` calls it for a launch with `:model-gateway/backend`, before anything exists. `descriptor/capable?` is
   used for the `:rootless` finding in `plan_security.clj`, in `check-isolated` and in
   `check-capabilities`. Podman's `:flags` also hold the gateway sidecar's `:no-host-proxy-env` and `:no-runtime-tmpfs`
-  run flags and its `:private-tmpfs-options` (§5.8.4), which only `sidecar-run-args` and `check-sidecar` read, and the
-  gateway network's `:gateway-route-metric` options (§5.8.2), which only `topology` names.
+  run flags and its `:private-tmpfs-options` (§5.8.4), which only `sidecar-run-args` and `check-sidecar` read.
+  `build-runtime-fs-args` gives the task capsule Podman's `:default-mounts-mask`, `sidecar-run-args` gives it to
+  the sidecar, and `check-sidecar` requires it after the secret tmpfs. Podman's `:flags` also hold the gateway
+  network's `:gateway-route-metric` options (§5.8.2), which only `topology` names.
 - **Naming and release.** The capsule's name, which is also its environment id, is `miniforge-task-` plus the
   first 8 characters of the task id (`container-name-prefix`, `container-name-uuid-slice`,
   `oci_cli/container.clj`). Each launch attempt labels its container `ai.miniforge.launch-attempt` with a new
