@@ -136,15 +136,19 @@ implementer's prompt.
    3. `git-unfinished-gates-test`: the stand-in lists the config file NUL-delimited, as a blob under its own name.
    4. `git-change-interrupt-integration-test`: on an interrupted thread the no-secrets gate denies with
       `:no-secrets-git-unfinished`, marked unfinished.
-6. Babashka, the gate component's 45 test namespaces with `gate.git-change-integration-test`,
-   `gate.git-change-interrupt-integration-test` and `gate.no-secrets-failed-read-integration-test`: 479 tests, 2263
-   assertions, 2 failures, 1 error. These are the results #3619 reports, from tests this PR does not change: the two
-   rows of `format-test/test-a-formatter-is-given-no-path-text-cannot-name` on this macOS host, and Babashka's refusal
-   to construct a `StackOverflowError` in `git-change-test`.
-7. The JVM, `*warn-on-reflection*` on: the gate component's 45 test namespaces, 460 tests, 2127 assertions, 2
-   failures (the same two format-test rows), 0 errors; the 14 test namespaces of the miniforge project and
-   phase-software-factory that run these gates, `gate.no-secrets-failed-read-integration-test` among them: 85 tests,
-   396 assertions, 0 failures, 0 errors. No reflection warning names a line this PR changes.
+6. Babashka, with main at 8d5c43c173 merged in: the gate component's 46 test namespaces with
+   `gate.git-change-integration-test`, `gate.git-change-interrupt-integration-test` and
+   `gate.no-secrets-failed-read-integration-test`: 485 tests, 2308 assertions, 6 failures, 1 error, from tests this
+   PR does not change. Two are the rows of `format-test/test-a-formatter-is-given-no-path-text-cannot-name` and one
+   is Babashka's refusal to construct a `StackOverflowError` in `git-change-test`, as #3619 reports. Four are the rows
+   of `lint.path-check-test/test-a-linter-is-given-no-path-text-cannot-name`, from #3549, which check the same
+   `src/<0xff>.clj` file as the format rows; under Babashka they fail the same way on main's own gate sources. All
+   six read that file back empty on this macOS host.
+7. The JVM, `*warn-on-reflection*` on, with main merged in: the gate component's 46 test namespaces, 466 tests, 2172
+   assertions, 6 failures (the same two format-test rows and four path-check rows), 0 errors; the 14 test namespaces
+   of the miniforge project and phase-software-factory that run these gates,
+   `gate.no-secrets-failed-read-integration-test` among them: 85 tests, 396 assertions, 0 failures, 0 errors. No
+   reflection warning names a line this PR changes.
 8. `test-a-git-held-by-a-fifo-config-ends-at-the-deadline` and `test-lint-and-stale-references-deny-on-a-fifo-config`
    passed three times each under Babashka, on this branch and on its base.
 9. Times, warm best of three under Babashka: 0 to 1 ms for each new unit test. The renamed
@@ -173,7 +177,7 @@ implementer's prompt.
 ## Size
 
 510 reportable lines from the merge base with main, under the 600-line budget, in seven commits that change code and
-three merges: 156 (the syntax and secrets gates run through `failing-closed`, and `base-text` lists the path first),
+four merges: 156 (the syntax and secrets gates run through `failing-closed`, and `base-text` lists the path first),
 50 (the project test of each failed read on both secrets paths), 17 (the syntax rows for the file read merged in), 52
 (a base blob named with `.` or empty segments is read), 37 (a failed diff of an artifact's version denies the secrets
 gate), 66 (syntax keeps a completed read's unreadable error beside a failed one) and 166 (the secrets gate shows no
