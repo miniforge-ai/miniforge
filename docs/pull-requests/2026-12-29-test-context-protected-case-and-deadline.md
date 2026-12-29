@@ -43,6 +43,9 @@ read, and a dangling link out of the worktree.
    3. The fixture `with-repository` runs for each test, so each new test has a repository of its own.
    4. The first of them, after its links, writes `cfg/notes.md`, beside the targets, and requires that write not
       to be an error.
+   5. The second makes `.cursor` after linking `.Cursor/cli.json`, so where case tells names apart both directories
+      exist, as in main's single test. Only CI's Linux run checks that: this Mac ignores case, and no local image
+      has both bb and git.
 2. `test-metadata-git-keeps-elsewhere-is-refused`, the case "given a config git waits on with no end":
    1. The write runs in a `future`. The test derefs it with a 5000 ms timeout, and a new assertion requires the
       result to come in that time. The deadline is 300 ms, and the write runs one git command.

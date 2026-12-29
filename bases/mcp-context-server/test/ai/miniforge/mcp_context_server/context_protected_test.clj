@@ -127,6 +127,7 @@
 (deftest ^{:stratum 0} test-a-config-directory-by-another-letter-case-is-refused
   (testing "given a config directory by another letter case, or one that is a dangling link → its config file is refused"
     (link! ".Cursor/cli.json" "../cfg/cursor-cli.json")
+    (.mkdirs (file "repo" ".cursor")) ; beside .Cursor where case tells names apart; the same directory elsewhere
     (is (refused? (context-write "cfg/cursor-cli.json")))
     (link! ".codex" "made-later")
     (is (refused? (context-write "made-later/config.toml")))
