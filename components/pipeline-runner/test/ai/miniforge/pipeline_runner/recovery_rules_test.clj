@@ -144,6 +144,30 @@
       (is (nil? (held (:check stage-map) both judged)))
       (is (nil? (recovery/rejections-not-lifted (dissoc context :pipeline-run/recovers) stage-map publish {} []))))))
 
+(deftest ^{:stratum 2} test-a-stage-that-is-gone-is-left-open-beside-a-rejection
+  (let [check   {:stage/id :check :stage/name "Check" :stage/family :validate :stage/dependencies [:ingest]}
+        spawner (assoc check :stage/config {:stage/spawn-fn :archive})
+        side    {:stage/id :side :stage/name "Side" :stage/family :validate :stage/dependencies [:ingest]}
+        ingest  {:stage/id :ingest :stage/name "Archive" :stage/family :ingest :stage/dependencies []}
+        child   {:stage/id :child :stage/name "Child" :stage/family :transform :stage/dependencies [:check]
+                 :stage/config {:stage/spawn-fn :deeper}}
+        static  [ingest spawner side publish]
+        kept    (fn [policy stages & rejections]
+                  (recovery/kept-from policy stages (cons (outcome "a" {"Archive" :delivered "Publish" :delivered})
+                                                          rejections)))]
+    (testing "Check rejected b and spawns; Archive, which it spawned before, is not in this run → Archive is left open"
+      (is (= #{"Archive"} (kept :require-complete static (rejected "b" "Check")))))
+    (testing "a stage that spawns depends on Check, or this run has no stage of the rejection's → the same"
+      (is (= #{"Archive"} (kept :require-complete [ingest check child publish] (rejected "b" "Check"))))
+      (is (= #{"Archive"} (kept :require-complete static (rejected "b" "Spawned")))))
+    (testing "the rejection is of a branch that spawns nothing, there is none, or some records will do → nil"
+      (is (nil? (kept :require-complete static (rejected "b" "Side"))))
+      (is (nil? (kept :require-complete static)))
+      (is (nil? (kept :allow-partial static (rejected "b" "Check")))))
+    (testing "this run has the stage that published before → none is gone"
+      (is (nil? (kept :require-complete (conj static (assoc publish :stage/id :archive :stage/name "Archive"))
+                      (rejected "b" "Check")))))))
+
 (deftest ^{:stratum 2} test-earlier-outcomes-stand-where-this-run-made-none
   (let [failed (assoc (outcome "lost" {"Publish" :delivered}) :record/processing :failed)
         before [(outcome "a" {"Publish" :delivered}) (outcome "b" {"Publish" :failed})

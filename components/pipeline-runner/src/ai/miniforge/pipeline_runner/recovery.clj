@@ -139,6 +139,16 @@
   [stage-map]
   (into {} (comp (filter (comp #{:validate} :stage/family)) (map (juxt :stage/id :stage/name))) (vals stage-map)))
 
+(defn- ^{:stratum 0} before-a-spawn
+  "The ids of the stages in `stage-map` that a spawned stage may depend on:
+   those that spawn, and those that these depend on. A spawned stage depends
+   on the stage that spawned it and on no other."
+  [stage-map]
+  (into #{}
+        (comp (filter (comp :stage/spawn-fn :stage/config))
+              (mapcat (fn [{:stage/keys [id]}] (conj (publication/upstream stage-map id) id))))
+        (vals stage-map)))
+
 (defn ^{:stratum 0} problem
   "Why `pipeline` cannot go on from `earlier`, an earlier run, or nil."
   [{:pipeline/keys [id version record-id]}
@@ -205,6 +215,25 @@
               (publication/unfinished? outcome)
               (seq (:record/deliveries left)))
       left)))
+
+(defn ^{:stratum 1} kept-from
+  "The names of the publish stages of the earlier run that this run, of
+   `stages`, does not have, as a spawned stage that was not spawned again,
+   when `policy` asks for every record and a rejection in `outcomes` may
+   have kept its record from them: no stage of this run refuses to publish
+   beside that rejection. Otherwise nil. A rejection may have when the stage
+   that made it spawns, when one that spawns depends on it, or when this run
+   does not have that stage either."
+  [policy stages outcomes]
+  (let [stage-map (into {} (map (juxt :stage/id identity)) stages)
+        checks    (validate-names stage-map)
+        known     (set (vals checks))
+        spawning  (into #{} (keep checks) (before-a-spawn stage-map))
+        may?      (fn [stage-name] (or (contains? spawning stage-name) (not (contains? known stage-name))))
+        publishes (into #{} (comp (filter (comp #{:publish} :stage/family)) (map :stage/name)) stages)
+        gone      (into (sorted-set) (comp (mapcat (comp keys :record/deliveries)) (remove publishes)) outcomes)]
+    (when (and (= :require-complete policy) (some may? (mapcat (comp keys :rule/stages) outcomes)))
+      (not-empty gone))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
