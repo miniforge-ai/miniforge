@@ -35,8 +35,8 @@ so the sidecar outlives the capsule (§5.8.9 gives by how much).
       lifetime line, and the drained line stays last either way.
 2. `oci-cli/gateway`:
    1. `lifetime-ms` gives the sidecar's lifetime for a capsule time limit: the limit, plus `drain-ms`, plus
-      `default-release-timeout-ms`. A sum that would pass Long/MAX_VALUE is Long/MAX_VALUE. A limit that is
-      not an integer gives nil.
+      `default-release-timeout-ms`, summed with `+'`. A sum that would pass Long/MAX_VALUE, from any of the
+      three, is Long/MAX_VALUE, never a throw. A limit that is not an integer gives nil.
    2. `gateway-config` takes the lifetime and puts it in the config as `:lifetime-ms`.
 3. `oci-cli/gateway-acquire`: `prepare` takes `now-ms`, the acquire's clock. After `resolve-gateway`'s checks it
    reads the capsule's time limit as the capsule does (`launch/with-launch-time-limit`): the soonest of the time
@@ -60,7 +60,8 @@ so the sidecar outlives the capsule (§5.8.9 gives by how much).
    2. `gateway-test`:
       1. `lifetime-ms` adds 5000 and 120000, or a declared `:drain-ms`.
       2. The longest task timeout gives Long/MAX_VALUE, sums that reach Long/MAX_VALUE or one below it are
-         exact, and sums that would pass it give Long/MAX_VALUE.
+         exact, and sums that would pass it give Long/MAX_VALUE. A declared `:drain-ms` of Long/MAX_VALUE,
+         which the backend schema accepts, gives Long/MAX_VALUE.
       3. A non-integer limit gives nil.
       4. The config holds the lifetime.
       5. A lifetime line before the drained line, both in the form the gateway prints them, gives whole evidence.
@@ -86,17 +87,19 @@ so the sidecar outlives the capsule (§5.8.9 gives by how much).
 
 1. Component tests, run through the JVM scheduler, with every `ps` listing by name caught before the runtime:
    1. 36 namespaces: the 29 dag-executor namespaces the gateway PRs run, and the 7 model-gateway ones.
-   2. They ran 495 tests and 3810 assertions, with 0 failures and 0 errors.
+   2. They ran 495 tests and 3811 assertions, with 0 failures and 0 errors.
    3. No listing reached the runtime.
 2. Each mutant below, loaded in memory and then restored, fails the rows named:
    1. No lifetime check in `config-problem`: 6 failures in `main-test`.
    2. `end-lifetime!` prints and exits while stopping: 2 failures.
    3. `end-lifetime!` prints without the lock: 1 failure.
-   4. A wrapping sum in `lifetime-ms` (`unchecked-add`): 3 failures in `gateway-test`.
+   4. A wrapping sum in `lifetime-ms` (`unchecked-add`): 4 failures in `gateway-test`.
    5. No release bound in `lifetime-ms`: 9 failures.
-   6. `prepare` without the lifetime refusal: 15 failures and 2 errors.
-   7. `start!` stages no lifetime: 1 failure in `gateway-sidecar-test`.
-   8. After restoring: 92 tests, 0 failures.
+   6. The sum before Copilot's review, which added the drain time and the release bound with `+`: 1 error, the
+      declared Long/MAX_VALUE row.
+   7. `prepare` without the lifetime refusal: 15 failures and 2 errors.
+   8. `start!` stages no lifetime: 1 failure in `gateway-sidecar-test`.
+   9. After restoring: 92 tests, 0 failures.
 3. Project tests: `main_process_integration_test` and `gateway_config_integration_test`, 3 tests and 18
    assertions, 0 failures.
 4. Timing, six passes each:
