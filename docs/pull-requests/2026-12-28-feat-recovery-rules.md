@@ -52,7 +52,13 @@ and the final totals as they were.
    5. `rejections-not-lifted` gives a publish stage the rejections that stand and concern it: those made by a
       validate stage before it, and those made by a stage that this run does not have, such as a spawned stage
       that was not spawned again. One missing stage is enough, whatever the record's other stages are.
-   6. `problem` refuses a run of another pipeline or version, one without outcomes, and a pipeline without a
+   6. `kept-from` covers the publish stage that is itself missing, as a spawned one that was not spawned again:
+      no stage of the run can then refuse to publish beside a rejection. When every record is asked for and a
+      rejection may have kept its record from such a stage, the rule names the stage, so the run can fail. A
+      spawned stage depends on the stage that spawned it and on no other. So a rejection may have when its
+      stage spawns, when a stage that spawns depends on it, or when the run does not have its stage either. A
+      rejection on a branch that spawns nothing does not count.
+   7. `problem` refuses a run of another pipeline or version, one without outcomes, and a pipeline without a
       record id. It also refuses outcomes that are damaged, as a file's may be. Otherwise a lost delivery state
       would send the record again.
 2. `delivery`: `publish-outcome` marks a stage result with `:publish/accounted? true` when the sink's answer
@@ -92,11 +98,15 @@ and the final totals as they were.
       the target, and so has one that wrote an empty target before the stage's spawn failed. A delivery this
       run did not attempt keeps the earlier one, with the sink's error.
    7. `left-open`, `unprocessed` and `run-status` answer for a record that was kept.
+   8. `kept-from` names a publish stage the run does not have when the stage that rejected a record spawns,
+      when a stage that spawns depends on it, and when the run does not have it. It names none for a rejection
+      on a branch that spawns nothing, without a rejection, when some records will do, or when the run has the
+      stage. An ingest stage with the missing stage's name does not hide it.
 2. `delivery-test` checks the mark through `execute-stage`: it is set when the sink's receipts account for the
    records, also for an empty list of receipts and after a failed spawn. It is not set when the sink gave no
    account, or answered no records with `nil`, `{}`, no list or something that is no map. It also checks the
    mode a stage hands its sink: `:append` without one, and what is written otherwise, a `nil` too.
-3. I broke the rules in turn, 37 ways, the reading of the mode in two, and the mark in five. Each time one of
+3. I broke the rules in turn, 47 ways, the reading of the mode in two, and the mark in five. Each time one of
    these tests failed.
 4. The runner's other tests pass unchanged.
 
