@@ -70,7 +70,9 @@ it into them.
 6. Before the helper starts, `launch!` builds its image when it is
    missing and resolves its digest within `:prepare-timeout-ms`, 120 s
    (`prepare-image!`), and throws `InterruptedException` when an
-   interrupt is pending after the runtime check or that preparation. The
+   interrupt is pending after the runtime check or that preparation. An
+   interrupt of the launching thread while it waits for the preparation
+   interrupts the inspect or build then running. The
    inspect that resolves the digest must find the label
    `ai.miniforge.sidecar` naming the image key, as the Dockerfile sets
    it, or the launch fails as `:git-helper/image-unmarked` before any
@@ -150,22 +152,23 @@ version, so a helper running an older git is refused.
 
 ### Size
 
-The PR has 1677 reportable lines against main 05087880ab, over the 600
+The PR has 1704 reportable lines against main cd8382c035, over the 600
 budget. It had 963 before the second review, which added 267, 1230
 before the third, which added 353: 105 in source, 245 in tests and 3
-in the Dockerfile, and 1583 before the fourth, which added 94: 33 in
-source and 61 in tests. Of the third review's test lines, 129 are in
+in the Dockerfile, 1583 before the fourth, which added 94: 33 in
+source and 61 in tests, and 1677 before the fifth, which added 27: 29
+in tests, less 2 in source. Of the third review's test lines, 129 are in
 `oci_cli_test.clj` and `oci_cli_test_support.clj`, most of them a move:
 the two `with-acquisition-timeout` tests go up to stratum 0 and
 `cancel-once-started` to the support file, and each moved line counts
 once removed and once added.
 
-1. Source, 663: `git_helper.clj` 308, `image.clj` 129 (the catalog
+1. Source, 661: `git_helper.clj` 306, `image.clj` 129 (the catalog
    rename, the sidecar refusal and label, and the build messages),
    `git_helper_settings.clj` 74, `git_version.clj` 39, `container.clj`
    37, `images.clj` 33, `oci_cli.clj` 22, `executor.clj` 19 and
    `launch.clj` 2.
-2. Tests, 957: `oci_cli_git_helper_test.clj` 450,
+2. Tests, 986: `oci_cli_git_helper_test.clj` 479,
    `git_helper_image_integration_test.clj` 135, `oci_cli_test.clj` 116,
    `oci_cli_image_test.clj` 94, `git_helper_runtime_version_test.clj`
    56, `executor_image_type_test.clj` 36,
@@ -178,7 +181,7 @@ The helper's launch and its image are one change: the integration test
 launches the built image through `launch!` and removes it through
 `remove!`, so neither is checked without the other.
 
-MINIFORGE_PR_BUDGET_OVERRIDE: the helper and its image are one change; 957 of the 1677 lines are tests.
+MINIFORGE_PR_BUDGET_OVERRIDE: the helper and its image are one change; 986 of the 1704 lines are tests.
 
 ### First review
 
@@ -255,6 +258,14 @@ MINIFORGE_PR_BUDGET_OVERRIDE: the helper and its image are one change; 957 of th
 4. Settings that are neither nothing nor a map are refused before the
    merge (`Packaged`).
 
+### Fifth review
+
+1. An interrupt of the launching thread while `prepare-image!` waits
+   interrupts the inspect or build then running. `with-acquisition-timeout`
+   cancels its body when its caller is interrupted (#3642, taken in by
+   the merge of main cd8382c035), and throws the interrupt with the flag
+   set, so `prepare-image!`'s own catch of the interrupt is removed.
+
 ### Merge with main
 
 The merge of main 05087880ab took main's cljfmt layout in the acquire
@@ -265,6 +276,10 @@ The merge of main 752119ad97 took in #3576, which lists a launch attempt's
 containers by full id (`--no-trunc`). `remove-attempt-containers` keeps
 its label arity and lists by full id with either label;
 `oci-cli-test`'s label case expects that listing.
+
+The merge of main cd8382c035 had no conflict. It took in #3642, by
+which `with-acquisition-timeout` cancels its body when the calling
+thread is interrupted while it waits.
 
 ## Testing Plan
 
@@ -295,7 +310,10 @@ Run with a temporary `MINIFORGE_HOME` and a CI-like git config
    task image's key as `:image-key` is refused before any runtime call;
    a removal that errs, leaves the container or throws is reported with
    the launch's failure, or suppressed on its exception, and an interrupt
-   the removal throws after a failure is thrown with the flag set;
+   the removal throws after a failure is thrown with the flag set; an
+   interrupt of the launching thread during the image's build interrupts
+   the build and is thrown with the flag set, with no network or
+   container made;
    settings that are not a map are refused naming their type; a helper
    image without its label, or with another value, is refused before
    any network; the run's and the git check's timeouts are capped by the
@@ -418,6 +436,21 @@ On 8e8ec18602, with the fourth review's four fixes:
 4. clj-kondo: 0 errors, 0 warnings on the changed files at each of the
    four commits. stratum-lint passes.
 
+On 70bab68de0, after the merge with main cd8382c035, with the fifth
+review's fix; the commit after it changes only this doc:
+
+1. Items 1 to 5: 262 tests over the same 16 namespaces, 1558
+   assertions, 0 failures, 0 errors; `oci-cli-git-helper-test` has 25,
+   and the other counts are as above.
+2. Item 5 passed in 12.8 s against the same image, and
+   `git-helper-runtime-version-test` took 1.2 s. The new unit test takes
+   under 1 ms.
+3. Seven mutants, each caught and restored: the six above, with the
+   same counts, and the cancel on a caller's interrupt skipped in
+   `with-acquisition-timeout`, 1 failure.
+4. clj-kondo: 0 errors, 0 warnings on the changed files. stratum-lint
+   passes.
+
 On the first pushed head, a8fc8ffb72, the image was built with
 `podman build --pull=never` on Podman 5.8.3, linux/arm64. Its ID was
 `sha256:d83f249f1e52065490f0e940d257cdf388fd14369d3c63744fc0f65d41fef710`,
@@ -439,6 +472,8 @@ the task images, and never pulls it.
 
 1. #3387, #3440, #3444, #3496: the credentialed command path this
    container is for.
+2. #3642: `with-acquisition-timeout` cancels its body when its caller is
+   interrupted, which `prepare-image!` relies on.
 
 ## Checklist
 
