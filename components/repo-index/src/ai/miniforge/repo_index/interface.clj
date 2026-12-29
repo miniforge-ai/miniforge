@@ -89,9 +89,9 @@
    (or from before an edit) can be wrong for this one. A cache looked up
    after the scan saved no work either.
 
-   With `{:source :commit}` it reads no working-tree file: line counts and
-   `get-file` come from the blobs of HEAD's tree (`scanner/scan-commit`),
-   the index records `:source :commit`, and `build-search-index` refuses it.
+   With `{:source :commit}` it reads no working-tree file: line counts,
+   `get-file` and `build-search-index` read the blobs of HEAD's tree
+   (`scanner/scan-commit`), and the index records `:source :commit`.
 
    Arguments:
    - repo-root - Path to the repository root
@@ -127,10 +127,10 @@
    Should be called once after build-index; the result is reusable for
    multiple queries within the same session.
 
-   An index with `:source :commit` gets an `:unsupported` anomaly, subtype
-   `:anomalies.repo-index/search-commit-unsupported`, since the search
-   index reads files on disk; `anomaly/anomaly?` tells it from a search
-   index with no documents.
+   An index with `:source :commit` reads its files' blobs. When git does
+   not give every blob it gets an `:unavailable` anomaly, subtype
+   `:anomalies.repo-index/search-commit-unreadable`; `anomaly/anomaly?`
+   tells it from a search index with no documents.
 
    Arguments:
    - repo-index - RepoIndex map from build-index
@@ -138,11 +138,10 @@
    Returns:
    - SearchIndex map (opaque, pass to search-lex), or that anomaly"
   [repo-index]
-  (if (= :commit (:source repo-index))
-    (anomaly/sub-anomaly :unsupported :anomalies.repo-index/search-commit-unsupported
-                         (messages/t :anomalies.repo-index/search-commit-unsupported)
-                         {:repo-index/source :commit})
-    (search-lex/build-search-index repo-index)))
+  (or (search-lex/build-search-index repo-index)
+      (anomaly/sub-anomaly :unavailable :anomalies.repo-index/search-commit-unreadable
+                           (messages/t :anomalies.repo-index/search-commit-unreadable)
+                           {:repo-index/source (:source repo-index)})))
 
 (defn ^{:stratum 0} search-lex
   "Search the codebase by keyword using BM25 ranking.

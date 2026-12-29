@@ -17,10 +17,11 @@
 ;; limitations under the License.
 (ns ai.miniforge.repo-index.commit-source-integration-test
   "The commit source with real git: it reads the commit's blobs and
-   nothing on disk, gives no index for a blob git cannot give and fetches
-   none, and ends its batch on every exit. The default index keeps the
-   values the scanner gave before."
+   nothing on disk, for the index and its search index, gives no index for
+   a blob git cannot give and fetches none, and ends its batch on every
+   exit. The default index keeps the values the scanner gave before."
   (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.git-env.interface :as git-env]
    [ai.miniforge.repo-index.blob-content :as blob-content]
    [ai.miniforge.repo-index.interface :as repo-index]
@@ -183,6 +184,43 @@
           (let [again (repo-index/build-index repo {:source :commit})]
             (is (= (dissoc index :indexed-at) (dissoc again :indexed-at)))
             (is (= "(ns b)" (:content (repo-index/get-file again "src/b.clj"))))))))))
+
+(deftest ^{:stratum 2} test-a-commit-index-s-search-reads-the-commit-s-blobs
+  (with-repo
+    (fn [{:keys [repo]}]
+      (let [index  (repo-index/build-index repo {:source :commit})
+            search (repo-index/build-search-index index)
+            found  (fn [search-index query] (set (map :path (repo-index/search-lex search-index query))))]
+        (testing "given src/a.clj edited and src/b.clj deleted on disk → the commit's text of each is searched"
+          (is (= #{"src/a.clj"} (found search "def")))
+          (is (= #{"src/b.clj"} (found search "b"))))
+        (testing "given the same repository read from disk → neither"
+          (let [disk (repo-index/build-search-index (repo-index/build-index repo))]
+            (is (empty? (found disk "def")))
+            (is (empty? (found disk "b")))))
+        (testing "given every working-tree file deleted → the same search index"
+          (doseq [path ["src" "docs" "link.clj"]] (fs/delete-tree (fs/path repo path)))
+          (is (= search (repo-index/build-search-index (repo-index/build-index repo {:source :commit})))))
+        (testing "given a record whose blob the repository lacks → the unavailable anomaly"
+          (let [ghost (assoc (first (:files index)) :path "ghost.clj" :blob-sha (apply str (repeat 40 "1")) :generated? false)
+                result (repo-index/build-search-index (update index :files conj ghost))]
+            (is (= :unavailable (:anomaly/type result)))
+            (is (= :anomalies.repo-index/search-commit-unreadable (anomaly/subtype result)))))))))
+
+(deftest ^{:stratum 2} test-a-clean-tree-s-search-index-is-the-same-from-both-sources
+  (with-repo
+    (fn [{:keys [repo]}]
+      (fs/create-dirs (fs/path repo "out"))
+      (spit (str (fs/path repo "out/gen.js")) "generated only\n")
+      (fs/write-bytes (fs/path repo "bin.dat") (byte-array (map unchecked-byte [0 0xFF 0xC3 0x61 0x0A])))
+      (git! repo {} "add" "-f" "out/gen.js" "bin.dat")
+      (git! repo {} "commit" "-q" "-m" "generated and binary")
+      (git! repo {} "checkout" "--" "src")
+      (testing "given a clean tree with a generated file, a binary file, a CR and a CRLF → the same search index
+                from disk and from the commit, without the generated file"
+        (let [commit (repo-index/build-search-index (repo-index/build-index repo {:source :commit}))]
+          (is (= (repo-index/build-search-index (repo-index/build-index repo)) commit))
+          (is (= #{"src/a.clj" "src/b.clj" "docs/c.md" "bin.dat"} (set (keys (:docs commit))))))))))
 
 (deftest ^{:stratum 2} test-a-blob-larger-than-a-pipe-buffer-reads-whole
   (with-repo

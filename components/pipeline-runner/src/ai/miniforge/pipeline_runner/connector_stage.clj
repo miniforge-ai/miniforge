@@ -33,8 +33,7 @@
 
 (def ^{:stratum 0} default-config
   "Default execution configuration. Override via stage :config map."
-  {:connector/page-size  1000
-   :publish/default-mode :append})
+  {:connector/page-size 1000})
 
 (defn- ^{:stratum 0} close-handle!
   "Best-effort connector cleanup; close failures must not mask stage outcomes."
@@ -162,8 +161,7 @@
               (do
                 (reset! handle (:connection/handle connect-result))
                 (let [ids     (record-ids (:pipeline/record-id context) input-records)
-                      opts    {:publish/mode       (get config :publish-mode
-                                                        (:publish/default-mode default-config))
+                      opts    {:publish/mode       (publication/sink-mode config)
                                :publish/datasets   (:publish/datasets context)
                                :publish/record-ids ids}
                       policy  (:pipeline/publication context)
