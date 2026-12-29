@@ -30,7 +30,7 @@
    alone. A launch without the key gets no gateway and no change."
   (:require
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
-   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.acquisition :refer [attach-outcome!
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.acquisition :refer [attach-outcome! attached-outcomes
                                                                                  default-acquisition-timeout-ms]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.env :refer [normalize-env]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway :as gateway]
@@ -38,7 +38,7 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-topology :as topology]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.launch :as launch]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.network :as network]
-   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.throwables :refer [suppressed-tree]]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.throwables :refer [tree-data]]
    [ai.miniforge.dag-executor.result :as result]
    [ai.miniforge.llm.interface :as llm]
    [ai.miniforge.logging.interface :as log]
@@ -209,7 +209,9 @@
    stopped waiting (its deadline or an interrupt), which no caller holds, with `release!` (no arguments). A release that
    fails, or throws, is logged with its code or class and what it left
    (`left`), which holds no secret; a failed one adds `:capsule-released?
-   false` when its capsule was not removed either. An ok release whose
+   false` when its capsule was not removed either, as does a thrown one
+   whose attached capsule result (`attached-outcomes`) says
+   `:released? false`. An ok release whose
    capsule was not removed (`:released? false`) is logged with that flag.
    The result is unchanged. A throw is then
    rethrown, which on the deadline path ends with the body's thread; its
@@ -225,7 +227,10 @@
         r       (try+ (release!)
                       (catch Object _
                         (let [t (:throwable &throw-context)]
-                          (cleanup/after-failure! t #(logged! {:exception-class (.getName (class t))})))))]
+                          (cleanup/after-failure!
+                           t #(logged! (cond-> {:exception-class (.getName (class t))}
+                                         (some (fn [o] (false? (get-in o [:data :released?]))) (attached-outcomes t))
+                                         (assoc :capsule-released? false)))))))]
     (cond
       (not (result/ok? r))                    (logged! (cond-> {:code (get-in r [:error :code])}
                                                          (false? (get-in r [:error :data :capsule :released?]))
@@ -238,7 +243,7 @@
    `image-wait-ms`, and records it in `gateways` under the capsule's name
    before the capsule exists. A start whose own removal failed, returned
    or thrown, leaves its `:release-record`, a thrown one anywhere in the
-   throw's suppressed tree (`suppressed-tree`), which is recorded the same
+   throw's suppressed tree (`tree-data`), which is recorded the same
    way unless another record holds the name, so a release can try it again.
    Ok nil without a launch."
   [descriptor gateways launch image-wait-ms]
@@ -248,8 +253,7 @@
           r (try+ (sidecar/start! descriptor (assoc launch :image-wait-ms image-wait-ms))
                   (catch Object _
                     (keep-left-record! gateways capsule-name
-                                       (some #(:release-record (ex-data %))
-                                             (suppressed-tree (:throwable &throw-context))))
+                                       (first (tree-data (:throwable &throw-context) :release-record)))
                     (throw+)))]
       (if (result/ok? r)
         (swap! gateways assoc capsule-name (:data r))

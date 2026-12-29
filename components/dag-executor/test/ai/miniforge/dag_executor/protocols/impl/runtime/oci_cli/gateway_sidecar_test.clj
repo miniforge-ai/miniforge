@@ -768,6 +768,21 @@
         (is (= [(str capsule "-net")] (get-in (ex-data s) [:release-record :networks])))
         (is (not-any? #(str/includes? (pr-str (ex-data s)) %) [token ((:value resolved))]))))))
 
+(deftest ^{:stratum 2} test-the-acquire-reports-the-first-release-of-a-start-that-throws
+  (let [rt       (fake-runtime {:throws :deliver :fail #{:network-rm}})
+        gateways (atom {})
+        e        (with-runtime rt #(try+ (gateway-acquire/start! podman gateways (launch) 1000) nil
+                                         (catch Object _ (:throwable &throw-context))))
+        r        (#'acq/acquire-failed-result e)
+        released (filter #(= :egress/network-remove-failed (get-in % [:error :code])) (get-in r [:error :data :outcomes]))]
+    (testing "given a step that throws and a first release whose network removal fails → that release's failure, once, in the acquire's :outcomes"
+      (is (instance? java.io.IOException e))
+      (is (= :acquire-failed (get-in r [:error :code])))
+      (is (= 1 (count released)))
+      (is (= [(str capsule "-net")] (:networks (get @gateways capsule))) "the record a release can retry")
+      (is (not-any? #(str/includes? (pr-str r) %) [token ((:value resolved))])))
+    (some-> (staged-dir rt) session-files/delete-tree!)))
+
 (deftest ^{:stratum 2} test-the-acquire-keeps-the-record-of-a-start-that-throws-with-an-error-cause
   (let [delete session-files/delete-tree!]
     (doseq [[label opts delete!]

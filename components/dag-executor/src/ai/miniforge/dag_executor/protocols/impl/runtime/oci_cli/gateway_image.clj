@@ -31,7 +31,7 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.images :as images]
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.acquisition
-    :refer [cleaning-up-on-throw mark-cleanup-throw!]]
+    :refer [attach-outcome! cleaning-up-on-throw mark-cleanup-throw!]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process
     :refer [default-exec-timeout-ms run-runtime-timed]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.session-files :as session-files]
@@ -126,7 +126,8 @@
    (`cleaning-up-on-throw`), the removal's throw marked as a cleanup's. A
    removal that fails after the build returned keeps the build's result,
    with the removal's message under `:cleanup`; an Error or interrupt from
-   it propagates, marked as a cleanup's (`mark-cleanup-throw!`)."
+   it propagates, marked as a cleanup's (`mark-cleanup-throw!`), with a
+   failed build's result attached (`attach-outcome!`)."
   [descriptor dockerfile timeout-ms]
   (let [dir     (.toFile (Files/createTempDirectory "miniforge-gateway-image-" (make-array FileAttribute 0)))
         ctx     (io/file dir "context")
@@ -153,7 +154,9 @@
                   (catch Object _
                     (let [t (:throwable &throw-context)]
                       (if (cleanup/fatal-cause t)
-                        (do (mark-cleanup-throw! t) (cleanup/propagate! t))
+                        (do (mark-cleanup-throw! t)
+                            (when-not (result/ok? built) (attach-outcome! t built))
+                            (cleanup/propagate! t))
                         (or (ex-message t) (.getName (class t)))))))]
     (cond
       (nil? removal)       built

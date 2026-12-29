@@ -45,3 +45,11 @@
   (when-let [cause (cleanup/fatal-cause t)]
     (when-not (identical? cause t)
       (.addSuppressed ^Throwable cause ex))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} tree-data
+  "The non-nil values under key `k` in the ex-data of `throwable` and of
+   every throwable it suppresses (`suppressed-tree`), in walk order."
+  [throwable k]
+  (into [] (keep #(get (ex-data %) k)) (suppressed-tree throwable)))
