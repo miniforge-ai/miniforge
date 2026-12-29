@@ -10,7 +10,7 @@
 
 Adds `oci-cli.gateway-image`, which builds the model gateway sidecar's image (N11-delta-2 §8.3) from its bundled
 Dockerfile with the runtime's `--iidfile` option and returns the id the build wrote. `task-runner-images` now leaves
-the gateway image out, so `ensure-all-images!` no longer builds it by name. Stacked on #3334. Nothing calls
+the gateway image out, so `ensure-all-images!` no longer builds it by name. Based on main. Nothing calls
 `ensure-image!` yet: the sidecar lifecycle that runs the image comes in the next PR.
 
 ## Motivation
@@ -154,7 +154,7 @@ build path that read the gateway entry from `task-runner-images`.
 ## Related Issues/PRs
 
 1. #3315: the N11-delta-2 §5.8 and §8.3 spec.
-2. #3334: the gateway's topology and sidecar gate. This PR is stacked on it.
+2. #3334, merged: the gateway's topology and sidecar gate. This PR was stacked on it.
 3. #3318, merged: the gateway image's Dockerfile and `:gateway` entry. This PR takes the entry out of
    `task-runner-images`.
 4. #3325, #3329 and #3330: the gateway program the image runs.
