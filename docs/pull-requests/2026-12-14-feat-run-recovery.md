@@ -16,7 +16,7 @@
 again from its sources, but a publish stage does not send a record the earlier run delivered. The finished run
 accounts for the records of both.
 
-The rules are in the two PRs below this one: #3620 says which validate stage made a rejection, and #RULESPR has the
+The rules are in the two PRs below this one: #3620 says which validate stage made a rejection, and #3636 has the
 `recovery` namespace. This PR calls them from the stages and the run.
 
 ## Motivation
@@ -85,7 +85,7 @@ None. Nothing sets `:pipeline-run/recovers` until the command does.
 
 ## Related Issues/PRs
 
-Part of #2423 (tracker #2421), on top of #3620 and #RULESPR. The command's `--recover` option follows in #3024.
+Part of #2423 (tracker #2421), on top of #3620 and #3636. The command's `--recover` option follows in #3024.
 
 ## Checklist
 
