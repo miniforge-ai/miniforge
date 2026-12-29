@@ -109,7 +109,8 @@ at all fails its dependent with a message to rerun the workflow from the start.
 
 ## Size
 
-559 reportable lines in ten commits and five merges of #3690, measured against #3690, under the 600-line budget.
+559 reportable lines in eleven commits, five merges of #3690 and a merge of main, measured against main, under the
+  600-line budget.
 
 ## Related Issues/PRs
 
