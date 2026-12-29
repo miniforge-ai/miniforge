@@ -35,11 +35,13 @@
    has a lowercase :host and a numeric :port, or nil when it names none.
    An authority, which runs to the first / (to the : for scp-like), names
    no host when it holds a ?, #, backslash or a character outside
-   printable ASCII, nor a :// one with two @: no address needs them (a
-   host outside ASCII is written in punycode), and git, curl and ssh do
-   not read them alike (curl ends an authority at a ? or #). Scheme,
-   helper name and host are lowercased as ASCII, whatever the default
-   locale. A file://
+   printable ASCII, nor a :// one with two @ or a %. No address needs a ?,
+   #, backslash, second @ or character outside printable ASCII (a host
+   outside ASCII is written in punycode), and git, curl and ssh do not
+   read them alike (curl ends an authority at a ? or #). No authority is
+   percent-decoded: an scp-like one holding a % is read as written.
+   Scheme, helper name and host are lowercased as ASCII, whatever the
+   default locale. A file://
    URL or a path has scheme \"file\" and a :path. Any other address has
    only the :scheme it names: a remote helper's name before ::, or the
    scheme before ://."
@@ -49,7 +51,7 @@
     (if-let [[_ scheme rest] (re-matches #"(?s)([A-Za-z][A-Za-z0-9+.-]*)://(.*)" address)]
       (let [scheme (.toLowerCase ^String scheme Locale/ROOT)
             [_ authority path] (re-matches #"(?s)([^/]*)(/.*)?" rest)
-            [_ host port] (when-not (re-find #"[?#\\]|[^\x21-\x7E]" authority)
+            [_ host port] (when-not (re-find #"[?#\\%]|[^\x21-\x7E]" authority)
                             (re-matches #"(?s)(?:[^@]*@)?(\[[^\]]*\]|[^@:\[\]]+)(?::(\d*))?" authority))]
         (case scheme
           ("https" "ssh") (cond-> {:scheme scheme}

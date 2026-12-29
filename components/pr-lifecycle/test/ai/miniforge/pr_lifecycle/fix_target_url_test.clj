@@ -52,16 +52,20 @@
       (is (= parts (sut/url-parts address)) address))))
 
 (deftest ^{:stratum 0} test-an-authority-git-and-curl-read-apart-names-no-host
-  (testing "given an https, ssh or scp-like authority holding a ?, #, backslash or a character outside printable ASCII, or a :// one with two @ → its transport and no host"
+  (testing "given an https, ssh or scp-like authority holding a ?, #, backslash or a character outside printable ASCII, or a :// one with two @ or a % → its transport and no host"
     (doseq [address ["https://evil?@github.com/o/r" "https://evil#@github.com/o/r" "https://evil\\@github.com/o/r"
                      "https://ev il@github.com/o/r" "https://evil\u0001@github.com/o/r" "https://a@b@github.com/o/r"
                      "https://github.com?/o/r" "ssh://evil?@github.com/o/r" "evil?@github.com:o/r" "evil#x@github.com:o/r"
                      "https://bitbuc\u212Aet.org/o/r" "https://g\u0130thub.com/o/r" "https://github\u00A0.com/o/r"
                      "https://user\u00A0@github.com/o/r" "ssh://git@g\u0130thub.com/o/r" "git@bitbuc\u212Aet.org:o/r"
-                     "git@github\u00A0.com:o/r" "git\u00A0@github.com:o/r"]]
+                     "git@github\u00A0.com:o/r" "git\u00A0@github.com:o/r" "ssh://evil.invalid%2F@github.com/o/r"
+                     "ssh://evil.invalid%2f@github.com/o/r" "ssh://a%40evil.invalid@github.com/o/r"
+                     "ssh://git@evil.invalid%40github.com/o/r" "ssh://a%3A1@github.com/o/r" "ssh://git@github.com%3A2222/o/r"
+                     "ssh://a%5B::1%5D@github.com/o/r" "ssh://git@%5B::1%5D/o/r" "https://evil%3F@github.com/o/r"
+                     "https://evil.invalid%2F@github.com/o/r"]]
       (is (= {:scheme (if (str/starts-with? address "https") "https" "ssh")} (sut/url-parts address)) address)))
-  (testing "given a percent-encoded ? in the user → the host after the @, as curl reads it"
-    (is (= "github.com" (:host (sut/url-parts "https://evil%3F@github.com/o/r"))))))
+  (testing "given an scp-like authority holding a % → read as written, the host after the @"
+    (is (= {:scheme "ssh" :host "github.com" :port nil :path "o/r"} (sut/url-parts "evil.invalid%2F@github.com:o/r")))))
 
 (deftest ^{:stratum 0} test-uppercase-ascii-parses-alike-in-every-default-locale
   (testing "given a tr-TR default locale, whose lowercase I is a dotless i → an uppercase host, scheme and helper name lowercased as ASCII"
@@ -78,11 +82,12 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} test-two-addresses-are-of-one-repository-when-host-and-path-match
-  (testing "given https, ssh and scp-like addresses of one host and path, with or without slashes and .git → one repository; another host or path → another; file addresses compare paths; a helper's → nil"
+  (testing "given https, ssh and scp-like addresses of one host and path, with or without slashes and .git → one repository; another host or path, or a path holding a percent-encoded slash → another; file addresses compare paths; a helper's → nil"
     (let [repo #(sut/repository (sut/url-parts %) ports)]
       (is (= (repo "https://github.com/o/r") (repo "git@github.com:o/r.git") (repo "ssh://git@GITHUB.com/o/r/")))
       (is (not= (repo "https://github.com/o/r") (repo "https://github.com/o/r2")))
       (is (not= (repo "https://github.com/o/r") (repo "https://gitlab.com/o/r")))
+      (is (not= (repo "https://github.com/o/r") (repo "ssh://git@github.com/o%2Fr")))
       (is (= (repo "file:///srv/r") (repo "/srv/r/")))
       (is (not= (repo "/srv/r.git") (repo "/srv/r")))
       (is (nil? (repo "ext::sh -c true")))))

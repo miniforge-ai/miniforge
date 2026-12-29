@@ -70,7 +70,7 @@
     (is (= "ssh://git@github.com:22/o/r" (outcome [(entry "url.ssh://git@github.com:22/.insteadof" "https://github.com/")] :fetch)))))
 
 (deftest ^{:stratum 2} test-an-address-of-another-transport-repository-or-port-is-refused
-  (testing "given url rules to http, a remote helper, another host, another repository, port 2222, 8443 or ssh.github.com:443, an authority holding a ?, #, backslash or a character outside printable ASCII, or an address with no host → each refused for its reason, the port named"
+  (testing "given url rules to http, a remote helper, another host, another repository, port 2222, 8443 or ssh.github.com:443, an authority holding a ?, #, backslash or a character outside printable ASCII, an ssh authority holding a %, or an address with no host → each refused for its reason, the port named"
     (doseq [[base direction problem] [["http://github.com/" :fetch :fix/target-scheme]
                                       ["mfprobe::https://github.com/" :fetch :fix/target-scheme]
                                       ["git@evil.example:" :push :fix/target-elsewhere]
@@ -82,7 +82,9 @@
                                       ["https://evil?@github.com/" :push :fix/target-no-host]
                                       ["https://evil#@github.com/" :fetch :fix/target-no-host]
                                       ["https://evil\\@github.com/" :push :fix/target-no-host]
-                                      ["https://\u212Aithub.com/" :fetch :fix/target-no-host]]]
+                                      ["https://\u212Aithub.com/" :fetch :fix/target-no-host]
+                                      ["ssh://evil.invalid%2F@github.com/" :fetch :fix/target-no-host]
+                                      ["ssh://evil.invalid%2f@github.com/" :push :fix/target-no-host]]]
       (let [variable (if (= :push direction) "pushinsteadof" "insteadof")]
         (is (= problem (outcome [(entry (str "url." base "." variable) "https://github.com/")] direction)) base)))
     (is (= :fix/target-no-host (outcome [] "https://:443/o/r" :fetch)))
