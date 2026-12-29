@@ -382,19 +382,30 @@
             (is (= before (standing repo)))))))))
 
 (deftest ^{:stratum 2} test-a-remote-git-finds-no-address-for-is-refused
-  (doseq [[given remote settings]
+  (doseq [[given remote settings hidden]
           [["origin with no setting" "origin" [["--remove-section" "remote.origin"]]]
            ["origin with settings but no url" "origin" [["--unset" "remote.origin.url"]]]
            ["origin whose url is its own name" "origin" [["remote.origin.url" "origin"]]]
            ["a partial clone that names a remote with no setting" "lost" [["extensions.partialClone" "lost"]]]
-           ["a promisor with no url" "mirror" [["remote.mirror.promisor" "true"]]]]]
-    (testing (str "given " given " → the rebase is refused, naming the remote, and origin is as it was")
+           ["a promisor with no url" "mirror" [["remote.mirror.promisor" "true"]]]
+           ["a partial clone that names an address with a user and password" "https://example.invalid/r"
+            [["extensions.partialClone" "https://fakeuser:fakepw@example.invalid/r"]] ["fakeuser" "fakepw"]]
+           ["a partial clone that names an address with a token as its user" "https://example.invalid/r"
+            [["extensions.partialClone" "https://faketoken0123456789@example.invalid/r"]] ["faketoken0123456789"]]
+           ["a promisor named by an address with a user and password" "https://example.invalid/r"
+            [["remote.https://fakeuser:fakepw@example.invalid/r.promisor" "true"]] ["fakeuser" "fakepw"]]
+           (let [token (str "ghp_" (apply str (repeat 36 "a")))]
+             ["a partial clone that names an address with a token in its path" "https://example.invalid/[REDACTED]/r"
+              [["extensions.partialClone" (str "https://example.invalid/" token "/r")]] [token]])]]
+    (testing (str "given " given " → the rebase is refused, naming the remote without its user and password, redacted, "
+                  "and origin is as it was")
       (with-stale-repo "b.txt"
         (fn [{:keys [worktree] :as repo}]
           (let [before (standing repo)]
             (doseq [args settings] (apply git! worktree "config" args))
             (let [{:keys [code message]} (:error (rebase! repo))]
-              (is (= [:rebase-failed true] [code (str/includes? message (str "the remote " remote " of"))])))
+              (is (= [:rebase-failed true] [code (str/includes? message (str "the remote " remote " of"))]))
+              (is (not-any? #(str/includes? (str message) %) hidden) (str message)))
             (is (= before (standing repo)))))))))
 
 (deftest ^{:stratum 2} test-an-address-git-does-not-give-stops-the-rebase

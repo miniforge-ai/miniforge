@@ -50,17 +50,22 @@
    `worktree-path`, with the config's url rewrites applied, else dag/err.
    Asked by the remote's name: an address can come from a file of its
    own, which no list shows. When git finds no address for a remote it
-   answers with the name, which it then reads as a path, so that answer
-   is refused, as is an empty one. Only the line break that ends git's
-   answer is taken off before they are compared."
+   answers with the name, which it would then use as the address, so that
+   answer is refused, as is an empty one; a name that is itself an
+   address is refused too. Only the line break that ends git's answer is
+   taken off before they are compared. The refusal names the remote
+   without the user and password an address can hold
+   (`checkout-config/without-userinfo`), redacted."
   [worktree-path remote]
   (let [{:keys [exit out err]} (bounded-git/run worktree-path (fix-stage/git-env (release/local-git-env) nil)
                                                 (concat fix-stage/fix-git-args ["ls-remote" "--get-url" "--" remote]))
         address (str/replace (str out) #"\n\z" "")]
     (cond
       (not= 0 exit)          (dag/err :git-failed (redaction/redact (str/trim (str err))))
-      (#{"" remote} address) (dag/err :rebase-failed (messages/system-t :rebase/remote-unresolved
-                                                                        {:path worktree-path :remote remote}))
+      (#{"" remote} address) (dag/err :rebase-failed
+                                      (messages/system-t :rebase/remote-unresolved
+                                                         {:path   worktree-path
+                                                          :remote (redaction/redact (checkout-config/without-userinfo remote))}))
       :else                  (dag/ok address))))
 
 (defn- ^{:stratum 0} remote-name
