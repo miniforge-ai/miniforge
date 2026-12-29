@@ -255,12 +255,10 @@ No caller sets `:model-gateway/backend` until #3265's wiring, so no run changes 
 
 ## Size
 
-MINIFORGE_PR_BUDGET_OVERRIDE: the lines past 595 fix confirmed review findings in this PR's own change; 352 more
-are main's #3624 and #3657, in the diff until the base branch takes main.
+MINIFORGE_PR_BUDGET_OVERRIDE: the lines past 595 fix confirmed review findings in this PR's own change.
 
-The PR is at 1333 reportable lines of its own. Until #3376 takes main d1bab827c0, this PR's diff against #3376 also
-holds #3624 and #3657, 352 lines, so `bb pr-budget` counts 1685. It was at 595 before Copilot's review of
-4fd7381ce1, whose threads found faults in this PR's own acquire and release:
+The PR is at 1333 reportable lines. It was at 595 before Copilot's review of 4fd7381ce1, whose threads found faults
+in this PR's own acquire and release:
 
 1. The rollback removed the sidecar by its label (5068349562).
 2. A directory delete that threw skipped the gateway's release, and a failed release was dropped (5068349586).
@@ -313,7 +311,7 @@ Changes 2, 9 and 11 fix them, and Testing Plan 2.10 and 4 cover them.
 ## Related Issues/PRs
 
 1. #3265, which sets the key, under the condition above.
-2. #3376, the drain, which this branch is stacked on, and #3348, the sidecar's start and release.
+2. #3376, the drain, which this branch is stacked on, and #3348, merged: the sidecar's start and release.
 3. #3331, the launch plan's gateway env, and #3334, the topology.
 4. #3330, merged: the gateway program and its entry point, whose program files the sidecar mounts.
 5. #3576, merged: the rollback listing's `--no-trunc`. #3605, per-attempt capsule names (known limit 3).
