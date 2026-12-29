@@ -84,7 +84,6 @@
         calls (atom [])
         die   #(throw (Error. "the process died"))]
     (is (thrown? Error (run-on owned calls {call die} configs {})))
-    (run-store/release-run! owned)
     @calls))
 
 (defn- ^{:stratum 0} resume
@@ -94,7 +93,6 @@
   (let [owned  (run-store/resume-run! (store) wanted)
         calls  (atom [])
         result (run-on owned calls {} configs {})]
-    (run-store/release-run! owned)
     {:result result
      :calls  @calls}))
 
@@ -169,9 +167,7 @@
   "Run the pipeline to its end with `during`, then go on with it in another
    process. Returns the :first result and what `resume` does."
   [during]
-  (let [owned (run-store/start-run! (store) wanted)
-        ended (run-on owned (atom []) during)]
-    (run-store/release-run! owned)
+  (let [ended (run-on (run-store/start-run! (store) wanted) (atom []) during)]
     (assoc (resume {}) :first ended)))
 
 (deftest ^{:stratum 1} test-a-journal-does-not-change-a-run
