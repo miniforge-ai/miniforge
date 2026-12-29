@@ -52,7 +52,8 @@ worktree.
       readers in `hook-free-steps` get the program check and no hook check.
    6. `dag-merge-attempt/prepare-effective-parents` runs the merge step's check once before it reads a parent, so a
       refused config gives the refusal's anomaly rather than that of the read it stopped. A parent branch name that is
-      no valid ref still gives branch-name-invalid first, before any git runs.
+      no valid ref still gives branch-name-invalid first, before any git runs. Past the run's deadline the check does
+      not start, and the first read gives its deadline failure.
    7. `merge-program-keys.edn` gains `:merge/unexempt-program-keys`: the registry's git-lfs custom-transfer entry,
       which an exempt key does not outweigh, so `alias.` and `pager.` keys holding a custom-transfer path are
       refused. Its schema takes only registry entries there.
@@ -103,7 +104,8 @@ worktree.
    tracked file: the landing fails as a fault naming the filter, the filter does not run, and nothing lands.
 4. `dag-merge-deadline-integration-test` runs its git steps in a fresh repository it creates, not in the checkout
    the tests run from, whose own config this check now reads. `dag-orchestrator-test`'s row for parents the
-   repository lacks does the same.
+   repository lacks does the same. Its new row: past the deadline, preparing the parents starts no config listing,
+   and the result is the read's deadline failure (68 ms).
 5. From projects/miniforge with `-M:test:integration`: those namespaces with the merge, combine, resolution, exec and
    orchestrator namespaces, `dag-merge-config-hooks-integration-test`, `push-config-integration-test` and
    `config-hooks-limit-test`: 119 tests, 519 assertions, 0 failures, 0 errors, with git 2.54.0 first on `PATH` and
@@ -130,6 +132,7 @@ worktree.
    2.5. Under a stand-in for a CI checkout's config (an `includeIf` and an `http.*.extraheader` key listed for the
    working checkout only), the merge namespaces and `dag-orchestrator-test` pass: 92 tests, 418 assertions. On that
    first push they gave the 16 failures CI showed.
+9. The check started past the deadline: killed by item 4's new row.
 
 ## Limits
 
@@ -153,11 +156,12 @@ What a refused config now stops besides a merge step:
 
 ## Size
 
-765 reportable lines in eight commits, a merge of #3678 and a merge of main, measured against main, over the 600-line
+783 reportable lines in nine commits, a merge of #3678 and a merge of main, measured against main, over the 600-line
 budget. The first five commits came to 599. The next two answer the review of this check: the reader steps it now
 covers, the user and password left out of its messages, and the git-lfs keys no exemption outweighs. Each closes a way
-past the same refusal, so splitting them into another PR would ship this check with those ways open. The last keeps
-the parent-name check ahead of the config check, which the reader-step change had moved behind it.
+past the same refusal, so splitting them into another PR would ship this check with those ways open. The last two
+keep the parent-name check ahead of the config check, which the reader-step change had moved behind it, and keep the
+check from starting past the run's deadline.
 
 MINIFORGE_PR_BUDGET_OVERRIDE: the review's four fixes belong to the program-key check this PR adds; splitting them out
 would ship the check with known ways past it.
