@@ -371,6 +371,36 @@
       (with-redefs [release-executor/run-bounded (constantly {:exit 128 :out (status-at host-sha "")})]
         (is (nil? (impl-context/host-head "/host/worktree" nil)))))))
 
+(deftest ^{:stratum 2} test-each-probe-ends-by-the-run-s-deadline
+  (let [grace release-executor/drain-grace-ms
+        run   (fn [deadline-ms]
+                (let [timeouts (atom [])
+                      exec     (capsule (atom []) host-sha "")
+                      host     (host-git-at host-sha blob-a)
+                      ctx      (assoc (governed-ctx "/host/worktree"
+                                                    (fn [e i c o] (swap! timeouts conj [:capsule (:timeout-ms o)]) (exec e i c o)))
+                                      :execution/time-limit {:deadline-ms deadline-ms})]
+                  (with-redefs [release-executor/run-bounded
+                                (fn [argv o]
+                                  (swap! timeouts conj [:host (:timeout-ms o)])
+                                  (if-let [out (apply host nil nil (drop 7 argv))] {:exit 0 :out out} {:exit 128 :out ""}))]
+                    [(impl-context/context-source ctx "/host/worktree") @timeouts])))]
+    (testing "given a run 5 s from its deadline after the drain grace → each probe, in the capsule and
+              on the host, gets at most those 5 s"
+      (let [[source timeouts] (run (+ (System/currentTimeMillis) grace 5000))]
+        (is (= :worktree source))
+        (is (= #{:capsule :host} (set (map first timeouts))))
+        (is (every? #(< 4000 (second %) 5001) timeouts) (pr-str timeouts))))
+    (testing "given a run with less time left than the drain grace → no probe starts, and the capsule"
+      (is (= [:capsule []] (run (+ (System/currentTimeMillis) (quot grace 2))))))
+    (testing "given a run past its deadline → the capsule, with no pack, and no capsule probe ran"
+      (let [calls (atom [])
+            ctx   (assoc (governed-ctx "/host/worktree" (capsule calls host-sha ""))
+                         :execution/time-limit {:deadline-ms (- (System/currentTimeMillis) 1000)})
+            {:keys [context-source host-pack-built?]} (build-task ctx host-sha)]
+        (is (= [:capsule false] [context-source host-pack-built?]))
+        (is (not-any? #(str/includes? % "'--no-optional-locks'") @calls) (pr-str @calls))))))
+
 (deftest ^{:stratum 2} test-a-recorded-source-is-decided-again-on-every-entry
   (let [recorded #(assoc (governed-ctx "/host/worktree" %1) :execution/context-source %2)]
     (testing "given a recorded worktree source after an earlier pass committed in
