@@ -513,12 +513,20 @@
         (is (nil? argv) url)))))
 
 (deftest ^{:stratum 2} test-a-failed-login-check-for-another-host-names-the-host-and-gh-host
-  (testing "given gh's login check failing for a GitHub Enterprise Server origin →
+  (testing "given gh's login check failing in the sandbox for a GitHub Enterprise Server origin →
             the hint names that host, GH_HOST, and the token variable for ghe.com and for any other host"
     (let [hint (msg/t :gh/auth-login-host-hint {:host ghes-host})]
       (is (every? #(str/includes? hint %) [ghes-host "GH_HOST" "GH_TOKEN" "ghe.com" "GH_ENTERPRISE_TOKEN"]))
-      (is (= hint (get-in (first (sandbox-release ghes-origin :auth-exit no-login-exit)) [:failure :hint])))
-      (is (= hint (get-in (first (host-release ghes-origin :auth-exit no-login-exit)) [:failure :hint])))))
+      (is (= hint (get-in (first (sandbox-release ghes-origin :auth-exit no-login-exit)) [:failure :hint])))))
+  (doseq [[given origin host] [["a GitHub Enterprise Server origin" ghes-origin ghes-host]
+                               ["a ghe.com origin" tenant-url "tenant.ghe.com"]]]
+    (testing (str "given gh's login check failing on the host for " given " → the hint names the host's stored
+                  login and GH_ENTERPRISE_TOKEN, and says gh runs with GH_TOKEN and GITHUB_TOKEN blank")
+      (let [hint (msg/t :gh/auth-login-host-hint-on-host {:host host})]
+        (is (every? #(str/includes? hint %) [(str "gh auth login --hostname " host) "GH_HOST"
+                                             "GH_ENTERPRISE_TOKEN" "blank"]))
+        (is (not (str/includes? hint "token in GH_TOKEN")))
+        (is (= hint (get-in (first (host-release origin :auth-exit no-login-exit)) [:failure :hint]))))))
   (testing "given it failing for a github.com origin → the plain login hint"
     (is (= (msg/t :gh/auth-login-hint)
            (get-in (first (sandbox-release github-origin :auth-exit no-login-exit)) [:failure :hint])))))

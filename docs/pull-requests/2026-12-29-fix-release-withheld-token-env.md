@@ -44,7 +44,10 @@ from the release's state left both variables as the process had them.
    matching, a refused or unusable token) is unchanged. A sandbox release reads and marks as before: the mark is
    read only by host calls.
 7. A github.com release with no token whose remotes are all on github.com leaves the environment as it is.
-8. Docs: `docs/configuration.md` and `docs/user-guide/configuration.md` say that on the host release ignores
+8. `step-check-gh-auth` gives `:gh/auth-login-host-hint-on-host` on the host for a host other than github.com: the
+   stored login from `gh auth login --hostname <host>`, which a ghe.com subdomain needs, or for a GitHub Enterprise
+   Server host `GH_HOST` with `GH_ENTERPRISE_TOKEN`. A sandbox release keeps `:gh/auth-login-host-hint`.
+9. Docs: `docs/configuration.md` and `docs/user-guide/configuration.md` say that on the host release ignores
    `GH_TOKEN` and `GITHUB_TOKEN` unless origin and every remote are on github.com, and uses gh's stored login for
    the host. `GH_ENTERPRISE_TOKEN` is left as it is.
 
@@ -58,10 +61,12 @@ from the release's state left both variables as the process had them.
    and both fetches run with both variables blank when it is marked.
 2. `github-token-scope-test`: the gh login check for a ghe.com, GHES, ssh.github.com and refused-token origin, and for
    a remote on another host, now expects both variables blank; with no token and no PR, a host release reads origin
-   and is marked, and a sandbox release reads nothing and is not marked.
+   and is marked, and a sandbox release reads nothing and is not marked. A failed login check on the host gives the
+   host hint for a GHES and a ghe.com origin; the sandbox keeps its hint.
 3. Mutants, each caught: the env function ignoring the mark; the gh login check, each fetch, the push and the
    ls-remote dropping the mark; either scope branch not marking; `host-token` ignoring the mark; the tokenless early
    return restored on the host; the `git remote -v` read skipped without a token; a stopped read left unmarked; a
-   PR release with no token and a remote on another host left unmarked. A withheld push
+   PR release with no token and a remote on another host left unmarked; the host given the sandbox's login hint, and
+   the sandbox given the host's. A withheld push
    that fails is not retried whichever value the retry test reads, because the token plan gives a retry
    environment only for a token string.

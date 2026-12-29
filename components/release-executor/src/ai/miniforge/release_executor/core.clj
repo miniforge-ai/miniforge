@@ -641,7 +641,8 @@
    Dispatches to git/check-gh-auth! (host) or sandbox/check-gh-auth!
    (sandbox). For a host other than github.com the failure's hint names
    the host, and for a login from a token alone, GH_HOST and the variable
-   gh reads the token from for that host."
+   gh reads the token from for that host: on the host, where gh runs with
+   GH_TOKEN and GITHUB_TOKEN blank for that host, only GH_ENTERPRISE_TOKEN."
   [state]
   (cond
     (failed? state)           state
@@ -657,7 +658,8 @@
               :hint (cond
                       (not (:available? gh-auth)) (msg/t :gh/install-hint)
                       (some-> (:pr-host state) (not= push-auth/trusted-host))
-                      (msg/t :gh/auth-login-host-hint {:host (:pr-host state)})
+                      (msg/t (if (:host-mode? state) :gh/auth-login-host-hint-on-host :gh/auth-login-host-hint)
+                             {:host (:pr-host state)})
                       :else (msg/t :gh/auth-login-hint)))))))
 
 (defn ^{:stratum 1} step-generate-metadata [state]
