@@ -119,6 +119,10 @@
   :git-change/not-started
   "could not start"
 
+  ;; Gate checks run through git-change/checked — a checkout below its repository's top, which no gate reads
+  :git-change/below-top
+  "The checkout at {path} is the subdirectory {prefix} of its repository, not its top, so the gate does not read it."
+
   ;; Lint gate — git could not list the files the change touches
   :lint/no-changes
   "Git could not list the files this change touches, so the repository's declared linters cannot run on them."

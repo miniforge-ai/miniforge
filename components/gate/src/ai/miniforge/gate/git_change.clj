@@ -40,8 +40,11 @@
    gave no answer: it ended without exiting (the deadline, the capture
    limit, an interrupt), could not start, or exited outside the exits its
    caller reads as answers. The denial's error is marked
-   :check/unfinished. A cleanup command after the reads runs through
-   `cleanup!`, under its own bound and outside that watch."
+   :check/unfinished. It first reads where the checkout sits in its
+   repository (`git rev-parse --show-prefix`), and a checkout below the
+   repository's top is refused, naming the prefix. A cleanup command after
+   the reads runs through `cleanup!`, under its own bound and outside that
+   watch."
   (:require [ai.miniforge.gate.git-change-runner :as runner]
             [ai.miniforge.gate.git-change-watch :as watch]
             [ai.miniforge.gate.messages :as messages]
@@ -220,6 +223,15 @@
         text    (messages/t message-key {:reasons (str/join "; " reasons)})]
     {:passed? false
      :errors  [{:type type :message text :check/unfinished text}]}))
+
+(defn ^{:stratum 0} below-top-denial
+  "The denial of a check whose checkout, at PATH, is PREFIX below its
+   repository's top: one :checkout-below-top error naming the checkout
+   and the prefix, its text also its :check/unfinished."
+  [path prefix]
+  (let [text (messages/t :git-change/below-top {:path path :prefix prefix})]
+    {:passed? false
+     :errors  [{:type :checkout-below-top :message text :check/unfinished text}]}))
 
 (defn ^{:stratum 0} marked-per-run
   "CHECK's result for ARTIFACT on CTX with every error marked
@@ -411,9 +423,20 @@
    gave no answer, `unfinished-denial` of TYPE and MESSAGE-KEY with
    the result's errors that a completed read found: those without
    :check/from-failed-read, which a check sets on an error a failed or
-   unfinished read made."
+   unfinished read made. When CTX names a checkout, CHECK runs only once
+   `git rev-parse --show-prefix` gives an empty prefix there: a prefix
+   gives `below-top-denial`, and a read with no answer the unfinished
+   denial, never an empty prefix."
   [check type message-key artifact ctx]
-  (let [[result outcomes] (watch/watched ctx (partial check artifact))]
+  (let [[result outcomes]
+        (watch/watched ctx (fn [ctx]
+                             (let [prefix (if (checkout? ctx)
+                                            (some-> (run ctx (git-argv "rev-parse" "--show-prefix")) str/trim-newline)
+                                            "")]
+                               (cond
+                                 (nil? prefix)  {:passed? false :errors []}
+                                 (seq prefix)   (below-top-denial (checkout-path ctx) prefix)
+                                 :else          (check artifact ctx)))))]
     (if (seq outcomes)
       (update (unfinished-denial type message-key outcomes) :errors into
               (remove :check/from-failed-read) (get result :errors))

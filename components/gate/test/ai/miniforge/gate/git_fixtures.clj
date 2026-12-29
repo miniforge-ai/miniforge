@@ -130,6 +130,16 @@
    one outside a repository does."
   (exited 128 ""))
 
+(defn ^{:stratum 1} at-top
+  "STUB, a stand-in for `subprocess/run-bounded`, except that the read of
+   the checkout's prefix in its repository exits 0 printing nothing: the
+   checkout is its repository's top."
+  [stub]
+  (fn [argv opts]
+    (if (some #{"--show-prefix"} argv)
+      (exited 0 "")
+      (stub argv opts))))
+
 (defn ^{:stratum 1} on-thread
   "[result flag] of (f) on another thread, its interrupt flag set first
    when `interrupted?`; flag is whether the flag was set when f returned.

@@ -1,0 +1,65 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.gate.checkout-below-top-integration-test
+  "The gates that read a checkout, as registered, over a real repository
+   whose checkout is one of its subdirectories, on the host and in a
+   capsule: each is refused, naming the prefix, and none passes."
+  (:require [ai.miniforge.gate.git-fixtures :refer [capsule-ctx head-of temp-git-repo]]
+            [ai.miniforge.gate.interface :as gate]
+            [babashka.fs :as fs]
+            [clojure.string :as str]
+            [clojure.test :refer [deftest is testing]]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} gates
+  "The gates whose checks read the checkout through `git-change/checked`."
+  [:lint :format :stale-references :syntax :no-secrets])
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} refusals
+  "{gate [error-type marked? names-prefix?]} for each of `gates` on CTX."
+  [ctx]
+  (into {} (for [g gates
+                 :let [{:keys [passed? errors]} (gate/check-gate g {} ctx)
+                       e (first errors)]]
+             [g [passed? (:type e) (string? (:check/unfinished e)) (str/includes? (str (:message e)) "src/")]])))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-a-checkout-below-the-repository-top-is-refused-by-each-gate
+  (let [dir (temp-git-repo {"src/a.clj" "(ns a)\n" "README.md" "x\n"})
+        sub (str dir "/src")
+        base (head-of dir)]
+    (try
+      (spit (str sub "/a.clj") "(ns a")
+      (let [expected (zipmap gates (repeat [false :checkout-below-top true true]))]
+        (testing "given a local run whose worktree path is the repository's src/ → each gate refused, marked unfinished, naming src/"
+          (is (= expected (refusals {:execution/worktree-path sub :execution/task-base-refs [base]}))))
+        (testing "given a governed run whose capsule checkout is src/ → each gate refused alike"
+          (is (= expected (refusals (assoc (capsule-ctx sub) :execution/task-base-refs [base])))))
+        (testing "given the repository's top as the checkout → the syntax gate reads the change and finds src/a.clj's error"
+          (is (= [:syntax-error] (mapv :type (:errors (gate/check-gate :syntax {} {:execution/worktree-path dir
+                                                                                 :execution/task-base-refs [base]})))))))
+      (finally (fs/delete-tree dir)))))
+
+;------------------------------------------------------------------------------ Rich Comment
+(comment
+  (clojure.test/run-tests)
+  :leave-this-here)
