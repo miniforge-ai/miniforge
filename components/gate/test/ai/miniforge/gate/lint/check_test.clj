@@ -509,12 +509,12 @@
         base (git-fixture/head-of dir)
         _    (write! dir {"src/wide.clj" wide-src})
         via  #(check dir base {:execution/execute-fn (executor-failing dir %)})]
-    (testing "given git cannot list the base → skipped with a warning"
-      (is (= [true :lint-skipped] ((juxt :passed? (comp :type first :warnings)) (via "ls-tree")))))
-    (testing "given the declaration is listed but git cannot read it → denied"
-      (is (= :lint-declaration (-> (via "cat-file") :errors first :type))))
-    (testing "given git cannot list the changed files → denied"
-      (is (= :lint-unlisted-changes (-> (via "diff") :errors first :type))))))
+    (doseq [[given command] [["cannot list the base" "ls-tree"]
+                             ["lists the declaration but cannot read it" "cat-file"]
+                             ["cannot list the changed files" "diff"]]]
+      (testing (str "given git " given " → denied, the failed read marked unfinished")
+        (let [[error] (:errors (via command))]
+          (is (= [:lint-git-unfinished true] [(:type error) (contains? error :check/unfinished)])))))))
 
 (deftest ^{:stratum 2} test-findings-the-base-already-has-warn
   (let [dir    (git-fixture/temp-git-repo (assoc declared-base "src/debt.clj" debt-src))

@@ -20,8 +20,7 @@
    `ai.miniforge.agent.reviewer-test` as part of the PR-F decomposition.
 
    Covers EDN parsing of reviewer responses, the failure-message ladder,
-   backend-timeout detection, and the enumeration-retry validator +
-   recovery loop."
+   backend-timeout detection, and the enumeration-retry validator."
   (:require
    [clojure.test :refer [deftest is testing]]
    [ai.miniforge.agent.messages :as msg]
@@ -217,44 +216,31 @@
     (is (false? (llm-response/well-formed-recovery? {:review/decision :looks-good
                                                      :review/issues []})))))
 
-;------------------------------------------------------------------------------ recover-review-enumeration
-(deftest ^{:stratum 0} recover-review-enumeration-returns-approval-correction-test
-  (testing "when the retry corrects to :approved, recovery returns it
-            (regression guard: previously it required :blocking and
+;------------------------------------------------------------------------------ only-well-formed
+(deftest ^{:stratum 0} only-well-formed-keeps-an-approval-correction-test
+  (testing "given a retry that corrects to :approved → its review is kept
+            (regression guard: recovery once required :blocking and
             silently dropped approvals)"
-    (let [calls (atom 0)
-          stub  "```clojure\n{:review/decision :approved
-                              :review/summary \"clean on re-review\"
-                              :review/issues []}\n```"]
-      (with-redefs [llm/chat (fn [_client _prompt _opts]
-                               (swap! calls inc)
-                               {:success true :content stub})]
-        (let [recovered (:parsed-content (llm-response/recover-review-enumeration
-                                          :stub-client {} nil "orig user prompt" "prior malformed content"))]
-          (is (= 1 @calls) "exactly one retry LLM call")
-          (is (= :approved (:review/decision recovered))))))))
+    (let [review {:review/decision :approved
+                  :review/summary "clean on re-review"
+                  :review/issues []}]
+      (is (= review (:parsed-content (llm-response/only-well-formed
+                                      {:parsed-content review})))))))
 
-(deftest ^{:stratum 0} recover-review-enumeration-returns-enumerated-rejection-test
-  (testing "when the retry enumerates :blocking findings, recovery returns it"
-    (let [stub "```clojure\n{:review/decision :rejected
-                             :review/issues [{:severity :blocking :description \"x\"}]}\n```"]
-      (with-redefs [llm/chat (fn [_client _prompt _opts]
-                               {:success true :content stub})]
-        (let [recovered (:parsed-content (llm-response/recover-review-enumeration
-                                          :stub-client {} nil "orig" "prior"))]
-          (is (= :rejected (:review/decision recovered)))
-          (is (= 1 (count (:review/issues recovered)))))))))
+(deftest ^{:stratum 0} only-well-formed-keeps-an-enumerated-rejection-test
+  (testing "given a retry that enumerates :blocking findings → its review is kept"
+    (let [review {:review/decision :rejected
+                  :review/issues [{:severity :blocking :description "x"}]}]
+      (is (= review (:parsed-content (llm-response/only-well-formed
+                                      {:parsed-content review})))))))
 
-(deftest ^{:stratum 0} recover-review-enumeration-has-no-review-on-still-malformed-test
-  (testing "when the retry ALSO returns a rejection with no blockers,
-            recovery has no review (the raw rejection stands as-is, logged) and keeps what it spent"
-    (let [stub "```clojure\n{:review/decision :rejected :review/issues []}\n```"]
-      (with-redefs [llm/chat (fn [_client _prompt _opts]
-                               {:success true :content stub :tokens 7})]
-        (is (= {:parsed-content nil :tokens 7}
-               (select-keys (llm-response/recover-review-enumeration
-                             :stub-client {} nil "orig" "prior")
-                            [:parsed-content :tokens])))))))
+(deftest ^{:stratum 0} only-well-formed-drops-a-still-malformed-rejection-test
+  (testing "given a retry that ALSO rejects with no blockers → no review
+            (the raw rejection stands as-is), and what it spent is kept"
+    (is (= {:parsed-content nil :tokens 7}
+           (llm-response/only-well-formed
+            {:parsed-content {:review/decision :rejected :review/issues []}
+             :tokens 7})))))
 
 ;------------------------------------------------------------------------------ warnings-only-rejection?
 (deftest ^{:stratum 0} warnings-only-rejection-test
