@@ -27,6 +27,7 @@
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.release-executor.messages :as msg]
+   [ai.miniforge.release-executor.pr-lookup :as pr-lookup]
    [ai.miniforge.release-executor.result :as result]
    [ai.miniforge.redaction.interface :as redaction]
    [clojure.string :as str]))
@@ -268,14 +269,15 @@
                             {:pr-url nil :pr-number nil}))))
 
 (defn ^{:stratum 1} edit-pr-body!
-  "Update the body of an existing PR using gh CLI.
-   Used to replace the initial stub body with the full PR doc content.
-   Secrets in `body` are replaced with the redaction marker first."
-  ([executor env-id pr-number body] (edit-pr-body! executor env-id pr-number body {}))
-  ([executor env-id pr-number body exec-opts]
-   (let [escaped-body (str/replace (or (redaction/redact body) "") "'" "'\\''")
-         cmd (str "gh pr edit " pr-number " --body '" escaped-body "'")]
-     (exec! executor env-id cmd exec-opts))))
+  "Update the body of PR `pr-number` in `repository` using gh CLI
+   (`pr-lookup/pinned-argv`). Used to replace the initial stub body with
+   the full PR doc content. Secrets in `body` are replaced with the
+   redaction marker first."
+  [executor env-id pr-number body repository exec-opts]
+  (exec! executor env-id
+         (pr-lookup/pinned-argv ["gh" "pr" "edit" (str pr-number) "--body" (or (redaction/redact body) "")]
+                                repository)
+         exec-opts))
 
 (defn ^{:stratum 1} diff-stats
   "Get staged diff stats via executor. Mirrors git/diff-stats.

@@ -52,13 +52,13 @@
 
 (defn- ^{:stratum 0} capture-sandbox-cmds
   "Call `f` with commands/exec! (which the sandbox operations call) captured;
-   returns each command string. An argv command is create-pr!'s git lookup:
+   returns each gh command. A git argv is create-pr!'s lookup of the head:
    it prints no branch and is not returned, so create-pr! runs gh without
    --head."
   [f]
   (let [cmds (atom [])]
     (with-redefs [commands/exec! (fn [_executor _env-id cmd & _]
-                                   (if (vector? cmd)
+                                   (if (= "git" (first cmd))
                                      {:success? true :output ""}
                                      (do (swap! cmds conj cmd)
                                          {:success? true :output "https://github.com/o/r/pull/7"})))]
@@ -95,7 +95,7 @@
         (is (str/includes? cmd (str "--title 'Fix push with " (redaction/marker) "'")))
         (is (str/includes? cmd (str "Pushed using " (redaction/marker))))))
     (testing "sandbox/edit-pr-body! puts no token in the gh command"
-      (let [cmd (first (capture-sandbox-cmds #(sandbox/edit-pr-body! :executor "env-1" 7 body)))]
-        (is (str/starts-with? cmd "gh pr edit 7"))
-        (is (not (str/includes? cmd fake-token)))
-        (is (str/includes? cmd (str "Pushed using " (redaction/marker))))))))
+      (let [argv (first (capture-sandbox-cmds #(sandbox/edit-pr-body! :executor "env-1" 7 body "github.com/o/r" {})))]
+        (is (= ["gh" "pr" "edit" "-R" "github.com/o/r" "7"] (subvec argv 0 6)))
+        (is (not-any? #(str/includes? % fake-token) argv))
+        (is (some #{(str "Pushed using " (redaction/marker) " as GH_TOKEN.")} argv))))))

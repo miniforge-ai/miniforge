@@ -122,7 +122,7 @@
     (let [called (atom false)
           seen-body (atom nil)]
       (with-redefs [sandbox/edit-pr-body!
-                    (fn [_exec _env-id pr-number body _opts]
+                    (fn [_exec _env-id pr-number body _repository _opts]
                       (reset! called true)
                       (reset! seen-body body)
                       (is (= 42 pr-number))
@@ -141,7 +141,7 @@
             blocking finding on an unchanged file → the posted body lists both"
     (let [seen-body (atom nil)]
       (with-redefs [sandbox/edit-pr-body!
-                    (fn [_exec _env-id _pr-number body _opts]
+                    (fn [_exec _env-id _pr-number body _repository _opts]
                       (reset! seen-body body)
                       {:success? true})]
         (pipeline/step-update-pr-body
@@ -164,7 +164,7 @@
     (let [seen-body     (atom nil)
           agent-summary "## Summary\n- agent summary"]
       (with-redefs [sandbox/edit-pr-body!
-                    (fn [_exec _env-id _pr-number body _opts]
+                    (fn [_exec _env-id _pr-number body _repository _opts]
                       (reset! seen-body body)
                       {:success? true})]
         (-> (agent-release-state
@@ -196,7 +196,7 @@
             GH_TOKEN, and GH_REPO set empty"
     (let [seen-opts (atom nil)]
       (with-redefs [sandbox/edit-pr-body!
-                    (fn [_exec _env-id _pr-number _body opts]
+                    (fn [_exec _env-id _pr-number _body _repository opts]
                       (reset! seen-opts opts)
                       {:success? true})]
         (let [state (degraded-body-state {:github-token "my-token"})]

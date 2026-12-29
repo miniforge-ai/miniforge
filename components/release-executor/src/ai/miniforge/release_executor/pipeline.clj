@@ -231,7 +231,7 @@
       (try
         (if host-mode?
           (git/edit-pr-body! worktree-path pr-number body (:github-token state) (:pr-repository state))
-          (sandbox/edit-pr-body! executor environment-id pr-number body
+          (sandbox/edit-pr-body! executor environment-id pr-number body (:pr-repository state)
                                  (core/gh-exec-opts state)))
         (when logger
           (log/info logger :release-executor :pr-body-updated
