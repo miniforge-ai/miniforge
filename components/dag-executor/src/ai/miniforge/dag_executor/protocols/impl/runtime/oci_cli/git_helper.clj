@@ -40,6 +40,7 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.acquisition :as acquisition]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container :as container]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.env :as env]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-sidecar :as gateway-sidecar]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.git-helper-settings :as helper-settings]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.git-version :as git-version]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.image :as image]
@@ -255,9 +256,11 @@
    container from that plan (`run-argv`) within :start-timeout-ms or the
    time left, whichever is less (`capped`), reads the time left again,
    and checks its git (`version-refusal`) within :version-timeout-ms or
-   that time left; with none left then, a :timeout failure. The
-   keep-alive is relative, as the capsule's is, so the helper can outlive
-   the deadline by the time its start took. Ok data: HELPER. Unless all of these pass
+   that time left; with none left then, a :timeout failure. The git
+   check names the container by the full id `run -d` printed, and a run
+   that printed none fails as :git-helper/start-failed. The keep-alive is
+   relative, as the capsule's is, so the helper can outlive the deadline
+   by the time its start took. Ok data: HELPER with :id, that full id. Unless all of these pass
    with no interrupt pending, what was made is removed (`remove!`), once
    and out of reach of an interrupt, and then a failure is returned, a
    throw rethrown, and a pending interrupt (a runtime command answers one
@@ -284,6 +287,8 @@
                         run     (when (and (result/ok? created) (not passed?) (nil? refusal))
                                   (apply process/run-runtime-timed (capped (:start-timeout-ms settings) left) descriptor
                                          (run-argv kind settings helper digest left)))
+                        ;; The full container id `run -d` printed.
+                        id      (str/trim (str (:out run)))
                         ;; The time left once the container runs, which bounds its git check.
                         after   (when (some-> run :exit zero?) (some-> deadline-ms (- (now-ms))))]
                     {:value (cond
@@ -296,16 +301,19 @@
                               (result/err :git-helper/start-failed
                                           (messages/t :oci/git-helper-start-failed
                                                       {:name (:container helper) :err (str/trim (str (:err run)))}))
+                              (not (re-matches gateway-sidecar/container-id-pattern id))
+                              (result/err :git-helper/start-failed
+                                          (messages/t :oci/git-helper-run-no-id {:name (:container helper)}))
                               (and after (not (pos? after)))
                               (result/err :timeout (messages/t :oci/git-helper-deadline-passed-at-check
                                                                {:name (:container helper)})
                                           {:deadline-ms deadline-ms})
                               :else
                               (or (version-refusal
-                                   (container/exec-in-container descriptor (:container helper) ["git" "--version"]
+                                   (container/exec-in-container descriptor id ["git" "--version"]
                                                                 {:timeout-ms (capped (:version-timeout-ms settings) after)}
                                                                 (System/nanoTime)))
-                                  (result/ok helper)))})
+                                  (result/ok (assoc helper :id id))))})
                   (catch Object _ {:thrown (:throwable &throw-context)}))
         thrown  (or (:thrown outcome) (interrupted helper))
         undo!   #(acquisition/without-interrupt (fn [] (remove! descriptor helper)))
@@ -353,7 +361,8 @@
    `start!` then gates the plan with the time left. An interrupt pending after the
    runtime check or the image's preparation, whose runtime commands fail
    when one stops them, is thrown as InterruptedException instead of
-   their failure. Ok data: the helper (`helper-for`)."
+   their failure. Ok data: the helper (`helper-for`), with its container's
+   full :id."
   [descriptor capsule-name attempt deadline-ms packaged]
   (result/and-then
    (helper-settings/settings packaged)

@@ -57,6 +57,10 @@
   "The helper of capsule c1 in attempt a1."
   (git-helper/helper-for "c1" "a1"))
 
+(def ^{:stratum 0} container-id
+  "The full container id a stubbed `run -d` prints."
+  (apply str (repeat 64 "c")))
+
 (defn- ^{:stratum 0} version-result
   "An exec result of `git --version` printing OUT with EXIT."
   [out exit]
@@ -139,6 +143,10 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(def ^{:stratum 1} started
+  "A `run -d` that started the helper's container: exit 0, its full id."
+  {:exit 0 :out (str container-id "\n") :err ""})
+
 (defn- ^{:stratum 1} start-with
   "Runs `git-helper/start!` for c1 in a1, the runtime steps stubbed:
    `run` is (RUN), `git --version` (EXEC), and the removal (REMOVE).
@@ -157,18 +165,20 @@
 
 (defn- ^{:stratum 1} launch-with
   "Runs `git-helper/launch!` for c1 in a1 with PACKAGED settings, the
-   runtime steps stubbed: `run` exits RUN-EXIT, `git --version` prints
-   VERSION. The clock reads `clock-ms`, and the capsule's deadline is
-   DEADLINE-MS, 90 s after it by default. Returns [result calls], each
+   runtime steps stubbed: `run` gives RUN, its whole result, or for an
+   exit code that exit with `container-id` printed, and `git --version`
+   prints VERSION. The clock reads `clock-ms`, and the capsule's deadline
+   is DEADLINE-MS, 90 s after it by default. Returns [result calls], each
    call a [step argument] pair."
-  [packaged run-exit version & [deadline-ms]]
+  [packaged run version & [deadline-ms]]
   (let [calls (atom [])
         step! (fn [step arg] (swap! calls conj [step arg]))]
     (with-redefs [oci-img/ensure-image!          (fn [_ k & _] (step! :ensure k) (result/ok {}))
                   network/runtime-facts          (fn [_] qualified-facts)
                   oci-img/resolve-image!         (fn [_ image] (step! :digest image) {:digest digest :sidecar "git-helper"})
                   network/create-network!        (fn [_ net _ _ create] (step! :network [net create]) (result/ok {:network net}))
-                  oci-run/run-runtime-timed      (fn [_ _ & argv] (step! :run (vec argv)) {:exit run-exit :err "boom"})
+                  oci-run/run-runtime-timed      (fn [_ _ & argv] (step! :run (vec argv))
+                                                   (if (map? run) run {:exit run :out (str container-id "\n") :err "boom"}))
                   oci-ctr/exec-in-container      (fn [_ id cmd _ _] (step! :exec [id cmd]) (version-result version 0))
                   oci-ctr/remove-attempt-containers (fn [_ attempt & [label]] (step! :remove [attempt label])
                                                       (result/ok {:released? true}))
@@ -387,13 +397,15 @@
             (is (str/includes? (get-in r [:error :message]) (images/image :git-helper)) (pr-str label))
             (is (= [] @calls) (pr-str label))))))))
 
-(deftest ^{:stratum 1} test-the-helpers-start-and-git-check-are-bounded-by-the-time-left
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-the-helpers-start-and-git-check-are-bounded-by-the-time-left
   (testing "given 20 s left once the network exists and 15 s once the container runs → the run's timeout is 20 s
             and the git check's 15 s, under their settings' 120 s and 30 s"
     (let [seen (atom {})]
       (with-redefs [network/create-network!   (fn [_ net _ _ _] (result/ok {:network net}))
                     git-helper/now-ms         (stepped-clock [clock-ms (+ clock-ms 5000)])
-                    oci-run/run-runtime-timed (fn [timeout-ms & _] (swap! seen assoc :run timeout-ms) {:exit 0 :out "" :err ""})
+                    oci-run/run-runtime-timed (fn [timeout-ms & _] (swap! seen assoc :run timeout-ms) started)
                     oci-ctr/exec-in-container (fn [_ _ _ opts _] (swap! seen assoc :exec (:timeout-ms opts))
                                                 (version-result "git version 2.56.1\n" 0))]
         (is (result/ok? (git-helper/start! descriptor helper-settings/default-settings helper digest (+ clock-ms 20000))))
@@ -403,7 +415,7 @@
     (let [calls (atom [])]
       (with-redefs [network/create-network!   (fn [_ net _ _ _] (result/ok {:network net}))
                     git-helper/now-ms         (stepped-clock [clock-ms (+ clock-ms 20000)])
-                    oci-run/run-runtime-timed (fn [& _] {:exit 0 :out "" :err ""})
+                    oci-run/run-runtime-timed (fn [& _] started)
                     oci-ctr/exec-in-container (fn [& _] (swap! calls conj :exec) (version-result "git version 2.56.1\n" 0))
                     git-helper/remove!        (fn [_ _] (swap! calls conj :remove) (result/ok {:released? true}))]
         (let [r (git-helper/start! descriptor helper-settings/default-settings helper digest (+ clock-ms 20000))]
@@ -414,14 +426,12 @@
             message does not say the helper was removed, and :git-helper/removal names it"
     (with-redefs [network/create-network!   (fn [_ net _ _ _] (result/ok {:network net}))
                   git-helper/now-ms         (stepped-clock [clock-ms (+ clock-ms 20000)])
-                  oci-run/run-runtime-timed (fn [& _] {:exit 0 :out "" :err ""})
+                  oci-run/run-runtime-timed (fn [& _] started)
                   git-helper/remove!        (fn [_ _] (result/ok {:released? false}))]
       (let [r (git-helper/start! descriptor helper-settings/default-settings helper digest (+ clock-ms 20000))]
         (is (= :timeout (get-in r [:error :code])))
         (is (not (str/includes? (get-in r [:error :message]) "removed")))
         (is (= "c1-git" (get-in r [:error :data :git-helper/removal :container])))))))
-
-;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-an-interrupt-during-the-launch-removes-the-helper-and-throws
   (testing "given an interrupt during `git --version`, which the runtime command answers with exit 130, or one
@@ -429,7 +439,7 @@
     (doseq [[case exec-result] [["exit 130" (version-result "" 130)]
                                 ["after the steps" (version-result "git version 2.56.1\n" 0)]]]
       (let [{:keys [result thrown interrupted? removals]}
-            (start-with {:run    (constantly {:exit 0 :out "" :err ""})
+            (start-with {:run    (constantly started)
                          :exec   #(do (.interrupt (Thread/currentThread)) exec-result)
                          :remove #(result/ok {:released? true})})]
         (is (instance? InterruptedException thrown) case)
@@ -445,7 +455,7 @@
                              ["leaves the container" #(result/ok {:released? false}) :result]
                              ["throws" #(throw (ex-info "boom" {})) :thrown]]]
       (let [{:keys [result removals]}
-            (start-with {:run    (constantly {:exit 0 :out "" :err ""})
+            (start-with {:run    (constantly started)
                          :exec   (constantly (version-result "git version 2.43.7\n" 0))
                          :remove remove})
             removal (get-in result [:error :data :git-helper/removal])]
@@ -456,7 +466,7 @@
         (is (= 1 removals) case))))
   (testing "given a removal that finishes → the launch's failure alone"
     (let [{:keys [result removals]}
-          (start-with {:run    (constantly {:exit 0 :out "" :err ""})
+          (start-with {:run    (constantly started)
                        :exec   (constantly (version-result "git version 2.43.7\n" 0))
                        :remove #(result/ok {:released? true})})]
       (is (= :git-helper/git-too-old (get-in result [:error :code])))
@@ -484,7 +494,7 @@
                                        ["leaves the container" (result/ok {:released? false}) 1]]]
       (let [caller (Thread/currentThread)
             {:keys [result thrown interrupted? removals]}
-            (start-with {:run    (constantly {:exit 0 :out "" :err ""})
+            (start-with {:run    (constantly started)
                          :exec   (constantly (version-result "git version 2.43.7\n" 0))
                          :remove #(do (.interrupt caller) removal)})]
         (is (instance? InterruptedException thrown) case)
@@ -516,7 +526,7 @@
     (doseq [[case throw!] [["bare" #(throw (InterruptedException. "removal stopped"))]
                            ["wrapped" #(throw (ex-info "removal wrapper" {} (InterruptedException. "removal stopped")))]]]
       (let [{:keys [result thrown interrupted? removals]}
-            (start-with {:run    (constantly {:exit 0 :out "" :err ""})
+            (start-with {:run    (constantly started)
                          :exec   (constantly (version-result "git version 2.43.7\n" 0))
                          :remove throw!})]
         (is (instance? InterruptedException thrown) case)
@@ -528,7 +538,7 @@
 (deftest ^{:stratum 2} test-an-error-the-removal-throws-ends-the-launch
   (testing "given a git older than the floor, and a removal that throws an Error → that Error; one removal"
     (let [{:keys [result thrown removals]}
-          (start-with {:run    (constantly {:exit 0 :out "" :err ""})
+          (start-with {:run    (constantly started)
                        :exec   (constantly (version-result "git version 2.43.7\n" 0))
                        :remove #(throw (AssertionError. "removal error"))})]
       (is (instance? AssertionError thrown))
@@ -547,11 +557,20 @@
 (deftest ^{:stratum 2} test-a-launch-starts-the-helper-and-checks-its-git
   (testing "given a git that checks bundles → an isolated network, run, version check; ok with the helper"
     (let [[r calls] (launch-with nil 0 "git version 2.56.1\n")]
-      (is (= (result/ok helper) r))
+      (is (= (result/ok (assoc helper :id container-id)) r))
       (is (= [:ensure :digest :network :run :exec] (steps calls)))
       (is (= ["c1-git-net" [:isolated-network-create]] (some (fn [[step arg]] (when (= :network step) arg)) calls)))
       (is (= :git-helper (second (first calls))))
-      (is (= ["c1-git" ["git" "--version"]] (second (last calls)))))))
+      (is (= [container-id ["git" "--version"]] (second (last calls))))))
+  (testing "given a run that prints no full container id, or a short one → :git-helper/start-failed naming the
+            container, no git check, and the helper removed by its attempt's label"
+    (doseq [out ["" "\n" "cccccccccccc\n"]]
+      (let [[r calls] (launch-with nil {:exit 0 :out out :err ""} "git version 2.56.1\n")]
+        (is (= :git-helper/start-failed (get-in r [:error :code])) (pr-str out))
+        (is (str/includes? (get-in r [:error :message]) "c1-git") (pr-str out))
+        (is (= [:ensure :digest :network :run :remove :remove-network] (steps calls)) (pr-str out))
+        (is (= [:remove ["a1" oci-ctr/helper-attempt-label]] (first (filter (comp #{:remove} first) calls)))
+            (pr-str out))))))
 
 (deftest ^{:stratum 2} test-the-helper-stops-by-the-capsules-deadline-read-just-before-it-starts
   (testing "given a deadline 30 s after the clock once the network exists → the helper's keep-alive is 30 s"
