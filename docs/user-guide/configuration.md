@@ -33,10 +33,11 @@ GitHub identity while the profile has one. The capsule's git clone and
 push use the same order. The release uses the token only when every URL
 of every remote of the checkout, as `git remote -v` lists them, is on
 github.com; a remote at a local path also leaves the token out.
-Otherwise, such as for GitHub Enterprise, release runs gh and git on
-the host with `GH_TOKEN` and `GITHUB_TOKEN` blank, so gh uses its stored
-login for that host, from `gh auth login --hostname <host>`, and ignores
-both variables. The release checks gh's login for that host alone. gh
+On the host, release ignores `GH_TOKEN` and `GITHUB_TOKEN` unless
+origin and every remote are on github.com, with a token or without one,
+such as for GitHub Enterprise: it runs gh and git with both blank, so gh
+uses its stored login for that host, from `gh auth login --hostname
+<host>`. The release checks gh's login for that host alone. gh
 reads `GH_ENTERPRISE_TOKEN` for a GitHub Enterprise Server host, and
 release leaves it as it is; gh knows such a host from a saved login or
 from `GH_HOST`, so a runner with only that token sets `GH_HOST`. A

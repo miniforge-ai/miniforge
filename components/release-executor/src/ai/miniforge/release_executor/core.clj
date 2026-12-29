@@ -556,8 +556,14 @@
    stopped at that deadline or interrupted fails the release, with the
    read's error, or `stop-message`'s text when it wrote none.
 
-   STATE with no :github-token and no PR to open (:create-pr? false) is
-   returned as it is, and no URL is read. A PR needs the read, token or
+   A host STATE leaves this step marked by `withhold`, token or not,
+   unless origin's host and every URL `git remote -v` lists are on
+   github.com, so no host gh or git call after it carries GH_TOKEN or
+   GITHUB_TOKEN from the process environment to another host. With no
+   :github-token and no PR to open (:create-pr? false), a host STATE is
+   only read and marked: a read that fails, or is stopped, marks it and
+   does not fail the release. A sandbox STATE with neither is returned
+   as it is, and no URL is read. A PR needs the read, token or
    not: `step-check-gh-auth` checks gh's login for :pr-host alone, and
    without one for every host gh has a login for. A token needs it with
    or without a PR, so that a state leaving this step holds a token only
@@ -566,7 +572,7 @@
    a caller of the executor can pass one."
   [state]
   (if (or (failed? state)
-          (and (nil? (:github-token state)) (not (:create-pr? state))))
+          (and (nil? (:github-token state)) (not (:create-pr? state)) (not (:host-mode? state))))
     state
     (let [url-argv  ["git" "remote" "get-url" "origin"]
           list-argv ["git" "remote" "-v"]
@@ -578,9 +584,12 @@
           prepared  (:pr-repository state)
           pinned    (assoc state :pr-repository repository)
           token     (:github-token state)
-          remotes-r (when (and (some? token) (= push-auth/trusted-host host))
+          remotes-r (when (and (or (some? token) (:host-mode? state)) (= push-auth/trusted-host host))
                       (read-origin state list-argv))]
       (cond
+        (and (nil? token) (not (:create-pr? state)))
+        (if (trusted-remotes? remotes-r) state (withhold state))
+
         (stopped? url-r)
         (fail state :origin-read-stopped (stop-message url-r url-argv))
 
@@ -606,8 +615,11 @@
         (not= push-auth/trusted-host host)
         (withhold (assoc pinned :pr-host (push-auth/login-host url host)))
 
-        (nil? token)
+        (and (nil? token) (or (not (:host-mode? state)) (trusted-remotes? remotes-r)))
         (assoc pinned :pr-host host)
+
+        (nil? token)
+        (withhold (assoc pinned :pr-host host))
 
         (stopped? remotes-r)
         (fail state :origin-read-stopped (stop-message remotes-r list-argv))

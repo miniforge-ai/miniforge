@@ -81,6 +81,14 @@
         (is (nil? (:github-token (when withheld? state))))
         (is (= (if withheld? push-auth/withheld token) (core/host-token state)))))))
 
+(defn- ^{:stratum 0} scoped
+  "The state the scope step leaves for a host release with no token,
+   opening a PR when CREATE-PR?, whose reads of origin's URL and of
+   `git remote -v` give URL-R and LIST-R."
+  [create-pr? url-r list-r]
+  (with-redefs [git/bounded-exec! (fn [_ argv _] (if (= ["git" "remote" "-v"] argv) list-r url-r))]
+    (core/step-scope-github-token {:host-mode? true :worktree-path "/tmp/wt" :create-pr? create-pr?})))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} network-envs
@@ -134,3 +142,48 @@
       (doseq [[argv env] envs]
         (is (= "" (get env "GH_TOKEN")) (str argv))
         (is (= "" (get env "GITHUB_TOKEN")) (str argv))))))
+
+(deftest ^{:stratum 2} test-a-host-release-with-no-token-is-marked-unless-origin-and-every-remote-are-on-github-com
+  (doseq [[given create-pr? url-r list-r marked?]
+          [["no PR and a ghe.com origin" false {:success? true :output "https://tenant.ghe.com/o/r.git"} nil true]
+           ["no PR, a github.com origin and a second remote on another host" false
+            {:success? true :output "https://github.com/o/r.git"}
+            {:success? true :output (str "origin\thttps://github.com/o/r.git (fetch)\n"
+                                         "fork\thttps://tenant.ghe.com/o/r.git (fetch)\n")}
+            true]
+           ["a PR, a github.com origin and a second remote on another host" true
+            {:success? true :output "https://github.com/o/r.git"}
+            {:success? true :output (str "origin\thttps://github.com/o/r.git (fetch)\n"
+                                         "fork\thttps://tenant.ghe.com/o/r.git (fetch)\n")}
+            true]
+           ["no PR, origin and every remote on github.com" false
+            {:success? true :output "https://github.com/o/r.git"}
+            {:success? true :output "origin\thttps://github.com/o/r.git (fetch)\n"}
+            false]
+           ["a PR, origin and every remote on github.com" true
+            {:success? true :output "https://github.com/o/r.git"}
+            {:success? true :output "origin\thttps://github.com/o/r.git (fetch)\n"}
+            false]
+           ["no PR and a read of origin's URL interrupted" false
+            {:success? false :output "" :error "interrupted" :interrupted? true} nil true]
+           ["no PR and a read of the remotes stopped at its deadline" false
+            {:success? true :output "https://github.com/o/r.git"}
+            {:success? false :output "" :error "timed out" :timed-out? true}
+            true]
+           ["a PR and a read of the remotes stopped at its deadline" true
+            {:success? true :output "https://github.com/o/r.git"}
+            {:success? false :output "" :error "timed out" :timed-out? true}
+            true]]]
+    (testing (str "given " given " → " (if marked? "marked, the release goes on, and both fetches run with
+                  GH_TOKEN and GITHUB_TOKEN blank" "unmarked, and both fetches leave the ambient variables as they are"))
+      (let [state (scoped create-pr? url-r list-r)
+            token (core/host-token state)]
+        (is (not (core/failed? state)) (str (:failure state)))
+        (is (= (when marked? push-auth/withheld) token))
+        (doseq [call! [#(git/create-branch! "/tmp/wt" "b" %) #(git/fetch-branch! "/tmp/wt" "base" %)]
+                :let  [envs (network-envs call! token 0)]]
+          (is (seq envs))
+          (doseq [[argv env] envs]
+            (if marked?
+              (is (= ["" ""] [(get env "GH_TOKEN") (get env "GITHUB_TOKEN")]) (str argv))
+              (is (not-any? #(contains? env %) ["GH_TOKEN" "GITHUB_TOKEN"]) (str argv)))))))))

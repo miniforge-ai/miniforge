@@ -360,15 +360,19 @@
       (is (= ghes-host (:pr-host state)))
       (is (= ["gh" "auth" "status" "--hostname" ghes-host] argv)))))
 
-(deftest ^{:stratum 2} test-a-release-with-no-token-and-no-pr-reads-no-origin
-  (testing "given no token and no PR to open → origin's URL is not read, and no
-            :pr-host is set"
+(deftest ^{:stratum 2} test-a-release-with-no-token-and-no-pr-reads-origin-only-on-the-host
+  (testing "given a sandbox release with no token and no PR to open → origin's URL
+            is not read, and no :pr-host is set"
     (let [[state calls] (sandbox-release ghes-origin :github-token nil :create-pr? false)]
       (is (not-any? #(str/includes? (first %) "get-url") calls))
-      (is (not (contains? state :pr-host))))
+      (is (not (contains? state :pr-host)))
+      (is (not (:github-token-withheld? state)))))
+  (testing "given a host release with no token and no PR to open → origin's URL is
+            read, no :pr-host is set, and the state is marked for its host"
     (let [[state _ reads] (host-release ghes-origin :github-token nil :create-pr? false)]
-      (is (empty? reads))
-      (is (not (contains? state :pr-host))))))
+      (is (= [git/config-list-timeout-ms] reads))
+      (is (not (contains? state :pr-host)))
+      (is (= push-auth/withheld (core/host-token state))))))
 
 (deftest ^{:stratum 2} test-a-token-with-no-pr-is-still-scoped-to-its-origin
   (testing "given a token, no PR to open and a GitHub Enterprise Server origin →

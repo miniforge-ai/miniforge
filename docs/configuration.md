@@ -48,9 +48,10 @@ mf config init | edit | reset | validate
   `gh auth token --hostname github.com`, so a profile token wins over
   `GH_TOKEN`. The release uses the token only when
   origin's host and every URL `git remote -v` lists are on github.com.
-  Otherwise, on the host, release runs gh and git with `GH_TOKEN` and
-  `GITHUB_TOKEN` blank, so gh uses its stored login for that host, from
-  `gh auth login --hostname <host>`, and ignores both variables. gh
+  On the host, release ignores `GH_TOKEN` and `GITHUB_TOKEN` unless
+  origin and every remote are on github.com, with a token or without
+  one: it runs gh and git with both blank, so gh uses its stored login
+  for that host, from `gh auth login --hostname <host>`. gh
   reads `GH_ENTERPRISE_TOKEN` for a GitHub Enterprise Server host, and
   release leaves it as it is. A release, on the host and in the sandbox, runs
   each `gh pr` command against origin's repository: through `-R`, and
