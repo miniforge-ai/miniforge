@@ -58,6 +58,18 @@
   "The name of the file that the tests write."
   "written")
 
+(def ^{:stratum 0} ^:private missing-file
+  "The name of a file that is not there, and is not named as an archive."
+  "gone")
+
+(def ^{:stratum 0} ^:private missing-archives
+  "Names of archives that are not there, with the ending in either case."
+  ["gone.jar" "GONE.JAR"])
+
+(def ^{:stratum 0} ^:private after-every-write
+  "A time later than any file was written."
+  Long/MAX_VALUE)
+
 (def ^{:stratum 0} ^:private written-at
   "A time that the tests write a file at, in milliseconds: a whole second,
    which every file system keeps."
@@ -112,6 +124,15 @@
   (testing "given a namespace with no file of the endings → nil"
     (is (nil? (origin/source no-such-ending (the-ns sample))))))
 
+(deftest ^{:stratum 1} test-an-archive-of-the-classpath-that-is-gone-is-told
+  (let [entry (partial io/file fx/*dir*)]
+    (testing "given an entry named as an archive that is not there, in either case → true"
+      (is (= [true true] (map (comp origin/lost-archive? entry) missing-archives))))
+    (testing "given an entry that is not there and is not named as an archive → false"
+      (is (false? (origin/lost-archive? (entry missing-file)))))
+    (testing "given an archive that is there → false"
+      (is (false? (origin/lost-archive? (doto (entry (first missing-archives)) (spit ""))))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-a-file-written-since-a-time-is-told
@@ -124,6 +145,8 @@
       (is (true? (origin/written-since? written-at url))))
     (testing "given a source inside an archive → false, whatever the time"
       (is (false? (origin/written-since? 0 (io/resource in-an-archive)))))
+    (testing "given a file that is not there → true, whatever the time"
+      (is (true? (origin/written-since? after-every-write (io/file fx/*dir* missing-file)))))
     (testing "given no time → since the start of this process"
       (is (false? (origin/written-since? file)))
       (is (true? (with-redefs [origin/started (constantly written-at)] (origin/written-since? file)))))))
