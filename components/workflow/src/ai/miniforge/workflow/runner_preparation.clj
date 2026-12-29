@@ -100,6 +100,7 @@
                     :runtime-config  (:runtime-config opts)
                     :resume-workspace (:resume-workspace opts)
                     :merge-parents   (:workspace/merge-parents opts)
+                    :host-base-branch (:host-base-branch opts)
                     :event-stream    (:event-stream opts)
                     :run-id          (:workflow-id opts)}
           [acquired timeout] (outcome/call-before-deadline

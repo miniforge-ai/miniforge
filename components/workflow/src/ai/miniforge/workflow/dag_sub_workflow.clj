@@ -310,7 +310,10 @@
    environment is of the run's execution mode and runtime config, and a
    governed task's capsule clones the run's repository. A run whose opts
    carry no `:repo-url` cloned from its input's
-   (`runner-preparation/acquire-environment`), so its task takes that one."
+   (`runner-preparation/acquire-environment`), so its task takes that one.
+   A governed task's host worktree is cut from the run's spec branch
+   (`dag-plan/default-spec-branch`), given as `:host-base-branch`: its
+   parents' branches live in their capsules (`governed-environment`)."
   ([context]
    (task-sub-opts context nil))
   ([context task-def]
@@ -377,5 +380,7 @@
        input-repo-url  (assoc :repo-url input-repo-url)
        resolved-branch (assoc :branch resolved-branch)
        merge-parents   (assoc :workspace/merge-parents merge-parents)
+       (and task-def (governed-task? context))
+       (assoc :host-base-branch (dag-plan/default-spec-branch context))
        pr-base-branch  (assoc :release/base-branch pr-base-branch)
        merge-anomaly  (assoc :dag/merge-anomaly merge-anomaly)))))
