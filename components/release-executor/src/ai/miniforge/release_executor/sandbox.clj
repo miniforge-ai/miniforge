@@ -288,6 +288,26 @@
       (when (result/succeeded? r)
         (commands/count-deftest (:output r ""))))))
 
+(defn ^{:stratum 0} reuse-open-pr!
+  "The open PR from `head-branch` in `repository`, the head's, into `base`,
+   via gh in the sandbox against `pr-repository` (`pr-lookup/open-argv`,
+   `pr-lookup/pinned-argv`), for a `gh pr create` that found one: a
+   release retry reuses it rather than opening a duplicate. A failure
+   carrying the lookup's error, or saying it lists none, when it does not
+   find one; with no `head-branch` (a detached HEAD), gh does not run."
+  [executor env-id {:keys [head-branch base repository pr-repository] :as named} exec-opts]
+  (let [r   (when head-branch
+              (commands/exec! executor env-id
+                              (pr-lookup/pinned-argv (pr-lookup/open-argv head-branch base) pr-repository)
+                              exec-opts))
+        url (when (result/succeeded? r) (pr-lookup/open-url repository (:output r)))]
+    (if-let [pr (some-> url commands/parse-pr-ref)]
+      (result/shell-success pr)
+      (result/shell-failure (msg/t :pr/named-unresolved
+                                   (assoc named :error (or (not-empty (:error r))
+                                                           (msg/t :pr/named-not-listed named))))
+                            {:pr-url nil :pr-number nil}))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} find-pr!
@@ -318,7 +338,9 @@
      phantom success — release must never ship a PR doc claiming a PR it
      never opened.
    - A branch that already has an open PR (retry/resume) reuses that PR
-     rather than opening a duplicate.
+     rather than opening a duplicate: the open PR from the head's
+     repository into `base` (`pr-lookup/open-argv`). An open PR into
+     another base is not reused, and the creation fails.
 
    gh runs against :repository (`pr-lookup/pinned-argv`).
 
@@ -335,7 +357,7 @@
   ([executor env-id {:keys [title body base-branch repository]} exec-opts]
    (let [base (or base-branch "main")]
      (or (commands/validate-safe-branch-name base)
-         (let [{:keys [stopped branch head]} (look-up-head executor env-id nil exec-opts)]
+         (let [{:keys [stopped branch head] head-repository :repository} (look-up-head executor env-id nil exec-opts)]
            (or stopped
                (some-> branch commands/validate-safe-branch-name)
                (let [argv (pr-lookup/create-argv (redaction/redact title) (redaction/redact body) base head)
@@ -349,7 +371,9 @@
                                            {:pr-url nil :pr-number nil}))
 
                    (commands/pr-already-exists? (:error r))
-                   (commands/reuse-existing-pr! executor env-id exec-opts (:error r))
+                   (reuse-open-pr! executor env-id {:head-branch branch :head (or head branch) :base base
+                                                    :repository head-repository :pr-repository repository}
+                                   exec-opts)
 
                    :else
                    (result/shell-failure (:error r) (merge {:pr-url nil :pr-number nil}

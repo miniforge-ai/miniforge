@@ -64,7 +64,8 @@
   "ARGV, a `gh pr <command> ...`, with `-R REPOSITORY` after the command,
    or ARGV as it is for nil REPOSITORY. REPOSITORY is
    `<host>/<owner>/<repo>`, as `push-auth/url-repository` reads origin.
-   Every gh PR command the host runs goes through it."
+   Every release gh PR command runs through it, on the host and in the
+   sandbox."
   [argv repository]
   (if repository
     (let [[gh pr command & more] argv]

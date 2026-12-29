@@ -68,7 +68,10 @@
    the release rather than opening another or reporting work no PR holds;
    a failed lookup fails it too, since creating blind could duplicate.
    git/create-pr! and sandbox/create-pr! also reuse a PR that gh reports
-   as already existing.
+   as already existing. Every gh command here, on the host and in the
+   sandbox, runs against :pr-repository (`pr-lookup/pinned-argv`), and a
+   PR the lookup lists outside it fails the release as
+   :pr-repository-differs, as a recorded one does.
 
    With a run id, opening the PR is an effect transaction keyed on the run
    and the branch (see effects). A creation an earlier attempt left

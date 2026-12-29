@@ -26,7 +26,6 @@
    dag/executor-execute!, never through host-side shell/sh."
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
-   [ai.miniforge.release-executor.messages :as msg]
    [ai.miniforge.release-executor.pr-lookup :as pr-lookup]
    [ai.miniforge.release-executor.result :as result]
    [ai.miniforge.redaction.interface :as redaction]
@@ -249,24 +248,6 @@
           ;; rev-parse failure instead.
           (result/shell-failure (:error sha-r) {:commit-sha nil})))
       (result/shell-failure (:error commit-r) {:commit-sha nil}))))
-
-(defn ^{:stratum 1} reuse-existing-pr!
-  "Resolve the PR already open for the current branch via gh pr view, so a
-   release retry reuses it instead of opening a duplicate. Falls back to a
-   failure carrying the `gh pr view` resolution error (not the original
-   create error) when it can't be resolved — see the comment below."
-  [executor env-id exec-opts _create-error]
-  (let [r (exec! executor env-id "gh pr view --json url --jq '.url'" exec-opts)]
-    (if-let [pr (and (result/succeeded? r) (parse-pr-ref (:output r "")))]
-      (result/shell-success pr)
-      ;; Surface the actual gh pr view resolution failure (its stderr, or the
-      ;; unparseable stdout when it exited 0 without a URL) — not the original
-      ;; "already exists" create error — so retries are debuggable.
-      (result/shell-failure (msg/t :pr/reuse-unresolved
-                                   {:error (or (not-empty (:error r))
-                                               (not-empty (str/trim (:output r "")))
-                                               (msg/t :pr/reuse-no-url))})
-                            {:pr-url nil :pr-number nil}))))
 
 (defn ^{:stratum 1} edit-pr-body!
   "Update the body of PR `pr-number` in `repository` using gh CLI

@@ -58,6 +58,30 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} create-on-existing
+  "create-pr! of feat/x, pushed to me/r, into BASE against origin's
+   repository, where gh pr create reports a PR already exists and gh pr list
+   prints LISTED, or fails with LIST-ERROR. Returns [result calls]."
+  [base listed & [list-error]]
+  (let [calls (atom [])
+        exec  (reify dag/TaskExecutor
+                (executor-type [_] :mock)
+                (execute! [_ _env-id command _opts]
+                  (swap! calls conj command)
+                  (let [line (if (string? command) command (str/join " " command))]
+                    (dag/ok (cond
+                              (= pr-lookup/branch-argv command)   {:exit-code 0 :stdout "feat/x\n" :stderr ""}
+                              (= pr-lookup/push-url-argv command) {:exit-code 0 :stdout "git@github.com:me/r.git\n"
+                                                                   :stderr ""}
+                              (str/starts-with? line "gh pr create")
+                              {:exit-code 1 :stdout "" :stderr "a pull request for branch \"feat/x\" already exists"}
+                              (and list-error (str/starts-with? line "gh pr list"))
+                              {:exit-code 1 :stdout "" :stderr list-error}
+                              (str/starts-with? line "gh pr list") {:exit-code 0 :stdout listed :stderr ""}
+                              :else {:exit-code 0 :stdout "" :stderr ""})))))]
+    [(sandbox/create-pr! exec "env" {:title "PR" :body "" :base-branch base :repository origin-repository} {})
+     @calls]))
+
 (defn- ^{:stratum 1} released
   "The PR step, then the body step, of a sandbox release of feat/x into main
    against origin's repository, with a degraded body, in a capsule whose
@@ -105,3 +129,29 @@
       (is (= 7 (:pr-number state)))
       (is (= [["gh" "pr" "list" "-R" origin-repository] ["gh" "pr" "edit" "-R" origin-repository]]
              (gh-calls calls))))))
+
+(deftest ^{:stratum 2} test-a-pr-that-already-exists-is-read-back-filtered-by-base-and-head
+  (let [lists (fn [calls] (filter #(and (vector? %) (= ["gh" "pr" "list"] (take 3 %))) calls))]
+    (testing "given gh pr create reporting that a PR from feat/x into main exists → it is reused, found by gh pr list
+              against origin's repository, into main, from feat/x, and gh pr view does not run"
+      (let [[result calls] (create-on-existing "main" "https://github.com/me/r/pull/7\tme\tr\tfalse\n")]
+        (is (:success? result))
+        (is (= [7 "https://github.com/me/r/pull/7"] [(:pr-number result) (:pr-url result)]))
+        (is (= [(pr-lookup/pinned-argv (pr-lookup/open-argv "feat/x" "main") origin-repository)] (lists calls)))
+        (is (= ["gh" "pr" "list" "-R" origin-repository "--head" "feat/x" "--base" "main"]
+               (subvec (first (lists calls)) 0 9)))
+        (is (not-any? #(and (vector? %) (= "view" (nth % 2 nil))) calls))))
+    (testing "given the branch's PR is into another base, so none is listed into release/1 → a failure naming
+              release/1, and no PR"
+      (let [[result calls] (create-on-existing "release/1" "")]
+        (is (not (:success? result)))
+        (is (nil? (:pr-number result)))
+        (is (str/includes? (:error result) "release/1"))
+        (is (= "release/1" (nth (first (lists calls)) 8)))))
+    (testing "given an open PR listed only from another fork's feat/x → a failure"
+      (is (not (:success? (first (create-on-existing "main" "https://github.com/me/r/pull/9\tforker\tr\ttrue\n")))))))
+  (testing "given gh pr list failing → that failure, not the create error, and no PR"
+    (let [[result] (create-on-existing "main" "" "no pull requests found")]
+      (is (not (:success? result)))
+      (is (nil? (:pr-number result)))
+      (is (str/includes? (:error result) "no pull requests found")))))
