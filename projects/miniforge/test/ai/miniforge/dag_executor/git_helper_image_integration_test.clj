@@ -123,7 +123,8 @@
 (deftest ^{:stratum 2 :integration true} test-the-built-helper-runs-confined-and-its-git-refuses-crafted-bundles
   (when (zero? (:exit (runtime "image" "exists" (images/image :git-helper))))
     (let [attempt  (str (random-uuid))
-          launched (git-helper/launch! podman (str "mf-helper-it-" (subs attempt 0 8)) attempt 600000
+          launched (git-helper/launch! podman (str "mf-helper-it-" (subs attempt 0 8)) attempt
+                                       (+ (System/currentTimeMillis) 600000)
                                        (config/load-config-resource helper-settings/resource-path))
           helper   (:data launched)
           exec     (fn [& argv] (apply runtime "exec" (:container helper) argv))]

@@ -102,6 +102,15 @@
         (is (= :git-helper/invalid-settings (get-in r [:error :code])))
         (is (str/includes? (get-in r [:error :message]) k))))))
 
+(def ^{:stratum 0} ^:private clock-ms
+  "The epoch millisecond a stubbed clock reads."
+  1767225600000)
+
+(defn- ^{:stratum 0} deadline-in
+  "The epoch millisecond MS from now."
+  [ms]
+  (+ (System/currentTimeMillis) ms))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} start-with
@@ -115,7 +124,7 @@
                   oci-run/run-runtime-timed (fn [& _] (run))
                   oci-ctr/exec-in-container (fn [& _] (exec))
                   git-helper/remove!        (fn [_ _] (swap! removals inc) (remove))]
-      (let [[r thrown]   (try+ [(git-helper/start! descriptor helper-settings/default-settings helper digest 90000)]
+      (let [[r thrown]   (try+ [(git-helper/start! descriptor helper-settings/default-settings helper digest (deadline-in 90000))]
                                (catch Object _ [nil (:throwable &throw-context)]))
             interrupted? (Thread/interrupted)]
         {:result r :thrown thrown :interrupted? interrupted? :removals @removals}))))
@@ -123,8 +132,10 @@
 (defn- ^{:stratum 1} launch-with
   "Runs `git-helper/launch!` for c1 in a1 with PACKAGED settings, the
    runtime steps stubbed: `run` exits RUN-EXIT, `git --version` prints
-   VERSION. Returns [result calls], each call a [step argument] pair."
-  [packaged run-exit version]
+   VERSION. The clock reads `clock-ms`, and the capsule's deadline is
+   DEADLINE-MS, 90 s after it by default. Returns [result calls], each
+   call a [step argument] pair."
+  [packaged run-exit version & [deadline-ms]]
   (let [calls (atom [])
         step! (fn [step arg] (swap! calls conj [step arg]))]
     (with-redefs [oci-img/ensure-image!          (fn [_ k & _] (step! :ensure k) (result/ok {}))
@@ -136,8 +147,9 @@
                   oci-ctr/remove-attempt-containers (fn [_ attempt & [label]] (step! :remove [attempt label])
                                                       (result/ok {:released? true}))
                   network/remove-network!        (fn [_ net _] (step! :remove-network net)
-                                                   (result/ok {:released? true}))]
-      [(git-helper/launch! descriptor "c1" "a1" 90000 packaged) @calls])))
+                                                   (result/ok {:released? true}))
+                  git-helper/now-ms              (constantly clock-ms)]
+      [(git-helper/launch! descriptor "c1" "a1" (or deadline-ms (+ clock-ms 90000)) packaged) @calls])))
 
 (deftest ^{:stratum 1} test-a-runtime-not-qualified-for-the-helpers-network-is-refused-naming-the-fact
   (testing "given Podman facts with one the registry does not qualify, an older version, or none read →
@@ -150,7 +162,7 @@
         (with-redefs [network/runtime-facts   (fn [_] facts)
                       oci-img/ensure-image!   (fn [& _] (swap! calls conj :ensure) (result/ok {}))
                       network/create-network! (fn [& _] (swap! calls conj :network) (result/ok {}))]
-          (let [r (git-helper/launch! descriptor "c1" "a1" 90000 nil)]
+          (let [r (git-helper/launch! descriptor "c1" "a1" (deadline-in 90000) nil)]
             (is (= :egress/runtime-unqualified (get-in r [:error :code])) (pr-str facts))
             (is (= fact (get-in r [:error :data :fact])) (pr-str facts))
             (is (= [] @calls)))))))
@@ -158,7 +170,7 @@
     (let [read? (atom false)]
       (with-redefs [network/runtime-facts (fn [_] (reset! read? true) nil)
                     oci-img/ensure-image! (fn [& _] (result/err :stop "stop"))]
-        (is (= :stop (get-in (git-helper/launch! {:runtime/kind :docker} "c1" "a1" 90000 nil) [:error :code])))
+        (is (= :stop (get-in (git-helper/launch! {:runtime/kind :docker} "c1" "a1" (deadline-in 90000) nil) [:error :code])))
         (is (false? @read?))))))
 
 (deftest ^{:stratum 1} test-the-helper-runs-alone-as-a-user-of-its-own
@@ -239,7 +251,7 @@
                     network/remove-network!           (fn [_ net _] (swap! calls conj [:remove-network net])
                                                         (result/ok {:released? true}))]
         (is (thrown? InterruptedException
-                     (git-helper/start! descriptor helper-settings/default-settings helper digest 90000)))
+                     (git-helper/start! descriptor helper-settings/default-settings helper digest (deadline-in 90000))))
         (is (= [:network [:remove "a1"] [:remove-network "c1-git-net"]] @calls))))))
 
 (deftest ^{:stratum 1} test-an-interrupt-during-the-preflight-is-thrown
@@ -253,7 +265,7 @@
         (with-redefs [network/runtime-facts     facts
                       git-helper/prepare-image! prepare
                       network/create-network!   (fn [& _] (swap! calls conj :network) (result/ok {}))]
-          (let [[r thrown]   (try+ [(git-helper/launch! descriptor "c1" "a1" 90000 nil)]
+          (let [[r thrown]   (try+ [(git-helper/launch! descriptor "c1" "a1" (deadline-in 90000) nil)]
                                    (catch Object _ [nil (:throwable &throw-context)]))
                 interrupted? (Thread/interrupted)]
             (is (instance? InterruptedException thrown) case)
@@ -279,7 +291,7 @@
                     oci-run/run-runtime-timed         (fn [& _] (swap! calls conj :run) {:exit 125 :err "no"})
                     oci-ctr/remove-attempt-containers (fn [& _] (result/ok {:released? true}))
                     network/remove-network!           (fn [& _] (result/ok {:released? true}))]
-        (let [r (git-helper/launch! descriptor "c1" "a1" 90000 {:prepare-timeout-ms 50})]
+        (let [r (git-helper/launch! descriptor "c1" "a1" (deadline-in 90000) {:prepare-timeout-ms 50})]
           (is (= :timeout (get-in r [:error :code])))
           (is (str/includes? (str (get-in r [:error :message])) (images/image :git-helper)))
           (is (true? (deref stopped 5000 false)))
@@ -399,6 +411,17 @@
       (is (= [:ensure :digest :network :run :exec] (steps calls)))
       (is (= :git-helper (second (first calls))))
       (is (= ["c1-git" ["git" "--version"]] (second (last calls)))))))
+
+(deftest ^{:stratum 2} test-the-helper-stops-by-the-capsules-deadline-read-just-before-it-starts
+  (testing "given a deadline 30 s after the clock once the network exists → the helper's keep-alive is 30 s"
+    (let [[r calls] (launch-with nil 0 "git version 2.56.1\n" (+ clock-ms 30000))]
+      (is (result/ok? r))
+      (is (= ["--entrypoint" "/bin/sleep" digest "30"] (take-last 4 (some (fn [[step argv]] (when (= :run step) argv)) calls))))))
+  (testing "given a deadline that has passed by then → :timeout naming the helper, no run, and the network removed"
+    (let [[r calls] (launch-with nil 0 "git version 2.56.1\n" clock-ms)]
+      (is (= :timeout (get-in r [:error :code])))
+      (is (str/includes? (get-in r [:error :message]) "c1-git"))
+      (is (= [:ensure :digest :network :remove :remove-network] (steps calls))))))
 
 (deftest ^{:stratum 2} test-a-failed-launch-removes-what-it-made
   (testing "given a task image's key as the helper's image → refused before any runtime call"

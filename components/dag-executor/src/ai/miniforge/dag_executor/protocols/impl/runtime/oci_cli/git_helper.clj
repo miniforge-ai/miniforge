@@ -111,6 +111,11 @@
                   (:anomaly/message decision)
                   {:security/findings (:security/findings decision)}))))
 
+(defn- ^{:stratum 0} now-ms
+  "The epoch millisecond now. A function so a test can stand one in."
+  []
+  (System/currentTimeMillis))
+
 (defn ^{:stratum 0} removal-problem
   "nil when REMOVAL, the outcome of removing HELPER ({:value result} or
    {:thrown throwable}), is a result with :released? true. Else what did
@@ -172,8 +177,8 @@
 
 (defn ^{:stratum 0} run-argv
   "The `run` argv that starts HELPER for runtime KIND from image DIGEST,
-   with the capsule's keep-alive for TIME-LIMIT-MS
-   (`launch/keep-alive-command`). It mounts nothing, joins only the
+   with the capsule's keep-alive for TIME-LIMIT-MS, the time `start!` read
+   as left (`launch/keep-alive-command`). It mounts nothing, joins only the
    helper's network, and names no other container's namespace. It asks
    for a pid namespace of its own where the runtime's config could give
    the host's (registry :private-pid), no ipc namespace or /dev/shm
@@ -213,8 +218,12 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} start!
-  "Creates HELPER's network, starts its container (`run-argv`) and checks
-   its git (`version-refusal`). Ok data: HELPER. Unless all three pass
+  "Creates HELPER's network, then reads the time left before DEADLINE-MS,
+   the epoch millisecond the capsule must end by (nil for none): with none
+   left the start is a :timeout failure. Else it gates the plan whose
+   keep-alive stops the helper by then (`gate-refusal`), starts the
+   container from that plan (`run-argv`) and checks its git
+   (`version-refusal`). Ok data: HELPER. Unless all of these pass
    with no interrupt pending, what was made is removed (`remove!`), once
    and out of reach of an interrupt, and then a failure is returned, a
    throw rethrown, and a pending interrupt (a runtime command answers one
@@ -225,17 +234,25 @@
    removal that throws does (`cleanup/after-failure!`). An Error or
    interrupt is thrown first: an Error the removal throws after a failure
    or a throw that is neither is thrown, with that one suppressed on it."
-  [descriptor settings helper digest time-limit-ms]
+  [descriptor settings helper digest deadline-ms]
   (let [kind    (descriptor/kind descriptor)
         outcome (try+
                   (let [created (network/create-network! descriptor (:network helper)
                                                           (network/bridge-name-for (:attempt helper) network-role)
                                                           (:attempt helper))
-                        run     (when (result/ok? created)
+                        left    (when (result/ok? created) (some-> deadline-ms (- (now-ms))))
+                        passed? (and left (not (pos? left)))
+                        refusal (when (and (result/ok? created) (not passed?))
+                                  (gate-refusal descriptor digest (launch/keep-alive-command left)))
+                        run     (when (and (result/ok? created) (not passed?) (nil? refusal))
                                   (apply process/run-runtime-timed (:start-timeout-ms settings) descriptor
-                                         (run-argv kind settings helper digest time-limit-ms)))]
+                                         (run-argv kind settings helper digest left)))]
                     {:value (cond
                               (result/err? created) created
+                              passed?
+                              (result/err :timeout (messages/t :oci/git-helper-deadline-passed {:name (:container helper)})
+                                          {:deadline-ms deadline-ms})
+                              refusal refusal
                               (not (zero? (:exit run)))
                               (result/err :git-helper/start-failed
                                           (messages/t :oci/git-helper-start-failed
@@ -280,18 +297,19 @@
 
 (defn ^{:stratum 2} launch!
   "Launches the git helper of capsule CAPSULE-NAME in launch attempt
-   ATTEMPT, stopping by TIME-LIMIT-MS as the capsule does, with PACKAGED
-   settings (`helper-settings/settings`). Before anything is created: the
+   ATTEMPT, stopping by DEADLINE-MS, the epoch millisecond the capsule
+   must end by (nil for none), with PACKAGED settings
+   (`helper-settings/settings`). Before anything is created: the
    settings' uid must not be the capsule's, a runtime that passes options
    to make the helper's network isolated must be qualified for them on
    every fact the registry names (`network/check-isolated` on its
    `network/runtime-facts`), the image is built when missing, never
-   pulled, and its digest resolved, in bounded time (`prepare-image!`),
-   and the plan gated (`gate-refusal`). An interrupt pending after the
+   pulled, and its digest resolved, in bounded time (`prepare-image!`).
+   `start!` then gates the plan with the time left. An interrupt pending after the
    runtime check or the image's preparation, whose runtime commands fail
    when one stops them, is thrown as InterruptedException instead of
    their failure. Ok data: the helper (`helper-for`)."
-  [descriptor capsule-name attempt time-limit-ms packaged]
+  [descriptor capsule-name attempt deadline-ms packaged]
   (result/and-then
    (helper-settings/settings packaged)
    (fn [s]
@@ -306,5 +324,4 @@
            (result/and-then
             (settled (prepare-image! descriptor s))
             (fn [{:keys [digest]}]
-              (or (gate-refusal descriptor digest (launch/keep-alive-command time-limit-ms))
-                  (start! descriptor s helper digest time-limit-ms)))))))))
+              (start! descriptor s helper digest deadline-ms))))))))

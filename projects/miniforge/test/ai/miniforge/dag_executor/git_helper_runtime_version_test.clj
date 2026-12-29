@@ -61,19 +61,20 @@
                          ["garbage" :info]]]
       (with-fake-runtime :podman info
         (fn [d calls]
-          (let [r (git-helper/launch! d "c1" "a1" 90000 nil)]
+          (let [r (git-helper/launch! d "c1" "a1" (+ (System/currentTimeMillis) 90000) nil)]
             (is (= :egress/runtime-unqualified (get-in r [:error :code])) info)
             (is (= fact (get-in r [:error :data :fact])) info)
             (is (= ["info --format"] (calls))))))))
-  (testing "given Podman 5.8.3 with the qualified facts → past the check, to the image"
+  (testing "given Podman 5.8.3 with the qualified facts → past the check, to the image and the
+            network, and no container runs from the stand-in's image"
     (with-fake-runtime :podman (podman-facts "5.8.3")
       (fn [d calls]
-        (let [r (git-helper/launch! d "c1" "a1" 90000 nil)]
+        (let [r (git-helper/launch! d "c1" "a1" (+ (System/currentTimeMillis) 90000) nil)]
           (is (not= :egress/runtime-unqualified (get-in r [:error :code])))
           (is (= "info --format" (first (calls))))
-          (is (not-any? #{"network create" "run -d"} (calls)))))))
+          (is (not-any? #{"run -d"} (calls)))))))
   (testing "given Docker, which passes no options for the network → no version is read"
     (with-fake-runtime :docker "unused"
       (fn [d calls]
-        (git-helper/launch! d "c1" "a1" 90000 nil)
+        (git-helper/launch! d "c1" "a1" (+ (System/currentTimeMillis) 90000) nil)
         (is (not-any? #(str/starts-with? % "info") (calls)))))))
