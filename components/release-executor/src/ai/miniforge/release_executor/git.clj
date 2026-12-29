@@ -396,34 +396,50 @@
     (catch Exception e
       (result/shell-failure (.getMessage e) {:output ""}))))
 
+(defn- ^{:stratum 0} config-reader
+  "A fn of an argv, `[\"git\" & args]`, that runs `git <git-args> args`
+   with RUN (`bounded-exec!` under `config-list-timeout-ms`) and gives
+   each argv's first result again. The check before one command reads
+   through one, so its refusal and its token plan judge the same reads,
+   of the config as it stood when read."
+  [run git-args]
+  (memoize (fn [argv] (run (into ["git"] (concat git-args (rest argv)))))))
+
 (defn- ^{:stratum 0} origin-token-plan
   "`push-auth/retry-plan` for origin's push target as its config reads
    now, each read made with RUN, a fn of an argv returning an
-   `exec!`-shaped result (`bounded-exec!` under `config-list-timeout-ms`
-   at every call site). Each command that would carry GITHUB-TOKEN makes
-   this check right before it runs, so an origin a hook repointed after
+   `exec!`-shaped result (a `config-reader` at every call site, so the
+   push URLs the refusal judges are the ones the plan reads). Each
+   command that would carry GITHUB-TOKEN makes this check right before
+   it runs, so an origin a hook repointed after
    `step-scope-github-token` gets no token. {:env <retry env>} when the
    token may go, else {:skip <message key>}: a read that fails or is
-   stopped reads as no value, so the token does not go. After a read
-   stopped at its deadline or interrupted, the rest are not run: they
-   read the same config and would only wait out their deadlines too."
+   stopped reads as no value, so the token does not go. {:refuse <message
+   key>} when the first reads, of where the push goes, refuse the command
+   (`push-auth/push-target-refusal`): the rest are not run. Without
+   GITHUB-TOKEN only those reads run, and nil means the command may run. After a read stopped at its deadline or interrupted,
+   the rest are not run: they read the same config and would only wait
+   out their deadlines too."
   [run github-token]
-  (let [stopped? (volatile! false)
-        lines    (fn [args]
-                   (when-not @stopped?
-                     (let [r (run args)]
-                       (when (or (:timed-out? r) (:interrupted? r)) (vreset! stopped? true))
-                       (when (result/succeeded? r)
-                         (remove str/blank? (str/split-lines (:output r)))))))
-        pushurls (lines ["git" "config" "--get-all" "remote.origin.pushurl"])]
-    (push-auth/retry-plan
-     {:configured  (or (seq pushurls)
-                       (lines ["git" "config" "--get-all" "remote.origin.url"]))
-      :effective   (lines ["git" "remote" "get-url" "--push" "--all" "origin"])
-      :pushurl?    (boolean (seq pushurls))
-      :config      (lines ["git" "config" "--list"])
-      :env-config? (push-auth/inherited-env-config? (shell/parent-env))}
-     github-token)))
+  (if-let [refuse (push-auth/push-target-refusal run)]
+    {:refuse refuse}
+    (when github-token
+      (let [stopped? (volatile! false)
+            lines    (fn [args]
+                       (when-not @stopped?
+                         (let [r (run args)]
+                           (when (or (:timed-out? r) (:interrupted? r)) (vreset! stopped? true))
+                           (when (result/succeeded? r)
+                             (remove str/blank? (str/split-lines (:output r)))))))
+            pushurls (lines ["git" "config" "--get-all" "remote.origin.pushurl"])]
+        (push-auth/retry-plan
+         {:configured  (or (seq pushurls)
+                           (lines ["git" "config" "--get-all" "remote.origin.url"]))
+          :effective   (lines push-auth/push-url-argv)
+          :pushurl?    (boolean (seq pushurls))
+          :config      (lines ["git" "config" "--list"])
+          :env-config? (push-auth/inherited-env-config? (shell/parent-env))}
+         github-token)))))
 
 (defn- ^{:stratum 0} open-pr-lookup
   "The gh command that finds the PR already open, `:pick`, which takes its
@@ -663,27 +679,37 @@
    one used. Otherwise (mirrors, insteadOf rewrites, other hosts) the
    original failure comes back with the reason no credential was sent
    appended to :error and the message key in :token-retry-skipped.
-   origin and .git/config are never modified. With no token, no check
-   runs and the push runs once with the ambient environment.
+   origin and .git/config are never modified. With no token the push runs
+   once with the ambient environment. With or without one, the push and
+   the retry each run only after the read of origin's push target allows
+   them (`origin-token-plan`); a refused one does not run, and the result
+   is `push-auth/origin-refusal`.
+   Each check reads the config with the push's `git-args`, through a
+   reader of its own (`config-reader`), so the retry's check reads again.
    Shared by push-branch!, push-commit! and force-push!."
-  [worktree-path github-token push!]
+  [worktree-path github-token git-args push!]
   (let [token  (push-auth/carried-token github-token)
-        plan!  #(origin-token-plan (fn [args] (bounded-exec! worktree-path args config-list-timeout-ms))
+        plan!  #(origin-token-plan (config-reader (fn [argv] (bounded-exec! worktree-path argv config-list-timeout-ms))
+                                                  git-args)
                                    token)
-        result (push! (when (and token (not (:env (plan!))))
-                        push-auth/withheld-token-env))]
+        before (plan!)
+        result (if-let [refuse (:refuse before)]
+                 (push-auth/origin-refusal refuse)
+                 (push! (when (and token (not (:env before)))
+                          push-auth/withheld-token-env)))]
     ;; A push stopped at its deadline or interrupted may have reached
     ;; origin: retrying it would hide that unknown outcome behind the retry's.
-    (if (or (result/succeeded? result) (not token)
+    (if (or (result/succeeded? result) (not token) (:refusal result)
             (:timed-out? result) (:interrupted? result))
       result
-      (let [{:keys [env skip]} (plan!)]
-        (if env
-          (push! env)
-          (assoc result
-                 :error (str (:error result) "\n"
-                             (msg/t :push/token-retry-skipped {:reason (msg/t skip)}))
-                 :token-retry-skipped skip))))))
+      (let [{:keys [env skip refuse]} (plan!)]
+        (cond
+          refuse (push-auth/origin-refusal refuse)
+          env    (push! env)
+          :else  (assoc result
+                        :error (str (:error result) "\n"
+                                    (msg/t :push/token-retry-skipped {:reason (msg/t skip)}))
+                        :token-retry-skipped skip))))))
 
 (defn- ^{:stratum 1} raw-force-push!
   "One `git push --force-with-lease --recurse-submodules=no origin
@@ -793,21 +819,23 @@
    on the host (`dag/ls-remote-sha`), or a failure. It carries
    `github-token` only when origin passes the check made right before it
    (`origin-token-plan`), and otherwise runs with
-   `push-auth/withheld-token-env`."
-  [worktree-path branch github-token git-args]
+   `push-auth/withheld-token-env`. With or without a token, it runs only
+   after the read of origin's push target allows it, as the push does
+   (`with-https-token-fallback!`); a refusal is the result. READ is the
+   caller's `config-reader`."
+  [worktree-path branch github-token git-args read]
   (try
-    (let [token  (push-auth/carried-token github-token)
-          carry? (and token
-                      (:env (origin-token-plan
-                             (fn [args] (bounded-exec! worktree-path args config-list-timeout-ms))
-                             token)))
-          argv   (into ["git"] (concat git-args ["ls-remote" "origin" (str "refs/heads/" branch)]))
-          r      (shell/run-bounded argv (gh-shell-opts worktree-path github-token
-                                                        (when (and token (not carry?))
-                                                          push-auth/withheld-token-env)))]
-      (if (zero? (:exit r))
-        (result/shell-success {:sha (dag/ls-remote-sha (get r :out "") branch)})
-        (result/shell-failure (get r :err "") (shell/stop-data r))))
+    (let [token                (push-auth/carried-token github-token)
+          {:keys [env refuse]} (origin-token-plan read token)]
+      (if refuse
+        (push-auth/origin-refusal refuse)
+        (let [argv (into ["git"] (concat git-args ["ls-remote" "origin" (str "refs/heads/" branch)]))
+              r    (shell/run-bounded argv (gh-shell-opts worktree-path github-token
+                                                          (when (and token (not env))
+                                                            push-auth/withheld-token-env)))]
+          (if (zero? (:exit r))
+            (result/shell-success {:sha (dag/ls-remote-sha (get r :out "") branch)})
+            (result/shell-failure (get r :err "") (shell/stop-data r))))))
     (catch Exception e
       (result/shell-failure (.getMessage e)))))
 
@@ -841,19 +869,19 @@
    on the host: {:success? true :sha sha-or-nil} (nil: no such branch),
    or a failure when the remote did not answer. Only the exact ref is read
    (`dag/ls-remote-sha`). The two `git remote get-url` calls that check where
-   the push goes run under `config-list-timeout-ms` (`bounded-exec!`); the
-   first one that times out or is interrupted is the result, and the
+   the push goes run through the `config-reader` ls-remote's check uses;
+   the first one that times out or is interrupted is the result, and the
    second does not run after the first stopped. An interrupt fails the
    call with :interrupted? and the thread's interrupt flag set."
   [worktree-path branch github-token & [git-args]]
   (or
    (validate-safe-branch-name branch)
-   (let [get-url  #(bounded-exec! worktree-path (into ["git" "remote" "get-url"] %) config-list-timeout-ms)
+   (let [read     (config-reader #(bounded-exec! worktree-path % config-list-timeout-ms) git-args)
          stopped? #(or (:timed-out? %) (:interrupted? %))
-         fetch    (get-url ["origin"])
+         fetch    (read ["git" "remote" "get-url" "origin"])
          ;; Both calls read the same config: after a stop the second would
          ;; only wait out its deadline too.
-         pushes   (when-not (stopped? fetch) (get-url ["--push" "--all" "origin"]))
+         pushes   (when-not (stopped? fetch) (read push-auth/push-url-argv))
          stopped  (first (filter stopped? [fetch pushes]))]
      ;; ls-remote asks origin's fetch URL; it speaks for the push only when
      ;; the push goes there and nowhere else.
@@ -866,7 +894,7 @@
        (result/shell-failure (msg/t :push/probe-destination-differs))
 
        :else
-       (ls-remote-branch-sha! worktree-path branch github-token git-args)))))
+       (ls-remote-branch-sha! worktree-path branch github-token git-args read)))))
 
 (defn ^{:stratum 2} edit-pr-body!
   "Update the body of an existing PR using gh CLI on the host. Secrets in
@@ -897,7 +925,7 @@
    (or
     (validate-safe-branch-name branch-name)
     (with-https-token-fallback!
-      worktree-path github-token
+      worktree-path github-token nil
       #(raw-push! worktree-path ["-u" push-auth/no-submodules-arg "origin" (branch-refspec branch-name)]
                   github-token % nil)))))
 
@@ -946,7 +974,7 @@
      (validate-store store)
      (config-hooks-failure worktree-path push-git-args)
      (with-https-token-fallback!
-       worktree-path github-token
+       worktree-path github-token push-git-args
        #(raw-push! worktree-path ["--no-verify" "--no-signed" "--no-follow-tags"
                                   push-auth/no-submodules-arg (lease-arg branch-name expected)
                                   "origin" (commit-refspec sha branch-name)]
@@ -966,7 +994,7 @@
   (or
    (validate-safe-branch-name branch-name)
    (with-https-token-fallback!
-     worktree-path github-token
+     worktree-path github-token nil
      #(raw-force-push! worktree-path branch-name github-token %))))
 
 (defn ^{:stratum 2} create-pr!
