@@ -95,15 +95,18 @@
           (attach-outcome! (:throwable &throw-context) outcome)
           (throw+))))
 
-(defn ^{:stratum 1} cleaning-up!
-  "Runs (cleanup!) after `t`, what a step of an acquire threw, and rethrows
-   through `cleanup/after-failure!`: what the cleanup throws is suppressed
-   onto the failure, an Error or an interrupt is rethrown in preference,
-   and no suppression cycle forms. The cleanup's result is attached
-   (`attach-outcome!`) to `t` and to its fatal cause, which `after-failure!`
-   rethrows in its place."
-  [^Throwable t cleanup!]
-  (cleanup/after-failure! t #(attach-outcome! t (cleanup!))))
+(defn ^{:stratum 1} cleaning-up-on-throw
+  "(f). When it throws, (cleanup!) runs and the throw is rethrown through
+   `cleanup/after-failure!`: what the cleanup throws is suppressed onto
+   the failure, an Error or an interrupt is rethrown in preference, and no
+   suppression cycle forms. The cleanup's result is attached
+   (`attach-outcome!`) to the throw and to its fatal cause, which
+   `after-failure!` rethrows in its place."
+  [cleanup! f]
+  (try+ (f)
+        (catch Object _
+          (let [t (:throwable &throw-context)]
+            (cleanup/after-failure! t #(attach-outcome! t (cleanup!)))))))
 
 (defn- ^{:stratum 1} call-acquire-body
   [body-fn]
@@ -122,12 +125,10 @@
    environment id to release the container with. A returned error and
    what (remove!) returned go to `merge-removal`, whose value is the result;
    a (remove!) that throws carries that error (`attaching-on-throw`). A
-   throw is rethrown with what (remove!) gave (`cleaning-up!`). So the
+   throw is rethrown with what (remove!) gave (`cleaning-up-on-throw`). So the
    removal's outcome stays with the failure it follows."
   [remove! f merge-removal]
-  (let [r (try+ (f)
-                (catch Object _
-                  (cleaning-up! (:throwable &throw-context) #(without-interrupt remove!))))]
+  (let [r (cleaning-up-on-throw #(without-interrupt remove!) f)]
     (if (result/ok? r)
       r
       (merge-removal r (attaching-on-throw r #(without-interrupt remove!))))))

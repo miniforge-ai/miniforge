@@ -41,7 +41,7 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
    [ai.miniforge.dag-executor.protocols.impl.runtime.images :as images]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.acquisition
-    :refer [attaching-on-throw cleaning-up! default-acquisition-timeout-ms removing-unless-ok
+    :refer [attaching-on-throw cleaning-up-on-throw default-acquisition-timeout-ms removing-unless-ok
             with-acquisition-timeout without-interrupt]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.capsule-git
     :refer [bootstrap-workspace! recorded-remote refused-credential remote-credential-env
@@ -164,40 +164,45 @@
                   ;; so a later acquire of this name can claim it. The
                   ;; model gateway's sidecar starts, and is recorded, before
                   ;; the capsule (§5.8.9), and is released after it.
-                  ;; Each rollback takes the capsule's removal, releases
+                  ;; Each rollback runs the capsule's removal, releases
                   ;; the gateway, then deletes the directory once the
                   ;; capsule is gone, so a directory that cannot be deleted
-                  ;; never keeps the gateway. It returns the gateway's
-                  ;; outcome, which the failure it follows keeps; a delete
-                  ;; that throws carries that outcome.
-                  rollback! (fn [capsule]
-                              (let [gateway (gateway-acquire/release! descriptor gateways container-name attempt)]
+                  ;; never keeps the gateway. A removal that throws still
+                  ;; releases the gateway and keeps the directory. It
+                  ;; returns the gateway's outcome, which the failure it
+                  ;; follows keeps; a throw carries that outcome.
+                  rollback! (fn [remove-capsule!]
+                              (let [release-gateway! #(gateway-acquire/release! descriptor gateways
+                                                                                container-name attempt)
+                                    capsule (cleaning-up-on-throw release-gateway! remove-capsule!)
+                                    gateway (release-gateway!)]
                                 (when (get-in capsule [:data :released?])
                                   (attaching-on-throw gateway #(some-> session-dir session-files/delete-tree!)))
                                 gateway))
                   ;; A start that fails, returned or thrown, created no
                   ;; capsule, so its rollback lists none.
-                  release-start! (fn [] (without-interrupt #(rollback! (result/ok {:released? true}))))
+                  release-start! (fn [] (without-interrupt #(rollback! (constantly (result/ok {:released? true})))))
                   release-attempt! (fn []
                                      (without-interrupt
-                                      #(rollback! (remove-attempt-containers descriptor container-name attempt))))
-                  started (try+ (gateway-acquire/start! descriptor gateways (get-in prepared [:data :launch])
-                                                        (gateway-acquire/image-wait-ms env-config))
-                                (catch Object _
-                                  (cleaning-up! (:throwable &throw-context) release-start!)))
+                                      #(rollback! (partial remove-attempt-containers
+                                                           descriptor container-name attempt))))
+                  started (cleaning-up-on-throw
+                           release-start!
+                           #(gateway-acquire/start! descriptor gateways (get-in prepared [:data :launch])
+                                                    (gateway-acquire/image-wait-ms env-config)))
                   create-result (if-not (result/ok? started)
                                   started
-                                  (try+ (create-container descriptor
-                                                          container-name
-                                                          (:image-digest launch-plan)
-                                                          workdir
-                                                          (:env env-config)
-                                                          (:resources env-config)
-                                                          network
-                                                          :attempt attempt
-                                                          :execution-plan launch-plan)
-                                        (catch Object _
-                                          (cleaning-up! (:throwable &throw-context) release-attempt!))))]
+                                  (cleaning-up-on-throw
+                                   release-attempt!
+                                   #(create-container descriptor
+                                                      container-name
+                                                      (:image-digest launch-plan)
+                                                      workdir
+                                                      (:env env-config)
+                                                      (:resources env-config)
+                                                      network
+                                                      :attempt attempt
+                                                      :execution-plan launch-plan)))]
               (if (result/ok? create-result)
                 ;; Only an ok result gives the caller an environment id to
                 ;; release, so a bootstrap or record step that fails or
@@ -205,7 +210,7 @@
                 ;; and so its name's claim, is kept while the container is
                 ;; not gone, as in `release-environment!`.
                 (removing-unless-ok
-                 #(rollback! (remove-container descriptor container-name))
+                 #(rollback! (partial remove-container descriptor container-name))
                  (fn []
                    ;; The capsule joins its gateway's network, then bootstraps
                    ;; its workspace: clone repo into container if repo-url
@@ -303,21 +308,25 @@
 
   (release-environment! [_this environment-id]
     ;; The capsule first, then its model gateway, whether or not the
-    ;; capsule's release succeeded (§5.8.9).
-    (gateway-acquire/merged-release
-     (try
-       (stop-container descriptor environment-id default-stop-timeout)
-       (let [removed (remove-container descriptor environment-id)]
-         ;; Keep the recorded remote until the container is really gone: a
-         ;; capsule that is still there may still have work to persist.
-         (when (get-in removed [:data :released?])
-           (some-> git-remotes (swap! dissoc environment-id))
-           (when (and session-root (realized? session-root))
-             (some-> (session-files/mounted-dir @session-root environment-id) session-files/delete-tree!)))
-         removed)
-       (catch Exception e
-         (result/err :release-failed (.getMessage e))))
-     (gateway-acquire/release! descriptor gateways environment-id nil)))
+    ;; capsule's release succeeded (§5.8.9). An Error in the capsule's
+    ;; release still releases the gateway, and is rethrown with its outcome.
+    (let [release-gateway! #(gateway-acquire/release! descriptor gateways environment-id nil)]
+      (gateway-acquire/merged-release
+       (cleaning-up-on-throw
+        release-gateway!
+        #(try
+           (stop-container descriptor environment-id default-stop-timeout)
+           (let [removed (remove-container descriptor environment-id)]
+             ;; Keep the recorded remote until the container is really gone: a
+             ;; capsule that is still there may still have work to persist.
+             (when (get-in removed [:data :released?])
+               (some-> git-remotes (swap! dissoc environment-id))
+               (when (and session-root (realized? session-root))
+                 (some-> (session-files/mounted-dir @session-root environment-id) session-files/delete-tree!)))
+             removed)
+           (catch Exception e
+             (result/err :release-failed (.getMessage e)))))
+       (release-gateway!))))
 
   (environment-status [_this environment-id]
     (try

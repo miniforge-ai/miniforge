@@ -24,6 +24,7 @@
   (:require
    [ai.miniforge.dag-executor.protocols.executor :as proto]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli :as oci-cli]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.acquisition :as acq]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container :as oci-ctr]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-fixtures :as fx]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-sidecar :as sidecar]
@@ -32,7 +33,8 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.session-files :as session-files]
    [ai.miniforge.dag-executor.result :as result]
    [ai.miniforge.llm.interface :as llm]
-   [clojure.test :refer [deftest is testing]]))
+   [clojure.test :refer [deftest is testing]]
+   [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -246,7 +248,15 @@
              ["a create that throws, then a directory delete whose throw has an Error as its cause"
               {#'oci-ctr/create-container (fn [& _] (throw (java.io.IOException. "env file")))
                #'session-files/delete-tree! (fn [_] (throw (ex-info "wrapped" {} (AssertionError. "disk"))))}
-              "disk" []]]]
+              "disk" []]
+             ["a create that throws, then a capsule listing that throws an Error"
+              {#'oci-ctr/create-container (fn [& _] (throw (java.io.IOException. "env file")))
+               #'oci-ctr/remove-attempt-containers (fn [& _] (throw (AssertionError. "list")))}
+              "list" []]
+             ["an attach that fails, then a capsule removal that throws an Error"
+              {#'network/connect! (constantly (result/err :egress/network-attach-failed "no"))
+               #'oci-ctr/remove-container (fn [& _] (throw (AssertionError. "rm")))}
+              "rm" [:egress/network-attach-failed]]]]
       (let [root (session-files/root!)]
         (with-fake-runtime overrides
           (fn [_]
@@ -290,6 +300,24 @@
           (is (= :egress/gateway-start-failed (fx/code (acquire! ex fx/governed))))
           (is (not-any? #{:sidecar-release} (steps calls)))
           (is (= other (get @(:gateways ex) (oci-ctr/container-name-for task-id)))))))))
+
+(deftest ^{:stratum 2} test-a-capsule-release-that-throws-an-error-still-releases-its-gateway
+  (let [root   (session-files/root!)
+        delete session-files/delete-tree!]
+    (with-fake-runtime {}
+      (fn [calls]
+        (let [ex (assoc (executor) :session-root (delay root))
+              id (get-in (acquire! ex fx/governed) [:data :environment-id])
+              e  (with-redefs [session-files/delete-tree! (fn [_] (throw (AssertionError. "disk")))]
+                   (try+ (proto/release-environment! ex id) nil
+                         (catch Object _ (:throwable &throw-context))))]
+          (testing "given a capsule removed whose directory delete throws an Error → that Error, the sidecar released"
+            (is (= "disk" (ex-message e)))
+            (is (= :sidecar-release (last (steps calls))))
+            (is (= [{:requests 0}] (keep #(get-in (ex-data %) [::acq/outcome :data :evidence/model-gateway])
+                                         (.getSuppressed ^Throwable e)))
+                "the gateway's release is on the Error")))))
+    (delete root)))
 
 (deftest ^{:stratum 2} test-a-capsule-that-is-not-removed-still-releases-its-gateway
   (with-fake-runtime {#'oci-ctr/remove-container (constantly (result/err :release-failed "busy"))}
