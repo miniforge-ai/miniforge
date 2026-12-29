@@ -20,7 +20,8 @@
    `run-git` gives `subprocess/run-bounded` leave room, before the
    deadline, for each wait of the stop that follows a timeout (N11 §2.2).
    Its options: no auto maintenance, no step but a hook-free one while the
-   config sets a hook key, and the config check's environment."
+   repository's own config sets a hook key or a program key, and the
+   config check's environment."
   (:require
    [ai.miniforge.clock.interface :as clock]
    [ai.miniforge.pr-lifecycle.interface :as pr-lifecycle]
@@ -63,18 +64,38 @@
    ["diff" "--raw" "-z" "abc" "def"]
    ["frobnicate" "--now"]])
 
-(def ^{:stratum 0} ^:private hook-free-steps
-  "The steps in `merge-git/hook-free-steps`, with arguments."
+(def ^{:stratum 0} ^:private reader-steps
+  "The steps in `merge-git/hook-free-steps` and not in
+   `merge-git/program-free-steps`, with arguments: they read objects, refs
+   or the index."
   [["rev-parse" "HEAD"]
    ["merge-base" "abc" "def"]
    ["cat-file" "-e" "abc:src"]
-   ["ls-files" "--unmerged" "-z"]
-   ["worktree" "prune"]
+   ["ls-files" "--unmerged" "-z"]])
+
+(def ^{:stratum 0} ^:private cleanup-steps
+  "The steps in `merge-git/program-free-steps`, with arguments."
+  [["worktree" "prune"]
    ["worktree" "remove" "--force" "/tmp/merge"]])
 
+(def ^{:stratum 0} ^:private only-hooks-found
+  "`release/repository-config-keys`'s result for a config that sets a
+   hook key and no program key: a hook's command is both."
+  {:success? true :config/keys ["hook.x.event" "user.name"]})
+
 (def ^{:stratum 0} ^:private hooks-found
-  "`release/config-hooks-failure`'s result for a config that sets hook keys."
-  {:success? false :error "hook keys" :config/hook-keys ["hook.x.command" "hook.x.event"]})
+  "`release/repository-config-keys`'s result for a config that sets hook
+   keys, one of them twice, and a program key."
+  {:success? true :config/keys ["hook.x.command" "hook.x.event" "hook.x.command" "filter.x.clean"]})
+
+(def ^{:stratum 0} ^:private hooks-message
+  "The refusal's message for `hooks-found` in a merge step."
+  (messages/t :dag.merge/config-hooks {:step "merge" :keys "hook.x.command, hook.x.event"}))
+
+(def ^{:stratum 0} ^:private programs-found
+  "`release/repository-config-keys`'s result for a config that sets
+   program keys and keys the merge leaves."
+  {:success? true :config/keys ["filter.x.clean" "core.hookspath" "merge.x.driver" "user.name"]})
 
 (def ^{:stratum 0} ^:private hook-env
   "This process's environment as a git hook leaves it: GIT_DIR and
@@ -82,14 +103,16 @@
   {"PATH" "/usr/bin" "GIT_DIR" "/hook/.git" "GIT_WORK_TREE" "/hook"})
 
 (defn- ^{:stratum 0} with-config-check
-  "F's result while the config check returns CHECK, with the checks made,
-   and the argv and environment of the last git started, nil when none
-   started."
+  "F's result while the config listing returns CHECK, a listing of no
+   keys when nil, with the listings made, and the argv and environment of
+   the last git started, nil when none started."
   [check f]
   (let [checked (atom [])
         started (atom nil)
         env     (atom nil)]
-    (with-redefs [release/config-hooks-failure (fn [dir git-args _limit-ms] (swap! checked conj [dir git-args]) check)
+    (with-redefs [release/repository-config-keys (fn [dir git-args _limit-ms]
+                                                   (swap! checked conj [dir git-args])
+                                                   (or check {:success? true :config/keys []}))
                   shell/sh                     (fn [& argv]
                                                  (let [[git opts] (split-with string? argv)]
                                                    (reset! started (vec git))
@@ -113,7 +136,7 @@
   [left-ms]
   (let [seen (atom nil)]
     (with-redefs [clock/now-ms                 (constantly now-ms)
-                  release/config-hooks-failure (constantly nil)
+                  release/repository-config-keys (constantly {:success? true :config/keys []})
                   subprocess/run-bounded       (fn [_ opts]
                                                  (reset! seen opts)
                                                  {:outcome :exited :exit 0 :out "" :err ""})]
@@ -125,7 +148,7 @@
   (testing "given 5000 ms left → the check's listing is limited to 5000 ms"
     (let [limit (atom nil)]
       (with-redefs [clock/now-ms                 (constantly now-ms)
-                    release/config-hooks-failure (fn [_ _ limit-ms] (reset! limit limit-ms) nil)
+                    release/repository-config-keys (fn [_ _ limit-ms] (reset! limit limit-ms) {:success? true :config/keys []})
                     subprocess/run-bounded       (constantly {:outcome :exited :exit 0 :out "" :err ""})]
         (binding [merge-git/*deadline-ms* (+ now-ms 5000)]
           (merge-git/run-git "/repo" "merge" "abc")))
@@ -133,7 +156,7 @@
   (testing "given a check that fails once the deadline has passed → the deadline's result, not a refusal"
     (let [clock (atom now-ms)]
       (with-redefs [clock/now-ms                 #(deref clock)
-                    release/config-hooks-failure (fn [_ _ _] (swap! clock + 5000) {:success? false :error "timed out"})]
+                    release/repository-config-keys (fn [_ _ _] (swap! clock + 5000) {:success? false :error "timed out"})]
         (binding [merge-git/*deadline-ms* (+ now-ms 5000)]
           (is (= {:exit -1 :out "" :err (messages/t :dag.merge/git-deadline-passed)}
                  (merge-git/run-git "/repo" "merge" "abc"))))))))
@@ -174,26 +197,50 @@
   (doseq [args checked-steps
           :let [step (if (= "worktree" (first args)) "worktree add" (first args))]]
     (testing (str "given git " step " and a config that sets hook keys → git does not start")
-      (is (= {:result  {:exit -1 :out "" :err "hook keys"
-                        :config-refusal {:step step :hook-keys ["hook.x.command" "hook.x.event"]}}
+      (is (= {:result  {:exit -1 :out "" :err (messages/t :dag.merge/config-hooks {:step step :keys "hook.x.command, hook.x.event"})
+                        :config-refusal {:step step :hook-keys ["hook.x.command" "hook.x.event"] :program-keys []}}
               :checked [["/repo" pr-lifecycle/hooks-disabled-git-args]]
               :started nil
               :env     nil}
              (run-git-with hooks-found args))))
+    (testing (str "given git " step " and a config that sets program keys → git does not start, with those keys")
+      (is (= {:step step :hook-keys [] :program-keys ["filter.x.clean" "merge.x.driver"]}
+             (get-in (run-git-with programs-found args) [:result :config-refusal]))))
     (testing (str "given git " step " and a config git cannot list → git does not start, with no keys")
-      (is (= {:step step :hook-keys []}
+      (is (= {:step step :hook-keys [] :program-keys []}
              (get-in (run-git-with {:success? false :error "unreadable"} args) [:result :config-refusal]))))
     (testing (str "given git " step " and a config with no hook key → git starts")
       (is (some? (:started (run-git-with nil args)))))))
 
-(deftest ^{:stratum 2} test-hook-free-steps-start-without-the-check
-  (testing "given the exempt list → it holds exactly the six steps that write neither a ref nor the index"
-    (is (= (set (map merge-git/step-of hook-free-steps)) merge-git/hook-free-steps)))
-  (doseq [args hook-free-steps]
-    (testing (str "given git " (first args) " and a config that sets hook keys → git starts without a config check")
+(deftest ^{:stratum 2} test-reader-steps-skip-only-the-hook-check
+  (testing "given the exempt lists → the hook-free steps are the readers and the cleanup, the program-free the cleanup"
+    (is (= (set (map merge-git/step-of (concat reader-steps cleanup-steps))) merge-git/hook-free-steps))
+    (is (= (set (map merge-git/step-of cleanup-steps)) merge-git/program-free-steps)))
+  (doseq [args reader-steps
+          :let [step (first args)]]
+    (testing (str "given git " step " and a config that sets hook keys only → git starts")
+      (is (some? (:started (run-git-with only-hooks-found args)))))
+    (testing (str "given git " step " and a config that sets program keys → git does not start, with those keys")
+      (is (= {:step step :hook-keys [] :program-keys ["filter.x.clean" "merge.x.driver"]}
+             (get-in (run-git-with programs-found args) [:result :config-refusal])))
+      (is (nil? (:started (run-git-with programs-found args)))))
+    (testing (str "given git " step " and a config git cannot list → git does not start")
+      (is (nil? (:started (run-git-with {:success? false :error "unreadable"} args)))))))
+
+(deftest ^{:stratum 2} test-cleanup-steps-start-without-the-check
+  (doseq [args cleanup-steps]
+    (testing (str "given git worktree " (second args) " and a config that sets hook and program keys → git starts without a config check")
       (let [{:keys [checked started]} (run-git-with hooks-found args)]
         (is (= [] checked))
         (is (some? started))))))
+
+(deftest ^{:stratum 2} test-a-refusal-names-a-key-without-its-userinfo
+  (testing "given a credential key whose address holds a user and password → the refusal names it without them"
+    (let [{:keys [err config-refusal]}
+          (:result (run-git-with {:success? true :config/keys ["credential.https://u:secret@h.example.helper"]}
+                                 ["merge" "abc"]))]
+      (is (= ["credential.https://h.example.helper"] (:program-keys config-refusal)))
+      (is (not (re-find #"secret" err))))))
 
 (deftest ^{:stratum 2} test-a-refused-step-gives-the-merge-anomaly
   (testing "given a refusal naming hook keys → merge-failed, reason :config-hooks, with the keys"
@@ -202,8 +249,18 @@
             :task/id          "t"
             :merge/reason     :config-hooks
             :merge/hook-keys  ["hook.x.command" "hook.x.event"]
-            :git/stderr       "hook keys"}
+            :git/stderr       hooks-message}
            (anomaly/config-refusal-anomaly "t" (:result (run-git-with hooks-found ["merge" "abc"]))))))
+  (testing "given a refusal naming program keys → merge-failed, reason :config-programs, with the keys"
+    (let [message (messages/t :dag.merge/config-programs {:step "merge" :keys "filter.x.clean, merge.x.driver"})]
+      (is (= {:anomaly/category   :anomalies/dag-multi-parent-merge-failed
+              :anomaly/message    message
+              :task/id            "t"
+              :merge/reason       :config-programs
+              :merge/hook-keys    []
+              :merge/program-keys ["filter.x.clean" "merge.x.driver"]
+              :git/stderr         message}
+             (anomaly/config-refusal-anomaly "t" (:result (run-git-with programs-found ["merge" "abc"])))))))
   (testing "given a refusal for a config git cannot list → the unchecked message"
     (is (= (messages/t :dag.merge/config-unchecked {:step "commit"})
            (:anomaly/message (anomaly/config-refusal-anomaly

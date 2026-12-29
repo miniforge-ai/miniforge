@@ -134,7 +134,11 @@
         (is (= outside-text (slurp outside)))
         (is (= old-text (contents dir "src/old.clj")))))))
 
-(deftest ^{:stratum 1} test-a-linter-is-given-no-path-text-cannot-name
+(deftest ^{:stratum 1
+           :doc "The rows of a changed src/<0xff>.clj run only where the file system takes a name that is not
+                 UTF-8 (`undecodable-names?`); elsewhere the test asserts only that the unchanged
+                 src/<U+FFFD>.clj is not rewritten."}
+  test-a-linter-is-given-no-path-text-cannot-name
   (doseq [[where ctx-of] places
           scope          [:changed-files :repository]]
     (let [[dir base] (undecodable-attempt (config-edn rewrite scope))
@@ -147,9 +151,7 @@
                       "misnamed unless the linter reads the whole repository")
           (is (= (if (= :repository scope) [true nil] [false ["src/\uFFFD.clj"]])
                  ((juxt :passed? (comp :files #(entry % :errors :lint-misnamed))) result)))
-          (is (= "(ns odd)\n" (:out (shell/sh "sh" "-c" "cat \"src/$(printf '\\377').clj\"" :dir (str dir)))))))))
-  (when-not undecodable-names?
-    (println "SKIP test-a-linter-is-given-no-path-text-cannot-name: the file system refuses a name that is not UTF-8")))
+          (is (= "(ns odd)\n" (:out (shell/sh "sh" "-c" "cat \"src/$(printf '\\377').clj\"" :dir (str dir))))))))))
 
 (deftest ^{:stratum 1} test-a-link-check-that-fails-denies
   (let [[dir base] (attempt (config-edn rewrite :changed-files))
