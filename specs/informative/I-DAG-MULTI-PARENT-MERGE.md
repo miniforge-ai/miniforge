@@ -182,6 +182,26 @@ git merge --no-edit \
 - `--no-gpg-sign` defeats `commit.gpgsign=true` in user config.
 - `--no-verify` skips merge / pre-commit hooks (the orchestrator
   runs its own verify gates downstream).
+- A hook the repository's config defines (`hook.<name>.command`,
+  git 2.54 and later) runs whatever `core.hooksPath` says, and
+  `--no-verify` skips only some of its events, not
+  post-index-change, prepare-commit-msg, post-merge, post-commit or
+  reference-transaction. So before each git step the orchestrator
+  lists the config in the directory the step runs in, except for six
+  steps that write neither a ref nor the index: `rev-parse`,
+  `merge-base`, `cat-file`, `ls-files`, `worktree prune` and
+  `worktree remove`, which the merge runs with `--force` (without it
+  git runs a status in the worktree, which writes the index). While
+  its local or worktree scope sets a hook
+  key, or git cannot list it, no other step runs, and the merge fails
+  with `:anomalies/dag-multi-parent-merge-failed` and
+  `:merge/reason :config-hooks`.
+- Every merge git command passes `-c maintenance.auto=false
+  -c gc.auto=0`, so none starts auto maintenance on the host
+  repository.
+- The config check's git and each merge step's start from the same
+  environment: this process's, without the variables that bind git
+  to a repository, such as `GIT_DIR`.
 - `--no-ff` forces a real merge commit even when fast-forward is
   possible — without this, a single-effective-parent merge would
   produce no merge commit and the registry would have nothing to
@@ -908,6 +928,7 @@ multi-task workflows.
   | Unrelated histories                                                   | `:anomalies/dag-multi-parent-unrelated-histories`; no `--allow-unrelated-histories` invoked. |
   | GPG signing configured in user config                                 | `--no-gpg-sign` prevents signing; merge succeeds with unsigned commit.     |
   | Pre-commit hook configured to fail                                    | `--no-verify` skips the hook; merge succeeds (orchestrator runs verify downstream). |
+  | Repository config defines a hook (`hook.<name>.command`)              | `:merge/reason :config-hooks` naming the keys; only the six steps that write no ref or index run. |
   | Existing namespaced ref with same input-key                           | Idempotently reuses the existing merge commit instead of creating a new one. |
   | Existing namespaced ref with same task-id but different parent SHAs   | Different `:merge/input-key` ⇒ different ref ⇒ no collision.               |
   | Octopus refuses on conflict                                           | Triggers resolution sub-workflow with conflict info, NOT a hard failure to a human. |

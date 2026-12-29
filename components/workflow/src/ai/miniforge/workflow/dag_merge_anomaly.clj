@@ -144,6 +144,21 @@
    :git/exit-code    (:exit git-result)
    :git/stderr       (:err git-result)})
 
+(defn ^{:stratum 0} config-refusal-anomaly
+  "Anomaly: a merge step outside `merge-git/hook-free-steps` did not run,
+   because the config sets hook keys or git could not list it
+   (`merge-git/config-refusal`). Nil when GIT-RESULT is no such refusal."
+  [task-id git-result]
+  (when-let [{:keys [step hook-keys]} (:config-refusal git-result)]
+    {:anomaly/category :anomalies/dag-multi-parent-merge-failed
+     :anomaly/message  (if (seq hook-keys)
+                         (messages/t :dag.merge/config-hooks {:step step :keys (str/join ", " hook-keys)})
+                         (messages/t :dag.merge/config-unchecked {:step step}))
+     :task/id          task-id
+     :merge/reason     :config-hooks
+     :merge/hook-keys  (vec hook-keys)
+     :git/stderr       (:err git-result)}))
+
 (defn ^{:stratum 0} ref-write-failed-anomaly
   "Anomaly: merge succeeded but `git update-ref` for the namespaced
    ref failed. Surfacing this matters because returning a 'success'
