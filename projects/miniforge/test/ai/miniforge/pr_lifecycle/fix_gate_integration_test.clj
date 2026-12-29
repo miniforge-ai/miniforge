@@ -226,6 +226,20 @@
             (is (= #{["gpg.program" "global"] ["gpg.ssh.program" "global"]}
                    (set (map (juxt :key :scope) (get-in (sut/gate worktree env nil :local) [:error :data :refused])))))))))))
 
+(deftest ^{:stratum 2} test-a-local-command-signs-with-the-signer-the-gate-found
+  (testing "given no gpg.program and a gpg script first on PATH outside the worktree → a signed commit-tree under the :local triple runs that script, also once the worktree's config names another signer and another format after the gate"
+    (with-repo "fix-gate-signer-pin-"
+      (fn [{:keys [base worktree env]}]
+        (let [at #(str (fs/path base %))]
+          (marker-script! (at "bin/gpg") (at "ran-found"))
+          (marker-script! (at "planted.sh") (at "ran-planted"))
+          (let [local (:data (sut/gate worktree env nil :local))
+                tree (str/trim (:out (run local worktree ["write-tree"])))]
+            (doseq [[k v] [["gpg.program" (at "planted.sh")] ["gpg.format" "ssh"] ["gpg.ssh.program" (at "planted.sh")]]]
+              (git! worktree "config" k v))
+            (run local worktree ["commit-tree" "-S" tree "-m" "signed"])
+            (is (= [true false] (map (comp fs/exists? at) ["ran-found" "ran-planted"])))))))))
+
 (deftest ^{:stratum 2} test-a-push-under-the-pins-starts-no-signer
   (testing "given push.gpgSign true and gpg.program a marker script in the global config, and a remote that takes signed pushes → a push under the :push triple succeeds and runs no marker; with --signed on the command line, which the pin does not cover, or without the pin → the push runs the marker"
     (with-repo "fix-gate-push-sign-"

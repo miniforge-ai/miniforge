@@ -17,13 +17,15 @@
 ;; limitations under the License.
 (ns ai.miniforge.pr-lifecycle.fix-gate-test
   "The gate's address, options and environment, with the helper check,
-   the gpg home check and the ssh lookup stubbed: nothing runs."
+   the gpg home check, the signer pins and the ssh lookup stubbed:
+   nothing runs."
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.pr-lifecycle.fix-gate :as sut]
    [ai.miniforge.pr-lifecycle.fix-git-pins :as pins]
    [ai.miniforge.pr-lifecycle.fix-gpg-home :as gpg-home]
    [ai.miniforge.pr-lifecycle.fix-helper-paths :as helper-paths]
+   [ai.miniforge.pr-lifecycle.fix-signer :as signer]
    [ai.miniforge.pr-lifecycle.fix-helpers :as helpers]
    [clojure.test :refer [deftest is testing]]))
 
@@ -51,14 +53,16 @@
    answering ok with `listing` (or `check`'s answer) and recording the
    environment it was given in `seen`, the gpg home check answering
    `gpg` (else ok with the home /gh) and recording its environment as :gpg in `seen`'s
-   metadata, and ssh found at `ssh`."
-  [seen listing url direction & {:keys [ssh check gpg]}]
+   metadata, the signer pins answering `signer` (else ok with one
+   option), and ssh found at `ssh`."
+  [seen listing url direction & {:keys [ssh check gpg signer]}]
   (with-redefs [helpers/check (fn [_ env _direction]
                                 (reset! seen env)
                                 (or check (dag/ok {:listing listing :context {} :exec-path "/x"})))
                 gpg-home/check (fn [_ctx _worktree env]
                                  (swap! seen vary-meta assoc :gpg env)
                                  (or gpg (dag/ok "/gh")))
+                signer/pins (fn [_listing _ctx] (or signer (dag/ok ["-c" "gpg.format=openpgp"])))
                 helper-paths/program-path (constantly (when ssh {:program/path ssh}))]
     (sut/gate "/w" host-env url direction)))
 
@@ -73,9 +77,14 @@
         (is (= pins/pinned-args args))
         (is (= (merge kept (pins/pinned-env "https" nil)) env))
         (is (= kept @seen))))
-    (testing "given :local → no address, no transport allowed, GNUPGHOME the gpg home check's home, and no address check, so an http setting it refuses passes"
-      (let [{:keys [url env]} (:data (gate seen [(entry "http.proxy" "http://p")] nil :local))]
-        (is (= [nil "" "/gh"] [url (get env "GIT_ALLOW_PROTOCOL") (get env "GNUPGHOME")]))))
+    (testing "given :local → no address, no transport allowed, GNUPGHOME the gpg home check's home, the signer's pins after the pinned options, and no address check, so an http setting it refuses passes"
+      (let [{:keys [url args env]} (:data (gate seen [(entry "http.proxy" "http://p")] nil :local))]
+        (is (= [nil "" "/gh"] [url (get env "GIT_ALLOW_PROTOCOL") (get env "GNUPGHOME")]))
+        (is (= (conj pins/pinned-args "-c" "gpg.format=openpgp") args))))
+    (testing "given :local and a signer refusal → that refusal; given :fetch → no signer pins"
+      (let [refused (dag/err :git-signer-refused "refused" {:problem :fix/signer-unsafe})]
+        (is (= refused (gate seen [] nil :local :signer refused)))
+        (is (= pins/pinned-args (get-in (gate seen [] "https://github.com/o/r" :fetch :signer refused) [:data :args])))))
     (testing "given a helper refusal → that refusal; given a rewrite to another host → refused"
       (let [refused (dag/err :fix-helper-refused "refused" {})]
         (is (= refused (gate seen [] "https://github.com/o/r" :push :check refused))))

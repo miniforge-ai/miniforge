@@ -33,6 +33,7 @@
    [ai.miniforge.pr-lifecycle.fix-helpers :as helpers]
    [ai.miniforge.pr-lifecycle.fix-target :as target]
    [ai.miniforge.pr-lifecycle.fix-target-rules :as target-rules]
+   [ai.miniforge.pr-lifecycle.fix-signer :as signer]
    [ai.miniforge.pr-lifecycle.fix-target-url :as target-url]
    [ai.miniforge.pr-lifecycle.messages :as messages]))
 
@@ -54,7 +55,8 @@
    at `url` (trusted data) for `direction` :fetch or :push, or reaches no
    repository for :local (`url` nil). :url is the address the check
    returned, git's own rewrite of `url`, and nil for :local; :args the
-   global options `fix-git-pins/pinned-args`; :env the clean environment
+   global options `fix-git-pins/pinned-args`, and for :local the signer's
+   (`fix-signer/pins`); :env the clean environment
    with `fix-git-pins/pinned-env` for the address's transport, and for
    :local GNUPGHOME set to the gpg home the gpg home check judged. ssh runs
    as `fix-helper-paths/program-path` finds it in the check's context.
@@ -65,13 +67,15 @@
    pins are what keep a setting it allowed or left from mattering. Else
    the check's dag/err, :fix-gpg-home-refused for :local when the
    worktree or a git dir can change the gpg configuration a signer reads,
+   :git-signer-refused for :local when it can change which signer runs,
    or :git-target-refused for an ssh address with no such ssh."
   [worktree-path git-env url direction]
   (let [env (git-env/clean-env git-env)]
     (dag/when-let-ok [{{:keys [listing context]} :data} (helpers/check worktree-path env direction)
                       {checked :data} (if (= :local direction)
                                         (gpg-home/check context worktree-path env)
-                                        (target/check target-rules/rules listing url direction))]
+                                        (target/check target-rules/rules listing url direction))
+                      {signer-args :data} (if (= :local direction) (signer/pins listing context) (dag/ok []))]
       (let [local? (= :local direction)
             address (when-not local? checked)
             env (cond-> env local? (assoc "GNUPGHOME" checked))
@@ -79,7 +83,7 @@
             ssh (when (= "ssh" scheme) (:program/path (helper-paths/program-path context "ssh")))]
         (if (and (= "ssh" scheme) (nil? ssh))
           (no-ssh-refusal)
-          (dag/ok {:url address :args pins/pinned-args :env (merge env (pins/pinned-env scheme ssh))}))))))
+          (dag/ok {:url address :args (into pins/pinned-args signer-args) :env (merge env (pins/pinned-env scheme ssh))}))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
