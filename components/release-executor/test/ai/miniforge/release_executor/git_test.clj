@@ -451,12 +451,13 @@
             the result says so, no HTTPS retry follows, and the flag is kept"
     (let [calls (atom [])]
       (with-redefs [shell/run-bounded (fn [args _opts]
-                                        (if (look-up? args)
-                                          (git-out "")
+                                        (if (or (some #{"push"} args) (= ["gh" "pr" "create"] (take 3 args)))
                                           ;; run-bounded's interrupt data, the flag set
                                           (do (swap! calls conj args)
                                               (.interrupt (Thread/currentThread))
-                                              {:exit shell/interrupted-exit-code :out "" :err "cancelled" :interrupted? true})))]
+                                              {:exit shell/interrupted-exit-code :out "" :err "cancelled" :interrupted? true})
+                                          ;; The head lookups and the config reads before a push answer.
+                                          (git-out "")))]
         (let [pushed (git/push-branch! "/tmp/wt" "feat/x" "token")
               push-flag (Thread/interrupted)
               forced (git/force-push! "/tmp/wt" "feat/x" "token")
