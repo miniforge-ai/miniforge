@@ -440,13 +440,13 @@ Run with a temporary `MINIFORGE_HOME` and a CI-like git config
 
 ### Results
 
-On da4d79ba1a, with the sixth review's fixes; the commit after it
+On e687d9fe02, with the sixth review's fixes; the commit after it
 changes only this doc:
 
 1. Items 1 to 5, with `oci-cli.gateway-image-test` and
    `oci-cli.gateway-test`: 297 tests, 1750 assertions, 0 failures, 0
    errors. The namespaces have the same test counts as on 9fc067ed89;
-   the new cases are rows of existing tests. Item 5 passed in 12.6 s,
+   the new cases are rows of existing tests. Item 5 passed in 12.9 s,
    and `git-helper-runtime-version-test` took 1.1 s.
 2. Eighteen mutants, each caught and restored: the eleven of 9fc067ed89, with
    `removal-fatal-kept-as-data` now against the new form, and seven for
