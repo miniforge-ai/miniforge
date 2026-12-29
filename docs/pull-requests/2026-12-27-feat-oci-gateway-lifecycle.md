@@ -149,6 +149,19 @@ release and drain (#3348, #3376). Nothing in the acquire path called them. This 
 12. `oci-cli/gateway`: `https-url?` also refuses an upstream URL with userinfo, an empty one included, with
     `:egress/gateway-upstream-invalid`. The `:gateway/upstream-invalid` message gains the rule and still names
     the variable, not the URL. N11-delta-2 §5.8.1 lists it.
+13. `oci-cli/gateway-sidecar`: a gate refusal whose program directory delete returns a failure keeps the
+    directory's record, not the start's full record. `release!` runs a directory delete that throws inside
+    `attaching-on-throw` with the result of the steps before it, so the throw keeps the evidence read from the
+    sidecar.
+14. `oci-cli/acquisition`: `:acquire-failed` lists the class name of each cleanup's own throw under
+    `:cleanup-throws`, leaving out the ex-infos that carry an outcome or a release record, and no message.
+15. `oci-cli/gateway-acquire`: a rollback releases the gateway with `rollback-release!`, which tries a failed
+    release once more, out of reach of an interrupt like the first, and keeps the first release's evidence entry
+    when it had one. One that fails again puts `:gateway-left` on the acquire's failure: the attempt, the sidecar's
+    name and the networks' names, and nothing else (`left`). An acquire that finishes after its deadline is
+    released with `late-release!`, which logs a release that fails or throws, through the catalog
+    (`:oci/late-release-failed`), with its code or class and `:gateway-left`, then returns the result or rethrows.
+    The executor takes `:logger` from its config. N11-delta-2 §5.8.9 and Annex A say so.
 
 ### Known limits
 
@@ -215,8 +228,14 @@ release and drain (#3348, #3376). Nothing in the acquire path called them. This 
    directory whose delete throws an Error keeps the refusal and the record in that Error's suppressed tree.
    `throwables_test.clj`: the walk's first-seen order on an acyclic tree, and a two-node cycle visited once.
    `gateway_test.clj`: an upstream override with a user and password, a lone user, or an empty userinfo is
-   refused, and the refusal names the variable and holds no part of the URL.
-5. On this head, the 29 dag-executor namespaces this branch touches or relies on pass: 420 tests, 2425 assertions. The
+   refused, and the refusal names the variable and holds no part of the URL. `gateway_sidecar_test.clj`: a gate
+   refusal whose delete fails keeps a record of the attempt and the directory alone, and a sidecar release whose
+   directory delete throws an Error carries the evidence. `oci_cli_gateway_test.clj`: each rollback table row
+   names its cleanup throws by class; a rollback whose sidecar release fails twice tries it twice and names what
+   it left, with no token or upstream in the failure's printed form; one that fails and then succeeds leaves no
+   record and keeps the first release's evidence; and a late release that fails is logged once with its code and
+   what it left, one that throws is logged with its class and rethrown, and one that succeeds logs nothing.
+5. On this head, the 29 dag-executor namespaces this branch touches or relies on pass: 423 tests, 2477 assertions. The
    project tests that drive an OCI acquire against a fake runtime (`environment_deadline_integration_test`,
    `oci_output_integration_test`), `dir_trust_id_integration_test`, #3642's `acquisition_interrupt_integration_test`
    and main's `capsule_time_limit_test`, which ran on this machine's Podman with the minimal task image already in
@@ -251,7 +270,10 @@ release and drain (#3348, #3376). Nothing in the acquire path called them. This 
    on the delete's throw; the refusal path deleting without the record; and an acquire with no timeout, which the
    deadline test now fails instead of hanging. For the two findings of that review in code already on main, two
    more are each caught: an upstream URL with userinfo accepted, and a refused program directory's delete without
-   the refusal on its throw.
+   the refusal on its throw. For the review of 962f08fcca, nine more are each caught: the full record kept after a
+   gate refusal; no `:cleanup-throws`; the release's directory delete without the evidence on its throw; no second
+   release; no `:gateway-left`; the whole record as what was left; a late release's failure not logged; its throw
+   not logged; and the second release's evidence kept over the first's.
 6. A probe against this machine's rootful Podman 5.8.3 ran on an earlier version of this work, which carried #3330's
    gateway program and predates the task image build in the acquire. It used a local stub upstream and a visibly fake
    key, and removed everything it created:
@@ -273,7 +295,7 @@ No caller sets `:model-gateway/backend` until #3265's wiring, so no run changes 
 
 MINIFORGE_PR_BUDGET_OVERRIDE: the lines past 595 fix confirmed review findings in this PR and its gateway paths.
 
-The PR is at 1422 reportable lines. It was at 595 before Copilot's review of 4fd7381ce1, whose threads found faults
+The PR is at 1631 reportable lines. It was at 595 before Copilot's review of 4fd7381ce1, whose threads found faults
 in this PR's own acquire and release:
 
 1. The rollback removed the sidecar by its label (5068349562).
@@ -337,6 +359,10 @@ main, which this PR's gateway paths use, so they are fixed here:
 2. A refused program directory whose delete throws keeps the refusal on that throw (5083108452).
 
 Changes 11 and 12 do this, and Testing Plan 4 and 5 cover it.
+
+It was at 1422 before the fixes for Copilot's review of 962f08fcca, which found four more in this PR's code
+(5083957522, 5083957419, 5083957474 and 5083957346). Changes 13 to 15 fix them, and Testing Plan 4 and 5 cover
+them.
 
 ## Related Issues/PRs
 
