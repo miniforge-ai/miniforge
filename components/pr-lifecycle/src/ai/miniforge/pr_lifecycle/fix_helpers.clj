@@ -24,6 +24,7 @@
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.pr-lifecycle.bounded-git :as bounded-git]
+   [ai.miniforge.pr-lifecycle.branch-rebase.checkout-config :as checkout-config]
    [ai.miniforge.pr-lifecycle.fix-helper-match :as match]
    [ai.miniforge.pr-lifecycle.fix-helper-paths :as helper-paths]
    [ai.miniforge.pr-lifecycle.fix-helper-rules :as rules]
@@ -80,13 +81,14 @@
    `rules` judge (`match/judged?`) and whose value they do not allow in
    `ctx` (`match/verdict`), as {:key :scope :origin :reason}, and :path
    for a program found at a path the check does not accept. Values are
-   left out."
+   left out, and :key is the key without the user and password a URL in
+   it can hold (`checkout-config/without-userinfo`)."
   [ctx rules registry listing]
   (vec (for [{:keys [key value] :as e} listing
              :when (match/judged? rules registry key)
              :let [reason (match/verdict ctx rules key value)]
              :when reason]
-         (merge (select-keys e [:key :scope :origin]) reason))))
+         (merge (select-keys e [:scope :origin]) {:key (checkout-config/without-userinfo key)} reason))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -113,9 +115,10 @@
    (`refused-error`), or :fix-helper-unreadable when git's exec path, the
    worktree's top level and git dirs, or the listing cannot be read. An
    interrupt throws InterruptedException, the thread's flag set (`git-out`).
-   The exec path is git's output less the newline it ends with, and a
-   relative `worktree-path` is taken from the directory this process runs
-   in. Runs
+   The exec path is git's output less the newline it ends with, each of
+   the three roots is a line of git's output split on newlines only, so a
+   path ending in a carriage return keeps it, and a relative
+   `worktree-path` is taken from the directory this process runs in. Runs
    `git --exec-path`, `git rev-parse` and `git config --list` under the
    fix path's deadline. The listing takes includeIf conditions (onbranch:,
    gitdir:, hasconfig:remote.*.url:) as the checkout meets them now, so
@@ -126,7 +129,7 @@
         out (partial git-out worktree-path git-env)
         exec-path (some-> (out ["--exec-path"]) (str/replace #"\n\z" ""))
         roots (some-> (out ["rev-parse" "--path-format=absolute" "--show-toplevel" "--git-dir" "--git-common-dir"])
-                      str/split-lines)
+                      (str/split #"\n"))
         listing (some-> (out ["config" "--show-origin" "--show-scope" "--includes" "--list" "-z"]) parse-listing)]
     (if-not (and exec-path (= 3 (count roots)) listing)
       (dag/err :fix-helper-unreadable (messages/system-t :fix/helper-config-unreadable {:path worktree-path}))

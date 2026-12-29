@@ -106,6 +106,24 @@
           (is (nil? (sut/check (at "repo") env))))
         (finally (fs/delete-tree base))))))
 
+(deftest ^{:stratum 0} test-a-root-keeps-a-carriage-return-git-prints
+  (testing "given a git dir whose path ends in a carriage return, beside the same path without it, and a PATH entry in the first → refused"
+    (let [base (str (fs/create-temp-dir {:prefix "fix-helpers-cr-"}))
+          at #(str base "/" %)
+          roots (str (at "repo") "\n" (at "gd\r") "\n" (at "gd\r") "\n")
+          listing "local\u0000file:.git/config\u0000filter.lfs.process\ngit-lfs filter-process\u0000"]
+      (try
+        (io/make-parents (io/file base "gd\r/bin/git-lfs"))
+        (spit (at "gd\r/bin/git-lfs") "")
+        (.setExecutable (io/file (at "gd\r/bin/git-lfs")) true)
+        (fs/create-dirs (at "gd"))
+        (fs/create-dirs (at "repo"))
+        (fs/create-dirs (at "exec"))
+        (with-redefs [sut/git-out (fn [_ _ args] (case (first args) "--exec-path" (str (at "exec") "\n") "rev-parse" roots "config" listing))]
+          (is (= [:program-unresolved]
+                 (mapv :reason (get-in (sut/check (at "repo") {"PATH" (at "gd\r/bin")}) [:error :data :refused])))))
+        (finally (fs/delete-tree base))))))
+
 (deftest ^{:stratum 0} test-a-relative-worktree-path-is-judged-from-where-it-points
   (testing "given the worktree path . and an approved helper on a PATH outside it → accepted"
     (let [base (str (fs/create-temp-dir {:prefix "fix-helpers-relative-"}))
@@ -166,7 +184,15 @@
       (doseq [s ["/w" "core.pager (global config, file:/h/.gitconfig)" "not on the helper allowlist"
                  "filter.lfs.process (local config, file:.git/config)" "its program is not found"]]
         (is (str/includes? text s) s))
-      (is (not (str/includes? text "less"))))))
+      (is (not (str/includes? text "less")))))
+  (testing "given a refused credential helper key whose URL holds a user and a token → named without them in the refusals and the message"
+    (let [c (helper-paths/context "/nonexistent-worktree" [] {"PATH" "/nonexistent-bin"} "/nonexistent-exec" 40)
+          refused (sut/refusals c rules/rules dag/command-config-keys
+                                [(entry "local" "file:.git/config" "credential.https://u:SECRET-TOKEN@example.com.helper" "x")])
+          err (sut/refused-error "/w" "/x/git-core" refused)]
+      (is (= ["credential.https://example.com.helper"] (mapv :key refused)))
+      (is (str/includes? (get-in err [:error :message]) "credential.https://example.com.helper (local config"))
+      (is (not (str/includes? (pr-str err) "SECRET-TOKEN"))))))
 
 (deftest ^{:stratum 1} test-a-program-found-at-a-path-the-check-does-not-accept-is-named
   (testing "given a judged value naming its program at a path with a space, where that program is found → a refusal naming the path, and a message saying it is found there"

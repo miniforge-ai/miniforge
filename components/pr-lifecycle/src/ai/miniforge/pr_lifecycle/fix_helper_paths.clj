@@ -105,7 +105,12 @@
    there to a file outside, a link outside whose chain passes through them
    and a file not there yet are inside, since they can be replaced or
    added there; so is a relative path, a path with `..`, and a path whose
-   chain is longer than :max-links or leads to no file."
+   chain is longer than :max-links or leads to no file. A hard link is not
+   seen: a file outside that also has a name in the worktree or a git dir
+   is outside. Both names are one file, with one owner and one set of
+   permissions, so whoever can write it through the name there can write
+   it through the one outside; whether its owner could change it is the
+   caller's to judge, as for any file outside."
   [{:keys [roots max-links]} p]
   (let [seen (when (and (str/starts-with? p "/") (not-any? #{".."} (str/split p #"/")))
                (followed-paths max-links p))]
