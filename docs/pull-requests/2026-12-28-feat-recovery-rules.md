@@ -37,10 +37,11 @@ and the final totals as they were.
       A stage that writes its whole target replaces its earlier deliveries, and their errors, only when it
       called its sink. An earlier outcome that told only of such stages then goes. It stays when the record was
       rejected, when no stage finished with it, when it had no delivery, or when another stage delivered it.
-      When the sink gave no account of the write, so that each delivery of the stage is unknown, nothing is
-      known of its target: what the stage delivered before becomes unknown, and no outcome goes. The same
-      holds for a stage that had no record to send and whose call to the sink failed: it has no delivery, so
-      its status tells the failed call from a target that was written empty.
+      The write is confirmed when the sink's receipts account for every record it was given, and it delivered
+      one of them or was given none: an empty target is written too. When nothing confirms the write, nothing
+      is known of the target: what the stage delivered before becomes unknown, and no outcome goes. That is so
+      when the sink threw, returned an anomaly or left a record out of its receipts, also with no record to
+      send, and when its receipts say that it delivered none of the records.
    4. A rejection stands until the stage that made it has judged the record again. A stage has judged the
       records that the stages before it produced, once its run has a quality report. So the rejection also
       stands when the record was read again but an earlier stage used it up, or when the stage failed.
@@ -52,7 +53,10 @@ and the final totals as they were.
    6. `problem` refuses a run of another pipeline or version, one without outcomes, and a pipeline without a
       record id. It also refuses outcomes that are damaged, as a file's may be. Otherwise a lost delivery state
       would send the record again.
-2. `publication`:
+2. `delivery`: `publish-outcome` marks a stage result with `:publish/accounted? true` when the sink's receipts
+   account for every record. The stage's status cannot say this: a stage whose spawn fails after the write has
+   failed as well, and it keeps the mark.
+3. `publication`:
    1. `left-open` names the publish stages whose deliveries do not meet the policy.
    2. `unprocessed` counts the records no stage finished with, when the policy asks for every record.
    3. `run-status` counts such a record as left out. A run whose stages all completed has none today; only a
@@ -76,19 +80,21 @@ and the final totals as they were.
       stays.
    6. When a stage writes its whole target again: its deliveries and their errors go, while another stage's
       delivery, a rejection and a record without a delivery stay. A stage that did not get to its sink
-      replaces nothing. A sink that accounted for no record leaves the stage's earlier deliveries unknown; one
-      that accounted for one record of two has written the target. A stage with no record to send whose sink
-      failed leaves them unknown too. A delivery this run did not attempt keeps the earlier one, with the
-      sink's error.
+      replaces nothing. A sink that gave no account leaves the stage's earlier deliveries unknown, with or
+      without a record to send, and so does one whose receipts say that it delivered none. A sink that
+      delivered one record of two has written the target, and so has one that wrote an empty target before
+      the stage's spawn failed. A delivery this run did not attempt keeps the earlier one, with the sink's
+      error.
    7. `left-open`, `unprocessed` and `run-status` answer for a record that was kept.
-2. I broke the rules in turn, 33 ways. Each time one of these tests failed. Six of the 33 passed unnoticed
-   until test 1.6 covered them, and one until its case of the failed empty write did.
-3. The runner's other tests pass unchanged.
+2. `delivery-test` checks the mark through `execute-stage`: it is set when the sink's receipts account for the
+   records, also for no records and after a failed spawn, and not when the sink gave no account.
+3. I broke the rules in turn, 35 ways, and the mark in three. Each time one of these tests failed.
+4. The runner's other tests pass unchanged.
 
 ## Deployment Plan
 
 None. Nothing calls the rules until the runner does, and nothing sets `:pipeline-run/recovers` until the command
-does.
+does. Every publish stage result carries the mark from now on; nothing reads it until then.
 
 ## Related Issues/PRs
 

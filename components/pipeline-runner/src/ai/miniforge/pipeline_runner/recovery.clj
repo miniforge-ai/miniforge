@@ -63,20 +63,22 @@
     (cond-> (assoc (dissoc outcome :delivery/errors) :record/deliveries deliveries)
       errors (assoc :delivery/errors errors))))
 
-(defn- ^{:stratum 0} unaccounted?
+(defn- ^{:stratum 0} unconfirmed?
   "Whether the publish stage behind `stage-run` called its sink and nothing
-   says that the sink wrote: the stage did not complete, and no delivery is
-   known. A stage that had no record to send has no delivery, so only its
-   status tells a failed call from a target written empty."
-  [{:keys [status] :publish/keys [deliveries]}]
-  (and (some? deliveries)
-       (not= :completed status)
-       (every? (comp #{:unknown} :record/delivery) deliveries)))
+   confirms that the sink wrote. A write is confirmed when the sink's
+   receipts account for every record it was given, :publish/accounted?, and
+   it delivered one of them or was given none: an empty target is written
+   too. The stage's status does not tell, since a spawn that fails after the
+   write changes it."
+  [{:publish/keys [deliveries accounted?]}]
+  (let [delivered? (some (comp #{:delivered} :record/delivery) deliveries)]
+    (and (some? deliveries)
+         (not (and accounted? (or delivered? (empty? deliveries)))))))
 
 (defn- ^{:stratum 0} doubting
   "`outcome` with :unknown for what the publish stages `stage-names`
-   delivered before: they write their whole targets, and this time their
-   sinks gave no account of what they wrote."
+   delivered before: they write their whole targets, and this time nothing
+   confirms that their sinks wrote."
   [stage-names outcome]
   (let [theirs (select-keys (:record/deliveries outcome) stage-names)]
     (update outcome :record/deliveries merge (update-vals theirs (constantly :unknown)))))
@@ -245,13 +247,14 @@
    them, the earlier outcome of each record that this run did not read, so
    none goes missing. A stage that writes its whole target each time
    replaces what it delivered before, but only when it called its sink; and
-   when the sink then gave no account, what it delivered before is unknown.
+   when nothing confirms that the sink wrote, what it delivered before is
+   unknown.
    `stages` are all the run's stages, `stage-runs` those that started,
    `ids-by-stage` the ids of the records each produced, and `connectors`
    what they are bound to."
   [earlier connectors {:keys [stages stage-runs]} ids-by-stage outcomes]
   (let [called    (into #{} (comp (filter :publish/deliveries) (map :stage/id)) stage-runs)
-        blind     (into #{} (comp (filter unaccounted?) (map :stage/id)) stage-runs)
+        blind     (into #{} (comp (filter unconfirmed?) (map :stage/id)) stage-runs)
         unsure    (rewriters connectors blind stages)
         rewritten (rewriters connectors (apply disj called blind) stages)
         before    (into [] (comp (map (partial doubting unsure)) (keep (partial standing rewritten))) earlier)

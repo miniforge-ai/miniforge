@@ -73,8 +73,10 @@
    with one {:record/id :record/delivery} per id, in order, and what went
    wrong. A delivery is :delivered or :failed only on the sink's own receipt.
    When the sink throws, returns an anomaly or returns receipts that do not
-   account for every record, each one is :unknown. Plain try:
-   pipeline-runner has no slingshot dependency (rule 211)."
+   account for every record, each one is :unknown. Otherwise
+   :publish/accounted? is true: the receipts tell what became of every
+   record, and a stage that fails after its sink answered keeps that. Plain
+   try: pipeline-runner has no slingshot dependency (rule 211)."
   [stage-name policy ids publish!]
   (try
     (let [answer   (publish!)
@@ -84,7 +86,8 @@
         (anomaly/anomaly? receipts)    (unaccounted ids {:error-message (:anomaly/message receipts)
                                                          :error-kind    :receipts
                                                          :anomaly       receipts})
-        :else                          (accounted stage-name policy (mapv (comp receipt->delivery receipts) ids))))
+        :else
+        (assoc (accounted stage-name policy (mapv (comp receipt->delivery receipts) ids)) :publish/accounted? true)))
     (catch Exception e
       (unaccounted ids (exception-context e)))))
 
