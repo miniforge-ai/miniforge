@@ -831,10 +831,13 @@ sidecar: release still stops and removes it, since a sidecar kept beside a capsu
 that capsule's path to the credential, and release returns the capsule's failure.
 
 An acquire that fails after step 3 undoes steps 2 and 3. A sidecar release that fails there is tried once more,
-keeping the first release's evidence entry when it had one. One that fails again leaves the acquire's failure
-naming what is left, under `:gateway-left`: the attempt, the sidecar's name and the networks' names, and nothing
-else. An acquire that finishes after its deadline, which no caller holds, is released, and a release of it that
-fails or throws is logged with its code or class and `:gateway-left`.
+keeping the first release's evidence entry when it had one, unless the retry read complete evidence, which is
+kept. One that fails again leaves the acquire's failure naming what is left, under `:gateway-left`: the attempt,
+the sidecar's name and the networks' names, and nothing else. A release there that throws is rethrown unchanged,
+carrying the first release's failure, when there was one, and `:gateway-left` when a record is left. An acquire
+that finishes after its deadline, which no caller holds, is released, and a release of it that fails or throws is
+logged with its code or class and `:gateway-left`, as is one whose capsule was not removed. An acquire that fails
+after its deadline is logged with its code when it carries `:gateway-left`, and no release runs.
 
 Release learns the ownership id only from the executor's record of the acquisition. It never derives the id
 from a resource found by name, the capsule's label included: a capsule of a later acquisition can reuse the
@@ -1775,9 +1778,13 @@ PR. Paths are under `components/dag-executor/src/ai/miniforge/dag_executor/` unl
   session directory. A throw in an acquire or its rollback keeps the gateway's release and any failure it
   replaced under the `:acquire-failed` error's `:outcomes`, and the class name of each cleanup's own throw under
   `:cleanup-throws` (`oci_cli/acquisition.clj`). A rollback releases the gateway with
-  `gateway-acquire/rollback-release!`, which tries a failed release once more and names what a second failure left
-  (`left`) under `:gateway-left`. `gateway-acquire/late-release!` releases an acquire that finished after its
-  deadline and logs a release that fails or throws (`:oci/late-release-failed`). A sidecar release whose program
+  `gateway-acquire/rollback-release!`, which tries a failed release once more, keeps complete evidence the retry
+  read (`with-evidence-of`), names what a second failure left (`left`) under `:gateway-left`, and attaches the
+  first failure and what is left to a release's throw (`attaching-left-on-throw`).
+  `gateway-acquire/late-release!` releases an acquire that finished after its deadline and logs a release that
+  fails, throws or leaves its capsule (`:released? false`) (`:oci/late-release-failed`).
+  `gateway-acquire/late-failure!` logs an acquire that failed after its deadline with `:gateway-left`
+  (`:oci/late-acquire-left`). A sidecar release whose program
   directory delete throws carries the result of the steps before it, its evidence entry included. `oci_cli/gateway.clj`
   holds the sidecar's plan as data, and only the gateway's own namespaces (`oci_cli/gateway_*.clj`) and tests require
   it: `resolve-gateway` gives §5.8.1's refusals, a declared `:drain-ms` past `model-gateway`'s `max-drain-ms`
