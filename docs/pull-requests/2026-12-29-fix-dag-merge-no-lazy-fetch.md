@@ -64,10 +64,12 @@ the clone lacks fails instead of fetching it.
 
 1. On a git older than 2.45 every DAG merge and landing step fails with `:dag.merge/git-too-old`, as the PR fix and
    rebase pushes already do; `mf doctor` reports such a git.
+2. On such a git a one-task probe answers nil without a message, so the run keeps its own checks on the combined
+   tree.
 
 ## Size
 
-177 reportable lines in three commits, under the 600-line budget.
+177 reportable lines in four commits, under the 600-line budget.
 
 ## Checklist
 
