@@ -243,7 +243,8 @@ No caller sets `:model-gateway/backend` until #3265's wiring, so no run changes 
 
 ## Size
 
-MINIFORGE_PR_BUDGET_OVERRIDE: the lines past 595 fix confirmed review findings in this PR's own change.
+MINIFORGE_PR_BUDGET_OVERRIDE: the lines past 595 fix confirmed review findings in this PR's own change; 352 more
+are main's #3624 and #3657, in the diff until the base branch takes main.
 
 The PR is at 1272 reportable lines of its own. Until #3376 takes main d1bab827c0, this PR's diff against #3376 also
 holds #3624 and #3657, 352 lines, so `bb pr-budget` counts 1624. It was at 595 before Copilot's review of
