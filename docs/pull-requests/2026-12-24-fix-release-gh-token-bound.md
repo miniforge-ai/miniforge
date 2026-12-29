@@ -265,6 +265,13 @@ read is bounded by the deadline in every case. No test covers a child
 of gh that outlives gh: whether its output is read depends on when the
 JVM closes the exited process's stdout.
 
+The creation margin compares two clocks: the pending record's time is
+this host's, and `createdAt` is GitHub's. A PR from the same branch
+into another base that GitHub created up to the margin before the
+record counts as the creation's. The lookup keeps one PR per branch, an
+open one first; when that one is older and into another base, the
+creation stays pending even if a newer PR exists.
+
 `gh api` takes its host from gh's default host (`GH_HOST`, else its
 saved logins), not from the repository. The release runs no `gh api`;
 one added later needs its own `--hostname`.
@@ -566,6 +573,24 @@ Copilot's review of 4889f12663:
    deadline (`exec sleep 2`), so the lookup returns `:timeout` without
    depending on when the JVM closes an exited process's stdout.
 
+Copilot's review of f90b0e44cc:
+
+1. Thread 5085210823: the lookup reads each PR's `baseRefName` and
+   `createdAt`. The lookup into every base that settles a creation left
+   mid-effect takes a PR into another base only when GitHub created it
+   at or after the pending record's time less
+   `:release-executor/pr-created-margin-ms`, 5 minutes in
+   `timeouts.edn` (`pr-lookup/this-creation?`). A PR into the release's
+   base counts as before. When the lookup lists only an older PR into
+   another base, the probe gives no answer: the creation stays pending
+   and the release fails as `:pr-unresolved`.
+2. Thread 5085210875: `sandbox/pr-base!` runs within the caller's
+   positive `:timeout-ms`, or `:release-executor/default-timeout-ms`.
+3. Thread 5085210928: the test fake's `gh pr list` filters by `--base`
+   when given one and prints each PR's base and createdAt, so a lookup
+   into one base misses a PR GitHub retargeted and a lookup into every
+   base finds it.
+
 ### Merge with main
 
 The merge of main 4cd53933f7 took in #3449 and #3519, which look a PR
@@ -599,7 +624,7 @@ of the five keys once.
 
 ### Size
 
-`bb pr-budget` counts 3098 reportable lines against main aa66e49aef,
+`bb pr-budget` counts 3268 reportable lines against main aa66e49aef,
 over its 600 line limit. The PR counted 529 before the reviews of
 50d28a1ed9 and e5dee03706, 890 before the review of 3f45be3abd, 1518
 before the merge with main 4cd53933f7, and 1757 before the review of
@@ -626,9 +651,12 @@ line counts once removed and once added. The review of 5fa4d0505d adds
 most of them tests. The review of 67b7a64dcb adds 415, 305 of them in
 tests, and the merge with main aa66e49aef adds none. The review of
 4889f12663 adds 110: 30 in source, the opened PR's repository check
-and the lookup into every base, and 80 in tests.
+and the lookup into every base, and 80 in tests. The review of
+f90b0e44cc adds 170: the creation-time check on the lookup into every
+base, its margin in `timeouts.edn`, the bound on the sandbox base read,
+and tests and the test fake's base filter.
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 2327 lines fix review findings, the last 110 two PR checks and tests; 230 are from main.
+MINIFORGE_PR_BUDGET_OVERRIDE: 2497 lines fix review findings, the last 170 two lookup checks and tests; 230 from main.
 
 ## Testing Plan
 
@@ -1252,6 +1280,16 @@ returning what was read, 2. The new and changed release tests take
 2.2 ms or less, warm best of three; `gh-token-open-pipe-test` takes
 305 ms and passed three runs in a row. clj-kondo: 0 errors, 0
 warnings; cljfmt reports every changed file formatted; `bb
+lint:stratum-files` passes on the changed files.
+
+For the review of f90b0e44cc, on the working tree of e280dc8978: the
+same 42 namespaces ran 476 tests and 2229 assertions, with 0 failures
+and 0 errors. All six mutants were caught and restored: the margin
+ignored, 8 failures; a PR into any base taken, 8; the probe passing
+the PR's own base as the creation's, 4; createdAt dropped, 13; the
+sandbox base read unbounded, 1; the fake ignoring `--base`, 1. The new
+and changed tests take 1.7 ms or less, warm best of three. clj-kondo: 0
+errors, 0 warnings; cljfmt reports every changed file formatted; `bb
 lint:stratum-files` passes on the changed files.
 
 ## Deployment Plan
