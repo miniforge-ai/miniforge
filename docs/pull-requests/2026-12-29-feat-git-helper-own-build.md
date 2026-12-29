@@ -90,9 +90,15 @@ Run with a temporary `MINIFORGE_HOME` and a CI-like git config
    own key, and the gateway's call reuses its id with the same argv as before.
    The existing gateway rows are unchanged and pass.
 3. `git-helper-image-integration-test` (projects/miniforge): runs where the
-   Dockerfile's pinned base is local. `launch!` builds the image with
-   `--pull=never`, and the new row checks the running helper's image is the id
-   the build wrote.
+   helper image is local. `launch!` builds the image with `--pull=never`,
+   and the test adds `--network=none` to every build, so the build reuses
+   the layers the local image was built with and reaches no network. A row
+   checks the one build ran with `--network=none`, and another that the
+   running helper's image is the id the build wrote. A build that cannot
+   finish offline fails the test with a message naming the cause and the
+   remedy: rebuild the helper image with network, then rerun. A host
+   without the image, as in CI, makes no call past the gate and asserts
+   nothing; the test prints no skip line.
 4. Mutants, each restored after the run.
 
 ### Results
@@ -122,6 +128,15 @@ local:
    8. the not-in-store failure without its `:reason-code`, 3.
 4. Warm, best of three: the new tests take 10.0 ms, 0.3 ms and 4.0 ms, so they
    stay in the component.
+
+Copilot's review of 244eaf21ff, thread 5085643291: run on the merge of the
+git helper PR's head b0413cce87, with the helper image local:
+
+1. The same 13 namespaces, 266 tests, 1878 assertions, 0 failures. The
+   integration test passed in 14.9 s with every build offline, left no
+   helper container and added no image.
+2. A mutant that drops `--network=none` from the build was caught, 1
+   failure, and restored.
 
 ## Deployment Plan
 

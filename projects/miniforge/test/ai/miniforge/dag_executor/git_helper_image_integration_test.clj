@@ -22,13 +22,16 @@
    and that its git refuses a crafted bundle. The mount check is exact outside /proc, /sys and /dev
    and only requires each other mount point to sit under one of them,
    since the points the runtime mounts and masks there vary by host
-   (`kernel-mount-roots`). It runs only where Podman answers, the
-   Dockerfile's pinned base image is local, so the build pulls no base,
-   and the runtime is qualified for the helper's network
+   (`kernel-mount-roots`). It runs only where Podman answers, the helper
+   image is local and the runtime is qualified for the helper's network
    (`network/check-isolated`), as `launch!` requires; a host that is not
-   is `git-helper-runtime-version-test`'s. `launch!` builds the image
-   from its Dockerfile and runs the id that build wrote; the test removes
-   the helper it launches."
+   is `git-helper-runtime-version-test`'s. A host without the image, as
+   in CI, makes no call past those checks and asserts nothing. `launch!`
+   builds the image from its Dockerfile and runs the id that build wrote.
+   Every build runs with `--network=none` (`offline-build`), so the
+   build reuses the layers the local image was built with and reaches
+   no network; one that cannot fails the test. The test removes the
+   helper it launches."
   (:require
    [ai.miniforge.config.interface :as config]
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
@@ -40,7 +43,6 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.network :as network]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process :as oci-run]
    [ai.miniforge.dag-executor.result :as result]
-   [clojure.java.io :as io]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]))
 
@@ -50,11 +52,10 @@
 
 (def ^{:stratum 0} runtime-timeout-ms 60000)
 
-(def ^{:stratum 0} base-image
-  "The base image Dockerfile.git-helper names, pinned by digest."
-  (->> (str/split-lines (slurp (io/resource (images/dockerfile :git-helper))))
-       (keep #(second (re-matches #"FROM (\S+@sha256:[0-9a-f]{64}).*" %)))
-       first))
+(def ^{:stratum 0} offline-message
+  "Why a launch whose build failed offline failed, and the remedy."
+  (str "the helper image's build could not finish with --network=none: the local image's build layers are gone. "
+       "Rebuild the helper image with network, then rerun this test: "))
 
 (def ^{:stratum 0} confinement
   "A `podman inspect --format` template for a running helper's user, root,
@@ -124,6 +125,18 @@
                  :let [[branch exit ids refs] (str/split (str/trim line) #" " 4)]]
              [branch [exit ids (str refs)]])))
 
+(defn- ^{:stratum 0} offline-build
+  "`run-runtime-timed` RUN with `--network=none` added to a `build`, so
+   no RUN step of the build reaches the network. Each build's argv, as
+   run, is added to BUILDS."
+  [run builds]
+  (fn [timeout-ms descriptor & [command & more :as argv]]
+    (if (= "build" command)
+      (let [offline (into ["build" "--network=none"] more)]
+        (swap! builds conj offline)
+        (apply run timeout-ms descriptor offline))
+      (apply run timeout-ms descriptor argv))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} kernel-mount?
@@ -138,16 +151,22 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2 :integration true} test-the-built-helper-runs-confined-and-its-git-refuses-crafted-bundles
-  (when (and base-image (zero? (:exit (runtime "image" "exists" base-image)))
+  (when (and (zero? (:exit (runtime "image" "exists" (images/image :git-helper))))
              (result/ok? (network/check-isolated podman (network/runtime-facts podman))))
     (let [attempt  (str (random-uuid))
-          launched (git-helper/launch! podman (str "mf-helper-it-" (subs attempt 0 8)) attempt
-                                       (+ (System/currentTimeMillis) 600000)
-                                       (config/load-config-resource helper-settings/resource-path))
+          builds   (atom [])
+          launched (with-redefs [oci-run/run-runtime-timed (offline-build oci-run/run-runtime-timed builds)]
+                     (git-helper/launch! podman (str "mf-helper-it-" (subs attempt 0 8)) attempt
+                                         (+ (System/currentTimeMillis) 600000)
+                                         (config/load-config-resource helper-settings/resource-path)))
           helper   (:data launched)
           exec     (fn [& argv] (apply runtime "exec" (:container helper) argv))]
       (try
-        (is (result/ok? launched) (pr-str (:error launched)))
+        (is (result/ok? launched)
+            (cond->> (pr-str (:error launched))
+              (= :git-helper/image-build-failed (get-in launched [:error :code])) (str offline-message)))
+        (testing "given the launch → it built the image once, with --network=none"
+          (is (= [true] (map #(boolean (some #{"--network=none"} %)) @builds)) (pr-str @builds)))
         (testing "given the built helper image → its inspect shows the sidecar label"
           (is (= "git-helper" (:sidecar (oci-img/image-identity podman (images/image :git-helper))))))
         (when (result/ok? launched)
