@@ -50,9 +50,10 @@ files.
       Nil when neither GNUPGHOME nor HOME is set and not empty, or a `~/` home has no HOME: gpg then takes the home
       from the password database, which the JVM's `user.home` need not match.
    2. `conf-paths`: the entries of the home named `common.conf`, or the `.conf` file of gpg, gpgsm, gpg-agent,
-      dirmngr, scdaemon, keyboxd or tpm2daemon, each also in a `-<version>` form, matched in any case, since on a
-      case-insensitive file system gpg's open of `gpg.conf` reads a `GPG.CONF`. `:unlisted` for a directory that
-      cannot be listed, such as an execute-only one, whose files gpg can still open by name.
+      dirmngr, scdaemon, keyboxd or tpm2daemon, each also in a `-<version>` form, and `options`, which older gpg reads
+      when there is no `gpg.conf`, matched in any case, since on a case-insensitive file system gpg's open of
+      `gpg.conf` reads a `GPG.CONF`. `:unlisted` for a directory that cannot be listed, such as an execute-only one,
+      whose files gpg can still open by name.
    3. `check`: dag/ok of the home when neither it nor one of those files is `fix-helper-paths/inside?` the worktree
       or a git dir, links followed; a missing home outside them passes. Else `dag/err :fix-gpg-home-refused`, its
       `:problem` `:inside` naming the path from the worktree and none of its content (`:fix/gpg-home-inside`),
@@ -94,10 +95,10 @@ verifier, and the pinned options set `fetch.recurseSubmodules=false`, so no nest
       GNUPGHOME, GNUPGHOME without HOME; nil for no GNUPGHOME with an empty or unset HOME, and for `~/` without HOME.
    2. `test-a-gpg-home-or-conf-file-the-worktree-can-change-is-refused`: a home in the worktree, existing or not, HOME
       in the worktree, a relative home and a home linked into the worktree are refused; each of the ten conf names
-      tested and two case variants (`GPG.CONF`, `Common.Conf-2`), linked from a home outside into the worktree or the
-      git dir, is refused; plain conf files outside, a
-      missing home outside and a linked `pubring.kbx` pass, the first giving its home. The refusal names the path from
-      the worktree and not the file's content.
+      tested, two case variants (`GPG.CONF`, `Common.Conf-2`) and `options` in two cases, linked from a home outside
+      into the worktree or the git dir, is refused; plain conf files outside, a missing home outside and a linked
+      `pubring.kbx` pass, the first giving its home. The refusal names the path from the worktree and not the file's
+      content.
    3. `test-a-gpg-home-the-check-cannot-know-or-list-is-refused` (new): no GNUPGHOME and no HOME is refused as
       `:no-home`; an execute-only home outside is refused as `:unlisted`, naming it. The second row asserts nothing
       when the process runs as root, which can list the directory, as the test's `:doc` says.
@@ -132,9 +133,10 @@ verifier, and the pinned options set `fetch.recurseSubmodules=false`, so no nest
       PATH outside the worktree, a signed `commit-tree` under the :local triple runs that script, also once the
       worktree's config names another signer and gpg.format ssh after the gate.
 8. Under Babashka, the fix component test namespaces but `fix-loop-head-test`, which needs the JVM, and the three
-   project namespaces: 129 tests, 959 assertions, 0 failures.
-9. Under Babashka, 37 mutants, all killed: 26 from the earlier rounds, with the restored tests passing (20 tests, 151
-   assertions), and 11 for the signer pins, with the restored tests passing (16 tests, 83 assertions). The 26:
+   project namespaces: 129 tests, 963 assertions, 0 failures.
+9. Under Babashka, 38 mutants, all killed: 26 from the earlier rounds, with the restored tests passing (20 tests, 151
+   assertions); 11 for the signer pins, with the restored tests passing (16 tests, 83 assertions); and 1 for
+   `options` left out of `conf-file`. The 26:
    the exemption applied to :local; widened to all `gpg.*` keys; an exemption with directions never holding; gpg.program's
    exemption without :fetch; an empty `:directions` accepted; the gate checking every command as :local; the check
    ignoring the direction; the push signing pin removed (killed by the unit and the project test); the gate skipping
@@ -147,18 +149,18 @@ verifier, and the pinned options set `fetch.recurseSubmodules=false`, so no nest
    pin; the wrong default for x509 or ssh; any program key taken as the format's; the format's key ignored; an unsafe
    path ignored; a file the worktree can change taken; no program pin.
 10. On the JVM, ten component and three project namespaces, `*warn-on-reflection*` on and no warning in the
-    pr-lifecycle namespaces: six passes in one JVM, 450 tests, 4302 assertions, 0 failures, 0 errors, on b117ca76fd.
+    pr-lifecycle namespaces: six passes in one JVM, 450 tests, 4326 assertions, 0 failures, 0 errors, on 1ea0f0fe17.
     The new component tests took 0 ms to 15 ms at their best warm pass; the `fix-signer-test` ones 0 ms, 3 ms and
     4 ms. The new project tests took 418 ms, 693 ms, 646 ms (the signer pin) and 9937 ms; the last waits for gpg's
     keyboxd connection to time out.
 
 ## Size
 
-550 reportable lines, under the 600-line budget: 209 source, 341 test, counted from main. Seven commits, of
+552 reportable lines, under the 600-line budget: 210 source, 342 test, counted from main. Eight commits, of
 150 lines (the directions, the push signing pin and their tests), 153 (`fix-gpg-home`, the gate's call and their unit
 tests), 40 (the real-gpg project test), 5 (that test's bound) and 110 (the unknown and unlisted home refusals, any-case
-conf names, the GNUPGHOME pin and the test's gpg link), 2 (a test's `:doc`) and 166 (`fix-signer`, the gate's call and
-their tests), three merges of #3701's branch, a merge of main, and this doc.
+conf names, the GNUPGHOME pin and the test's gpg link), 2 (a test's `:doc`), 166 (`fix-signer`, the gate's call and
+their tests) and 12 (the `options` file), three merges of #3701's branch, a merge of main, and this doc.
 
 ## Deployment Plan
 
