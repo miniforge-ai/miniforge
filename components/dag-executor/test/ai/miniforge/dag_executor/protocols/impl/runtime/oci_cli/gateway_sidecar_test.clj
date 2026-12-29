@@ -823,6 +823,23 @@
         (delete (:program-dir record))
         (some-> (staged-dir failed) delete)))))
 
+(deftest ^{:stratum 2} test-a-directory-delete-that-throws-keeps-the-releases-evidence
+  (let [rt     (fake-runtime {})
+        record (:data (with-runtime rt #(sidecar/start! podman (launch))))
+        delete session-files/delete-tree!]
+    (try
+      (testing "given a sidecar removed and a directory delete that throws an Error → that Error, carrying the evidence"
+        (let [e (with-redefs [session-files/delete-tree! (fn [_] (throw (AssertionError. "FAKE disk")))]
+                  (with-runtime rt #(try+ (sidecar/release! podman record) nil
+                                          (catch Object _ (:throwable &throw-context)))))]
+          (is (= "FAKE disk" (ex-message e)))
+          (is (= [{:released? true :evidence/model-gateway [evidence-line]}]
+                 (keep #(:data (::acq/outcome (ex-data %))) (throwables/suppressed-tree e))))
+          (is (empty? @(:sidecars rt)))
+          (is (empty? @(:networks rt)))))
+      (finally
+        (delete (:program-dir record))))))
+
 (deftest ^{:stratum 2} test-release-finishes-under-an-interrupt-and-sets-it-again
   (doseq [[label pending?] [["an interrupt pending before release" true]
                             ["an interrupt while release reads the logs" false]]]

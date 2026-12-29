@@ -1764,7 +1764,8 @@ PR. Paths are under `components/dag-executor/src/ai/miniforge/dag_executor/` unl
   returned or thrown, lists no capsule: it releases its own gateway once, a kept record included, and deletes its
   session directory. A throw in an acquire or its rollback keeps the gateway's release and any failure it
   replaced under the `:acquire-failed` error's `:outcomes`, and the class name of each cleanup's own throw under
-  `:cleanup-throws` (`oci_cli/acquisition.clj`). `oci_cli/gateway.clj`
+  `:cleanup-throws` (`oci_cli/acquisition.clj`). A sidecar release whose program directory delete throws carries
+  the result of the steps before it, its evidence entry included. `oci_cli/gateway.clj`
   holds the sidecar's plan as data, and only the gateway's own namespaces (`oci_cli/gateway_*.clj`) and tests require
   it: `resolve-gateway` gives §5.8.1's refusals,
   or the gateway a launch of a backend gets, from a map of the `:gateway` shape; `new-token` makes a token from 32
