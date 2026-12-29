@@ -46,7 +46,7 @@ the call.
 | File | Change |
 |------|--------|
 | `components/agent/resources/prompts/reviewer.edn` | New item "A second copy of a decision" after "A read with no writer". |
-| `components/agent/test/ai/miniforge/agent/prompts_test.clj` | `second-copy-of-a-decision-blocks` matches the new item's trace, blocking and fix sentences in full. `test-reviewer-prompt-blocks-a-second-copy-of-a-decision` checks it in the reviewer prompt. |
+| `components/agent/test/ai/miniforge/agent/prompts_test.clj` | `second-copy-of-a-decision-blocks` matches the whole new item, from its trigger to its fix. `test-reviewer-prompt-blocks-a-second-copy-of-a-decision` checks it in the reviewer prompt. |
 
 - The item names a hardcoded set of blocking actions as its example, because that was the copy in the dogfood run.
 - The item is only in the reviewer prompt. The implementer and planner prompts are unchanged.
@@ -56,8 +56,8 @@ the call.
 
 - `prompts-test` passes: 15 tests, 57 assertions, 0 failures.
 - Against main's reviewer prompt, the new check fails. A Python regex check with the same pattern found no match.
-- The pattern also rejects two weakened texts: "`:blocking` only if a test fails", and "A call to the function is
-  enough".
+- The pattern rejects four weakened texts. Two are "`:blocking` only if a test fails" and "A call to the function is
+  enough". The others are a trigger that names only pasted code and an example without the hardcoded set.
 - The pre-commit hook passed for the commit.
 
 ## Deployment Plan
