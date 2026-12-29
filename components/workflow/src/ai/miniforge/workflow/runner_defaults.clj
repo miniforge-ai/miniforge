@@ -77,7 +77,8 @@
 
 (defn ^{:stratum 1} governed-time-limit-seconds
   "Wall-clock limit of a governed run given no `mf run --max-time`,
-   whose workflow sets no [:workflow/config :max-total-time-seconds]
+   whose workflow sets no [:workflow/config :max-total-time-seconds],
+   and that no deadline of a run that started it bounds
    (`runner-time-limit`):
    defaults.edn's :governed-time-limit-seconds, 6 hours, else
    `default-governed-time-limit-seconds`."

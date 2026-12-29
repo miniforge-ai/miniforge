@@ -329,7 +329,7 @@
     (with-redefs [llm/chat (fn [& _] {:success true :content empty-rejection :tokens 7 :cost-usd 0.25})]
       (is (= {:parsed-content nil :tokens 14 :cost-usd 0.5}
              (select-keys (@#'reviewer/recover-review-enumeration-across-sessions
-                           {:type :fake} ["s1" "s2"] nil nil "prompt" "prior")
+                           {} {:type :fake} ["s1" "s2"] nil "prompt" "prior" nil)
                           [:parsed-content :tokens :cost-usd]))))))
 
 (deftest ^{:stratum 1} planner-metrics-hold-both-turns-test
