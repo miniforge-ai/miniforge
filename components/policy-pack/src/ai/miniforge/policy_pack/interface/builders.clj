@@ -102,8 +102,11 @@
   "Evaluate an external PR against policy packs in read-only mode.
    (evaluate-external-pr packs pr-data) returns
    {:evaluation/passed? bool :evaluation/violations [...]
-   :evaluation/summary {:critical :high :medium :low :info :total}
-   :evaluation/artifacts-checked int :evaluation/packs-applied [string]}."
+   :evaluation/results [{:rule/id :result :violations}]
+   :evaluation/summary {:critical :high :medium :low :info :total :pass :fail :warn}
+   :evaluation/artifacts-checked int :evaluation/packs-applied [string]},
+   with one :pass, :fail or :warn result per rule that ran, and a :fail for
+   the rule refused for a glob that does not compile."
   external/evaluate-external-pr)
 
 (def ^{:stratum 0} parse-pr-diff

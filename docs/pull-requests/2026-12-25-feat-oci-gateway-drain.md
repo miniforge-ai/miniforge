@@ -12,7 +12,7 @@ The gateway sidecar's release now stops the sidecar before it reads the gateway'
 only when the gateway drained. The gateway's last line is `{:model-gateway/drained true :model-gateway/requests N}`
 (#3330). Release keeps the lines only when that line ends the output and exactly N request lines precede it. Without
 it, the evidence is marked missing with `:not-drained`; with a different count, with `:count-mismatch`. This is
-N11-delta-2 §5.8.4, §5.8.9 and §5.8.10 as #3359 amends them. Stacked on #3348.
+N11-delta-2 §5.8.4, §5.8.9 and §5.8.10 as #3359 amends them.
 
 ## Motivation
 
@@ -102,8 +102,8 @@ part of that order.
 
 No runtime change: nothing calls `start!` or `release!` yet.
 
-Merge order: this PR merges right after #3348, and S2b-3, the first caller of `start!` and `release!`, stacks on it.
-So no caller reaches main without this fix. When #3348 merges, this PR is retargeted to main. The drain time it
+Merge order: #3348 is merged, this PR merges next, and S2b-3, the first caller of `start!` and `release!`, stacks
+on it. So no caller reaches main without this fix. The drain time it
 reads comes from below: #3331 declares `:drain-ms 5000` in backends.edn and writes `drain-ms`'s value into the
 gateway's config, and #3384's schema, on main, validates the field as backends.edn loads.
 
@@ -111,7 +111,7 @@ gateway's config, and #3384's schema, on main, validates the field as backends.e
 
 1. #3359, merged: the spec of the drain, the drained line, the drain time in the config, and the stop before the read,
    and Annex A on main. Each gateway PR updates Annex A for what it adds.
-2. #3348: the sidecar's start and release. This PR is stacked on it and closes its known limit.
+2. #3348, merged: the sidecar's start and release. This PR closes its known limit.
 3. #3330: the gateway program's drain on the stop signal and its drained line.
 4. #3331: declares the `:claude` backend's `:drain-ms` and gives the gateway's config its drain time.
 5. #3265: runs the agent CLI in the capsule. The gateway supplies its credential.
