@@ -192,6 +192,10 @@
       (let [[e entries] (run (fn [] (throw (AssertionError. "FAKE rm"))))]
         (is (= "FAKE rm" (ex-message e)))
         (is (= ["java.lang.AssertionError"] (map #(get-in % [:data :exception-class]) entries)))))
+    (testing "given a late release that is ok but whose capsule was not removed → logged once with :released? false"
+      (let [[r entries] (run (constantly (result/ok {:released? false})))]
+        (is (= {:released? false} (:data r)))
+        (is (= [false] (map #(get-in % [:data :released?]) entries)))))
     (testing "given a late release that succeeds → nothing logged"
       (is (empty? (second (run (constantly (result/ok {:released? true})))))))))
 

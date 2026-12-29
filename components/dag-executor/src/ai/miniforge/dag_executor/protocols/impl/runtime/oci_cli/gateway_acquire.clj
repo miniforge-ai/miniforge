@@ -189,7 +189,9 @@
   "Releases `environment-id`, an acquire that finished after its deadline,
    which no caller holds, with `release!` (no arguments). A release that
    fails, or throws, is logged with its code or class and what it left
-   (`left`), which holds no secret. A throw is then
+   (`left`), which holds no secret, and so is an ok release whose capsule
+   was not removed (`:released? false`), with that flag; the result is
+   unchanged. A throw is then
    rethrown, which on the deadline path ends with the body's thread."
   [logger gateways environment-id release!]
   (let [logged! (fn [data]
@@ -202,8 +204,9 @@
                       (catch Object _
                         (logged! {:exception-class (.getName (class (:throwable &throw-context)))})
                         (throw+)))]
-    (when-not (result/ok? r)
-      (logged! {:code (get-in r [:error :code])}))
+    (cond
+      (not (result/ok? r))                    (logged! {:code (get-in r [:error :code])})
+      (false? (get-in r [:data :released?]))  (logged! {:released? false}))
     r))
 
 (defn ^{:stratum 1} start!
