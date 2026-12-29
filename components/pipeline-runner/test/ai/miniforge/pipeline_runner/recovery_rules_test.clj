@@ -174,6 +174,7 @@
         ran    {:stage/id :publish :status :completed :publish/accounted? true :publish/deliveries []}
         idle   [(outcome "c" {"Publish" :not-attempted "Mirror" :not-attempted})]
         failed (assoc ran :status :failed)
+        mute   (dissoc ran :publish/accounted?)
         broke  (dissoc failed :publish/accounted?)
         lost   {:record/id "new" :record/delivery :unknown}
         threw  (assoc broke :publish/deliveries [lost])
@@ -198,6 +199,8 @@
       (is (= doubts (after whole-output-sink none []))))
     (testing "it has no record to send and its sink fails → what it delivered before is unknown, and nothing goes"
       (is (= doubts (after whole-output-sink broke []))))
+    (testing "it has no record to send and its sink answers without a list of receipts → unknown as well"
+      (is (= doubts (after whole-output-sink mute []))))
     (testing "a sink that does not write its whole output → the earlier deliveries stay as they were"
       (is (= before (after (reify conn/SinkConnector) threw []))))
     (testing "a delivery this run does not attempt → it keeps what the earlier run said, with the sink's error"
