@@ -35,6 +35,7 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.env :refer [normalize-env]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.registry :as registry]
    [ai.miniforge.dag-executor.result :as result]
+   [ai.miniforge.model-gateway.interface :as model-gateway]
    [clojure.edn :as edn]
    [clojure.string :as str]
    [slingshot.slingshot :refer [try+]])
@@ -266,7 +267,9 @@
    §5.8.1 gives before anything is created. `declaration` is the backend's
    `:gateway` map in backends.edn (nil when it has none), `credential-names`
    every env var the backend reads a credential from, and `process-env`
-   miniforge's own env.
+   miniforge's own env. A declared `:drain-ms` that is not a whole number
+   from 1 to `model-gateway/max-drain-ms` is refused first, as the gateway
+   would refuse it at its start (§5.8.1).
 
    Ok data: :backend, :declaration, :credential-names, :upstream (with no
    trailing `/`, since the gateway appends the request's path),
@@ -281,8 +284,13 @@
                                   (sort (disj (set credential-names) n))))
           override (get process-env (:base-url-env declaration))
           upstream (str/replace (if (str/blank? override) (:upstream declaration) override) #"/+$" "")
-          names    {:backend backend :variable n}]
+          names    {:backend backend :variable n}
+          drain    (get declaration :drain-ms default-drain-ms)]
       (cond
+        (not (and (pos-int? drain) (<= drain model-gateway/max-drain-ms)))
+        (refused :egress/gateway-drain-invalid :gateway/drain-invalid
+                 {:backend backend :drain-ms drain :max model-gateway/max-drain-ms})
+
         (and (nil? v) other)
         (refused :egress/credential-not-substitutable :gateway/credential-not-served
                  (assoc names :variable other :served n))

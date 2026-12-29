@@ -20,10 +20,13 @@
    config: git matches them against the guard's joined pattern, and
    `git config --get-regexp` lowercases part of a pattern, so only real git
    shows that the registry's entry still matches, a subsection outside
-   ASCII included. A project test: it runs real git and takes over 100 ms."
+   ASCII included. The guard keeps a key as git's bytes, so the test reads
+   it as `encoding/readable` shows it. A project test: it runs real git and
+   takes over 100 ms."
   (:require
    [ai.miniforge.dag-executor.host-git-fixtures :as fixtures]
    [ai.miniforge.dag-executor.host-git-guard :as sut]
+   [ai.miniforge.dag-executor.host-git-guard.encoding :as encoding]
    [ai.miniforge.dag-executor.result :as result]
    [clojure.test :refer [deftest is testing]])
   (:import
@@ -53,7 +56,7 @@
           (is (false? (:clean? report)))
           (is (= #{"lfs.customTransfer.myAdapter.path" "lfs.customTransfer.myAdapter.args"
                    "lfs.Extension.Mine.clean" "lfs.Extension.Mine.smudge" "lfs.cu\u017Ftomtransfer.long.path"}
-                 (set (map :config-key (:command-drift report))))))
+                 (set (map :config-key (:command-drift (encoding/readable-report report)))))))
         (finally (fixtures/delete-tree! repo))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
