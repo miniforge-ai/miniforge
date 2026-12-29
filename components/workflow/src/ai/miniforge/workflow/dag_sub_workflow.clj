@@ -38,6 +38,7 @@
    [ai.miniforge.workflow.dag-merge-capsule-anomaly :as capsule-anomaly]
    [ai.miniforge.workflow.dag-merge-git :as merge-git]
    [ai.miniforge.workflow.dag-plan :as dag-plan]
+   [ai.miniforge.workflow.dag-resume-branches :as resume-branches]
    [ai.miniforge.workflow.stop-signal :as stop-signal]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -71,6 +72,23 @@
             ;; The merge's own failure, if any, is kept for the operator.
             (cond-> stop (merge-anomaly/merge-error? merged) (assoc :merge/failure merged))
             merged)))))
+
+(defn- ^{:stratum 0} unrecorded-parent
+  "`parent-not-recorded-anomaly` for the first of task-def's deps that
+   finished in an earlier attempt (CONTEXT's :pre-completed-ids) with no
+   record the resume uses (`resume-branches/resume-records`) and no entry in the run's
+   branch registry, or nil. A dep recorded with no branch (`{}`) is
+   handled as a fresh run handles a parent with no branch."
+  [context task-def]
+  (let [registry (or (some-> (get context :dag/branch-registry) deref) (dag/create-branch-registry))
+        earlier (get context :pre-completed-ids #{})
+        recorded (resume-branches/resume-records context)]
+    (when-let [dep (some #(when (and (contains? earlier %)
+                                     (not (contains? recorded %))
+                                     (nil? (dag/lookup-branch registry %)))
+                            %)
+                         (:task/deps task-def))]
+      (merge-anomaly/parent-not-recorded-anomaly (:task/id task-def) dep))))
 
 (defn- ^{:stratum 0} governed-task?
   "True when a task of the run in CONTEXT acquires a governed capsule: its
@@ -278,6 +296,9 @@
      `:branch` set).
    - Multi-dep (v2), merge succeeds → the merged ref produced by
      `merge-parent-branches!` (`:branch` set).
+   - A dep that finished in an earlier attempt of a resumed run and has
+     no registry entry (`unrecorded-parent`) → `:dag/merge-anomaly`,
+     whatever the task's deps and mode: its base is unknown.
    - Multi-dep in a governed run (`governed-task?`) → no host merge:
      `:branch` is the first parent's and `:workspace/merge-parents` lists
      every parent with the commit its task pushed, which the task's
@@ -318,9 +339,13 @@
    (task-sub-opts context nil))
   ([context task-def]
    (let [deps (vec (or (:task/deps task-def) []))
+         unrecorded (when task-def (unrecorded-parent context task-def))
          base-result (cond
                        (nil? task-def)
                        nil
+
+                       unrecorded
+                       unrecorded
 
                        (and (dag/multi-parent? deps) (governed-task? context))
                        (governed-parents context task-def)

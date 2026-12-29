@@ -148,16 +148,26 @@
   (testing "given an executor that throws an InterruptedException → nil, with the flag set again"
     (is (= [nil true] (on-thread false #(git-change/run {:execution/execute-fn throw-interrupted} ["git" "status"]))))))
 
-(deftest ^{:stratum 1} test-stale-references-git-runs-under-the-deadline
-  (testing "given a git call of the stale-references gate, its context naming a checkout and an executor →
-            git-change/run runs it on the host, in this process's directory"
-    (let [seen (atom [])
-          ctx  (assoc (capsule (atom []) printed-capsule)
-                      :execution/worktree-path "/elsewhere")]
+(deftest ^{:stratum 1} test-stale-references-git-runs-in-the-capsule-under-the-deadline
+  (testing "given a git call of the stale-references gate, its context naming a host worktree and an executor →
+            it runs in the capsule's checkout under the configured deadline, with git-argv's pins, and nothing on the host"
+    (let [host    (atom [])
+          capsule-opts (atom [])
+          ctx     (assoc (capsule capsule-opts printed-capsule)
+                         :execution/worktree-path "/elsewhere")]
       (with-redefs [timeouts-config/timeouts (deadlines {:gate/git-timeout-ms configured-ms})
-                    subprocess/run-bounded   (recording seen printed-host)]
-        (is (= "host" (repo/git ctx "/w" #{0} "rev-parse" "--git-dir"))))
-      (is (= [[(git-change/answer-argv ["git" "-C" "/w" "rev-parse" "--git-dir"]) {:timeout-ms configured-ms}]] @seen)))))
+                    subprocess/run-bounded   (recording host printed-host)]
+        (is (= "capsule" (repo/git ctx #{0} "rev-parse" "--git-dir"))))
+      (is (empty? @host))
+      (is (= [{:timeout-ms configured-ms :workdir "/workspace"}] @capsule-opts))))
+  (testing "given a host worktree and no executor → the gate's git is git-argv's, run by answer-argv, in that worktree"
+    (let [host (atom [])]
+      (with-redefs [timeouts-config/timeouts (deadlines {:gate/git-timeout-ms configured-ms})
+                    subprocess/run-bounded   (recording host printed-host)]
+        (is (= "host" (repo/git {:execution/worktree-path "/w"} #{0} "rev-parse" "--git-dir"))))
+      (is (= [[(git-change/answer-argv (git-change/git-argv "rev-parse" "--git-dir"))
+               {:timeout-ms configured-ms :dir "/w"}]]
+             @host)))))
 
 (deftest ^{:stratum 1} test-a-check-whose-call-did-not-exit-is-denied
   (let [closed (git-change/failing-closed reading :test-unfinished :lint/git-unfinished)]

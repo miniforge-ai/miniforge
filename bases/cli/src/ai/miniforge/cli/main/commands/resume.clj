@@ -685,6 +685,7 @@
                                        :skip-lifecycle-events false
                                        :pre-completed-dag-tasks (:completed-dag-tasks reconstructed)
                                        :pre-completed-artifacts (:completed-dag-artifacts reconstructed)
+                                       :pre-completed-dag-branches (:completed-dag-branches reconstructed)
                                        :on-phase-start (fn [_ctx interceptor]
                                                          (when-not quiet
                                                            (display/print-info
