@@ -157,9 +157,9 @@ release and drain (#3348, #3376). Nothing in the acquire path called them. This 
     `:cleanup-throws`, leaving out the ex-infos that carry an outcome or a release record, and no message.
 15. `oci-cli/gateway-acquire`: a rollback releases the gateway with `rollback-release!`, which tries a failed
     release once more, out of reach of an interrupt like the first, and keeps the first release's evidence entry
-    when it had one. One that fails again puts `:gateway-left` on the acquire's failure: the attempt, the sidecar's
-    name and the networks' names, and nothing else (`left`). An acquire that finishes after its deadline is
-    released with `late-release!`, which logs a release that fails or throws, through the catalog
+    when it had one. One that fails again, with a record left, puts `:gateway-left` on the acquire's failure: the
+    attempt, the sidecar's name and the networks' names, and nothing else (`left`). An acquire that finishes after
+    its deadline is released with `late-release!`, which logs a release that fails or throws, through the catalog
     (`:oci/late-release-failed`), with its code or class and `:gateway-left`, then returns the result or rethrows.
     The executor takes `:logger` from its config. N11-delta-2 §5.8.9 and Annex A say so.
 
@@ -233,9 +233,10 @@ release and drain (#3348, #3376). Nothing in the acquire path called them. This 
    directory delete throws an Error carries the evidence. `oci_cli_gateway_test.clj`: each rollback table row
    names its cleanup throws by class; a rollback whose sidecar release fails twice tries it twice and names what
    it left, with no token or upstream in the failure's printed form; one that fails and then succeeds leaves no
-   record and keeps the first release's evidence; and a late release that fails is logged once with its code and
+   record and keeps the first release's evidence; one whose second release finds no record, or fails with none
+   left, has no `:gateway-left`; and a late release that fails is logged once with its code and
    what it left, one that throws is logged with its class and rethrown, and one that succeeds logs nothing.
-5. On this head, the 29 dag-executor namespaces this branch touches or relies on pass: 423 tests, 2477 assertions. The
+5. On this head, the 29 dag-executor namespaces this branch touches or relies on pass: 424 tests, 2483 assertions. The
    project tests that drive an OCI acquire against a fake runtime (`environment_deadline_integration_test`,
    `oci_output_integration_test`), `dir_trust_id_integration_test`, #3642's `acquisition_interrupt_integration_test`
    and main's `capsule_time_limit_test`, which ran on this machine's Podman with the minimal task image already in
@@ -270,10 +271,10 @@ release and drain (#3348, #3376). Nothing in the acquire path called them. This 
    on the delete's throw; the refusal path deleting without the record; and an acquire with no timeout, which the
    deadline test now fails instead of hanging. For the two findings of that review in code already on main, two
    more are each caught: an upstream URL with userinfo accepted, and a refused program directory's delete without
-   the refusal on its throw. For the review of 962f08fcca, nine more are each caught: the full record kept after a
+   the refusal on its throw. For the review of 962f08fcca, ten more are each caught: the full record kept after a
    gate refusal; no `:cleanup-throws`; the release's directory delete without the evidence on its throw; no second
-   release; no `:gateway-left`; the whole record as what was left; a late release's failure not logged; its throw
-   not logged; and the second release's evidence kept over the first's.
+   release; no `:gateway-left`; `:gateway-left nil` with no record left; the whole record as what was left; a late
+   release's failure not logged; its throw not logged; and the second release's evidence kept over the first's.
 6. A probe against this machine's rootful Podman 5.8.3 ran on an earlier version of this work, which carried #3330's
    gateway program and predates the task image build in the acquire. It used a local stub upstream and a visibly fake
    key, and removed everything it created:
@@ -295,7 +296,7 @@ No caller sets `:model-gateway/backend` until #3265's wiring, so no run changes 
 
 MINIFORGE_PR_BUDGET_OVERRIDE: the lines past 595 fix confirmed review findings in this PR and its gateway paths.
 
-The PR is at 1631 reportable lines. It was at 595 before Copilot's review of 4fd7381ce1, whose threads found faults
+The PR is at 1642 reportable lines. It was at 595 before Copilot's review of 4fd7381ce1, whose threads found faults
 in this PR's own acquire and release:
 
 1. The rollback removed the sidecar by its label (5068349562).
