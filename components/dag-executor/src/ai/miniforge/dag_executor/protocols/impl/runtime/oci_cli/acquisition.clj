@@ -21,7 +21,7 @@
   (:require
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
    [ai.miniforge.dag-executor.result :as result]
-   [slingshot.slingshot :refer [try+]]))
+   [slingshot.slingshot :refer [throw+ try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -141,7 +141,7 @@
                                  (future-cancel fut)
                                  (without-interrupt #(abandon! (::ok @fut))))
                                (.interrupt (Thread/currentThread))
-                               (throw (:throwable &throw-context))))]
+                               (throw+)))]
       (cond
         (not= ::timeout deref-result)
         (::ok deref-result)
