@@ -16,8 +16,10 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.pipeline-runner.journal-integration-test
-  (:require [ai.miniforge.pipeline-run-store.interface :as run-store]
-            [ai.miniforge.pipeline-runner.journal-fixtures :refer [admitted in-own-directory run-on store wanted]]
+  (:require [ai.miniforge.anomaly.interface :as anomaly]
+            [ai.miniforge.etl.qualification.jvm :as jvm]
+            [ai.miniforge.pipeline-run-store.interface :as run-store]
+            [ai.miniforge.pipeline-runner.journal-fixtures :refer [*dir* admitted in-own-directory run-on store wanted]]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing use-fixtures]]))
 
@@ -33,10 +35,18 @@
    "Part b"  :completed
    "Publish" :completed})
 
+(def ^{:stratum 0} ^:private worker
+  "The namespace whose -main is the process that is killed."
+  'ai.miniforge.pipeline-runner.journal-worker)
+
 (def ^{:stratum 0} ^:private unstorable-record
   "A record that does not read back from EDN as it was."
   {:id    "a"
    :value (Object.)})
+
+(def ^{:stratum 0} ^:private unreadable
+  "What the store gives for the results of a run when it cannot read one."
+  (anomaly/anomaly :unavailable "a stored result is gone" {}))
 
 (defn- ^{:stratum 0} stage-facts
   "{stage-name (f stage)} for the stages of the stored run."
@@ -70,6 +80,26 @@
   (run-store/release-run! owned)
   (run-store/release-run! (run-store/start-run! (store) (assoc wanted :replace? true)))
   nil)
+
+(defn- ^{:stratum 0} die-during
+  "Run the pipeline in a process that dies during `call`, and return the
+   calls it made."
+  [call configs]
+  (let [owned (run-store/start-run! (store) wanted)
+        calls (atom [])
+        die   #(throw (Error. "the process died"))]
+    (is (thrown? Error (run-on owned calls {call die} configs {})))
+    @calls))
+
+(defn- ^{:stratum 0} resume
+  "Go on with the stored run in another process. Returns its :result and
+   the :calls it made."
+  [configs]
+  (let [owned  (run-store/resume-run! (store) wanted)
+        calls  (atom [])
+        result (run-on owned calls {} configs {})]
+    {:result result
+     :calls  @calls}))
 
 (deftest ^{:stratum 0} test-a-journalled-run-is-its-execution
   (testing "given a run with a journal → it has the id and creation time of its execution in the store"
@@ -129,6 +159,32 @@
      :calls    @calls
      :statuses statuses}))
 
+(defn- ^{:stratum 1} resumed-after
+  "Have a process die during `call`, and another go on with its run.
+   Returns the calls of the first under :died, the :result and :calls of the
+   second, and the :statuses that the stored stages are left in."
+  [call configs]
+  (let [died    (die-during call configs)
+        resumed (resume configs)]
+    (assoc resumed :died died :statuses (stage-facts :stage/status))))
+
+(defn- ^{:stratum 1} resumed-after-kill
+  "Have a JVM of its own be killed during `call`, so that nothing of it
+   unwinds, and this process go on with its run. Returns the code the first
+   exited with under :exit, the :result and :calls of the second, and the
+   :statuses that the stored stages are left in."
+  [call]
+  (let [ended   (jvm/run-main! worker [(str *dir*) (name call)])
+        resumed (resume {})]
+    (assoc resumed :exit (:exit ended) :statuses (stage-facts :stage/status))))
+
+(defn- ^{:stratum 1} ended-then-resumed
+  "Run the pipeline to its end with `during`, then go on with it in another
+   process. Returns the :first result and what `resume` does."
+  [during]
+  (let [ended (run-on (run-store/start-run! (store) wanted) (atom []) during)]
+    (assoc (resume {}) :first ended)))
+
 (deftest ^{:stratum 1} test-a-journal-does-not-change-a-run
   (testing "given a run with a journal and one without → the same outcomes, and the store has every stage completed"
     (let [owned  (run-store/start-run! (store) wanted)
@@ -159,6 +215,14 @@
       (is (= ["a"] (:stage/read-ids split)))
       (is (= {"Ingest" :completed "Split" :failed "Publish" :skipped} (stage-facts :stage/status))))))
 
+(deftest ^{:stratum 1} test-a-result-that-cannot-be-read-stops-the-run-before-it-starts
+  (testing "given a run whose stored results cannot be read → no stage runs, and it fails with the store's anomaly"
+    (die-during :split {})
+    (let [{:keys [calls result]} (with-redefs [run-store/ended-results (constantly unreadable)] (resume {}))]
+      (is (= [] calls))
+      (is (= :failed (run-status result)))
+      (is (= unreadable (:journal/anomaly result))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-an-attempt-says-whether-it-may-repeat
@@ -188,3 +252,52 @@
         (is (= :conflict (get-in result [:journal/anomaly :anomaly/type])))
         (is (str/includes? (:error result) reason))
         (is (= #{:pending} statuses))))))
+
+(deftest ^{:stratum 2} test-a-run-goes-on-after-its-process-died
+  (doseq [[call first-calls later-calls] [[:extract [:extract] [:extract :split :publish]]
+                                          [:split [:extract :split] [:split :publish]]]]
+    (testing (str "given a process that died during " call " → the next runs that stage again, and none before it")
+      (let [{:keys [died calls result statuses]} (in-own-directory #(resumed-after call {}))]
+        (is (= first-calls died))
+        (is (= later-calls calls))
+        (is (= completed-stages statuses))
+        (is (= (comparable (in-own-directory #(run-on nil (atom []) {}))) (comparable result)))))))
+
+(deftest ^{:stratum 2} test-an-interrupted-publish-is-not-repeated
+  (testing "given a process that died while publishing → the stage fails, each delivery unknown, and no sink is called"
+    (let [{:keys [calls result statuses]} (resumed-after :publish {})
+          publish (last (get-in result [:pipeline-run :pipeline-run/stage-runs]))
+          kind    (get-in publish [:stage/outcome :stage.outcome/kind])]
+      (is (= [] calls))
+      (is (= :failed (run-status result)))
+      (is (= [:failed :interrupted :permanent-failure] [(:status publish) (:error-kind publish) kind]))
+      (is (= {:unknown 4} (deliveries result)))
+      (is (= :unknown (get statuses "Publish"))))))
+
+(deftest ^{:stratum 2} test-a-killed-process-leaves-a-run-that-another-goes-on-with
+  (testing "given a JVM that was killed while publishing → this process runs no stage again and calls no sink; each delivery is unknown"
+    (let [{:keys [exit calls result statuses]} (resumed-after-kill :publish)]
+      (is (= jvm/died-exit-code exit))
+      (is (= [] calls))
+      (is (= :failed (run-status result)))
+      (is (= {:unknown 4} (deliveries result)))
+      (is (= (assoc completed-stages "Publish" :unknown) statuses)))))
+
+(deftest ^{:stratum 2} test-an-interrupted-publish-that-may-repeat-runs-again
+  (doseq [[label config] [["says a repeat does no harm" {:publish/repeatable? true}]
+                          ["writes its whole target" {:publish-mode :overwrite}]]]
+    (testing (str "given a process that died while publishing at a stage that " label " → the next publishes again")
+      (let [{:keys [calls result]} (in-own-directory #(resumed-after :publish {"Publish" config}))]
+        (is (= [:publish] calls))
+        (is (= :completed (run-status result)))
+        (is (= {:delivered 4} (deliveries result)))))))
+
+(deftest ^{:stratum 2} test-a-run-whose-stages-all-ended-only-says-so-again
+  (doseq [[label during status] [["completed" {} :completed]
+                                 ["failed to spawn" {:split (constantly [{:id "a"} {:id "a"}])} :failed]]]
+    (testing (str "given a run that " label ", resumed → the same outcomes and id, and no stage runs")
+      (let [{:keys [calls result] ended :first} (in-own-directory #(ended-then-resumed during))]
+        (is (= status (run-status ended)))
+        (is (= [] calls))
+        (is (= (comparable ended) (comparable result)))
+        (is (= (get-in ended [:pipeline-run :pipeline-run/id]) (get-in result [:pipeline-run :pipeline-run/id])))))))
