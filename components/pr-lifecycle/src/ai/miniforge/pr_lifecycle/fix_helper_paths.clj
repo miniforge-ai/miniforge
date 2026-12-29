@@ -119,10 +119,12 @@
    `git-env` (:path), git's exec path `exec-path` (`git --exec-path`), the
    link limit `max-links`, and :unsafe-path? and :unsafe-exec-path?, true
    when a PATH entry or the exec path is nil, empty, relative or `inside?`,
-   whether or not it exists, and both true when the worktree or a git dir
-   is not an absolute path that exists, since then where they are is not
-   known. git looks names up on its exec path first, then on PATH, and
-   takes an empty or relative entry from the directory it runs in."
+   whether or not it exists, also true when the exec path holds a `:`, and
+   both true when the worktree or a git dir is not an absolute path that
+   exists, since then where they are is not known. git looks names up on
+   its exec path first, then on PATH: it puts the exec path before PATH as
+   one entry, so a `:` in it starts another entry, and it takes an empty
+   or relative entry from the directory it runs in."
   [worktree-path git-dirs git-env exec-path max-links]
   (let [dirs (cons worktree-path git-dirs)
         ctx {:roots (vec (keep #(when (str/starts-with? (str %) "/") (real-path %)) dirs))
@@ -132,7 +134,7 @@
         unsafe? #(or (nil? %) (< (count (:roots ctx)) (count dirs)) (inside? ctx %))]
     (assoc ctx
            :unsafe-path? (boolean (some unsafe? (:path ctx)))
-           :unsafe-exec-path? (unsafe? exec-path))))
+           :unsafe-exec-path? (or (unsafe? exec-path) (str/includes? exec-path ":")))))
 
 (defn ^{:stratum 2} program-path
   "The file bare name `n` runs, as git looks it up in `ctx` (`context`):
