@@ -23,6 +23,9 @@
    [clojure.test :refer [deftest is testing]]
    [ai.miniforge.config.interface :as config]
    [ai.miniforge.dag-executor.interface :as dag]
+   [ai.miniforge.workflow.configurable-dag :as configurable-dag]
+   [ai.miniforge.workflow.context :as context]
+   [ai.miniforge.workflow.execution-dag :as execution-dag]
    [ai.miniforge.workflow.dag-merge :as dag-merge]
    [ai.miniforge.workflow.dag-sub-workflow :as sut]
    [ai.miniforge.workflow.governed-environment :as governed]
@@ -39,11 +42,22 @@
 (def ^{:stratum 0} ^:private task-c
   {:task/id :c :task/description "c" :task/deps [:a :b]})
 
+(def ^{:stratum 0} ^:private governed-run-opts
+  "A governed run's options."
+  {:execution-mode :governed :branch "main" :repo-path "."
+   :executor-config {:docker {:image "docker.io/example/task:latest"}}})
+
+(defn- ^{:stratum 0} with-registry
+  "CONTEXT with a branch registry holding ENTRIES, as `execute-dag-loop`
+   installs it."
+  [context entries]
+  (assoc context :dag/branch-registry
+         (atom (reduce-kv dag/register-branch (dag/create-branch-registry) entries))))
+
 (defn- ^{:stratum 0} run-context
   "A run in MODE whose branch registry holds ENTRIES."
   [mode entries]
-  {:execution/mode mode
-   :execution/opts {:execution-mode mode :branch "main" :repo-path "."
+  {:execution/opts {:execution-mode mode :branch "main" :repo-path "."
                     :executor-config {:docker {:image "docker.io/example/task:latest"}}}
    :dag/branch-registry (atom (reduce-kv dag/register-branch (dag/create-branch-registry) entries))})
 
@@ -102,6 +116,23 @@
       (is (= 1 @calls))
       (is (= "refs/miniforge/dag-base/merged" (:branch opts)))
       (is (not (contains? opts :workspace/merge-parents))))))
+
+(deftest ^{:stratum 2} test-every-dag-context-of-a-governed-run-takes-the-capsule-merge
+  (testing "given a governed run's DAG context as the runner builds it, from
+            the run context (`execution-dag/dag-context`) or a configurable
+            workflow's (`configurable-dag/build-dag-context`) → its task
+            acquires a governed environment and its capsule gets the parents"
+    (let [run (context/create-context {:workflow/id :governed-dag :workflow/version "1.0.0"
+                                       :workflow/pipeline [{:phase :plan}]}
+                                      {:task "Test"} governed-run-opts)
+          contexts {:execution-dag    (#'execution-dag/dag-context run)
+                    :configurable-dag (#'configurable-dag/build-dag-context
+                                       run {:execution/opts governed-run-opts} {})}]
+      (doseq [[builder dag-context] contexts]
+        (let [opts (with-redefs [dag-merge/merge-parent-branches! (fn [& _] (throw (ex-info "host merge ran" {})))]
+                     (sut/task-sub-opts (with-registry dag-context pushed) task-c))]
+          (is (= :governed (:execution-mode opts)) (name builder))
+          (is (= 2 (count (:workspace/merge-parents opts))) (name builder)))))))
 
 (deftest ^{:stratum 2} test-the-capsule-s-config-carries-the-parents
   (testing "given a governed task with two pushed parents → the config its

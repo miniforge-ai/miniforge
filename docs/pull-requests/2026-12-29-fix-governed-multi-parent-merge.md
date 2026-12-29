@@ -26,7 +26,8 @@ DAG's multi-parent anomaly for that error. A local run's task merges on the host
 ## Changes in Detail
 
 1. `dag-loop/register-batch-branches!` records each task's `:task-commit-sha` as `:commit-sha` in the branch registry.
-2. `dag-sub-workflow/task-sub-opts`, in a governed run (`:execution/mode`), for a task with more than one dependency:
+2. `dag-sub-workflow/task-sub-opts`, in a governed run, for a task with more than one dependency. The run is governed
+   when its `:execution/opts` carry `:execution-mode :governed`, the value the task's own environment is acquired by:
    1. Reads each dependency's registered branch and commit, in dependency order, and drops a later parent at the same
       commit as an earlier one (`dag/collapse-duplicate-tips`).
    2. One parent left: `:branch` is that parent's. More: `:branch` is the first parent's, and
@@ -63,24 +64,26 @@ host worktree, which a governed run does not use for the task's work.
    2. A parent the registry lacks, or one with no commit, fails the task with the not-pushed anomaly and no `:branch`.
    3. Two parents at one commit collapse to `:branch` alone.
    4. A local task still calls the host merge and passes no merge parents.
-   5. The capsule's environment config, built through `acquire-environment`, holds the first parent's branch and both
+   5. A governed run's DAG context, as `execution-dag/dag-context` and `configurable-dag/build-dag-context` build
+      it, takes the capsule merge.
+   6. The capsule's environment config, built through `acquire-environment`, holds the first parent's branch and both
       parents.
-   6. Each capsule merge error code maps to its category; another code, or a failure that is no acquisition failure,
+   7. Each capsule merge error code maps to its category; another code, or a failure that is no acquisition failure,
       maps to nothing.
-   7. A capsule conflict thrown by `environment-records/build` fails the task with the conflict anomaly, its message
+   8. A capsule conflict thrown by `environment-records/build` fails the task with the conflict anomaly, its message
       and its paths.
-   8. The registry records the commit a task last pushed.
+   9. The registry records the commit a task last pushed.
 2. Project row `dag-governed-parents-integration-test`, with real git: governed tasks `:a` and `:b` push their branches
    to a remote; task `:c` gets both parents at the commits on the remote, and the host repository has no merge ref.
 3. The four namespaces above plus `dag-orchestrator-test`, `dag-task-environment-test` and
-   `merge-parent-branches-integration-test`: 80 tests, 298 assertions, 0 failures.
-4. 18 mutants, one per changed behaviour, each killed by a new row.
-5. Warm timings, best of three: each component row under 2 ms; the project row 962 ms, so it is under
+   `merge-parent-branches-integration-test`: 81 tests, 302 assertions, 0 failures.
+4. 19 mutants, one per changed behaviour, each killed by a new row.
+5. Warm timings, best of three: each component row under 3 ms; the project row 962 ms, so it is under
    `projects/miniforge/test`.
 
 ## Size
 
-382 reportable lines in three commits, measured against #3687, under the 600-line budget.
+417 reportable lines in four commits, measured against #3687, under the 600-line budget.
 
 ## Related Issues/PRs
 

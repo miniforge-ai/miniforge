@@ -72,6 +72,14 @@
             (cond-> stop (merge-anomaly/merge-error? merged) (assoc :merge/failure merged))
             merged)))))
 
+(defn- ^{:stratum 0} governed-task?
+  "True when a task of the run in CONTEXT acquires a governed capsule: its
+   sub-workflow takes the run's `:execution-mode` from `:execution/opts`
+   (`run-environment-option-keys`), so this is the value its environment
+   is acquired by, in every path that builds a DAG context."
+  [context]
+  (= :governed (get-in context [:execution/opts :execution-mode])))
+
 (defn- ^{:stratum 0} governed-parents
   "The base of a governed multi-parent task, whose capsule merges its
    parents (`capsule-merge/merge-parents!`) instead of the host: dag/ok
@@ -257,7 +265,7 @@
      `:branch` set).
    - Multi-dep (v2), merge succeeds → the merged ref produced by
      `merge-parent-branches!` (`:branch` set).
-   - Multi-dep in a governed run (`:execution/mode`) → no host merge:
+   - Multi-dep in a governed run (`governed-task?`) → no host merge:
      `:branch` is the first parent's and `:workspace/merge-parents` lists
      every parent with the commit its task pushed, which the task's
      capsule merges when it is acquired (`governed-parents`). A merge
@@ -298,7 +306,7 @@
                        (nil? task-def)
                        nil
 
-                       (and (dag/multi-parent? deps) (= :governed (:execution/mode context)))
+                       (and (dag/multi-parent? deps) (governed-task? context))
                        (governed-parents context task-def)
 
                        (dag/multi-parent? deps)
