@@ -146,6 +146,34 @@
           (is (= {:requests 5} (:evidence/model-gateway d)))
           (is (not (contains? d :evidence/model-gateway-unavailable))))))))
 
+(deftest ^{:stratum 1} test-a-rollback-release-that-throws-keeps-the-first-failure-and-what-is-left
+  (let [record   {:attempt "a1" :sidecar "cap-gateway" :networks ["n1"] :token fake-token}
+        first    (result/err :egress/network-in-use "busy" {:evidence/model-gateway {:requests 3}})
+        thrown   (fn [n results]
+                   (try+ (with-redefs [gateway-acquire/release!
+                                       (fn [& _]
+                                         (let [r (nth results (dec (swap! n inc)))]
+                                           (if (instance? Throwable r) (throw r) r)))]
+                           (gateway-acquire/rollback-release! nil (atom {"cap" record}) "cap" "a1"))
+                         (catch Object _ (:throwable &throw-context))))
+        failure  #(#'acq/acquire-failed-result %)]
+    (testing "given a release that fails, then a retry that throws → the throw, carrying the first failure and the record"
+      (let [n (atom 0)
+            e (thrown n [first (AssertionError. "FAKE rm")])
+            r (failure e)]
+        (is (= 2 @n))
+        (is (= "FAKE rm" (ex-message e)))
+        (is (= {:requests 3} (get-in r [:error :data :outcomes 0 :error :data :evidence/model-gateway])))
+        (is (= {:attempt "a1" :sidecar "cap-gateway" :networks ["n1"]} (get-in r [:error :data :gateway-left])))
+        (is (not (str/includes? (pr-str r) fake-token)))))
+    (testing "given a first release that throws with its record left → the throw, carrying what is left, not retried"
+      (let [n (atom 0)
+            e (thrown n [(AssertionError. "FAKE rm")])
+            r (failure e)]
+        (is (= 1 @n))
+        (is (= :egress/gateway-release-failed (get-in r [:error :data :outcomes 0 :error :code])))
+        (is (= {:attempt "a1" :sidecar "cap-gateway" :networks ["n1"]} (get-in r [:error :data :gateway-left])))))))
+
 (deftest ^{:stratum 1} test-a-late-acquires-failed-release-is-logged-with-what-it-left
   (let [gateways (atom {"cap" {:attempt "a1" :sidecar "cap-gateway" :networks ["n1"] :token fake-token}})
         run      (fn [release!]

@@ -120,6 +120,9 @@
   :state/log-metrics-updated    "Run metrics updated"
 
   ;; Model gateway (N11-delta-2 §5.8). Names only, never a value.
+  :gateway/release-threw
+  "The model gateway's release threw before it returned a result."
+
   :gateway/backend-unnamed
   "The launch sets :model-gateway/backend to a value of type {type}, which names no backend. Set it to a backends.edn key, or leave the key out for a launch without a model gateway."
 
