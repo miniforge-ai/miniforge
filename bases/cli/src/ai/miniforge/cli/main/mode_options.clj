@@ -8,55 +8,56 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} assertions [args]
-  ;; Only needed when the two parsers disagree about the positional.
-  (let [spelling #"(?:--execution-mode(?:=(.*))?|:(?:execution-mode|m)|-[qi]*m=?(.*))"
-        supplied (fn [[flag value]]
-                   (when-let [[_ long short] (re-matches spelling flag)]
-                     (or long (not-empty short) value ::missing)))]
-    (keep supplied (partition-all 2 1 (take-while #(not= "--" %) args)))))
-
-(defn- ^{:stratum 0} collect-modes [entry args]
-  (let [probe (assoc-in (assoc entry :fn identity) [:spec :execution-mode :coerce] [:string])]
-    (:opts (cli/dispatch [probe] args))))
+(defn- ^{:stratum 0} assertion [arg keyword-opts?]
+  (if keyword-opts?
+    (when (#{":m" ":execution-mode"} arg) [arg])
+    (when-let [[_ long cluster short] (re-matches #"(?:--?execution-mode(?:=(.*))?|-([qi]*)m=?(.*))" arg)]
+      [(when (seq cluster) (str "-" cluster)) (or long (not-empty short))])))
 
 (defn- ^{:stratum 0} reject! [{:keys [error-fn spec]}]
   (error-fn {:type :org.babashka/cli :cause :validate :option :execution-mode
              :msg (messages/t :main/mode-assertion) :spec spec}))
 
+(defn- ^{:stratum 0} replay [entry argv mode]
+  (let [parsed (cli/dispatch [(assoc entry :fn identity)] argv)]
+    (when (= mode (:execution-mode (:opts parsed))) parsed)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} verified [args positional {:keys [opts] :as parsed} collected]
-  ;; Vector coercion can absorb the positional after a mode. Conversely,
-  ;; older scalar parsers can put a repeated mode in a vacant positional.
-  ;; Only reconcile the slot if both parses agree on all explicit modes.
-  (let [mode (:execution-mode opts)
-        values (:execution-mode collected)
-        moved? (and (contains? opts positional) (not (contains? collected positional)))
-        flags (if moved? (assertions args) values)
-        n (count flags)
-        extra? (and moved? (= (inc n) (count values)))
-        argument (when extra? (or (first (remove #{(first flags)} values)) (first flags)))]
-    (when (and (contains? #{:local :governed} mode) (pos? n) (every? #{(name mode)} flags)
-               (= (frequencies values)
-                  (cond-> {(name mode) n} extra? (update argument (fnil inc 0)))))
+(defn- ^{:stratum 1} canonical [args command]
+  ;; Scalar parsing on the JVM can put a repeated value into the positional
+  ;; slot. Give each option an attached value and leave every other token alone.
+  (loop [[arg value & more :as pending] args out [] mode nil started? false style nil]
+    (let [style (or style (second (re-find #"^([-:])" (or arg ""))))
+          keyword-opts? (= ":" style)
+          flag (when arg (assertion arg keyword-opts?))]
       (cond
-        extra? (when (or (= argument (get opts positional)) (= [argument] (:args parsed)))
-                 (assoc parsed :opts (assoc opts positional argument) :args nil))
-        moved? (assoc parsed :opts (dissoc opts positional) :args nil)
-        :else parsed))))
+        (or (nil? arg) (= "--" arg)) [(into out pending) mode]
+        (and (not started?) (= command arg)) (recur (next pending) (conj out arg) mode true nil)
+        (contains? #{"--no-execution-mode" "-no-execution-mode" ":no-execution-mode"} arg) nil
+        (nil? flag) (recur (next pending) (conj out arg) mode started? style)
+        :else
+        (let [[prefix attached] flag
+              raw (or attached value)
+              claim (some-> raw cli/parse-keyword)
+              next-args (if attached (next pending) more)
+              result (cond-> out prefix (conj prefix))]
+          (when (and started? (#{:local :governed} claim) (or (nil? mode) (= mode claim)))
+            (recur next-args
+                   (conj result (if keyword-opts? (str claim) (str "--execution-mode=" (name claim))))
+                   claim started? style)))))))
+
+(defn- ^{:stratum 1} dispatch! [entry parsed [argv mode]]
+  (cond
+    (nil? argv) (reject! entry)
+    (nil? mode) (if (contains? (:opts parsed) :execution-mode) (reject! entry) ((:fn entry) parsed))
+    :else (if-let [verified (replay entry argv mode)] ((:fn entry) verified) (reject! entry))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} guard [args entry]
-  (let [checked (fn [{:keys [opts] :as parsed}]
-                  (if (contains? opts :execution-mode)
-                    (if-let [valid (verified args (first (:args->opts entry)) parsed (collect-modes entry args))]
-                      ((:fn entry) valid)
-                      (reject! entry))
-                    ((:fn entry) parsed)))]
-    (if (contains? #{["run"] ["resume"]} (:cmds entry))
-      (assoc entry :fn checked)
-      entry)))
+(defn ^{:stratum 2} guard [args {:keys [cmds] :as entry}]
+  (if (contains? #{["run"] ["resume"]} cmds)
+    (assoc entry :fn #(dispatch! entry % (canonical args (first cmds))))
+    entry))
 
 (comment ::execution-mode)

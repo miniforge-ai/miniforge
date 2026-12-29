@@ -18,9 +18,9 @@ an earlier request for governed execution.
 
 ## Changes in Detail
 
-Use the same parser twice when a mode is present. Keep normal scalar argument placement and collect
-all supplied values in a separate pass that can only return data. Account for the positional argument
-that a vector option may consume. Reject a mismatch through the existing usage error path.
+Check every mode assertion before invoking the handler. Reject mode options before the command and
+normalize keyword spellings. Replay the command with each mode value attached to its flag so the JVM
+parser keeps the original file or workflow ID. Reject a mismatch through the existing usage error path.
 
 ## Testing Plan
 

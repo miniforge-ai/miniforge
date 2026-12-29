@@ -12,11 +12,9 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} parsed [args]
-  (let [command [(first args)]
-        entry (first (filter #(= command (:cmds %)) main/dispatch-table))
-        guarded (errors/guard-entry (assoc entry :fn :opts))]
+  (let [guarded (fn [entry] (modes/guard args (errors/guard-entry (assoc entry :fn :opts))))]
     (try+
-      (cli/dispatch [(modes/guard args guarded)] args)
+      (cli/dispatch (mapv guarded main/dispatch-table) args)
       (catch map? problem problem))))
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -49,5 +47,24 @@
                 ["run" "-m" "local" "-m" "governed" "local"]
                 ["run" "-m" "local" "-m" "invalid"]]]
     (is (= :execution-mode (:option (parsed args))))))
+
+(deftest ^{:stratum 1} mode-assertions-preserve-the-target
+  (doseq [[cmd k] [["resume" :workflow-id] ["run" :spec]]]
+    (is (= :execution-mode (:option (parsed ["--execution-mode" "governed" cmd "target" "-m" "local"]))))
+    (is (= :execution-mode (:option (parsed ["--execution-mode=governed" cmd "target" "--execution-mode" "local"]))))
+    (is (= {k "actual-id" :execution-mode :local :quiet true}
+           (parsed [cmd "-m" "local" "-m" "local" "--quiet" "actual-id"])))
+    (is (= {k "target" :execution-mode :local} (parsed [cmd "target" "--execution-mode" ":local"])))
+    (is (= {k "target" :execution-mode :local} (parsed [cmd "-m" "local" "-m" ":local" "target"])))
+    (is (= {k "target" :execution-mode :local} (parsed [cmd ":m" "local" ":m" "local" "target"]))))
+  (is (= :execution-mode (:option (parsed ["resume" ":m" "governed" ":m" "local" "id"]))))
+  (is (= :execution-mode (:option (parsed ["--execution-mode" "governed" "resume" "id"]))))
+  (is (= {:execution-mode :local :workflow-id "local"} (parsed ["resume" "-m" "local" "-m" "local" "local"])))
+  (is (= {:execution-mode :local :spec "a.edn"} (parsed ["run" "a.edn" "-m" "local" "--" "-m" "governed"])))
+  (doseq [flag ["--workflow-id" "-w"]]
+    (is (= {:workflow-id "original-id" :execution-mode :local}
+           (parsed ["resume" flag "original-id" "-m" "local" "-m" "local"])))
+    (is (= {:workflow-id "original-id" :execution-mode :local}
+           (parsed ["resume" "-m" "local" "-m" ":local" flag "original-id"])))))
 
 (comment ::mode-assertions)
