@@ -24,6 +24,7 @@
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.pr-lifecycle.bounded-git :as bounded-git]
+   [ai.miniforge.pr-lifecycle.branch-rebase.checkout-config :as checkout-config]
    [ai.miniforge.pr-lifecycle.fix-helper-match :as match]
    [ai.miniforge.pr-lifecycle.fix-helper-paths :as helper-paths]
    [ai.miniforge.pr-lifecycle.fix-helper-rules :as rules]
@@ -80,13 +81,14 @@
    `rules` judge (`match/judged?`) and whose value they do not allow in
    `ctx` (`match/verdict`), as {:key :scope :origin :reason}, and :path
    for a program found at a path the check does not accept. Values are
-   left out."
+   left out, and :key is the key without the user and password a URL in
+   it can hold (`checkout-config/without-userinfo`)."
   [ctx rules registry listing]
   (vec (for [{:keys [key value] :as e} listing
              :when (match/judged? rules registry key)
              :let [reason (match/verdict ctx rules key value)]
              :when reason]
-         (merge (select-keys e [:key :scope :origin]) reason))))
+         (merge (select-keys e [:scope :origin]) {:key (checkout-config/without-userinfo key)} reason))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
