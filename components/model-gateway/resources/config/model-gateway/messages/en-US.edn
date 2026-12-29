@@ -1,3 +1,6 @@
 {:model-gateway/messages
  {:refused
-  "The miniforge model gateway refused this request: {reason}."}}
+  "The miniforge model gateway refused this request: {reason}."
+
+  :stream-interrupted
+  "The miniforge model gateway ended this response before it was complete."}}

@@ -28,8 +28,8 @@
    lint.base). With no worktree or executor to run in, or no base commit
    to read the declaration from, the check is skipped with a warning: the
    gate never guesses, and never reads the declaration from the worktree.
-   The :lint gate denies instead when a git read ended without exiting
-   (see `ai.miniforge.gate.lint`)."
+   The :lint gate denies instead when a git read gave no answer (see
+   `ai.miniforge.gate.lint`)."
   (:require [ai.miniforge.gate.git-change :as git-change]
             [ai.miniforge.gate.lint.base :as lint-base]
             [ai.miniforge.gate.lint.command :as command]
