@@ -173,6 +173,13 @@
        (not (str/starts-with? path "/"))
        (not-any? #{".."} (str/split path #"/"))))
 
+(defn ^{:stratum 0} listed-name
+  "PATH as `git ls-tree` prints the name of what it lists: with its empty
+   and `.` segments dropped, so `./src/a.clj`, `src//a.clj` and
+   `src/./a.clj` are each src/a.clj."
+  [path]
+  (str/join "/" (remove #{"" "."} (str/split path #"/"))))
+
 (defn ^{:stratum 0} checkout?
   "True when CTX names a checkout to read: an executor (a governed run) or
    a worktree path (a local run)."
@@ -391,8 +398,9 @@
   "PATH's content at BASE, or nil when BASE has no blob at PATH or git
    cannot read it. `git ls-tree -z` lists PATH first and prints nothing
    for a path BASE does not hold, so a new file is an answer, not a
-   failed read; only a blob listed under PATH itself is read. Nil, with
-   no git run, for a path that is not `relative-path?`. A CTX holding
+   failed read; only a blob listed under PATH's `listed-name` is read, by
+   that name. Nil, with no git run, for a path that is not
+   `relative-path?`. A CTX holding
    :execution/base-texts (path -> text), the base contents its caller
    read and checked itself, is answered from that map alone, nil for a
    path it does not hold: git shows whatever is stored under an id,
@@ -401,11 +409,11 @@
   (when (and base path)
     (if (contains? ctx :execution/base-texts)
       (get-in ctx [:execution/base-texts path])
-      (when (and (relative-path? path)
-                 (some #(let [[meta listed] (str/split % #"\t" 2)]
-                          (and (= path listed) (str/includes? meta " blob ")))
-                       (some-> (run ctx (git-argv "ls-tree" "-z" base "--" path)) (str/split #"\u0000"))))
-        (run ctx (git-argv "cat-file" "blob" (str base ":" path)))))))
+      (when-let [listed (when (relative-path? path)
+                          (some #(let [[meta listed] (str/split % #"\t" 2)]
+                                   (when (and (= (listed-name path) listed) (str/includes? meta " blob ")) listed))
+                                (some-> (run ctx (git-argv "ls-tree" "-z" base "--" path)) (str/split #"\u0000"))))]
+        (run ctx (git-argv "cat-file" "blob" (str base ":" listed)))))))
 
 (defn ^{:stratum 1} cleanup!
   "Run ARGV, a cleanup command such as a removal, where CTX's checkout is,
