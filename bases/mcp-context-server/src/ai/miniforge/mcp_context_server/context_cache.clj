@@ -28,7 +28,8 @@
    estimation, line slicing, glob matching, grep over one file), `state`
    (the cache atom, roots, recording and flushing misses, reads and
    answers, saving the cache file), `read-write` (read-through, loading
-   the cache, write paths), `protected` (the paths no write may change) and
+   the cache, write paths), `protected` (the paths no write may change),
+   `git-dirs` (where a write lands and where git keeps the metadata) and
    `search` (grep and glob with shell fallbacks). The aliases in Layer 0 keep the moved definitions' names
    here for callers."
   (:require [ai.miniforge.mcp-context-server.context-cache.protected :as protected]

@@ -133,4 +133,8 @@ Find the cause before you change code. Here this comes before the rules to write
 
   ;; Curator summaries (deterministic fallback)
   :curator/deterministic-summary
-  "{total} file{s} changed ({created} created, {modified} modified, {deleted} deleted)"}}
+  "{total} file{s} changed ({created} created, {modified} modified, {deleted} deleted)"
+
+  ;; Search index for an index read from the commit's blobs
+  :anomalies.repo-index/search-commit-unsupported
+  "An index read from the commit's blobs has no search index yet: the search index reads files on disk."}}

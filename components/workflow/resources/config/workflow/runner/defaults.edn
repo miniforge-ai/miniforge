@@ -44,9 +44,11 @@
   :merge-git-stop-grace-ms 2000
   :backoff-base-ms        1000
   :pause-poll-interval-ms 1000
-  ;; Wall-clock limit of a governed run whose workflow sets no
-  ;; [:workflow/config :max-total-time-seconds]: 6 hours, a positive
-  ;; number of seconds. Its capsule stops itself once the limit has
+  ;; Wall-clock limit of a governed run given no `mf run --max-time`,
+  ;; whose workflow sets no [:workflow/config :max-total-time-seconds],
+  ;; and that no deadline of a run that started it bounds: 6 hours, a
+  ;; positive number of seconds. A DAG task's run takes its parent's
+  ;; deadline instead. Its capsule stops itself once the limit has
   ;; passed (N11 §2.2).
   :governed-time-limit-seconds 21600
 

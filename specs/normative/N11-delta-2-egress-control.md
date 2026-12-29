@@ -447,7 +447,9 @@ gateway program and the executor contain no backend-specific code.
 | `:routes` | see below | The requests the gateway accepts |
 | `:stream-interrupted` | `{:event "error" :data {:type "error" :error {:type "api_error"}}}` | The event that ends a stream the upstream cut (§5.8.7) |
 | `:provider-env` | see below | The capsule variables that take the CLI off the gateway |
-| `:drain-ms` | `5000` | How long a stopped gateway waits for requests in flight to write their lines (§5.8.10) |
+| `:drain-ms` | `5000` | How long a stopped gateway waits for requests in flight to write their lines (§5.8.10); `5000` when absent |
+| `:secret-wait-ms` | `30000` | How long a started gateway waits for its secret (§5.8.4); `30000` when absent |
+| `:build-timeout-ms` | `900000` | The longest the gateway image build may run (§8.3); `900000` when absent. One image serves every backend, so a build already running keeps the ceiling it started with |
 
 `:routes` is a vector of `{:method :path}` maps, matched exactly. A `:local` entry, always `{:status 204}`, is
 answered by the gateway itself, without contacting the upstream. Every `HEAD` route MUST be `:local`, since the
@@ -464,8 +466,9 @@ answers it with `204` and no body, never contacts the upstream for it, and recor
 (§5.8.10). Such a route needs no token (§5.8.5).
 
 The upstream is the declared `:upstream`, unless the miniforge process env sets the backend's base-URL variable
-(§5.2). That value then replaces `:upstream`. It MUST be an `https` URL, or the acquisition fails with
-`:egress/gateway-upstream-invalid`. The capsule never chooses the upstream.
+(§5.2). That value then replaces `:upstream`. It MUST be an `https` URL with a host, a port from 1 to 65535 if
+it gives one, and no query or fragment, since the relay appends each request's path and query to it (§5.8.5), or
+the acquisition fails with `:egress/gateway-upstream-invalid`. The capsule never chooses the upstream.
 
 The acquisition fails with `:egress/credential-not-substitutable`, before it creates anything, when:
 
@@ -614,7 +617,8 @@ the container's configuration, which `inspect` prints, so §2.2 item 2's env fil
 2. The executor runs `exec -i` in the sidecar with a fixed command that writes stdin to a file in that tmpfs
    and renames it into place. The command's argv holds only paths. The stdin bytes are an EDN map of the token
    and the value, and under `:restricted` the address the gateway binds (§5.8.2).
-3. The gateway waits for that file, reads it, deletes it, and only then binds its listener.
+3. The gateway waits up to the declaration's `:secret-wait-ms` for that file, reads it, deletes it, and only
+   then binds its listener. Without the file by then, it exits.
 4. The sidecar's env is the image's `ENV` only. It inherits nothing from the miniforge process (§2.2 item 1).
    Its non-secret configuration (upstream, routes, headers, port, `:drain-ms`) reaches it as a read-only mounted
    EDN file. The executor takes `:drain-ms` from the declaration; the gateway has no value of its own and does not
@@ -639,9 +643,9 @@ host path, and these rules:
 2. `--cap-drop=ALL`, `--read-only`, `--security-opt=no-new-privileges`, a numeric non-root user, and item 6's
    limits, each given once with the registry's value. A boolean flag counts only as the runtime reads it: in
    `--http-proxy false` Podman reads `false` as the image.
-3. One host mount: the program directory, read-only. No runtime socket, no other bind mount, volume or
-   writable bind. The only tmpfs is the secret path of item 1, with item 1's options, and the registry's flag
-   that stops the runtime adding its own writable mounts is present (item 7).
+3. One host mount: the program directory, read-only, given as `-v` or `--volume`. No `--mount`, runtime socket,
+   other bind mount, volume or writable bind. The only tmpfs is the secret path of item 1, with item 1's options,
+   and the registry's flag that stops the runtime adding its own writable mounts is present (item 7).
 4. Attachment only to the networks §5.8.2 gives the sidecar for the launch's profile.
 5. No published port (`-p`, `--publish`, `-P`, `--publish-all`).
 6. The image as the id §8.3's build produced (`sha256:<64 hex>`), with `--pull=never`.
@@ -737,11 +741,15 @@ events and reads every other response to its end before sending any of it.
    out, such a failure gets `502` with `gateway-error`.
 5. **Partial content.** A `206` gets `502` with `response-partial`.
 6. **Trailers.** Upstream trailers are dropped. The server library cannot send trailers.
-7. **Bodyless responses.** A relayed `204` or `304`, and a `:local` `204`, get no body and no `Content-Length`
-   (RFC 9110 §8.6), in place of item 3's. A `304` keeps its validators and cache headers. No response to `HEAD` is
-   relayed (§5.8.1). Measured: the server library in babashka 1.13.231, the image's (§8.3), sends neither for a
-   `204` or `304` whose body is nil, and adds `Content-Length` to any other response to `HEAD`, which §5.8.11
-   item 9 covers. The one in babashka 1.12.217 also adds it to every `304` and to a `204` whose body is empty.
+7. **Bodyless responses.** A relayed `204` or `304`, and a `:local` `204`, get no body and no `Content-Length` (RFC 9110
+   §8.6), in place of item 3's. A relayed `205` gets no body and `Content-Length: 0` (RFC 9110 §15.3.6) in one closing
+   send, never as a stream, whatever its media type. A `304` keeps its validators and cache headers. No response to
+   `HEAD` is relayed (§5.8.1). Measured: the server library in babashka 1.13.231, the image's (§8.3), sends neither for
+   a `204` or `304` whose body is nil, and adds `Content-Length` to any other response to `HEAD`, which §5.8.11 item 9
+   covers. It sends `Content-Length: 0` for a `205` and closes the response after its head, so a `205` sent as a stream
+   would end as if the capsule had closed it. The one in babashka 1.12.217 also adds it to every `304` and to a `204`
+   whose body is empty, sends `Content-Length: 0` for a `205` whose body is nil, and streams the body of one that has
+   one.
 
 The upstream client reports a body cut short, under a `Content-Length` or chunked framing or an HTTP/2 reset, as
 an I/O error, not as its end. A body whose end is the closing of an HTTP/1.1 connection has no such signal: there
@@ -1391,7 +1399,7 @@ Baseline forbids or a host-path PersistentVolume it does not allow. Selection th
 | N11D2.EG.33 | MUST | Draw a 256-bit CSPRNG token per acquisition; never log it or record it in evidence or events; void it when release removes the sidecar (§5.8.3). |
 | N11D2.EG.34 | MUST | Deliver the value and the token to the sidecar on stdin only, never in argv, env, an env file or container storage; give the sidecar no env from the miniforge process (§5.8.4). |
 | N11D2.EG.35 | MUST | At the gateway, answer a declared `:local` route itself without a credential and send it nowhere; on every other route accept only the exact client-header token, refuse any other non-empty auth header and any undeclared route, send the value only in the credential header, verify the upstream, and follow no redirect (§5.8.5, §5.8.6). |
-| N11D2.EG.36 | MUST | At the gateway, stream server-sent events chunked in whole events, up to 1 MiB each; read every other response to its end and send it with the gateway's own `Content-Length`, or a `502` with none of it; send a relayed `204` or `304`, and a `:local` `204`, with no body and no `Content-Length`, and a refusal to `HEAD` with no body (§5.8.11 item 9); end a cut stream, or one that ends inside an event, with the `:stream-interrupted` event; redact §5.8.8's forms of the value from headers and bodies (§5.8.7, §5.8.8). |
+| N11D2.EG.36 | MUST | At the gateway, stream server-sent events chunked in whole events, up to 1 MiB each; read every other response to its end and send it with the gateway's own `Content-Length`, or a `502` with none of it; send a relayed `204` or `304`, and a `:local` `204`, with no body and no `Content-Length`, a relayed `205` in one send with no body and `Content-Length: 0`, and a refusal to `HEAD` with no body (§5.8.11 item 9); end a cut stream, or one that ends inside an event, with the `:stream-interrupted` event; redact §5.8.8's forms of the value from headers and bodies (§5.8.7, §5.8.8). |
 | N11D2.EG.37 | MUST | Attach the capsule and its gateway sidecar only to the networks §5.8.2 gives the launch's profile, each network the executor creates labeled with the ownership id and given a bridge name it chose; listen on one port, under `:restricted` on the internal address only; remove in reverse order under §2.3's label rule (§5.8.2, §5.8.9). |
 | N11D2.EG.38 | MUST | Gate the sidecar's `run` argv with the capsule's security gate and §5.8.4's rules before any network or container exists; refuse on any finding (§5.8.4). |
 | N11D2.EG.39 | MUST | Run a governed gateway launch with no profile under `:standard`; refuse one under `:none` with `:egress/gateway-needs-network` and one under `:full` with `:egress/profile-forbidden`, before any network or container exists (§5.8.2). |
@@ -1683,7 +1691,12 @@ PR. Paths are under `components/dag-executor/src/ai/miniforge/dag_executor/` unl
   `filter-env-by-trust` keeps at every trust level. `build-launch-plan` (`oci_cli/launch.clj`) adds the
   backend's `backend-credential-env` names (`ANTHROPIC_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN` for `:claude`) to
   the names it keeps. A launch whose `:env` carries one puts its value in the container env, where every process
-  can read it. The governed workflow path above passes no `:env`.
+  can read it. The governed workflow path above passes no `:env`. A launch whose env-config carries
+  `:model-gateway/credential-names` keeps none of those names at any trust level, blanks any the image's ENV sets,
+  sets `:model-gateway/capsule-env` over the launch's own values, and adds `:model-gateway/no-proxy`'s host names to
+  NO_PROXY and no_proxy. `security-gate-check` (`oci_cli/launch.clj`) refuses such a launch when it cannot read the
+  image's ENV, and any launch whose capsule would hold a non-blank `:model-gateway/provider-env` variable
+  (`:egress/provider-mode-unsupported`). No code sets those keys yet.
 - **Open-egress warning.** The OCI-CLI executor records `:egress/open?` on the capsule's metadata from the
   launch plan's security args (`open-egress?`, `oci_cli/container.clj`): true with no profile and for `:standard`
   and `:full`. Governed mode warns for each such capsule a run uses, whether the run acquired it
@@ -1692,22 +1705,43 @@ PR. Paths are under `components/dag-executor/src/ai/miniforge/dag_executor/` unl
   (`components/workflow/src/ai/miniforge/workflow/environment_notifications.clj`) logs the warning and publishes
   a `:capsule/open-egress` event, which the CLI prints on stderr in every output mode. A capsule whose metadata
   does not say, such as a Kubernetes one, gets a text saying its egress could not be confirmed as restricted.
-- **Model gateway.** No code creates a gateway or a gateway token, and no acquisition creates an isolated
-  network. `create-network!`, `check-isolated` and `remove-network!` (`oci_cli/network.clj`) create a capsule's
+- **Model gateway.** No acquisition creates a gateway, a gateway token or an isolated network. `oci_cli/gateway.clj`
+  holds the sidecar's plan as data, and only the gateway's own namespaces (`oci_cli/gateway_*.clj`) and tests require
+  it: `resolve-gateway` gives §5.8.1's refusals,
+  or the gateway a launch of a backend gets, from a map of the `:gateway` shape; `new-token` makes a token from 32
+  CSPRNG bytes as base64url (§5.8.3); `capsule-env` and `sidecar-run-args` build the capsule's gateway env and the
+  sidecar's `run` arguments; `secret-bytes` and `deliver-args` deliver the secret on the sidecar's stdin;
+  `gateway-config` builds the gateway's config, whose drain time is the declaration's `:drain-ms`, else
+  `default-drain-ms`, 5000 (`drain-ms`); and `ready?` and `evidence` read its stdout. `topology`
+  (`oci_cli/gateway_topology.clj`) gives the `:standard` profile's gateway
+  network, which the sidecar and the capsule join, and refuses `:none` and `:full`; `check-sidecar`
+  (`oci_cli/gateway_gate.clj`) checks a sidecar's `run` argv against §5.8.4. Nothing but their tests requires either
+  namespace. `create-network!`, `check-isolated` and `remove-network!` (`oci_cli/network.clj`) create a capsule's
   isolated network, check the runtime's qualification for it (§8.1) and remove it; nothing but their tests calls
   them. `components/model-gateway` holds the gateway's request checks (`request.clj`), response rules
-  (`response.clj`), redaction (`redact.clj`), and the relay (`http/relay.clj`, with `sse.clj`'s event framing), which
+  (`response.clj`), redaction (`redact.clj`), the relay (`http/relay.clj`, with `sse.clj`'s event framing), which
   forwards an accepted request to the upstream with the credential header swapped in and returns its response whole,
-  decoded and redacted, or as events each redacted as it completes (§5.8.6, §5.8.7). Nothing but its tests calls
-  `relay!`. The miniforge project lists the component, and no brick requires it.
-  `backends.edn` declares the `:claude` backend's `:gateway` map (§5.8.1), for `ANTHROPIC_API_KEY`, and no code
-  reads it yet; `request.clj` takes a map of its shape. The map has no `:drain-ms` field yet. `images.edn`
+  decoded and redacted, or as events each redacted as it completes (§5.8.6, §5.8.7), the HTTP server
+  (`http/server.clj`), which checks each request, answers a `:local` route itself, hands an accepted one to `relay!`
+  and writes at most one evidence line per request, with no header, body, query, token or value, and the entry point
+  (`main.clj`), which reads and deletes the secret file before it listens and then prints its ready line. The server's
+  own error and warning lines name only an exception's class, never a request's method or path (§5.8.10). No sidecar
+  runs the program yet. The miniforge project lists the component, and no brick requires it.
+  `backends.edn` declares the `:claude` backend's `:gateway` map (§5.8.1), for `ANTHROPIC_API_KEY`.
+  `load-backend-data` (`components/llm/src/ai/miniforge/llm/protocols/impl/llm_client/settings.clj`) validates it as
+  the file loads, and nothing but tests uses its values yet; `request.clj` and `resolve-gateway` take a map of its
+  shape. Its `:drain-ms` is 5000 and its `:build-timeout-ms` 900000.
+  `images.edn`
   declares the gateway image, `:gateway`, built from `Dockerfile.task-gateway`: the eclipse-temurin 21 JDK base
-  and babashka 1.13.231, both pinned. Like the task images, it is never pulled; `task-runner-images` lists it, so
-  `ensure-all-images!` builds it by name with them when it is missing. No code runs it as a sidecar yet. No code
-  implements the drain of §5.8.9 and §5.8.10 either: no gateway program handles the stop signal or writes the
-  drained line, and no release stops a sidecar before it reads the sidecar's output or checks the drained line and
-  its count.
+  and babashka 1.13.231, both pinned. It is never pulled, and `task-runner-images` leaves it out, so
+  `ensure-all-images!` does not build it. `ensure-image!` (`oci_cli/gateway_image.clj`) builds it from the Dockerfile
+  alone with `--iidfile`, for at most the ceiling it is given (`resolve-gateway`'s `:build-timeout-ms`: the
+  declaration's, else `default-build-timeout-ms`, 15 minutes, in `gateway.clj`), and keeps the id the build wrote,
+  per runtime kind, executable and Dockerfile sha256, reusing
+  it only while `image inspect` finds that id; nothing but its tests calls it. No code runs it as a sidecar yet. On the
+  stop signal the gateway program stops accepting, waits up to its config's `:drain-ms` for requests in flight, and
+  prints its drained line with the request count (`drain!`, `http/server.clj`, §5.8.10). No release stops a sidecar
+  before it reads the sidecar's output or checks the drained line and its count.
 - **Forge credentials.** `gh-exec-opts`
   (`components/release-executor/src/ai/miniforge/release_executor/core.clj`) puts `GH_TOKEN` in the env of
   each release `gh` exec, and of the in-capsule `git push` and `ls-remote`. The OCI-CLI executor passes the git
@@ -1725,13 +1759,17 @@ PR. Paths are under `components/dag-executor/src/ai/miniforge/dag_executor/` unl
   `:base-url-env` names the base-URL override. No backend declares §5.2's credential hosts. Only the `:claude`
   backend's `:gateway` map declares auth header names and an upstream, for the model gateway (§5.8.1).
 - **Registry.** `components/dag-executor/resources/config/dag-executor/runtime/registry.edn` advertises
-  `:network-modes/none` and `:network-modes/bridge` for Docker and Podman. Of §8.1's three capabilities, only
-  `:network-modes/isolated` is declared, for Podman, with its `:isolated-network-create` options and its
-  `:isolated-network-qualified` facts: rootful Podman 5.8.3 or later with netavark 1.17.2 on Fedora CoreOS 44,
-  kernel 7.0.9-205.fc44.aarch64. `:network-modes/internal` and `:network-attach` are not declared. No acquisition
-  checks required capabilities before `acquire-environment!` yet: `check-isolated` (`oci_cli/network.clj`) checks
-  the capability and the facts, and nothing but its tests calls it. `descriptor/capable?` is used for the
-  `:rootless` finding in `plan_security.clj` and in `check-isolated`.
+  `:network-modes/none` and `:network-modes/bridge` for Docker and Podman. Of §8.1's three capabilities, Podman
+  declares two: `:network-modes/isolated`, with its `:isolated-network-create` options and its
+  `:isolated-network-qualified` facts (rootful Podman 5.8.3 or later with netavark 1.17.2 on Fedora CoreOS 44, kernel
+  7.0.9-205.fc44.aarch64), and `:network-attach`, checked on Podman 5.8.3. `:network-modes/internal` is not declared.
+  No acquisition checks required capabilities before `acquire-environment!` yet: `check-isolated`
+  (`oci_cli/network.clj`) checks the isolated capability and its facts, and `check-capabilities`
+  (`oci_cli/gateway_topology.clj`) checks the capabilities a gateway profile needs; nothing but their tests calls
+  them. `descriptor/capable?` is used for the `:rootless` finding in `plan_security.clj`, in `check-isolated` and in
+  `check-capabilities`. Podman's `:flags` also hold the gateway sidecar's `:no-host-proxy-env` and `:no-runtime-tmpfs`
+  run flags and its `:private-tmpfs-options` (§5.8.4), which only `sidecar-run-args` and `check-sidecar` read, and the
+  gateway network's `:gateway-route-metric` options (§5.8.2), which only `topology` names.
 - **Naming and release.** The capsule's name, which is also its environment id, is `miniforge-task-` plus the
   first 8 characters of the task id (`container-name-prefix`, `container-name-uuid-slice`,
   `oci_cli/container.clj`). Each launch attempt labels its container `ai.miniforge.launch-attempt` with a new

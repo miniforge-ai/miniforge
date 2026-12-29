@@ -574,7 +574,10 @@
 
 ;------------------------------------------------------------------------------ Software Factory
 (def ^{:stratum 0} evaluate-external-pr
-  "Evaluate an external PR diff against policy packs in read-only mode."
+  "Evaluate an external PR diff against policy packs in read-only mode.
+   `:evaluation/passed?` is true only when every artifact passes
+   `check-artifact`: a hard-halt, require-approval or unknown-action
+   violation, or a rule scope that does not compile, fails the evaluation."
   software-factory/evaluate-external-pr)
 
 (def ^{:stratum 0} parse-pr-diff
