@@ -39,7 +39,7 @@ PR that lets a production path set `:model-gateway/backend` (#3575's condition 3
    3. Annex A's naming bullet gives the new name and `new-attempt`. Its no-record sentence says that
       `check-unowned` looks for its own acquisition's names.
    4. §5.8.9 gives the names' lengths, and says that the gateway's record holds the attempt UUID and each container
-      and network carries it in its label, so an operator matches an attempt to its resources by name.
+      and network carries it in its label, so an operator finds an attempt's resources by that label, not by name.
 4. Tests: `oci_cli_test_support.clj` holds a fixed `attempt` and `capsule-name`, the one helper that takes the
    attempt. The gateway, security gate and session mount tests fix `new-attempt` with it and name the capsule
    through the helper.

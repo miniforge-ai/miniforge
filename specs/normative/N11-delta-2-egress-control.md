@@ -829,7 +829,7 @@ Each acquisition's names hold its ownership id: the capsule's name carries all 1
 capsule's name is 49 characters, its network's 53 and its sidecar's 57, each a DNS label of at most 63. The name
 does not show the UUID's usual form: the gateway's record, kept under the capsule's name, holds the attempt UUID,
 and each container and network of the attempt carries it in its `ai.miniforge.launch-attempt` label, so an
-operator matches an attempt to its resources by name. A later acquisition of the same
+operator finds an attempt's resources by that label, not by name. A later acquisition of the same
 task never reuses a name, so a release of an earlier one, however late, names none of the later one's resources,
 and a resource an earlier attempt left does not block a later create. Release learns the ownership id only from
 the executor's record of the acquisition, and never derives it from a resource found by name, the capsule's
