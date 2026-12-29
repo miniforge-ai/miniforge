@@ -45,12 +45,15 @@ an anomaly. Governed packs switch to the commit source only after the search ind
    2. `read-blobs!` asks for each id in turn and reduces its bytes with the given function. It
       gives the results in order. It gives nil when an id names no blob, the bytes do not match
       the size in the header, no line feed follows them, git does not start, or the pipe fails.
-      It also gives nil when the thread is interrupted, and the interrupt flag stays set. A function that returns
-      `reduced` stops taking bytes, and the rest of the blob is read and dropped, so the next
-      header lines up.
+      It also gives nil when the thread is interrupted, and the interrupt flag stays set. The loop checks the
+      flag before it checks for the end of the ids, so an interrupt during the last blob's read gives nil too.
+      A function that returns `reduced` stops taking bytes, and the rest of the blob is read and dropped, so
+      the next header lines up.
    3. On every exit, including a throw from the reducing function, the `finally` destroys the
-      process, waits up to 10 s for it, and joins the watcher. It does this with the interrupt
-      flag held (`resource-cleanup/holding-interrupt`).
+      process, then `reap!` waits for it and joins the watcher, on the calling thread, within 11 s for both.
+      An interrupt pending on entry, or one that arrives during a wait, does not end the reap: the wait
+      resumes, and the flag is set again at the end. The reap throws nothing, so the loop's value or the
+      reducing function's throw reaches the caller.
    4. A read from a process pipe does not see `Thread.interrupt`. `watch!` starts a daemon thread
       that destroys the process once the reading thread is interrupted. It checks every 50 ms and
       ends when the read ends.
@@ -87,8 +90,8 @@ an anomaly. Governed packs switch to the commit source only after the search ind
       holds whole files read from disk today, and this PR does not change that.
 5. `repo_index/schema.clj`: `:submodule` joins the skip reasons, and `:source` is optional with
    the one value `:commit`.
-6. `repo-index/deps.edn` adds `anomaly` and `resource-cleanup`. Every project with repo-index,
-   and the `bb miniforge` task, already has both.
+6. `repo-index/deps.edn` adds `anomaly`. Every project with repo-index, and the `bb miniforge`
+   task, already has it.
 7. The repo-index message catalog has the anomaly's text.
 
 ### Known gap: no deadline
@@ -133,8 +136,13 @@ scanner's git commands a deadline, for both sources.
       3. A git that does not start gives nil.
       4. A reducing function that throws: the throw reaches the caller.
       5. A fake batch that answers nothing, and an interrupt: nil within 5 s, flag still set.
+      6. A reducing function whose completion sets the interrupt flag: nil, flag still set. With no
+         interrupt, the same id gives its count.
    6. A blob-less partial clone over `file://` gives no index. A direct `read-blobs!` gives nil,
       and the blob is still absent after both. The test is skipped on git older than 2.45.
+   7. `watch!` replaced by a thread that interrupts the reading thread once the reap waits on it.
+      After a missing id: nil, the flag set again, and no throw. After a reducing function throws:
+      its throw, with the flag set again.
 3. One-off checks in the test job, not kept as tests:
    1. main's `scanner.clj` and `scanner_git.clj`, loaded under another namespace, and the new
       default scan, run on this repository's worktree.
@@ -153,7 +161,7 @@ scanner's git commands a deadline, for both sources.
    6. No destroy in the `finally`, which leaves the process running after a failed read.
    7. No `GIT_NO_LAZY_FETCH`.
    8. The watcher ignores an interrupt.
-   9. The reap without `holding-interrupt`.
+   9. The reap without holding the interrupt flag, run on the reap before `reap!`.
    10. A carriage return is not a line end.
    11. The truncated read drops trailing empty lines.
    12. `build-search-index` builds a search index for a commit-source index.
@@ -161,6 +169,8 @@ scanner's git commands a deadline, for both sources.
    14. Any pairing of record type and size parses.
    15. `read-blob!` recurs on a read of -1, which a blob that ends before its header's size gives.
        The runner gives each mutant 60 s and counts one still running then as killed by timeout.
+   16. The end of the ids checked before the interrupt flag.
+   17. `holding-interrupt` around the two waits in place of `reap!`, so an interrupt during a wait throws.
 5. The existing repo-index and context-pack tests and the project's repo-index tests run
    unchanged.
 
@@ -191,6 +201,13 @@ On main 7d81a24c64 with this PR's changes, in one JVM, with git 2.48.1:
    179–671 ms. Mutant 15 was still running at the 60 s deadline, so it is killed by timeout: under it, the new
    row's read returns -1 forever. On the three changed source and test files, clj-kondo, stratum-lint and the
    cljfmt check find nothing.
+8. A third run, after the second review, on the same base: the 10 namespaces of item 1, 93 tests, 11795
+   assertions, no failure; the two new namespaces, 13 tests, 331 assertions. The partial-clone test ran. The
+   reap test takes 193–199 ms and spawns git, so it is in `projects/miniforge`. Mutants 16 and 17 each fail one
+   test; with the source restored, 0 failures. On the changed source and test files, clj-kondo, stratum-lint and
+   the cljfmt check find nothing. With `*warn-on-reflection*` on, the five changed source files compile with no
+   reflection warning; before the `long` around `reap!`'s join timeout and the `Process` hint on `read-blobs!`'s
+   process, `scanner_git.clj` had four.
 
 ## Deployment Plan
 
@@ -199,10 +216,12 @@ index are unchanged for it.
 
 ## Size
 
-MINIFORGE_PR_BUDGET_OVERRIDE: the review asked for a test row and docstring lines; the PR is 605 reportable lines.
+MINIFORGE_PR_BUDGET_OVERRIDE: two reviews asked for tests, a reap helper and docstring lines; the PR is 665 lines.
 
-The PR was 597 reportable lines before the review. The review changes add 8: the new test row and the `try+`
-require, and docstring lines for the API class, `no-fetch-env` and `blob-entries`.
+The PR was 597 reportable lines before the reviews. The first review's changes add 8: the new test row and the
+`try+` require, and docstring lines for the API class, `no-fetch-env` and `blob-entries`. The second review's
+changes add 60: `reap!` and `reap-ms`, the loop's new order, the test rows for an interrupt during the last read
+and during the reap, and the reap test's two helpers.
 
 ## Related Issues/PRs
 

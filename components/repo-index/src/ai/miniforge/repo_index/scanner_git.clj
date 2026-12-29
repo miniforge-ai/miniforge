@@ -20,7 +20,6 @@
    the scanner (`repo-index.scanner`), and the blobs' bytes, from `git
    cat-file --batch`, for the commit source."
   (:require [ai.miniforge.git-env.interface :as git-env]
-            [ai.miniforge.resource-cleanup.interface :as cleanup]
             [clojure.java.io :as io]
             [clojure.string :as str])
   (:import (java.io BufferedInputStream BufferedOutputStream IOException InputStream OutputStream)
@@ -50,6 +49,10 @@
 (def ^{:stratum 0} ^:private max-header-bytes
   "The most bytes of a batch header line: an id, a type and a size."
   256)
+
+(def ^{:stratum 0} ^:private reap-ms
+  "How long `reap!` waits for a destroyed batch and its watcher, together."
+  11000)
 
 (defn- ^{:stratum 0} read-header
   "The next line IN gives, without its line feed, or nil at its end or
@@ -117,6 +120,24 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} reap!
+  "Wait on this thread for the destroyed PROC to end, then for WATCHER,
+   within `reap-ms` for both. An interrupt pending on entry, or one that
+   ends a wait early, does not end the reap: the wait resumes with the time
+   left, and the flag is set again at the end. Throws nothing, so the
+   caller's value or throw comes through."
+  [^Process proc ^Thread watcher]
+  (let [deadline (+ (System/nanoTime) (* reap-ms 1000000))
+        left-ms  (fn [] (max 0 (quot (- deadline (System/nanoTime)) 1000000)))]
+    (loop [interrupts (if (Thread/interrupted) 1 0)]
+      (let [woke? (try (.waitFor proc (left-ms) TimeUnit/MILLISECONDS)
+                       (.join watcher (long (max 1 (left-ms))))
+                       false
+                       (catch InterruptedException _ true))]
+        (cond
+          (and woke? (pos? (left-ms))) (recur (inc interrupts))
+          (or woke? (pos? interrupts)) (.interrupt (Thread/currentThread)))))))
+
 (defn- ^{:stratum 1} read-blob!
   "Ask the batch for ID on OUT and reduce its bytes from IN with RF.
    [result], or nil for no such blob, or bytes that end early or have no
@@ -170,9 +191,9 @@
    when an id names no blob, its bytes do not match its size, git does not
    start, the pipe fails, or the thread is interrupted (the flag stays
    set). On every exit, a throw from RF too, the process is destroyed and
-   reaped and its `watch!` thread ends."
+   reaped and its `watch!` thread ends; the reap throws nothing (`reap!`)."
   [repo-root ids rf]
-  (when-let [proc (try (start-batch repo-root) (catch IOException _ nil))]
+  (when-let [^Process proc (try (start-batch repo-root) (catch IOException _ nil))]
     (let [done    (atom false)
           watcher (watch! proc (Thread/currentThread) done)
           out     (BufferedOutputStream. (.getOutputStream proc))
@@ -180,17 +201,15 @@
       (try
         (loop [ids (seq ids) results (transient [])]
           (cond
-            (nil? ids) (persistent! results)
             (.isInterrupted (Thread/currentThread)) nil
+            (nil? ids) (persistent! results)
             :else (when-let [[result] (read-blob! out in (first ids) rf)]
                     (recur (next ids) (conj! results result)))))
         (catch IOException _ nil)
         (finally
           (reset! done true)
           (.destroyForcibly proc)
-          (cleanup/holding-interrupt (fn reap []
-                                       (.waitFor proc 10 TimeUnit/SECONDS)
-                                       (.join watcher 1000))))))))
+          (reap! proc watcher))))))
 
 (defn ^{:stratum 2} blob-entries
   "The blob entries of TREE in repo-root, each {:path :blob-sha :size :mode :type}

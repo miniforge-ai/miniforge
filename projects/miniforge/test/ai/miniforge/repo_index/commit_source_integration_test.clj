@@ -71,6 +71,15 @@
   [script]
   (fn [_repo-root] (.start (ProcessBuilder. ^java.util.List ["sh" "-c" script]))))
 
+(defn- ^{:stratum 0} spin-until
+  "Spin until PRED holds, at most 5 s: true when it held."
+  [pred]
+  (let [deadline (+ (System/nanoTime) 5000000000)]
+    (loop []
+      (cond (pred) true
+            (> (System/nanoTime) deadline) false
+            :else (do (Thread/onSpinWait) (recur))))))
+
 (defn- ^{:stratum 0} git-at-least?
   "True when the git on PATH is MAJOR.MINOR or later."
   [major minor]
@@ -78,6 +87,17 @@
     (>= (compare [(parse-long a) (parse-long b)] [major minor]) 0)))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} interrupting-watch
+  "A `scanner-git/watch!` that interrupts READER once DONE holds and READER
+   waits in the reap, and ends once that interrupt has woken it."
+  ^Thread [_proc ^Thread reader done]
+  (doto (Thread. ^Runnable (fn interrupt-reap []
+                             (when (spin-until #(and @done (= java.lang.Thread$State/TIMED_WAITING (.getState reader))))
+                               (.interrupt reader)
+                               (spin-until #(not (.isInterrupted reader))))))
+    (.setDaemon true)
+    (.start)))
 
 (defn- ^{:stratum 1} with-repo
   "Call F with {:repo :blob-a} for a repository with no template whose one
@@ -212,6 +232,17 @@
           (is (= "boom" (ex-message (:thrown result))))
           (is (not-any? #(.isAlive ^Process %) procs))
           (is (not-any? watcher-alive? procs))))
+      (testing "given a reducing function whose completion sets the interrupt flag → nil, the flag still set, and
+                the process gone; with no interrupt, the same id gives its count"
+        (let [flagging (fn ([] (blob-content/line-count))
+                         ([acc] (.interrupt (Thread/currentThread)) (blob-content/line-count acc))
+                         ([acc buf n] (blob-content/line-count acc buf n)))
+              [[result flag?] procs] (with-batches scanner-git/start-batch
+                                       #(vector (scanner-git/read-blobs! repo [blob-a] flagging) (Thread/interrupted)))]
+          (is (= [nil true] [result flag?]))
+          (is (not-any? #(.isAlive ^Process %) procs))
+          (is (not-any? watcher-alive? procs))
+          (is (= [2] (scanner-git/read-blobs! repo [blob-a] blob-content/line-count)))))
       (testing "given a batch that answers nothing and an interrupt → nil soon, the flag still set, the process gone"
         (let [read   #(vector (scanner-git/read-blobs! repo [blob-a] blob-content/line-count)
                               (.isInterrupted (Thread/currentThread)))
@@ -222,3 +253,21 @@
           (is (= [nil true] result))
           (is (not-any? #(.isAlive ^Process %) procs))
           (is (not-any? watcher-alive? procs)))))))
+
+(deftest ^{:stratum 2} test-an-interrupt-during-the-reap-is-kept
+  (with-repo
+    (fn [{:keys [repo blob-a]}]
+      (with-redefs-fn {#'scanner-git/watch! interrupting-watch}
+        (fn []
+          (testing "given an interrupt while the reap waits after a missing id → nil, the flag set again, no throw"
+            (let [[[result flag?] procs] (with-batches scanner-git/start-batch
+                                           #(vector (scanner-git/read-blobs! repo [(apply str (repeat 40 "1"))]
+                                                                             blob-content/line-count)
+                                                    (Thread/interrupted)))]
+              (is (= [nil true] [result flag?]))
+              (is (not-any? #(.isAlive ^Process %) procs))))
+          (testing "given the same interrupt after a reducing function throws → its throw, and the flag set again"
+            (let [boom       (fn ([] 0) ([acc] acc) ([_ _ _] (throw (ex-info "boom" {}))))
+                  [result _] (with-batches scanner-git/start-batch #(scanner-git/read-blobs! repo [blob-a] boom))
+                  flag?      (Thread/interrupted)]
+              (is (= ["boom" true] [(ex-message (:thrown result)) flag?])))))))))
