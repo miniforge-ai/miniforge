@@ -159,6 +159,18 @@
   (str "(?:[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)+(?::[1-9][0-9]{0,4})?|[A-Za-z0-9-]+:[1-9][0-9]{0,4}|localhost)"
        "/[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*(?:/[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*)*"))
 
+(def ^{:stratum 0} identity-inspect-format
+  "`inspect --format` template printing the image's `.Id` and, on the next
+   line, its `ai.miniforge.sidecar` label, empty without one. A sidecar's
+   Dockerfile sets that label (Dockerfile.git-helper)."
+  "{{.Id}}{{println}}{{with .Config}}{{index .Labels \"ai.miniforge.sidecar\"}}{{end}}")
+
+(defn ^{:stratum 0} sidecar-image-refusal
+  "The :sidecar-image failure for IMAGE, a sidecar's image named as a
+   task's: a sidecar runs next to a capsule and never holds a task."
+  [image]
+  (result/err :sidecar-image (messages/t :oci/sidecar-image-refused {:image image}) {:image image}))
+
 (defn ^{:stratum 0} build-by-digest-refusal
   "err :image-ref-not-buildable for buildable images.edn entry `image` given
    by digest. A build names the image it makes by tag (`build -t`), so
@@ -170,7 +182,7 @@
               {:image image}))
 
 (defn ^{:stratum 0} pull-image!
-  "Pull `image` via the runtime. `resolve-image-digest!` calls it only for a
+  "Pull `image` via the runtime. `resolve-image!` calls it only for a
    plain, fully qualified digest reference outside the task images'
    repositories (`pullable-reference?`).
    Best-effort: a failed pull leaves the image absent, which the caller
@@ -210,7 +222,7 @@
   "True when `image` may be pulled: a plain, fully qualified
    `host[:port]/path@sha256:<64 hex>` (`qualified-name-pattern`), with no
    transport prefix, no tag beside the digest and nothing after it. Every
-   other reference is never pulled. `resolve-image-digest!` also refuses a
+   other reference is never pulled. `resolve-image!` also refuses a
    task image's repository."
   [image]
   (boolean (re-matches (re-pattern (str qualified-name-pattern "@sha256:[a-f0-9]{64}")) (str image))))
@@ -233,19 +245,22 @@
         (normalize-image-id (:out inspect-result))))
     (catch Exception _ nil)))
 
-(defn ^{:stratum 1} image-config-digest
-  "Return the bare `sha256:<64hex>` content-addressed config digest for a local
-   image, or nil on failure. Uses the image `.Id` (always present on any local
-   image, including ones built locally that carry no registry RepoDigests), so
-   the pinned digest can be resolved BEFORE the container is created — the value
-   the capsule security gate checks (runtime-require-image-digest-pin)."
+(defn ^{:stratum 1} image-identity
+  "{:digest :sidecar} of local image `image`, from one inspect
+   (`identity-inspect-format`), or nil on failure. :digest is the bare
+   `sha256:<64hex>` content-addressed config digest, from the image `.Id`
+   (always present on any local image, including ones built locally that
+   carry no registry RepoDigests), so the pinned digest can be resolved
+   BEFORE the container is created — the value the capsule security gate
+   checks (runtime-require-image-digest-pin). :sidecar is the value of the
+   image's `ai.miniforge.sidecar` label, or nil without one."
   [descriptor image]
   (try
-    (let [result (run-runtime descriptor
-                              "image" "inspect" image
-                              "--format" "{{.Id}}")]
-      (when (zero? (:exit result))
-        (normalize-image-id (:out result))))
+    (let [result     (run-runtime descriptor "image" "inspect" image "--format" identity-inspect-format)
+          [id label] (str/split-lines (str (:out result)))
+          digest     (normalize-image-id id)]
+      (when (and (zero? (:exit result)) digest)
+        {:digest digest :sidecar (some-> label str/trim not-empty)}))
     (catch Exception _ nil)))
 
 (defn ^{:stratum 1} build-image!
@@ -256,7 +271,10 @@
    - image-name: Name:tag for the image
    - dockerfile-path: Resource path to Dockerfile
 
-   Returns result monad with build info or error."
+   Returns result monad with build info or error: :build-failed, whose
+   data holds the image, the Dockerfile and the runtime's stderr, or
+   :dockerfile-not-found, whose data holds the path, each with a catalog
+   message."
   [descriptor image-name dockerfile-path]
   (if-let [abs-path (find-dockerfile-path dockerfile-path)]
     (let [context-dir (.getParent (clojure.java.io/file abs-path))
@@ -269,26 +287,29 @@
         (result/ok {:image image-name
                     :dockerfile dockerfile-path
                     :built? true})
-        (result/err :build-failed {:image image-name
-                                   :dockerfile dockerfile-path
-                                   :error (:err result)})))
-    (result/err :dockerfile-not-found {:path dockerfile-path})))
+        (result/err :build-failed
+                    (messages/t :oci/image-build-failed {:image image-name :dockerfile dockerfile-path})
+                    {:image image-name :dockerfile dockerfile-path :error (:err result)})))
+    (result/err :dockerfile-not-found
+                (messages/t :oci/dockerfile-not-found {:path dockerfile-path})
+                {:path dockerfile-path})))
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} resolve-image-digest!
-  "Resolve the pinned `sha256:<64hex>` digest of local image `image`: the
-   production digest resolver injected into `security-gate-check`. Inspect
-   does not pull, so a missing image is pulled first only when it is a
-   plain, fully qualified digest reference (`pullable-reference?`) outside
-   every task image's repository (`task-repository-image`). nil when the
-   image is not local, which the security gate blocks."
+(defn ^{:stratum 2} resolve-image!
+  "`image-identity` of local image `image`: its pinned `sha256:<64hex>`
+   digest, which the acquire gives `security-gate-check`, and its sidecar
+   label. Inspect does not pull, so a missing image is pulled first only
+   when it is a plain, fully qualified digest reference
+   (`pullable-reference?`) outside every task image's repository
+   (`task-repository-image`). nil when the image is not local, which the
+   security gate blocks."
   [descriptor image]
   (when (and (pullable-reference? image)
              (nil? (task-repository-image image))
              (not (image-exists? descriptor image)))
     (pull-image! descriptor image))
-  (image-config-digest descriptor image))
+  (image-identity descriptor image))
 
 (defn ^{:stratum 2} ensure-task-image!
   "Build task image `image` from its bundled Dockerfile when it is not
@@ -298,12 +319,11 @@
    (`build-by-digest-refusal`). A sidecar's image, by any tag or digest
    (`sidecar-repository-image`), is refused, built or not: it never holds a
    task. ok when the image is present, or when it is not a task image,
-   which `resolve-image-digest!` resolves."
+   which `resolve-image!` resolves."
   [descriptor image]
   (let [image-key (task-image-key image)]
     (cond
-      (sidecar-repository-image image)
-      (result/err :sidecar-image (messages/t :oci/sidecar-image-refused {:image image}) {:image image})
+      (sidecar-repository-image image) (sidecar-image-refusal image)
 
       (nil? image-key)                 (result/ok {:image image})
       (str/includes? image "@")        (build-by-digest-refusal image)

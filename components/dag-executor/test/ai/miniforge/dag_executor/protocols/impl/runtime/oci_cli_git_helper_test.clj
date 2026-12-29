@@ -128,7 +128,7 @@
         step! (fn [step arg] (swap! calls conj [step arg]))]
     (with-redefs [oci-img/ensure-image!          (fn [_ k & _] (step! :ensure k) (result/ok {}))
                   network/runtime-facts          (fn [_] qualified-facts)
-                  oci-img/resolve-image-digest!  (fn [_ image] (step! :digest image) digest)
+                  oci-img/resolve-image!         (fn [_ image] (step! :digest image) {:digest digest})
                   network/create-network!        (fn [_ net _ _] (step! :network net) (result/ok {:network net}))
                   oci-run/run-runtime-timed      (fn [_ _ & argv] (step! :run (vec argv)) {:exit run-exit :err "boom"})
                   oci-ctr/exec-in-container      (fn [_ id cmd _ _] (step! :exec [id cmd]) (version-result version 0))
@@ -270,7 +270,7 @@
                                                                       (catch InterruptedException _
                                                                         (deliver stopped true)
                                                                         (result/err :stopped "stopped"))))
-                    oci-img/resolve-image-digest!     (fn [& _] digest)
+                    oci-img/resolve-image!            (fn [& _] {:digest digest})
                     network/create-network!           (fn [& _] (swap! calls conj :network) (result/ok {}))
                     oci-run/run-runtime-timed         (fn [& _] (swap! calls conj :run) {:exit 125 :err "no"})
                     oci-ctr/remove-attempt-containers (fn [& _] (result/ok {:released? true}))

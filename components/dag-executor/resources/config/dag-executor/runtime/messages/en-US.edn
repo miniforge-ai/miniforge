@@ -81,6 +81,8 @@
   :oci/pinned-image-not-local "Image {image} is pinned by digest and has no local digest: its pull failed, or the runtime could not inspect it. Check that the digest exists in that registry, and that this host can reach the registry and pull from it."
   :oci/buildable-image-pinned "Image {image} is built from a bundled Dockerfile, so its images.edn entry must name it by tag, not by digest: a build names the image it makes by tag."
   :oci/unknown-image-key     "Image key {key} is not one of {available}"
+  :oci/image-build-failed    "Building image {image} from {dockerfile} failed; the runtime's output is in the error data"
+  :oci/dockerfile-not-found  "No Dockerfile at {path}, on the classpath or on disk"
   :oci/sidecar-image-refused "Image {image} is a sidecar's, which runs next to a capsule and never holds a task"
   :oci/image-not-built       "Task image {image} is not present locally and its build from the bundled Dockerfile failed. Task images must be built locally (ensure-image!); they are never pulled from a registry."
   :oci/env-line-break        "Container env entries whose name is not a plain identifier or whose value has a line break cannot be passed safely: {names}"

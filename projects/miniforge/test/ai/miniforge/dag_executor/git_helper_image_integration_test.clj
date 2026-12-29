@@ -18,8 +18,8 @@
 (ns ai.miniforge.dag-executor.git-helper-image-integration-test
   "On a real Podman, the git helper launched from the image
    Dockerfile.git-helper builds (images.edn :git-helper): how it runs,
-   what the image holds, what is mounted in it, and that its git refuses a
-   crafted bundle. The mount check is exact outside /proc, /sys and /dev
+   what the image holds and its sidecar label, what is mounted in it,
+   and that its git refuses a crafted bundle. The mount check is exact outside /proc, /sys and /dev
    and only requires each other mount point to sit under one of them,
    since the points the runtime mounts and masks there vary by host
    (`kernel-mount-roots`). It runs only where Podman answers and the
@@ -31,6 +31,7 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.images :as images]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.git-helper :as git-helper]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.git-helper-settings :as helper-settings]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.image :as oci-img]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process :as oci-run]
    [ai.miniforge.dag-executor.result :as result]
    [clojure.string :as str]
@@ -128,6 +129,8 @@
           exec     (fn [& argv] (apply runtime "exec" (:container helper) argv))]
       (try
         (is (result/ok? launched) (pr-str (:error launched)))
+        (testing "given the built helper image → its inspect shows the sidecar label"
+          (is (= "git-helper" (:sidecar (oci-img/image-identity podman (images/image :git-helper))))))
         (when (result/ok? launched)
           (testing "given the running helper → uid 10001, no capability, a read-only root, no ipc, a private
                     pid namespace, no-new-privileges, no mount, and only its own network"

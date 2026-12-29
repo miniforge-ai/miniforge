@@ -144,7 +144,7 @@
                       #(result/and-then
                         (image/ensure-image! descriptor image-key)
                         (fn [_]
-                          (if-let [digest (image/resolve-image-digest! descriptor image-ref)]
+                          (if-let [digest (:digest (image/resolve-image! descriptor image-ref))]
                             (result/ok {:digest digest})
                             (result/err :git-helper/image-not-local
                                         (messages/t :oci/git-helper-image-not-local {:image image-ref})))))
