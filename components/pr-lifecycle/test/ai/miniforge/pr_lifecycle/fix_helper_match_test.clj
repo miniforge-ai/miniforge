@@ -110,11 +110,11 @@
                        ["filter.lfs.process" "!git-lfs filter-process"] ["credential.helper" "git-credential-osxkeychain"]
                        ["filter.x.clean" "git-lfs filter-process"] ["gpg.program" (str base "/repo/tools/gpg")]
                        ["credential.helper" nil] ["credential.helperx" ""]]]
-          (is (= :not-allowed (sut/verdict c rules/rules k v)) (pr-str [k v])))
+          (is (= {:reason :not-allowed} (sut/verdict c rules/rules k v)) (pr-str [k v])))
         (testing "given a credential entry with no prefix whose program is not git-credential-<name> → only its absolute forms, not its bare name"
           (let [r (assoc rules/rules :fix-helpers/entries
                          [{:keys ["credential\\.(.*\\.)?helper"] :program "gh" :prefix "" :args []}])]
-            (is (= :not-allowed (sut/verdict c r "credential.helper" "gh")))
+            (is (= {:reason :not-allowed} (sut/verdict c r "credential.helper" "gh")))
             (is (nil? (sut/verdict c r "credential.helper" (str base "/bin/gh"))))))
         (finally (fs/delete-tree base))))))
 
@@ -126,11 +126,29 @@
         (doseq [[c k v] [[(ctx base "off" "exec") "filter.lfs.process" "git-lfs filter-process"]
                          [(ctx base "bin" "off") "credential.helper" "osxkeychain"]
                          [(ctx base "repo/tools" "exec") "gpg.program" "gpg"]]]
-          (is (= :program-unresolved (sut/verdict c rules/rules k v)) (pr-str [k v])))
+          (is (= {:reason :program-unresolved} (sut/verdict c rules/rules k v)) (pr-str [k v])))
         (doseq [p [(at "off/plain") (at "repo/tools/gpg") (at "off")]
                 :let [r (with-manager-paths [p])]]
-          (is (= :program-unresolved (sut/verdict (ctx base "bin" "exec") r "credential.helper" p)) p))
-        (is (= :git-not-in-exec-path (sut/verdict (ctx base "bin" "nogit") rules/rules "credential.helper" "osxkeychain")))
+          (is (= {:reason :program-unresolved} (sut/verdict (ctx base "bin" "exec") r "credential.helper" p)) p))
+        (is (= {:reason :git-not-in-exec-path} (sut/verdict (ctx base "bin" "nogit") rules/rules "credential.helper" "osxkeychain")))
+        (finally (fs/delete-tree base))))))
+
+(deftest ^{:stratum 1} test-a-path-the-shell-would-not-read-as-written-is-refused
+  (testing "given a program found in a PATH directory, or an entry's :paths file, whose path holds $( ), a space, a ; or a % → refused as a path the check does not accept, naming the path; the bare name still accepted"
+    (let [base (layout!)]
+      (try
+        (doseq [dir ["bin$(x)" "bin x" "bin;x" "bin%fx"]
+                :let [f (str (io/file base dir "git-lfs"))
+                      m (str (io/file base dir "git-credential-manager"))
+                      c (ctx base dir "exec")]]
+          (doseq [x [f m]] (io/make-parents x) (spit x "") (.setExecutable (io/file x) true))
+          (is (nil? (sut/verdict c rules/rules "filter.lfs.process" "git-lfs filter-process")) dir)
+          (is (= {:reason :program-path-not-literal :path f}
+                 (sut/verdict c rules/rules "filter.lfs.process" (str f " filter-process")))
+              dir)
+          (is (= {:reason :program-path-not-literal :path m}
+                 (sut/verdict (ctx base "bin" "exec") (with-manager-paths [m]) "credential.helper" m))
+              dir))
         (finally (fs/delete-tree base))))))
 
 ;------------------------------------------------------------------------------ Rich Comment

@@ -38,9 +38,10 @@
 (def ^{:stratum 0} reason-messages
   "The message that says why a value was refused, by reason
    (`fix-helper-match/verdict`)."
-  {:not-allowed          :fix/helper-not-allowed
-   :program-unresolved   :fix/helper-program-unresolved
-   :git-not-in-exec-path :fix/helper-git-not-in-exec-path})
+  {:not-allowed              :fix/helper-not-allowed
+   :program-unresolved       :fix/helper-program-unresolved
+   :program-path-not-literal :fix/helper-program-path-not-literal
+   :git-not-in-exec-path     :fix/helper-git-not-in-exec-path})
 
 (defn ^{:stratum 0} parse-listing
   "The entries of `git config --show-scope --show-origin --list -z`
@@ -77,26 +78,28 @@
 (defn ^{:stratum 0} refusals
   "Each entry of `listing` (`parse-listing`) whose key `registry` and
    `rules` judge (`match/judged?`) and whose value they do not allow in
-   `ctx` (`match/verdict`), as {:key :scope :origin :reason}. Values are
+   `ctx` (`match/verdict`), as {:key :scope :origin :reason}, and :path
+   for a program found at a path the check does not accept. Values are
    left out."
   [ctx rules registry listing]
   (vec (for [{:keys [key value] :as e} listing
              :when (match/judged? rules registry key)
              :let [reason (match/verdict ctx rules key value)]
              :when reason]
-         (assoc (select-keys e [:key :scope :origin]) :reason reason))))
+         (merge (select-keys e [:key :scope :origin]) reason))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} refused-error
   "dag/err :fix-helper-refused for the worktree at `path`, naming each of
    `refused` (`refusals`) by key, scope and origin with why its value is
-   refused; `exec-path` is git's exec path."
+   refused, and the path a reason names; `exec-path` is git's exec path."
   [path exec-path refused]
-  (let [line (fn [{:keys [key scope origin reason]}]
+  (let [line (fn [{:keys [key scope origin reason] program-path :path}]
                (messages/system-t :fix/helper-refusal
                                   {:key key :scope scope :origin origin
-                                   :reason (messages/system-t (get reason-messages reason) {:exec-path exec-path})}))]
+                                   :reason (messages/system-t (get reason-messages reason)
+                                                              {:exec-path exec-path :program-path program-path})}))]
     (dag/err :fix-helper-refused
              (messages/system-t :fix/helper-refused {:path path :refusals (str/join "; " (map line refused))})
              {:refused refused})))

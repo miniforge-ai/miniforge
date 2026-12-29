@@ -168,6 +168,26 @@
         (is (str/includes? text s) s))
       (is (not (str/includes? text "less"))))))
 
+(deftest ^{:stratum 1} test-a-program-found-at-a-path-the-check-does-not-accept-is-named
+  (testing "given a judged value naming its program at a path with a space, where that program is found → a refusal naming the path, and a message saying it is found there"
+    (let [base (str (fs/create-temp-dir {:prefix "mf-fix-helpers-path-"}))
+          f (str (io/file base "bin x" "git-lfs"))]
+      (try
+        (fs/create-dirs (fs/path base "repo" ".git"))
+        (io/make-parents f)
+        (spit f "")
+        (.setExecutable (io/file f) true)
+        (let [c (helper-paths/context (str base "/repo") [(str base "/repo/.git")] {"PATH" (str base "/bin x")} base 40)
+              refused (sut/refusals c rules/rules dag/command-config-keys
+                                    [(entry "global" "file:/h/.gitconfig" "filter.lfs.process" (str f " filter-process"))])
+              text (get-in (sut/refused-error "/w" "/x/git-core" refused) [:error :message])]
+          (is (= [(assoc (refusal "filter.lfs.process" "global" "file:/h/.gitconfig" :program-path-not-literal) :path f)]
+                 refused))
+          (doseq [s [(str "is found, at " f) "a character the check does not accept"]]
+            (is (str/includes? text s) s))
+          (is (not (str/includes? text "is not found"))))
+        (finally (fs/delete-tree base))))))
+
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
   (clojure.test/run-tests)
