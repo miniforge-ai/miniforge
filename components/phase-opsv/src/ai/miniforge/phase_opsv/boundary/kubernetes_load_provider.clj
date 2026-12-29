@@ -37,7 +37,8 @@
   (anomaly/let-ok [_bounded (reporting/admit [runtime record])
                    _valid (when-not (valid-arguments? [runtime record dispatch]) (invalid))
                    excluded [:kubernetes/node-pool-label :kubernetes/max-resources]
-                   configured (settings/load-settings runtime native/Settings excluded read-defaults!)]
+                   defaults (read-defaults!)
+                   configured (settings/load-settings runtime native/Settings excluded defaults)]
     (let [input (binding/input record)]
       (if (and (valid-load? [(:limits input) (:runtime input)]) (binding/matches? configured record input))
         configured

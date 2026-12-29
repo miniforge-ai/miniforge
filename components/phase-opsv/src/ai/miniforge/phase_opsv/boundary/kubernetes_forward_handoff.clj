@@ -34,8 +34,11 @@
   (let [interrupted? (volatile! false)
         fatal (volatile! nil)
         permit! (partial dispatch/launch-if-current! runtime)
-        invoke! (partial native interrupted? permit! #(vreset! fatal %))
-        kind (assoc operation :native invoke! :unconfirmed! (partial unconfirmed! fatal))]
+        defer! #(vreset! fatal %)
+        kind (assoc operation
+                    :invoke (partial (:invoke operation) defer!)
+                    :native (partial native interrupted? permit! defer!)
+                    :unconfirmed! (partial unconfirmed! fatal))]
     (try+
       (let [result (account! kind runtime input fatal)]
         (if-let [error @fatal] (throw+ error) result))

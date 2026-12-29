@@ -72,18 +72,24 @@
     (is (= record (effect/read-record (:effects-directory runtime) (:effect/id record))))
     (is (= [:proposed :failed] (mapv :opsv/effect-state (forward/dispositions fixture))))))
 
-(defn- ^{:stratum 0} check-settlement! [submitted? refused? {:keys [host/runtime] :as fixture}]
-  (let [id (get-in fixture [:input :load :limits :effect/id])
+(def ^{:stratum 0 :private true} pod-launch
+  [phase/execute-kubernetes-load-creation! creation/posts [:input :load :limits :effect/id] :load/submission-refused])
+
+(def ^{:stratum 0 :private true} replica-launch
+  [phase/execute-kubernetes-replica-trial! trial/mutations [:request :effect/id] :replicas/submission-refused])
+
+(defn- ^{:stratum 0} check-settlement! [submitted? refused? [_ _ path reason] {:keys [host/runtime] :as fixture}]
+  (let [id (get-in fixture path)
         record (effect/read-record (:effects-directory runtime) id)
         outcome (if submitted? :unknown-outcome :failed)
         states (cond-> [:proposed :committing] (not refused?) (conj outcome))]
     (is (= (peek states) (:effect/state record)))
     (when (= :failed (peek states))
-      (is (= (msg/ts :load/submission-refused) (:effect/failure record))))
+      (is (= (msg/ts reason) (:effect/failure record))))
     (is (= states (mapv :opsv/effect-state (forward/dispositions fixture))))
     (is (some? (:grant/revoked-at (grant/current (:authority-directory runtime) (:effect/grant-id record)))))))
 
-(defn- ^{:stratum 0} confirmed! [execute! mutations path interruption fixture]
+(defn- ^{:stratum 0} confirmed! [[execute! mutations path] interruption fixture]
   (let [[suppressed current] (permit/submitted! execute! mutations (get-in fixture path) interruption fixture)]
     (is (= (if interruption [interruption] []) suppressed))
     (is (some? (:grant/revoked-at current)))))
@@ -105,34 +111,33 @@
                   http/observe! (if (= :observe stage) interrupt! http/observe!)]
       (faults/capture-interruption! (partial creation/execute fixture)))))
 
-(defn- ^{:stratum 0} launch-fault! [stage refusal fixture pending fatal starts]
-  (let [commit! effect/commit-current!]
-    (with-redefs [dispatch/launch-if-current! (if (= :before stage) (fn [& _] (throw fatal)) dispatch/launch-if-current!)
+(defn- ^{:stratum 0} launch-fault! [execute! stage refusal fixture pending fatal starts]
+  (let [commit! effect/commit-current!
+        first! (partial permit/fail-after! dispatch/invoke! fatal)]
+    (with-redefs [dispatch/invoke! (if (= :first stage) first! dispatch/invoke!)
+                  dispatch/launch-if-current! (if (= :before stage) (fn [& _] (throw fatal)) dispatch/launch-if-current!)
                   http/start! (partial permit/start-at! stage starts http/start!)
                   effect/commit-current! (if refusal (partial permit/refuse-settlement! refusal commit!) commit!)]
-      (permit/release-fault! phase/execute-kubernetes-load-creation! fixture pending fatal nil))))
+      (permit/release-fault! execute! fixture pending fatal nil))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} settlement! [stage refusal fixture]
+(defn- ^{:stratum 1} settlement! [[execute! mutations :as launch] stage refusal fixture]
   (let [fatal (AssertionError.)
         starts (atom 0)
         pending (java.util.concurrent.CompletableFuture.)
-        [[error interrupted?] calls] (launch-fault! stage refusal fixture pending fatal starts)
+        [[error interrupted?] calls] (launch-fault! execute! stage refusal fixture pending fatal starts)
         submitted? (= :submitted stage)
         errors (.getSuppressed fatal)]
     (is (identical? fatal error))
     (is (false? interrupted?))
-    (is (= (if (= :before stage) 0 1) @starts))
-    (is (= (if submitted? 1 0) (count (creation/posts calls))))
+    (is (= (if (#{:before :first} stage) 0 1) @starts))
+    (is (= (if submitted? 1 0) (count (mutations calls))))
     (is (= submitted? (.isCancelled pending)))
-    (check-settlement! submitted? refusal fixture)
+    (check-settlement! submitted? refusal launch fixture)
     (is (= (if refusal [{:effect/settlement-failure :unconfirmed}] []) (mapv ex-data errors)))
     (is (every? (comp nil? ex-cause) errors))
     (when refusal (is (= (msg/ts :effect/settlement-unconfirmed) (ex-message (first errors)))))))
-
-(def ^{:stratum 1} ^:private check-creation!
-  (partial confirmed! phase/execute-kubernetes-load-creation! creation/posts [:input :load :limits :effect/id]))
 
 (defn- ^{:stratum 1} failed-revocation! [mode audit fixture]
   (let [id (get-in fixture [:input :load :limits :effect/id])
@@ -192,7 +197,7 @@
         (creation/with-creatable (partial check-rejection! creation/execute creation/posts reason))))))
 
 (deftest ^{:stratum 1} test-fatal-release-after-replica-patch
-  (trial/with-executable (partial confirmed! phase/execute-kubernetes-replica-trial! trial/mutations [:request :effect/id] nil)))
+  (trial/with-executable (partial confirmed! replica-launch nil)))
 
 (defn- ^{:stratum 1} interrupted! [stage states posts {:keys [host/runtime] :as fixture}]
   (let [[[result calls] restored?] (capture-stage! stage fixture)
@@ -206,17 +211,19 @@
     (is (= states (mapv :opsv/effect-state (forward/dispositions fixture))))
     (is (some? (:grant/revoked-at (grant/current (:authority-directory runtime) (:effect/grant-id record)))))))
 
+(deftest ^{:stratum 1} test-fatal-release-escapes-after-disposal-audit-and-revocation
+  (creation/with-creatable (partial confirmed! pod-launch nil)))
+
+(deftest ^{:stratum 1} test-interrupted-audit-cannot-mask-fatal-release
+  (creation/with-creatable (partial confirmed! pod-launch (InterruptedException.))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-permit-errors-preserve-only-confirmed-settlement
-  (doseq [stage [:before :nil-start :submitted] refusal [nil :return :throw]]
-    (creation/with-creatable (partial settlement! stage refusal))))
-
-(deftest ^{:stratum 2} test-fatal-release-escapes-after-disposal-audit-and-revocation
-  (creation/with-creatable (partial check-creation! nil)))
-
-(deftest ^{:stratum 2} test-interrupted-audit-cannot-mask-fatal-release
-  (creation/with-creatable (partial check-creation! (InterruptedException.))))
+  (doseq [refusal [nil :return :throw]]
+    (trial/with-executable (partial settlement! replica-launch :first refusal))
+    (doseq [stage [:first :before :nil-start :submitted]]
+      (creation/with-creatable (partial settlement! pod-launch stage refusal)))))
 
 (deftest ^{:stratum 2} test-returned-revocation-failure-survives-fatal-release-without-provider-data
   (doseq [mode [:return :retry-throw :retry-return :retry-success] audit [nil :return]]

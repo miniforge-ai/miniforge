@@ -17,21 +17,16 @@
 
 (def ^{:stratum 0} ^:private maximum-port 65535)
 
+(defn ^{:stratum 0} defaults! []
+  (try+ (config/load-config-resource "config/phase-opsv/kubernetes.edn")
+        (catch Object _ (cleanup/after-failure! (:throwable &throw-context) (constantly nil)))))
+
 (defn- ^{:stratum 0} invalid []
   (anomaly/anomaly :invalid-input (msg/ts :kubernetes/invalid-settings) {}))
 
 (defn- ^{:stratum 0} canonical-endpoint [url]
   (let [scheme (.getScheme (URI. url))]
     (str "https" (subs url (count scheme)))))
-
-(defn ^{:stratum 0} defaults! []
-  (try+ (config/load-config-resource "config/phase-opsv/kubernetes.edn")
-        (catch Object _ (cleanup/after-failure! (:throwable &throw-context) (constantly nil)))))
-
-(defn- ^{:stratum 0} failed! [failure fallback]
-  (if (cleanup/fatal-cause failure)
-    (cleanup/after-failure! failure (constantly nil))
-    (fallback)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -44,24 +39,29 @@
          (#{"" "/"} (.getRawPath uri))
          (nil? (.getRawUserInfo uri)) (nil? (.getRawQuery uri)) (nil? (.getRawFragment uri)))))
 
-(defn ^{:stratum 1} safe-defaults []
-  (try+ (defaults!)
-        (catch Object _ (failed! (:throwable &throw-context) invalid))))
+(defn- ^{:stratum 1} failed! [failure]
+  (if (cleanup/fatal-cause failure)
+    (cleanup/after-failure! failure (constantly nil))
+    (invalid)))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} safe-defaults []
+  (try+ (defaults!)
+        (catch Object _ (failed! (:throwable &throw-context)))))
 
 (defn ^{:stratum 2} load-settings
   ([overrides] (load-settings overrides schema/Settings []))
   ([overrides settings-schema excluded-defaults]
-   (load-settings overrides settings-schema excluded-defaults safe-defaults))
-  ([overrides settings-schema excluded-defaults read-defaults!]
-   (anomaly/let-ok [defaults (read-defaults!)]
-     (try+
-       (let [settings (merge (apply dissoc defaults excluded-defaults) overrides)]
-         (if (and (map? overrides) (m/validate settings-schema settings)
-                  (endpoint? (:kubernetes/base-url settings)))
-           (update settings :kubernetes/base-url canonical-endpoint)
-           (invalid)))
-       (catch Object _ (failed! (:throwable &throw-context) invalid))))))
+   (try+ (load-settings overrides settings-schema excluded-defaults (defaults!))
+         (catch Object _ (failed! (:throwable &throw-context)))))
+  ([overrides settings-schema excluded-defaults defaults]
+   (try+
+     (let [settings (merge (apply dissoc defaults excluded-defaults) overrides)]
+       (if (and (map? overrides) (m/validate settings-schema settings)
+                (endpoint? (:kubernetes/base-url settings)))
+         (update settings :kubernetes/base-url canonical-endpoint)
+         (invalid)))
+     (catch Object _ (failed! (:throwable &throw-context))))))
 
 (comment ::credential-safe-kubernetes-target)
