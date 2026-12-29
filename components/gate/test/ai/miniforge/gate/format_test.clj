@@ -21,7 +21,7 @@
   (:require
    [ai.miniforge.gate.git-fixtures :as git-fixture
     :refer [attempt contents failing-find-env hard-linked-path linked-attempt linked-paths old-text outside-text
-            undecodable-attempt worktree-ctx]]
+            undecodable-attempt undecodable-names? worktree-ctx]]
    [ai.miniforge.gate.interface :as gate]
    [ai.miniforge.gate.lint.command :as command]
    [clojure.java.shell :as shell]
@@ -164,13 +164,18 @@
 
 (deftest ^{:stratum 2} test-a-formatter-is-given-no-path-text-cannot-name
   (doseq [[where ctx-of] [["on the host" worktree-ctx] ["in the capsule" git-fixture/capsule-ctx]]]
-    (let [[dir base] (undecodable-attempt (config-edn rewrite))]
-      (testing (str "given a changed src/<0xff>.clj beside an unchanged src/<U+FFFD>.clj, " where
-                    " → neither is rewritten, and the changed one denies as misnamed")
-        (is (= [false [[:format-misnamed ["src/\uFFFD.clj"]]]]
-               ((juxt :passed? #(mapv (juxt :type :files) (:errors %))) (check dir base (ctx-of dir)))))
-        (is (= "(ns kept)\n" (contents dir "src/\uFFFD.clj")))
-        (is (= "(ns odd)\n" (:out (shell/sh "sh" "-c" "cat \"src/$(printf '\\377').clj\"" :dir (str dir)))))))))
+    (let [[dir base] (undecodable-attempt (config-edn rewrite))
+          result     (check dir base (ctx-of dir))]
+      (testing (str "given an unchanged src/<U+FFFD>.clj, " where " → it is not rewritten")
+        (is (= "(ns kept)\n" (contents dir "src/\uFFFD.clj"))))
+      (when undecodable-names?
+        (testing (str "given a changed src/<0xff>.clj beside an unchanged src/<U+FFFD>.clj, " where
+                      " → the changed one is not rewritten, and denies as misnamed")
+          (is (= [false [[:format-misnamed ["src/\uFFFD.clj"]]]]
+                 ((juxt :passed? #(mapv (juxt :type :files) (:errors %))) result)))
+          (is (= "(ns odd)\n" (:out (shell/sh "sh" "-c" "cat \"src/$(printf '\\377').clj\"" :dir (str dir)))))))))
+  (when-not undecodable-names?
+    (println "SKIP test-a-formatter-is-given-no-path-text-cannot-name: the file system refuses a name that is not UTF-8")))
 
 (deftest ^{:stratum 2} test-a-link-check-that-fails-denies
   (let [[dir base] (attempt (config-edn rewrite))

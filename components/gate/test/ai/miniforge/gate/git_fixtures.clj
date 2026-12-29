@@ -174,6 +174,12 @@
     (.setExecutable find true)
     (assoc (into {} (System/getenv)) "PATH" (str bin ":" (System/getenv "PATH")))))
 
+(def ^{:stratum 0} undecodable-names?
+  "True where the file system takes a name that is not UTF-8, as Linux's
+   do. macOS refuses one, so `undecodable-attempt` makes no such file
+   there."
+  (= "Linux" (System/getProperty "os.name")))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} git-failed
@@ -236,7 +242,7 @@
 (defn ^{:stratum 1} undecodable-attempt
   "A repo whose base commit holds CONFIG and src/<U+FFFD>.clj, with a
    file beside it, untracked, named src/<byte 0xff>.clj, which no UTF-8
-   text can name: [dir base]."
+   text can name, where `undecodable-names?`: [dir base]."
   [config]
   (let [dir  (temp-git-repo {".miniforge/config.edn" config "src/\uFFFD.clj" "(ns kept)\n"})
         base (head-of dir)]

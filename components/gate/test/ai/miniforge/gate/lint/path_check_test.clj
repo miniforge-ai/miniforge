@@ -21,7 +21,7 @@
    capsule, and what it says about those it leaves out."
   (:require [ai.miniforge.gate.git-fixtures :as git-fixture
              :refer [attempt contents hard-linked-path linked-attempt linked-paths old-text outside-text
-                     undecodable-attempt worktree-ctx]]
+                     undecodable-attempt undecodable-names? worktree-ctx]]
             [ai.miniforge.gate.git-change :as git-change]
             [ai.miniforge.gate.interface :as gate]
             [ai.miniforge.gate.lint.path-check :as path-check]
@@ -137,14 +137,19 @@
 (deftest ^{:stratum 1} test-a-linter-is-given-no-path-text-cannot-name
   (doseq [[where ctx-of] places
           scope          [:changed-files :repository]]
-    (let [[dir base] (undecodable-attempt (config-edn rewrite scope))]
-      (testing (str "given a changed src/<0xff>.clj beside an unchanged src/<U+FFFD>.clj, " where
-                    ", for a " (name scope) " linter → neither is rewritten, and the changed one denies as "
-                    "misnamed unless the linter reads the whole repository")
-        (is (= (if (= :repository scope) [true nil] [false ["src/\uFFFD.clj"]])
-               ((juxt :passed? (comp :files #(entry % :errors :lint-misnamed))) (check base (ctx-of dir)))))
-        (is (= "(ns kept)\n" (contents dir "src/\uFFFD.clj")))
-        (is (= "(ns odd)\n" (:out (shell/sh "sh" "-c" "cat \"src/$(printf '\\377').clj\"" :dir (str dir)))))))))
+    (let [[dir base] (undecodable-attempt (config-edn rewrite scope))
+          result     (check base (ctx-of dir))]
+      (testing (str "given an unchanged src/<U+FFFD>.clj, " where ", for a " (name scope) " linter → it is not rewritten")
+        (is (= "(ns kept)\n" (contents dir "src/\uFFFD.clj"))))
+      (when undecodable-names?
+        (testing (str "given a changed src/<0xff>.clj beside an unchanged src/<U+FFFD>.clj, " where
+                      ", for a " (name scope) " linter → the changed one is not rewritten, and denies as "
+                      "misnamed unless the linter reads the whole repository")
+          (is (= (if (= :repository scope) [true nil] [false ["src/\uFFFD.clj"]])
+                 ((juxt :passed? (comp :files #(entry % :errors :lint-misnamed))) result)))
+          (is (= "(ns odd)\n" (:out (shell/sh "sh" "-c" "cat \"src/$(printf '\\377').clj\"" :dir (str dir)))))))))
+  (when-not undecodable-names?
+    (println "SKIP test-a-linter-is-given-no-path-text-cannot-name: the file system refuses a name that is not UTF-8")))
 
 (deftest ^{:stratum 1} test-a-link-check-that-fails-denies
   (let [[dir base] (attempt (config-edn rewrite :changed-files))
