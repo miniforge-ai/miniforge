@@ -172,7 +172,7 @@
 
       ;; Test repair method
       (let [violations [{:code :debug-println
-                        :message "Debug println found"}]
+                         :message "Debug println found"}]
             result (gate-proto/repair lint-gate invalid-artifact violations {})]
         (is (some? result)
             "Gate repair must return result")

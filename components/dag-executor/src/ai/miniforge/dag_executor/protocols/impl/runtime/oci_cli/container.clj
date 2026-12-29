@@ -199,9 +199,9 @@
         write-cmd (str (or mkdir-cmd "")
                        "cat > " (shell-quote remote-path))
         result (run-runtime-process-timed default-copy-timeout-ms
-                                         descriptor
-                                         ["exec" "-i" container-id "sh" "-c" write-cmd]
-                                         :stdin-bytes (java.nio.file.Files/readAllBytes (.toPath source)))]
+                                          descriptor
+                                          ["exec" "-i" container-id "sh" "-c" write-cmd]
+                                          :stdin-bytes (java.nio.file.Files/readAllBytes (.toPath source)))]
     (if (zero? (:exit result))
       (result/ok {:copied-bytes (.length source)})
       (result/err :copy-failed (:err result)))))
@@ -210,9 +210,9 @@
   "Copy files from container to host."
   [descriptor container-id remote-path local-path]
   (let [result (run-runtime-process-timed default-copy-timeout-ms
-                                         descriptor
-                                         ["exec" container-id "sh" "-c"
-                                          (str "cat " (shell-quote remote-path))])
+                                          descriptor
+                                          ["exec" container-id "sh" "-c"
+                                           (str "cat " (shell-quote remote-path))])
         dest (clojure.java.io/file local-path)]
     (if (zero? (:exit result))
       (do

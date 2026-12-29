@@ -48,7 +48,7 @@
     (let [{:keys [machine-snapshot phase-results]} (checkpoints/load-checkpoint-data (:execution/id failed) opts)
           restored (context/restore-context (definition) {} machine-snapshot phase-results opts)
           rewound (context/restore-context (definition) {} machine-snapshot phase-results
-                                            (assoc opts :resume-reset-terminal? true))
+                                           (assoc opts :resume-reset-terminal? true))
           expected {:workflow/failure-phase :implement :failure/class :failure.class/timeout
                     :workflow/failure-reason "Socket stalled"}]
       (is (= :failed (:execution/status failed) (:execution/status restored)))

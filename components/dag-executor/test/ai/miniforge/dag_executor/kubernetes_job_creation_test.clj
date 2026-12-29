@@ -81,7 +81,7 @@
 
 (defn- ^{:stratum 0} invalid-setting [options]
   (get-in (executor/acquire-environment!
-            (kubernetes/create-kubernetes-executor options) (random-uuid) {})
+           (kubernetes/create-kubernetes-executor options) (random-uuid) {})
           [:error :data :config/key]))
 
 (defn- ^{:stratum 0} expected-readiness [expected _ _ _ effective]

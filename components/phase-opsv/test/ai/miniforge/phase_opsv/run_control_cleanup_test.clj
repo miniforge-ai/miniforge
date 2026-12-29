@@ -52,7 +52,7 @@
         second-id (random-uuid)
         failures (atom #{second-id})
         run (opsv/register-run-control! supervisor (random-uuid) "/tmp/not-used"
-              (partial acknowledge-abort aborts))
+                                        (partial acknowledge-abort aborts))
         revoke (partial revoke-counted revocations failures)]
     (doseq [id [first-id second-id]]
       (control/track-grant! (:control run) {:grant/id id} fixtures/now))
@@ -70,7 +70,7 @@
         entered (promise)
         release (promise)
         run (opsv/register-run-control! supervisor (random-uuid) "/tmp/not-used"
-              (partial blocked-abort calls entered release))
+                                        (partial blocked-abort calls entered release))
         stopping (future (opsv/stop-supervised-runs! supervisor fixtures/now))]
     (try
       (is (= true (deref entered 2000 :timeout)))

@@ -39,12 +39,12 @@
    without POSIX permissions."
   [path]
   (try+
-   (let [held (Files/getPosixFilePermissions (.toPath (io/file path)) (make-array LinkOption 0))
-         owner #{PosixFilePermission/OWNER_READ PosixFilePermission/OWNER_WRITE PosixFilePermission/OWNER_EXECUTE}]
-     (vec (sort (map str (remove owner held)))))
-   (catch Error _ (throw+))
-   (catch Object _
-     (refusal/refusal :invalid-input :anomalies.caller-identity/unreadable-directory {:path (str path)}))))
+    (let [held (Files/getPosixFilePermissions (.toPath (io/file path)) (make-array LinkOption 0))
+          owner #{PosixFilePermission/OWNER_READ PosixFilePermission/OWNER_WRITE PosixFilePermission/OWNER_EXECUTE}]
+      (vec (sort (map str (remove owner held)))))
+    (catch Error _ (throw+))
+    (catch Object _
+      (refusal/refusal :invalid-input :anomalies.caller-identity/unreadable-directory {:path (str path)}))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

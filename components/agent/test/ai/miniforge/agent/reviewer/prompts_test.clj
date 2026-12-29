@@ -46,8 +46,8 @@
 (deftest ^{:stratum 0} format-artifact-for-review-test
   (testing "CodeArtifact with :code/files renders each file as a markdown block"
     (let [out (reviewer-prompts/format-artifact-for-review
-                {:code/files [{:path "src/a.clj" :content "(def x 1)" :action :create}
-                              {:path "src/b.clj" :content "(def y 2)" :action :modify}]})]
+               {:code/files [{:path "src/a.clj" :content "(def x 1)" :action :create}
+                             {:path "src/b.clj" :content "(def y 2)" :action :modify}]})]
       (is (re-find #"### src/a\.clj \(create\)" out))
       (is (re-find #"### src/b\.clj \(modify\)" out))
       (is (re-find #"\(def x 1\)" out))
@@ -55,12 +55,12 @@
 
   (testing "missing :action defaults to :unknown"
     (let [out (reviewer-prompts/format-artifact-for-review
-                {:code/files [{:path "p" :content "c"}]})]
+               {:code/files [{:path "p" :content "c"}]})]
       (is (re-find #"\(unknown\)" out))))
 
   (testing "a CodeArtifact that changed no files shows implement's summary and asks for the task to be checked"
     (let [out (reviewer-prompts/format-artifact-for-review
-                {:code/files [] :code/summary "parse-diff already handles renames"})]
+               {:code/files [] :code/summary "parse-diff already handles renames"})]
       (is (str/includes? out "No files changed."))
       (is (str/includes? out "parse-diff already handles renames"))
       (is (str/includes? out "find the code that meets it and the test that covers it"))
@@ -80,8 +80,8 @@
 (deftest ^{:stratum 0} format-artifact-manifest-test
   (testing "CodeArtifact renders each file as path + action + size, omitting the body"
     (let [out (reviewer-prompts/format-artifact-manifest
-                {:code/files [{:path "src/a.clj" :content "(def x 1)" :action :create}
-                              {:path "src/b.clj" :content "(def y 2)" :action :modify}]})]
+               {:code/files [{:path "src/a.clj" :content "(def x 1)" :action :create}
+                             {:path "src/b.clj" :content "(def y 2)" :action :modify}]})]
       (is (re-find #"src/a\.clj \(create\) \(9 chars\)" out))
       (is (re-find #"src/b\.clj \(modify\) \(9 chars\)" out))
       ;; the inlined body is gone — only the manifest line remains
@@ -93,7 +93,7 @@
   (testing "missing :action defaults to :unknown"
     (is (re-find #"\(unknown\)"
                  (reviewer-prompts/format-artifact-manifest
-                   {:code/files [{:path "p" :content "c"}]}))))
+                  {:code/files [{:path "p" :content "c"}]}))))
 
   (testing "a CodeArtifact that changed no files has nothing to shed → the no-change text"
     (is (str/includes? (reviewer-prompts/format-artifact-manifest {:code/files []})
@@ -122,7 +122,7 @@
 
     (testing "manifest arity sheds the body but keeps the path + context_read hint"
       (let [prompt (reviewer-prompts/build-review-prompt
-                     input reviewer-prompts/format-artifact-manifest)]
+                    input reviewer-prompts/format-artifact-manifest)]
         (is (re-find #"## Code to Review" prompt))
         (is (re-find #"src/a\.clj" prompt))
         (is (re-find #"context_read" prompt))
@@ -132,10 +132,10 @@
 (deftest ^{:stratum 0} build-review-prompt-renders-scope-section-test
   (testing "Scope section appears with bulleted paths when scope is resolved"
     (let [prompt (reviewer-prompts/build-review-prompt
-                   {:task/title "Test"
-                    :task/intent {:type :refactor
-                                  :scope ["components/foo/src" "components/bar/src"]}
-                    :task/artifact {:code/files []}})]
+                  {:task/title "Test"
+                   :task/intent {:type :refactor
+                                 :scope ["components/foo/src" "components/bar/src"]}
+                   :task/artifact {:code/files []}})]
       (is (re-find #"## Scope" prompt))
       (is (re-find #"- components/foo/src" prompt))
       (is (re-find #"- components/bar/src" prompt))
@@ -147,12 +147,12 @@
     ;; a reviewer reported planned files it could not see as missing, and the
     ;; implementer edited them only so they would appear in the review.
     (let [prompt (reviewer-prompts/build-review-prompt
-                   {:task/title "Test"
-                    :task/intent {:type :refactor
-                                  :scope ["components/foo/src"]}
-                    :task/artifact {:code/files [{:path "components/foo/src/a.clj"
-                                                  :content "(def x 1)"
-                                                  :action :modify}]}})]
+                  {:task/title "Test"
+                   :task/intent {:type :refactor
+                                 :scope ["components/foo/src"]}
+                   :task/artifact {:code/files [{:path "components/foo/src/a.clj"
+                                                 :content "(def x 1)"
+                                                 :action :modify}]}})]
       (is (re-find #"left unchanged" prompt))
       (is (re-find #"context_read" prompt)
           "the full-body prompt must name the read tool, not only the shed manifest")
@@ -162,18 +162,18 @@
     ;; PR #1039: missing scope is a programmer error, not a quiet fallback.
     (is (thrown? IllegalArgumentException
                  (reviewer-prompts/build-review-prompt
-                   {:task/title "Test"
-                    :task/intent "free-form prose"
-                    :task/artifact {:code/files []}})))))
+                  {:task/title "Test"
+                   :task/intent "free-form prose"
+                   :task/artifact {:code/files []}})))))
 
 (deftest ^{:stratum 0} build-review-prompt-omits-empty-sections-test
   (let [prompt (reviewer-prompts/build-review-prompt
-                 {:task/title ""
-                  :task/description ""
-                  :task/intent ""
-                  :task/constraints ""
-                  :task/scope ["src"]
-                  :task/artifact {:code/files []}})]
+                {:task/title ""
+                 :task/description ""
+                 :task/intent ""
+                 :task/constraints ""
+                 :task/scope ["src"]
+                 :task/artifact {:code/files []}})]
     (testing "blank title / description / intent / constraints don't emit their sections"
       (is (not (re-find #"## Task:"        prompt)))
       (is (not (re-find #"## Description"  prompt)))
@@ -188,12 +188,12 @@
     ;; a whitespace-only title because non-empty strings are truthy under
     ;; `seq`. All four optional sections now use str/blank? for parity.
     (let [prompt (reviewer-prompts/build-review-prompt
-                   {:task/title "   "
-                    :task/description "\t\n  "
-                    :task/intent "   "
-                    :task/constraints "  \n"
-                    :task/scope ["src"]
-                    :task/artifact {:code/files []}})]
+                  {:task/title "   "
+                   :task/description "\t\n  "
+                   :task/intent "   "
+                   :task/constraints "  \n"
+                   :task/scope ["src"]
+                   :task/artifact {:code/files []}})]
       (is (not (re-find #"## Task:"       prompt)))
       (is (not (re-find #"## Description" prompt)))
       (is (not (re-find #"## Intent"      prompt)))
@@ -201,20 +201,20 @@
 
 (deftest ^{:stratum 0} build-review-prompt-includes-tests-section-test
   (let [prompt (reviewer-prompts/build-review-prompt
-                 {:task/title "T"
-                  :task/scope ["src"]
-                  :task/artifact {:code/files []}
-                  :task/tests "all 12 tests passed"})]
+                {:task/title "T"
+                 :task/scope ["src"]
+                 :task/artifact {:code/files []}
+                 :task/tests "all 12 tests passed"})]
     (is (re-find #"## Test Results" prompt))
     (is (re-find #"all 12 tests passed" prompt))))
 
 (deftest ^{:stratum 0} build-review-prompt-renders-codex-landings-before-code
   (let [prompt (reviewer-prompts/build-review-prompt
-                 {:task/title "t"
-                  :task/description "d"
-                  :task/scope ["src"]
-                  :task/artifact {:code/files []}
-                  :task/codex-landings "situation: quality-signal-might-be-lying\ncoverage: 4 landings"})]
+                {:task/title "t"
+                 :task/description "d"
+                 :task/scope ["src"]
+                 :task/artifact {:code/files []}
+                 :task/codex-landings "situation: quality-signal-might-be-lying\ncoverage: 4 landings"})]
     (is (re-find #"## Codex — worth attending to before you review" prompt))
     (is (re-find #"quality-signal-might-be-lying" prompt))
     (is (< (.indexOf ^String prompt "## Codex")
@@ -223,19 +223,19 @@
 
 (deftest ^{:stratum 0} build-review-prompt-omits-codex-section-when-absent
   (let [prompt (reviewer-prompts/build-review-prompt
-                 {:task/title "t"
-                  :task/description "d"
-                  :task/scope ["src"]
-                  :task/artifact {:code/files []}})]
+                {:task/title "t"
+                 :task/description "d"
+                 :task/scope ["src"]
+                 :task/artifact {:code/files []}})]
     (is (not (re-find #"## Codex" prompt)))))
 
 (deftest ^{:stratum 0} build-review-prompt-renders-acceptance-criteria-before-code
   (let [prompt-with (fn [criteria]
                       (reviewer-prompts/build-review-prompt
-                        {:task/title "t"
-                         :task/scope ["src"]
-                         :task/artifact {:code/files []}
-                         :task/acceptance-criteria criteria}))]
+                       {:task/title "t"
+                        :task/scope ["src"]
+                        :task/artifact {:code/files []}
+                        :task/acceptance-criteria criteria}))]
     (testing "given criteria → one bullet each, a later line indented, before the code"
       (let [prompt (prompt-with ["The gate passes" "A new test\ncovers `a<b`"])]
         (is (str/includes? prompt "## Acceptance Criteria"))
@@ -254,15 +254,15 @@
 (deftest ^{:stratum 0} build-review-prompt-renders-gate-warnings-before-code
   (let [prompt-with (fn [gate-warnings]
                       (reviewer-prompts/build-review-prompt
-                        {:task/title "t"
-                         :task/scope ["src"]
-                         :task/artifact {:code/files []}
-                         :task/gate-warnings gate-warnings}))]
+                       {:task/title "t"
+                        :task/scope ["src"]
+                        :task/artifact {:code/files []}
+                        :task/gate-warnings gate-warnings}))]
     (testing "given implement's gate warnings → each renders under its gate, before the code"
       (let [prompt (prompt-with
-                     [{:gate :stale-references
-                       :warnings [{:type :stale-reference :message "`:a/key` is still read by src/b.clj"}]}
-                      {:gate :lint :warnings [{:message "unused binding x"}]}])]
+                    [{:gate :stale-references
+                      :warnings [{:type :stale-reference :message "`:a/key` is still read by src/b.clj"}]}
+                     {:gate :lint :warnings [{:message "unused binding x"}]}])]
         (is (str/includes? prompt "## Gate Warnings"))
         (is (str/includes? prompt "- [stale-references] `:a/key` is still read by src/b.clj"))
         (is (str/includes? prompt "- [lint] unused binding x"))
@@ -271,10 +271,10 @@
     (testing "given a warning whose message is the bare word → its files and
               matching lines still render, as in the implementer's prompt"
       (let [prompt (prompt-with
-                     [{:gate :stale-references
-                       :warnings [{:message "stale"
-                                   :files ["src/b.clj"]
-                                   :hits [{:file "src/b.clj" :line 3 :text "(:a/key m)"}]}]}])]
+                    [{:gate :stale-references
+                      :warnings [{:message "stale"
+                                  :files ["src/b.clj"]
+                                  :hits [{:file "src/b.clj" :line 3 :text "(:a/key m)"}]}]}])]
         (is (str/includes? prompt "- [stale-references] stale"))
         (is (str/includes? prompt "src/b.clj:3: (:a/key m)"))))
     (testing "given a warning from a result with no gate → it renders as unknown"
@@ -287,10 +287,10 @@
   (let [diff        "@@ -1 +1 @@\n-(def x 1)\n+(def x 2)"
         prompt-with (fn [base-diff]
                       (reviewer-prompts/build-review-prompt
-                        (cond-> {:task/title "t"
-                                 :task/scope ["src"]
-                                 :task/artifact {:code/files []}}
-                          base-diff (assoc :task/base-diff base-diff))))]
+                       (cond-> {:task/title "t"
+                                :task/scope ["src"]
+                                :task/artifact {:code/files []}}
+                         base-diff (assoc :task/base-diff base-diff))))]
     (testing "given the change's diff against its base → it renders, before the code"
       (let [prompt (prompt-with diff)]
         (is (str/includes? prompt "## Changes from Base"))

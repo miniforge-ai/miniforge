@@ -41,7 +41,7 @@
   (let [stale (assoc (context) :execution/report-progress! identity)]
     (doseq [owned [{} {:plan :legacy-handle}]]
       (is (not (contains? (heartbeats/phase-context (atom owned) stale :plan)
-                         :execution/report-progress!))))))
+                          :execution/report-progress!))))))
 
 (deftest ^{:stratum 1} callback-context-captures-owned-handle-without-changing-observer-result
   (let [owned (handle :owned)
@@ -58,7 +58,7 @@
         ((:execution/report-progress! active) :samples 1)
         (is (= [[owned :samples 1]] @calls))
         (is (not (contains? (checkpoints/build-machine-snapshot active)
-                           :execution/report-progress!))))
+                            :execution/report-progress!))))
       ((:stop-phase-heartbeats! wrapped)))))
 
 (comment ::activation-captured-progress)

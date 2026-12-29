@@ -180,7 +180,7 @@
     (is (= generic (attempted reporting/protect generic)))
     (is (= generic (:reporting/value (attempted native/classify generic))))
     (doseq [input [frame {:ordinary (sorted-map "nested" frame)}
-                  (fixtures/comparator-sensitive-frame "opaque-native-value")]]
+                   (fixtures/comparator-sensitive-frame "opaque-native-value")]]
       (let [protected (attempted reporting/protect input)]
         (is (map? protected))
         (is (not (anomaly/anomaly? protected)))

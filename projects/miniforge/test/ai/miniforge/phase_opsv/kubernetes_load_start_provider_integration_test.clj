@@ -35,7 +35,7 @@
 
 (defn- ^{:stratum 0} check-current-approval [fixture]
   (let [changed (assoc-in fixture [:recovery/runtime :context :execution/opts
-                                  :opsv/recovery-plan-admission :recovery/approved-plan-hashes] #{})
+                                   :opsv/recovery-plan-admission :recovery/approved-plan-hashes] #{})
         [result calls] (fixtures/execute changed)]
     (is (not= :succeeded (:effect/state result)))
     (is (empty? calls))))
@@ -84,11 +84,11 @@
 
 (deftest ^{:stratum 1} live-worker-spec-identity-and-revision-are-reconstructed-before-dispatch-test
   (doseq [[path value] [[["metadata" "uid"] "foreign-worker"]
-                       [["metadata" "resourceVersion"] "changed-before-dispatch"]
-                       [["metadata" "labels" "access"] "unrequested-network-policy"]
-                       [["spec" "activeDeadlineSeconds"] 999]
-                       [["spec" "schedulingGates"] []]
-                       [["spec" "containers" 0 "env"] [{"name" "HTTP_PROXY"
+                        [["metadata" "resourceVersion"] "changed-before-dispatch"]
+                        [["metadata" "labels" "access"] "unrequested-network-policy"]
+                        [["spec" "activeDeadlineSeconds"] 999]
+                        [["spec" "schedulingGates"] []]
+                        [["spec" "containers" 0 "env"] [{"name" "HTTP_PROXY"
                                                          "value" "https://foreign.invalid"}]]]]
     (fixtures/with-proposed (partial check-live-change path value))))
 

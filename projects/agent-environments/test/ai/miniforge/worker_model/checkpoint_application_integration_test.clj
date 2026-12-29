@@ -69,7 +69,7 @@
             current? (atom true)
             authorize! (:authorize! options)
             revoked (assoc options :authorize! (fn [request] (when @current? (authorize! request)))
-                                   :assert! (fn [material] (reset! current? false) (fx/assert-material! material)))
+                           :assert! (fn [material] (reset! current? false) (fx/assert-material! material)))
             application (app/open! environment options)]
         (is (anomaly/anomaly? ((:decide! (app/open! environment revoked)) correct)))
         (is (nil? ((:read-checkpoint-proof! application) correct)))
@@ -77,11 +77,11 @@
               lost? (atom false)
               outage (anomaly/anomaly :unavailable "fixture receipt publication unavailable" {})
               failure (with-redefs [durability/publish-bytes! (fn [tmp bytes place!]
-                                                              (cond
-                                                                @lost? outage
-                                                                (str/includes? (String. ^bytes bytes "UTF-8") ":publication/committed-revision")
-                                                                (do (reset! lost? true) outage)
-                                                                :else (original tmp bytes place!)))]
+                                                                (cond
+                                                                  @lost? outage
+                                                                  (str/includes? (String. ^bytes bytes "UTF-8") ":publication/committed-revision")
+                                                                  (do (reset! lost? true) outage)
+                                                                  :else (original tmp bytes place!)))]
                         ((:decide! application) correct))
               peer (app/open! (fx/environment root) options)]
           (is @lost?)
@@ -127,9 +127,9 @@
             publications (atom 0) allowed? (atom true)
             application (app/open! environment (assoc options :authorize! (fn [request] (when @allowed? (authorize! request)))))]
         (with-redefs [artifact/publish! (fn [target record]
-                                         (let [answer (publish! target record)]
-                                           (when (= 2 (swap! publications inc)) (reset! allowed? false))
-                                           answer))]
+                                          (let [answer (publish! target record)]
+                                            (when (= 2 (swap! publications inc)) (reset! allowed? false))
+                                            answer))]
           (is (anomaly/anomaly? ((:decide! application) correct))))
         (is (= 2 @publications))
         (is (nil? ((:read-checkpoint-proof! application) correct)))

@@ -17,7 +17,7 @@
 (defn ^{:stratum 0} fence! [runtime input]
   (when (and (control/run? (:control runtime))
              (control/bound-to? (:control runtime) (get-in input [:recovery/input :load :declaration :workflow/id])
-                               (:authority-directory runtime) (:fence runtime)))
+                                (:authority-directory runtime) (:fence runtime)))
     (state/close-forward! (state/record (:control runtime)))))
 
 (defn- ^{:stratum 0} revoke! [runtime issued now]
@@ -35,10 +35,10 @@
 
 (defn ^{:stratum 2} complete! [runtime input issued now operation]
   (try+ (finish! runtime input issued now (operation))
-    (catch Object _
-      (fence! runtime input)
-      (cleanup/after-failure! (:throwable &throw-context) (partial revoke! runtime issued now)))
-    (finally (delivery/finish! (:control runtime) (:grant/id issued) now))))
+        (catch Object _
+          (fence! runtime input)
+          (cleanup/after-failure! (:throwable &throw-context) (partial revoke! runtime issued now)))
+        (finally (delivery/finish! (:control runtime) (:grant/id issued) now))))
 
 (comment
   (fence! {} {}))

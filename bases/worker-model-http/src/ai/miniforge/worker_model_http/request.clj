@@ -45,7 +45,7 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} supported? [profile {:strs [model stream input instructions tools tool_choice
-                                                parallel_tool_calls reasoning store include] :as body}]
+                                                 parallel_tool_calls reasoning store include] :as body}]
   (and (wire/only-keys? body wire-fields)
        (= (:model/id profile) model)
        (true? stream) (false? store)

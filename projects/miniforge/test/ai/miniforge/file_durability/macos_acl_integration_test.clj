@@ -54,7 +54,7 @@
 
 (defn- ^{:stratum 1} verify-ancestor-acl! [root]
   (let [directory (.toFile (fs/create-dir (fs/path root "child")
-                                         {:posix-file-permissions private-permissions}))
+                                          {:posix-file-permissions private-permissions}))
         original-mode (support/mode root)]
     (support/set-test-ace! root denied-ace)
     (is (= :publication-verified (durability/verify-publication! directory)))

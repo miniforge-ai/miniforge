@@ -18,6 +18,7 @@
    "  resume <workflow-id>  Resume a workflow from its last checkpoint"
    "    -q, --quiet       Suppress progress output"
    "    --from-phase <p>  Re-run from phase p (drops the FSM snapshot)"
+   "    --no-pr           Push no branch, open no PR; a run started with --no-pr needs no flag"
    "    --run-id <uuid>   Run under this id: another than the run's own starts a new attempt"
    "    --correlation-id <uuid>  Correlation id stamped on the run's lifecycle events"
    ""

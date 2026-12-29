@@ -68,7 +68,7 @@
        (is (= 401 (:status (exchange! cfg (apply str (repeat 64 "c")) read-offer))))
        (is (empty? @calls))
        (is (= 202 (:status (exchange! cfg key (views/create-view)))))
-       (is (= [(views/receive (views/create-view))] @calls))))))
+       (is (= [(fixture/enrolled-view (views/create-view))] @calls))))))
 
 (deftest ^{:stratum 1} withdrawn-or-unsupported
   (exercise!
@@ -85,7 +85,7 @@
        (reset! valid? false)
        (when perform!
          (doseq [raw [(views/create-view) (views/get-view "/v1/capabilities")]]
-           (is (= {:status 401} (perform! (views/receive raw))))))
+           (is (= {:status 401} (perform! (fixture/enrolled-view raw))))))
        (is (empty? @calls))))))
 
 (deftest ^{:stratum 1} refuse-inconsistent-deployments
@@ -112,10 +112,12 @@
            routes {:status (constantly :snapshot) :events (constantly :page)}
            active (assoc cfg :routes routes :profiles [])
            run! (:perform! (capabilities/settings active))
-           cmd (views/receive (views/get-view path))]
+           cmd (fixture/enrolled-view (views/get-view path))]
        (is (= :snapshot (run! cmd)))
        (is (= :page (run! (assoc-in cmd [:read :path] (str path "/events")))))
        (is (= {:status 401} (run! (assoc cmd :principal (random-uuid)))))
+       (is (= {:status 401} (run! (assoc cmd :tenant (random-uuid)))))
+       (is (= {:status 401} (run! (assoc cmd :caller "other"))))
        (is (= {:status 400} (run! (assoc cmd :mutation {:path "/v1/environments"}))))
        (is (= {:status 404} (run! (assoc-in cmd [:read :path] "/v1/jobs"))))
        (is (empty? @calls))))))

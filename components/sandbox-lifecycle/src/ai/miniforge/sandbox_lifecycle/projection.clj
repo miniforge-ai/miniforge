@@ -56,5 +56,5 @@
   (when (fields? value)
     (let [{:keys [action requestedAt changedAt reasonCode]} value]
       (or (not (or action requestedAt changedAt reasonCode))
-           (and action requestedAt changedAt
-                (not (pos? (compare (timestamp/utc requestedAt) (timestamp/utc changedAt)))))))))
+          (and action requestedAt changedAt
+               (not (pos? (compare (timestamp/utc requestedAt) (timestamp/utc changedAt)))))))))

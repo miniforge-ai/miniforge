@@ -114,7 +114,7 @@
     (is (anomaly/anomaly? (grant/read-run-authority root id)))
     (is (anomaly/anomaly? (grant/full-stop-run-authority! root (fixture/stop-request id))))
     (is (anomaly/anomaly? (grant/full-stop-identified-run-authority!
-                            root (assoc request :workflow/identity-digest fixture/other-identity-digest))))
+                           root (assoc request :workflow/identity-digest fixture/other-identity-digest))))
     (is (= active (grant/read-identified-run-authority root id digest)))
     (let [stopped (grant/full-stop-identified-run-authority! root request)]
       (is (= (assoc request :authority/state :full-stop) stopped))
@@ -138,8 +138,8 @@
     (is (= stopped (grant/full-stop-run-authority! root (fixture/stop-request id))))
     (is (= :unauthorized (:anomaly/type (grant/register-run-authority! root id fixture/now))))
     (is (= private-mode (PosixFilePermissions/toString
-                        (Files/getPosixFilePermissions (.toPath (native/state-file root id))
-                                                      (make-array java.nio.file.LinkOption 0)))))))
+                         (Files/getPosixFilePermissions (.toPath (native/state-file root id))
+                                                        (make-array java.nio.file.LinkOption 0)))))))
 
 (deftest ^{:stratum 1} existing-grant-records-retain-their-own-identity (native/call-with-root verify-grant-lookup))
 

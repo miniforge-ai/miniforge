@@ -260,9 +260,9 @@
           deadline-ms 50
           r           (with-redefs [future-call (fn [f] (reset! task (java.util.concurrent.FutureTask. ^Callable f)))]
                         (oci-acq/with-acquisition-timeout
-                         deadline-ms
-                         #(deliver ran true)
-                         #(deliver abandoned %)))
+                          deadline-ms
+                          #(deliver ran true)
+                          #(deliver abandoned %)))
           ^java.util.concurrent.FutureTask unstarted @task]
       (.run unstarted)
       (is (= :timeout (get-in r [:error :code])))
@@ -298,13 +298,13 @@
                                     (deref in-cleanup 2000 nil)
                                     (cancel f))]
         (let [r (oci-acq/with-acquisition-timeout
-                 50
-                 (fn [] @go {:ok? true :data {:environment-id "late"}})
-                 (fn [_]
-                   (deliver in-cleanup true)
-                   (deliver finished (try (Thread/sleep 300)
-                                          :finished
-                                          (catch InterruptedException _ :interrupted)))))]
+                  50
+                  (fn [] @go {:ok? true :data {:environment-id "late"}})
+                  (fn [_]
+                    (deliver in-cleanup true)
+                    (deliver finished (try (Thread/sleep 300)
+                                           :finished
+                                           (catch InterruptedException _ :interrupted)))))]
           (is (= :timeout (get-in r [:error :code])))
           (is (= :finished (deref finished 2000 :not-finished))))))))
 
@@ -313,9 +313,9 @@
     (let [descriptor {:runtime/executable "/bin/sleep"}
           started? (promise)
           worker (Thread.
-                   (fn []
-                     (deliver started? true)
-                     (oci-run/run-runtime descriptor "5")))]
+                  (fn []
+                    (deliver started? true)
+                    (oci-run/run-runtime descriptor "5")))]
       (.start worker)
       (is (= true (deref started? 1000 false)))
       (.interrupt worker)
@@ -333,10 +333,10 @@
           started? (promise)
           runtime-result (promise)
           worker (Thread.
-                   (fn []
-                     (deliver started? true)
-                     (deliver runtime-result
-                              (oci-run/run-runtime descriptor "5"))))]
+                  (fn []
+                    (deliver started? true)
+                    (deliver runtime-result
+                             (oci-run/run-runtime descriptor "5"))))]
       (.start worker)
       (is (= true (deref started? 1000 false)))
       (.interrupt worker)
@@ -503,7 +503,7 @@
               (is (= (when (anomaly/anomaly? token) token) (get-in r [:error :data :anomaly]))))))))
     (testing "given a credential whose token is not a string → no credential env"
       (is (= {} ((private-fn 'git-credential-env) "https://github.com/o/r.git"
-                                                 {:user "x-access-token" :token 4242}))))))
+                                                  {:user "x-access-token" :token 4242}))))))
 
 ;; ============================================================================
 ;; executor-type reflects descriptor kind
@@ -872,18 +872,23 @@
 (defn- ^{:stratum 0} listing-call
   "Runs CALL (a fn of the executor) with a token, on an executor with a
    recorded remote whose workspace config listing answers LISTED, an
-   execute! result. Every other command exits 0 with a changed file.
-   Returns the result and every command the container was asked to run."
-  [listed call]
-  (let [calls (atom [])]
-    (with-redefs [oci-git/resolve-git-token (fn [_url _opts] fake-token)
-                  oci-ctr/container-git-count (fn [_ _ _] 0)
-                  oci-ctr/exec-in-container (fn [_d _id cmd _opts _started]
-                                              (swap! calls conj cmd)
-                                              (if (= capsule-config/listing-argv cmd)
-                                                listed
-                                                (result/ok {:exit-code 0 :stdout " M f"})))]
-      [(call (recorded-remote-executor)) @calls])))
+   execute! result, and whose git is VERSION, 2.43.0 when not given.
+   Every other command exits 0 with a changed file. Returns the result
+   and every command the container was asked to run."
+  ([listed call] (listing-call "2.43.0" listed call))
+  ([version listed call]
+   (let [calls (atom [])]
+     (with-redefs [oci-git/resolve-git-token (fn [_url _opts] fake-token)
+                   oci-ctr/container-git-count (fn [_ _ _] 0)
+                   oci-ctr/exec-in-container (fn [_d _id cmd _opts _started]
+                                               (swap! calls conj cmd)
+                                               (condp = cmd
+                                                 capsule-config/version-argv
+                                                 (result/ok {:exit-code 0 :stdout (str "git version " version "\n")})
+                                                 capsule-config/listing-argv
+                                                 listed
+                                                 (result/ok {:exit-code 0 :stdout " M f"})))]
+       [(call (recorded-remote-executor)) @calls]))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -1439,6 +1444,19 @@
           (is (= expected-err (:err r))))
         (is (zero? (alength ^bytes (:out-bytes bytes-result))))))))
 
+(deftest ^{:stratum 1} test-persist-and-restore-refuse-git-older-than-2-31-after-only-the-version-read
+  (testing "given a capsule whose git is 2.30.9 → persist fails at its first remote call and restore
+            at its fetch, each with the :git-too-old text, after the version read and before the
+            listing or any network command"
+    (doseq [[code call] [[:persist-pending-failed #(proto/persist-workspace! % "c1" {:branch "task/x"})]
+                         [:restore-fetch-failed #(proto/restore-workspace! % "c1" {:branch "task/x"})]]]
+      (let [[r calls] (listing-call "2.30.9" (result/ok {:exit-code 0 :stdout ""}) call)]
+        (is (= code (get-in r [:error :code])) (pr-str r))
+        (is (= (runtime-messages/t :oci/git-too-old {:version "git version 2.30.9"}) (get-in r [:error :message])) (pr-str r))
+        (is (= [capsule-config/version-argv] (filter #{capsule-config/version-argv capsule-config/listing-argv} calls))
+            (pr-str calls))
+        (is (not-any? oci-git/git-network-command? calls) (pr-str calls))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-a-refused-token-fails-a-credentialed-command-before-it-runs
@@ -1529,12 +1547,12 @@
           abandoned (promise)
           r         (with-redefs [future-cancel (cancel-once-started started)]
                       (oci-acq/with-acquisition-timeout
-                       50
-                       (fn []
-                         (deliver started true)
-                         (try (Thread/sleep 5000) (catch InterruptedException _))
-                         late)
-                       (fn [x] (deliver abandoned [x (.isInterrupted (Thread/currentThread))]))))]
+                        50
+                        (fn []
+                          (deliver started true)
+                          (try (Thread/sleep 5000) (catch InterruptedException _))
+                          late)
+                        (fn [x] (deliver abandoned [x (.isInterrupted (Thread/currentThread))]))))]
       (is (= :timeout (get-in r [:error :code])))
       (is (= [late false] (deref abandoned 2000 :not-abandoned))))
     (let [abandoned (atom [])]

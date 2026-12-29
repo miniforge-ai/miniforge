@@ -58,7 +58,7 @@
         "get" (case resource
                 "namespace" (reply {:items (cond-> [{:metadata {:name "kube-system" :uid "cluster"}}] Namespace (conj Namespace))})
                 "pod" (reply (assoc Pod :status {:conditions [{:type "Ready" :status "True"}]
-                                                :containerStatuses [{:name "workload" :ready true}]}))
+                                                 :containerStatuses [{:name "workload" :ready true}]}))
                 "--raw" (if (= "/readyz" path)
                           (reply "ok")
                           (reply {:apiVersion "networking.k8s.io/v1" :kind "NetworkPolicyList"

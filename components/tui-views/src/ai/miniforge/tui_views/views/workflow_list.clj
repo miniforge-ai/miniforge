@@ -122,9 +122,9 @@
 
 (defn ^{:stratum 0} render-footer [flash-message [cols rows]]
   (layout/text [cols rows]
-    (str (msg/t :wf-list/footer)
-         (when flash-message (str (msg/t :fleet/flash-prefix) flash-message)))
-    {:fg :default}))
+               (str (msg/t :wf-list/footer)
+                    (when flash-message (str (msg/t :fleet/flash-prefix) flash-message)))
+               {:fg :default}))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -185,14 +185,14 @@
           mapped-selected (grouped-selected-row grouped selected)
           offset (auto-scroll-offset mapped-selected visible-count)]
       (layout/table [cols rows]
-        {:columns [{:key :status-char :header "  " :width 2}
-                   {:key :name :header (msg/t :workflow/default-name) :width (max 10 (- cols 50))}
-                   {:key :phase :header (msg/t :wf-list/col-phase) :width 12}
-                   {:key :progress-str :header (msg/t :wf-list/col-progress) :width 20}
-                   {:key :agent-msg :header (msg/t :wf-list/col-agent) :width 16}]
-         :data (mapv #(format-grouped-row % active-chain cols) grouped)
-         :selected-row mapped-selected
-         :offset offset}))))
+                    {:columns [{:key :status-char :header "  " :width 2}
+                               {:key :name :header (msg/t :workflow/default-name) :width (max 10 (- cols 50))}
+                               {:key :phase :header (msg/t :wf-list/col-phase) :width 12}
+                               {:key :progress-str :header (msg/t :wf-list/col-progress) :width 20}
+                               {:key :agent-msg :header (msg/t :wf-list/col-agent) :width 16}]
+                     :data (mapv #(format-grouped-row % active-chain cols) grouped)
+                     :selected-row mapped-selected
+                     :offset offset}))))
 
 ;------------------------------------------------------------------------------ Layer 4
 
@@ -212,18 +212,18 @@
         render-header-bar
         (fn [[tc tr]]
           (layout/text [tc tr]
-            (str (msg/t :wf-list/title)
-                 (when search-active?
-                   (msg/t :wf-list/search-matches {:count (count workflows)})))
-            {:fg palette/status-info :bold? true}))
+                       (str (msg/t :wf-list/title)
+                            (when search-active?
+                              (msg/t :wf-list/search-matches {:count (count workflows)})))
+                       {:fg palette/status-info :bold? true}))
         render-content-area
         (fn [[c r]]
           (layout/split-v [c r] (/ (- r 2.0) r)
-            (fn [size] (render-table workflows selected active-chain size))
-            (fn [size] (render-footer flash size))))]
+                          (fn [size] (render-table workflows selected active-chain size))
+                          (fn [size] (render-footer flash size))))]
     (layout/split-v [cols rows] (/ 2.0 rows)
-      render-header-bar
-      render-content-area)))
+                    render-header-bar
+                    render-content-area)))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

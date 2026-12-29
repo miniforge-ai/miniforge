@@ -54,19 +54,19 @@
 
 (deftest ^{:stratum 2 :integration true} test-transfer-and-full-stop-serialize-against-dispatch
   (native/call-with-root
-    (fn [root]
-      (let [id (random-uuid)
-            stopped? (ref false)
-            registration (grant/register-identified-run-authority! root id fixture/identity-digest fixture/now)
-            initial (advance! root id :authority/unowned)
-            prior (:authority/attempt initial)]
-        (is (= :active (:authority/state registration)))
-        (check-exclusion! root initial stopped?)
-        (let [next-owner (owner (advance! root id prior))]
-          (is (= :conflict (:anomaly/type (grant/with-run-attempt! root (owner initial) stopped? unexpected!))))
-          (is (= ::launched (grant/with-run-attempt! root next-owner stopped? #(constantly ::launched))))
-          (check-local-stop! root next-owner stopped?)
-          (is (= :full-stop (:authority/state (stop! root id))))
-          (verify-restart! root next-owner))))))
+   (fn [root]
+     (let [id (random-uuid)
+           stopped? (ref false)
+           registration (grant/register-identified-run-authority! root id fixture/identity-digest fixture/now)
+           initial (advance! root id :authority/unowned)
+           prior (:authority/attempt initial)]
+       (is (= :active (:authority/state registration)))
+       (check-exclusion! root initial stopped?)
+       (let [next-owner (owner (advance! root id prior))]
+         (is (= :conflict (:anomaly/type (grant/with-run-attempt! root (owner initial) stopped? unexpected!))))
+         (is (= ::launched (grant/with-run-attempt! root next-owner stopped? #(constantly ::launched))))
+         (check-local-stop! root next-owner stopped?)
+         (is (= :full-stop (:authority/state (stop! root id))))
+         (verify-restart! root next-owner))))))
 
 (comment (clojure.test/run-tests 'ai.miniforge.execution-grant.run-dispatch-integration-test))

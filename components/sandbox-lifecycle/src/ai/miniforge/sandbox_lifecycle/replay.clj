@@ -21,9 +21,13 @@
    each item or projection, and the complete response including derived fields."
   (:require
    [ai.miniforge.sandbox-lifecycle.cursor :as cursor]
-   [ai.miniforge.sandbox-lifecycle.window :as window]))
+   [ai.miniforge.sandbox-lifecycle.window :as window]
+   [cheshire.core :as json]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(defn ^{:stratum 0} discover? [allowed? id]
+  (or (nil? id) (true? (allowed? {:action :sandbox/discover :environmentId id}))))
 
 (defn- ^{:stratum 0} visible? [context state allowed?]
   (and (cursor/binding? context) (= (:stream context) (:scope state)) (true? (allowed? (:scope state)))))
@@ -37,10 +41,25 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} page [custody context state token allowed?]
+(defn ^{:stratum 1} page [custody context state token allowed? & [limit]]
   (if (visible? context state allowed?)
     (if-let [position (if (nil? token) 0 (cursor/verify custody context token))]
-      (let [response (result custody context (window/page state position 100 allowed?))]
+      ;; Select positions independently of contents. Reserve one minimum
+      ;; transport budget per event and keep the v1 cap on the whole page.
+      (let [max-events 100 bytes-per-event 1024
+            permit? #(and (discover? allowed? (get % "environmentId"))
+                          (discover? allowed? (get % "sourceEnvironmentId")) (allowed? %))
+            response
+            (loop [n (if limit (min max-events (max 1 (quot limit bytes-per-event))) max-events)]
+              (let [items (window/page state position n permit?)
+                    reply (result custody context items)]
+                (if (and limit (:through items) (map? reply)
+                         (> (alength (.getBytes ^String (json/generate-string reply) "UTF-8")) limit))
+                  (cond
+                    (not (true? (allowed? reply))) :forbidden
+                    (> n 1) (recur (quot n 2))
+                    :else :unavailable)
+                  reply)))]
         (if (and (or (not (map? response)) (true? (allowed? response)))
                  (visible? context state allowed?))
           response

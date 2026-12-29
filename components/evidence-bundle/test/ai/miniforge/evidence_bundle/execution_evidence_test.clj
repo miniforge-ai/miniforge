@@ -158,7 +158,7 @@
     (let [executor (reify dag-exec/TaskExecutor
                      (executor-type [_] (throw (ex-info "executor disposed" {}))))]
       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"executor disposed"
-            (runner/extract-output {:execution/executor executor}))))))
+                            (runner/extract-output {:execution/executor executor}))))))
 
 (deftest ^{:stratum 0} extract-output-unsupported-executor-has-no-runtime-class-test
   (let [output (:execution/output (runner/extract-output {:execution/executor :unsupported}))]

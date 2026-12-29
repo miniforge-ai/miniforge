@@ -68,15 +68,15 @@
   "Read one complete EDN configuration, using the shipped resource when source is nil."
   [source]
   (try+
-   (let [settings (one-form (or source (io/resource resource)))]
-     (if-let [explanation (m/explain Settings settings)]
-       (assoc (fault :anomalies.job-service-http/invalid-listener :config/invalid-listener)
-              :anomaly/data {:invalid-fields (into [] (distinct) (map :in (:errors explanation)))})
-       settings))
-   (catch Error _ (throw+))
-   (catch InterruptedException _ (.interrupt (Thread/currentThread)) (throw+))
-   (catch Object _
-     (fault :anomalies.job-service-http/unreadable-listener :config/unreadable-listener))))
+    (let [settings (one-form (or source (io/resource resource)))]
+      (if-let [explanation (m/explain Settings settings)]
+        (assoc (fault :anomalies.job-service-http/invalid-listener :config/invalid-listener)
+               :anomaly/data {:invalid-fields (into [] (distinct) (map :in (:errors explanation)))})
+        settings))
+    (catch Error _ (throw+))
+    (catch InterruptedException _ (.interrupt (Thread/currentThread)) (throw+))
+    (catch Object _
+      (fault :anomalies.job-service-http/unreadable-listener :config/unreadable-listener))))
 
 (comment
   (load-settings nil))

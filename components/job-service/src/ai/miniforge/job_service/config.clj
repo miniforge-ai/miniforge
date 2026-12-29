@@ -36,10 +36,10 @@
    when it is missing or not EDN. `source` is anything `slurp` reads."
   [source k unreadable]
   (try+
-   (get (edn/read-string (slurp source)) k)
-   (catch refusal/caught? _
-     (let [data {:source (str source) :cause (:message &throw-context)}]
-       (refusal/refusal :fault unreadable data)))))
+    (get (edn/read-string (slurp source)) k)
+    (catch refusal/caught? _
+      (let [data {:source (str source) :cause (:message &throw-context)}]
+        (refusal/refusal :fault unreadable data)))))
 
 (defn ^{:stratum 0} checked
   "`value` when it meets `schema`; else the `invalid` fault, explaining why."

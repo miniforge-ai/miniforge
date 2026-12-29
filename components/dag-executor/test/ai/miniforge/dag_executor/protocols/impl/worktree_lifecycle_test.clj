@@ -300,7 +300,7 @@
         ;; executor base-path=/tmp/base + environment-id=task-00000000
         ;; → worktree-path = /tmp/base/task-00000000
         (worktree-registry/register-worktree-entry! "wf-lifecycle-rel"
-                                           "/tmp/base/task-00000000")
+                                                    "/tmp/base/task-00000000")
         (let [executor (worktree-executor/create-worktree-executor {:base-path "/tmp/base"})]
           (proto/release-environment! executor "task-00000000")
           (let [entry (get (snapshot-registry) "wf-lifecycle-rel")]

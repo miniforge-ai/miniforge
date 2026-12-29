@@ -120,10 +120,10 @@
                      (:summary phase-analysis) "\n\n"
                      "## Recent Workflows\n"
                      (str/join "\n" (map #(format "- %s: %s (%.0fms, $%.4f)"
-                                                   (:workflow-id %)
-                                                   (:status %)
-                                                   (double (or (get-in % [:metrics :duration-ms]) 0))
-                                                   (double (or (get-in % [:metrics :cost-usd]) 0)))
+                                                  (:workflow-id %)
+                                                  (:status %)
+                                                  (double (or (get-in % [:metrics :duration-ms]) 0))
+                                                  (double (or (get-in % [:metrics :cost-usd]) 0)))
                                          (take 10 all-metrics))))
       report-data)))
 
@@ -156,12 +156,12 @@
         second-costs (remove nil? (map #(get-in % [:metrics :cost-usd]) second-half))
 
         duration-trend (when (and (seq first-durations) (seq second-durations))
-                        {:first-avg (double (/ (reduce + first-durations) (count first-durations)))
-                         :second-avg (double (/ (reduce + second-durations) (count second-durations)))})
+                         {:first-avg (double (/ (reduce + first-durations) (count first-durations)))
+                          :second-avg (double (/ (reduce + second-durations) (count second-durations)))})
 
         cost-trend (when (and (seq first-costs) (seq second-costs))
-                    {:first-avg (double (/ (reduce + first-costs) (count first-costs)))
-                     :second-avg (double (/ (reduce + second-costs) (count second-costs)))})]
+                     {:first-avg (double (/ (reduce + first-costs) (count first-costs)))
+                      :second-avg (double (/ (reduce + second-costs) (count second-costs)))})]
 
     (proto/analysis-result
      {:analysis-type :trends
@@ -249,8 +249,8 @@
 
         total-workflows (count metrics)
         failure-rate (if (pos? total-workflows)
-                      (double (/ (count failed) total-workflows))
-                      0.0)]
+                       (double (/ (count failed) total-workflows))
+                       0.0)]
 
     (proto/analysis-result
      {:analysis-type :failure-patterns
@@ -339,30 +339,30 @@
 
         ;; Failure-based recommendations
         recommendations (if-let [recs (:recommendations failure-analysis)]
-                         (into recommendations recs)
-                         recommendations)
+                          (into recommendations recs)
+                          recommendations)
 
         ;; Phase performance recommendations
         phase-data (:data phase-analysis)
         slow-phases (filter (fn [[_phase stats]]
-                             (when-let [avg-duration (get-in stats [:duration :avg])]
-                               (> avg-duration 30000))) ;; > 30 seconds
-                           phase-data)
+                              (when-let [avg-duration (get-in stats [:duration :avg])]
+                                (> avg-duration 30000))) ;; > 30 seconds
+                            phase-data)
 
         recommendations (if (seq slow-phases)
-                         (conj recommendations
-                               (str "Optimize slow phases: "
-                                    (str/join ", " (map first slow-phases))))
-                         recommendations)
+                          (conj recommendations
+                                (str "Optimize slow phases: "
+                                     (str/join ", " (map first slow-phases))))
+                          recommendations)
 
         ;; Trend-based recommendations
         duration-trend (get-in trends-analysis [:data :duration-trend])
         recommendations (if (and duration-trend
-                                (> (:second-avg duration-trend)
-                                   (* 1.2 (:first-avg duration-trend)))) ;; 20% increase
-                         (conj recommendations
-                               "Warning: Workflow duration increasing over time - investigate performance regression")
-                         recommendations)
+                                 (> (:second-avg duration-trend)
+                                    (* 1.2 (:first-avg duration-trend)))) ;; 20% increase
+                          (conj recommendations
+                                "Warning: Workflow duration increasing over time - investigate performance regression")
+                          recommendations)
 
         report-data {:recommendations recommendations
                      :failure-analysis failure-analysis
@@ -493,12 +493,12 @@
                                        success-count (count (filter :success? phase-list))
                                        total-count (count phase-list)
                                        success-rate (if (pos? total-count)
-                                                     (double (/ success-count total-count))
-                                                     0.0)]
+                                                      (double (/ success-count total-count))
+                                                      0.0)]
                                    [phase-name {:duration (calculate-stats (remove nil? durations))
-                                               :tokens (calculate-stats (remove nil? tokens))
-                                               :success-rate success-rate
-                                               :total-executions total-count}]))
+                                                :tokens (calculate-stats (remove nil? tokens))
+                                                :success-rate success-rate
+                                                :total-executions total-count}]))
                                phase-groups))]
 
     (proto/analysis-result
@@ -615,7 +615,7 @@
                     :artifact/type :telemetry
                     :artifact/content (pr-str telemetry-data)
                     :artifact/metadata {:format :edn
-                                       :workflows (count all-metrics)}}]
+                                        :workflows (count all-metrics)}}]
 
       ;; TODO: Save to artifact-store when integrated
       artifact))
@@ -669,5 +669,5 @@
     (atom (merge {:metrics {}
                   :phase-metrics {}
                   :metadata {:created (java.util.Date.)
-                            :total-workflows 0}}
+                             :total-workflows 0}}
                  initial-state)))))

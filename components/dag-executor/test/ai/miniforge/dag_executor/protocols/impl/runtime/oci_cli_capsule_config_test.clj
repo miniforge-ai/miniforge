@@ -47,6 +47,11 @@
 
 (def ^{:stratum 0} ^:private timeout-ms 5000)
 
+(defn- ^{:stratum 0} version-answer
+  "`version-argv`'s execute! result when git prints STDOUT and exits 0."
+  [stdout]
+  (result/ok {:exit-code 0 :stdout stdout :stderr ""}))
+
 (def ^{:stratum 0} ^:private trusted-path
   "The PATH the listing and a credentialed command run with."
   "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
@@ -177,16 +182,21 @@
 
 (defn- ^{:stratum 1} execute
   "execute! `command` with OPTS in the recorded remote's capsule, whose
-   workspace config listing answers LISTING. Returns the result and each
-   [command opts] the container was given."
-  [listing opts]
-  (let [execs (atom [])]
-    (with-redefs [git-cred/resolve-git-token  (fn [_url _opts] fake-token)
-                  oci-ctr/container-git-count (fn [_ _ _] 0)
-                  oci-ctr/exec-in-container   (fn [_d _id cmd o _started]
-                                                (swap! execs conj [cmd o])
-                                                (if (= cc/listing-argv cmd) listing (result/ok {:exit-code 0})))]
-      [(proto/execute! (recorded-remote-executor) "c1" command opts) @execs])))
+   workspace config listing answers LISTING and `git --version` VERSIONED
+   (git 2.43.0 by default). Returns the result and each [command opts] the
+   container was given."
+  ([listing opts] (execute listing opts (version-answer "git version 2.43.0\n")))
+  ([listing opts versioned]
+   (let [execs (atom [])]
+     (with-redefs [git-cred/resolve-git-token  (fn [_url _opts] fake-token)
+                   oci-ctr/container-git-count (fn [_ _ _] 0)
+                   oci-ctr/exec-in-container   (fn [_d _id cmd o _started]
+                                                 (swap! execs conj [cmd o])
+                                                 (condp = cmd
+                                                   cc/version-argv versioned
+                                                   cc/listing-argv listing
+                                                   (result/ok {:exit-code 0})))]
+       [(proto/execute! (recorded-remote-executor) "c1" command opts) @execs]))))
 
 (deftest ^{:stratum 1} test-the-listing-runs-without-the-commands-env
   (testing "given a command's opts with a credential in :env and its own workdir → the listing
@@ -335,7 +345,7 @@
       (let [[r execs] (execute listing {:git-credentials? true})]
         (is (= exit-code (get-in r [:data :exit-code])) label)
         (is (= (:timed-out? listing) (:timed-out? r)) label)
-        (is (= [cc/listing-argv] (map first execs)) label)))))
+        (is (= [cc/version-argv cc/listing-argv] (map first execs)) label)))))
 
 (deftest ^{:stratum 2} test-a-credentialed-command-runs-only-after-a-clean-workspace-config
   (let [hooked (listed (conj cloned ["local" "core.hookspath" planted]))]
@@ -343,11 +353,13 @@
       (doseq [opts [{:git-credentials? true} {:credential-env? true :env {"GH_TOKEN" planted}}]]
         (let [[r execs] (execute hooked opts)]
           (is (= :workspace-config-refused (get-in r [:error :code])) (pr-str opts))
-          (is (= [cc/listing-argv] (map first execs))))))
-    (testing "given a clean config → the listing without the command's env, then the command with the locks"
-      (let [[r [[_ listing-opts] [cmd cmd-opts]]] (execute (listed cloned) {:credential-env? true
-                                                                             :env {"GH_TOKEN" planted}})]
+          (is (= [cc/version-argv cc/listing-argv] (map first execs))))))
+    (testing "given a clean config → the version read and the listing without the command's env, then
+              the command with the locks"
+      (let [[r [[_ version-opts] [_ listing-opts] [cmd cmd-opts]]]
+            (execute (listed cloned) {:credential-env? true :env {"GH_TOKEN" planted}})]
         (is (result/ok? r))
+        (is (= listing-opts version-opts))
         (is (not (contains? (:env listing-opts) "GH_TOKEN")))
         (is (= command cmd))
         (is (= planted (get-in cmd-opts [:env "GH_TOKEN"])))
@@ -356,6 +368,35 @@
       (let [[r execs] (execute hooked {:env {"A" "1"}})]
         (is (result/ok? r))
         (is (= [command] (map first execs)))))))
+
+(deftest ^{:stratum 2} test-a-credentialed-command-runs-only-on-git-2-31-or-newer
+  (testing "given git older than 2.31, with either flag → :git-too-old, and neither the listing nor
+            the command ran"
+    (doseq [opts [{:git-credentials? true} {:credential-env? true :env {"GH_TOKEN" planted}}]]
+      (let [[r execs] (execute (listed cloned) opts (version-answer "git version 2.30.9\n"))]
+        (is (= :git-too-old (get-in r [:error :code])) (pr-str opts))
+        (is (= [cc/version-argv] (map first execs)) (pr-str opts)))))
+  (testing "given a version read that names no version, exits nonzero, or did not run → refused, and
+            only the read ran"
+    (doseq [[label versioned code] [["no version" (version-answer "not git\n") :git-version-unreadable]
+                                    ["a nonzero exit"
+                                     (result/ok {:exit-code failed-exit :stdout "git version 2.43.0\n"})
+                                     :git-version-unreadable]
+                                    ["an error" (result/err :exec-failed "no runtime") :exec-failed]]]
+      (let [[r execs] (execute (listed cloned) {:git-credentials? true} versioned)]
+        (is (= code (get-in r [:error :code])) label)
+        (is (= [cc/version-argv] (map first execs)) label))))
+  (testing "given a version read the deadline stopped → that stop with none of its output, and only
+            the read ran"
+    (let [[r execs] (execute (listed cloned) {:git-credentials? true} timed-out-listing)]
+      (is (= runtime-process/timeout-exit-code (get-in r [:data :exit-code])))
+      (is (true? (:timed-out? r)))
+      (is (not (str/includes? (pr-str r) planted)))
+      (is (= [cc/version-argv] (map first execs)))))
+  (testing "given git 2.31 → the listing, then the command"
+    (let [[r execs] (execute (listed cloned) {:git-credentials? true} (version-answer "git version 2.31.0\n"))]
+      (is (result/ok? r))
+      (is (= [cc/version-argv cc/listing-argv command] (map first execs))))))
 
 (deftest ^{:stratum 2} test-a-selector-env-stops-the-command-before-the-listing
   (testing "given a credentialed command with GIT_DIR in its env → refused, and neither the listing
@@ -382,6 +423,7 @@
                                      (fn [_d _id cmd o _started]
                                        (swap! execs conj [cmd (:workdir o)])
                                        (condp = cmd
+                                         cc/version-argv (version-answer "git version 2.43.0\n")
                                          cc/listing-argv (listed (get listings (:workdir o)))
                                          cc/probe-argv   (do (reset! probe-env (:env o))
                                                              (get probes (:workdir o) found-repository))
@@ -391,25 +433,27 @@
                           @execs]))))
         recorded  (recorded-remote-executor {:workdir workspace})]
     (testing "given a command in a nested repository that sets a key outside the allowlist → refused,
-              naming it, after the workspace's listing and the nested one's, and the command did not run"
+              naming it, after the version read and listing in the workspace and the nested listing,
+              and the command did not run"
       (let [[r execs] (run-in recorded {workspace cloned nested (conj cloned ["local" "core.hookspath" planted])}
                               nested)]
         (is (= [{:scope "local" :key "core.hookspath"}] (get-in r [:error :data :findings])))
-        (is (= [[cc/listing-argv workspace] [cc/listing-argv nested]] execs))))
+        (is (= [[cc/version-argv workspace] [cc/listing-argv workspace] [cc/listing-argv nested]] execs))))
     (testing "given a nested repository whose origin is not set → refused"
       (let [[r] (run-in recorded {workspace cloned nested (remove #(= "remote.origin.url" (second %)) cloned)}
                         nested)]
         (is (= [{:key "remote.origin.url"}] (get-in r [:error :data :findings])))))
-    (testing "given a command in the workspace → one listing, and the command runs"
+    (testing "given a command in the workspace → the version read and one listing, and the command runs"
       (let [[r execs] (run-in recorded {workspace cloned} workspace)]
         (is (result/ok? r))
-        (is (= [[cc/listing-argv workspace] [command workspace]] execs))))
+        (is (= [[cc/version-argv workspace] [cc/listing-argv workspace] [command workspace]] execs))))
     (testing "given a command in a directory git finds in no repository → both listings and git's
               check pass, and the command runs there; the workspace's own check refuses that listing,
               which sets no origin"
       (let [[r execs] (run-in recorded {workspace cloned fresh no-repo} {fresh no-repository} fresh)]
         (is (result/ok? r))
-        (is (= [[cc/listing-argv workspace] [cc/listing-argv fresh] [cc/probe-argv fresh] [command fresh]]
+        (is (= [[cc/version-argv workspace] [cc/listing-argv workspace] [cc/listing-argv fresh]
+                [cc/probe-argv fresh] [command fresh]]
                execs))
         (is (= "C" (get @probe-env "LC_ALL")))
         (is (not (contains? @probe-env "GH_TOKEN")))
@@ -419,7 +463,9 @@
               since it sets no origin, and the command did not run"
       (let [[r execs] (run-in recorded {workspace cloned nested no-repo} nested)]
         (is (= [{:key "remote.origin.url"}] (get-in r [:error :data :findings])))
-        (is (= [[cc/listing-argv workspace] [cc/listing-argv nested] [cc/probe-argv nested]] execs))))
+        (is (= [[cc/version-argv workspace] [cc/listing-argv workspace] [cc/listing-argv nested]
+                [cc/probe-argv nested]]
+               execs))))
     (testing "given git's check stopped by the deadline or an interrupt, or failing for another
               reason, also one whose message quotes the no-repository phrase in a path → refused
               as a repository"
@@ -428,14 +474,15 @@
                               ["an error" (result/err :exec-failed "no")]]]
         (let [[r] (run-in recorded {workspace cloned fresh no-repo} {fresh probed} fresh)]
           (is (= [{:key "remote.origin.url"}] (get-in r [:error :data :findings])) label))))
-    (testing "given a command that names no workdir, so runs in the capsule's own → one listing, in
-              the workspace, and the command runs"
+    (testing "given a command that names no workdir, so runs in the capsule's own → the version read
+              and one listing, in the workspace, and the command runs"
       (let [[r execs] (run-in recorded {workspace cloned} nil)]
         (is (result/ok? r))
-        (is (= [[cc/listing-argv workspace] [command nil]] execs))))
-    (testing "given a recorded remote with no workdir → one listing, where the command runs"
+        (is (= [[cc/version-argv workspace] [cc/listing-argv workspace] [command nil]] execs))))
+    (testing "given a recorded remote with no workdir → the version read and one listing, where the
+              command runs"
       (let [[_ execs] (run-in (recorded-remote-executor) {fresh cloned} fresh)]
-        (is (= [[cc/listing-argv fresh] [command fresh]] execs))))))
+        (is (= [[cc/version-argv fresh] [cc/listing-argv fresh] [command fresh]] execs))))))
 
 (deftest ^{:stratum 2} test-each-config-a-credential-must-not-run-with-refuses-the-command
   (testing "given each entry outside the allowlist in a scope the capsule can write → refused, naming its scope and key"
@@ -445,6 +492,17 @@
         (is (= :entries (get-in r [:error :data :reason])) label)
         (is (= [finding] (get-in r [:error :data :findings])) label)
         (is (str/includes? (get-in r [:error :message]) (str (:scope finding) " " (:key finding))) label)))))
+
+(deftest ^{:stratum 2} test-a-refused-key-names-its-url-without-the-userinfo
+  (testing "given a refused key whose URL carries user:secret@ → named with ***@, the secret in neither the
+            text nor :findings"
+    (let [r (cc/workspace-config-failure (listed (conj cloned ["local" "credential.https://user:secret@example.test.helper"
+                                                               planted]))
+                                         recorded-clone-url)]
+      (is (= [{:scope "local" :key "credential.https://***@example.test.helper"}]
+             (get-in r [:error :data :findings])))
+      (is (str/includes? (get-in r [:error :message]) "local credential.https://***@example.test.helper"))
+      (is (not (str/includes? (pr-str r) "secret")) (pr-str r)))))
 
 (deftest ^{:stratum 2} test-a-refusal-never-holds-a-config-value
   (testing "given every refused entry planted with one value → neither the text nor the data holds it"

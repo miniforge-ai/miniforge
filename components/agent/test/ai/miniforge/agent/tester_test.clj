@@ -122,7 +122,7 @@
 
   (testing "returns nil when code blocks contain no test content"
     (is (nil? (tester-response/extract-test-code-blocks
-                "```python\nprint('hello')\n```")))))
+               "```python\nprint('hello')\n```")))))
 
 (deftest ^{:stratum 0} infer-test-path-test
   (testing "infers path from ns declaration"

@@ -53,8 +53,8 @@
         observed (worker/inspect wc acting initial)
         current (if (= :anomalies.agent-worker/unknown-session (anomaly/subtype observed))
                   (anomaly/let-ok [latest (worker/start! wc acting spend-grant (:lease started)
-                                                        {:submission/binding (:session/binding initial)
-                                                         :submission/config config :submission/prompt prompt})]
+                                                         {:submission/binding (:session/binding initial)
+                                                          :submission/config config :submission/prompt prompt})]
                     (worker/inspect wc acting latest))
                   observed)]
     current))

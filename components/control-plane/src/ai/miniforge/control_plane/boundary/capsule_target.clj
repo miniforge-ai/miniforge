@@ -17,7 +17,7 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} command! [{:workflow/keys [owner] :intervention/keys [id]}
-                             capsule-id {:keys [record observe!] :as binding}]
+                              capsule-id {:keys [record observe!] :as binding}]
   (let [host (scoped-host! owner capsule-id binding)
         live (when host (observe!))]
     (when (and live (identity/matches? host record live))

@@ -197,7 +197,7 @@
   "Get all non-generated files for a given language."
   [index language]
   (find-files index
-    (fn [f] (and (= (:language f) language) (not (:generated? f))))))
+              (fn [f] (and (= (:language f) language) (not (:generated? f))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

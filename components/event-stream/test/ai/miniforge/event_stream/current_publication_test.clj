@@ -90,7 +90,7 @@
                      (assoc generator :state {}) (assoc generator :state (atom {}))
                      (assoc generator :state (atom (assoc @(:state generator) :last-seq nil)))]]
         (is (anomaly/anomaly? (events/create-current-event-stream
-                              {:journal-directory "fixture" :snowflake-generator value})))
+                               {:journal-directory "fixture" :snowflake-generator value})))
         (is (false? (events/current-event-stream? (atom (assoc @stream :snowflake-generator value)))))
         (is (false? (events/legacy-event-stream? (atom (assoc @legacy :snowflake-generator value)))))))
     (is (empty? @calls))))

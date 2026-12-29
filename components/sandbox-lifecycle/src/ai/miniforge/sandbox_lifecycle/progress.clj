@@ -71,10 +71,13 @@
 (defn- ^{:stratum 1} record! [db custody row scope facts {:keys [revision from to at target] :as step}]
   (let [{:keys [state projection]} (:ledger/entry row)
         prior (:revision state)
+        requested (:requestedAt projection)
+        recorded (:request-recorded-at state requested)
         replay? (= (inc revision) prior)]
     ;; Reproduce the signed admission digest even after the payload expires.
     (when (and state (step? step)
-               (= state (window/append state (start/requested scope facts (:requestedAt projection)))))
+               (ordered? [recorded (str at)])
+               (= state (window/append state (start/requested scope facts requested recorded))))
       (let [position (if replay? (:high state) (inc (:high state)))
             event (transition scope (:producer facts) position step)]
         (cond
@@ -101,6 +104,7 @@
        (let [{:keys [state projection]} (:ledger/entry row)
              {:keys [revision high events]} state
              requested (:requestedAt projection)
+             recorded (:request-recorded-at state requested)
              decision (second events)
              at (if decision (get decision "recordedAt") (str now))
              observation (allowed scope facts attempt at)
@@ -108,8 +112,8 @@
          ;; Accept only the retained, exact prefix. Retrying at a later
          ;; time must reproduce the original observation and projection.
          (when (and (= 1 (:first state)) (= high (count events))
-                    (= (start/requested scope facts requested) (first events))
-                    (ordered? [requested at started (str now)]))
+                    (= (start/requested scope facts requested recorded) (first events))
+                    (ordered? [requested recorded at started (str now)]))
            (case phase
              :decision
              (when (and (= 1 revision) (#{1 2} high) (= "admitted" (:state projection)))

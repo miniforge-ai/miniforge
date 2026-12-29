@@ -133,6 +133,11 @@
    (attempt-id basis n)."
   attempt/attempt-id)
 
+(def ^{:stratum 0} attempt-ids
+  "The id of every attempt an effect basis may have, first to last:
+   (attempt-ids basis)."
+  attempt/attempt-ids)
+
 (def ^{:stratum 0} free-attempt-id
   "The id of the first attempt at an effect basis with no record in a
    store: (free-attempt-id dir basis). Returns an anomaly when the store

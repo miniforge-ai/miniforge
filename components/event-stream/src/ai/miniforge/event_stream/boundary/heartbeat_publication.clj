@@ -14,7 +14,7 @@
 (defn ^{:stratum 0} publish! [stream payload]
   (try+
     (publication/publish! stream (events/phase-heartbeat stream (:workflow/id payload)
-                                                       (:workflow/phase payload) payload))
+                                                         (:workflow/phase payload) payload))
     (catch Object failure
       (when-let [fatal (critical/cause (:throwable &throw-context))]
         (critical/propagate! fatal))

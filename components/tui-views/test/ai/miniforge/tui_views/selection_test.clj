@@ -86,7 +86,7 @@
 (deftest ^{:stratum 2} toggle-selection-test
   (testing "Space selects item at cursor and advances cursor"
     (let [m (util/apply-updates (three-workflows)
-              [[:input {:key :key/space :char \space}]])]
+                                [[:input {:key :key/space :char \space}]])]
       (is (util/selection-count-is? m 1))
       (is (= 1 (:selected-idx m)))  ;; cursor advanced
       ;; Verify the ID of the first workflow is selected
@@ -95,15 +95,15 @@
 
   (testing "Space deselects already-selected item"
     (let [m (util/apply-updates (three-workflows)
-              [[:input {:key :key/space :char \space}]   ;; select wf-1, cursor → 1
-               [:input {:key :key/k :char \k}]           ;; cursor → 0
-               [:input {:key :key/space :char \space}]])] ;; deselect wf-1
+                                [[:input {:key :key/space :char \space}]   ;; select wf-1, cursor → 1
+                                 [:input {:key :key/k :char \k}]           ;; cursor → 0
+                                 [:input {:key :key/space :char \space}]])] ;; deselect wf-1
       (is (util/selection-count-is? m 0))))
 
   (testing "Space selects multiple items"
     (let [m (util/apply-updates (three-workflows)
-              [[:input {:key :key/space :char \space}]   ;; select wf-1, cursor → 1
-               [:input {:key :key/space :char \space}]])] ;; select wf-2, cursor → 2
+                                [[:input {:key :key/space :char \space}]   ;; select wf-1, cursor → 1
+                                 [:input {:key :key/space :char \space}]])] ;; select wf-2, cursor → 2
       (is (util/selection-count-is? m 2)))))
 
 ;; ---------------------------------------------------------------------------
@@ -112,31 +112,31 @@
 (deftest ^{:stratum 2} visual-mode-test
   (testing "v requires prior selection — no-op without Space first"
     (let [m (util/apply-updates (three-workflows)
-              [[:input {:key :key/v :char \v}]])]
+                                [[:input {:key :key/v :char \v}]])]
       (is (not (util/visual-mode? m)))
       (is (util/selection-count-is? m 0))))
 
   (testing "Space + v enters visual mode"
     (let [m (util/apply-updates (three-workflows)
-              [[:input {:key :key/space :char \space}]  ;; select wf-1, cursor → 1
-               [:input {:key :key/v :char \v}]])]
+                                [[:input {:key :key/space :char \space}]  ;; select wf-1, cursor → 1
+                                 [:input {:key :key/v :char \v}]])]
       (is (util/visual-mode? m))
       (is (util/selection-count-is? m 1))))
 
   (testing "Space + v + j extends selection range from visual anchor"
     (let [m (util/apply-updates (three-workflows)
-              [[:input {:key :key/space :char \space}]  ;; select wf-1, cursor → 1
-               [:input {:key :key/v :char \v}]          ;; anchor at cursor 1 (wf-2)
-               [:input {:key :key/j :char \j}]])]       ;; extend to cursor 2 (wf-2 + wf-3)
+                                [[:input {:key :key/space :char \space}]  ;; select wf-1, cursor → 1
+                                 [:input {:key :key/v :char \v}]          ;; anchor at cursor 1 (wf-2)
+                                 [:input {:key :key/j :char \j}]])]       ;; extend to cursor 2 (wf-2 + wf-3)
       (is (util/visual-mode? m))
       (is (util/selection-count-is? m 2))))
 
   (testing "Escape exits visual mode but keeps selection"
     (let [m (util/apply-updates (three-workflows)
-              [[:input {:key :key/space :char \space}]  ;; select wf-1
-               [:input {:key :key/v :char \v}]
-               [:input {:key :key/j :char \j}]
-               [:input :key/escape]])]
+                                [[:input {:key :key/space :char \space}]  ;; select wf-1
+                                 [:input {:key :key/v :char \v}]
+                                 [:input {:key :key/j :char \j}]
+                                 [:input :key/escape]])]
       (is (not (util/visual-mode? m)))
       (is (util/selection-count-is? m 2)))))
 
@@ -146,20 +146,20 @@
 (deftest ^{:stratum 2} select-all-test
   (testing "a requires prior selection — no-op without Space first"
     (let [m (util/apply-updates (three-workflows)
-              [[:input {:key :key/a :char \a}]])]
+                                [[:input {:key :key/a :char \a}]])]
       (is (util/selection-count-is? m 0))))
 
   (testing "Space + a selects all items"
     (let [m (util/apply-updates (three-workflows)
-              [[:input {:key :key/space :char \space}]  ;; select wf-1
-               [:input {:key :key/a :char \a}]])]
+                                [[:input {:key :key/space :char \space}]  ;; select wf-1
+                                 [:input {:key :key/a :char \a}]])]
       (is (util/selection-count-is? m 3))))
 
   (testing "Esc clears all selections"
     (let [m (util/apply-updates (three-workflows)
-              [[:input {:key :key/space :char \space}]
-               [:input {:key :key/a :char \a}]
-               [:input :key/escape]])]
+                                [[:input {:key :key/space :char \space}]
+                                 [:input {:key :key/a :char \a}]
+                                 [:input :key/escape]])]
       (is (util/selection-count-is? m 0)))))
 
 ;; ---------------------------------------------------------------------------
@@ -168,23 +168,23 @@
 (deftest ^{:stratum 2} view-switch-clears-selection-test
   (testing "Switching view clears selection"
     (let [m (util/apply-updates (three-workflows)
-              [[:input {:key :key/space :char \space}]   ;; select wf-1
-               [:input {:key :key/a :char \a}]           ;; select all
-               [:input {:key :key/d3 :char \3}]])]       ;; switch to evidence
+                                [[:input {:key :key/space :char \space}]   ;; select wf-1
+                                 [:input {:key :key/a :char \a}]           ;; select all
+                                 [:input {:key :key/d3 :char \3}]])]       ;; switch to evidence
       (is (util/selection-count-is? m 0))))
 
   (testing "Escape clears selection before going back"
     (let [m (util/apply-updates (three-workflows)
-              [[:input {:key :key/space :char \space}]   ;; select wf-1
-               [:input {:key :key/a :char \a}]           ;; select all
-               [:input :key/escape]])]                   ;; first Escape clears selection
+                                [[:input {:key :key/space :char \space}]   ;; select wf-1
+                                 [:input {:key :key/a :char \a}]           ;; select all
+                                 [:input :key/escape]])]                   ;; first Escape clears selection
       (is (util/selection-count-is? m 0))
       (is (util/view-is? m :workflow-list))))             ;; still in workflow-list
 
   (testing "Second Escape goes back after selection is cleared"
     (let [m (util/apply-updates (three-workflows)
-              [[:input :key/enter]                        ;; enter detail
-               [:input :key/escape]])]                   ;; go back (no selection to clear)
+                                [[:input :key/enter]                        ;; enter detail
+                                 [:input :key/escape]])]                   ;; go back (no selection to clear)
       (is (util/view-is? m :workflow-list)))))
 
 ;; ---------------------------------------------------------------------------
@@ -193,7 +193,7 @@
 (deftest ^{:stratum 2} effective-ids-test
   (testing "Returns selected-ids when non-empty"
     (let [m (util/apply-updates (three-workflows)
-              [[:input {:key :key/space :char \space}]])]
+                                [[:input {:key :key/space :char \space}]])]
       (is (= 1 (count (sel/effective-ids m))))))
 
   (testing "Falls back to cursor item when nothing selected"
@@ -207,7 +207,7 @@
 (deftest ^{:stratum 2} select-down-test
   (testing "Shift+Down selects current item and moves cursor down"
     (let [m (util/apply-updates (three-workflows)
-              [[:input {:key :key/shift-down}]])]
+                                [[:input {:key :key/shift-down}]])]
       (is (util/selection-count-is? m 1))
       (is (contains? (:selected-ids m) wf-id-1))
       (is (= 1 (:selected-idx m))))))
@@ -216,9 +216,9 @@
   (testing "Shift+Up selects current item and moves cursor up"
     ;; Start at bottom item (idx 2) so we can move up
     (let [m (util/apply-updates (three-workflows)
-              [[:input {:key :key/j :char \j}]          ;; cursor -> 1
-               [:input {:key :key/j :char \j}]          ;; cursor -> 2
-               [:input {:key :key/shift-up}]])]
+                                [[:input {:key :key/j :char \j}]          ;; cursor -> 1
+                                 [:input {:key :key/j :char \j}]          ;; cursor -> 2
+                                 [:input {:key :key/shift-up}]])]
       (is (util/selection-count-is? m 1))
       (is (contains? (:selected-ids m) wf-id-3))
       (is (= 1 (:selected-idx m))))))
@@ -226,8 +226,8 @@
 (deftest ^{:stratum 2} select-range-test
   (testing "Multiple Shift+Down creates a range selection"
     (let [m (util/apply-updates (three-workflows)
-              [[:input {:key :key/shift-down}]           ;; select wf-1, cursor -> 1
-               [:input {:key :key/shift-down}]])]        ;; select wf-2, cursor -> 2
+                                [[:input {:key :key/shift-down}]           ;; select wf-1, cursor -> 1
+                                 [:input {:key :key/shift-down}]])]        ;; select wf-2, cursor -> 2
       (is (util/selection-count-is? m 2))
       (is (contains? (:selected-ids m) wf-id-1))
       (is (contains? (:selected-ids m) wf-id-2))
@@ -236,9 +236,9 @@
 
   (testing "Shift+Down through entire list selects all items"
     (let [m (util/apply-updates (three-workflows)
-              [[:input {:key :key/shift-down}]           ;; select wf-1, cursor -> 1
-               [:input {:key :key/shift-down}]           ;; select wf-2, cursor -> 2
-               [:input {:key :key/shift-down}]])]        ;; select wf-3, cursor stays 2
+                                [[:input {:key :key/shift-down}]           ;; select wf-1, cursor -> 1
+                                 [:input {:key :key/shift-down}]           ;; select wf-2, cursor -> 2
+                                 [:input {:key :key/shift-down}]])]        ;; select wf-3, cursor stays 2
       (is (util/selection-count-is? m 3))
       (is (contains? (:selected-ids m) wf-id-1))
       (is (contains? (:selected-ids m) wf-id-2))
@@ -250,18 +250,18 @@
 (deftest ^{:stratum 2} search-select-test
   (testing "Enter confirms search, keeps filter active"
     (let [m (util/apply-updates (three-workflows)
-              [[:input {:key :key/slash :char \/}]     ;; enter search
-               [:input {:key nil :char \1}]             ;; type "1" → matches "wf-1"
-               [:input :key/enter]])]                   ;; confirm search
+                                [[:input {:key :key/slash :char \/}]     ;; enter search
+                                 [:input {:key nil :char \1}]             ;; type "1" → matches "wf-1"
+                                 [:input :key/enter]])]                   ;; confirm search
       (is (util/mode-is? m :normal))
       (is (some? (:filtered-indices m)))                ;; filter stays!
       (is (= #{0} (:filtered-indices m)))))             ;; only wf-1 (idx 0) matches
 
   (testing "Escape aborts search, clears filter"
     (let [m (util/apply-updates (three-workflows)
-              [[:input {:key :key/slash :char \/}]     ;; enter search
-               [:input {:key nil :char \1}]             ;; type "1"
-               [:input :key/escape]])]                  ;; abort search
+                                [[:input {:key :key/slash :char \/}]     ;; enter search
+                                 [:input {:key nil :char \1}]             ;; type "1"
+                                 [:input :key/escape]])]                  ;; abort search
       (is (util/mode-is? m :normal))
       (is (nil? (:filtered-indices m)))))               ;; filter cleared
 
@@ -284,11 +284,11 @@
 
   (testing "Full flow: search → confirm → Space → select-all → Esc clears filter, selection persists"
     (let [m (util/apply-updates (three-workflows)
-              [[:input {:key :key/slash :char \/}]     ;; enter search
-               [:input {:key nil :char \1}]             ;; type "1" → matches wf-1
-               [:input :key/enter]                      ;; confirm → filter active, normal mode
-               [:input {:key :key/space :char \space}]  ;; select wf-1 (enter selection mode)
-               [:input {:key :key/a :char \a}]])]       ;; select-all on filtered results
+                                [[:input {:key :key/slash :char \/}]     ;; enter search
+                                 [:input {:key nil :char \1}]             ;; type "1" → matches wf-1
+                                 [:input :key/enter]                      ;; confirm → filter active, normal mode
+                                 [:input {:key :key/space :char \space}]  ;; select wf-1 (enter selection mode)
+                                 [:input {:key :key/a :char \a}]])]       ;; select-all on filtered results
       ;; Filter is active, only 1 item selected (only 1 in filter)
       (is (some? (:filtered-indices m)))
       (is (= 1 (count (:selected-ids m))))
@@ -304,10 +304,10 @@
 
   (testing "Space selects individual items in filtered results"
     (let [m (util/apply-updates (three-workflows)
-              [[:input {:key :key/slash :char \/}]     ;; enter search
-               [:input {:key nil :char \1}]             ;; type "1" → matches wf-1
-               [:input :key/enter]                      ;; confirm search
-               [:input {:key :key/space :char \space}]])] ;; toggle-select wf-1
+                                [[:input {:key :key/slash :char \/}]     ;; enter search
+                                 [:input {:key nil :char \1}]             ;; type "1" → matches wf-1
+                                 [:input :key/enter]                      ;; confirm search
+                                 [:input {:key :key/space :char \space}]])] ;; toggle-select wf-1
       (is (= 1 (count (:selected-ids m))))
       (is (contains? (:selected-ids m) wf-id-1))))
 

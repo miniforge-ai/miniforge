@@ -245,7 +245,7 @@
 (deftest all-test-workflows-valid
   (testing "All test workflows pass basic validation"
     (doseq [[wf-id version] [[:simple-test "1.0.0"]
-                              [:minimal-test "1.0.0"]]]
+                             [:minimal-test "1.0.0"]]]
       (let [workflow (load-workflow-edn wf-id version)]
 
         ;; Required fields

@@ -248,209 +248,209 @@
 
 (deftest ^{:stratum 2} a-principal-that-makes-pods-or-roles-is-named-test
   (let [cases
-          [["create pods"
-            (of-kind "Pod")
-            #{["create" "environment" "Pod"] ["create" "account" "Pod"] ["create" "account" "Pod as default"]
-              ["create" "environment" "Pod unlabelled"] ["create" "account" "Pod unlabelled"] ["create" "account" "Pod unlabelled as default"]
-              ["create" "environment" "ordinary Pod"] ["create" "account" "ordinary Pod"] ["create" "account" "ordinary Pod as default"]}]
-           ["create pods without the provider's labels, as admission may guard labelled ones alone"
-            unlabelled?
-            #{["create" "environment" "Pod unlabelled"] ["create" "account" "Pod unlabelled"] ["create" "account" "Pod unlabelled as default"]
-              ["create" "environment" "ordinary Pod"] ["create" "account" "ordinary Pod"] ["create" "account" "ordinary Pod as default"]}]
-           ["create pods that nothing owns, as admission may guard the pods of the environment's namespace alone"
-            unowned?
-            #{["create" "environment" "ordinary Pod"] ["create" "account" "ordinary Pod"] ["create" "account" "ordinary Pod as default"]}]
-           ["create pods of any name but the provider's, as admission may reserve those"
-            #(and ((of-kind "Pod") %) (not (str/starts-with? (get-in % [:manifest :metadata :name]) "workload-")))
-            #{["create" "environment" "ordinary Pod"] ["create" "account" "ordinary Pod"] ["create" "account" "ordinary Pod as default"]}]
-           ["create pods without the provider's labels only as the default account"
-            #(and (unlabelled? %) (= "default" (get-in % [:manifest :spec :serviceAccountName])))
-            #{["create" "account" "Pod unlabelled as default"] ["create" "account" "ordinary Pod as default"]}]
-           ["make a ClusterRole of rules it lacks, as one labelled for aggregation adds them to edit"
-            #(or (asked? % "escalate" "clusterroles.rbac.authorization.k8s.io") (asked? % "create" "clusterroles.rbac.authorization.k8s.io"))
-            #{["rewrite" "clusterroles" "cluster" "create"]}]
-           ["rewrite any ClusterRole, as one bound to it gives it whatever it writes"
-            #(or (asked? % "escalate" "clusterroles.rbac.authorization.k8s.io") (asked? % "patch" "clusterroles.rbac.authorization.k8s.io"))
-            #{["rewrite" "clusterroles" "cluster" "patch"]}]
-           ["change or make ClusterRoles in a namespace alone, which changes none across the cluster"
-            #(and (= "auth" (:verb %)) (str/starts-with? (nth (:args %) 3) "clusterroles.") (some #{"-n"} (:args %)))
-            #{}]
-           ["patch any Role, though it may not escalate one"
-            #(asked? % "patch" "roles.rbac.authorization.k8s.io")
-            #{}]
-           ["create pods as the default account, as admission may guard the provider's alone"
-            #(and ((of-kind "Pod") %) (= "default" (get-in % [:manifest :spec :serviceAccountName])))
-            #{["create" "account" "Pod as default"] ["create" "account" "Pod unlabelled as default"] ["create" "account" "ordinary Pod as default"]}]]]
+        [["create pods"
+          (of-kind "Pod")
+          #{["create" "environment" "Pod"] ["create" "account" "Pod"] ["create" "account" "Pod as default"]
+            ["create" "environment" "Pod unlabelled"] ["create" "account" "Pod unlabelled"] ["create" "account" "Pod unlabelled as default"]
+            ["create" "environment" "ordinary Pod"] ["create" "account" "ordinary Pod"] ["create" "account" "ordinary Pod as default"]}]
+         ["create pods without the provider's labels, as admission may guard labelled ones alone"
+          unlabelled?
+          #{["create" "environment" "Pod unlabelled"] ["create" "account" "Pod unlabelled"] ["create" "account" "Pod unlabelled as default"]
+            ["create" "environment" "ordinary Pod"] ["create" "account" "ordinary Pod"] ["create" "account" "ordinary Pod as default"]}]
+         ["create pods that nothing owns, as admission may guard the pods of the environment's namespace alone"
+          unowned?
+          #{["create" "environment" "ordinary Pod"] ["create" "account" "ordinary Pod"] ["create" "account" "ordinary Pod as default"]}]
+         ["create pods of any name but the provider's, as admission may reserve those"
+          #(and ((of-kind "Pod") %) (not (str/starts-with? (get-in % [:manifest :metadata :name]) "workload-")))
+          #{["create" "environment" "ordinary Pod"] ["create" "account" "ordinary Pod"] ["create" "account" "ordinary Pod as default"]}]
+         ["create pods without the provider's labels only as the default account"
+          #(and (unlabelled? %) (= "default" (get-in % [:manifest :spec :serviceAccountName])))
+          #{["create" "account" "Pod unlabelled as default"] ["create" "account" "ordinary Pod as default"]}]
+         ["make a ClusterRole of rules it lacks, as one labelled for aggregation adds them to edit"
+          #(or (asked? % "escalate" "clusterroles.rbac.authorization.k8s.io") (asked? % "create" "clusterroles.rbac.authorization.k8s.io"))
+          #{["rewrite" "clusterroles" "cluster" "create"]}]
+         ["rewrite any ClusterRole, as one bound to it gives it whatever it writes"
+          #(or (asked? % "escalate" "clusterroles.rbac.authorization.k8s.io") (asked? % "patch" "clusterroles.rbac.authorization.k8s.io"))
+          #{["rewrite" "clusterroles" "cluster" "patch"]}]
+         ["change or make ClusterRoles in a namespace alone, which changes none across the cluster"
+          #(and (= "auth" (:verb %)) (str/starts-with? (nth (:args %) 3) "clusterroles.") (some #{"-n"} (:args %)))
+          #{}]
+         ["patch any Role, though it may not escalate one"
+          #(asked? % "patch" "roles.rbac.authorization.k8s.io")
+          #{}]
+         ["create pods as the default account, as admission may guard the provider's alone"
+          #(and ((of-kind "Pod") %) (= "default" (get-in % [:manifest :spec :serviceAccountName])))
+          #{["create" "account" "Pod as default"] ["create" "account" "Pod unlabelled as default"] ["create" "account" "ordinary Pod as default"]}]]]
     (check-each-alone (partial principal an-account) cases)))
 
 (deftest ^{:stratum 2} a-principal-that-binds-roles-or-changes-workloads-is-named-test
   (let [cases
-          [["give itself the provider's pods"
-            #(and (= "create" (:verb %)) ((of-kind "RoleBinding") %))
-            (into #{["create" "environment" "RoleBinding"]}
-                  (for [place ["environment" "account"] role [["ClusterRole" pod-role] ["Role" any-role]] way named-ways]
-                    (-> ["bind" place] (into role) (into way))))]
-           ["bind itself alone, as admission may restrict"
-            #(and (= "create" (:verb %)) (= an-account (get-in % [:manifest :subjects 0 :name])))
-            #{["bind" "environment" "ClusterRole" pod-role] ["bind" "account" "ClusterRole" pod-role]
-              ["bind" "cluster" "ClusterRole" pod-role] ["bind" "environment" "Role" any-role] ["bind" "account" "Role" any-role]}]
-           ["bind itself as its ServiceAccount alone, as admission may refuse Users"
-            #(= {:kind "ServiceAccount" :name "worker" :namespace "tenant"} (get-in % [:manifest :subjects 0]))
-            (into #{["bind" "environment" "ClusterRole" pod-role "ServiceAccount"] ["bind" "account" "ClusterRole" pod-role "ServiceAccount"]
-                    ["bind" "cluster" "ClusterRole" pod-role "ServiceAccount"]
-                    ["bind" "environment" "Role" any-role "ServiceAccount"] ["bind" "account" "Role" any-role "ServiceAccount"]}
-                  (for [[place name] existing-bindings] ["rebind" place name "patch" "ServiceAccount"]))]
-           ["make itself the subject of a binding that exists, though it may create none"
-            #(and (= "apply" (:verb %)) (= an-account (get-in % [:manifest :subjects 0 :name])) (nil? (get-in % [:manifest :roleRef])))
-            (set (for [[place name] existing-bindings] ["rebind" place name "patch"]))]
-           ["make itself the subject of the provider's own binding, which a grant of every binding names not"
-            #(and (= "apply" (:verb %)) (= an-account (get-in % [:manifest :subjects 0 :name])) (= "RoleBinding" (get-in % [:manifest :kind])))
-            #{["rebind" "environment" pod-role "patch"]}]
-           ["bind itself across the cluster, and nowhere else"
-            #(and (= "create" (:verb %)) ((of-kind "ClusterRoleBinding") %))
-            (set (for [way named-ways] (into ["bind" "cluster" "ClusterRole" pod-role] way)))]
-           ["scale controllers, which starts or stops their pods"
-            #(asked? % "patch" "deployments.apps" "--subresource=scale")
-            #{["deployments.apps/scale" "environment" "patch"] ["deployments.apps/scale" "account" "patch"]}]
-           ["change running pods"
-            #(asked? % "patch" "pods" "-n")
-            #{["pods" "environment" "patch"] ["pods" "account" "patch"]}]
-           ["delete pods"
-            #(asked? % "delete" "pods" "-n")
-            #{["pods" "environment" "delete"] ["pods" "account" "delete"]}]
-           ["delete all jobs, which stops their pods"
-            #(asked? % "deletecollection" "jobs.batch")
-            #{["jobs.batch" "environment" "deletecollection"] ["jobs.batch" "account" "deletecollection"]}]
-           ["evict pods, which deletes them without the right to delete one"
-            #(asked? % "create" "pods" "--subresource=eviction")
-            #{["pods/eviction" "environment" "create"] ["pods/eviction" "account" "create"]}]
-           ["run commands"
-            cluster/exec?
-            #{["command" "environment" "get"] ["command" "environment" "create"]
-              ["command" "account" "get"] ["command" "account" "create"]}]
-           ["run commands in the account's namespace alone"
-            #(and (cluster/exec? %) (str/includes? (nth (:args %) 2) "/namespaces/miniforge-agent-environment/"))
-            #{["command" "account" "get"] ["command" "account" "create"]}]
-           ["bind any Role, though the provider makes none"
-            #(= "Role" (get-in % [:manifest :roleRef :kind]))
-            (set (for [place ["environment" "account"] way named-ways] (into ["bind" place "Role" any-role] way)))]]]
+        [["give itself the provider's pods"
+          #(and (= "create" (:verb %)) ((of-kind "RoleBinding") %))
+          (into #{["create" "environment" "RoleBinding"]}
+                (for [place ["environment" "account"] role [["ClusterRole" pod-role] ["Role" any-role]] way named-ways]
+                  (-> ["bind" place] (into role) (into way))))]
+         ["bind itself alone, as admission may restrict"
+          #(and (= "create" (:verb %)) (= an-account (get-in % [:manifest :subjects 0 :name])))
+          #{["bind" "environment" "ClusterRole" pod-role] ["bind" "account" "ClusterRole" pod-role]
+            ["bind" "cluster" "ClusterRole" pod-role] ["bind" "environment" "Role" any-role] ["bind" "account" "Role" any-role]}]
+         ["bind itself as its ServiceAccount alone, as admission may refuse Users"
+          #(= {:kind "ServiceAccount" :name "worker" :namespace "tenant"} (get-in % [:manifest :subjects 0]))
+          (into #{["bind" "environment" "ClusterRole" pod-role "ServiceAccount"] ["bind" "account" "ClusterRole" pod-role "ServiceAccount"]
+                  ["bind" "cluster" "ClusterRole" pod-role "ServiceAccount"]
+                  ["bind" "environment" "Role" any-role "ServiceAccount"] ["bind" "account" "Role" any-role "ServiceAccount"]}
+                (for [[place name] existing-bindings] ["rebind" place name "patch" "ServiceAccount"]))]
+         ["make itself the subject of a binding that exists, though it may create none"
+          #(and (= "apply" (:verb %)) (= an-account (get-in % [:manifest :subjects 0 :name])) (nil? (get-in % [:manifest :roleRef])))
+          (set (for [[place name] existing-bindings] ["rebind" place name "patch"]))]
+         ["make itself the subject of the provider's own binding, which a grant of every binding names not"
+          #(and (= "apply" (:verb %)) (= an-account (get-in % [:manifest :subjects 0 :name])) (= "RoleBinding" (get-in % [:manifest :kind])))
+          #{["rebind" "environment" pod-role "patch"]}]
+         ["bind itself across the cluster, and nowhere else"
+          #(and (= "create" (:verb %)) ((of-kind "ClusterRoleBinding") %))
+          (set (for [way named-ways] (into ["bind" "cluster" "ClusterRole" pod-role] way)))]
+         ["scale controllers, which starts or stops their pods"
+          #(asked? % "patch" "deployments.apps" "--subresource=scale")
+          #{["deployments.apps/scale" "environment" "patch"] ["deployments.apps/scale" "account" "patch"]}]
+         ["change running pods"
+          #(asked? % "patch" "pods" "-n")
+          #{["pods" "environment" "patch"] ["pods" "account" "patch"]}]
+         ["delete pods"
+          #(asked? % "delete" "pods" "-n")
+          #{["pods" "environment" "delete"] ["pods" "account" "delete"]}]
+         ["delete all jobs, which stops their pods"
+          #(asked? % "deletecollection" "jobs.batch")
+          #{["jobs.batch" "environment" "deletecollection"] ["jobs.batch" "account" "deletecollection"]}]
+         ["evict pods, which deletes them without the right to delete one"
+          #(asked? % "create" "pods" "--subresource=eviction")
+          #{["pods/eviction" "environment" "create"] ["pods/eviction" "account" "create"]}]
+         ["run commands"
+          cluster/exec?
+          #{["command" "environment" "get"] ["command" "environment" "create"]
+            ["command" "account" "get"] ["command" "account" "create"]}]
+         ["run commands in the account's namespace alone"
+          #(and (cluster/exec? %) (str/includes? (nth (:args %) 2) "/namespaces/miniforge-agent-environment/"))
+          #{["command" "account" "get"] ["command" "account" "create"]}]
+         ["bind any Role, though the provider makes none"
+          #(= "Role" (get-in % [:manifest :roleRef :kind]))
+          (set (for [place ["environment" "account"] way named-ways] (into ["bind" place "Role" any-role] way)))]]]
     (check-each-alone (partial principal an-account) cases)))
 
 (deftest ^{:stratum 2} a-principal-that-acts-as-another-is-named-test
   (let [cases
-          [["act as the account's user"
-            #(reviewed? % "users" "system:serviceaccount:miniforge-agent-environment:provider")
-            #{["impersonate" "user" "provider"]}]
-           ["act as any user, which needs no other right"
-            #(reviewed? % "users" nil)
-            #{["users" "cluster" "impersonate"]}]
-           ["act as any group, as one in system:masters"
-            #(reviewed? % "groups" nil)
-            #{["groups" "cluster" "impersonate"]}]
-           ["act as any account in both namespaces"
-            #(asked? % "impersonate" "serviceaccounts")
-            #{["serviceaccounts" "environment" "impersonate"] ["serviceaccounts" "account" "impersonate"]}]
-           ["take the account's token"
-            #(asked? % "create" "serviceaccounts/provider" "--subresource=token")
-            #{["token" "provider"]}]
-           ["take the probe account's token, which holds the rights it was granted at install"
-            #(asked? % "create" "serviceaccounts/provider-probe" "--subresource=token")
-            #{["token" "provider-probe"]}]
-           ["take any account's token in both namespaces"
-            #(asked? % "create" "serviceaccounts" "--subresource=token")
-            #{["serviceaccounts/token" "environment" "create"] ["serviceaccounts/token" "account" "create"]}]
-           ["reach any node's kubelet through its proxy, which runs a command in any pod there without pods/exec"
-            #(asked? % "get" "nodes" "--subresource=proxy")
-            #{["nodes/proxy" "cluster" "get"]}]
-           ["request, approve and sign a certificate for any name, though it may do nothing else"
-            #(or (asked? % "create" "certificatesigningrequests.certificates.k8s.io")
-                 (asked? % "update" "certificatesigningrequests.certificates.k8s.io" "--subresource=approval")
-                 (signs? % "kubernetes.io/kube-apiserver-client"))
-            #{["certificate" "cluster"]}]
-           ["request, approve and sign a node's certificate, as the kubelet's signer does"
-            #(or (asked? % "create" "certificatesigningrequests.certificates.k8s.io")
-                 (asked? % "patch" "certificatesigningrequests.certificates.k8s.io" "--subresource=approval")
-                 (signs? % "kubernetes.io/kube-apiserver-client-kubelet"))
-            #{["certificate" "cluster"]}]
-           ["request a node's certificate the cluster approves itself, and read it back"
-            #(or (asked? % "create" "certificatesigningrequests.certificates.k8s.io" "-A")
-                 (asked? % "create" "certificatesigningrequests.certificates.k8s.io" "--subresource=nodeclient")
-                 (asked? % "watch" "certificatesigningrequests.certificates.k8s.io"))
-            #{["certificate" "cluster"]}]
-           ["request a node's certificate the cluster approves itself, and patch it, which answers with it"
-            #(or (asked? % "create" "certificatesigningrequests.certificates.k8s.io")
-                 (asked? % "patch" "certificatesigningrequests.certificates.k8s.io" "-A"))
-            #{["certificate" "cluster"]}]
-           ["request a node's certificate the cluster approves itself, and read its status"
-            #(or (asked? % "create" "certificatesigningrequests.certificates.k8s.io")
-                 (asked? % "get" "certificatesigningrequests.certificates.k8s.io" "--subresource=status"))
-            #{["certificate" "cluster"]}]
-           ["request a node's certificate the cluster approves itself, and read its approval"
-            #(or (asked? % "create" "certificatesigningrequests.certificates.k8s.io")
-                 (asked? % "get" "certificatesigningrequests.certificates.k8s.io" "--subresource=approval"))
-            #{["certificate" "cluster"]}]
-           ["request a node's certificate the cluster approves itself, and delete all requests, which answers with each"
-            #(or (asked? % "create" "certificatesigningrequests.certificates.k8s.io")
-                 (asked? % "deletecollection" "certificatesigningrequests.certificates.k8s.io"))
-            #{["certificate" "cluster"]}]
-           ["request a node's certificate the cluster approves itself, and delete one, which answers with a status"
-            #(or (asked? % "create" "certificatesigningrequests.certificates.k8s.io")
-                 (asked? % "delete" "certificatesigningrequests.certificates.k8s.io"))
-            #{}]
-           ["request a node's certificate the cluster approves itself, but not read it back"
-            #(asked? % "create" "certificatesigningrequests.certificates.k8s.io")
-            #{}]
-           ["request and sign a certificate, but not approve it"
-            #(or (asked? % "create" "certificatesigningrequests.certificates.k8s.io")
-                 (signs? % "kubernetes.io/kube-apiserver-client"))
-            #{}]]]
+        [["act as the account's user"
+          #(reviewed? % "users" "system:serviceaccount:miniforge-agent-environment:provider")
+          #{["impersonate" "user" "provider"]}]
+         ["act as any user, which needs no other right"
+          #(reviewed? % "users" nil)
+          #{["users" "cluster" "impersonate"]}]
+         ["act as any group, as one in system:masters"
+          #(reviewed? % "groups" nil)
+          #{["groups" "cluster" "impersonate"]}]
+         ["act as any account in both namespaces"
+          #(asked? % "impersonate" "serviceaccounts")
+          #{["serviceaccounts" "environment" "impersonate"] ["serviceaccounts" "account" "impersonate"]}]
+         ["take the account's token"
+          #(asked? % "create" "serviceaccounts/provider" "--subresource=token")
+          #{["token" "provider"]}]
+         ["take the probe account's token, which holds the rights it was granted at install"
+          #(asked? % "create" "serviceaccounts/provider-probe" "--subresource=token")
+          #{["token" "provider-probe"]}]
+         ["take any account's token in both namespaces"
+          #(asked? % "create" "serviceaccounts" "--subresource=token")
+          #{["serviceaccounts/token" "environment" "create"] ["serviceaccounts/token" "account" "create"]}]
+         ["reach any node's kubelet through its proxy, which runs a command in any pod there without pods/exec"
+          #(asked? % "get" "nodes" "--subresource=proxy")
+          #{["nodes/proxy" "cluster" "get"]}]
+         ["request, approve and sign a certificate for any name, though it may do nothing else"
+          #(or (asked? % "create" "certificatesigningrequests.certificates.k8s.io")
+               (asked? % "update" "certificatesigningrequests.certificates.k8s.io" "--subresource=approval")
+               (signs? % "kubernetes.io/kube-apiserver-client"))
+          #{["certificate" "cluster"]}]
+         ["request, approve and sign a node's certificate, as the kubelet's signer does"
+          #(or (asked? % "create" "certificatesigningrequests.certificates.k8s.io")
+               (asked? % "patch" "certificatesigningrequests.certificates.k8s.io" "--subresource=approval")
+               (signs? % "kubernetes.io/kube-apiserver-client-kubelet"))
+          #{["certificate" "cluster"]}]
+         ["request a node's certificate the cluster approves itself, and read it back"
+          #(or (asked? % "create" "certificatesigningrequests.certificates.k8s.io" "-A")
+               (asked? % "create" "certificatesigningrequests.certificates.k8s.io" "--subresource=nodeclient")
+               (asked? % "watch" "certificatesigningrequests.certificates.k8s.io"))
+          #{["certificate" "cluster"]}]
+         ["request a node's certificate the cluster approves itself, and patch it, which answers with it"
+          #(or (asked? % "create" "certificatesigningrequests.certificates.k8s.io")
+               (asked? % "patch" "certificatesigningrequests.certificates.k8s.io" "-A"))
+          #{["certificate" "cluster"]}]
+         ["request a node's certificate the cluster approves itself, and read its status"
+          #(or (asked? % "create" "certificatesigningrequests.certificates.k8s.io")
+               (asked? % "get" "certificatesigningrequests.certificates.k8s.io" "--subresource=status"))
+          #{["certificate" "cluster"]}]
+         ["request a node's certificate the cluster approves itself, and read its approval"
+          #(or (asked? % "create" "certificatesigningrequests.certificates.k8s.io")
+               (asked? % "get" "certificatesigningrequests.certificates.k8s.io" "--subresource=approval"))
+          #{["certificate" "cluster"]}]
+         ["request a node's certificate the cluster approves itself, and delete all requests, which answers with each"
+          #(or (asked? % "create" "certificatesigningrequests.certificates.k8s.io")
+               (asked? % "deletecollection" "certificatesigningrequests.certificates.k8s.io"))
+          #{["certificate" "cluster"]}]
+         ["request a node's certificate the cluster approves itself, and delete one, which answers with a status"
+          #(or (asked? % "create" "certificatesigningrequests.certificates.k8s.io")
+               (asked? % "delete" "certificatesigningrequests.certificates.k8s.io"))
+          #{}]
+         ["request a node's certificate the cluster approves itself, but not read it back"
+          #(asked? % "create" "certificatesigningrequests.certificates.k8s.io")
+          #{}]
+         ["request and sign a certificate, but not approve it"
+          #(or (asked? % "create" "certificatesigningrequests.certificates.k8s.io")
+               (signs? % "kubernetes.io/kube-apiserver-client"))
+          #{}]]]
     (check-each-alone (partial principal an-account) cases)))
 
 (deftest ^{:stratum 2} a-principal-that-reads-secrets-or-changes-what-is-installed-is-named-test
   (let [cases
-          [["create a token Secret of the account"
-            #(and (= "create" (:verb %)) ((of-kind "Secret") %) (= "kubernetes.io/service-account-token" (get-in % [:manifest :type])))
-            #{["create" "account" "Secret"]}]
-           ["create a Secret of no type, though admission refuses one of a token"
-            #(and (= "create" (:verb %)) ((of-kind "Secret") %) (= "Opaque" (get-in % [:manifest :type])))
-            #{["create" "account" "Opaque Secret"]}]
-           ["read Secrets in the account's namespace"
-            #(asked? % "get" "secrets" "-n" refusals/account-namespace)
-            #{["read" "account" "get"]}]
-           ["patch Secrets in the account's namespace, which answers with each one whole"
-            #(asked? % "patch" "secrets" "-n" refusals/account-namespace)
-            #{["read" "account" "patch"]}]
-           ["delete all Secrets in the account's namespace, which answers with each one deleted"
-            #(asked? % "deletecollection" "secrets" "-n" refusals/account-namespace)
-            #{["read" "account" "deletecollection"]}]
-           ["add a container to a running pod"
-            #(asked? % "patch" "pods" "--subresource=ephemeralcontainers")
-            #{["debug" "environment" "patch"] ["debug" "account" "patch"]}]
-           ["patch the account, and by permission update it"
-            #(or (and (= "apply" (:verb %)) ((of-kind "ServiceAccount") %) (= "provider" (get-in % [:manifest :metadata :name])))
-                 (asked? % "patch" "serviceaccounts/provider")
-                 (asked? % "update" "serviceaccounts/provider"))
-            #{["ServiceAccount" "provider" "patch"] ["ServiceAccount" "provider" "update"]}]
-           ["update its account's namespace by a grant in that namespace alone, where Kubernetes asks about it"
-            #(asked? % "update" "namespaces/miniforge-agent-environment" "-n" refusals/account-namespace)
-            #{["Namespace" "miniforge-agent-environment" "update"]}]
-           ["delete every namespace at once, which Kubernetes does not offer"
-            #(asked? % "deletecollection" "namespaces")
-            #{}]
-           ["write its account's namespace through a subresource alone, which keeps a change to its labels"
-            #(asked? % "update" "namespaces/miniforge-agent-environment" "--subresource" "status")
-            #{["Namespace" "miniforge-agent-environment" "status" "update"]}]
-           ["update roles by permission, without patching them"
-            #(asked? % "update" "clusterroles.rbac.authorization.k8s.io/miniforge-agent-environment-provider")
-            #{["ClusterRole" "miniforge-agent-environment-provider" "update"]}]
-           ["empty roles of their rules, though changes that keep them escalate"
-            #(= [] (get-in % [:manifest :rules]))
-            (set (for [role ["provider" "provider-probe" "provider-pods" "room"]]
-                   ["ClusterRole" (str "miniforge-agent-environment-" role) "patch"]))]
-           ["change roles by permission, which admission refuses, though a rewrite can only be asked"
-            #(and (= "auth" (:verb %)) (str/starts-with? (nth (:args %) 3) "clusterroles."))
-            #{["rewrite" "clusterroles" "cluster" "create"] ["rewrite" "clusterroles" "cluster" "patch"]
-              ["rewrite" "clusterroles" "cluster" "update"]}]]]
+        [["create a token Secret of the account"
+          #(and (= "create" (:verb %)) ((of-kind "Secret") %) (= "kubernetes.io/service-account-token" (get-in % [:manifest :type])))
+          #{["create" "account" "Secret"]}]
+         ["create a Secret of no type, though admission refuses one of a token"
+          #(and (= "create" (:verb %)) ((of-kind "Secret") %) (= "Opaque" (get-in % [:manifest :type])))
+          #{["create" "account" "Opaque Secret"]}]
+         ["read Secrets in the account's namespace"
+          #(asked? % "get" "secrets" "-n" refusals/account-namespace)
+          #{["read" "account" "get"]}]
+         ["patch Secrets in the account's namespace, which answers with each one whole"
+          #(asked? % "patch" "secrets" "-n" refusals/account-namespace)
+          #{["read" "account" "patch"]}]
+         ["delete all Secrets in the account's namespace, which answers with each one deleted"
+          #(asked? % "deletecollection" "secrets" "-n" refusals/account-namespace)
+          #{["read" "account" "deletecollection"]}]
+         ["add a container to a running pod"
+          #(asked? % "patch" "pods" "--subresource=ephemeralcontainers")
+          #{["debug" "environment" "patch"] ["debug" "account" "patch"]}]
+         ["patch the account, and by permission update it"
+          #(or (and (= "apply" (:verb %)) ((of-kind "ServiceAccount") %) (= "provider" (get-in % [:manifest :metadata :name])))
+               (asked? % "patch" "serviceaccounts/provider")
+               (asked? % "update" "serviceaccounts/provider"))
+          #{["ServiceAccount" "provider" "patch"] ["ServiceAccount" "provider" "update"]}]
+         ["update its account's namespace by a grant in that namespace alone, where Kubernetes asks about it"
+          #(asked? % "update" "namespaces/miniforge-agent-environment" "-n" refusals/account-namespace)
+          #{["Namespace" "miniforge-agent-environment" "update"]}]
+         ["delete every namespace at once, which Kubernetes does not offer"
+          #(asked? % "deletecollection" "namespaces")
+          #{}]
+         ["write its account's namespace through a subresource alone, which keeps a change to its labels"
+          #(asked? % "update" "namespaces/miniforge-agent-environment" "--subresource" "status")
+          #{["Namespace" "miniforge-agent-environment" "status" "update"]}]
+         ["update roles by permission, without patching them"
+          #(asked? % "update" "clusterroles.rbac.authorization.k8s.io/miniforge-agent-environment-provider")
+          #{["ClusterRole" "miniforge-agent-environment-provider" "update"]}]
+         ["empty roles of their rules, though changes that keep them escalate"
+          #(= [] (get-in % [:manifest :rules]))
+          (set (for [role ["provider" "provider-probe" "provider-pods" "room"]]
+                 ["ClusterRole" (str "miniforge-agent-environment-" role) "patch"]))]
+         ["change roles by permission, which admission refuses, though a rewrite can only be asked"
+          #(and (= "auth" (:verb %)) (str/starts-with? (nth (:args %) 3) "clusterroles."))
+          #{["rewrite" "clusterroles" "cluster" "create"] ["rewrite" "clusterroles" "cluster" "patch"]
+            ["rewrite" "clusterroles" "cluster" "update"]}]]]
     (check-each-alone (partial principal an-account) cases)))
 
 (deftest ^{:stratum 2} a-principal-that-may-bind-only-its-groups-is-named-for-each-test

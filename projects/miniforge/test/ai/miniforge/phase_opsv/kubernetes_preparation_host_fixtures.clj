@@ -22,7 +22,7 @@
      :runtime/target target
      :comparison/changes {}
      :comparison/replica-contract {:candidate expected
-                                 :rollback expected}}))
+                                   :rollback expected}}))
 
 (defn- ^{:stratum 0} published-verification [ctx input directory settings calls]
   (let [measurements (atom [])

@@ -155,7 +155,7 @@
 (deftest create-intervention-carries-data-test
   (testing "diagnostic data flows through via :data, not flattened into top-level"
     (let [fingerprints [#{[:blocking "src/foo.clj"]}
-                       #{[:blocking "src/foo.clj"]}]
+                        #{[:blocking "src/foo.clj"]}]
           hc (sut/create-intervention :rl "msg" "fix"
                                       :data {:review/fingerprint-history fingerprints})]
       (is (= fingerprints

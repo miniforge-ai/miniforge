@@ -52,12 +52,12 @@
   (let [dir (try+ (str (fs/create-temp-dir {:prefix "miniforge-fix-push-"}))
                   (catch Exception _ nil))]
     (try+
-     (if-let [store (when dir (fix-head/write-store! dir worktree-path git-env shallow objects))]
-       (let [push-result (release/push-commit! worktree-path sha branch nil git-args store expected)]
-         (if (schema/succeeded? push-result)
-           (dag/ok {:commit-sha sha :branch branch})
-           (dag/err :push-failed (:error push-result)
-                    {:outcome-unknown? (boolean (some push-result [:timed-out? :interrupted?]))})))
-       (dag/err :push-failed (messages/system-t :fix/objects-uncopied) {:outcome-unknown? false}))
-     (finally (when dir
-                (try+ (fs/delete-tree dir) (catch Exception _ nil)))))))
+      (if-let [store (when dir (fix-head/write-store! dir worktree-path git-env shallow objects))]
+        (let [push-result (release/push-commit! worktree-path sha branch nil git-args store expected)]
+          (if (schema/succeeded? push-result)
+            (dag/ok {:commit-sha sha :branch branch})
+            (dag/err :push-failed (:error push-result)
+                     {:outcome-unknown? (boolean (some push-result [:timed-out? :interrupted?]))})))
+        (dag/err :push-failed (messages/system-t :fix/objects-uncopied) {:outcome-unknown? false}))
+      (finally (when dir
+                 (try+ (fs/delete-tree dir) (catch Exception _ nil)))))))

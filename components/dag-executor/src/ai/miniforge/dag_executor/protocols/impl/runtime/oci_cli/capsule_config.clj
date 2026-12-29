@@ -27,14 +27,18 @@
    (`workspace-config-failure`); a directory that git and its listing
    both show to be in no repository passes (`outside-repository?`). A command whose env would make git read
    another repository or system config than the listing does is refused
-   before it (`selector-env-failure`). The command then runs with
-   `locked-env`. The allowlist and the locks are data, in
+   before it (`selector-env-failure`), and so is one in a capsule whose
+   git is older than 2.31 or whose version cannot be read
+   (`git-version-failure`, from `version-argv`). The command then runs
+   with `locked-env`. The allowlist and the locks are data, in
    capsule-git-config.edn (`capsule-config-rules`)."
   (:require
+   [ai.miniforge.dag-executor.host-git-guard :refer [redact-credentials]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.capsule-config-rules :refer [rules]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.git-credentials
     :refer [combine-git-env git-config-env git-trace-off-env]]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.git-version :as git-version]
    [ai.miniforge.dag-executor.protocols.impl.runtime.process :as runtime-process]
    [ai.miniforge.dag-executor.result :as result]
    [clojure.string :as str]))
@@ -118,6 +122,11 @@
 
       :else nil)))
 
+(def ^{:stratum 0} version-argv
+  "Prints the capsule's git version, run with `listing-opts` before a
+   command with a credential."
+  ["git" "--version"])
+
 (defn ^{:stratum 0} listing-opts
   "execute! opts for `listing-argv` before a command with OPTS: WORKDIR,
    the directory to list the config of (the capsule's workspace, or where
@@ -156,13 +165,14 @@
 
 (defn ^{:stratum 1} findings
   "The entries of ENTRIES, a parsed listing, that refuse a command with a
-   credential, each {:scope :key}, no value: a key outside the allowlist
+   credential, each {:scope :key}, no value, and the key with the userinfo
+   of a URL in it replaced (`redact-credentials`): a key outside the allowlist
    (`allowed-key?`) in a scope other than RULES' :trusted-scopes; each
    remote.origin.url unless it is set once, to CLONE-URL ({:key
    \"remote.origin.url\"} when none is set); and a branch.<name>.remote
    other than :branch-remote."
   [{:keys [branch-remote] :as rules} entries clone-url]
-  (let [named   #(select-keys % [:scope :key])
+  (let [named   #(update (select-keys % [:scope :key]) :key redact-credentials)
         origins (filter #(= "remote.origin.url" (:key %)) entries)]
     (distinct
      (concat (map named (remove #(allowed-key? rules (:key %)) (writable rules entries)))
@@ -201,6 +211,30 @@
     (into locks
           (map (fn [p] [(str "protocol." p ".allow") (if (allowed p) "always" "never")]))
           (distinct (conj protocols own)))))
+
+(defn ^{:stratum 1} git-version-failure
+  "nil when VERSIONED, `version-argv`'s execute! result, exited 0 naming
+   git 2.31 or newer (`git-version/floors` :credentials); else what to
+   return in place of the command with a credential. A read that the
+   call's deadline or an interrupt stopped returns that stop with no
+   output, as `workspace-config-failure` does, and an error VERSIONED
+   itself. An older git is the :git-too-old error, and any other answer,
+   a nonzero exit or output that names no version, the
+   :git-version-unreadable error."
+  [versioned]
+  (let [exit-code (get-in versioned [:data :exit-code])
+        stopped   (stopped-listing versioned)
+        floor     (:credentials git-version/floors)
+        exited-0? (= 0 exit-code)]
+    (cond
+      stopped                                                stopped
+      (result/err? versioned)                                versioned
+      (and exited-0? (git-version/at-least? versioned floor)) nil
+      (and exited-0? (git-version/below? versioned floor))
+      (result/err :git-too-old (messages/t :oci/git-too-old {:version (git-version/version-text versioned)}))
+      :else
+      (result/err :git-version-unreadable (messages/t :oci/git-version-unreadable {:exit exit-code})
+                  {:exit-code exit-code}))))
 
 (defn ^{:stratum 1} selector-env-failure
   "nil, or the :workspace-config-refused error whose :reason is

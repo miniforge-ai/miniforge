@@ -91,15 +91,15 @@
   (require '[malli.core :as m])
 
   (m/validate Violation
-    {:rule/id       :std/clojure
-     :rule/category "210"
-     :rule/title    "Clojure Map Access"
-     :file          "components/foo/src/ai/miniforge/foo/core.clj"
-     :line          42
-     :current       "(or (:k m) default)"
-     :suggested     "(get m :k default)"
-     :auto-fixable? true
-     :rationale     "Literal default, non-JSON field"})
+              {:rule/id       :std/clojure
+               :rule/category "210"
+               :rule/title    "Clojure Map Access"
+               :file          "components/foo/src/ai/miniforge/foo/core.clj"
+               :line          42
+               :current       "(or (:k m) default)"
+               :suggested     "(get m :k default)"
+               :auto-fixable? true
+               :rationale     "Literal default, non-JSON field"})
   ;; => true
 
   :leave-this-here)

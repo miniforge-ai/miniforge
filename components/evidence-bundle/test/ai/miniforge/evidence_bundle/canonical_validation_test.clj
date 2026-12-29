@@ -73,7 +73,7 @@
   (let [bundle (base-bundle)]
     (is (valid? bundle))
     (doseq [field [:evidence/dag-run :evidence/task-workflows :evidence/merge
-                  :evidence/annotations :evidence/pack-run]
+                   :evidence/annotations :evidence/pack-run]
             invalid [nil 42 "invalid" {} [42]]]
       (is (not (valid? (assoc bundle field invalid))) (str field)))))
 
@@ -219,10 +219,10 @@
         phase (assoc (domain-fixtures/phase) :phase/output output
                      :phase/event-stream-range {:start-seq 0 :end-seq 2})]
     (is (valid? (assoc bundle :evidence/semantic-validation semantic
-                      :evidence/tool-invocations [tool] :evidence/implement phase)))
+                       :evidence/tool-invocations [tool] :evidence/implement phase)))
     (doseq [intent [:refactor :import]]
       (let [record (assoc semantic :semantic-validation/declared-intent intent
-                                  :semantic-validation/actual-behavior :refactor :semantic-validation/resource-updates 0)
+                          :semantic-validation/actual-behavior :refactor :semantic-validation/resource-updates 0)
             candidate (-> bundle
                           (assoc-in [:evidence/intent :intent/type] intent)
                           (assoc :evidence/semantic-validation record))]
@@ -287,7 +287,7 @@
 (deftest ^{:stratum 1} collector-projects-nonempty-artifact-records-to-identifiers-test
   (let [id (random-uuid)
         phase (phases/build-phase-evidence :implement :test
-                 {:artifacts [id {:artifact/id id} {:id id}] :event-stream-range {:start-seq 0 :end-seq 2}})]
+                                           {:artifacts [id {:artifact/id id} {:id id}] :event-stream-range {:start-seq 0 :end-seq 2}})]
     (is (= [id id id] (:phase/artifacts phase)))
     (doseq [value [nil false]]
       (let [invalid (phases/build-phase-evidence :implement :test {:artifacts [{:artifact/id value :id id}]})]
@@ -313,7 +313,7 @@
                    :violation/location {} :violation/auto-fixable? false}]
     (doseq [field [:violation/location :violation/auto-fixable?]]
       (is (false? (valid? (assoc-in bundle [:evidence/policy-checks 0 :policy-check/violations]
-                                   [(dissoc violation field)])))))
+                                    [(dissoc violation field)])))))
     (doseq [[path valid] [[[:evidence/intent :intent/constraints] constraint]
                           [[:evidence/policy-checks 0 :policy-check/violations] violation]
                           [[:evidence/control-actions] (control-fixtures/action)]]]

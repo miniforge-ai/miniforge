@@ -24,8 +24,8 @@
   (:require
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.capsule-config
-    :refer [listing-argv listing-opts locked-env outside-repository? probe-argv probe-opts
-            selector-env-failure workspace-config-failure]]
+    :refer [git-version-failure listing-argv listing-opts locked-env outside-repository? probe-argv
+            probe-opts selector-env-failure version-argv workspace-config-failure]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.capsule-merge :as capsule-merge]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container
     :refer [chain-container-command container-exec-fn container-git-count exec-in-container]]
@@ -43,9 +43,12 @@
    (fn [cmd opts]) giving an execute! result, once OPTS' env and the
    workspace's git config pass. An env naming another repository or
    system config (`selector-env-failure`) is refused before anything
-   runs. Then `listing-argv` runs in WORKDIR, the capsule's workspace,
-   and in OPTS' :workdir when it names a directory that differs
-   (`listing-opts`: OPTS' deadline, not its env), and a refusal from either
+   runs. Then `version-argv` runs in WORKDIR, the capsule's workspace,
+   with `listing-opts` (OPTS' deadline, not its env): git older than
+   2.31 or a version that cannot be read (`git-version-failure`) is
+   returned in place of the command. Then `listing-argv` runs in
+   WORKDIR, and in OPTS' :workdir when it names a directory that differs
+   (`listing-opts`), and a refusal from either
    (`workspace-config-failure` for CLONE-URL) is returned in place of the
    command. The second passes as well when that directory is in no
    repository (`outside-repository?`, which runs `probe-argv` there with
@@ -57,6 +60,7 @@
    commands (`workspace-exec-fn`) both run through it."
   [exec! command opts workdir clone-url git-count]
   (or (selector-env-failure (:env opts))
+      (git-version-failure (exec! version-argv (listing-opts opts workdir)))
       (workspace-config-failure (exec! listing-argv (listing-opts opts workdir)) clone-url)
       (when (and (:workdir opts) (not= workdir (:workdir opts)))
         (let [listed (exec! listing-argv (listing-opts opts (:workdir opts)))]

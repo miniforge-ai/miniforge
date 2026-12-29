@@ -15,7 +15,9 @@ the same check also cover persist and restore.
 
 1. A new function in `capsule_git.clj`, `config-checked-exec`, holds the
    check. It first refuses an env that names another repository or the
-   system config (`selector-env-failure`, from #3387). Then it runs the
+   system config (`selector-env-failure`, from #3387). It then reads the
+   capsule's git version and refuses git older than 2.31, or a version
+   it cannot read (`git-version-failure`, from #3387). Then it runs the
    config listing and returns any refusal in place of the command.
    Otherwise it runs the command with `locked-env`.
 2. `execute!`'s credentialed branch calls it, with the same arguments as
@@ -43,11 +45,11 @@ locks.
 
 | File | Change |
 |------|--------|
-| `oci_cli/capsule_git.clj` | New `config-checked-exec`, with #3387's `selector-env-failure` first; `workspace-exec-fn` calls it for a network command with a credential. |
+| `oci_cli/capsule_git.clj` | New `config-checked-exec`, with #3387's `selector-env-failure` and git version read first; `workspace-exec-fn` calls it for a network command with a credential. |
 | `runtime/oci_cli.clj` | `execute!`'s credentialed branch calls `config-checked-exec`. |
 | `oci_cli/capsule_config.clj` | `stopped-listing` gives the stop catalog text as its stderr. |
 | `runtime/messages/en-US.edn` | Two messages: the listing timed out, the listing was interrupted. |
-| `runtime/oci_cli_test.clj` | Three new tests; two persist and restore tests get a clean listing in their fixture. |
+| `runtime/oci_cli_test.clj` | Four new tests; two persist and restore tests get a clean listing in their fixture; `listing-call` takes the capsule's git version. |
 | `runtime/oci_cli_capsule_config_test.clj` | The stopped-listing test checks the stderr text. |
 
 ## Testing Plan
@@ -82,6 +84,12 @@ Run with a temporary `MINIFORGE_HOME` and a CI-like git config
    interrupted listing not treated as a stop.
 8. clj-kondo reports nothing on the changed files, and
    `bb lint:stratum-files` passes on them.
+9. `test-persist-and-restore-refuse-git-older-than-2-31-after-only-the-version-read`
+   (new): with the capsule's git at 2.30.9, a pushing persist fails
+   with `:persist-pending-failed` and restore with
+   `:restore-fetch-failed`, each with the `:git-too-old` text. The
+   version read ran, and neither the listing nor a network command did.
+10. Mutant: the version read dropped from `config-checked-exec`.
 
 ### Results
 
@@ -135,6 +143,26 @@ Run with a temporary `MINIFORGE_HOME` and a CI-like git config
    and `capsule-path-integration-test`, 339 tests, 1604 assertions, 0
    failures, 0 errors. The config check's Podman test took 2833 ms and
    the `PATH` one 3687 ms, and neither left a container.
+7. After merging #3440's head 1daf439055, which carries #3387's
+   e7fc7d13a4, with the version read in `config-checked-exec` and item
+   9's test: `oci-cli-test` 84, `sandbox-test` 49,
+   `oci-cli-security-gate-test` 37, `interface-test` 33,
+   `workspace-test` 27, `executor-test` 26, `core-sandbox-test` 25,
+   `environment-deadline-integration-test` 24,
+   `oci-cli-capsule-config-test` 22, `capsule-merge-test` 15,
+   `kubernetes-job-creation-test` 13, `oci-cli-fake-runtime-test` 9,
+   `oci-cli-path-roots-test` 3, `oci-cli-safe-workdir-test` 3,
+   `oci-cli-git-version-test` 2, and
+   `acquire-path-roots-integration-test`,
+   `capsule-config-integration-test` and
+   `capsule-path-integration-test` 1 each: 375 tests, 1786 assertions,
+   0 failures, 0 errors. Item 9's test takes under 1 ms. The config
+   check's Podman test took 1644 ms and left no container. Item 10's
+   mutant was caught, 27 failures: in item 9's test and in three of
+   #3387's `execute!` tests,
+   `test-a-credentialed-command-runs-only-on-git-2-31-or-newer`,
+   `test-a-credentialed-command-runs-only-after-a-clean-workspace-config`
+   and `test-a-stopped-listing-stops-the-credentialed-command`.
 
 ## Deployment Plan
 

@@ -70,17 +70,17 @@
   [action-key f]
   (when-not (keyword? action-key)
     (throw (IllegalArgumentException.
-             (messages/t :actions/non-keyword-key
-                         {:value (pr-str action-key)
-                          :class (->class-name action-key)}))))
+            (messages/t :actions/non-keyword-key
+                        {:value (pr-str action-key)
+                         :class (->class-name action-key)}))))
   ;; ifn? not fn? — clj-statecharts accepts any IFn (multimethods,
   ;; keywords-used-as-predicates, sets), so the registry should match.
   (when-not (ifn? f)
     (throw (IllegalArgumentException.
-             (messages/t :actions/non-fn-value
-                         {:value      (pr-str f)
-                          :class      (->class-name f)
-                          :action-key action-key}))))
+            (messages/t :actions/non-fn-value
+                        {:value      (pr-str f)
+                         :class      (->class-name f)
+                         :action-key action-key}))))
   (swap! registry assoc action-key f))
 
 (defn unregister-action!
@@ -230,14 +230,14 @@
   [k]
   (or (lookup-action k)
       (throw (IllegalStateException.
-               (messages/t :actions/unregistered-at-resolve
-                           {:action k})))))
+              (messages/t :actions/unregistered-at-resolve
+                          {:action k})))))
 
 (defn- resolve-actions-in-entry
   [entry]
   (if-let [acts (seq (get entry :actions))]
     (assoc entry :actions (mapv (fn [a] (if (keyword? a) (resolve-action-keyword a) a))
-                                 acts))
+                                acts))
     entry))
 
 (defn- resolve-actions-in-transition
@@ -246,7 +246,7 @@
     (keyword? transition)    transition
     (map? transition)        (resolve-actions-in-entry transition)
     (sequential? transition) (mapv (fn [t] (if (map? t) (resolve-actions-in-entry t) t))
-                                    transition)
+                                   transition)
     :else                    transition))
 
 (defn- resolve-event-transition
@@ -281,12 +281,12 @@
 
   ;; Validate references. Returns nil when clean.
   (validate-action-references
-    {:phase-0-review {:on {:phase/fail [{:target :failed
-                                         :actions [:redirect/inc-count]}]}}})
+   {:phase-0-review {:on {:phase/fail [{:target :failed
+                                        :actions [:redirect/inc-count]}]}}})
 
   ;; Substitute keyword refs for the FSM compiler.
   (resolve-action-keywords
-    {:phase-0-review {:on {:phase/fail [{:target :failed
-                                         :actions [:redirect/inc-count]}]}}})
+   {:phase-0-review {:on {:phase/fail [{:target :failed
+                                        :actions [:redirect/inc-count]}]}}})
 
   :leave-this-here)

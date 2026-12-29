@@ -186,7 +186,7 @@
   [default-gates override-gates]
   (let [override-set (set override-gates)
         preserved    (filterv #(and (contains? policy-gates %)
-                                     (not (contains? override-set %)))
+                                    (not (contains? override-set %)))
                               default-gates)]
     (into (vec override-gates) preserved)))
 
