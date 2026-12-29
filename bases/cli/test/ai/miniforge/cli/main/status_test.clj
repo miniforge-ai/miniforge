@@ -50,6 +50,16 @@
   (is (.contains (with-out-str (presentation/print-all [])) (messages/t :status/value-none)))
   (is (.contains (with-out-str (presentation/print-workflow (row "test" nil))) "test")))
 
+(deftest ^{:stratum 1} local-status-never-promotes-execution-claims
+  (let [summary (assoc (row "local-result" nil) :execution/mode :governed :evidence/runtime-id "private-provider")
+        detail (with-out-str (presentation/print-workflow summary))
+        listing (with-out-str (presentation/print-all [summary]))]
+    (doseq [output [detail listing]]
+      (is (.contains output "local-result"))
+      (is (.contains output (messages/t :workflow-history/unverified)))
+      (is (not (.contains output "private-provider")))
+      (is (not (.contains output "governed"))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} discovery-is-empty-on-first-run-and-skips-unreadable-workflows

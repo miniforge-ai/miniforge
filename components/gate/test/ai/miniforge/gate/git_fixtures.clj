@@ -19,6 +19,7 @@
   "Temporary git repositories, and governed-run contexts over them, for the
    gate tests that read a checkout."
   (:require [ai.miniforge.gate.timeouts-config :as timeouts-config]
+            [clojure.java.io :as io]
             [clojure.java.shell :as shell]
             [clojure.string :as str])
   (:import (java.nio.file Files Paths)
@@ -123,6 +124,50 @@
                                     {:ok? true :data {:exit-code (:exit r) :stdout (:out r) :stderr (:err r)}})
                                   {:ok? true :data {:exit-code 128 :stdout ""}}))})
 
+(def ^{:stratum 0} outside-text
+  "What a file outside every checkout holds, which no gate may change."
+  "outside\n")
+
+(def ^{:stratum 0} old-text
+  "What src/old.clj holds at `attempt`'s base commit, which the attempt
+   leaves unchanged."
+  "(ns old)\n")
+
+(def ^{:stratum 0} linked-paths
+  "The links and the hard-linked file `linked-attempt` adds, sorted."
+  ["src/alias.clj" "src/hard.clj" "src/outside.clj"])
+
+(defn ^{:stratum 0} contents
+  "The text of PATH in the worktree DIR."
+  [dir path]
+  (slurp (io/file dir path)))
+
+(defn ^{:stratum 0} worktree-ctx
+  "A local-run context over the worktree DIR."
+  [dir]
+  {:execution/worktree-path dir})
+
+(defn ^{:stratum 0} link!
+  "LINK, a path under DIR, made a symbolic link to TARGET."
+  [dir link target]
+  (Files/createSymbolicLink (.toPath (io/file dir link)) (.toPath (io/file target))
+                            (make-array FileAttribute 0)))
+
+(def ^{:stratum 0} outside-prefix
+  "The name of each temporary file or directory outside every checkout
+   starts with this, so a leftover one says which tests made it."
+  "mf-gate-outside")
+
+(defn ^{:stratum 0} failing-find-env
+  "This process's environment with a `find` that always fails first on
+   PATH: as :execution/git-env, the gate's checks on the host run with it."
+  []
+  (let [bin  (str (Files/createTempDirectory "mf-gate-bin" (make-array FileAttribute 0)))
+        find (io/file bin "find")]
+    (spit find "#!/bin/sh\nexit 1\n")
+    (.setExecutable find true)
+    (assoc (into {} (System/getenv)) "PATH" (str bin ":" (System/getenv "PATH")))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} git-failed
@@ -148,6 +193,40 @@
       (do (future-cancel call) [::hung false])
       out)))
 
+(defn ^{:stratum 1} outside-file!
+  "A file outside every checkout holding TEXT. Returns its path."
+  [text]
+  (let [path (str (Files/createTempFile outside-prefix ".clj" (make-array FileAttribute 0)))]
+    (spit path text)
+    path))
+
+(defn ^{:stratum 1} outside-dir!
+  "An empty directory outside every checkout. Returns its path."
+  []
+  (str (Files/createTempDirectory outside-prefix (make-array FileAttribute 0))))
+
+(defn ^{:stratum 1} attempt
+  "A repo whose base commit holds CONFIG (none when nil), src/a.clj,
+   src/old.clj and notes.md, with an attempt committed on top that changes
+   src/a.clj and notes.md: [dir base]."
+  [config]
+  (let [dir  (temp-git-repo
+              (cond-> {"src/a.clj" "(ns a)\n" "src/old.clj" old-text "notes.md" "notes\n"}
+                config (assoc ".miniforge/config.edn" config)))
+        base (head-of dir)]
+    (persist-attempt! dir {"src/a.clj" "(ns a)  \n" "notes.md" "more notes\n"})
+    [dir base]))
+
+(defn ^{:stratum 1} undecodable-attempt
+  "A repo whose base commit holds CONFIG and src/<U+FFFD>.clj, with a
+   file beside it, untracked, named src/<byte 0xff>.clj, which no UTF-8
+   text can name: [dir base]."
+  [config]
+  (let [dir  (temp-git-repo {".miniforge/config.edn" config "src/\uFFFD.clj" "(ns kept)\n"})
+        base (head-of dir)]
+    (shell/sh "sh" "-c" "printf '(ns odd)\\n' > \"src/$(printf '\\377').clj\"" :dir dir)
+    [dir base]))
+
 (defn ^{:stratum 1} without-blocking
   "F's result, or ::blocked when it has not returned within
    `fifo-read-deadline-ms`. A reader blocked on FIFO is then released by
@@ -157,3 +236,19 @@
     (when (= ::blocked result)
       (.close (java.io.RandomAccessFile. ^String fifo "rw")))
     result))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} linked-attempt
+  "`attempt` with CONFIG, and these changes beside it, untracked: a
+   symbolic and a hard link to a file outside the checkout, a link to the
+   unchanged src/old.clj, and a regular file named src/old.clj<CR>:
+   [dir base outside]."
+  [config]
+  (let [[dir base] (attempt config)
+        outside    (outside-file! outside-text)]
+    (link! dir "src/outside.clj" outside)
+    (link! dir "src/alias.clj" "old.clj")
+    (Files/createLink (.toPath (io/file dir "src/hard.clj")) (.toPath (io/file outside)))
+    (spit (io/file dir "src/old.clj\r") "(ns cr)\n")
+    [dir base outside]))

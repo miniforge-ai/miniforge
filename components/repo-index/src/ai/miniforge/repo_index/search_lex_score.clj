@@ -23,9 +23,11 @@
 
 ;; BM25 scoring
 (defn- ^{:stratum 0} idf
-  "Compute inverse document frequency for a term."
+  "The inverse document frequency of a term found in DOC-FREQ-FOR-TERM (df)
+   of DOC-COUNT (N) documents: BM25's ln(1 + (N - df + 0.5) / (df + 0.5)),
+   above 0 for every df up to N, a term in every document included."
   [doc-count doc-freq-for-term]
-  (Math/log (+ 1.0 (/ (- doc-count doc-freq-for-term 0.5)
+  (Math/log (+ 1.0 (/ (+ (- doc-count doc-freq-for-term) 0.5)
                       (+ doc-freq-for-term 0.5)))))
 
 (defn- ^{:stratum 0} bm25-k1 [] (get @lex-config/search-config :bm25-k1 1.2))
