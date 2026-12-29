@@ -231,16 +231,21 @@
       (is (= origin-repository (flag-value (first (gh-call calls "create")) "-R"))))))
 
 (deftest ^{:stratum 2} test-a-pr-that-already-exists-is-read-back-from-origin-s-repository
-  (testing "given gh reporting the PR exists → gh pr view in origin's repository names the PR by its branch when
-            its head is in origin's owner, and as <owner>:<branch> from another owner"
-    (doseq [[push-url selector] [[origin "feat/x"] ["https://github.com/fork/r.git" "fork:feat/x"]]]
-      (let [[r calls]   (create-existing push-url {} "https://github.com/me/r/pull/7\n")
-            [argv opts] (gh-call calls "view")]
+  (testing "given gh reporting the PR exists, on a release stacked on feat/parent → gh lists the open PRs from
+            feat/x into feat/parent in origin's repository and takes the one whose head is in the push URL's
+            repository, from origin's owner or from a fork"
+    (doseq [[push-url looked-up] [[origin "https://github.com/me/r/pull/7\tme\tr\tfalse\n"]
+                                  ["https://github.com/fork/r.git"
+                                   (str "https://github.com/me/r/pull/6\tme\tr\tfalse\n"
+                                        "https://github.com/me/r/pull/7\tfork\tr\ttrue\n")]]]
+      (let [[r calls]   (create-existing push-url {:base-branch "feat/parent"} looked-up)
+            [argv opts] (gh-call calls "list")]
         (is (= 7 (:pr-number r)) push-url)
-        (is (= ["gh" "pr" "view" "-R" origin-repository selector] (subvec argv 0 6)) push-url)
+        (is (= ["gh" "pr" "list" "-R" origin-repository "--head" "feat/x" "--base" "feat/parent"] (subvec argv 0 9))
+            push-url)
+        (is (nil? (gh-call calls "view")) push-url)
         (is (= pinned-env (select-keys (:extra-env opts) ["GH_REPO" "GH_HOST"])) push-url))))
-  (testing "given a checked-out branch of digits → gh lists the open PRs from it in origin's repository, since
-            gh pr view would read it as a PR number"
+  (testing "given a checked-out branch of digits → gh lists the open PRs from it in origin's repository"
     (let [[r calls] (create-existing origin {} "https://github.com/me/r/pull/7\tme\tr\tfalse\n" "123")]
       (is (= 7 (:pr-number r)))
       (is (= ["gh" "pr" "list" "-R" origin-repository "--head" "123"] (subvec (first (gh-call calls "list")) 0 7)))

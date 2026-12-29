@@ -127,19 +127,6 @@
       (into [gh pr command "-R" repository] more))
     argv))
 
-(defn- ^{:stratum 0} view-selector
-  "The `gh pr view` argument naming the PR whose `--head` was HEAD, in
-   REPOSITORY: gh names a PR from a branch of the repository itself by the
-   branch alone, and one from a fork as `<owner>:<branch>`, so an owner
-   that is REPOSITORY's own (compared ignoring case, as GitHub does) is
-   dropped."
-  [repository head]
-  (let [[_ owner branch] (re-matches #"([^:]+):(.+)" (str head))
-        repo-owner       (second (str/split (str repository) #"/"))]
-    (if (and owner (= (str/lower-case owner) (str/lower-case (str repo-owner))))
-      branch
-      head)))
-
 (defn- ^{:stratum 0} branch-refspec
   "Full refspec pushing local `branch` to the same-named branch on the
    remote. Without an explicit destination, remote.origin.push can remap
@@ -466,14 +453,14 @@
    URL from the output, and the messages for a PR it does not find. With a
    `head-branch`, named `head` to gh, that is the one from it in
    `repository` into `base` (`pr-lookup/open-argv`), else the current
-   branch's, or the PR `selector` names (`view-selector`)."
-  [{:keys [head-branch repository base selector]}]
+   branch's."
+  [{:keys [head-branch repository base]}]
   (if head-branch
     {:argv       (pr-lookup/open-argv head-branch base)
      :pick       (partial pr-lookup/open-url repository)
      :unresolved :pr/named-unresolved
      :none       :pr/named-not-listed}
-    {:argv       (into (cond-> ["gh" "pr" "view"] selector (conj selector)) ["--json" "url" "--jq" ".url"])
+    {:argv       ["gh" "pr" "view" "--json" "url" "--jq" ".url"]
      :pick       identity
      :unresolved :pr/reuse-unresolved
      :none       :pr/reuse-no-url}))
@@ -1055,13 +1042,15 @@
                                        {:pr-url nil :pr-number nil}))
 
                (pr-already-exists? (get result :err ""))
-               ;; gh pr view reads a selector of digits as a PR number, so such
-               ;; a branch is looked up by name instead.
+               ;; A pinned release, or a branch gh pr view would read as a PR
+               ;; number, is looked up by its branch, its head repository and
+               ;; its base, so a stacked release does not reuse a PR into
+               ;; another base.
                (reuse-existing-pr! worktree-path
-                                   {:head-branch (or head-branch (when (re-matches #"\d+" (str branch)) branch))
+                                   {:head-branch (or head-branch
+                                                     (when (or repository (re-matches #"\d+" (str branch))) branch))
                                     :head head :repository head-repository :base base
-                                    :pr-repository repository
-                                    :selector (when (and repository head) (view-selector repository head))}
+                                    :pr-repository repository}
                                    github-token)
 
                ;; Interrupted mid-create, the PR may exist: :interrupted?
