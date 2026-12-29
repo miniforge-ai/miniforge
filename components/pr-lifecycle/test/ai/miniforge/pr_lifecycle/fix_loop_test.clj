@@ -28,11 +28,13 @@
    [clojure.test :refer [deftest testing is]]
    [clojure.string :as str]
    [ai.miniforge.dag-executor.interface :as dag]
+   [ai.miniforge.gate.interface :as gate]
    [ai.miniforge.pr-lifecycle.fix-head :as fix-head]
    [ai.miniforge.pr-lifecycle.fix-loop :as fix]
    [ai.miniforge.pr-lifecycle.fix-prompt :as fix-prompt]
    [ai.miniforge.pr-lifecycle.github-conversation :as conversation]
    [ai.miniforge.pr-lifecycle.policy-eval.git-dir :as git-dir]
+   [ai.miniforge.redaction.interface :as redaction]
    [ai.miniforge.release-executor.interface :as release]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -146,6 +148,25 @@
                                                  :auto-resolve false)]
           (is (dag/ok? result))
           (is (= [:auto-resolve false] (take-last 2 @call))))))))
+
+;------------------------------------------------------------------------------ Fix Gates
+(deftest ^{:stratum 0} test-a-refused-fix-names-the-commit-id-and-redacts-what-the-gates-repeat
+  (testing "given the secrets gate's finding committed with a card-shaped short id, and a syntax error repeating a credential → the refusal names both gates and the id as written, without the credential"
+    (with-redefs [gate/check-gates
+                  (constantly {:passed? false
+                               :failed-gates [{:gate :syntax
+                                               :errors [{:type :syntax-error :message "src/a.clj:1: unexpected AKIAIOSFODNN7EXAMPLE"}]}
+                                              {:gate :no-secrets
+                                               :errors [{:type :secrets-detected :message "ignored"
+                                                         :locations [{:file "settings.txt" :line 1
+                                                                      :commit "123456789015abcdef0123456789abcdef012345"}]}]}]})]
+      (let [result (fix/check-fix "/nonexistent" "c0" {} {:code/files []} nil nil)
+            message (get-in result [:error :message])]
+        (is (= :fix-rejected (get-in result [:error :code])))
+        (is (str/includes? message "syntax, no-secrets"))
+        (is (str/includes? message "settings.txt:1 (123456789015)"))
+        (is (str/includes? message (str "src/a.clj:1: unexpected " (redaction/marker))))
+        (is (not (str/includes? message "AKIAIOSFODNN7EXAMPLE")))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

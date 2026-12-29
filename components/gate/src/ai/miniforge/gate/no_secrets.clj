@@ -117,6 +117,16 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} detected-message
+  "The text of a :secrets-detected error for LOCATIONS, each
+   {:file :line :commit}: every file:line, with the commit's short id for
+   a line found in history, and when any has a commit, that those commits
+   must be rewritten."
+  [locations]
+  (str (msg/t :no-secrets/detected {:locations (str/join ", " (map location-text locations))})
+       (when (some :commit locations)
+         (str " " (msg/t :no-secrets/in-history)))))
+
 (defn- ^{:stratum 1} snapshot-tree
   "The tree a commit of the worktree would record: a copy of the real
    index (so force-staged ignored files and index flags carry over, as
@@ -199,10 +209,7 @@
       (seq found)
       {:passed? false
        :errors [{:type      :secrets-detected
-                 :message   (str (msg/t :no-secrets/detected
-                                        {:locations (str/join ", " (map location-text found))})
-                                 (when (some :commit found)
-                                   (str " " (msg/t :no-secrets/in-history))))
+                 :message   (detected-message found)
                  :locations found}]}
 
       (some :unreadable? parts)
