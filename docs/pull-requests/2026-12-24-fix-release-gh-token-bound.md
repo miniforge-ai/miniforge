@@ -640,6 +640,12 @@ branch both add keys to the phase message catalog
 (`phase/messages/en-US.edn`); the merged catalog reads and holds each
 of the five keys once.
 
+The merge of main 3fb3a4c08f took in #3678, which gives
+`config-hooks-failure` a `limit-ms` arity. Its listing keeps this
+branch's `:ignore-defaults-env?` and runs within main's limit; the
+docstring keeps both sentences. `interface.clj` merged without a
+conflict and defines each name once. The PR's count is unchanged.
+
 ### Size
 
 `bb pr-budget` counts 3363 reportable lines against main aa66e49aef,
