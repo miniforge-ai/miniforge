@@ -99,7 +99,7 @@
                       (let [prepare gateway-acquire/prepare]
                         (fn [d g f c a env-config _ now-ms] (prepare d g f c a env-config {} now-ms)))
                       #'oci-image/ensure-task-image!     (step :build (result/ok {}))
-                      #'oci-image/resolve-image-digest!   (constantly digest)
+                      #'oci-image/resolve-image!          (constantly {:digest digest})
                       #'oci-image/image-env               (constantly {})
                       #'oci-image/container-image-digest  (constantly nil)
                       #'sidecar/start!

@@ -182,6 +182,8 @@
                     github/find-pr (constantly nil)
                     release/publish-committed-release (fn [prepared context]
                                                         (is (= signed @checkpoint))
+                                                        (is (= (str "github.com/" (:target-repo (state/configuration)))
+                                                               (:target-repository context)))
                                                         (publish! seen prepared context))]
         (let [outcome (publisher/publish! (state/configuration) receiving record poisoned
                                           (str (fs/path output "change.bundle")) #(reset! checkpoint %))]

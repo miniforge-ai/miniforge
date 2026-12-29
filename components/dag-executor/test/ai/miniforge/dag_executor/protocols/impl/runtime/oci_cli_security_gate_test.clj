@@ -33,6 +33,7 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.image :as oci-img]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.acquisition :as oci-acq]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.launch :as oci-gate]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process :as oci-run]
    [ai.miniforge.dag-executor.result :as result]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]))
@@ -156,7 +157,7 @@
    plan added to LAUNCHED."
   [executor launched deadline-ms resolve! & [read-env!]]
   (with-redefs [oci-img/image-exists?          (fn [_ _] true)
-                oci-img/resolve-image-digest!  (fn [_ _] (resolve!))
+                oci-img/resolve-image!         (fn [_ _] (some->> (resolve!) (hash-map :digest)))
                 oci-img/image-env              (fn [_ _] (some-> read-env! (apply [])) {})
                 oci-ctr/create-container       (fn [_d container-name _image _workdir
                                                     _env _resources _network
@@ -209,6 +210,42 @@
   1000)
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-an-image-with-the-sidecar-label-is-refused-as-a-tasks-image
+  (testing "given a task image whose inspect shows the sidecar label, under a name that is not a sidecar's →
+            :sidecar-image naming it, and no container is created"
+    (let [created (atom [])
+          r       (with-redefs [oci-img/image-exists?    (fn [_ _] true)
+                                oci-img/resolve-image!   (fn [_ _] {:digest valid-digest :sidecar "git-helper"})
+                                oci-img/image-env        (fn [_ _] {})
+                                oci-ctr/create-container (fn [& _] (swap! created conj :created) (result/ok {}))]
+                    (proto/acquire-environment! (rootless-executor) "abcd1234efgh" {:workdir "/workspace"}))]
+      (is (= :sidecar-image (get-in r [:error :code])))
+      (is (string? (get-in r [:error :data :image])))
+      (is (= [] @created))))
+  (testing "given that image, and an ENV inspect that would stall → :sidecar-image at once, with no ENV inspect"
+    (let [inspected (atom [])
+          started   (System/currentTimeMillis)
+          r         (with-redefs [oci-img/image-exists?  (fn [_ _] true)
+                                  oci-img/resolve-image! (fn [_ _] {:digest valid-digest :sidecar "git-helper"})
+                                  oci-img/image-env      (fn [_ _] (swap! inspected conj :env) (Thread/sleep stalled-step-ms) {})]
+                      (proto/acquire-environment! (rootless-executor) "abcd1234efgh" {:workdir "/workspace"}))]
+      (is (= :sidecar-image (get-in r [:error :code])))
+      (is (= [] @inspected))
+      (is (< (- (System/currentTimeMillis) started) prompt-return-ms)))))
+
+(deftest ^{:stratum 1} test-a-task-image-whose-label-holds-a-line-break-is-refused
+  (testing "given a task image whose inspect prints a sidecar label with a line break before git-helper, or more
+            text after it → :sidecar-image, and no container is created"
+    (doseq [label ["\ngit-helper" "git-helper\nmore"]]
+      (let [created (atom [])
+            r       (with-redefs [oci-img/image-exists?    (fn [_ _] true)
+                                  oci-run/run-runtime      (fn [& _] {:exit 0 :out (str valid-digest "\n" label "\n")})
+                                  oci-img/image-env        (fn [_ _] {})
+                                  oci-ctr/create-container (fn [& _] (swap! created conj :created) (result/ok {}))]
+                      (proto/acquire-environment! (rootless-executor) "abcd1234efgh" {:workdir "/workspace"}))]
+        (is (= :sidecar-image (get-in r [:error :code])) (pr-str label))
+        (is (= [] @created) (pr-str label))))))
 
 (deftest ^{:stratum 1} test-a-deadline-has-passed-once-no-time-is-left
   (testing "given the clock before the deadline → not passed"
@@ -289,7 +326,7 @@
   [executor env-config bootstrap-result]
   (with-redefs [oci-img/image-exists?          (fn [_ _] true)
                 oci-ctr/new-attempt            (constantly support/attempt)
-                oci-img/resolve-image-digest!  (fn [_ _] valid-digest)
+                oci-img/resolve-image!         (fn [_ _] {:digest valid-digest})
                 oci-img/image-env              (fn [_ _] {})
                 oci-ctr/create-container       (fn [_d container-name & _]
                                                  (result/ok {:container-name container-name}))
@@ -336,7 +373,7 @@
       (is (not (str/includes? message "Pull it yourself")))))
   (testing "for a task image's catalog reference the message says it is built
             locally and never pulled, and to rebuild it, not to pull it"
-    (let [catalog (:image (val (first oci-img/task-runner-images)))
+    (let [catalog (:image (val (first oci-img/buildable-images)))
           message (get-in (gate-check-without-image-env rootless-descriptor catalog base-env (fn [_ _] nil))
                           [:error :message])]
       (is (= (messages/t :oci/task-image-not-local {:image catalog}) message))
@@ -347,7 +384,7 @@
   (testing "for another tag or a digest in a task image's repository, which a
             rebuild does not make, the message names the catalog reference to
             use and does not say to rebuild or pull"
-    (let [catalog    (:image (val (first oci-img/task-runner-images)))
+    (let [catalog    (:image (val (first oci-img/buildable-images)))
           repository (oci-img/image-repository catalog)]
       (doseq [image [(str repository ":other") (str repository "@" valid-digest)]]
         (let [message (get-in (gate-check-without-image-env rootless-descriptor image base-env (fn [_ _] nil))
@@ -518,7 +555,7 @@
                      :image      "task-runner:latest"})]
       (with-redefs [oci-img/image-exists?         (fn [_ _] true)
                     oci-ctr/new-attempt           (constantly support/attempt)
-                    oci-img/resolve-image-digest! (fn [_ _] valid-digest)
+                    oci-img/resolve-image!        (fn [_ _] {:digest valid-digest})
                     oci-img/image-env             (fn [_ _] {})
                     oci-ctr/create-container      (fn [_d container-name & _]
                                                     (result/ok {:container-name container-name}))
@@ -541,7 +578,7 @@
                        :image      "task-runner:latest"})]
         (with-redefs [oci-img/image-exists?          (fn [_ _] true)
                       oci-ctr/new-attempt            (constantly support/attempt)
-                      oci-img/resolve-image-digest!  (fn [_ _] valid-digest)
+                      oci-img/resolve-image!         (fn [_ _] {:digest valid-digest})
                       oci-img/image-env              (fn [_ _] {})
                       oci-img/container-image-digest digest
                       oci-ctr/create-container       (fn [_d container-name & _]
@@ -565,7 +602,7 @@
                      :image      "task-runner:latest"})]
       (with-redefs [oci-img/image-exists?          (fn [_ _] true)
                     oci-ctr/new-attempt            (constantly support/attempt)
-                    oci-img/resolve-image-digest!  (fn [_ _] valid-digest)
+                    oci-img/resolve-image!         (fn [_ _] {:digest valid-digest})
                     oci-img/image-env              (fn [_ _] {})
                     oci-ctr/create-container       (fn [_d container-name & _]
                                                      (result/ok {:container-name container-name}))
@@ -595,7 +632,7 @@
                              {:descriptor {:runtime/kind :docker :runtime/capabilities #{:rootless}}
                               :image      "task-runner:latest"})]
       (with-redefs [oci-img/image-exists?         (fn [_ _] true)
-                    oci-img/resolve-image-digest! (fn [_ _] valid-digest)
+                    oci-img/resolve-image!        (fn [_ _] {:digest valid-digest})
                     oci-ctr/create-container      (fn [_d container-name & _]
                                                     (result/ok {:container-name container-name}))
                     oci-img/image-env             (fn [_ _] {})
@@ -655,7 +692,7 @@
                      :image      "task-runner:latest"
                      :network    nil})]
       (with-redefs [oci-img/image-exists?          (fn [_ _] true)
-                    oci-img/resolve-image-digest!  (fn [_ _] valid-digest)
+                    oci-img/resolve-image!         (fn [_ _] {:digest valid-digest})
                     oci-img/image-env              (fn [_ _] {})
                     oci-ctr/create-container       (fn [_d container-name image _workdir
                                                         _env _resources _network

@@ -20,8 +20,9 @@
    oci-cli namespaces, the runtime kinds under test, the fake token and its
    Basic header, a fixed launch attempt and the capsule's name under it,
    env-file and git-config readers, an executor with a recorded remote, the
-   stand-in runtime CLI (`with-fake-runtime`), and a small capture limit with
-   its drain (`small-capture-drain`)."
+   stand-in runtime CLI (`with-fake-runtime`), a small capture limit with
+   its drain (`small-capture-drain`), and a `future-cancel` that waits for
+   the body to start (`cancel-once-started`)."
   (:require
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli :as oci-cli]
@@ -30,6 +31,13 @@
    [clojure.string]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} body-start-wait-ms
+  "How long `cancel-once-started` waits for the acquire body to start: far
+   longer than a thread takes to start under load. A body not started by
+   then is cancelled unrun and its test fails, rather than the cancel
+   waiting forever."
+  2000)
 
 ;; Private fn accessor helper
 (defn ^{:stratum 0} private-fn [sym]
@@ -107,6 +115,16 @@
   {:exit 0 :out (clojure.string/join "\n" (map pr-str entries))})
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} cancel-once-started
+  "A `future-cancel` that cancels only once STARTED is delivered. The
+   deadline can fire before the future's thread begins the body; a body
+   cancelled then never runs, so it never sees the interrupt."
+  [started]
+  (let [cancel future-cancel]
+    (fn [f]
+      (deref started body-start-wait-ms nil)
+      (cancel f))))
 
 (defn ^{:stratum 1} small-capture-drain
   "A drain with `small-capture-bytes` as its limit, for a test to put in

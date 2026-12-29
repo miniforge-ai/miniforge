@@ -18,6 +18,7 @@
 (ns ai.miniforge.config.profile-test
   "Tests for user profile loading and token resolution."
   (:require
+   [clojure.java.io :as io]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
    [ai.miniforge.config.profile :as profile]))
@@ -83,6 +84,20 @@
       (is (= "profile-gl-token"
              (profile/resolve-token :gitlab {:profile profile}))))))
 
+(deftest ^{:stratum 0} resolve-token-reads-no-profile-when-the-override-is-set-test
+  (let [loads (atom 0)
+        env   (atom {})]
+    (with-redefs [profile/env-value    (fn [name] (get @env name))
+                  profile/load-profile (fn [& _] (swap! loads inc) {:tokens {:github "profile-token"}})]
+      (testing "MINIFORGE_GIT_TOKEN set: it is the token, and the profile is not read"
+        (reset! env {"MINIFORGE_GIT_TOKEN" "override"})
+        (is (= "override" (profile/resolve-token :github)))
+        (is (zero? @loads)))
+      (testing "unset: the profile is read and its token used"
+        (reset! env {})
+        (is (= "profile-token" (profile/resolve-token :github)))
+        (is (= 1 @loads))))))
+
 (deftest ^{:stratum 0} resolve-token-nil-for-unknown-host-test
   (testing "Unknown host kind with no profile returns nil"
     (let [profile {:tokens {}}]
@@ -92,6 +107,41 @@
   (testing "Nil profile with no env vars falls through"
     ;; With empty profile and no matching env var, should return nil for :custom
     (is (nil? (profile/resolve-token :custom {:profile {}})))))
+
+(deftest ^{:stratum 0} test-the-gh-fallback-asks-for-github-com-s-token
+  (testing "given no other token → gh is asked for github.com's token by
+            --hostname, not for its default host's"
+    (let [gh-cli-token @#'profile/gh-cli-token
+          asked        (atom nil)]
+      (with-redefs [profile/gh-cli-token (fn [cmd _timeout-ms] (reset! asked cmd) nil)]
+        (gh-cli-token))
+      (is (= ["gh" "auth" "token" "--hostname" "github.com"] @asked)))))
+
+(deftest ^{:stratum 0} test-a-gh-token-with-a-line-break-is-no-token
+  (testing "given gh printing a token, a line break and more → no token, not the first line; given the token
+            and one line break → the token"
+    (let [gh-cli-token #'profile/gh-cli-token]
+      (is (nil? (gh-cli-token ["printf" "ghp_one\\nghp_two\\n"] 5000)))
+      (is (nil? (gh-cli-token ["printf" "ghp_one\\r\\nx"] 5000)))
+      (is (= "ghp_one" (gh-cli-token ["printf" "ghp_one\\n"] 5000))))))
+
+(deftest ^{:stratum 0} test-gh-s-output-is-a-token-only-without-another-line-break-or-nul
+  (let [max-chars @#'profile/gh-token-max-chars
+        longest   (apply str (repeat (dec max-chars) "x"))
+        token-of  (fn [out]
+                    (let [reader (io/reader (java.io.ByteArrayInputStream. (.getBytes ^String out "UTF-8")))]
+                      (#'profile/output-token (#'profile/read-first-line reader max-chars))))]
+    (doseq [[given out expected] [["tok and an LF" "tok\n" "tok"]
+                                  ["tok alone" "tok" "tok"]
+                                  ["tok, CR, LF" "tok\r\n" nil]
+                                  ["tok and a CR" "tok\r" nil]
+                                  ["tok and two LFs" "tok\n\n" nil]
+                                  ["two lines" "a\nb\n" nil]
+                                  ["a NUL inside" "t\u0000k\n" nil]
+                                  ["the bound's chars, LF included" (str longest "\n") longest]
+                                  ["one char past the bound" (str longest "x\n") nil]]]
+      (testing (str "given gh printing " given " → " (if expected "the token" "no token"))
+        (is (= expected (token-of out)))))))
 
 (deftest ^{:stratum 0} gh-cli-token-gives-up-after-its-timeout-test
   (testing "a gh that stalls is killed at the timeout and yields no token,

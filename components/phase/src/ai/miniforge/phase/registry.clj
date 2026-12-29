@@ -23,7 +23,9 @@
    - Interceptor factory function
 
    Pattern borrowed from Ixi's interceptors-pedestal component."
-  (:require [malli.core :as m]))
+  (:require [ai.miniforge.phase.loader :as loader]
+            [ai.miniforge.phase.messages :as msg]
+            [malli.core :as m]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -75,43 +77,6 @@
   #{:policy-verify :policy-review :policy-pack :codex-consultation
     :stale-references :no-secrets :release-ready})
 
-;; Phase status predicates
-;;
-;; Accept either a bare keyword (:completed, :failed, etc.) or a map with
-;; a status key (:status, :execution/status, :step/status, :chain/status).
-(def ^{:stratum 0} already-done-statuses
-  "Statuses indicating work is already complete — neutral outcome."
-  #{:already-satisfied :already-implemented})
-
-(def ^{:stratum 0} status-keys
-  "Keys to try when extracting status from a map, in priority order."
-  [:status :execution/status :step/status :chain/status])
-
-(def ^{:stratum 0} ^:private inner-failure-statuses
-  #{:error :failed :failure})
-
-(defn- ^{:stratum 0} result-status
-  [m]
-  (get-in m [:result :status]))
-
-(defn ^{:stratum 0} determine-phase-status
-  "Determine phase status from agent result status, iteration count, and budget.
-
-   Arguments:
-   - agent-status: The :status from the agent result (:success, :error, etc.)
-   - iterations: Current iteration count
-   - max-iterations: Maximum allowed iterations
-
-   Returns: :completed, :retrying, or :failed"
-  [agent-status iterations max-iterations]
-  (cond
-    (= :success agent-status) :completed
-    (and (= :error agent-status)
-         (< iterations max-iterations)) :retrying
-    (= :error agent-status) :failed
-    (not= :success agent-status) :failed
-    :else :completed))
-
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} PhaseConfig
@@ -143,10 +108,14 @@
 
 (defmethod ^{:stratum 1} get-phase-interceptor :default
   [{:keys [phase]}]
-  (throw (ex-info (str "Unknown phase type: " phase
-                       ". Available: " (keys @defaults-registry))
-                  {:phase phase
-                   :available (keys @defaults-registry)})))
+  (let [available (keys @defaults-registry)
+        skipped (loader/skipped-phase-namespaces)]
+    (throw (ex-info (str (msg/t :anomaly/unknown-phase {:phase phase :available available})
+                         (when (seq skipped)
+                           (msg/t :anomaly/unknown-phase-skipped-ns {:skipped skipped})))
+                    {:phase phase
+                     :available available
+                     :skipped-namespaces skipped}))))
 
 ;; Registry management
 (defn ^{:stratum 1} register-phase-defaults!
@@ -195,16 +164,6 @@
   [interceptor]
   (m/validate Interceptor interceptor))
 
-(defn- ^{:stratum 1} outer-status
-  [m]
-  (when m (some m status-keys)))
-
-(defn- ^{:stratum 1} failure-status
-  [m]
-  (let [status (result-status m)]
-    (when (contains? inner-failure-statuses status)
-      :failed)))
-
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} merge-with-defaults
@@ -233,56 +192,6 @@
   "Check if phase config is valid against schema."
   [config]
   (m/validate PhaseConfig config))
-
-(defn- ^{:stratum 2} completed-with-inner-failure?
-  [m]
-  (and (= :completed (outer-status m))
-       (failure-status m)))
-
-;------------------------------------------------------------------------------ Layer 3
-
-(defn ^{:stratum 3} extract-status
-  "Extract a normalized phase status keyword from a map.
-
-   Inner agent failures take precedence over an outer interceptor status of
-   :completed so the workflow machine cannot advance on agent errors."
-  [m]
-  (let [status (outer-status m)]
-    (if (completed-with-inner-failure? m)
-      :failed
-      status)))
-
-;------------------------------------------------------------------------------ Layer 4
-
-(defn ^{:stratum 4} succeeded?
-  "Check if a result map indicates success.
-   Looks for :status, :execution/status, :step/status, or :chain/status."
-  [m]
-  (= :completed (extract-status m)))
-
-(defn ^{:stratum 4} already-done?
-  "Check if a result map indicates work was already complete.
-   This is a neutral outcome — not a failure."
-  [m]
-  (contains? already-done-statuses (extract-status m)))
-
-(defn ^{:stratum 4} succeeded-or-done?
-  "Check if a result map indicates success or already-done (neutral).
-   Use this for event emission and outcome reporting."
-  [m]
-  (let [s (extract-status m)]
-    (or (= :completed s)
-        (contains? already-done-statuses s))))
-
-(defn ^{:stratum 4} failed?
-  "Check if a result map indicates failure."
-  [m]
-  (= :failed (extract-status m)))
-
-(defn ^{:stratum 4} retrying?
-  "Check if a result map indicates retry."
-  [m]
-  (= :retrying (extract-status m)))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

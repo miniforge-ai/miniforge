@@ -25,12 +25,23 @@
    [clojure.java.shell :as shell]
    [clojure.string :as str]
    [babashka.fs :as fs]
+   [ai.miniforge.config.interface :as config]
    [ai.miniforge.logging.interface :as log]
    [ai.miniforge.phase-software-factory.codex-pin :as codex-pin]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 ;; Test Fixtures
+(defn ^{:stratum 0} with-no-host-token
+  "Run `f` with no GitHub token from config's chain. A release that opens
+   a PR resolves one (`config/resolve-token`), which reads the profile,
+   GH_TOKEN and `gh auth token` on this host; a blank or invalid token
+   there would refuse the release before the step a test checks. Tests of
+   the token stub `config/resolve-token` themselves."
+  [f]
+  (with-redefs [config/resolve-token (constantly nil)]
+    (f)))
+
 (defn ^{:stratum 0} with-unconfigured-codex
   "Run `f` with no codex configured.
 

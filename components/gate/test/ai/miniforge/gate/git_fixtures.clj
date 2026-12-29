@@ -136,8 +136,12 @@
   "(ns old)\n")
 
 (def ^{:stratum 0} linked-paths
-  "The links and the hard-linked file `linked-attempt` adds, sorted."
-  ["src/alias.clj" "src/hard.clj" "src/outside.clj"])
+  "The symbolic links `linked-attempt` adds, sorted."
+  ["src/alias.clj" "src/outside.clj"])
+
+(def ^{:stratum 0} hard-linked-path
+  "The hard-linked file `linked-attempt` adds."
+  "src/hard.clj")
 
 (defn ^{:stratum 0} contents
   "The text of PATH in the worktree DIR."
@@ -169,6 +173,14 @@
     (spit find "#!/bin/sh\nexit 1\n")
     (.setExecutable find true)
     (assoc (into {} (System/getenv)) "PATH" (str bin ":" (System/getenv "PATH")))))
+
+(def ^{:stratum 0} undecodable-names?
+  "True where the file system takes a name that is not UTF-8, as Linux's
+   do. macOS refuses one, so `undecodable-attempt` makes no such file
+   there. The tests that use it run their rows of such a file only where
+   this holds, and elsewhere assert only that the unchanged
+   src/<U+FFFD>.clj is not rewritten."
+  (= "Linux" (System/getProperty "os.name")))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -232,7 +244,7 @@
 (defn ^{:stratum 1} undecodable-attempt
   "A repo whose base commit holds CONFIG and src/<U+FFFD>.clj, with a
    file beside it, untracked, named src/<byte 0xff>.clj, which no UTF-8
-   text can name: [dir base]."
+   text can name, where `undecodable-names?`: [dir base]."
   [config]
   (let [dir  (temp-git-repo {".miniforge/config.edn" config "src/\uFFFD.clj" "(ns kept)\n"})
         base (head-of dir)]
