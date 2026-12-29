@@ -188,6 +188,16 @@
         (is (= :thrown kind))
         (is (instance? InterruptedException thrown))
         (is (true? flag))
+        (is (= [done] abandoned))))
+    (testing "given the same, with an abandon! that throws → InterruptedException with the flag set, and that
+              throw suppressed on it"
+      (let [boom (ex-info "abandon boom" {})
+            {[kind thrown flag] :got abandoned :abandoned}
+            (held-after-finishing 60000 done (fn [_] (throw boom)) #(.interrupt ^Thread %))]
+        (is (= :thrown kind))
+        (is (instance? InterruptedException thrown))
+        (is (true? flag))
+        (is (some #{boom} (some-> ^Throwable thrown .getSuppressed)))
         (is (= [done] abandoned))))))
 
 ;------------------------------------------------------------------------------ Rich Comment

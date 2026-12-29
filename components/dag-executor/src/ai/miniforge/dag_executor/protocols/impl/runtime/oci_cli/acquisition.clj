@@ -21,7 +21,8 @@
   (:require
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
    [ai.miniforge.dag-executor.result :as result]
-   [slingshot.slingshot :refer [throw+ try+]]))
+   [ai.miniforge.resource-cleanup.interface :as cleanup]
+   [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -113,7 +114,8 @@
    An interrupt of the calling thread while it waits ends the wait as the
    deadline does: the body is cancelled, a result it still returns goes to
    `abandon!`, as does one it returned just then, and the caller gets the
-   InterruptedException with its interrupt flag set again.
+   InterruptedException with its interrupt flag set again, with a throw of
+   that cancel or `abandon!` suppressed on it (`cleanup/after-failure!`).
 
    `timeout-ms` of `nil` or `<= 0` disables the timeout (tests that
    pre-mock the executor wholesale rely on this escape hatch).
@@ -140,11 +142,11 @@
                   {::ok r}))
           deref-result (try+ (deref fut timeout-ms ::timeout)
                              (catch InterruptedException _
-                               (if (compare-and-set! state :running :abandoned)
-                                 (future-cancel fut)
-                                 (without-interrupt #(abandon! (::ok @state))))
-                               (.interrupt (Thread/currentThread))
-                               (throw+)))]
+                               (cleanup/after-failure!
+                                (:throwable &throw-context)
+                                #(if (compare-and-set! state :running :abandoned)
+                                   (future-cancel fut)
+                                   (without-interrupt (fn [] (abandon! (::ok @state))))))))]
       (cond
         (not= ::timeout deref-result)
         (::ok deref-result)
