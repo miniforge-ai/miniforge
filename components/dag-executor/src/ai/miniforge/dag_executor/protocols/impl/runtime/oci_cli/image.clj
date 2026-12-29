@@ -160,10 +160,16 @@
        "/[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*(?:/[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*)*"))
 
 (def ^{:stratum 0} identity-inspect-format
-  "`inspect --format` template printing the image's `.Id` and, on the next
+  "`inspect --format` template printing the image's id and, on the next
    line, its `ai.miniforge.sidecar` label, empty without one. A sidecar's
-   Dockerfile sets that label (Dockerfile.git-helper)."
-  "{{.Id}}{{println}}{{with .Config}}{{index .Labels \"ai.miniforge.sidecar\"}}{{end}}")
+   Dockerfile sets that label (Dockerfile.git-helper).
+   It names the Go fields of the inspect result: `.ID`, not the JSON key
+   `.Id`. The Docker CLI runs the template on that result first and, when
+   that fails, on the inspect JSON with missing keys as errors, where an
+   image without labels has no `Labels` key, so the inspect would fail.
+   Podman accepts both. An image with no config or no labels prints an
+   empty label line (`with`)."
+  "{{.ID}}{{println}}{{with .Config}}{{with .Labels}}{{index . \"ai.miniforge.sidecar\"}}{{end}}{{end}}")
 
 (defn ^{:stratum 0} sidecar-image-refusal
   "The :sidecar-image failure for IMAGE, a sidecar's image named as a

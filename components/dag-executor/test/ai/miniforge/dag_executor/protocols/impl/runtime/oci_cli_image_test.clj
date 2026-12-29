@@ -82,6 +82,13 @@
       (is (not (str/includes? image "@")) k)
       (is (re-find #":[^/:]+$" image) k))))
 
+(deftest ^{:stratum 0} test-the-identity-template-reads-the-inspect-results-own-fields
+  (testing "given the identity template → it names the Go field .ID, not the JSON key .Id, which sends the Docker CLI
+            to its JSON fallback, and reads the label only inside `with .Labels`; Docker runs it in CI's executor-test"
+    (is (str/starts-with? oci-img/identity-inspect-format "{{.ID}}"))
+    (is (not (str/includes? oci-img/identity-inspect-format ".Id")))
+    (is (str/includes? oci-img/identity-inspect-format "{{with .Labels}}{{index . \"ai.miniforge.sidecar\"}}{{end}}"))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} image-repo-digest-test
