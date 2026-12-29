@@ -90,11 +90,13 @@ Run with a temporary `MINIFORGE_HOME` and a CI-like git config
    own key, and the gateway's call reuses its id with the same argv as before.
    The existing gateway rows are unchanged and pass.
 3. `git-helper-image-integration-test` (projects/miniforge): runs where the
-   helper image is local. `launch!` builds the image with `--pull=never`,
-   and the test adds `--network=none` to every build, so the build reuses
-   the layers the local image was built with and reaches no network. A row
-   checks the one build ran with `--network=none`, and another that the
-   running helper's image is the id the build wrote. A build that cannot
+   helper image is local. The test adds `--network=none` and
+   `--pull=never` to every build `launch!` starts, so the build reuses the
+   base and the layers the local image was built with and reaches no
+   network. The launch keeps its built id in a cache of the test's own, so
+   each run of the test builds. A row checks the one build ran with both
+   flags, and another that the running helper's image is the id the build
+   wrote. A build that cannot
    finish offline fails the test with a message naming the cause and the
    remedy: rebuild the helper image with network, then rerun. A host
    without the image, as in CI, makes no call past the gate and asserts
@@ -114,9 +116,8 @@ local:
    `oci-cli-test` 81, `oci-cli-image-test` 25, `images-test` 6,
    `dockerfile-pins-test` 5, `executor-image-type-test` 1,
    `git-helper-runtime-version-test` 1, `git-helper-image-integration-test` 1.
-2. The integration test built the helper image with `--pull=never` from the
-   local base, and the running helper's image was the id the build wrote.
-   It passed in 30.5 s, left no helper container and added no image.
+2. The integration test built the helper image from the local base, and the
+   running helper's image was the id the build wrote. It passed in 30.5 s, left no helper container and added no image.
 3. Eight mutants, all caught and restored:
    1. inspecting the helper's tag instead of the built id, 2 failures;
    2. accepting an inspect whose id differs from the built id, 1;
@@ -137,6 +138,18 @@ git helper PR's head b0413cce87, with the helper image local:
    helper container and added no image.
 2. A mutant that drops `--network=none` from the build was caught, 1
    failure, and restored.
+
+Copilot's review of 2ae7e03221, threads 5086571084 and 5086571163: run on
+the merge of the git helper PR's head dfb0fd6766, with the helper image
+and its base local:
+
+1. The same 13 namespaces, with the integration test run twice in one
+   JVM: 267 tests, 1903 assertions, 0 failures. Each integration run built
+   the image offline, in 13.7 s and 13.6 s, left no helper container and
+   added no image.
+2. Three mutants, each caught and restored: no `--network=none`, 1
+   failure; no `--pull=never`, 1; the test's id cache pointed at the
+   process-wide one, 1 failure on the second run.
 
 ## Deployment Plan
 

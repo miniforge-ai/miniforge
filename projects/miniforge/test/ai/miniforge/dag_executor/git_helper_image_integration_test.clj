@@ -28,9 +28,11 @@
    is `git-helper-runtime-version-test`'s. A host without the image, as
    in CI, makes no call past those checks and asserts nothing. `launch!`
    builds the image from its Dockerfile and runs the id that build wrote.
-   Every build runs with `--network=none` (`offline-build`), so the
-   build reuses the layers the local image was built with and reaches
-   no network; one that cannot fails the test. The test removes the
+   Every build runs with `--network=none` and `--pull=never`
+   (`offline-build`), so the build reuses the base and the layers the
+   local image was built with and reaches no network; one that cannot
+   fails the test. The launch keeps its built id in a cache of its own,
+   so each run of the test builds. The test removes the
    helper it launches."
   (:require
    [ai.miniforge.config.interface :as config]
@@ -54,7 +56,8 @@
 
 (def ^{:stratum 0} offline-message
   "Why a launch whose build failed offline failed, and the remedy."
-  (str "the helper image's build could not finish with --network=none: the local image's build layers are gone. "
+  (str "the helper image's build could not finish with --network=none --pull=never: the local image's base or "
+       "build layers are gone. "
        "Rebuild the helper image with network, then rerun this test: "))
 
 (def ^{:stratum 0} confinement
@@ -126,13 +129,13 @@
              [branch [exit ids (str refs)]])))
 
 (defn- ^{:stratum 0} offline-build
-  "`run-runtime-timed` RUN with `--network=none` added to a `build`, so
-   no RUN step of the build reaches the network. Each build's argv, as
-   run, is added to BUILDS."
+  "`run-runtime-timed` RUN with `--network=none` and `--pull=never` added
+   to a `build`, so neither a RUN step nor the base image reaches the
+   network. Each build's argv, as run, is added to BUILDS."
   [run builds]
   (fn [timeout-ms descriptor & [command & more :as argv]]
     (if (= "build" command)
-      (let [offline (into ["build" "--network=none"] more)]
+      (let [offline (into ["build" "--network=none" "--pull=never"] more)]
         (swap! builds conj offline)
         (apply run timeout-ms descriptor offline))
       (apply run timeout-ms descriptor argv))))
@@ -155,7 +158,10 @@
              (result/ok? (network/check-isolated podman (network/runtime-facts podman))))
     (let [attempt  (str (random-uuid))
           builds   (atom [])
-          launched (with-redefs [oci-run/run-runtime-timed (offline-build oci-run/run-runtime-timed builds)]
+          kept     (atom {})
+          launched (with-redefs [oci-run/run-runtime-timed (offline-build oci-run/run-runtime-timed builds)
+                                 gateway-image/built-ids   kept
+                                 gateway-image/builds      (atom {})]
                      (git-helper/launch! podman (str "mf-helper-it-" (subs attempt 0 8)) attempt
                                          (+ (System/currentTimeMillis) 600000)
                                          (config/load-config-resource helper-settings/resource-path)))
@@ -165,8 +171,8 @@
         (is (result/ok? launched)
             (cond->> (pr-str (:error launched))
               (= :git-helper/image-build-failed (get-in launched [:error :code])) (str offline-message)))
-        (testing "given the launch → it built the image once, with --network=none"
-          (is (= [true] (map #(boolean (some #{"--network=none"} %)) @builds)) (pr-str @builds)))
+        (testing "given the launch → it built the image once, with --network=none and --pull=never"
+          (is (= [true] (map #(every? (set %) ["--network=none" "--pull=never"]) @builds)) (pr-str @builds)))
         (testing "given the built helper image → its inspect shows the sidecar label"
           (is (= "git-helper" (:sidecar (oci-img/image-identity podman (images/image :git-helper))))))
         (when (result/ok? launched)
@@ -175,7 +181,7 @@
             (let [built (some (fn [[[image-key kind executable] v]]
                                 (when (= [:git-helper :podman (descriptor/executable podman)] [image-key kind executable])
                                   (:image v)))
-                              @gateway-image/built-ids)]
+                              @kept)]
               (is (some? built))
               (is (= (str/replace (str built) #"^sha256:" "")
                      (str/replace (str/trim (:out (runtime "inspect" "--format" "{{.Image}}" (:container helper))))
