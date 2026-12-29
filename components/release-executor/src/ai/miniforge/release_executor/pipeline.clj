@@ -27,11 +27,24 @@
    [ai.miniforge.release-executor.effects :as effects]
    [ai.miniforge.release-executor.git :as git]
    [ai.miniforge.release-executor.messages :as msg]
+   [ai.miniforge.release-executor.pr-lookup :as pr-lookup]
+   [ai.miniforge.release-executor.push-auth :as push-auth]
    [ai.miniforge.release-executor.result :as result]
    [ai.miniforge.release-executor.sandbox :as sandbox]
+   [ai.miniforge.release-executor.timeouts-config :as timeouts-config]
    [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} url-names-repository?
+  "True when PR-URL, https://<host>/<owner>/<repo>/pull/<n>, is a PR in
+   REPOSITORY, `<host>/<owner>/<repo>` (`push-auth/url-repository`),
+   ignoring case as GitHub does."
+  [repository pr-url]
+  (let [named (some-> (re-matches #"(https://[^/]+/[^/]+/[^/]+)/pull/\d+/?" (str pr-url))
+                      second
+                      push-auth/url-repository)]
+    (boolean (and named (.equalsIgnoreCase ^String named (str repository))))))
 
 (defn ^{:stratum 0} with-provenance
   "Prepend the provenance frontmatter to a PR body. Idempotent: a body that
@@ -48,18 +61,42 @@
   "Create the pull request, unless the branch already has one.  Dispatches
    git backend based on :host-mode?.
 
-   Looks the branch's PR up first, in any state: an open PR is reused (a
+   Looks the branch's PR into the release's base up first, in any state,
+   so a stacked release into a parent branch does not take the branch's PR
+   into another base: an open PR is reused (a
    retried or resumed release), and so is a merged one whose head is this
    release's commit. A merged PR of another commit, or a closed PR, fails
    the release rather than opening another or reporting work no PR holds;
    a failed lookup fails it too, since creating blind could duplicate.
    git/create-pr! and sandbox/create-pr! also reuse a PR that gh reports
-   as already existing.
+   as already existing. Every gh command here, on the host and in the
+   sandbox, runs against :pr-repository (`pr-lookup/pinned-argv`), and a
+   PR the lookup lists outside it fails the release as
+   :pr-repository-differs, as a recorded one does.
 
    With a run id, opening the PR is an effect transaction keyed on the run
    and the branch (see effects). A creation an earlier attempt left
-   mid-effect is settled by the lookup: a listed PR is judged as above,
-   none means it never opened and it is opened now. (GitHub keeps one open
+   mid-effect is settled by a lookup into every base
+   (`pr-lookup/any-base`). A listed PR into another base counts only when
+   GitHub created it at or after the record's dispatch, less
+   `:release-executor/pr-created-margin-ms` (`pr-lookup/this-creation?`,
+   which compares this host's clock with GitHub's); any other leaves the
+   creation pending. A PR that counts is judged as a recorded one below,
+   its base read back, so one GitHub retargeted fails the release rather
+   than being opened again; none means it never opened and it is opened
+   now. A PR the record names
+   outside :pr-repository, origin's repository, fails the release as
+   :pr-repository-differs instead of being reused, on the host, where its
+   number names another PR in the repository gh runs against, and in the
+   sandbox; a release with no :pr-repository fails as
+   :pr-repository-unknown. Either way gh is not asked about the PR. A PR
+   the record names is reused only when its base, read back with `gh pr view`
+   (`git/pr-base!`, `sandbox/pr-base!`), is the release's base
+   (`pr-lookup/default-base` when it names none). Another base, as when
+   GitHub retargeted the PR after its parent merged, or a base gh cannot
+   read, fails the release as :pr-unconfirmed. A PR opened now whose URL
+   names another repository than :pr-repository fails the same way as a
+   recorded one, before any step edits it; its creation stays recorded. (GitHub keeps one open
    PR per head branch, and create-pr! reuses it on \"already exists\", so
    a lookup that lags a real creation cannot produce a second PR.)"
   [state]
@@ -69,10 +106,12 @@
     :else
     (let [{:keys [release-meta base-branch host-mode? worktree-path
                   executor environment-id branch commit-sha]} state
-          lookup   #(if host-mode?
-                      (git/find-pr! worktree-path branch (:github-token state))
-                      (sandbox/find-pr! executor environment-id branch (core/gh-exec-opts state)))
-          found    (lookup)
+          lookup   (fn [base]
+                     (if host-mode?
+                       (git/find-pr! worktree-path branch base (:github-token state) (:pr-repository state))
+                       (sandbox/find-pr! executor environment-id branch base (:pr-repository state)
+                                         (core/gh-exec-opts state))))
+          found    (lookup base-branch)
           existing (:pr found)
           key      (core/effect-key state effects/pr-create-class branch)
           dir      (effects/store-dir (:context state))
@@ -88,12 +127,48 @@
                        (and (= "MERGED" (:pr-state pr)) (not= commit-sha (:pr-head-sha pr)))
                        (core/fail state :pr-merged (msg/t :pr/merged-other {:branch branch
                                                                             :pr-url (:pr-url pr)}))))
+          ;; A PR an earlier attempt recorded, or gh reports opening (OPENED?),
+          ;; outside origin's repository, or with no repository to judge it
+          ;; by. Checked before gh reads it.
+          elsewhere (fn [pr & [opened?]]
+                      (let [repository (:pr-repository state)]
+                        (cond
+                          (nil? repository)
+                          (core/fail state :pr-repository-unknown
+                                     (msg/t (if opened? :pr/opened-repository-unknown :pr/recorded-repository-unknown)
+                                            {:branch branch :pr-url (:pr-url pr)}))
+
+                          (not (url-names-repository? repository (:pr-url pr)))
+                          (core/fail state :pr-repository-differs
+                                     (msg/t (if opened? :pr/opened-elsewhere :pr/recorded-elsewhere)
+                                            {:branch branch :pr-url (:pr-url pr) :repository repository})))))
+          intended (or base-branch pr-lookup/default-base)
+          ;; A recorded PR into another base than the release's: GitHub
+          ;; retargets a child PR when its parent merges, and the record may
+          ;; come from a release into another base. The lookup above lists
+          ;; only PRs into the release's base, so it does not see them.
+          other-base (fn [pr]
+                       (let [r (if host-mode?
+                                 (git/pr-base! worktree-path (:pr-url pr) (:github-token state)
+                                               (:pr-repository state))
+                                 (sandbox/pr-base! executor environment-id (:pr-url pr) (:pr-repository state)
+                                                   (core/gh-exec-opts state)))]
+                         (cond
+                           (not (result/succeeded? r))
+                           (core/fail state :pr-unconfirmed
+                                      (msg/t :pr/recorded-base-unread {:branch branch :pr-url (:pr-url pr)
+                                                                       :error  (:error r)}))
+                           (not= intended (:base r))
+                           (core/fail state :pr-unconfirmed
+                                      (msg/t :pr/recorded-other-base {:branch   branch :pr-url (:pr-url pr)
+                                                                      :base     (pr-str (:base r))
+                                                                      :intended (pr-str intended)})))))
           reuse    (fn [pr] (assoc state
                                    :pr-number  (:pr-number pr)
                                    :pr-url     (:pr-url pr)
                                    :pr-reused? true
                                    :pr-merged? (= "MERGED" (:pr-state pr))))
-          refused  (some-> existing refusal)]
+          refused  (when existing (or (elsewhere existing) (refusal existing)))]
       (cond
         (not (result/succeeded? found))
         (core/fail state :pr-lookup-failed (msg/t :pr/lookup-failed {:branch branch
@@ -112,25 +187,45 @@
                        :body        (with-provenance (:release/pr-body release-meta) state)
                        :base-branch base-branch}
               create  #(if host-mode?
-                         (git/create-pr! worktree-path pr-opts (:github-token state))
-                         (sandbox/create-pr! executor environment-id pr-opts
+                         (git/create-pr! worktree-path (assoc pr-opts :repository (:pr-repository state))
+                                         (:github-token state))
+                         (sandbox/create-pr! executor environment-id
+                                             (assoc pr-opts :repository (:pr-repository state))
                                              (core/gh-exec-opts state)))
               {:keys [outcome observed failure detail ran?]}
               (if key
                 (effects/transact!
                  dir key {:branch branch :base base-branch}
                  #(let [r (create)] (core/effect-report r (pr-observed r)))
-                 (fn [_] (let [f (lookup)]
-                           (when (result/succeeded? f)
-                             {:effect/observed (some-> (:pr f) pr-observed)
-                              :effect/matched? (some? (:pr f))}))))
+                 ;; Into every base: GitHub may have retargeted a PR the
+                 ;; earlier attempt opened, which the base-filtered lookup
+                 ;; would miss and the creation would then repeat.
+                 ;; A PR into another base counts only when GitHub created it
+                 ;; after this record entered :committing, its
+                 ;; :effect/updated-at (`pr-lookup/this-creation?`): an older
+                 ;; PR from the same branch leaves the creation pending.
+                 (fn [record]
+                   (let [f  (lookup pr-lookup/any-base)
+                         pr (:pr f)]
+                     (when (result/succeeded? f)
+                       (cond
+                         (nil? pr) {:effect/observed nil :effect/matched? false}
+                         (pr-lookup/this-creation? pr intended (:effect/updated-at record)
+                                                   (get timeouts-config/timeouts
+                                                        :release-executor/pr-created-margin-ms))
+                         {:effect/observed (pr-observed pr) :effect/matched? true})))))
                 (let [r (create)]
                   (if (result/succeeded? r)
                     {:outcome :done :observed (pr-observed r) :ran? true}
                     {:outcome :failed :failure (:error r)})))]
           (cond
+            ;; Opened now. The URL comes from gh's output, which in the
+            ;; sandbox is the capsule's gh: judged like a recorded PR's
+            ;; before the body step edits that number. The effect stays
+            ;; recorded, so a retry fails the same way rather than creating.
             (and (= :done outcome) ran?)
-            (assoc state :pr-number (:pr/number observed) :pr-url (:pr/url observed))
+            (or (elsewhere {:pr-url (:pr/url observed)} true)
+                (assoc state :pr-number (:pr/number observed) :pr-url (:pr/url observed)))
 
             ;; Opened by an earlier attempt whose record (or the reconciling
             ;; lookup) names the PR: the lookup above can lag. Judged like
@@ -138,7 +233,7 @@
             (and (= :done outcome) (:pr/url observed))
             (let [pr {:pr-number (:pr/number observed) :pr-url (:pr/url observed)
                       :pr-state (:pr/state observed) :pr-head-sha (:pr/head-sha observed)}]
-              (or (refusal pr) (reuse pr)))
+              (or (elsewhere pr) (refusal pr) (other-base pr) (reuse pr)))
 
             ;; Recorded as opened, yet nothing names the PR: do not claim it.
             (= :done outcome)
@@ -170,8 +265,8 @@
                  state)]
       (try
         (if host-mode?
-          (git/edit-pr-body! worktree-path pr-number body (:github-token state))
-          (sandbox/edit-pr-body! executor environment-id pr-number body
+          (git/edit-pr-body! worktree-path pr-number body (:github-token state) (:pr-repository state))
+          (sandbox/edit-pr-body! executor environment-id pr-number body (:pr-repository state)
                                  (core/gh-exec-opts state)))
         (when logger
           (log/info logger :release-executor :pr-body-updated
@@ -222,6 +317,7 @@
 
     (-> initial-state
         core/step-validate-inputs
+        core/step-scope-github-token
         core/step-check-gh-auth
         core/step-generate-metadata
         core/step-create-branch
@@ -244,6 +340,7 @@
   [prepared context]
   (-> (merge (core/release-state {} context {}) prepared)
       core/step-validate-inputs
+      core/step-scope-github-token
       core/step-verify-prepared
       core/step-push
       step-create-pr

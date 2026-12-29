@@ -61,14 +61,18 @@
    interrupted. An interrupt kills the listing's git, which leaves the
    thread's interrupt flag set. No failure carries :timed-out? or
    :interrupted?: on a push result those keys say the push may have
-   reached origin, and this refusal comes before any push."
+   reached origin, and this refusal comes before any push. The listing
+   reads the config the push does: an :extra-env bound in
+   `babashka.process/*defaults*` adds nothing to either
+   (:ignore-defaults-env?)."
   ([worktree-path git-args] (repository-config-keys worktree-path git-args nil))
   ([worktree-path git-args limit-ms]
    (let [argv       (into ["git"] (concat git-args ["config" "--list" "--show-scope" "--name-only" "-z"]))
          timeout-ms (cond-> (get timeouts-config/timeouts :release-executor/config-list-timeout-ms)
                       limit-ms (min (max 1 limit-ms)))]
      (try
-       (let [listed (shell/run-bounded argv {:dir worktree-path :timeout-ms timeout-ms})]
+       (let [listed (shell/run-bounded argv {:dir worktree-path :timeout-ms timeout-ms
+                                             :ignore-defaults-env? true})]
          (cond
            (:timed-out? listed)
            (result/shell-failure (msg/t :push/config-timed-out {:timeout-ms timeout-ms}))

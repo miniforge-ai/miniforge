@@ -15,7 +15,21 @@
 
   ;; gh auth
   :gh/auth-login-hint "Run: gh auth login"
+  :gh/auth-login-host-hint "Run: gh auth login --hostname {host}. With a token alone, set GH_HOST to {host} where gh runs, and the token in GH_TOKEN for a subdomain of ghe.com, or in GH_ENTERPRISE_TOKEN for any other host (GitHub Enterprise Server)."
   :gh/install-hint "Install: brew install gh"
+
+  ;; token scope: a read of origin stopped before it wrote an error
+  :scope/origin-read-timed-out "{command} did not finish within its deadline, so origin's host could not be checked"
+  :scope/origin-read-interrupted "{command} was interrupted, so origin's host could not be checked"
+
+  ;; repository: host-mode gh runs only against origin's
+  :scope/origin-percent-encoded "origin's URL holds a %, so nothing is pushed and no PR is opened; set origin to its address written without percent-encoding, such as https://github.com/<owner>/<repo>.git"
+  :scope/origin-repository-unknown "origin's URL names no <host>/<owner>/<repo> gh can run against (an SSH address must be on github.com), so no PR is opened; an https origin such as https://github.com/<owner>/<repo>.git works"
+  :scope/target-repository-differs "the release is for {target}, but origin is {origin}, the only repository gh runs against, so no PR is opened"
+  :scope/token-unusable "The release's GitHub token is not a non-blank string with no NUL, CR or LF, so nothing is pushed and no PR is opened"
+  :scope/origin-moved "origin is now {origin}, not {prepared}, the repository the release was prepared for, so nothing is pushed and no PR is opened"
+  :scope/origin-moved-unnamed "origin no longer names {prepared}, the repository the release was prepared for, or any repository gh can run against, so nothing is pushed and no PR is opened"
+  :scope/target-repository-sandbox "the release is for {target}, which only a host release checks against origin, so no PR is opened"
 
   ;; pr creation
   :pr/create-unconfirmed "gh pr create reported success but printed no PR URL — cannot confirm a PR was opened (output: {output})"
@@ -39,6 +53,13 @@
   :push/probe-destination-differs "origin pushes somewhere other than its single fetch URL, so git ls-remote cannot confirm the push"
   :pr/unresolved "Whether a PR was opened for branch {branch} is unknown and GitHub could not confirm it: {detail}"
   :pr/recorded-not-found "A PR for branch {branch} is recorded as opened, but GitHub lists none"
+  :pr/recorded-other-base "A PR for branch {branch} is recorded as opened at {pr-url}, whose base is {base}, not this release's {intended}, so it is not reused"
+  :pr/recorded-base-unread "A PR for branch {branch} is recorded as opened at {pr-url}, but its base could not be read, so it is not reused: {error}"
+  :pr/push-url-encoded "A push URL of origin holds a %, so gh does not look up or open the PR"
+  :pr/recorded-elsewhere "A PR for branch {branch} is recorded as opened at {pr-url}, which is not in {repository}, origin's repository, so it is not reused"
+  :pr/recorded-repository-unknown "A PR for branch {branch} is recorded as opened at {pr-url}, but origin's URL names no repository to check it against, so it is not reused"
+  :pr/opened-elsewhere "gh reports the PR for branch {branch} at {pr-url}, which is not in {repository}, origin's repository, so the release does not use it"
+  :pr/opened-repository-unknown "gh reports the PR for branch {branch} at {pr-url}, but origin's URL names no repository to check it against, so the release does not use it"
 
   ;; release branch
   :branch/diverged "Release branch {branch} already exists and does not contain HEAD; not reusing it"

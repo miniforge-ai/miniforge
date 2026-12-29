@@ -25,6 +25,7 @@
 (defn ^{:stratum 0} publish-committed-release [prepared context]
   (-> (merge (core/release-state {} context {}) prepared)
       core/step-validate-inputs
+      core/step-scope-github-token
       core/step-verify-prepared
       core/step-push
       pipeline/step-create-pr

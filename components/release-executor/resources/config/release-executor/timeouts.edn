@@ -10,4 +10,11 @@
  ;; a file it includes, can be a FIFO no process writes, and git waits on it
  ;; with no end. Such a call takes milliseconds; 30 seconds leaves room for a loaded
  ;; machine and still ends a blocked read.
- :release-executor/config-list-timeout-ms 30000}
+ :release-executor/config-list-timeout-ms 30000
+
+ ;; How far before a pending PR creation's record a PR's GitHub createdAt
+ ;; may fall and still count as that creation's, when the PR is into
+ ;; another base than the release's. Two clocks are compared, this host's
+ ;; (the record) and GitHub's (createdAt), so the margin covers the skew
+ ;; between them; five minutes is far above an NTP-synced host's.
+ :release-executor/pr-created-margin-ms 300000}

@@ -113,6 +113,17 @@
                                [:error :message])
                        "another repository, on evil.example"))))
 
+(deftest ^{:stratum 2} test-an-address-or-its-user-or-host-that-starts-with-a-dash-is-refused
+  (testing "given url rules that give an address starting with -, or whose user or host starts with -, for a fetch or a push → refused as an option; given a plain user → the address"
+    (doseq [base ["--upload-pack=x@github.com:" "-oProxyCommand=x@github.com:" "ssh://-oProxyCommand=x@github.com/"
+                  "ssh://-github.com/" "-github.com:"]
+            [variable direction] [["insteadof" :fetch] ["pushinsteadof" :push]]]
+      (is (= :fix/target-option (outcome [(entry (str "url." base "." variable) "https://github.com/")] direction))
+          (str base " " direction)))
+    (is (= "ssh://git@github.com/o/r" (outcome [(entry "url.ssh://git@github.com/.insteadof" "https://github.com/")] :fetch))))
+  (testing "given a file path that starts with -, as the repository's URL, with protocol.file.allow always in global config → refused as an option"
+    (is (= :fix/target-option (outcome [(entry "protocol.file.allow" "always" "global")] "-srv/r" :fetch)))))
+
 (deftest ^{:stratum 2} test-an-address-with-no-slash-is-refused
   (testing "given url rules that make https://git.example/repo.git the scp-like git.example:repo.git, for a fetch or a push → refused, the message naming git's remotes/ and branches/ files; given git.example:/repo.git → allowed"
     (let [repo-url "https://git.example/repo.git"]
@@ -167,6 +178,14 @@
     (is (= url (outcome [(entry "remotes.origin" "a b") (entry "remotes.https://github.com/o/r.git" "a b")] :fetch)))
     (is (= [["remote.git@github.com:o/r.receivepack" :named-remote]]
            (outcome [(entry "url.git@github.com:.pushinsteadof" "https://github.com/") (entry "remote.git@github.com:o/r.receivepack" "x")] :push)))))
+
+(deftest ^{:stratum 2} test-a-partial-clone-filter-is-refused-naming-the-key
+  (testing "given remote.<name>.partialclonefilter alone, with remote.<name>.promisor false, or with an empty value → refused, naming the key"
+    (is (= [["remote.origin.partialclonefilter" :partial-clone]]
+           (outcome [(entry "remote.origin.partialclonefilter" "blob:none")] :fetch)))
+    (is (= [["remote.origin.partialclonefilter" :partial-clone]]
+           (outcome [(entry "remote.origin.promisor" "false") (entry "remote.origin.partialclonefilter" "blob:none")] :push)))
+    (is (= [["remote.fork.partialclonefilter" :partial-clone]] (outcome [(entry "remote.fork.partialclonefilter" "")] :fetch)))))
 
 (deftest ^{:stratum 2} test-a-partial-clone-is-refused-naming-the-key
   (testing "given extensions.partialclone, or remote.<name>.promisor true, 1 or set without a value → refused, naming the key; promisor false or 0 → allowed"
