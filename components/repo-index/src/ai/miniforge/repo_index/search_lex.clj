@@ -70,17 +70,22 @@
    - repo-index - RepoIndex map from scanner/scan or build-index
 
    Returns:
-   - SearchIndex map with inverted index, doc entries, and corpus stats"
+   - SearchIndex map with inverted index, doc entries, and corpus stats.
+     An index with `:source :commit` reads its files' blobs
+     (`search-lex-index/blob-doc-entries`), not the disk: nil when git does
+     not give every blob."
   [repo-index]
   (let [repo-root (:repo-root repo-index)
-        files (->> (:files repo-index) (remove :generated?))
-        docs (->> files (keep (partial lex-index/build-doc-entry repo-root)) vec)
-        doc-map (into {} (map (fn [d] [(:path d) d]) docs))
-        inv-idx (lex-index/build-inverted-index docs)]
-    (factory/->search-index doc-map (count docs)
-                            (lex-index/compute-avg-doc-length docs)
-                            (:term->doc-ids inv-idx)
-                            (:doc-freq inv-idx))))
+        files (->> (:files repo-index) (remove :generated?))]
+    (when-let [docs (if (= :commit (:source repo-index))
+                      (lex-index/blob-doc-entries repo-root files)
+                      (->> files (keep (partial lex-index/build-doc-entry repo-root)) vec))]
+      (let [doc-map (into {} (map (fn [d] [(:path d) d]) docs))
+            inv-idx (lex-index/build-inverted-index docs)]
+        (factory/->search-index doc-map (count docs)
+                                (lex-index/compute-avg-doc-length docs)
+                                (:term->doc-ids inv-idx)
+                                (:doc-freq inv-idx))))))
 
 (defn- ^{:stratum 0} default-max-results [] (get @lex-config/search-config :default-max-results 10))
 
