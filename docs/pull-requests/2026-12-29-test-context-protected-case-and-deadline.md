@@ -54,8 +54,9 @@ read, and a dangling link out of the worktree.
    3. A `finally` cancels the future. If `release-fifo!`'s tries run out with the write still waiting, that
       interrupts it, and `git-lines` kills its git on the way out.
    4. Before the FIFO is opened, each git the write started, a new child of the test process whose arguments
-      include `--absolute-git-dir`, must have exited within 2000 ms of the write returning. `release-fifo!` then
-      frees any that has not, so it exits by itself; the test signals no process.
+      include `--absolute-git-dir`, must have exited within 2000 ms of the write returning; a git that has
+      already exited is not in the list. `release-fifo!` then frees any that has not, so it exits by itself; the
+      test signals no process.
 3. `release-fifo!`, new in `context_protected_fixtures.clj`: while the future is not done or one of the given
    processes has not exited, at most 20 times, it opens the FIFO for reading and writing, waits up to 200 ms for
    them, closes the FIFO, and waits up to 1000 ms more. Opening a FIFO for both does not block. A git blocked
@@ -107,6 +108,9 @@ On #3646's head 4adf38ae52, on macOS, with this change and without it:
    the new write, timed the new tests at 59–143 ms on the JVM. Those 100 ms or more stay in
    `bases/mcp-context-server/test` with the tests they came from; this PR moves no test.
 5. clj-kondo, the cljfmt check and stratum-lint find nothing in the changed files.
+6. After merging main at 05364fcc4a, which adds #3651's two tests to the file, on the JVM and under babashka
+   alike: 9 tests, 137 assertions, no failure. S3 and N1 three failures each and K1 one, the same as above, and
+   K1's is still "git has exited within 2 s of the write returning". With the source restored, no failure.
 
 ## Deployment Plan
 
