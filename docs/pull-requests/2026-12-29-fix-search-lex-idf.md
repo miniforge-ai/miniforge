@@ -60,7 +60,8 @@ setting.
 
 ## Related Issues/PRs
 
-1. Stacked on #3645, which moves this code to `search-lex-score`; it retargets main when #3645 merges.
+1. #3645, merged as 7bdc9ae5ba, moved this code to `search-lex-score`. This PR was stacked on it and now targets
+   main, which is merged into this branch.
 2. Copilot's thread on #3645 that found the case.
 
 ## Checklist
