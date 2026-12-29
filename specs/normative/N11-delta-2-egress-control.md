@@ -1742,8 +1742,8 @@ PR. Paths are under `components/dag-executor/src/ai/miniforge/dag_executor/` unl
   (`http/server.clj`), which checks each request, answers a `:local` route itself, hands an accepted one to `relay!`
   and writes at most one evidence line per request, with no header, body, query, token or value, and the entry point
   (`main.clj`), which reads and deletes the secret file before it listens and then prints its ready line. The server's
-  own error and warning lines name only an exception's class, never a request's method or path (§5.8.10). No sidecar
-  runs the program yet. The miniforge project lists the component, and no brick requires it.
+  own error and warning lines name only an exception's class, never a request's method or path (§5.8.10). Outside
+  tests, no sidecar runs the program yet. The miniforge project lists the component, and no brick requires it.
   `backends.edn` declares the `:claude` backend's `:gateway` map (§5.8.1), for `ANTHROPIC_API_KEY`.
   `load-backend-data` (`components/llm/src/ai/miniforge/llm/protocols/impl/llm_client/settings.clj`) validates it as
   the file loads, and nothing but tests uses its values yet; `request.clj` and `resolve-gateway` take a map of its

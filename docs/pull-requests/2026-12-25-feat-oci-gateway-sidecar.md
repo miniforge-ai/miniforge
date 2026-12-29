@@ -113,7 +113,8 @@ same name from another acquisition stays.
    conformance row N11D2.EG.51 and Test Obligation 52, and §5.8.9 step 3 the state read after the ready line,
    with Test Obligation 51. Annex A: the model gateway bullet names `start!` and `release!`,
    which call `ensure-image!`, `create-network!` and `remove-network!` and have no caller but tests, says
-   `gateway_sidecar.clj` requires `gateway_gate.clj`, and says release reads the sidecar's output while it runs.
+   `gateway_sidecar.clj` requires `gateway_gate.clj`, says release reads the sidecar's output while it runs, and
+   says no sidecar runs the gateway program outside tests.
    The naming and release bullet no longer says that `create-network!` and `remove-network!` have no caller and
    that no code creates a sidecar.
 
