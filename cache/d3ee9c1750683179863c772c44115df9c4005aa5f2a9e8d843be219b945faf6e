@@ -1,0 +1,33 @@
+Dexaflow (formerly Leoflow)
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This product includes software developed by third parties, redistributed under
+the terms below. Apache-2.0 §4(d) requires a NOTICE file when a work you
+redistribute carries one; this file exists because Dexaflow's binaries embed and
+redistribute the components listed here, not merely depend on them.
+
+--------------------------------------------------------------------------------
+Apache Airflow web UI (SPA bundle)
+--------------------------------------------------------------------------------
+
+Version 3.2.1, embedded under internal/ui/assets and compiled into the
+dexaflow-server binary and the container images built from it (ADR 0017).
+
+  Copyright The Apache Software Foundation
+  Licensed under the Apache License, Version 2.0
+  https://github.com/apache/airflow
+
+Dexaflow serves this bundle to provide an Airflow-compatible interface (ADR 0007).
+The bundle's navigation links are rewritten to point at Dexaflow's own
+documentation; the bundle is otherwise unmodified. Dexaflow is not affiliated with
+or endorsed by the Apache Software Foundation, and "Apache", "Apache Airflow" and
+the Airflow logo are trademarks of the Apache Software Foundation.
+
+--------------------------------------------------------------------------------
+Go module dependencies
+--------------------------------------------------------------------------------
+
+Dependencies fetched at build time are listed in go.mod and go.sum, and their
+licenses accompany them in the module cache; they are not restated here. Every
+release publishes an SBOM (syft, via .goreleaser.yaml) enumerating the full
+dependency set with licenses, which is the authoritative list.
