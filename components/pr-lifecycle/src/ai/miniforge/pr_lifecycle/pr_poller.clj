@@ -54,7 +54,7 @@
 
 (def ^{:stratum 0} ^:private pr-json-fields
   "The fields `normalize-pr` reads, as gh's --json option takes them."
-  "number,url,title,headRefName,headRefOid,updatedAt")
+  "number,url,title,headRefName,headRefOid,updatedAt,isCrossRepository")
 
 (defn ^{:stratum 0} empty-watermarks
   "Watermarks of repo `repo-slug` before any comment was seen."
@@ -178,7 +178,8 @@
     :pr/title (:title pr)
     :pr/branch (:headRefName pr)
     :pr/sha (:headRefOid pr)
-    :pr/updated-at (:updatedAt pr)}))
+    :pr/updated-at (:updatedAt pr)
+    :pr/cross-repository? (:isCrossRepository pr)}))
 
 (defn ^{:stratum 1} current-github-login
   "Resolve the authenticated GitHub login via `gh api user --jq .login`.
@@ -277,7 +278,8 @@
 
    Returns DAG result with :prs vector:
    [{:pr/number int :pr/url string :pr/title string
-     :pr/branch string :pr/sha string :pr/updated-at string}]
+     :pr/branch string :pr/sha string :pr/updated-at string
+     :pr/cross-repository? (gh's isCrossRepository, nil when absent)}]
    Output that is not JSON gives a :json-parse-error, and JSON that is not
    a list of PRs gives :gh-output-unparseable. Neither quotes the output."
   [worktree-path author]
