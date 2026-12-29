@@ -179,6 +179,14 @@
     (is (= [["remote.git@github.com:o/r.receivepack" :named-remote]]
            (outcome [(entry "url.git@github.com:.pushinsteadof" "https://github.com/") (entry "remote.git@github.com:o/r.receivepack" "x")] :push)))))
 
+(deftest ^{:stratum 2} test-a-partial-clone-filter-is-refused-naming-the-key
+  (testing "given remote.<name>.partialclonefilter alone, with remote.<name>.promisor false, or with an empty value → refused, naming the key"
+    (is (= [["remote.origin.partialclonefilter" :partial-clone]]
+           (outcome [(entry "remote.origin.partialclonefilter" "blob:none")] :fetch)))
+    (is (= [["remote.origin.partialclonefilter" :partial-clone]]
+           (outcome [(entry "remote.origin.promisor" "false") (entry "remote.origin.partialclonefilter" "blob:none")] :push)))
+    (is (= [["remote.fork.partialclonefilter" :partial-clone]] (outcome [(entry "remote.fork.partialclonefilter" "")] :fetch)))))
+
 (deftest ^{:stratum 2} test-a-partial-clone-is-refused-naming-the-key
   (testing "given extensions.partialclone, or remote.<name>.promisor true, 1 or set without a value → refused, naming the key; promisor false or 0 → allowed"
     (is (= [["extensions.partialclone" :partial-clone]] (outcome [(entry "extensions.partialclone" "origin")] :fetch)))

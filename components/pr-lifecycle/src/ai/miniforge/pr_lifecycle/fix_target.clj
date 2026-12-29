@@ -65,8 +65,10 @@
   "Why `rules` refuse the listing entry `key` = `value` for git commands
    against `address`, or nil: :named-remote for a key of the remote named
    `address`, :remote-group for remotes.`address`, the group of remotes
-   named `address`, :partial-clone for extensions.partialclone or a true
-   remote.<name>.promisor, :http-variable for an http setting, in any url
+   named `address`, :partial-clone for extensions.partialclone, a true
+   remote.<name>.promisor or a remote.<name>.partialclonefilter of any
+   value (git 2.54 treats a remote with that key as a partial-clone
+   remote), :http-variable for an http setting, in any url
    subsection, whose variable `rules` do not allow."
   [rules address {:keys [key value]}]
   (let [remote-prefix (str "remote." address ".")]
@@ -75,7 +77,9 @@
       :named-remote
       (= (str "remotes." address) key)
       :remote-group
-      (or (= "extensions.partialclone" key) (and (re-matches #"(?s)remote\..*\.promisor" key) (git-true? value)))
+      (or (= "extensions.partialclone" key)
+          (and (re-matches #"(?s)remote\..*\.promisor" key) (git-true? value))
+          (re-matches #"(?s)remote\..*\.partialclonefilter" key))
       :partial-clone
       (and (str/starts-with? key "http.")
            (not (contains? (set (:fix-target/http-variables rules)) (subs key (inc (str/last-index-of key "."))))))
