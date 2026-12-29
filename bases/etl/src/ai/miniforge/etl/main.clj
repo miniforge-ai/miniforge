@@ -73,10 +73,18 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} refuse-options!
+  "Print what is wrong with the options of `run`, and exit as a failed run
+   does."
+  [{reason :msg}]
+  (println reason)
+  (println (msg/t :run/usage))
+  (exit! report/failed-exit-code))
+
 ;; Subcommand handlers — compose Layer 0.
 (defn- ^{:stratum 1} run-cmd
   [m]
-  (let [{:keys [pipeline env out workbench-out source-hash]
+  (let [{:keys [pipeline env out recover workbench-out source-hash]
          :as opts} (get-opts m)
         workbench-option (when workbench-out
                            (workbench/missing-option opts))]
@@ -95,7 +103,7 @@
                             (runner/load-run-configuration pipeline env))
             result        (if (and config-result (schema/failed? config-result))
                             config-result
-                            (runner/run-pack pipeline env {}))
+                            (runner/run-pack pipeline env {:outcomes/recover recover}))
             snapshot-result
             (when workbench-out
               (cond
@@ -187,9 +195,12 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} -main
+  "Run the subcommand that `args` name. The id after --recover stays as
+   typed: false or nil, read as data, would start a new run."
   [& args]
   (cli/dispatch
-   [{:cmds ["run"]      :fn run-cmd      :args->opts [:pipeline]}
+   [{:cmds ["run"]      :fn run-cmd      :args->opts [:pipeline]
+     :coerce {:recover :string} :error-fn refuse-options!}
     {:cmds ["list"]     :fn list-cmd     :args->opts [:path]}
     {:cmds ["validate"] :fn validate-cmd :args->opts [:pipeline]}
     {:cmds ["registry"] :fn registry-cmd}
