@@ -24,6 +24,8 @@
   (:require
    [ai.miniforge.release-executor.core :as core]
    [ai.miniforge.release-executor.git :as git]
+   [ai.miniforge.release-executor.origin-read :as origin-read]
+   [ai.miniforge.release-executor.push-auth :as push-auth]
    [ai.miniforge.release-executor.shell :as shell]
    [babashka.process :as process]
    [clojure.test :refer [deftest is testing]]))
@@ -51,6 +53,7 @@
   (let [ends? #(= % (take-last (count %) argv))
         ok    #(hash-map :exit 0 :out % :err "")]
     (cond
+      (ends? (rest push-auth/origin-target-argv))  (origin-read/host-reply url)
       (some #{"remote.origin.pushurl"} argv)       {:exit 1 :out "" :err ""}
       (ends? ["--get-all" "remote.origin.url"])     (ok (str url "\n"))
       (ends? ["get-url" "--push" "--all" "origin"]) (ok (str url "\n"))
@@ -78,7 +81,7 @@
                   shell/run-bounded (fn [argv opts]
                                       (when (some #{"push" "ls-remote"} argv)
                                         (swap! calls conj [argv (:extra-env opts)]))
-                                      (when (= ["git" "config" "--list"] argv)
+                                      (when (= ["config" "--list"] (take-last 2 argv))
                                         (swap! lists conj (:timeout-ms opts)))
                                       (when (some #{"push"} argv) (on-push argv))
                                       (git-reply argv @origin push-exit))]

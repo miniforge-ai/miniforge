@@ -54,8 +54,10 @@
                       release-git/config-list-timeout-ms 500]
           (is (nil? (git-dir/metadata (str (fs/canonicalize worktree)))))
           (is (nil? (fix-head/git-out worktree env "rev-parse" "HEAD")))
-          (is (str/includes? (str (:error (fix-head/remote-tip worktree branch))) "git remote get-url")
-              "the get-url call's own timeout, not a destination mismatch")
+          (is (str/includes? (str (:error (fix-head/remote-tip worktree branch))) "could not read where a push to origin goes")
+              "the read of origin's push target stopped at its deadline, not a destination mismatch")
+          (is (:timed-out? (release-git/remote-branch-sha! worktree branch nil git-dir/hooks-disabled-args))
+              "the read under remote-tip is stopped at its deadline")
           (is (nil? (fix-objects/read-commit worktree env head)))
           (is (:error (fix-stage/stage-files! worktree [{:path "a.txt" :action :modify}] env))))
         (is (< (- (System/currentTimeMillis) started) 20000) "no step waited for a writer")
