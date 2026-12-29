@@ -28,6 +28,7 @@
    [ai.miniforge.effect-transaction.interface :as fx]
    [ai.miniforge.release-executor.fake-remote :as remote]
    [ai.miniforge.release-executor.pipeline :as pipeline]
+   [ai.miniforge.release-executor.pr-lookup :as pr-lookup]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]))
 
@@ -75,6 +76,18 @@
                      :release/pr-title "feat: add the feature"
                      :release/pr-body "## Summary\nAdds the feature"}})
     (catch Error _ ::crashed)))
+
+(defn- ^{:stratum 0} mid-effect
+  "RECORD when it is left mid-effect, else nil."
+  [record]
+  (when (#{:committing :unknown-outcome} (:effect/state record)) record))
+
+(defn- ^{:stratum 0} unanswered-lookup
+  "A hook that makes the lookup into every base, a `gh pr list` with no
+   `--base`, fail, so the reconciling probe gets no answer."
+  [_state line]
+  (when (and (str/starts-with? line "gh pr list") (not (str/includes? line "--base")))
+    {:exit-code 1 :stdout "" :stderr "HTTP 502"}))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -149,6 +162,40 @@
       (is (some #(#{:committing :unknown-outcome} (:effect/state %))
                 (fx/list-records (:effect-store-dir @state)))
           "the creation stays pending"))))
+
+(deftest ^{:stratum 1} test-later-attempts-judge-a-pending-creation-by-its-first-dispatch
+  (testing "given a creation the run died in after gh opened the PR, which GitHub created 5 s after the dispatch and
+            then retargeted, and two later attempts → each attempt's probe compares createdAt with the first
+            dispatch's time, read from a stored record no attempt advanced first; the PR is matched and the release
+            fails as :pr-unconfirmed with no second PR, whether the first later lookup answers or not"
+    (doseq [[case second-hook second-type] [["the first later lookup answers" (fn [_ _]) :pr-unconfirmed]
+                                            ["the first later lookup gets no answer" unanswered-lookup
+                                             :pr-unresolved]]]
+      (let [state   (atom (remote/initial-state))
+            origin  (random-uuid)
+            _       (release! state origin (fn [_ _]) (crash-on "gh pr create"))
+            pending (some mid-effect (fx/list-records (:effect-store-dir @state)))
+            at      (:effect/updated-at pending)
+            _       (swap! state update-in [:prs 0] assoc :base "feat/other"
+                           :created-at (str (.plusSeconds ^java.time.Instant at 5)))
+            seen    (atom [])
+            again!  (fn [hook]
+                      (with-redefs [pr-lookup/this-creation? (let [f pr-lookup/this-creation?]
+                                                               (fn [pr intended recorded-at margin]
+                                                                 (swap! seen conj recorded-at)
+                                                                 (f pr intended recorded-at margin)))]
+                        (-> (release! state origin hook (fn [_ _])) :errors first :type)))
+            retry-1 (again! second-hook)
+            stored  (some mid-effect (fx/list-records (:effect-store-dir @state)))
+            retry-2 (again! (fn [_ _]))]
+        (is (some? pending) case)
+        (is (= second-type retry-1) case)
+        (when (= :pr-unresolved retry-1)
+          (is (= pending stored) (str case ": the attempt that got no answer left the record as it was")))
+        (is (= :pr-unconfirmed retry-2) case)
+        (is (seq @seen) case)
+        (is (every? #{at} @seen) case)
+        (is (= 1 (count (:prs @state))) case)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
