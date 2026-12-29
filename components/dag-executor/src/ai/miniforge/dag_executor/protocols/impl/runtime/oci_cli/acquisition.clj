@@ -146,7 +146,16 @@
    the deadline comes first decides: a body that finishes after the
    deadline hands its result to `abandon!` (one argument, run out of reach
    of the cancelling interrupt, which can still land after the body
-   returns: `without-interrupt`) to release what it acquired.
+   returns: `without-interrupt`) to release what it acquired. The body's
+   result is recorded as it finishes, so a caller that finds the body
+   finished takes the result from there and does not wait for the body's
+   thread again.
+
+   An interrupt of the calling thread while it waits ends the wait as the
+   deadline does: the body is cancelled, a result it still returns goes to
+   `abandon!`, as does one it returned just then, and the caller gets the
+   InterruptedException with its interrupt flag set again, with a throw of
+   that cancel or `abandon!` suppressed on it (`cleanup/after-failure!`).
 
    `timeout-ms` of `nil` or `<= 0` disables the timeout (tests that
    pre-mock the executor wholesale rely on this escape hatch).
@@ -168,10 +177,16 @@
     (let [state (atom :running)
           fut (future
                 (let [r (call-acquire-body body-fn)]
-                  (when-not (compare-and-set! state :running :finished)
+                  (when-not (compare-and-set! state :running {::ok r})
                     (without-interrupt #(abandon! r)))
                   {::ok r}))
-          deref-result (deref fut timeout-ms ::timeout)]
+          deref-result (try+ (deref fut timeout-ms ::timeout)
+                             (catch InterruptedException _
+                               (cleanup/after-failure!
+                                (:throwable &throw-context)
+                                #(if (compare-and-set! state :running :abandoned)
+                                   (future-cancel fut)
+                                   (without-interrupt (fn [] (abandon! (::ok @state))))))))]
       (cond
         (not= ::timeout deref-result)
         (::ok deref-result)
@@ -186,6 +201,7 @@
                       {:timeout-ms timeout-ms
                        :surface :acquire-environment!}))
 
-        ;; The body finished as the deadline fired: its result is the caller's.
+        ;; The body finished as the deadline fired: its result, recorded in
+        ;; `state`, is the caller's.
         :else
-        (::ok @fut)))))
+        (::ok @state)))))
