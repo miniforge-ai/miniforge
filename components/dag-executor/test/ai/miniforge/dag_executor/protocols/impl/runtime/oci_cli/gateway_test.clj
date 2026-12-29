@@ -229,6 +229,11 @@
       (is (= :egress/gateway-upstream-invalid
              (code (resolve-with {"ANTHROPIC_API_KEY" fake-value "ANTHROPIC_BASE_URL" url})))
           url)))
+  (testing "given an upstream override whose port is 0 or above 65535 → refused"
+    (doseq [url ["https://gw.example.test:0" "https://gw.example.test:99999/anthropic"]]
+      (is (= :egress/gateway-upstream-invalid
+             (code (resolve-with {"ANTHROPIC_API_KEY" fake-value "ANTHROPIC_BASE_URL" url})))
+          url)))
   (doseq [r [(resolve-with {"CLAUDE_CODE_OAUTH_TOKEN" fake-value})
              (resolve-with {"ANTHROPIC_API_KEY" (str fake-value "+")})]]
     (is (not (str/includes? (pr-str r) "FAKE-TEST-VALUE")))))
@@ -241,7 +246,12 @@
   (is (= "HTTPS://gw.example.test"
          (get-in (resolve-with {"ANTHROPIC_API_KEY" fake-value "ANTHROPIC_BASE_URL" "HTTPS://gw.example.test"})
                  [:data :upstream]))
-      "the scheme is matched without case"))
+      "the scheme is matched without case")
+  (testing "given an override with port 8443 → accepted, the port kept"
+    (is (= "https://gw.example.test:8443/anthropic"
+           (get-in (resolve-with {"ANTHROPIC_API_KEY" fake-value
+                                  "ANTHROPIC_BASE_URL" "https://gw.example.test:8443/anthropic"})
+                   [:data :upstream])))))
 
 (deftest ^{:stratum 2} test-the-secret-is-readable-whatever-the-printer-bindings
   (let [resolved (:data (resolve-with {"ANTHROPIC_API_KEY" fake-value}))
