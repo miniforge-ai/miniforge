@@ -16,9 +16,8 @@ stops at its bound is refused, as before.
 
 `checked` reads each address with `git ls-remote --get-url -- <remote>`, which applies the config's url rewrites and
 reads a remote's own file under `.git/remotes`. When git finds no address for a remote, that command answers with the
-remote's name, and git takes the name as a path. The check read that answer as an address like any other. A remote
-that has settings but no url, a partial clone that names a remote with no settings, and a checkout with no origin
-all give that answer.
+remote's name, and git takes the name as a path. `checked` refuses that answer. A remote that has settings but no
+url, a partial clone that names a remote with no settings, and a checkout with no origin all give it.
 
 ## Changes in Detail
 
