@@ -42,6 +42,7 @@
    [ai.miniforge.phase.loader :as loader]
    [ai.miniforge.phase.phase-result :as phase-result]
    [ai.miniforge.phase.registry :as registry]
+   [ai.miniforge.phase.status :as status]
    [ai.miniforge.phase.telemetry :as telemetry]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -84,27 +85,27 @@
 
 (def ^{:stratum 0} extract-status
   "Extract a status keyword from a map by trying known status keys."
-  registry/extract-status)
+  status/extract-status)
 
 (def ^{:stratum 0} succeeded?
   "Check if a result map indicates success."
-  registry/succeeded?)
+  status/succeeded?)
 
 (def ^{:stratum 0} failed?
   "Check if a result map indicates failure."
-  registry/failed?)
+  status/failed?)
 
 (def ^{:stratum 0} already-done?
   "Check if a result map indicates work was already complete (neutral outcome)."
-  registry/already-done?)
+  status/already-done?)
 
 (def ^{:stratum 0} succeeded-or-done?
   "Check if a result map indicates success or already-done (neutral)."
-  registry/succeeded-or-done?)
+  status/succeeded-or-done?)
 
 (def ^{:stratum 0} retrying?
   "Check if a result map indicates retry."
-  registry/retrying?)
+  status/retrying?)
 
 (def ^{:stratum 0} transition-request
   "Return the transition request attached to a phase result, if any."
@@ -181,7 +182,7 @@
 
 (def ^{:stratum 0} determine-phase-status
   "Resolve the outcome status for a phase from its result and gate outputs."
-  registry/determine-phase-status)
+  status/determine-phase-status)
 
 (def ^{:stratum 0} load-files-in-scope
   "Load file contents for a phase's configured in-scope paths."
