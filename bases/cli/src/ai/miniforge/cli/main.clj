@@ -53,6 +53,7 @@
    [ai.miniforge.cli.main.display :as display]
    [ai.miniforge.cli.main.util :as util]
    [ai.miniforge.cli.main.launchers :as launchers]
+   [ai.miniforge.cli.main.mode-options :as mode-options]
    [ai.miniforge.cli.main.parse-errors :as parse-errors]
    [ai.miniforge.cli.main.status.history :as status-history]
    [ai.miniforge.cli.main.status.presentation :as status-presentation]
@@ -488,6 +489,7 @@
     :args->opts [:workflow-id]
     :restrict true
     :spec {:workflow-id {:alias :w}
+           :execution-mode {:coerce :keyword :alias :m}
            :resume      {:alias :r}
            :pin         {:coerce :boolean}
            :no-pr       {:coerce :boolean}
@@ -751,7 +753,7 @@
   [& args]
   (update-check/notify! (:version (version/info)) args)
   (try+
-    (cli/dispatch (mapv parse-errors/guard-entry dispatch-table) args)
+    (cli/dispatch (mapv (comp (partial mode-options/guard args) parse-errors/guard-entry) dispatch-table) args)
     #_{:clj-kondo/ignore [:unresolved-symbol]}
     (catch [:type :org.babashka/cli :cause :no-match] data
       (parse-errors/handle-unknown-command! data))
