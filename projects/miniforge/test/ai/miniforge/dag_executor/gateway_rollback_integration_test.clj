@@ -58,6 +58,7 @@
    :trust-level            :trusted
    :env                    {"ANTHROPIC_API_KEY" fake-key}
    :workdir                "/workspace"
+   :time-limit-ms          600000
    :acquisition-timeout-ms 600000})
 
 (defn- ^{:stratum 1} runtime
@@ -108,7 +109,8 @@
                       network/connect!         (constantly (result/err :egress/network-attach-failed "refused by the test"))]
           (let [r (proto/acquire-environment! ex task-id launch)]
             (testing "given a live Podman → the launch passes its live facts and fails at the attach, or is unqualified"
-              (is (contains? #{:egress/network-attach-failed :egress/runtime-unqualified} (get-in r [:error :code])))
+              (is (contains? #{:egress/network-attach-failed :egress/runtime-unqualified} (get-in r [:error :code]))
+                  (pr-str (select-keys (:error r) [:code :message :data])))
               (when (= :egress/network-attach-failed (get-in r [:error :code]))
                 (is (result/ok? @created) "the capsule was created before the attach failed")))
             (testing "given a failed attach after the create → no capsule, sidecar, network or record is left"
