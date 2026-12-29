@@ -142,14 +142,18 @@
 (defn- ^{:stratum 1} with-evidence-of
   "`r`, a release's result, with the evidence entry of `first-release`, when
    it holds one, in place of its own: a release after the sidecar is gone
-   finds none."
+   finds none. Complete evidence (`:evidence/model-gateway`) that `r` read
+   is kept: the first release's entry replaces only an unavailable marker
+   or none."
   [r first-release]
   (let [entry (select-keys (get-in first-release [:error :data]) evidence-keys)
+        own   (if (result/ok? r) (:data r) (get-in r [:error :data]))
         swap  #(merge (apply dissoc % evidence-keys) entry)]
     (cond
-      (empty? entry)    r
-      (result/ok? r)    (update r :data swap)
-      :else             (result/map-err r #(update % :data swap)))))
+      (empty? entry)                              r
+      (contains? own :evidence/model-gateway)     r
+      (result/ok? r)                              (update r :data swap)
+      :else                                       (result/map-err r #(update % :data swap)))))
 
 (defn ^{:stratum 1} late-release!
   "Releases `environment-id`, an acquire that finished after its deadline,

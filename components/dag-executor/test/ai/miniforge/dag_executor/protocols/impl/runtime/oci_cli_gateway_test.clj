@@ -133,6 +133,19 @@
           (is (= :egress/gateway-release-failed (fx/code r)))
           (is (not (contains? (get-in r [:error :data]) :gateway-left))))))))
 
+(deftest ^{:stratum 1} test-a-rollback-retry-that-reads-complete-evidence-keeps-it
+  (let [unavailable (result/err :egress/gateway-release-failed "busy"
+                                {:evidence/model-gateway-unavailable {:reason :no-sidecar}})]
+    (doseq [[what again] [["succeeds" (result/ok {:released? true :evidence/model-gateway {:requests 5}})]
+                          ["fails" (result/err :egress/network-in-use "busy" {:evidence/model-gateway {:requests 5}})]]]
+      (testing (str "given a first release with no evidence, then one that " what " with every request line → those lines")
+        (let [n (atom 0)
+              r (with-redefs [gateway-acquire/release! (releases n [unavailable again])]
+                  (gateway-acquire/rollback-release! nil (atom {}) "cap" "a1"))
+              d (if (result/ok? r) (:data r) (get-in r [:error :data]))]
+          (is (= {:requests 5} (:evidence/model-gateway d)))
+          (is (not (contains? d :evidence/model-gateway-unavailable))))))))
+
 (deftest ^{:stratum 1} test-a-late-acquires-failed-release-is-logged-with-what-it-left
   (let [gateways (atom {"cap" {:attempt "a1" :sidecar "cap-gateway" :networks ["n1"] :token fake-token}})
         run      (fn [release!]
