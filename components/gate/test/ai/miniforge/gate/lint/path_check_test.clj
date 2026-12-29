@@ -25,6 +25,8 @@
             [ai.miniforge.gate.git-change :as git-change]
             [ai.miniforge.gate.interface :as gate]
             [ai.miniforge.gate.lint.path-check :as path-check]
+            [ai.miniforge.gate.temp-dirs :as temp-dirs]
+            [babashka.fs :as fs]
             [clojure.java.io :as io]
             [clojure.java.shell :as shell]
             [clojure.test :refer [deftest is testing]]))
@@ -97,6 +99,14 @@
     (testing "given a script that cannot run → nil"
       (with-redefs [git-change/run (constantly nil)]
         (is (nil? (path-check/in-place {} paths)))))))
+
+(deftest ^{:stratum 0} test-a-working-directory-whose-name-ends-in-a-line-break-is-read-as-itself
+  (let [dir (str (temp-dirs/temp-dir! "mf-gate-nl") "/r\n")]
+    (fs/create-dir dir)
+    (spit (str dir "/a.clj") "(ns a)\n")
+    (testing "given a working directory whose name ends in a line break, a file in it and a deleted path → the file is in place and the deleted path absent"
+      (is (= {:in-place ["a.clj"] :misnamed [] :hard-linked []} (path-check/in-place (worktree-ctx dir) ["a.clj"])))
+      (is (= ["gone.clj"] (path-check/absent (worktree-ctx dir) ["gone.clj"]))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

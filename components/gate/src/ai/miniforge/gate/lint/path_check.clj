@@ -45,9 +45,9 @@
    a path is a regular file, `realpath` and `find` have no reason to fail
    on it, so either failing ends the script nonzero, never with a list
    silently cut short. `./` keeps a name that starts with `-` from being
-   read as an option; the `x` sentinel keeps a resolved name's trailing
-   line breaks."
-  (str "root=$(realpath .) || exit 1; "
+   read as an option; the `x` sentinel keeps the trailing line breaks of
+   a resolved name and of the working directory's."
+  (str "root=$(realpath . && printf x) || exit 1; root=${root%?x}; "
        "for p; do c=L; if [ -f \"./$p\" ] && [ ! -L \"./$p\" ]; then c=N; "
        "f=$(realpath \"./$p\" && printf x) || exit 2; f=${f%?x}; "
        "if [ \"$f\" = \"$root/$p\" ]; then c=H; m=$(find \"./$p\" -links 1) || exit 2; [ -z \"$m\" ] || c=I; fi; fi; "
@@ -64,9 +64,9 @@
    exists, are no link, that one resolving to itself: a command given the
    path reaches no file through a link, even one that makes the
    directories on its way. The working directory always exists, so the
-   walk ends. Each printed path ends in a NUL; failure as
-   `in-place-script`'s."
-  (str "root=$(realpath .) || exit 1; "
+   walk ends. Each printed path ends in a NUL; failure and the `x`
+   sentinel as `in-place-script`'s."
+  (str "root=$(realpath . && printf x) || exit 1; root=${root%?x}; "
        "for p; do [ -e \"./$p\" ] || [ -L \"./$p\" ] && continue; d=./$p; ok=; "
        "while d=${d%/*}; [ ! -L \"$d\" ]; do [ -e \"$d\" ] || continue; "
        "r=$(realpath \"$d\" && printf x) || exit 2; r=${r%?x}; "
