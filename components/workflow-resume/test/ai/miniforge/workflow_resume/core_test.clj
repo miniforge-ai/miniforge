@@ -134,14 +134,15 @@
 
 (deftest ^{:stratum 0} test-completed-tasks-events-give-their-branch-entries
   (testing "given completed tasks' events → each that persisted a branch
-            gives its entry, and a task with none or a failed task gives none"
+            gives its entry, a task with none gives {}, and a failed task
+            gives nothing"
     (let [events [{:event/type :dag/task-completed :dag/task-id :a
                    :dag/result {:data {:task-branch "task/env-a" :task-commit-sha "c0ffee"
                                        :pr-info {:branch "mf/a"}}}}
                   {:event/type :dag/task-completed :dag/task-id :b :dag/result {:data {}}}
                   {:event/type :dag/task-failed :dag/task-id :c
                    :dag/result {:data {:task-branch "task/env-c"}}}]]
-      (is (= {:a {:branch "task/env-a" :pr-branch "mf/a" :commit-sha "c0ffee"}}
+      (is (= {:a {:branch "task/env-a" :pr-branch "mf/a" :commit-sha "c0ffee"} :b {}}
              (core/extract-completed-dag-branches events))))))
 
 (deftest ^{:stratum 0} extract-workspace-checkpoints-test

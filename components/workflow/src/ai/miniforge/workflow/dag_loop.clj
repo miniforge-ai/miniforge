@@ -277,8 +277,11 @@
         ;; Per-workflow branch registry. Lives on context so all sibling
         ;; futures in `execute-tasks-batch` see the same atom; no global
         ;; state. Empty for brand-new runs; a resume's holds the entries of
-        ;; the tasks that finished in earlier attempts.
-        registry-atom (atom (reduce-kv dag/register-branch (dag/create-branch-registry)
+        ;; the tasks that finished in earlier attempts with a branch.
+        registry-atom (atom (reduce-kv (fn [registry id entry]
+                                         (cond-> registry
+                                           (:branch entry) (dag/register-branch id entry)))
+                                       (dag/create-branch-registry)
                                        (get context :pre-completed-branches {})))
         ;; Installed on context under one key so every task's sub-workflow
         ;; shares it (`task-sub-opts`) and honors pause/cancel at its own

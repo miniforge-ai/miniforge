@@ -43,6 +43,24 @@
    :dag/completed-task-ids (vec completed-ids)
    :dag/wait-ms wait-ms})
 
+(defn- ^{:stratum 0} paused-branches
+  "The record a pause keeps of each task in NEW-COMPLETED, by id: its
+   branch-registry entry from ENTRIES; `{}`, for a task this attempt
+   finished with no branch; or, for one an earlier attempt finished
+   (CONTEXT's :pre-completed-ids), its record in CONTEXT's
+   :pre-completed-branches, and none when that holds none, so a resume
+   still tells it from a task recorded with no branch."
+  [context entries new-completed]
+  (let [earlier (get context :pre-completed-ids #{})
+        prior   (get context :pre-completed-branches {})]
+    (into {}
+          (keep (fn [id]
+                  (cond
+                    (contains? entries id) [id (get entries id)]
+                    (contains? earlier id) (find prior id)
+                    :else                  [id {}])))
+          new-completed)))
+
 (defn- ^{:stratum 0} checkpoint-log-data
   "Build the log data map for a checkpoint event."
   [reset-at wait-ms completed-count message]
@@ -108,10 +126,11 @@
             {:keys [artifacts]} (dag-finalize/aggregate-results merged-results)
             ;; The registry holds earlier batches' entries; this batch's are
             ;; registered only after it, so they come from its results.
-            branches (select-keys (merge (some-> (:dag/branch-registry context) deref)
-                                         (into {} (keep (fn [[id r]] (some->> (dag-plan/branch-entry r) (vector id))))
-                                               merged-results))
-                                  new-completed)
+            branches (paused-branches context
+                                      (merge (some-> (:dag/branch-registry context) deref)
+                                             (into {} (keep (fn [[id r]] (some->> (dag-plan/branch-entry r) (vector id))))
+                                                   merged-results))
+                                      new-completed)
             reset-at (:reset-at decision)
             auto-resume? (= :checkpoint-and-resume (:action decision))]
         ;; :dag/paused itself carries only completed-ids + reason; the

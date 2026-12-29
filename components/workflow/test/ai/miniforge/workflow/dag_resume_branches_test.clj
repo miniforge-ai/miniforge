@@ -46,14 +46,16 @@
 (defn- ^{:stratum 0} resumed-opts
   "The sub-workflow opts of each task the resumed DAG of TASKS runs, by id,
    in a run in MODE whose earlier attempt finished the ids EARLIER with
-   entries BRANCHES. The host merge throws."
+   entries BRANCHES, each with the run's branch registry as the task saw it
+   under ::registry. The host merge throws."
   [mode tasks earlier branches]
   (let [seen    (atom {})
         context {:execution/opts {:execution-mode mode :branch "main" :repo-path "."}
                  :pre-completed-ids earlier
                  :pre-completed-branches branches}
         execute (fn [task-def ctx]
-                  (swap! seen assoc (:task/id task-def) (sub/task-sub-opts ctx task-def))
+                  (swap! seen assoc (:task/id task-def)
+                         (assoc (sub/task-sub-opts ctx task-def) ::registry @(:dag/branch-registry ctx)))
                   (dag/ok {:task-id (:task/id task-def) :status :implemented}))]
     (with-redefs [dag-merge/merge-parent-branches! (fn [& _] (throw (ex-info "host merge ran" {})))]
       (dag-loop/execute-dag-loop (into {} (map (juxt :task/id identity)) tasks)
@@ -68,19 +70,25 @@
    :b {:branch "task/env-b" :pr-branch nil :commit-sha sha-b}})
 
 (deftest ^{:stratum 1} test-a-pause-records-the-completed-tasks-branches
-  (testing "given a rate-limit pause after :z finished in an earlier batch and
-            :a in this one → the paused result holds both entries, and none
-            for the rate-limited :b"
+  (testing "given a rate-limit pause after :z finished in an earlier batch,
+            :a and :n (no branch) in this one, and :p (recorded with no
+            branch) and :u (no record) in an earlier attempt → :z's and :a's
+            entries, {} for :n and :p, nothing for :u or the rate-limited :b"
     (let [registry (atom (dag/register-branch (dag/create-branch-registry) :z {:branch "task/env-z"}))
           batch    {:a (dag/ok {:task-branch "task/env-a" :task-commit-sha sha-a})
+                    :n (dag/ok {:status :implemented})
                     :b (dag/err :rate-limited "429 too many requests")}
           decision (dag-rate-limit/handle-rate-limit-in-batch
                     {:execution/opts {:self-healing {:backend-auto-switch false}}
-                     :dag/branch-registry registry}
-                    #{:b} #{:z :a} #{} {} batch nil nil nil)]
+                     :dag/branch-registry registry
+                     :pre-completed-ids #{:p :u}
+                     :pre-completed-branches {:p {}}}
+                    #{:b} #{:z :a :n :p :u} #{} {} batch nil nil nil)]
       (is (= :pause (:action decision)))
       (is (= {:z {:branch "task/env-z"}
-              :a {:branch "task/env-a" :pr-branch nil :commit-sha sha-a}}
+              :a {:branch "task/env-a" :pr-branch nil :commit-sha sha-a}
+              :n {}
+              :p {}}
              (get-in decision [:result :branches]))))))
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -117,6 +125,22 @@
             the child is not failed for it"
     (is (not (contains? (:b (resumed-opts :local [(task :a []) (task :b [:a])] #{} {}))
                         :dag/merge-anomaly)))))
+
+(deftest ^{:stratum 2} test-a-parent-recorded-with-no-branch-is-handled-as-in-a-fresh-run
+  (testing "given a parent that finished earlier and was recorded with no
+            branch → the child gets the base a fresh run gives it, for one
+            parent in either mode and two in a governed run (a local run's
+            two go to the host merge), no not-recorded anomaly, and no
+            registry entry for it, which the combined output would count
+            as a branch"
+    (doseq [[mode deps] [[:local [:a]] [:governed [:a]] [:governed [:a :b]]]]
+      (let [tasks   [(task :a []) (task :b []) (task :c deps)]
+            base    #(select-keys (:c %) [:branch :workspace/merge-parents :dag/merge-anomaly])
+            resumed (resumed-opts mode tasks #{:a :b} (assoc (select-keys recorded [:b]) :a {}))
+            fresh   (resumed-opts mode tasks #{:b} (select-keys recorded [:b]))]
+        (is (not= :not-recorded (get-in resumed [:c :dag/merge-anomaly :merge/reason])) (pr-str mode deps))
+        (is (= (base fresh) (base resumed)) (pr-str mode deps))
+        (is (nil? (dag/lookup-branch (get-in resumed [:c ::registry]) :a)) (pr-str mode deps))))))
 
 (deftest ^{:stratum 2} test-a-checkpoint-resume-restores-the-branches
   (testing "given a checkpoint of a paused DAG with entries → the workflow's

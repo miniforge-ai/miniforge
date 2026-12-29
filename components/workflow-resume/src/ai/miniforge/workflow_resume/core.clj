@@ -76,16 +76,19 @@
 (defn ^{:stratum 0} extract-completed-dag-branches
   "Each completed task's branch-registry entry, from its `:dag/task-completed`
    event: the branch it persisted, the branch its PR pushed, and the commit
-   it last pushed, by task id. A task that persisted no branch has none."
+   it last pushed, by task id. A task that persisted no branch has `{}`,
+   which a resume tells from a task with no record."
   [events]
   (into {}
         (keep (fn [event]
                 (let [data (get-in event [:dag/result :data])]
-                  (when (and (= :dag/task-completed (:event/type event)) (:task-branch data))
+                  (when (= :dag/task-completed (:event/type event))
                     [(:dag/task-id event)
-                     {:branch     (:task-branch data)
-                      :pr-branch  (get-in data [:pr-info :branch])
-                      :commit-sha (:task-commit-sha data)}]))))
+                     (if (:task-branch data)
+                       {:branch     (:task-branch data)
+                        :pr-branch  (get-in data [:pr-info :branch])
+                        :commit-sha (:task-commit-sha data)}
+                       {})]))))
         events))
 
 (defn ^{:stratum 0} extract-workspace-checkpoints

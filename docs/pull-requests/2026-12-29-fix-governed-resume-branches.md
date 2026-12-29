@@ -11,8 +11,8 @@
 A resumed DAG run now restores the branch-registry entries of the tasks that finished in earlier attempts, and seeds
 its registry with them before its first batch. A task whose parent finished earlier forks from that parent's branch,
 and a governed task with several such parents gets their branches and pushed commits for its capsule merge (#3690).
-A parent that finished earlier with no recorded entry fails its dependent with a message to rerun the workflow from
-the start.
+A parent recorded with no branch is handled as a fresh run handles it. A parent that finished earlier with no record
+at all fails its dependent with a message to rerun the workflow from the start.
 
 ## Motivation
 
@@ -28,9 +28,10 @@ the start.
       `dag-loop/register-batch-branches!` uses it.
    2. A rate-limit pause (`dag-rate-limit/handle-rate-limit-in-batch`) stores the completed tasks' entries under
       `:branches` in the paused DAG result (`dag-plan/dag-execution-paused`), from the registry and from the current
-      batch's results. The checkpoint keeps that result.
+      batch's results. A task that finished with no branch is recorded as `{}`. A task an earlier attempt finished keeps
+      the record the resume brought, and none when it brought none. The checkpoint keeps that result.
    3. `workflow-resume/extract-completed-dag-branches` reads each entry from a task's `:dag/task-completed` event,
-      whose result carries the task's branch and commit.
+      whose result carries the task's branch and commit, or `{}` for a task with no branch.
 2. Restoring:
    1. `workflow-resume/reconstruct-context` returns `:completed-dag-branches`: the event entries, under the paused
       result's. `mf resume` passes them to the run as `:pre-completed-dag-branches`.
@@ -38,12 +39,18 @@ the start.
       `dag-resume-branches/resume-context`, which the workflow's resume interface now exports, and passes them the
       same way.
    3. `execution-dag/dag-context` and `configurable-dag/build-dag-context` put them in the DAG context as
-      `:pre-completed-branches`, and `dag-loop/execute-dag-loop` registers them before its first batch.
-3. A missing entry: `task-sub-opts` fails a task whose dependency finished in an earlier attempt and has no registry
-   entry with `:anomalies/dag-multi-parent-branch-unresolvable`, reason `:not-recorded`, and the catalog message
-   `:dag.merge/parent-not-recorded`: "Parent task {parent} finished in an earlier attempt, but its branch was not
-   recorded. Rerun the workflow from the start." A checkpoint written before this change holds no entries, so a resume
-   from one gives this for any dependent of an earlier task.
+      `:pre-completed-branches`, and `dag-loop/execute-dag-loop` registers those with a branch before its first batch.
+   4. The spec resume reads the checkpoint only: its completed task ids come only from a rate-limit pause's result,
+      which holds the entries too, so ids and entries come from one record. A run stopped by its time limit or a
+      crash leaves no completed ids there, so a spec resume runs every task again and refuses none. `mf resume` takes
+      both ids and entries from the run's events as well, under the paused result's.
+3. A missing record: `task-sub-opts` fails a task whose dependency finished in an earlier attempt and has no record
+   and no registry entry. The anomaly is `:anomalies/dag-multi-parent-branch-unresolvable`, reason `:not-recorded`,
+   with the catalog message `:dag.merge/parent-not-recorded`: "Parent task {parent} finished in an earlier attempt,
+   but its branch was not recorded. Rerun the workflow from the start." A checkpoint written before this change holds
+   no records, so a spec resume from one gives this for any dependent of an earlier task. A dependency recorded as
+   `{}` gets no registry entry, so its dependent gets the base a fresh run gives it. A task finishes with no branch in
+   a local run whose environment acquisition failed and was tolerated.
 4. The checkpoint read sits in a new namespace because `dag-resilience` is over the stratum layer budget.
 
 ## Testing
@@ -54,25 +61,33 @@ the start.
    3. A parent finished earlier with no entry, for one parent and two, local and governed: the child fails with the
       not-recorded anomaly and gets no branch. A parent finished in the current attempt with no branch does not fail
       its child.
-   4. A pause after one task finished in an earlier batch and one in the current batch: both entries, none for the
-      rate-limited task.
-   5. The workflow's resume interface with a checkpoint holding entries returns them, and without one an empty map.
-   6. Both DAG contexts built from a resumed run's opts hold the entries.
-2. `workflow-resume.core-test`: entries from completed-task events only, and from a paused checkpoint's result in
-   `reconstruct-context`; the interface export.
-3. `resume-test` (`mf resume`) and the new `resume-from-spec-test` (spec resume): the rerun's options carry the entries.
-4. Seventeen mutants, installed in memory, each killed by one of those rows: no seeding, no missing-entry check, the
-   check on every dependency, the pause without entries, with only the registry's or only the batch's, the checkpoint
-   read dropped or reading another key, the interface on the old function, each DAG context and CLI path dropping
-   the entries, the anomaly's reason, the event filter, the PR branch, and `reconstruct-context` ignoring the
-   checkpoint. With each restored, the 148 tests of those namespaces and the rate-limit, resilience, configurable-DAG,
-   governed-parents, task-execution, orchestrator and runner-context tests pass: 614 assertions. Each new row runs in
-   under 2 ms.
-5. The workflow component and project test namespaces fail on the same tests as on main, and on no others.
+   4. A pause after one task finished in an earlier batch and one in the current batch: both entries; `{}` for a task
+      of this attempt with no branch and for an earlier one recorded so; nothing for an earlier one with no record or
+      the rate-limited task.
+   5. A parent recorded with no branch, for one parent in either mode and two in a governed run: the child gets the
+      base a fresh run gives it, no not-recorded anomaly, and the registry holds no entry for the parent.
+   6. The workflow's resume interface with a checkpoint holding entries returns them, and without one an empty map.
+   7. Both DAG contexts built from a resumed run's opts hold the entries.
+2. `workflow-resume.core-test`: entries from completed-task events only, `{}` for one with no branch, and from a
+   paused checkpoint's result in `reconstruct-context`; the interface export.
+3. Project row `dag-task-completed-branches-integration-test`: task results built by
+   `workflow-result->dag-result`, written by `dag-loop/emit-completed-checkpoints!` through the file sink and read
+   back with `read-workflow-events-by-id`, give each task's branch, PR branch and commit, and `{}` for a task with no
+   branch. Best warm run of three: 29 ms; it writes files, so it is under `projects/miniforge/test`.
+4. `resume-test` (`mf resume`) and the new `resume-from-spec-test` (spec resume): the rerun's options carry the entries.
+5. Twenty-two mutants, installed in memory, each killed by one of those rows: no missing-record check, the check on
+   every dependency, the record ignored, a `{}` record registered, the pause without entries, with only the
+   registry's or only the batch's, without `{}` for a task with no branch, or with `{}` for an earlier task with no
+   record, the checkpoint read dropped or reading another key, the interface on the old function, each DAG context
+   and CLI path dropping the entries, the anomaly's reason, the event filter, `{}` dropped from the events, the PR
+   branch, and `reconstruct-context` ignoring the checkpoint. With each restored, the 150 tests of those namespaces
+   and the rate-limit, resilience, configurable-DAG, governed-parents, task-execution, orchestrator and
+   runner-context tests pass: 625 assertions. Each new component row runs in under 2 ms.
+6. The workflow component and project test namespaces fail on the same tests as on main, and on no others.
 
 ## Size
 
-269 reportable lines in three commits and a merge of #3690, measured against #3690, under the 600-line budget.
+358 reportable lines in five commits and two merges of #3690, measured against #3690, under the 600-line budget.
 
 ## Related Issues/PRs
 

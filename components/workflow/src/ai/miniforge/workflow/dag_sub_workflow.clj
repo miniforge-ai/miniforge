@@ -74,12 +74,18 @@
 
 (defn- ^{:stratum 0} unrecorded-parent
   "`parent-not-recorded-anomaly` for the first of task-def's deps that
-   finished in an earlier attempt (CONTEXT's :pre-completed-ids) and has no
-   entry in the run's branch registry, or nil."
+   finished in an earlier attempt (CONTEXT's :pre-completed-ids) with no
+   record in CONTEXT's :pre-completed-branches and no entry in the run's
+   branch registry, or nil. A dep recorded with no branch (`{}`) is
+   handled as a fresh run handles a parent with no branch."
   [context task-def]
   (let [registry (or (some-> (get context :dag/branch-registry) deref) (dag/create-branch-registry))
-        earlier (get context :pre-completed-ids #{})]
-    (when-let [dep (some #(when (and (contains? earlier %) (nil? (dag/lookup-branch registry %))) %)
+        earlier (get context :pre-completed-ids #{})
+        recorded (get context :pre-completed-branches {})]
+    (when-let [dep (some #(when (and (contains? earlier %)
+                                     (not (contains? recorded %))
+                                     (nil? (dag/lookup-branch registry %)))
+                            %)
                          (:task/deps task-def))]
       (merge-anomaly/parent-not-recorded-anomaly (:task/id task-def) dep))))
 

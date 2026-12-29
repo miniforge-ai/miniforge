@@ -77,8 +77,8 @@
 
 (defn ^{:stratum 0} dag-execution-paused
   "The result of a DAG paused for a rate limit. :branches holds the
-   completed tasks' branch-registry entries, so a resume from the checkpoint
-   restores them."
+   completed tasks' branch-registry entries, `{}` for one with no branch,
+   so a resume from the checkpoint restores them."
   [completed-task-ids failed-task-ids artifacts branches decision]
   (let [reset-at (:reset-at decision)
         wait-ms (:wait-ms decision)

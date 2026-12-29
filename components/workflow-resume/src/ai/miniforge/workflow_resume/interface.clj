@@ -70,7 +70,7 @@
 (def ^{:stratum 0} extract-completed-dag-branches
   "The branch-registry entries of tasks with `:dag/task-completed` events.
    Arg: a sequence of events. Returns {task-id {:branch :pr-branch
-   :commit-sha}}."
+   :commit-sha}}, with `{}` for a task that persisted no branch."
   core/extract-completed-dag-branches)
 
 (def ^{:stratum 0} extract-workspace-checkpoints
