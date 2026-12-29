@@ -47,14 +47,14 @@
     :refer [bootstrap-workspace! recorded-remote refused-credential remote-credential-env
             with-git-credentials workspace-exec-fn workspace-opts]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container
-    :refer [container-git-count container-name-for copy-from-container copy-to-container create-container
-            exec-in-container inspect-container open-egress? remove-attempt-containers remove-container
-            stop-container]]
+    :refer [attempt-label container-git-count container-name-for copy-from-container copy-to-container
+            create-container exec-in-container inspect-container open-egress? remove-attempt-containers
+            remove-container stop-container]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.exec-args :refer [exec-args]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-acquire :as gateway-acquire]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.image
-    :refer [container-image-digest ensure-image! ensure-task-image! image-env resolve-image-digest!
-            task-runner-images]]
+    :refer [buildable-images container-image-digest ensure-image! ensure-task-image! image-env
+            resolve-image! sidecar-image-refusal]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.launch
     :refer [acquire-by-deadline default-workdir gate-before-deadline security-gate-check]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process
@@ -69,7 +69,8 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn ^{:stratum 0} ensure-all-images!
-  "Ensure all task runner images are available.
+  "Ensure every image of the catalog build is available: the task runners
+   and the images marked :sidecar? (`buildable-images`).
 
    Arguments:
    - descriptor: Runtime descriptor
@@ -78,7 +79,7 @@
    Returns map of image-key -> result."
   [descriptor & {:keys [force?] :or {force? false}}]
   (into {}
-        (for [image-key (keys task-runner-images)]
+        (for [image-key (keys buildable-images)]
           [image-key (ensure-image! descriptor image-key :force? force?)])))
 
 ;; ============================================================================
@@ -138,27 +139,31 @@
         ;; gateway's URL and token in place of the credential, which the
         ;; gate checks and every later step uses.
         ;; The image is built, its digest resolved (resolving pulls only a
-        ;; digest-pinned image that is not a task image) and its ENV read
-        ;; first, so the time left before a run's deadline is read after all
-        ;; three, and again just before the create, and the capsule stops by
-        ;; that deadline. With none left, at a read or after a gate, nothing
-        ;; launches.
+        ;; digest-pinned image that is not a task image) with its sidecar
+        ;; label, which refuses it however it was named, with no ENV read,
+        ;; and the ENV of any other image read first, so the time left
+        ;; before a run's deadline is read after all three, and again just
+        ;; before the create, and the capsule stops by that deadline. With
+        ;; none left, at a read or after a gate, nothing launches.
        (let [container-name (container-name-for task-id)
              attempt (str (random-uuid))
              prepared (gateway-acquire/prepare descriptor gateways container-name attempt
                                                env-config (into {} (System/getenv)))
              env-config (get-in prepared [:data :env-config] env-config)
              built (result/and-then prepared (fn [_] (ensure-task-image! descriptor image)))
-             digest (when (result/ok? built) (resolve-image-digest! descriptor image))
-             env (when digest (image-env descriptor digest))
+             resolved (when (result/ok? built) (resolve-image! descriptor image))
+             digest (:digest resolved)
+             env (when (and digest (not (:sidecar resolved))) (image-env descriptor digest))
              session-config (when (result/ok? built)
                               (session-files/with-session-mount
                                 env-config (some-> session-root deref) (container-name-for task-id)))
              gate! (fn []
-                     (gate-before-deadline
-                      session-config #(System/currentTimeMillis)
-                      #(security-gate-check descriptor image %
-                                            (constantly digest) (constantly env))))
+                     (if (:sidecar resolved)
+                       (sidecar-image-refusal image)
+                       (gate-before-deadline
+                        session-config #(System/currentTimeMillis)
+                        #(security-gate-check descriptor image %
+                                              (constantly digest) (constantly env)))))
              gate-result (result/and-then built (fn [_] (gate!)))]
          (if (result/err? gate-result)
            gate-result
@@ -202,7 +207,7 @@
                  release-attempt! (fn []
                                     (without-interrupt
                                      #(rollback! (partial remove-attempt-containers
-                                                          descriptor container-name attempt))))
+                                                          descriptor attempt attempt-label container-name))))
                  started (cleaning-up-on-throw
                           release-start!
                           #(gateway-acquire/start! descriptor gateways (get-in prepared [:data :launch])

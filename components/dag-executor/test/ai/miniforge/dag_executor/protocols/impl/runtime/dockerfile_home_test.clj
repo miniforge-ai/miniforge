@@ -34,7 +34,7 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} test-no-image-env-points-a-tool-at-roots-home
-  (doseq [image-key (keys (images/task-runner-images))]
+  (doseq [image-key (keys (images/buildable-images))]
     (testing (str "given " (name image-key) " → no ENV names a path under /root, which only root can read")
       (is (empty? (filter #(str/includes? % "/root") (re-seq env-instruction (dockerfile-text image-key))))))))
 

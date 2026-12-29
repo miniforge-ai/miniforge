@@ -21,14 +21,17 @@
    is committed at their boundary; it must not turn an already-implemented
    task into a release."
   (:require
-   [clojure.test :refer [deftest testing is]]
+   [clojure.test :refer [deftest testing is use-fixtures]]
    [clojure.java.io :as io]
    [clojure.java.shell :as shell]
    [clojure.string :as str]
    [babashka.fs :as fs]
    [ai.miniforge.phase.interface.boundary-commit :as boundary-commit]
    [ai.miniforge.phase-software-factory.release-committed-work-support :as support]
-   [ai.miniforge.phase-software-factory.release-committed-work-test :as committed]))
+   [ai.miniforge.phase-software-factory.release-committed-work-test :as committed]
+   [ai.miniforge.phase-software-factory.release-test-support :refer [with-no-host-token]]))
+
+(use-fixtures :each with-no-host-token)
 
 ;------------------------------------------------------------------------------ Layer 0
 

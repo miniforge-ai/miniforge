@@ -240,6 +240,12 @@
    its value that attempt's id: what `remove-attempt-containers` finds."
   "ai.miniforge.launch-attempt")
 
+(def ^{:stratum 0} helper-attempt-label
+  "The label only the git helper's containers carry (`oci-cli.git-helper`),
+   its value their launch attempt: what the helper's removal finds, so it
+   leaves that attempt's capsule alone."
+  "ai.miniforge.git-helper-attempt")
+
 (defn ^{:stratum 0} container-git-count
   "The GIT_CONFIG_COUNT of the container's own environment: its image ENV
    and launch env as the runtime recorded them, which no process in the
@@ -270,25 +276,28 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} remove-attempt-containers
-  "Remove each container named `container-name` that launch `attempt`
-   made, found by its name and `attempt-label`; the gateway's sidecar
-   carries the same label and is left to its own release. A `run -d` that
-   fails can leave the container it created,
-   since the runtime removes one whose start failed only with `--rm`. A
-   container of the same name that another attempt made has another label
-   and is left in place. The list gives full ids, and each removal names
-   one. :released? is true when the runtime lists none or removes each it
-   lists, false when the list or a removal fails."
-  [descriptor container-name attempt]
-  (let [listed (run-runtime-timed default-release-timeout-ms descriptor
-                                  "ps" "-a" "-q" "--no-trunc"
-                                  "--filter" (str "label=" attempt-label "=" attempt)
-                                  "--filter" (str "name=^" container-name "$"))
-        ids    (remove str/blank? (str/split-lines (get listed :out "")))]
-    (result/ok {:released? (and (zero? (:exit listed))
-                                (every? #(zero? (:exit (run-runtime-timed default-release-timeout-ms
-                                                                          descriptor "rm" "-f" %)))
-                                        ids))})))
+  "Remove each container launch `attempt` made, found by its
+   `attempt-label`, or by LABEL when given, and when given CONTAINER-NAME
+   only the one of that name: the gateway's sidecar carries the capsule's
+   attempt label and is left to its own release. A `run -d` that fails can
+   leave the container it created, since the runtime removes one whose
+   start failed only with `--rm`. A container of the same name that
+   another attempt made has another label and is left in place. The list
+   gives full ids, and each removal names one. :released? is true when
+   the runtime lists none or removes each it lists, false when the list
+   or a removal fails."
+  ([descriptor attempt] (remove-attempt-containers descriptor attempt attempt-label))
+  ([descriptor attempt label] (remove-attempt-containers descriptor attempt label nil))
+  ([descriptor attempt label container-name]
+   (let [listed (apply run-runtime-timed default-release-timeout-ms descriptor
+                       "ps" "-a" "-q" "--no-trunc"
+                       "--filter" (str "label=" label "=" attempt)
+                       (when container-name ["--filter" (str "name=^" container-name "$")]))
+         ids    (remove str/blank? (str/split-lines (get listed :out "")))]
+     (result/ok {:released? (and (zero? (:exit listed))
+                                 (every? #(zero? (:exit (run-runtime-timed default-release-timeout-ms
+                                                                           descriptor "rm" "-f" %)))
+                                         ids))}))))
 
 (defn ^{:stratum 1} container-name-for
   "The container a task's capsule runs in."

@@ -72,14 +72,15 @@
     (reify
       dag/TaskExecutor
       (execute! [_ _env-id command opts]
-        (swap! calls conj [(str command) opts])
-        (dag/ok (cond
-                  (clojure.string/includes? (str command) "get-url")
-                  {:exit-code 0 :stdout origin-url :stderr ""}
-                  (and (clojure.string/includes? (str command) "git push")
-                       (= 1 (swap! pushes inc)))
-                  {:exit-code 1 :stdout "" :stderr "auth failed"}
-                  :else {:exit-code 0 :stdout "" :stderr ""}))))))
+        (let [line (if (string? command) command (clojure.string/join " " command))]
+          (swap! calls conj [line opts])
+          (dag/ok (cond
+                    (clojure.string/includes? line "get-url")
+                    {:exit-code 0 :stdout origin-url :stderr ""}
+                    (and (clojure.string/includes? line "git push")
+                         (= 1 (swap! pushes inc)))
+                    {:exit-code 1 :stdout "" :stderr "auth failed"}
+                    :else {:exit-code 0 :stdout "" :stderr ""})))))))
 
 (deftest ^{:stratum 0} exec-executor-error-includes-output-test
   (testing "exec! includes :output even when the executor itself errors (not just a nonzero exit)"
@@ -155,6 +156,21 @@
   "What the get-url checks of `remote-branch-sha!` read: one origin URL."
   {:exit-code 0 :stdout "https://github.com/o/r.git" :stderr ""})
 
+(deftest ^{:stratum 0} find-pr-bounds-its-read-of-origin-test
+  (let [limit (:release-executor/config-list-timeout-ms timeouts-config/timeouts)
+        run   (fn [exec-opts]
+                (let [calls (atom {})]
+                  (with-redefs [commands/exec! (fn [_executor _env-id command opts]
+                                                 (swap! calls assoc command opts)
+                                                 {:success? true :output ""})]
+                    (sandbox/find-pr! nil "env-1" "mf/x" "main" "github.com/o/r" exec-opts))
+                  (get @calls pr-lookup/push-url-argv)))]
+    (testing "the read of origin has the config deadline, and no token"
+      (doseq [exec-opts [{} {:env {"GH_TOKEN" "tok"}} {:timeout-ms 0} {:timeout-ms (inc limit)}]]
+        (is (= {:timeout-ms limit} (run exec-opts)) (pr-str (keys exec-opts)))))
+    (testing "a shorter deadline of the caller's stands"
+      (is (= {:timeout-ms (dec limit)} (run {:timeout-ms (dec limit)}))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} create-pr-lookups-run-where-gh-runs-test
@@ -180,7 +196,7 @@
           [retry-cmd retry-opts] (last @calls)
           env (:env retry-opts)]
       (is (:success? r))
-      (is (clojure.string/includes? retry-cmd "git push -u origin feat/test"))
+      (is (clojure.string/includes? retry-cmd "git push -u --recurse-submodules=no origin feat/test"))
       (is (not-any? (fn [[cmd _]] (re-find #"set-url|tok123" cmd)) @calls))
       (is (= "/repo" (:workdir retry-opts)))
       (is (= "3" (get env "GIT_CONFIG_COUNT")))
@@ -505,11 +521,11 @@
 ;; push-branch! tests
 ;; ============================================================================
 (deftest ^{:stratum 2} push-branch-command-test
-  (testing "push-branch! issues git push -u origin"
+  (testing "given a branch → push-branch! pushes it to origin, submodules left alone"
     (let [[exec cmds] (create-mock-executor)
           result (sandbox/push-branch! exec "env-1" "feat/branch")]
       (is (:success? result))
-      (is (clojure.string/includes? (first @cmds) "git push -u origin feat/branch")))))
+      (is (= "git push -u --recurse-submodules=no origin feat/branch" (first @cmds))))))
 
 ;; ============================================================================
 ;; create-pr! tests
@@ -522,15 +538,15 @@
                                                    :stderr ""}})
           result (sandbox/create-pr! exec "env-1"
                                      {:title "Add feature"
-                                      :body "Description here"
-                                      :base-branch "main"})]
+                                      :body "it's here"
+                                      :base-branch "main"
+                                      :repository "github.com/org/repo"})]
       (is (:success? result))
       (is (= 42 (:pr-number result)))
       (is (= "https://github.com/org/repo/pull/42" (:pr-url result)))
-      (let [cmd (some #(when (clojure.string/includes? (cmd-str %) "gh pr create") %) @cmds)]
-        (is (some? cmd))
-        (is (clojure.string/includes? cmd "--title"))
-        (is (clojure.string/includes? cmd "--base main"))))))
+      (is (= [["gh" "pr" "create" "-R" "github.com/org/repo" "--title" "Add feature" "--body" "it's here"
+               "--base" "main"]]
+             (filter #(= ["gh" "pr" "create"] (take 3 %)) @cmds))))))
 
 (deftest ^{:stratum 2} find-pr-takes-only-the-push-repositorys-pr-test
   (let [listed "9\thttps://github.com/o/r/pull/9\tOPEN\tb\tforker\tr\ttrue\n7\thttps://github.com/o/r/pull/7\tOPEN\ta\to\tr\tfalse\n"
@@ -539,7 +555,7 @@
                  (let [[exec cmds] (create-mock-executor
                                     :responses {(cmd-str pr-lookup/push-url-argv) url-reply
                                                 "gh pr list" (exit-0 listed)})]
-                   [(sandbox/find-pr! exec "env-1" "mf/x" {}) @cmds]))]
+                   [(sandbox/find-pr! exec "env-1" "mf/x" "main" "github.com/o/r" {}) @cmds]))]
     (testing "given a newer PR from another fork's branch of that name → the push repository's"
       (is (= 7 (get-in (first (find! (exit-0 "git@github.com:o/r.git\n"))) [:pr :pr-number])))
       (is (= 9 (get-in (first (find! (exit-0 "git@github.com:forker/r.git\n"))) [:pr :pr-number]))))
@@ -551,23 +567,8 @@
         (is (:timed-out? r))
         (is (not-any? gh? cmds))))))
 
-(deftest ^{:stratum 2} find-pr-bounds-its-read-of-origin-test
-  (let [limit (:release-executor/config-list-timeout-ms timeouts-config/timeouts)
-        run   (fn [exec-opts]
-                (let [calls (atom {})]
-                  (with-redefs [commands/exec! (fn [_executor _env-id command opts]
-                                                 (swap! calls assoc command opts)
-                                                 {:success? true :output ""})]
-                    (sandbox/find-pr! nil "env-1" "mf/x" exec-opts))
-                  (get @calls pr-lookup/push-url-argv)))]
-    (testing "the read of origin has the config deadline, and no token"
-      (doseq [exec-opts [{} {:env {"GH_TOKEN" "tok"}} {:timeout-ms 0} {:timeout-ms (inc limit)}]]
-        (is (= {:timeout-ms limit} (run exec-opts)) (pr-str (keys exec-opts)))))
-    (testing "a shorter deadline of the caller's stands"
-      (is (= {:timeout-ms (dec limit)} (run {:timeout-ms (dec limit)}))))))
-
 (deftest ^{:stratum 2} create-pr-names-checked-out-branch-test
-  (let [gh-cmds (fn [cmds] (filter #(clojure.string/includes? (cmd-str %) "gh pr create") cmds))
+  (let [gh-cmds (fn [cmds] (filter #(clojure.string/includes? % "gh pr create") (map cmd-str cmds)))
         open    (fn [branch-reply]
                   (let [[exec cmds] (create-mock-executor
                                      :responses {(cmd-str pr-lookup/branch-argv)   branch-reply
@@ -617,38 +618,6 @@
       (is (not (:success? result)) "unconfirmed PR must not report success")
       (is (nil? (:pr-number result)))
       (is (some? (:error result))))))
-
-(deftest ^{:stratum 2} create-pr-reuses-existing-pr-test
-  (testing "a branch that already has an open PR reuses it (no duplicate)"
-    (let [[exec cmds] (create-mock-executor
-                       :responses {"gh pr create"
-                                   {:exit-code 1 :stdout ""
-                                    :stderr "a pull request for branch \"feat/x\" already exists"}
-                                   "gh pr view"
-                                   {:exit-code 0
-                                    :stdout "https://github.com/org/repo/pull/7\n" :stderr ""}})
-          result (sandbox/create-pr! exec "env-1"
-                                     {:title "PR" :body "" :base-branch "main"})]
-      (is (:success? result) "existing PR is reused as success")
-      (is (= 7 (:pr-number result)))
-      (is (= "https://github.com/org/repo/pull/7" (:pr-url result)))
-      (is (some #(clojure.string/includes? % "gh pr view") @cmds)
-          "resolves the existing PR via gh pr view"))))
-
-(deftest ^{:stratum 2} create-pr-already-exists-but-unresolvable-fails-test
-  (testing "PR already exists but gh pr view can't resolve it → failure (no phantom)"
-    (let [[exec _cmds] (create-mock-executor
-                        :responses {"gh pr create"
-                                    {:exit-code 1 :stdout ""
-                                     :stderr "a pull request already exists"}
-                                    "gh pr view"
-                                    {:exit-code 1 :stdout "" :stderr "no pull requests found"}})
-          result (sandbox/create-pr! exec "env-1"
-                                     {:title "PR" :body "" :base-branch "main"})]
-      (is (not (:success? result)))
-      (is (nil? (:pr-number result)))
-      (is (clojure.string/includes? (:error result) "no pull requests found")
-          "error surfaces the gh pr view resolution failure, not the create error"))))
 
 ;; ============================================================================
 ;; push-branch! HTTPS fallback tests

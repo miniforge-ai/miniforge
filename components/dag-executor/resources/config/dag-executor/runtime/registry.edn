@@ -26,6 +26,22 @@
 ;;                                          image fails the run (task images are
 ;;                                          built locally, never pulled)
 ;;                   :info-format-template  Go template for `<exe> info --format`
+;;                   :private-pid           `run` options that give a container a
+;;                                          pid namespace of its own where the
+;;                                          runtime's config can default it to
+;;                                          the host's (Podman's containers.conf
+;;                                          pidns); none where it cannot
+;;                   :no-implicit-tmpfs     `run` options that keep a --read-only
+;;                                          root read-only everywhere: Podman
+;;                                          otherwise mounts writable tmpfs on
+;;                                          /run, /tmp and /var/tmp
+;;                                          (--read-only-tmpfs, default true)
+;;                   :default-mounts-mask   `run` options that cover, with an
+;;                                          empty read-only tmpfs, the mount
+;;                                          Podman adds to every container
+;;                                          from its mounts.conf's default
+;;                                          line (/run/secrets); none where
+;;                                          the runtime adds none
 ;;                   :isolated-network-create  Options after `network create` that
 ;;                                  make a routed network no outside container
 ;;                                  reaches (:network-modes/isolated,
@@ -114,6 +130,9 @@
            ;; .ServerVersion.
            :flags        {:info-format-template    "{{.Version.Version}}"
                           :no-pull                 "--pull=never"
+                          :private-pid             ["--pid=private"]
+                          :no-implicit-tmpfs       ["--read-only-tmpfs=false"]
+                          :default-mounts-mask     ["--tmpfs" "/run/secrets:ro,nosuid,nodev,noexec,size=1k"]
                           :isolated-network-create ["--opt" "isolate=strict"]
                           :network-bridge-name     ["--interface-name"]
                           ;; The gateway sidecar (N11-delta-2 §5.8.4): no
