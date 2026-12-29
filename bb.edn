@@ -14,10 +14,14 @@
 
  :tasks
  {:requires ([babashka.fs :as fs]
+             [hook-timing]
              [babashka.process :as p]
              [ai.miniforge.bb-dev-tools.interface :as bb-dev-tools]
              [ai.miniforge.bb-proc.interface :as bb-proc]
              [ai.miniforge.bb-platform.interface :as platform])
+
+  :enter (hook-timing/enter! (:name (current-task)))
+  :leave (hook-timing/leave! (:name (current-task)))
 
   :init (do
           (defn run! [& args]

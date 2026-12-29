@@ -64,6 +64,11 @@
    [:timeout-ms {:optional true} pos-int?]
    [:max-runs {:optional true} pos-int?]])
 
+(defn ^{:stratum 0} repository-linter?
+  "True when LINTER is declared `:scope :repository`."
+  [linter]
+  (= :repository (get linter :scope)))
+
 (defn- ^{:stratum 0} extension
   "The text after PATH's last dot in its file name, or nil."
   [path]

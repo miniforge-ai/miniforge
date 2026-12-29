@@ -24,6 +24,7 @@
    signals is given."
   (:require
    [ai.miniforge.subprocess.config :as config]
+   [ai.miniforge.subprocess.handles :as handles]
    [ai.miniforge.subprocess.pid-guard :as pid-guard]
    [ai.miniforge.subprocess.termination :as sut]
    [clojure.test :refer [deftest is testing]])
@@ -169,6 +170,10 @@
           (.setWritable dir true)
           (.delete dir))))))
 
+(deftest ^{:stratum 0} test-a-stop-does-not-wait-for-this-process
+  (testing "this process among the handles to stop, whose wait the JDK refuses → not exited, and nothing thrown"
+    (is (false? (handles/exit-slice (ProcessHandle/current) 0)))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} test-init-and-this-process-are-never-signalable
@@ -183,7 +188,7 @@
           pids    [init-pid (.pid (ProcessHandle/current)) child]]
       (doseq [[force? signal] [[false :term] [true :kill]]]
         (let [signals (atom [])]
-          (#'sut/signal-handles! force? (mapv #(stub-handle % nil signals true) pids))
+          (handles/signal! force? (mapv #(stub-handle % nil signals true) pids))
           (is (= [[signal child]] @signals)))))))
 
 (deftest ^{:stratum 1} group-refusal-test

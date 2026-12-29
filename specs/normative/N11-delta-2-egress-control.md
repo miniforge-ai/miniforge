@@ -465,9 +465,9 @@ answers it with `204` and no body, never contacts the upstream for it, and recor
 (§5.8.10). Such a route needs no token (§5.8.5).
 
 The upstream is the declared `:upstream`, unless the miniforge process env sets the backend's base-URL variable
-(§5.2). That value then replaces `:upstream`. It MUST be an `https` URL with a host and no query or fragment,
-since the relay appends each request's path and query to it (§5.8.5), or the acquisition fails with
-`:egress/gateway-upstream-invalid`. The capsule never chooses the upstream.
+(§5.2). That value then replaces `:upstream`. It MUST be an `https` URL with a host, a port from 1 to 65535 if
+it gives one, and no query or fragment, since the relay appends each request's path and query to it (§5.8.5), or
+the acquisition fails with `:egress/gateway-upstream-invalid`. The capsule never chooses the upstream.
 
 The acquisition fails with `:egress/credential-not-substitutable`, before it creates anything, when:
 
@@ -642,9 +642,9 @@ host path, and these rules:
 2. `--cap-drop=ALL`, `--read-only`, `--security-opt=no-new-privileges`, a numeric non-root user, and item 6's
    limits, each given once with the registry's value. A boolean flag counts only as the runtime reads it: in
    `--http-proxy false` Podman reads `false` as the image.
-3. One host mount: the program directory, read-only. No runtime socket, no other bind mount, volume or
-   writable bind. The only tmpfs is the secret path of item 1, with item 1's options, and the registry's flag
-   that stops the runtime adding its own writable mounts is present (item 7).
+3. One host mount: the program directory, read-only, given as `-v` or `--volume`. No `--mount`, runtime socket,
+   other bind mount, volume or writable bind. The only tmpfs is the secret path of item 1, with item 1's options,
+   and the registry's flag that stops the runtime adding its own writable mounts is present (item 7).
 4. Attachment only to the networks §5.8.2 gives the sidecar for the launch's profile.
 5. No published port (`-p`, `--publish`, `-P`, `--publish-all`).
 6. The image as the id §8.3's build produced (`sha256:<64 hex>`), with `--pull=never`.
@@ -1705,13 +1705,17 @@ PR. Paths are under `components/dag-executor/src/ai/miniforge/dag_executor/` unl
   a `:capsule/open-egress` event, which the CLI prints on stderr in every output mode. A capsule whose metadata
   does not say, such as a Kubernetes one, gets a text saying its egress could not be confirmed as restricted.
 - **Model gateway.** No acquisition creates a gateway, a gateway token or an isolated network. `oci_cli/gateway.clj`
-  holds the sidecar's plan as data, and nothing but its tests requires it: `resolve-gateway` gives §5.8.1's refusals,
+  holds the sidecar's plan as data, and only the gateway's own namespaces (`oci_cli/gateway_*.clj`) and tests require
+  it: `resolve-gateway` gives §5.8.1's refusals,
   or the gateway a launch of a backend gets, from a map of the `:gateway` shape; `new-token` makes a token from 32
   CSPRNG bytes as base64url (§5.8.3); `capsule-env` and `sidecar-run-args` build the capsule's gateway env and the
   sidecar's `run` arguments; `secret-bytes` and `deliver-args` deliver the secret on the sidecar's stdin;
   `gateway-config` builds the gateway's config, whose drain time is the declaration's `:drain-ms`, else
-  `default-drain-ms`, 5000 (`drain-ms`); and `ready?` and `evidence` read its stdout. `create-network!`,
-  `check-isolated` and `remove-network!` (`oci_cli/network.clj`) create a capsule's
+  `default-drain-ms`, 5000 (`drain-ms`); and `ready?` and `evidence` read its stdout. `topology`
+  (`oci_cli/gateway_topology.clj`) gives the `:standard` profile's gateway
+  network, which the sidecar and the capsule join, and refuses `:none` and `:full`; `check-sidecar`
+  (`oci_cli/gateway_gate.clj`) checks a sidecar's `run` argv against §5.8.4. Nothing but their tests requires either
+  namespace. `create-network!`, `check-isolated` and `remove-network!` (`oci_cli/network.clj`) create a capsule's
   isolated network, check the runtime's qualification for it (§8.1) and remove it; nothing but their tests calls
   them. `components/model-gateway` holds the gateway's request checks (`request.clj`), response rules
   (`response.clj`), redaction (`redact.clj`), the relay (`http/relay.clj`, with `sse.clj`'s event framing), which
@@ -1750,15 +1754,17 @@ PR. Paths are under `components/dag-executor/src/ai/miniforge/dag_executor/` unl
   `:base-url-env` names the base-URL override. No backend declares §5.2's credential hosts. Only the `:claude`
   backend's `:gateway` map declares auth header names and an upstream, for the model gateway (§5.8.1).
 - **Registry.** `components/dag-executor/resources/config/dag-executor/runtime/registry.edn` advertises
-  `:network-modes/none` and `:network-modes/bridge` for Docker and Podman. Of §8.1's three capabilities, only
-  `:network-modes/isolated` is declared, for Podman, with its `:isolated-network-create` options and its
-  `:isolated-network-qualified` facts: rootful Podman 5.8.3 or later with netavark 1.17.2 on Fedora CoreOS 44,
-  kernel 7.0.9-205.fc44.aarch64. `:network-modes/internal` and `:network-attach` are not declared. No acquisition
-  checks required capabilities before `acquire-environment!` yet: `check-isolated` (`oci_cli/network.clj`) checks
-  the capability and the facts, and nothing but its tests calls it. `descriptor/capable?` is used for the
-  `:rootless` finding in `plan_security.clj` and in `check-isolated`. Podman's `:flags` also hold the gateway
-  sidecar's `:no-host-proxy-env` and `:no-runtime-tmpfs` run flags and its `:private-tmpfs-options` (§5.8.4), which
-  only `sidecar-run-args` reads.
+  `:network-modes/none` and `:network-modes/bridge` for Docker and Podman. Of §8.1's three capabilities, Podman
+  declares two: `:network-modes/isolated`, with its `:isolated-network-create` options and its
+  `:isolated-network-qualified` facts (rootful Podman 5.8.3 or later with netavark 1.17.2 on Fedora CoreOS 44, kernel
+  7.0.9-205.fc44.aarch64), and `:network-attach`, checked on Podman 5.8.3. `:network-modes/internal` is not declared.
+  No acquisition checks required capabilities before `acquire-environment!` yet: `check-isolated`
+  (`oci_cli/network.clj`) checks the isolated capability and its facts, and `check-capabilities`
+  (`oci_cli/gateway_topology.clj`) checks the capabilities a gateway profile needs; nothing but their tests calls
+  them. `descriptor/capable?` is used for the `:rootless` finding in `plan_security.clj`, in `check-isolated` and in
+  `check-capabilities`. Podman's `:flags` also hold the gateway sidecar's `:no-host-proxy-env` and `:no-runtime-tmpfs`
+  run flags and its `:private-tmpfs-options` (§5.8.4), which only `sidecar-run-args` and `check-sidecar` read, and the
+  gateway network's `:gateway-route-metric` options (§5.8.2), which only `topology` names.
 - **Naming and release.** The capsule's name, which is also its environment id, is `miniforge-task-` plus the
   first 8 characters of the task id (`container-name-prefix`, `container-name-uuid-slice`,
   `oci_cli/container.clj`). Each launch attempt labels its container `ai.miniforge.launch-attempt` with a new
