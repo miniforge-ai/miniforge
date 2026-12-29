@@ -60,9 +60,17 @@
                        "rm /run/miniforge-session/s-1/settings.json"
                        "touch /run/miniforge-session/s-1/other.json"]]
             (is (pos? (:exit-code (sh! cmd))) cmd)))
-        (testing "given a second capsule of the same name → refused, the first's files kept"
-          (is (not (:ok? (proto/acquire-environment! executor task-id {:workdir "/workspace" :trust-level :trusted}))))
-          (is (= "{\"hooks\":1}" (:stdout (sh! "cat /run/miniforge-session/s-1/settings.json")))))
+        (testing "given a second acquisition of the same task → its own capsule under another name, the first's files kept"
+          (let [second-acquired (proto/acquire-environment! executor task-id {:workdir "/workspace" :trust-level :trusted})
+                second-id       (get-in second-acquired [:data :environment-id])]
+            (try
+              (is (:ok? second-acquired) (pr-str second-acquired))
+              (is (some? second-id))
+              (is (not= env-id second-id))
+              (is (= "{\"hooks\":1}" (:stdout (sh! "cat /run/miniforge-session/s-1/settings.json"))))
+              (finally
+                (when second-id
+                  (is (:ok? (proto/release-environment! executor second-id))))))))
         (testing "given the capsule → uid 1000, a read-only root, writable /tmp and HOME"
           (is (= "1000" (str/trim (:stdout (sh! "id -u")))))
           (is (pos? (:exit-code (sh! "touch /x"))))
