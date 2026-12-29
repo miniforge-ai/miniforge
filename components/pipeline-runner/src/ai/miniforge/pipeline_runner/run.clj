@@ -187,15 +187,15 @@
      :spawn-fns   — map of keyword → (fn [records config] -> [spawn-request ...])"
   [pipeline-def connectors context]
   (let [validation (pipeline/validate-pipeline pipeline-def)
-        valid?     (:success? validation)
+        valid?     (schema/succeeded? validation)
         earlier    (:pipeline-run/recovers context)
         refused    (when (and valid? earlier) (recovery/problem pipeline-def earlier))
         checked    (when (and valid? (nil? refused)) (preflight/check pipeline-def connectors context))]
     (cond
-      (not (:success? validation)) (schema/failure-with-errors :pipeline-run (:errors validation))
-      refused                      (schema/failure :pipeline-run refused)
-      (schema/failed? checked)     checked
-      :else                        (run-preflighted-pipeline pipeline-def connectors context))))
+      (not valid?)             (schema/failure-with-errors :pipeline-run (:errors validation))
+      refused                  (schema/failure :pipeline-run refused)
+      (schema/failed? checked) checked
+      :else                    (run-preflighted-pipeline pipeline-def connectors context))))
 
 (comment
   (stage->task-def {:stage/id (random-uuid) :stage/dependencies []}))
