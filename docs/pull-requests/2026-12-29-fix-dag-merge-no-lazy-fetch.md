@@ -23,11 +23,11 @@ the clone lacks fails instead of fetching it.
    brick-probe step, passes it among git's global options. Git then sets `GIT_NO_LAZY_FETCH` for the git processes it
    starts too, such as the checkout `worktree add` runs.
 2. `dag-one-task/git-output` passes it in the probes' git argv.
-3. A git older than 2.45 does not know the option and exits 129. `dag-merge-git/git-too-old` turns that into
-   `:dag.merge/git-too-old`, which names the git the steps need. A merge then fails with
-   `:dag.merge/merge-failed-worktree` (git's text under `:git/stderr`), and a landing with
-   `:dag/combined-landing-failed`, whose message carries it. A probe that git refuses answers nil, so the run keeps
-   its own checks on the combined tree.
+3. A git older than 2.45 does not know the option and exits 129. `dag-merge-git/git-too-old` marks that result
+   `:git/too-old?` and gives it the `:dag.merge/git-too-old` text, which names the git the steps need. A merge's first
+   git call is the parents' `rev-parse`, so it fails with `:anomalies/dag-multi-parent-branch-unresolvable`, whose
+   message is then that text. A landing's first is `merge-base`, so it fails with `:dag/combined-no-base`, whose
+   message carries it. A probe that git refuses answers nil, so the run keeps its own checks on the combined tree.
 4. `mf doctor`'s optional `Git --no-lazy-fetch` check already reports such a git. Its hint now names the DAG merge
    and landing steps beside the PR fix and rebase pushes, which already need git 2.45 (`release/push-commit!`).
 
@@ -47,18 +47,19 @@ the clone lacks fails instead of fetching it.
 
 1. Project rows in `dag-merge-partial-clone-integration-test`, with real git: a partial clone of a local repository.
    Each row first shows the object is missing, then runs the step, then shows it is still missing, so nothing was
-   fetched through any transport. A merge worktree whose files are missing (810 ms), a merge that needs the second
-   parent's file (1149 ms), a landing that needs a new file (764 ms), and the brick probe in a clone without trees
-   (582 ms). They start git processes, so they are under `projects/miniforge/test`. On a git older than 2.45 they
+   fetched through any transport. A merge worktree whose files are missing (814 ms), a merge that needs the second
+   parent's file (1110 ms), a landing that needs a new file (761 ms), and the brick probe in a clone without trees
+   (620 ms). They start git processes, so they are under `projects/miniforge/test`. On a git older than 2.45 they
    return without asserting. The first row also shows the option reaching a git process that git starts: `worktree
    add` runs its checkout as a separate `git reset --hard`, and the blob stays missing.
 2. `dag-merge-git-test` and `dag-one-task-test`: the merge step's git, bounded or not, and each probe carry
-   `--no-lazy-fetch` before the step; a git that refuses the option gives `:dag.merge/git-too-old`, and any other
-   failure keeps git's own text.
+   `--no-lazy-fetch` before the step; a git that refuses the option gives `:dag.merge/git-too-old`, also as the
+   message of the merge's first failure, and any other failure keeps git's own text.
 3. Those namespaces with `dag-combined-output-integration-test`, `merge-parent-branches-integration-test`, the config
-   programs and hooks integration tests and `dag-plan-bricks-test`: 87 tests, 367 assertions, 0 failures.
-4. Three mutants, each killed: `run-git` without the option (by the four project rows and the argv rows), the probes
-   without it (by the probe argv row), and `git-too-old` passing git's text through (by its row).
+   programs and hooks integration tests and `dag-plan-bricks-test`: 87 tests, 369 assertions, 0 failures.
+4. Four mutants, each killed: `run-git` without the option (by the four project rows and the argv rows), the probes
+   without it (by the probe argv row), `git-too-old` passing git's text through, and the merge's first anomaly
+   blaming the branch on such a git (both by the git-too-old rows).
 
 ## Limits
 
@@ -66,10 +67,11 @@ the clone lacks fails instead of fetching it.
    rebase pushes already do; `mf doctor` reports such a git.
 2. On such a git a one-task probe answers nil without a message, so the run keeps its own checks on the combined
    tree.
+3. On such a git the plan's brick probe reads every brick as absent, without a message: an extra ordering edge.
 
 ## Size
 
-177 reportable lines in four commits, under the 600-line budget.
+195 reportable lines in five commits, under the 600-line budget.
 
 ## Checklist
 

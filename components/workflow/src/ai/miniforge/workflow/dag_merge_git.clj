@@ -137,13 +137,13 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} git-too-old
-  "RESULT, git's `{:exit :out :err}`, with :err the
-   :dag.merge/git-too-old text when git refused `no-lazy-fetch-args` as
-   an unknown option (exit 129), so the step's failure names the git it
-   needs; any other RESULT unchanged."
+  "RESULT, git's `{:exit :out :err}`, marked `:git/too-old? true` with
+   :err the :dag.merge/git-too-old text when git refused
+   `no-lazy-fetch-args` as an unknown option (exit 129), so the step's
+   failure names the git it needs; any other RESULT unchanged."
   [result]
   (if (and (= 129 (:exit result)) (str/includes? (str (:err result)) (first no-lazy-fetch-args)))
-    (assoc result :err (messages/t :dag.merge/git-too-old))
+    (assoc result :err (messages/t :dag.merge/git-too-old) :git/too-old? true)
     result))
 
 (defn ^{:stratum 1} config-refusal
