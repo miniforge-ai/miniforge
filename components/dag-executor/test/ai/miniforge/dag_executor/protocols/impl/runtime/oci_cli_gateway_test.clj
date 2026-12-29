@@ -195,7 +195,14 @@
     (testing "given a late release that throws → logged once with the throw's class, then rethrown"
       (let [[e entries] (run (fn [] (throw (AssertionError. "FAKE rm"))))]
         (is (= "FAKE rm" (ex-message e)))
-        (is (= ["java.lang.AssertionError"] (map #(get-in % [:data :exception-class]) entries)))))
+        (is (= ["java.lang.AssertionError"] (map #(get-in % [:data :exception-class]) entries)))
+        (is (not-any? #(contains? (:data %) :capsule-released?) entries))))
+    (testing "given a gateway release that throws after the capsule's removal said :released? false → logged with that flag"
+      (let [[e entries] (run #(acq/attaching-on-throw (result/ok {:released? false})
+                                                      (fn [] (throw (AssertionError. "FAKE rm")))))]
+        (is (= "FAKE rm" (ex-message e)))
+        (is (= [["java.lang.AssertionError" false]]
+               (map (juxt #(get-in % [:data :exception-class]) #(get-in % [:data :capsule-released?])) entries)))))
     (testing "given a late release that is ok but whose capsule was not removed → logged once with :released? false"
       (let [[r entries] (run (constantly (result/ok {:released? false})))]
         (is (= {:released? false} (:data r)))
