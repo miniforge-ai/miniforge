@@ -61,7 +61,7 @@
     (is (anomaly/anomaly? result))
     (is (= :failed (get-in result [:anomaly/data :effect/transaction :effect/state])))
     (is (some? (:grant/revoked-at (grant/current (:authority-directory runtime)
-                                                (get-in result [:anomaly/data :grant/id])))))
+                                                 (get-in result [:anomaly/data :grant/id])))))
     (is (empty? @calls))))
 
 (deftest ^{:stratum 0} stop-after-issuance-revokes-before-provider-io-test
@@ -91,39 +91,39 @@
 
 (deftest ^{:stratum 0} stop-during-provider-preflight-prevents-post-test
   (doseq [[stop? preflight] [[true :valid] [true :unavailable] [false :unavailable] [false :mismatch]]]
-  (let [{:keys [ctx runtime calls]} (fixture/setup)
-        command (fn [options args]
-                  (when stop? (actuation/stop-mutations! (:fence runtime)))
-                  (let [response (fixture/command calls options args)]
-                    (case preflight
-                      :unavailable {:exit 1}
-                      :mismatch (update response :out str/replace (:pr/head-sha fixture/target) (apply str (repeat 40 "c")))
-                      response)))
-        result (phase/actuate (assoc-in ctx [:execution/opts :opsv/pr-execution :provider :run-command]
-                                       command))
-        transaction (get-in result [:anomaly/data :effect/transaction])
-        issued (grant/current (:authority-directory runtime) (:effect/grant-id transaction))]
-    (is (= :failed (:effect/state transaction)))
-    (is (= (if stop? :revocation/operator :revocation/superseded) (:grant/revocation-reason issued)))
-    (is (= ["GET"] (mapv #(get-in % [:arguments 6]) @calls))))))
+    (let [{:keys [ctx runtime calls]} (fixture/setup)
+          command (fn [options args]
+                    (when stop? (actuation/stop-mutations! (:fence runtime)))
+                    (let [response (fixture/command calls options args)]
+                      (case preflight
+                        :unavailable {:exit 1}
+                        :mismatch (update response :out str/replace (:pr/head-sha fixture/target) (apply str (repeat 40 "c")))
+                        response)))
+          result (phase/actuate (assoc-in ctx [:execution/opts :opsv/pr-execution :provider :run-command]
+                                          command))
+          transaction (get-in result [:anomaly/data :effect/transaction])
+          issued (grant/current (:authority-directory runtime) (:effect/grant-id transaction))]
+      (is (= :failed (:effect/state transaction)))
+      (is (= (if stop? :revocation/operator :revocation/superseded) (:grant/revocation-reason issued)))
+      (is (= ["GET"] (mapv #(get-in % [:arguments 6]) @calls))))))
 
 (deftest ^{:stratum 0} expiry-during-provider-preflight-prevents-post-test
   (doseq [clock-value [(.plusSeconds fixture/now 901) (ex-info "clock failed" {}) nil]]
-  (let [{:keys [ctx runtime calls]} (fixture/setup)
-        now (atom fixture/now)
-        command (fn [options args]
-                  (reset! now clock-value)
-                  (fixture/command calls options args))
-        configured (-> ctx
-                       (assoc-in [:execution/opts :opsv/pr-execution :clock]
-                                 #(if (instance? Throwable @now) (throw @now) @now))
-                       (assoc-in [:execution/opts :opsv/pr-execution :provider :run-command] command))
-        result (phase/actuate configured)
-        transaction (get-in result [:anomaly/data :effect/transaction])
-        issued (grant/current (:authority-directory runtime) (:effect/grant-id transaction))]
-    (is (= :failed (get-in result [:anomaly/data :effect/transaction :effect/state])))
-    (is (= :revocation/superseded (:grant/revocation-reason issued)))
-    (is (= ["GET"] (mapv #(get-in % [:arguments 6]) @calls))))))
+    (let [{:keys [ctx runtime calls]} (fixture/setup)
+          now (atom fixture/now)
+          command (fn [options args]
+                    (reset! now clock-value)
+                    (fixture/command calls options args))
+          configured (-> ctx
+                         (assoc-in [:execution/opts :opsv/pr-execution :clock]
+                                   #(if (instance? Throwable @now) (throw @now) @now))
+                         (assoc-in [:execution/opts :opsv/pr-execution :provider :run-command] command))
+          result (phase/actuate configured)
+          transaction (get-in result [:anomaly/data :effect/transaction])
+          issued (grant/current (:authority-directory runtime) (:effect/grant-id transaction))]
+      (is (= :failed (get-in result [:anomaly/data :effect/transaction :effect/state])))
+      (is (= :revocation/superseded (:grant/revocation-reason issued)))
+      (is (= ["GET"] (mapv #(get-in % [:arguments 6]) @calls))))))
 
 (deftest ^{:stratum 0} stop-during-post-revokes-without-rewriting-provider-outcome-test
   (doseq [uncertain? [false true] broken-clock? [false true]]
@@ -138,8 +138,8 @@
                             (if uncertain? {:exit 1} response))
                         response)))
           output (phase/actuate (-> ctx
-                                   (assoc-in [:execution/opts :opsv/pr-execution :provider :run-command] command)
-                                   (assoc-in [:execution/opts :opsv/pr-execution :clock] clock)))
+                                    (assoc-in [:execution/opts :opsv/pr-execution :provider :run-command] command)
+                                    (assoc-in [:execution/opts :opsv/pr-execution :clock] clock)))
           transaction (or (first (:opsv/effect-transactions output))
                           (get-in output [:anomaly/data :effect/transaction]))
           issued (grant/current (:authority-directory runtime) (:effect/grant-id transaction))]
@@ -152,7 +152,7 @@
         current grant/current
         failure (anomaly/anomaly :unavailable "authority filesystem offline" {:store :authority})
         output (with-redefs [grant/current (fn [directory id]
-                                            (if (seq @calls) failure (current directory id)))]
+                                             (if (seq @calls) failure (current directory id)))]
                  (phase/actuate ctx))
         transaction (get-in output [:anomaly/data :effect/transaction])
         observed (get-in transaction [:effect/observed :pr/authority-failure])

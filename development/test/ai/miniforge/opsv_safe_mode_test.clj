@@ -34,7 +34,7 @@
         manager (:degradation-manager ctx)
         aborted (atom 0)
         run (host/register! supervisor (random-uuid) "/tmp/no-issued-grants"
-                             (partial acknowledge-abort aborted))]
+                            (partial acknowledge-abort aborted))]
     (with-redefs [events/publish! reject-event]
       (is (thrown? Exception (reliability/enter-safe-mode! manager :emergency-stop "stop"))))
     (is (= :safe-mode (reliability/degradation-mode manager)))
@@ -53,7 +53,7 @@
         command (partial stop-after-preflight manager calls)]
     (try
       (let [output (opsv/actuate (assoc-in ctx [:execution/opts :opsv/pr-execution]
-                                         (assoc-in (merge runtime handles) [:provider :run-command] command)))]
+                                           (assoc-in (merge runtime handles) [:provider :run-command] command)))]
         (is (anomaly/anomaly? output))
         (is (= :failed (get-in output [:anomaly/data :effect/transaction :effect/state])))
         (is (= ["GET"] (mapv #(get-in % [:arguments 6]) @calls)))

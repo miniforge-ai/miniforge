@@ -64,7 +64,7 @@
                      (let [key [placement/prefix id phase]
                            row (ledger/read-entry ledger key)]
                        (if (anomaly/anomaly? row) {:ledger/key key :ledger/anomaly row}
-                         (assoc row :ledger/key key))))
+                           (assoc row :ledger/key key))))
                    phases)]
     (merge intent (placement/placement-row [id rows]))))
 

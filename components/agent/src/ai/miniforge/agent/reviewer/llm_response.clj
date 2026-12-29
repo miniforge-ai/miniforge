@@ -38,18 +38,18 @@
      drift (adhoc-944448986) where nil `llm-review` caused
      `timeout-only-review?` to silently return false and synthesize a
      false `:rejected`.
-   - Enumeration-retry validator + recovery (`enumeration-retry?`,
-     `well-formed-recovery?`, `recover-review-enumeration`) — re-runs
-     the LLM once when a rejection lands without inline blockers
+   - Enumeration-retry validator (`enumeration-retry?`,
+     `well-formed-recovery?`, `only-well-formed`) — decides when a
+     rejection that lands without inline blockers is asked for again, and
+     whether the retry's review can be used
    - `warnings-only-rejection?` — a rejection whose issues are all
      warnings and nits is a conditional approval: only :blocking issues
-     block"
-  (:require [ai.miniforge.agent.artifact-session :as artifact-session]
-            [ai.miniforge.agent.edn-response :as edn-response]
+     block
+   - `blocking-approval?` — an approval that lists an in-scope :blocking
+     issue requests changes: a :blocking issue blocks"
+  (:require [ai.miniforge.agent.edn-response :as edn-response]
             [ai.miniforge.agent.messages :as msg]
-            [ai.miniforge.agent.result-boundary :as result-boundary]
             [ai.miniforge.agent.reviewer.issues :as issues]
-            [ai.miniforge.agent.reviewer.prompts :as reviewer-prompts]
             [ai.miniforge.llm.interface :as llm]
             [clojure.string :as str]))
 
@@ -149,6 +149,10 @@
         (not (issues/review-has-blocking? llm-issues))
         (empty? blocking))))
 
+(def ^{:stratum 0} ^:private approval-decisions
+  "Review decisions that let the change proceed."
+  #{:approved :conditionally-approved})
+
 (defn ^{:stratum 0} well-formed-recovery?
   "True when a re-reviewed ReviewArtifact resolves the malformed-rejection
    case: either it now enumerates :blocking findings, OR it correctly
@@ -169,13 +173,19 @@
          (or (not (contains? issues/rejection-decisions dec))
              (issues/review-has-blocking? (get re-review :review/issues []))))))
 
-(def ^{:stratum 0} ^:private default-enumeration-retry-max-turns
-  "Fallback when reviewer.edn omits :prompt/enumeration-retry-max-turns.
-   Authority is the EDN; this constant only protects against malformed
-   prompt resources."
-  6)
-
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} blocking-approval?
+  "True when a review approves although it lists a :blocking issue:
+   LLM-DECISION is :approved or :conditionally-approved and LLM-ISSUES,
+   the review's in-scope issues, holds a :blocking one. A :blocking issue
+   blocks whatever verdict sits beside it, so such a review requests
+   changes. An issue on a file outside the review's scope is advisory and
+   is not in LLM-ISSUES."
+  [llm-decision llm-issues]
+  (boolean
+   (and (contains? approval-decisions llm-decision)
+        (issues/review-has-blocking? llm-issues))))
 
 (defn ^{:stratum 1} timeout-only-review?
   "True when the reviewer's outcome reflects the reviewer backend's own
@@ -226,24 +236,3 @@
   [normalized]
   (update normalized :parsed-content
           #(when (and % (well-formed-recovery? %)) %)))
-
-;------------------------------------------------------------------------------ Layer 2
-
-(defn ^{:stratum 2} recover-review-enumeration
-  "Run ONE bounded enumeration-retry turn. Returns its normalized result,
-   with the re-parsed ReviewArtifact under `:parsed-content`, or nil there
-   when the retry ALSO produced a malformed rejection — in which case the
-   original raw rejection stands as-is."
-  [llm-client base-opts on-chunk user-prompt prior-content]
-  (let [retry-prompt (reviewer-prompts/enumeration-retry-prompt user-prompt prior-content)
-        retry-opts   (assoc base-opts :max-turns
-                            (get @reviewer-prompts/reviewer-prompt-data
-                                 :prompt/enumeration-retry-max-turns
-                                 default-enumeration-retry-max-turns))
-        response     (or (artifact-session/cursor-allowlist-refusal nil llm-client retry-opts)
-                         (if on-chunk
-                           (llm/chat-stream llm-client retry-prompt on-chunk retry-opts)
-                           (llm/chat llm-client retry-prompt retry-opts)))]
-    (only-well-formed
-     (result-boundary/normalize-llm-result
-      {:response response :parse-response parse-review-response}))))

@@ -25,10 +25,12 @@
             [ai.miniforge.pipeline-runner.publication :as publication]
             [ai.miniforge.pipeline-runner.record-identity :refer [record-ids]]
             [ai.miniforge.pipeline-runner.record-outcomes :refer [record-outcomes]]
+            [ai.miniforge.pipeline-runner.recovery :as recovery]
             [ai.miniforge.pipeline-runner.scheduler
              :refer [skip-remaining-tasks! step-pipeline]]
             [ai.miniforge.dag-executor.interface :as dag]
-            [ai.miniforge.schema.interface :as schema])
+            [ai.miniforge.schema.interface :as schema]
+            [clojure.string :as str])
   (:import [java.time Instant]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -42,13 +44,35 @@
   "{:pipeline-run/record-outcomes [...]} for a run of a pipeline that
    declares `record-id`. Without a declaration a record has no name that
    holds from one stage to the next, so there is nothing to report. A stage
-   whose spawning failed has no output, and its run names what it read."
-  [record-id {:keys [stages stage-outputs stage-runs]}]
+   whose spawning failed has no output, and its run names what it read. A
+   run that goes on from `earlier` also says so, under
+   :pipeline-run/recovers."
+  [record-id earlier connectors {:keys [stages stage-outputs stage-runs] :as dag-result}]
   (when record-id
-    (let [ids (into (update-vals stage-outputs (partial record-ids record-id))
-                    (map (juxt :stage/id :stage/read-ids))
-                    (filter :stage/read-ids stage-runs))]
-      {:pipeline-run/record-outcomes (record-outcomes stages ids stage-runs)})))
+    (let [ids      (into (update-vals stage-outputs (partial record-ids record-id))
+                         (map (juxt :stage/id :stage/read-ids))
+                         (filter :stage/read-ids stage-runs))
+          outcomes (record-outcomes stages ids stage-runs)
+          before   (:pipeline-run/record-outcomes earlier)
+          merged   (if earlier (recovery/outcomes-after before connectors dag-result ids outcomes) outcomes)]
+      (cond-> {:pipeline-run/record-outcomes merged}
+        earlier (assoc :pipeline-run/recovers (:pipeline-run/id earlier))))))
+
+(defn- ^{:stratum 0} failure
+  "Why the run failed, or nil. The stage that stopped it, `stopped`, comes
+   first. A run that no stage stopped still fails when it ends with a
+   delivery of the run it recovers open at a publish stage or, under
+   :require-complete, a record no stage of that run finished with, or one
+   that a rejection kept from a publish stage of that run that `stages` lack."
+  [policy stages outcomes stopped failed?]
+  (let [stage       {:name (:stage/name stopped)}
+        left-open   (seq (into (publication/left-open policy outcomes) (recovery/kept-from policy stages outcomes)))
+        unprocessed (publication/unprocessed policy outcomes)]
+    (cond
+      (= :cancelled (:status stopped)) (msg/t :run/stage-cancelled stage)
+      failed?                          (msg/t :run/stage-failed stage)
+      left-open                        (msg/t :run/deliveries-left-open {:stages (str/join ", " left-open)})
+      unprocessed                      (msg/t :run/records-left-unprocessed {:count unprocessed}))))
 
 (defn- ^{:stratum 0} run-pipeline-dag
   "Loop over the DAG until all stages reach a terminal state.
@@ -95,8 +119,10 @@
 (defn- ^{:stratum 1} run-preflighted-pipeline
   "Execute a pipeline that passed validation and preflight. A run whose
    stage was cancelled ends :cancelled; a run with any other unfinished
-   stage ends :failed; a run that left records out, as its publication
-   policy allows, ends :partial."
+   stage ends :failed, as does one that ends with a delivery of the run it
+   recovers open at a publish stage, or, under :require-complete, with a
+   record no stage of that run finished with; a run that left records out,
+   as its publication policy allows, ends :partial."
   [pipeline-def connectors context]
   (let [{:pipeline/keys [id version stages mode]} pipeline-def
         run-result   (core/create-pipeline-run
@@ -107,20 +133,21 @@
         stage-map    (into {} (map (juxt :stage/id identity)) stages)
         task-defs    (map stage->task-def stages)
         run-atom     (dag/create-run-atom
-                       (dag/create-dag-from-tasks (random-uuid) task-defs))
+                      (dag/create-dag-from-tasks (random-uuid) task-defs))
         record-id    (:pipeline/record-id pipeline-def)
         policy       (publication/policy pipeline-def)
         dag-context  (assoc context :pipeline/record-id record-id :pipeline/publication policy)
         {:keys [stage-runs cursors failed?] :as dag-result}
         (run-pipeline-dag run-atom stage-map connectors dag-context)
-        outcomes     (outcomes-by-record record-id dag-result)
+        outcomes     (outcomes-by-record record-id (:pipeline-run/recovers context) connectors dag-result)
+        records      (:pipeline-run/record-outcomes outcomes)
         stopped      (first (remove #(= :completed (:status %)) stage-runs))
         cancelled?   (= :cancelled (:status stopped))
+        error        (failure policy (:stages dag-result) records stopped failed?)
         status       (cond
                        cancelled? :cancelled
-                       failed?    :failed
-                       :else      (publication/run-status policy (:pipeline-run/record-outcomes outcomes)))
-        message-key  (if cancelled? :run/stage-cancelled :run/stage-failed)
+                       error      :failed
+                       :else      (publication/run-status policy records))
         final-run    (merge pipeline-run
                             {:pipeline-run/status            status
                              :pipeline-run/stage-runs        stage-runs
@@ -128,10 +155,8 @@
                              :pipeline-run/started-at        (:pipeline-run/created-at pipeline-run)
                              :pipeline-run/completed-at      (Instant/now)}
                             outcomes)]
-    (if failed?
-      (schema/failure :pipeline-run
-                      (msg/t message-key {:name (:stage/name stopped)})
-                      {:pipeline-run final-run})
+    (if error
+      (schema/failure :pipeline-run error {:pipeline-run final-run})
       (schema/success :pipeline-run final-run))))
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -153,17 +178,25 @@
    Under :pipeline/publication it says whether a run may leave records out;
    see `publication`.
 
+   A run goes on from an earlier one of the same pipeline when the context
+   has that run, with its id, pipeline id, version and record outcomes,
+   under :pipeline-run/recovers; see `recovery`. One that cannot is refused
+   before preflight.
+
    context may include:
      :transforms  — map of keyword → (fn [records config] -> records)
      :spawn-fns   — map of keyword → (fn [records config] -> [spawn-request ...])"
   [pipeline-def connectors context]
   (let [validation (pipeline/validate-pipeline pipeline-def)
-        checked    (when (:success? validation)
-                     (preflight/check pipeline-def connectors context))]
+        valid?     (schema/succeeded? validation)
+        earlier    (:pipeline-run/recovers context)
+        refused    (when (and valid? earlier) (recovery/problem pipeline-def earlier))
+        checked    (when (and valid? (nil? refused)) (preflight/check pipeline-def connectors context))]
     (cond
-      (not (:success? validation)) (schema/failure-with-errors :pipeline-run (:errors validation))
-      (schema/failed? checked)     checked
-      :else                        (run-preflighted-pipeline pipeline-def connectors context))))
+      (not valid?)             (schema/failure-with-errors :pipeline-run (:errors validation))
+      refused                  (schema/failure :pipeline-run refused)
+      (schema/failed? checked) checked
+      :else                    (run-preflighted-pipeline pipeline-def connectors context))))
 
 (comment
   (stage->task-def {:stage/id (random-uuid) :stage/dependencies []}))

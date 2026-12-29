@@ -27,6 +27,7 @@
    [ai.miniforge.dag-executor.host-git-fixtures :as fixtures]
    [ai.miniforge.dag-executor.host-git-guard :as sut]
    [ai.miniforge.dag-executor.result :as result]
+   [clojure.java.shell :as shell]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]])
   (:import
@@ -59,6 +60,24 @@
   [dir]
   (result/unwrap-or (sut/snapshot dir) nil))
 
+(def ^{:stratum 0 :private true} old-custom-transfer-config
+  "Custom transfer paths that git-lfs before 3.8.1 reads: one in another
+   section, one with a three-byte character where its matcher has a `.`,
+   one with `ſ` and text after `path`, and one whose subsection holds the
+   words in capitals, which git keeps as written."
+  (str "\n[x \"lfs.customtransfer.n\"]\n\tpath = /bin/a\n"
+       "[x \"lfs\u20accustomtransfer.n\"]\n\tpath = /bin/b\n"
+       "[lfs \"cu\u017Ftomtransfer.n\"]\n\tpathx = /bin/c\n"
+       "[a \"LFSxcustomtransferxnxPATH\"]\n\tb = 1\n"))
+
+(defn- ^{:stratum 0} command-keys-in-locale
+  "The keys of `dir`'s own config that git reads with the guard's
+   command-config pattern, run with LC_ALL set to `locale`."
+  [dir locale]
+  (let [r (shell/sh "git" "-C" (str dir) "config" "--local" "--null" "--get-regexp" sut/command-config-pattern
+                    :env (assoc (into {} (System/getenv)) "LC_ALL" locale))]
+    (set (keep #(first (str/split-lines %)) (str/split (:out r) #"\u0000")))))
+
 (deftest ^{:stratum 0} snapshot-of-a-non-repository-is-an-error-not-an-empty-snapshot-test
   (testing "given a path that is not a git repo → result/err, so the guard fails closed"
     (let [not-a-repo (fixtures/temp-dir!)]
@@ -68,7 +87,8 @@
 
 (deftest ^{:stratum 0} command-config-pattern-selects-keys-that-run-programs-test
   (let [pattern  (re-pattern sut/command-config-pattern)
-        watched? #(boolean (re-matches pattern %))]
+        watched? #(boolean (re-matches pattern %))
+        found?   #(boolean (re-find pattern %))]
     (testing "given a key that runs a program or loads config → watched"
       (doseq [k ["core.hookspath" "core.fsmonitor" "core.sshcommand" "core.askpass"
                  "core.pager" "core.editor" "sequence.editor" "pager.log" "alias.st"
@@ -84,15 +104,22 @@
                  "web.browser" "help.browser" "instaweb.httpd" "guitool.lint.cmd"
                  "trailer.sign.command" "trailer.sign.cmd" "imap.tunnel"
                  "sendemail.tocmd" "sendemail.work.cccmd" "sendemail.smtpserver"
-                 "tar.tar.xz.command"]]
+                 "tar.tar.xz.command" "hook.lint.command" "hook.command"
+                 "lfs.extension.x.clean" "lfs.Extension.X.smudge"
+                 "lfs.customTransfer.myAdapter.path" "lfs.CUSTOMTRANSFER.x.args"
+                 "lfs.cu\u017Ftomtransfer.x.path"]]
         (is (watched? k) k)))
     (testing "given a neighbouring key that runs nothing → not watched"
       (doseq [k ["core.autocrlf" "core.bare" "user.name" "remote.origin.url"
                  "remote.origin.fetch" "filter.lfs.required" "diff.renames"
                  "credential.usehttppath" "gpg.format" "include.pathx"
                  "submodule.standards/miniforge.update" "man.custom.manual"
-                 "trailer.sign.key" "sendemail.smtppass" "gc.auto" "tar.umask"]]
-        (is (not (watched? k)) k)))))
+                 "trailer.sign.key" "sendemail.smtppass" "gc.auto" "tar.umask"
+                 "lfs.extension.x.priority" "lfs.customtransfer.x.concurrent" "lfs.path"]]
+        (is (not (watched? k)) k)))
+    (testing "given a key that holds a watched key's name, searched for as `git config --get-regexp` searches → not found"
+      (doseq [k ["include.pathx" "x.alias.st" "core.pagerx" "my.credential.helper.y"]]
+        (is (not (found? k)) k)))))
 
 (deftest ^{:stratum 0} config-entry-keeps-the-key-stable-test
   (testing "given CRLF between key and value → the key keeps its name"
@@ -342,3 +369,15 @@
           (is (= sut/valueless-entry (last (:after pager)))
               "the local entry is kept as its own value, after any global ones"))
         (finally (fixtures/delete-tree! host))))))
+
+(deftest ^{:stratum 1} test-git-reads-old-custom-transfer-keys-in-either-locale
+  (let [repo (fixtures/temp-dir!)]
+    (try
+      (fixtures/git! repo "init" "--quiet")
+      (spit (File. (str repo) ".git/config") old-custom-transfer-config :append true)
+      (doseq [locale ["C" "en_US.UTF-8"]]
+        (testing (str "given the four keys read with LC_ALL=" locale " → git returns each with the joined pattern")
+          (is (= #{"x.lfs.customtransfer.n.path" "x.lfs\u20accustomtransfer.n.path" "lfs.cu\u017Ftomtransfer.n.pathx"
+                   "a.LFSxcustomtransferxnxPATH.b"}
+                 (command-keys-in-locale repo locale)))))
+      (finally (fixtures/delete-tree! repo)))))

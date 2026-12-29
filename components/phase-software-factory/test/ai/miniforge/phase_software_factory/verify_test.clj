@@ -181,7 +181,7 @@
   "Run body-fn with run-tests! mocked to return a passing result."
   [body-fn]
   (with-redefs-fn
-    {run-tests-var (fn [_ & _opts] {:passed? true :test-count 5 :assertion-count 10
+    {run-tests-var (fn [_ & _opts] {:passed? true :test-count 5 :pass-count 5 :assertion-count 10
                                     :fail-count 0 :error-count 0 :output "Ran 5 tests containing 10 assertions.\n0 failures, 0 errors."})}
     body-fn))
 
@@ -293,6 +293,20 @@
               ":summary must carry the `timed out` fragment")
           (is (str/includes? (str (get-in result [:error :message])) "timed out")
               ":error :message must carry the fragment — leave-verify branches on this"))))))
+
+(deftest ^{:stratum 1} test-an-interrupted-verify-names-the-interrupt
+  (testing "given a test run that an interrupt ended → the phase's error is the
+            interrupt's message, not a count of failed tests"
+    (let [message "Verify was interrupted (cmd: bb test)"]
+      (with-redefs-fn
+        {run-tests-var (fn [_path & _opts]
+                         {:passed? false :test-count 0 :assertion-count 0
+                          :fail-count 0 :error-count 1 :uncounted-error? true
+                          :interrupted? true :output message})}
+        (fn []
+          (let [result (get-in (verify/enter-verify (assoc (create-base-context) :phase-config {:phase :verify}))
+                               [:phase :result])]
+            (is (= message (get-in result [:error :message])))))))))
 
 (defn ^{:stratum 1} with-named-failure-runner
   "Run body-fn with run-tests! mocked to return one parsed failure block."

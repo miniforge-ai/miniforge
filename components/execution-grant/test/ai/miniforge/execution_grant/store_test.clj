@@ -160,9 +160,9 @@
         file (io/file dir "grants" (str id ".admission.lock"))
         sync! durability/sync-ancestry!]
     (with-redefs [durability/sync-ancestry! (fn [directory]
-                                             (is (.renameTo file (io/file dir "original-lock")))
-                                             (spit file "")
-                                             (sync! directory))]
+                                              (is (.renameTo file (io/file dir "original-lock")))
+                                              (spit file "")
+                                              (sync! directory))]
       (is (anomaly/anomaly? (grant/with-model-owner! store id true
                               (fn [_] (throw (ex-info "changed lock admitted dispatch" {})))))))))
 
@@ -270,8 +270,8 @@
 
 (deftest ^{:stratum 2} registration-requires-pristine-issuance-test
   (doseq [state [{:grant/revocation-reason :revocation/operator}
-                {:grant/revoked-at now}
-                {:grant/revoked-at now :grant/revocation-reason :revocation/operator}]]
+                 {:grant/revoked-at now}
+                 {:grant/revoked-at now :grant/revocation-reason :revocation/operator}]]
     (let [dir (tmp-dir)
           g (merge (issued) state)]
       (is (= :invalid-input (:anomaly/type (grant/register! dir g))))
@@ -471,6 +471,55 @@
         (is (= now (:grant/revoked-at (grant/revoke-stored! dir other-id :revocation/operator now))))))
     (is (nil? (:grant/revoked-at (grant/current dir id))))
     (is (= now (:grant/revoked-at (grant/revoke-stored! dir id :revocation/operator now))))))
+
+(deftest ^{:stratum 2} confirm-issuance-after-failed-grant-directory-sync
+  (let [dir (tmp-dir)
+        g (issued)
+        id (:grant/id g)
+        lookup #(grant/confirmed-issuance! dir id)
+        file (record-file dir g ".grant.edn")
+        confirm! durability/confirm!
+        seen (atom [])]
+    (is (= :invalid-input (:anomaly/type (grant/confirmed-issuance! dir "invalid"))))
+    (is (= :not-found (:anomaly/type (lookup))))
+    (with-redefs [durability/sync-ancestry! sync-failure!]
+      (is (= :fault (:anomaly/type (grant/register! dir g)))))
+    (is (= g (grant/current dir id)))
+    (with-redefs [durability/confirm! sync-failure!]
+      (is (= :fault (:anomaly/type (lookup)))))
+    (with-redefs [durability/confirm! (fn [f] (swap! seen conj f) (confirm! f))]
+      (is (= g (grant/with-admission! dir [id] lookup)))
+      (is (= [file] @seen)))
+    (is (= :conflict (:anomaly/type (grant/register! dir g))))
+    (is (= g (lookup)))))
+
+(deftest ^{:stratum 2} refuse-revocation-during-issuance-confirmation
+  (let [dir (tmp-dir)
+        g (issued)
+        id (:grant/id g)
+        confirm! durability/confirm!]
+    (is (= g (grant/register! dir g)))
+    (with-redefs [durability/confirm!
+                  (fn [f]
+                    (is (= now (:grant/revoked-at (grant/revoke-stored! dir id :revocation/operator now))))
+                    (confirm! f))]
+      (is (= :conflict (:anomaly/type (grant/confirmed-issuance! dir id)))))
+    (is (= :conflict (:anomaly/type (grant/confirmed-issuance! dir id))))
+    (is (= now (:grant/revoked-at (grant/current dir id))))))
+
+(deftest ^{:stratum 2} refuse-a-different-issuance-under-the-same-id
+  (let [dir (tmp-dir)
+        g (issued)
+        id (:grant/id g)
+        changed (assoc g :grant/principal "workflow:other")
+        confirm! durability/confirm!]
+    (is (= g (grant/register! dir g)))
+    (with-redefs [durability/confirm!
+                  (fn [f]
+                    (spit f (pr-str (codec/->wire changed)))
+                    (confirm! f))]
+      (is (= :conflict (:anomaly/type (grant/confirmed-issuance! dir id)))))
+    (is (= changed (grant/current dir id)))))
 
 (comment
   (clojure.test/run-tests 'ai.miniforge.execution-grant.store-test))

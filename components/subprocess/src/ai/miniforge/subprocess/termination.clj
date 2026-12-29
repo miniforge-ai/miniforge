@@ -34,16 +34,15 @@
    dependency (rule 211's first exemption)."
   (:require
    [ai.miniforge.subprocess.config :as config]
+   [ai.miniforge.subprocess.handles :as handles]
    [clojure.string :as str])
   (:import
    (java.io File)
    (java.lang ProcessBuilder$Redirect ProcessHandle)
    (java.time Instant)
-   (java.util.concurrent ExecutionException TimeUnit TimeoutException)))
+   (java.util.concurrent TimeUnit)))
 
 ;------------------------------------------------------------------------------ Layer 0
-
-(def ^{:stratum 0} nanos-per-ms 1000000)
 
 (def ^{:stratum 0} listing-timeout-ms
   "How long `process-groups` and `process-sessions` wait for ps, from
@@ -71,14 +70,6 @@
   (try
     (.toHandle process)
     (catch UnsupportedOperationException _ nil)))
-
-(defn- ^{:stratum 0} signal-handles!
-  "Send each live handle in `handles` SIGTERM, or SIGKILL when `force?`.
-   The JDK checks the handle's start time before it signals (see the
-   namespace doc)."
-  [force? handles]
-  (doseq [^ProcessHandle handle handles :when (.isAlive handle)]
-    (if force? (.destroyForcibly handle) (.destroy handle))))
 
 (defn ^{:stratum 0} process-state
   "The start time of the live process with `pid` now, as {:start}, or nil
@@ -204,36 +195,27 @@
 
 (defn- ^{:stratum 0} process-slice
   "Wait up to `left-ns` for `process`: true once it exited, false when it
-   has not, `::interrupted` when the wait was."
+   has not, `::handles/interrupted` when the wait was."
   [^Process process left-ns]
   (try
     (.waitFor process (max 0 left-ns) TimeUnit/NANOSECONDS)
-    (catch InterruptedException _ ::interrupted)))
-
-(defn- ^{:stratum 0} handle-slice
-  "Wait up to `left-ns` for a descendant: as `process-slice`."
-  [^ProcessHandle handle left-ns]
-  (try
-    (.get (.onExit handle) (max 0 left-ns) TimeUnit/NANOSECONDS)
-    true
-    (catch TimeoutException _ false)
-    (catch ExecutionException _ (not (.isAlive handle)))
-    (catch InterruptedException _ ::interrupted)))
-
-(defn- ^{:stratum 0} until-deadline!
-  "Run `slice` with the time left before `until` until it answers. An
-   interrupt is recorded in `interrupted` and the wait resumes for the time
-   left, so it never shortens the wait."
-  [slice until interrupted]
-  (loop []
-    (let [outcome (slice (- until (System/nanoTime)))]
-      (if (= ::interrupted outcome)
-        (do (vreset! interrupted true) (recur))
-        outcome))))
+    (catch InterruptedException _ ::handles/interrupted)))
 
 (defn- ^{:stratum 0} gone?
   [^Process process descendants]
   (and (not (.isAlive process)) (not-any? #(.isAlive ^ProcessHandle %) descendants)))
+
+(defn- ^{:stratum 0} signal!
+  "Send every live descendant, then the process, SIGTERM, or SIGKILL when
+   `force?`. The process is signalled through its handle, never
+   `Process.destroy`: that also closes the process's stdin, which blocks
+   while another thread is stuck writing to a child that does not read, so
+   a child ignoring SIGTERM would never get SIGKILL. Only a Process with no
+   handle is signalled directly."
+  [force? ^Process process descendants root]
+  (handles/signal! force? (cond-> descendants root (conj root)))
+  (when-not root
+    (if force? (.destroyForcibly process) (.destroy process))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -253,33 +235,14 @@
     (when (pos? (get sessions (.pid (ProcessHandle/current)) 0))
       sessions)))
 
-(defn- ^{:stratum 1} signal!
-  "Send every live descendant, then the process, SIGTERM, or SIGKILL when
-   `force?`. The process is signalled through its handle, never
-   `Process.destroy`: that also closes the process's stdin, which blocks
-   while another thread is stuck writing to a child that does not read, so
-   a child ignoring SIGTERM would never get SIGKILL. Only a Process with no
-   handle is signalled directly."
-  [force? ^Process process descendants root]
-  (signal-handles! force? (cond-> descendants root (conj root)))
-  (when-not root
-    (if force? (.destroyForcibly process) (.destroy process))))
-
-(defn- ^{:stratum 1} handles-awaited!
-  "Wait up to `ms`, one deadline for all, for each of `handles` to exit."
-  [handles ms interrupted]
-  (let [until (+ (System/nanoTime) (* ms nanos-per-ms))]
-    (doseq [handle handles]
-      (until-deadline! (partial handle-slice handle) until interrupted))))
-
 (defn- ^{:stratum 1} awaited!
   "Wait up to `ms`, one deadline for all, for `process` and each descendant
    to exit."
   [process descendants ms interrupted]
-  (let [until (+ (System/nanoTime) (* ms nanos-per-ms))]
-    (until-deadline! (partial process-slice process) until interrupted)
+  (let [until (+ (System/nanoTime) (* ms handles/nanos-per-ms))]
+    (handles/until-deadline! (partial process-slice process) until interrupted)
     (doseq [handle descendants]
-      (until-deadline! (partial handle-slice handle) until interrupted))))
+      (handles/until-deadline! (partial handles/exit-slice handle) until interrupted))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -373,10 +336,10 @@
             groups  (process-groups nil listing-timeout-ms)
             now     (when (and (integer? pid) (< 1 pid)) (process-state pid))
             refusal (group-refusal leader groups own-pid now)
-            handles (when-not refusal
+            listed  (when-not refusal
                       (member-handles (group-members groups pid own-pid)))
             again   (when-not refusal (process-groups nil listing-timeout-ms))
-            members (filterv #(= pid (get again (.pid ^ProcessHandle %))) handles)
+            members (filterv #(= pid (get again (.pid ^ProcessHandle %))) listed)
             session (when (and (seq members) (get again own-pid))
                       (let [sessions (process-sessions nil listing-timeout-ms)
                             live     (into [] (keep #(when (.isAlive ^ProcessHandle %) (.pid ^ProcessHandle %))) members)]
@@ -389,12 +352,8 @@
                (not (ownership-shown? members (:exited leader) config/ownership-margin-ms)))
           {:stopped? false :refused :ownership-unknown}
           :else
-          (do (signal-handles! false members)
-              (handles-awaited! members grace-ms interrupted)
-              (signal-handles! true members)
-              (handles-awaited! members grace-ms interrupted)
-              {:stopped? (not-any? #(.isAlive ^ProcessHandle %) members)
-               :members  (count members)})))
+          {:stopped? (handles/stop! members grace-ms interrupted)
+           :members  (count members)}))
       (finally (when @interrupted (.interrupt (Thread/currentThread)))))))
 
 ;------------------------------------------------------------------------------ Rich Comment

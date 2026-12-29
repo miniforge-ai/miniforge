@@ -86,6 +86,26 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} confirm-unowned! [dir expected]
+  (let [id (when (and (map? expected) (not (record? expected)) (not (sorted? expected)))
+             (:effect/id expected))
+        refuse #(unresolved (msg/t :confirmation/refused) (cond-> {:reason %} (uuid? id) (assoc :effect/id id)))]
+    (cond
+      (not (and (string? dir) (.isAbsolute (java.io.File. ^String dir)) (neg? (.indexOf ^String dir (int 0)))))
+      (refuse :invalid-directory)
+      (not (uuid? id)) (refuse :invalid-expected)
+      (contains? expected :effect/owner-store-id) (refuse :owned)
+      :else
+      (let [published (store/read-record dir id)]
+        (cond
+          (anomaly/anomaly? published) (refuse :read-failed)
+          (nil? published) (refuse :missing)
+          (not (valid? published)) (refuse :invalid-record)
+          (contains? published :effect/owner-store-id) (refuse :owned)
+          (not= published expected) (refuse :mismatch)
+          :else (let [confirmed (store/confirm-exact! dir published)]
+                  (if (= published confirmed) confirmed (refuse :confirmation-failed))))))))
+
 (defn ^{:stratum 1} next-record [t changes now]
   (assoc (merge t changes) :effect/updated-at (normalize-instant now)))
 
@@ -116,7 +136,7 @@
   (let [at (normalize-instant now)
         fields (proposal-fields opts)
         t (cond-> (assoc fields :effect/state :proposed :effect/at (get expected :effect/at at)
-                                :effect/updated-at at :effect/envelope envelope)
+                         :effect/updated-at at :effect/envelope envelope)
             owner-store-id (assoc :effect/owner-store-id owner-store-id))]
     (if (and expected
              (not= [(:effect/id expected) (:effect/class expected) (:effect/state expected) (:effect/owner-store-id expected)]

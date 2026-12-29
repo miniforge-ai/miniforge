@@ -46,6 +46,11 @@
   [step]
   (str/includes? (str (get-in step [:with :path])) ".m2"))
 
+(defn ^{:stratum 0} latest?
+  "True when `step` installs whatever version of a tool is newest."
+  [step]
+  (some #{"latest"} (vals (:with step))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} action-steps []
@@ -98,3 +103,9 @@
       (is (contains? jobs :babashka-minimum))
       (is (= (disj (set (keys jobs)) :stable-tag)
              (set (for [[id steps] jobs :when (some #(uses? action-dir %) steps)] id)))))))
+
+(deftest ^{:stratum 2} workflows-install-pinned-tools-test
+  (testing "given every workflow → each installs a pinned Clojure and Babashka: another version needs a Clojure that no cache holds"
+    (let [installs (filter #(uses? "DeLaGuardo/setup-clojure@" %) (workflow-steps))]
+      (is (seq installs) "the workflows were read")
+      (is (empty? (filter latest? installs))))))

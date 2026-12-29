@@ -586,9 +586,9 @@
   (testing "Seed script --dry-run executes without errors and writes no files"
     (let [out-dir (str *test-dir* "/dry-run-output")
           result  (babashka.process/shell
-                    {:out :string :err :string :continue true}
-                    "bb" "scripts/demo/seed_mvp_demo.clj"
-                    "--dry-run" "--output-dir" out-dir)]
+                   {:out :string :err :string :continue true}
+                   "bb" "scripts/demo/seed_mvp_demo.clj"
+                   "--dry-run" "--output-dir" out-dir)]
       (is (zero? (:exit result))
           (str "Seed --dry-run should exit 0. stderr: " (:err result)))
       ;; In dry-run, output dir should either not exist or be empty
@@ -600,9 +600,9 @@
   (testing "Seed script writes fixtures to custom output directory"
     (let [out-dir (str *test-dir* "/custom-output")
           result  (babashka.process/shell
-                    {:out :string :err :string :continue true}
-                    "bb" "scripts/demo/seed_mvp_demo.clj"
-                    "--output-dir" out-dir)]
+                   {:out :string :err :string :continue true}
+                   "bb" "scripts/demo/seed_mvp_demo.clj"
+                   "--output-dir" out-dir)]
       (is (zero? (:exit result))
           (str "Seed should exit 0. stderr: " (:err result)))
       ;; All fixture files should exist
@@ -619,15 +619,15 @@
     (let [out-dir (str *test-dir* "/idempotent-output")]
       ;; First run
       (let [r1 (babashka.process/shell
-                 {:out :string :err :string :continue true}
-                 "bb" "scripts/demo/seed_mvp_demo.clj"
-                 "--output-dir" out-dir)]
+                {:out :string :err :string :continue true}
+                "bb" "scripts/demo/seed_mvp_demo.clj"
+                "--output-dir" out-dir)]
         (is (zero? (:exit r1)) "First seed run should succeed"))
       ;; Second run — output should mention "unchanged"
       (let [r2 (babashka.process/shell
-                 {:out :string :err :string :continue true}
-                 "bb" "scripts/demo/seed_mvp_demo.clj"
-                 "--output-dir" out-dir)]
+                {:out :string :err :string :continue true}
+                "bb" "scripts/demo/seed_mvp_demo.clj"
+                "--output-dir" out-dir)]
         (is (zero? (:exit r2)) "Second seed run should succeed")
         ;; The output should report "0 written, 8 unchanged" or similar
         (is (str/includes? (:out r2) "unchanged")
@@ -637,9 +637,9 @@
   (testing "Seed script output is semantically identical to canonical fixtures"
     (let [out-dir (str *test-dir* "/canonical-check")]
       (babashka.process/shell
-        {:out :string :err :string :continue true}
-        "bb" "scripts/demo/seed_mvp_demo.clj"
-        "--output-dir" out-dir)
+       {:out :string :err :string :continue true}
+       "bb" "scripts/demo/seed_mvp_demo.clj"
+       "--output-dir" out-dir)
       ;; Compare each file semantically
       (doseq [f seed-fixture-specs]
         (let [canonical (edn/read-string (slurp (str fixture-dir "/" f)))
@@ -675,12 +675,12 @@
           dir2 (str *test-dir* "/run2")]
       ;; Run 1
       (babashka.process/shell
-        {:out :string :err :string :continue true}
-        "bb" "scripts/demo/seed_mvp_demo.clj" "--output-dir" dir1)
+       {:out :string :err :string :continue true}
+       "bb" "scripts/demo/seed_mvp_demo.clj" "--output-dir" dir1)
       ;; Run 2
       (babashka.process/shell
-        {:out :string :err :string :continue true}
-        "bb" "scripts/demo/seed_mvp_demo.clj" "--output-dir" dir2)
+       {:out :string :err :string :continue true}
+       "bb" "scripts/demo/seed_mvp_demo.clj" "--output-dir" dir2)
       ;; Compare byte-for-byte
       (doseq [f seed-fixture-specs]
         (let [c1 (slurp (str dir1 "/" f))

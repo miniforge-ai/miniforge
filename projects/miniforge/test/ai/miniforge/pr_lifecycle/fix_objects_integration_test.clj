@@ -242,7 +242,7 @@
             readme (git! dir "rev-parse" "HEAD:README")
             old (blob! dir "old\n")
             base (git! dir "commit-tree" (tree! dir (tree-bytes [(file-entry "README" readme)
-                                                                  [overflowing-file-mode "long.txt" old]]))
+                                                                 [overflowing-file-mode "long.txt" old]]))
                        "-m" "base")
             commit-of #(git! dir "commit-tree" (tree! dir (tree-bytes %)) "-p" base "-m" "fix")]
         (try

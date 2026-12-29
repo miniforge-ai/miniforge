@@ -26,6 +26,17 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(defn- ^{:stratum 0} by-value [x]
+  ;; A sorted collection can equate distinct keys or reject a lookup.
+  ;; Compare entries without using either comparator. Count equal entries
+  ;; so that even a custom order cannot silently drop a key or member.
+  (cond
+    (map? x) [:map (when (record? x) (class x))
+              (frequencies (map (fn [[k v]] [(by-value k) (by-value v)]) x))]
+    (set? x) [:set (frequencies (map by-value x))]
+    (sequential? x) [:sequence (mapv by-value x)]
+    :else [:scalar x]))
+
 (defn- ^{:stratum 0} store? [x] (satisfies? protocol/LedgerStore x))
 
 (defn- ^{:stratum 0} file? [x] (instance? java.io.File x))
@@ -43,6 +54,9 @@
     (refusal/reason-anomaly :anomalies.agent-environment/invalid-input {:explain (m/explain schema value)})))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} same-row? [expected stored]
+  (= (by-value expected) (by-value stored)))
 
 (def ^{:stratum 1} LocalPath
   "A ledger directory or export file: a non-blank path or a File."

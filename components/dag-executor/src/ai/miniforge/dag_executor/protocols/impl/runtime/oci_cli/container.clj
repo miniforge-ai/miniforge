@@ -31,7 +31,7 @@
     :refer [git-config-count]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process
     :refer [default-copy-timeout-ms default-exec-timeout-ms default-release-timeout-ms
-            default-stop-timeout exec-deadline run-runtime run-runtime-process run-runtime-process-timed
+            exec-deadline run-runtime run-runtime-process run-runtime-process-timed
             run-runtime-process-until run-runtime-timed shell-quote]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.process :as runtime-process]
    [ai.miniforge.dag-executor.protocols.impl.runtime.registry :as registry]
@@ -43,14 +43,19 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} container-name-prefix
-  "Prefix for generated container names: <prefix><task-id-slice>-<attempt-slice>."
+  "Prefix for generated container names: <prefix><task-id-slice>-<attempt-slug>."
   "miniforge-task-")
 
 (def ^{:stratum 0} container-name-uuid-slice
-  "Number of characters to take from the task UUID, and from the launch
-   attempt's, when constructing the container name. Eight is enough
-   collision space for a single-host workflow."
+  "Number of characters to take from the task UUID when constructing the
+   container name. Eight is enough collision space for a single-host
+   workflow; the attempt keeps all of its bits (`attempt-slug`)."
   8)
+
+(def ^{:stratum 0} attempt-slug-width
+  "Characters of a launch attempt in a container name: 128 bits in base 36
+   take at most 25."
+  25)
 
 (defn- ^{:stratum 0} runtime-default-resources
   "Per-runtime memory, cpu and process-count defaults sourced from the
@@ -90,7 +95,8 @@
    network restrictions and memory limits derived from the plan:
 
    - :memory-limit-mb  RSS ceiling in mebibytes  (overrides registry default)
-   - :time-limit-ms    Not enforced at runtime level (handled by executor logic)
+   - :time-limit-ms    Not a runtime arg: the plan's keep-alive :command
+                       carries it (`launch/build-launch-plan`)
    - :network-profile  :none/:restricted -> --network=none
                        :standard/:full   -> no extra network arg
    - :trust-level      Not used here; enforced at scheduling layer
@@ -164,12 +170,13 @@
 (defn ^{:stratum 0} exec-in-container
   "Execute a command in a running container. With a deadline (`:timeout-ms`,
    else `default-exec-timeout-ms`), the command runs under the in-container
-   supervisor (`env-deadline/supervised-argv`), which stops it and its
-   children at the deadline: stopping the runtime CLI on the host would
-   leave them running. The deadline runs from `started` (System/nanoTime
-   units), so time the caller spent first comes out of the command's
-   budget; the runtime CLI's stdin closes then. The host bounds the CLI a
-   little later."
+   supervisor (`env-deadline/supervised-argv`), which begins stopping it
+   and its children at the deadline: stopping the runtime CLI on the host
+   would leave them running. The deadline runs from `started`
+   (System/nanoTime units), so time the caller spent first comes out of
+   the command's budget; the runtime CLI's stdin closes then. The host
+   bounds the CLI later, so the call can return after the command's
+   deadline; `env-deadline/host-grace-ms` says by how much."
   [descriptor container-id command opts started]
   (let [close-at (exec-deadline started opts)
         timeout-ms (some-> close-at env-deadline/budget-ms)
@@ -198,9 +205,9 @@
         write-cmd (str (or mkdir-cmd "")
                        "cat > " (shell-quote remote-path))
         result (run-runtime-process-timed default-copy-timeout-ms
-                                         descriptor
-                                         ["exec" "-i" container-id "sh" "-c" write-cmd]
-                                         :stdin-bytes (java.nio.file.Files/readAllBytes (.toPath source)))]
+                                          descriptor
+                                          ["exec" "-i" container-id "sh" "-c" write-cmd]
+                                          :stdin-bytes (java.nio.file.Files/readAllBytes (.toPath source)))]
     (if (zero? (:exit result))
       (result/ok {:copied-bytes (.length source)})
       (result/err :copy-failed (:err result)))))
@@ -209,9 +216,9 @@
   "Copy files from container to host."
   [descriptor container-id remote-path local-path]
   (let [result (run-runtime-process-timed default-copy-timeout-ms
-                                         descriptor
-                                         ["exec" container-id "sh" "-c"
-                                          (str "cat " (shell-quote remote-path))])
+                                          descriptor
+                                          ["exec" container-id "sh" "-c"
+                                           (str "cat " (shell-quote remote-path))])
         dest (clojure.java.io/file local-path)]
     (if (zero? (:exit result))
       (do
@@ -272,6 +279,14 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} attempt-slug
+  "Launch `attempt`'s UUID as `attempt-slug-width` base-36 characters,
+   `[0-9a-z]`, zero-padded on the left. Every bit is kept, so two attempts
+   never share it, and the sidecar's name built on it stays a DNS label."
+  [attempt]
+  (let [digits (.toString (BigInteger. ^String (str/replace (str attempt) "-" "") 16) 36)]
+    (str (str/join (repeat (- attempt-slug-width (count digits)) "0")) digits)))
+
 (defn ^{:stratum 1} remove-attempt-containers
   "Remove each container named `container-name` that launch `attempt`
    made, found by its name and `attempt-label`; the gateway's sidecar
@@ -279,25 +294,19 @@
    fails can leave the container it created,
    since the runtime removes one whose start failed only with `--rm`. A
    container of the same name that another attempt made has another label
-   and is left in place. :released? is true when the runtime lists none or
-   removes each it lists, false when the list or a removal fails."
+   and is left in place. The list gives full ids, and each removal names
+   one. :released? is true when the runtime lists none or removes each it
+   lists, false when the list or a removal fails."
   [descriptor container-name attempt]
   (let [listed (run-runtime-timed default-release-timeout-ms descriptor
-                                  "ps" "-a" "-q" "--filter" (str "label=" attempt-label "=" attempt)
+                                  "ps" "-a" "-q" "--no-trunc"
+                                  "--filter" (str "label=" attempt-label "=" attempt)
                                   "--filter" (str "name=^" container-name "$"))
         ids    (remove str/blank? (str/split-lines (get listed :out "")))]
     (result/ok {:released? (and (zero? (:exit listed))
                                 (every? #(zero? (:exit (run-runtime-timed default-release-timeout-ms
                                                                           descriptor "rm" "-f" %)))
                                         ids))})))
-
-(defn ^{:stratum 1} container-name-for
-  "The container a task's capsule runs in, for launch `attempt`. The attempt
-   is in the name, so no two acquisitions share a capsule's name, nor the
-   sidecar's and network's names derived from it (N11-delta-2 §5.8.9)."
-  [task-id attempt]
-  (str container-name-prefix (subs (str task-id) 0 container-name-uuid-slice)
-       "-" (subs (str attempt) 0 container-name-uuid-slice)))
 
 (defn ^{:stratum 1} open-egress?
   "True when a capsule launched from `execution-plan` has open egress: its
@@ -360,6 +369,15 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
+(defn ^{:stratum 2} container-name-for
+  "The container a task's capsule runs in, for launch `attempt`. The attempt
+   is in the name whole (`attempt-slug`), so no two acquisitions share a
+   capsule's name, nor the sidecar's and network's names derived from it
+   (N11-delta-2 §5.8.9)."
+  [task-id attempt]
+  (str container-name-prefix (subs (str task-id) 0 container-name-uuid-slice)
+       "-" (attempt-slug attempt)))
+
 ;; ============================================================================
 ;; Container Operations
 ;; ============================================================================
@@ -367,9 +385,14 @@
   "Create and start a container.
 
    When execution-plan is present, it is authoritative for plan-owned launch
-   settings: security flags, runtime filesystems, mounts, networking, time
-   limit, and command. Absent plan fields do not fall back to the legacy
-   `network` argument; a partial plan therefore means no explicit network
+   settings: security flags, runtime filesystems, mounts, networking, and
+   command. The plan's time limit is carried by its command, the keep-alive
+   `launch/build-launch-plan` derives from it: `--stop-timeout` is only the
+   wait between SIGTERM and SIGKILL when the container is stopped, and the
+   release passes its own. A plan with a limit runs its command as the
+   entrypoint, so an image ENTRYPOINT that ignores its arguments cannot
+   replace the keep-alive and run past the limit (N11 §2.2). Absent plan
+   fields do not fall back to the legacy `network` argument; a partial plan therefore means no explicit network
    flag and uses the default keep-alive command when :command is absent.
    Production launch plans conform to
    ai.miniforge.dag-executor.execution-plan/ExecutionPlanSchema, while this
@@ -408,17 +431,15 @@
         network-args  (if (some? execution-plan)
                         [] ; network handled inside build-security-args
                         (when network ["--network" network]))
-        ;; N11 §2.2: Set runtime stop-timeout from execution plan time limit
-        stop-timeout  (when-let [ms (get-in execution-plan [:time-limit-ms])]
-                        (max default-stop-timeout (quot ms 1000)))
+        command       (get execution-plan :command ["sleep" "infinity"])
+        ;; A time-limited keep-alive replaces the image's ENTRYPOINT.
+        bounded?      (some? (:time-limit-ms execution-plan))
         cmd-args      (concat ["run" "-d"
                                (registry/flag (descriptor/kind descriptor) :no-pull)
                                "--name" container-name
                                "-w" workdir]
                               (when attempt
                                 ["--label" (str attempt-label "=" attempt)])
-                              (when stop-timeout
-                                ["--stop-timeout" (str stop-timeout)])
                               network-args
                               security-args
                               runtime-fs-args
@@ -426,7 +447,8 @@
                               (mapcat (fn [[k v]] ["-e" (str k "=" v)]) (sort argv-env))
                               (:args env)
                               resource-args
-                              (into [image] (get execution-plan :command ["sleep" "infinity"])))
+                              (when bounded? ["--entrypoint" (first command)])
+                              (into [image] (if bounded? (rest command) command)))
         result        (run-with-runtime-env
                        env #(run-runtime-process descriptor cmd-args))]
     (if (zero? (:exit result))

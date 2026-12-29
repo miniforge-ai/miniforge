@@ -10,8 +10,8 @@
 
 (deftest ^{:stratum 0} migrations-require-balanced-resource-replacement
   (doseq [[creates destroys expected] [[1 1 []] [2 2 []] [1 2 [:balance]] [2 1 [:balance]]
-                                      [0 1 [:creates :balance]] [1 0 [:destroys :balance]]
-                                      [0 0 [:creates :destroys]]]]
+                                       [0 1 [:creates :balance]] [1 0 [:destroys :balance]]
+                                       [0 0 [:creates :destroys]]]]
     (let [counts (assoc rules/empty-changes :creates creates :destroys destroys)]
       (is (= expected (rules/failed-rules :migrate counts)))))
   (is (= [:updates] (rules/failed-rules :migrate {:creates 1 :updates 1 :destroys 1}))))

@@ -49,56 +49,56 @@
 
 (deftest ^{:stratum 1} violation-shape-matches-scanner-canonical-keys
   (with-temp-repo
-   (fn [root]
-     (let [rel (make-fixture-file!
-                root
-                "components/foo/src/ai/miniforge/foo/core.clj"
-                "(ns ai.miniforge.foo.core)\n(defn b [] (throw (ex-info \"x\" {})))")
-           result (exc/scan-repo (.getAbsolutePath root))
-           v (first (:violations result))]
-       (testing "rule identification keys"
-         (is (= :std/exceptions-as-data (:rule/id v)))
-         (is (= "005" (:rule/category v)))
-         (is (= "Exceptions as Data" (:rule/title v))))
-       (testing "location keys (file:line:col)"
-         (is (= rel (:file v)))
-         (is (pos-int? (:line v)))
-         (is (some? (:column v))))
-       (testing "human-facing keys"
-         (is (string? (:current v)))
-         (is (string? (:suggested v))))
-       (testing "linter contract keys"
-         (is (= :warning (:severity v)) "severity is :warning, never :error")
-         (is (false? (:auto-fixable? v)) "linter does not auto-fix")
-         (is (contains? #{:cleanup-needed :fatal-only :local-boundary}
-                        (:classification v))))))))
+    (fn [root]
+      (let [rel (make-fixture-file!
+                 root
+                 "components/foo/src/ai/miniforge/foo/core.clj"
+                 "(ns ai.miniforge.foo.core)\n(defn b [] (throw (ex-info \"x\" {})))")
+            result (exc/scan-repo (.getAbsolutePath root))
+            v (first (:violations result))]
+        (testing "rule identification keys"
+          (is (= :std/exceptions-as-data (:rule/id v)))
+          (is (= "005" (:rule/category v)))
+          (is (= "Exceptions as Data" (:rule/title v))))
+        (testing "location keys (file:line:col)"
+          (is (= rel (:file v)))
+          (is (pos-int? (:line v)))
+          (is (some? (:column v))))
+        (testing "human-facing keys"
+          (is (string? (:current v)))
+          (is (string? (:suggested v))))
+        (testing "linter contract keys"
+          (is (= :warning (:severity v)) "severity is :warning, never :error")
+          (is (false? (:auto-fixable? v)) "linter does not auto-fix")
+          (is (contains? #{:cleanup-needed :fatal-only :local-boundary}
+                         (:classification v))))))))
 
 (deftest ^{:stratum 1} empty-repo-yields-zero-violations
   (with-temp-repo
-   (fn [root]
-     (let [result (exc/scan-repo (.getAbsolutePath root))]
-       (is (= [] (:violations result)))
-       (is (= 0 (:files-scanned result)))
-       (is (= {:cleanup-needed 0 :fatal-only 0 :local-boundary 0}
-              (:counts result)))))))
+    (fn [root]
+      (let [result (exc/scan-repo (.getAbsolutePath root))]
+        (is (= [] (:violations result)))
+        (is (= 0 (:files-scanned result)))
+        (is (= {:cleanup-needed 0 :fatal-only 0 :local-boundary 0}
+               (:counts result)))))))
 
 (deftest ^{:stratum 1} summary-counts-match-classifications
   (with-temp-repo
-   (fn [root]
-     (make-fixture-file!
-      root "components/foo/src/ai/miniforge/foo/core.clj"
-      (str "(ns ai.miniforge.foo.core)\n"
-           "(defn cleanup-site []\n"
-           "  (throw (ex-info \"GET failed\" {})))\n"
-           "(defn fatal-site []\n"
-           "  (throw (ex-info \"Unknown thing\" {})))\n"
-           "(defn boundary-site!\n"
-           "  \"Boundary wrapper around `boundary-site`. Calls the canonical\n"
-           "   anomaly-returning fn and throws only for legacy callers.\"\n"
-           "  []\n"
-           "  (throw (ex-info \"legacy boundary\" {})))\n"))
-     (let [{:keys [counts violations]} (exc/scan-repo (.getAbsolutePath root))]
-       (is (= 3 (count violations)))
-       (is (= 1 (:cleanup-needed counts)))
-       (is (= 1 (:fatal-only counts)))
-       (is (= 1 (:local-boundary counts)))))))
+    (fn [root]
+      (make-fixture-file!
+       root "components/foo/src/ai/miniforge/foo/core.clj"
+       (str "(ns ai.miniforge.foo.core)\n"
+            "(defn cleanup-site []\n"
+            "  (throw (ex-info \"GET failed\" {})))\n"
+            "(defn fatal-site []\n"
+            "  (throw (ex-info \"Unknown thing\" {})))\n"
+            "(defn boundary-site!\n"
+            "  \"Boundary wrapper around `boundary-site`. Calls the canonical\n"
+            "   anomaly-returning fn and throws only for legacy callers.\"\n"
+            "  []\n"
+            "  (throw (ex-info \"legacy boundary\" {})))\n"))
+      (let [{:keys [counts violations]} (exc/scan-repo (.getAbsolutePath root))]
+        (is (= 3 (count violations)))
+        (is (= 1 (:cleanup-needed counts)))
+        (is (= 1 (:fatal-only counts)))
+        (is (= 1 (:local-boundary counts)))))))

@@ -118,15 +118,15 @@
     (let [recorded (atom [])
           executor (core/create-executor)]
       (with-redefs [sh/record-backend-call! (fn [backend success?]
-                                                   (swap! recorded conj {:backend backend :success? success?})
-                                                   nil)
+                                              (swap! recorded conj {:backend backend :success? success?})
+                                              nil)
                     health/load-health (fn [] {:backends {} :switch-cooldowns {}
                                                :default-backend :anthropic
                                                :fallback-order [:anthropic :openai]})]
         (let [result (protocol/execute executor
-                                        (make-throwing-agent (ex-info "boom" {}))
-                                        (make-task)
-                                        {:llm-backend {:config {:backend :anthropic}}})]
+                                       (make-throwing-agent (ex-info "boom" {}))
+                                       (make-task)
+                                       {:llm-backend {:config {:backend :anthropic}}})]
           (is (false? (:success result)))
           (is (some #(and (= :anthropic (:backend %))
                           (false? (:success? %)))
@@ -137,15 +137,15 @@
     (let [recorded (atom [])
           executor (core/create-executor)]
       (with-redefs [sh/record-backend-call! (fn [backend success?]
-                                                   (swap! recorded conj {:backend backend :success? success?})
-                                                   nil)
+                                              (swap! recorded conj {:backend backend :success? success?})
+                                              nil)
                     health/load-health (fn [] {:backends {} :switch-cooldowns {}
                                                :default-backend :anthropic
                                                :fallback-order [:anthropic :openai]})]
         (let [result (protocol/execute executor
-                                        (make-success-agent)
-                                        (make-task)
-                                        {:llm-backend {:config {:backend :openai}}})]
+                                       (make-success-agent)
+                                       (make-task)
+                                       {:llm-backend {:config {:backend :openai}}})]
           (is (:success result))
           (is (some #(and (= :openai (:backend %))
                           (true? (:success? %)))
@@ -188,7 +188,7 @@
                        :success? true
                        :message "Test workaround applied"})]
         (let [result (protocol/execute executor retry-agent (make-task)
-                                        {:llm-backend {:config {:backend :anthropic}}})]
+                                       {:llm-backend {:config {:backend :anthropic}}})]
           (is (:success result))
           (is (true? (:self-healing/workaround-applied result)))
           (is (= 2 @call-count)))))))
@@ -207,11 +207,11 @@
                          :cooldown-until (java.time.Instant/now)}))]
         ;; Directly call the interface function
         (let [result (sh/check-backend-health-and-switch
-                       {:llm {:backend :anthropic}
-                        :config {:self-healing {:enabled true
-                                                :backend-auto-switch true
-                                                :backend-health-threshold 0.90
-                                                :backend-switch-cooldown-ms 1800000}}})]
+                      {:llm {:backend :anthropic}
+                       :config {:self-healing {:enabled true
+                                               :backend-auto-switch true
+                                               :backend-health-threshold 0.90
+                                               :backend-switch-cooldown-ms 1800000}}})]
           (is @switch-called?)
           (is (:switched? result))
           (is (= :openai (:to result))))))))
@@ -226,15 +226,15 @@
                     health/load-health (fn [] (throw (ex-info "not available" {})))]
         ;; Success case — should still work
         (let [result (protocol/execute executor
-                                        (make-success-agent)
-                                        (make-task)
-                                        {})]
+                                       (make-success-agent)
+                                       (make-task)
+                                       {})]
           (is (:success result)))
 
         ;; Failure case — should still return error result (not throw)
         (let [result (protocol/execute executor
-                                        (make-throwing-agent (ex-info "real error" {}))
-                                        (make-task)
-                                        {})]
+                                       (make-throwing-agent (ex-info "real error" {}))
+                                       (make-task)
+                                       {})]
           (is (false? (:success result)))
           (is (= "real error" (or (:message (:error result)) (:error result)))))))))

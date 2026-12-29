@@ -144,24 +144,24 @@
    process failure or missing output field."
   [{:pr/keys [number repo]}]
   (try+
-   (let [proc @(process/process ["gh" "pr" "view" (str number)
-                                 "--repo" repo "--json" "state"]
-                                {:out :string :err :string :throw false})]
-     (if (zero? (:exit proc))
-       (or (second (re-find gh-state-pattern (:out proc)))
-           (anomaly/anomaly :fault
-                            (t :worklist/gh-no-state)
-                            {:pr/number number :pr/repo repo
-                             :out (:out proc)}))
-       (anomaly/anomaly :fault
-                        (t :worklist/gh-nonzero-exit)
-                        {:pr/number number :pr/repo repo
-                         :exit (:exit proc) :err (:err proc)})))
-   (catch Object ex
-     (anomaly/anomaly :fault
-                      (t :worklist/gh-start-failed)
-                      {:pr/number number :pr/repo repo
-                       :cause (ex-message ex)}))))
+    (let [proc @(process/process ["gh" "pr" "view" (str number)
+                                  "--repo" repo "--json" "state"]
+                                 {:out :string :err :string :throw false})]
+      (if (zero? (:exit proc))
+        (or (second (re-find gh-state-pattern (:out proc)))
+            (anomaly/anomaly :fault
+                             (t :worklist/gh-no-state)
+                             {:pr/number number :pr/repo repo
+                              :out (:out proc)}))
+        (anomaly/anomaly :fault
+                         (t :worklist/gh-nonzero-exit)
+                         {:pr/number number :pr/repo repo
+                          :exit (:exit proc) :err (:err proc)})))
+    (catch Object ex
+      (anomaly/anomaly :fault
+                       (t :worklist/gh-start-failed)
+                       {:pr/number number :pr/repo repo
+                        :cause (ex-message ex)}))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -239,14 +239,14 @@
                       {:message (t :worklist/invalid-entry)
                        :errors  (get-in validated [:anomaly/data :errors])})
       (try+
-       (fs/create-dirs (fs/parent path))
-       (spit path (pr-str entry))
-       (schema/success :worklist entry)
-       (catch Object ex
-         (schema/failure :worklist
-                         {:message (t :worklist/write-failed)
-                          :path    path
-                          :cause   (ex-message ex)}))))))
+        (fs/create-dirs (fs/parent path))
+        (spit path (pr-str entry))
+        (schema/success :worklist entry)
+        (catch Object ex
+          (schema/failure :worklist
+                          {:message (t :worklist/write-failed)
+                           :path    path
+                           :cause   (ex-message ex)}))))))
 
 (defn ^{:stratum 3} load-worklist
   "Read and validate a WorklistEntry EDN from `path`.
@@ -262,19 +262,19 @@
 
     :else
     (try+
-     (let [entry     (edn/read-string (slurp path))
-           validated (validate-entry entry)]
-       (if (anomaly/anomaly? validated)
-         (schema/failure :worklist
-                         {:message (t :worklist/corrupt)
-                          :path    path
-                          :errors  (get-in validated [:anomaly/data :errors])})
-         (schema/success :worklist entry)))
-     (catch Object ex
-       (schema/failure :worklist
-                       {:message (t :worklist/read-failed)
-                        :path    path
-                        :cause   (ex-message ex)})))))
+      (let [entry     (edn/read-string (slurp path))
+            validated (validate-entry entry)]
+        (if (anomaly/anomaly? validated)
+          (schema/failure :worklist
+                          {:message (t :worklist/corrupt)
+                           :path    path
+                           :errors  (get-in validated [:anomaly/data :errors])})
+          (schema/success :worklist entry)))
+      (catch Object ex
+        (schema/failure :worklist
+                        {:message (t :worklist/read-failed)
+                         :path    path
+                         :cause   (ex-message ex)})))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

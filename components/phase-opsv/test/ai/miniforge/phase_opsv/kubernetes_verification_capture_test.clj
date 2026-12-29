@@ -75,10 +75,10 @@
                    (assoc-in [inventory/pods-path "items" 0 "status"] {"phase" "Pending"})
                    (update-in [inventory/pods-path "items" 0 "metadata"] dissoc "ownerReferences")
                    (assoc-in [inventory/replica-sets-path "items" 0 "spec" "template" "spec" "imagePullSecrets"]
-                              [{"name" "missing-old-controller-dependency"}]))
+                             [{"name" "missing-old-controller-dependency"}]))
         [result calls] (fixtures/capture! routes {})
         [pending] (fixtures/capture! (update-in routes [inventory/replica-sets-path "items" 0 "spec" "template" "spec"]
-                                               dissoc "imagePullSecrets") {})]
+                                                dissoc "imagePullSecrets") {})]
     (is (anomaly/anomaly? result))
     (is (m/validate phase/KubernetesVerificationObservation pending))
     (is (= {"phase" "Pending"}
@@ -102,13 +102,13 @@
 
 (deftest ^{:stratum 0} optional-reference-absence-remains-distinct-from-a-required-use-test
   (let [routes (walk/postwalk
-                 #(if (and (map? %) (contains? % "configMapKeyRef"))
-                    (assoc-in % ["configMapKeyRef" "optional"] true) %)
-                 (dissoc (fixtures/routes) wire/config-path))
+                #(if (and (map? %) (contains? % "configMapKeyRef"))
+                   (assoc-in % ["configMapKeyRef" "optional"] true) %)
+                (dissoc (fixtures/routes) wire/config-path))
         [optional] (fixtures/capture! routes {})
         [required] (fixtures/capture!
-                     (assoc-in routes [inventory/pods-path "items" 0 "spec" "containers" 0
-                                        "env" 0 "valueFrom" "configMapKeyRef" "optional"] false) {})]
+                    (assoc-in routes [inventory/pods-path "items" 0 "spec" "containers" 0
+                                      "env" 0 "valueFrom" "configMapKeyRef" "optional"] false) {})]
     (is (m/validate phase/KubernetesVerificationObservation optional))
     (is (= ["Secret"] (mapv #(get % "kind") (:kubernetes/configuration optional))))
     (is (anomaly/anomaly? required))))
@@ -151,11 +151,11 @@
         reply wire/reply!
         expired (atom false)
         [result calls] (with-redefs [io/remaining-ms #(if @expired 0 (remaining %))
-                                    wire/reply! (fn [routes calls options]
-                                                  (let [result (reply routes calls options)]
-                                                    (when (= fixtures/cluster-path (wire/path options))
-                                                      (reset! expired true))
-                                                    result))]
+                                     wire/reply! (fn [routes calls options]
+                                                   (let [result (reply routes calls options)]
+                                                     (when (= fixtures/cluster-path (wire/path options))
+                                                       (reset! expired true))
+                                                     result))]
                          (fixtures/capture! (fixtures/routes) {}))]
     (is (= :timeout (:anomaly/type result)))
     (is (= 7 (count calls))))

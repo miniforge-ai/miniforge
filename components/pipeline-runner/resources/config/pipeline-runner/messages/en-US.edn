@@ -25,6 +25,14 @@
   "Stage {name}: {count} record(s) have no value for the pipeline's record id, {field}"
   :run/record-id-repeated
   "Stage {name}: {count} value(s) of the pipeline's record id, {field}, name more than one record"
+  :run/recovery-needs-record-id     "Run {run} cannot be recovered: the pipeline declares no :pipeline/record-id, so its records cannot be told apart"
+  :run/recovery-of-another-pipeline "Run {run} cannot be recovered: it ran another pipeline, or another version of this one"
+  :run/recovery-without-outcomes    "Run {run} cannot be recovered: it has no record outcomes"
+  :run/recovery-outcomes-malformed  "Run {run} cannot be recovered: its record outcomes are damaged, so they do not say which records were delivered"
+  :run/deliveries-left-open
+  "Records of the run it recovers are not delivered, or not known to be delivered, at these publish stages: {stages}"
+  :run/records-left-unprocessed
+  "The run it recovers left {count} record(s) that no stage finished with, and this run did not read them again"
   :run/nothing-left-to-publish
   "Stage {name} published nothing: quality rules left it no record, and rejected {count}"
   :run/publication-refused
@@ -37,6 +45,7 @@
   :run/spawn-unnamed         "Stage {name}: its spawn function returned a request without a non-blank :spawn/name"
   :run/spawn-duplicate       "Stage {name}: its spawn function returned two requests named {child}; a child's name is its key"
   :run/spawn-publish-name-taken "Stage {name}: its spawn function returned a publish stage named {child}, as another publish stage is; a record's deliveries are listed by that name"
+  :run/spawn-validate-name-taken "Stage {name}: its spawn function returned a validate stage named {child}, as another validate stage is; a record's rejection is listed by that name"
   :run/spawn-not-plain-data  "Stage {name}: its spawn function returned a request that is not plain data, such as one holding a function; spawned children are recorded as data"
 
   ;; Execution backends (backend.clj)

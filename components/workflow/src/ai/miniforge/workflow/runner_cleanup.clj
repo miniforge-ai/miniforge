@@ -67,10 +67,10 @@
 (defn- ^{:stratum 0} release-acquired-environments! [acquired-env]
   (when acquired-env
     (resources/finish!
-      (partial env/release-execution-environment! (:executor acquired-env)
-               (:environment-id acquired-env))
-      (partial env/release-execution-environment! (:worktree-executor acquired-env)
-               (:worktree-environment-id acquired-env)))))
+     (partial env/release-execution-environment! (:executor acquired-env)
+              (:environment-id acquired-env))
+     (partial env/release-execution-environment! (:worktree-executor acquired-env)
+              (:worktree-environment-id acquired-env)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -88,7 +88,7 @@
     (doseq [err errors]
       (when event-stream
         (events/publish-event! event-stream
-                        (es/knowledge-promotion-failed event-stream err))))))
+                               (es/knowledge-promotion-failed event-stream err))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -103,7 +103,7 @@
         promote (partial try-promote! opts event-stream)
         release (partial release-acquired-environments! acquired-env)]
     (resources/finish! observe
-      (partial resources/finish! synthesize
-        (partial resources/finish! promote release)))))
+                       (partial resources/finish! synthesize
+                                (partial resources/finish! promote release)))))
 
 (comment ::post-workflow-resource-lifetime)

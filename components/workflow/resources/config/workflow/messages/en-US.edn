@@ -70,6 +70,7 @@
   :status/no-phases          "Workflow has no phases"
   :status/max-phases         "Exceeded maximum phase count: {max-phases}"
   :status/phase-retries-exhausted "Phase {phase} failed {retries} times in a row — aborting to avoid a retry runaway"
+  :status/pipeline-timeout   "Run passed its deadline, {seconds} seconds after it started. A governed run and its capsule stop at that deadline, and the runs it starts stop no later. Set the limit of one run with mf run --max-time, or a workflow's with :max-total-time-seconds in :workflow/config"
   :status/empty-pipeline     "Workflow pipeline is empty"
   :status/duplicate-phases   "Duplicate phase ids make transition targets ambiguous"
   :status/paused             "⏸  Workflow paused, waiting for resume..."
@@ -126,12 +127,15 @@
   :dag/delivered-phase-failed "Phase {phase} failed after the plan's tasks opened their own pull requests, which the run cannot change, so the run ends here: {reason}"
   :dag/delivered-phase-ended  "Phase {phase} failed after the plan's tasks opened their own pull requests. The run cannot change those pull requests, so it ends here."
   :dag/task-failure           "task {task-id}: {message}"
+  :dag/task-work-not-pushed   "The task's work after {phases} is not on its branch {branch}: it was not pushed, and no later push carried it, so the task failed"
   :dag/task-failure-separator "; "
   :dag/sub-workflow-failed    "Sub-workflow failed"
   :dag/combined-no-base       "Could not find where the tasks' combined commit {sha} meets the run's checkout: {error}"
   :dag/combined-does-not-apply "The tasks' combined changes do not apply to the run's checkout, which is left as it was: {error}"
   :dag/combined-landing-failed "Could not copy the tasks' combined changes into the run's checkout: {error}"
+  :dag/combined-landing-partial "Copying the tasks' combined changes stopped part-way, and these paths in the run's checkout could not be put back, so they may hold part of the changes: {paths}. {error}"
   :dag/combined-submodule-change "The tasks' combined changes move the submodule revision of {paths}, which cannot land uncommitted; the run's checkout is left as it was."
+  :dag/combined-unreadable-path "The tasks' combined changes name {paths}, read from git with U+FFFD, the mark of bytes that are not UTF-8, so a landing stopped part-way could not put them back; the run's checkout is left as it was."
   :dag/combined-unavailable   "Phases after the plan's tasks check the run's checkout without the work of {tasks}: those tasks finished in an earlier attempt, so this run has no branch for them."
 
   ;; Configurable workflow execution
@@ -214,6 +218,8 @@
   :dag.merge/unrelated-histories     "Parents share no common ancestor — refusing to merge"
   :dag.merge/strategy-unsupported    "Merge strategy {strategy} is not supported in this stage"
   :dag.merge/conflict                "Multi-parent merge conflicted"
+  :dag.merge/git-deadline-passed     "git was stopped at the run's deadline"
+  :dag.merge/git-stopped             "git was stopped before it exited ({outcome})"
   :dag.merge/merge-failed-worktree   "Could not create temp worktree for merge"
   :dag.merge/merge-failed-ref-write  "Failed to write merge result to namespaced ref"
   :dag.merge/merge-failed-head-read  "Merge succeeded but rev-parse HEAD failed"
@@ -271,4 +277,9 @@
   "Use the Edit and Write tools to resolve the conflict markers (<<<<<<<, =======, >>>>>>>) in each file. Read the surrounding code carefully — do not blindly pick `ours` or `theirs`. Produce a merge that combines both parents' intent: the goal is a working tree that compiles and tests cleanly, not a syntactic resolution. Stage your edits with `git add` for each file you change; the orchestrator commits and verifies."
 
   :dag.merge.resolution.prompt/agent-error
-  "Agent invocation threw: {error}"}}
+  "Agent invocation threw: {error}"
+
+  ;; Observe phase skip reasons
+  :observe/no-prs         "No PRs to observe"
+  :observe/no-self-author "No self-author resolved (gh unauthenticated?) — cannot poll PRs"
+  :observe/no-pr-numbers  "PR infos have no extractable PR number; cannot scope the monitor to this run's PRs"}}

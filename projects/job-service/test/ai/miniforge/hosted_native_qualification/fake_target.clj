@@ -55,7 +55,7 @@
          (case (:evidence/operation query)
            :artifacts {:artifacts [{:artifact-id (random-uuid) :sha256 expected :size-bytes 1 :media-type "text/plain"}]}
            :receipts {:receipts (mapv (fn [sha] {:receipt-id (random-uuid) :kind "synthetic"
-                                                :recorded-at fixture/fixture-time :sha256 sha}) [hash-a hash-b])})))
+                                                 :recorded-at fixture/fixture-time :sha256 sha}) [hash-a hash-b])})))
 
 (defn- ^{:stratum 1} proof [run-id]
   {:run-id run-id :lease-sha256 hash-a :session-sha256 hash-a :process-sha256 hash-a
@@ -68,9 +68,9 @@
   (let [unblock (promise)
         instance (runner/in-process-runner
                   {:load-workflow identity :run-workflow! (fn [_ id inputs]
-                                                           (swap! calls conj [id inputs])
-                                                           (when (:timeout faults) @unblock)
-                                                           :completed)})]
+                                                            (swap! calls conj [id inputs])
+                                                            (when (:timeout faults) @unblock)
+                                                            :completed)})]
     {:ports {:authenticator (caller/reference-adapter caller/conformance-scenario) :authorizer authorizer
              :store (store/memory-store) :store-write-ready? (constantly true) :ownership-ready? (constantly true)
              :workflows [{:id "native-qualification" :version "1.0.0" :input-schema {}}]

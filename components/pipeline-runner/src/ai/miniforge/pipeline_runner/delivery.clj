@@ -43,15 +43,30 @@
 
 (defn- ^{:stratum 0} unaccounted
   "A failed outcome for `context`, what went wrong. The sink did not account
-   for the records, so it may have written any of them: each delivery is
-   :unknown."
-  [ids context]
-  (let [deliveries (mapv (fn [id] {:record/id id :record/delivery :unknown}) ids)]
-    (merge context {:status :failed :publish/deliveries deliveries})))
+   for the records it was sent, so it may have written any of them: each
+   delivery is :unknown. The `kept` ones stand."
+  [ids kept context]
+  (let [sent (mapv (fn [id] {:record/id id :record/delivery :unknown}) ids)]
+    (merge context {:status :failed :publish/deliveries (into sent kept)})))
+
+(defn- ^{:stratum 0} with-account
+  "`outcome` of a publish stage whose sink gave `answer`, with
+   :publish/accounted? true when the answer lists receipts: they tell what
+   became of every record. `conn/check-receipts` lets an answer without a
+   list pass when there were no records, and such an answer confirms no
+   write. It reads receipts from a map only, and so does this."
+  [outcome answer]
+  (cond-> outcome
+    (and (map? answer) (sequential? (:publish/receipts answer))) (assoc :publish/accounted? true)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} accounted
+(defn- ^{:stratum 1} deliveries
+  "One delivery for each of `ids`, by the sink's `receipts`, then the `kept` ones."
+  [receipts ids kept]
+  (into (mapv (comp receipt->delivery receipts) ids) kept))
+
+(defn ^{:stratum 1} accounted
   "The outcome of publish stage `stage-name` with one delivery for each of
    its records: :completed when the sink has them all, or some of them under
    the :allow-partial policy; :failed otherwise."
@@ -73,20 +88,24 @@
    with one {:record/id :record/delivery} per id, in order, and what went
    wrong. A delivery is :delivered or :failed only on the sink's own receipt.
    When the sink throws, returns an anomaly or returns receipts that do not
-   account for every record, each one is :unknown. Plain try:
-   pipeline-runner has no slingshot dependency (rule 211)."
-  [stage-name policy ids publish!]
+   account for every record, each one is :unknown. Otherwise, when the
+   answer lists receipts, :publish/accounted? is true, and a stage that
+   fails after its sink answered keeps that; see `with-account`. `kept` are
+   deliveries an earlier run made that stand, and they count as the stage's
+   own. Plain try: pipeline-runner has no slingshot dependency (rule 211)."
+  [stage-name policy ids kept publish!]
   (try
     (let [answer   (publish!)
           receipts (when-not (anomaly/any-anomaly? answer) (conn/check-receipts ids answer))]
       (cond
-        (anomaly/any-anomaly? answer) (unaccounted ids (anomaly-context answer))
-        (anomaly/anomaly? receipts)    (unaccounted ids {:error-message (:anomaly/message receipts)
-                                                         :error-kind    :receipts
-                                                         :anomaly       receipts})
-        :else                          (accounted stage-name policy (mapv (comp receipt->delivery receipts) ids))))
+        (anomaly/any-anomaly? answer)  (unaccounted ids kept (anomaly-context answer))
+        (anomaly/anomaly? receipts)    (unaccounted ids kept {:error-message (:anomaly/message receipts)
+                                                              :error-kind    :receipts
+                                                              :anomaly       receipts})
+        :else
+        (with-account (accounted stage-name policy (deliveries receipts ids kept)) answer)))
     (catch Exception e
-      (unaccounted ids (exception-context e)))))
+      (unaccounted ids kept (exception-context e)))))
 
 (comment
-  (publish-outcome "Publish" :require-complete ["0" "1"] #(conn/acknowledge-all ["0" "1"])))
+  (publish-outcome "Publish" :require-complete ["0" "1"] [] #(conn/acknowledge-all ["0" "1"])))

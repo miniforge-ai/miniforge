@@ -69,4 +69,4 @@
     (testing "rollback"
       (imp/rollback-proposal! pipeline (:improvement/id proposal) "regression detected")
       (is (= :rolled-back (:improvement/status
-                            (first (imp/get-proposals pipeline :rolled-back))))))))
+                           (first (imp/get-proposals pipeline :rolled-back))))))))

@@ -15,7 +15,6 @@
   :need/audit-sink           "Events kept outside miniforge's process"
 
   ;; Why a check did not pass (suite.clj)
-  :result/no-fixture   "The suite has no checks for this need yet"
   :result/no-adapter   "The target names no adapter for this need"
   :result/failed       "The check failed; its detail says what it saw"
   :result/unrun        "The adapter does not supply what this check needs"

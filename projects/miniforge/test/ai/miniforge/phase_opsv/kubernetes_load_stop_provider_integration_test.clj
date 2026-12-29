@@ -28,13 +28,13 @@
     (is (= 1 (get-in result [:effect/observed :load/deadline-seconds])))
     (is (= fixtures/confirmed-revision (get-in result [:effect/observed :kubernetes/resource-version])))
     (is (= #{:kubernetes/resource :kubernetes/resource-version :load/deadline-seconds}
-            (set (keys (:effect/observed result)))))
+           (set (keys (:effect/observed result)))))
     (is (nil? (:load/quiescence result)))
     (is (nil? (:recovery/verified? result)))))
 
 (defn- ^{:stratum 0} check-current-retention [fixture]
   (let [changed (assoc-in fixture [:recovery/runtime :context :execution/opts
-                                  :opsv/recovery-plan-admission :recovery/approved-plan-hashes] #{})
+                                   :opsv/recovery-plan-admission :recovery/approved-plan-hashes] #{})
         [result calls] (fixtures/execute changed)]
     (is (not= :succeeded (:effect/state result)))
     (is (empty? calls))))

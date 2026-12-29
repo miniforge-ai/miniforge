@@ -94,7 +94,7 @@
    them once per run and passes them to `check-isolated`."
   [descriptor]
   (when-let [{:keys [info-format fields]} (registry/flag (descriptor/kind descriptor)
-                                                          :isolated-network-qualified)]
+                                                         :isolated-network-qualified)]
     (let [r      (run-runtime-timed default-release-timeout-ms descriptor "info" "--format" info-format)
           values (str/split (str/trim (get r :out "")) #"\|" -1)]
       (when (and (zero? (:exit r)) (= (count fields) (count values)))

@@ -114,6 +114,8 @@
       (is (contains? (rules (vec (concat (subvec argv 0 i) (subvec argv (+ i 2))))) :gateway-gate/hardening)
           (str "no " flag))))
   (is (contains? (rules (mapv #(if (= "1000:1000" %) "0:0" %) argv)) :gateway-gate/hardening) "root")
+  (testing "given the program directory as a `--mount` in place of `-v` → refused"
+    (is (contains? (rules (mapv #(if (= "-v" %) "--mount" %) argv)) :gateway-gate/mounts)))
   (is (contains? (rules (mapv #(if (= "--read-only" %) "--read-only=false" %) argv)) :gateway-gate/hardening)
       "a disabled read-only root")
   (doseq [[rule flag] [[:gateway-gate/mounts "--read-only-tmpfs=false"] [:gateway-gate/env "--http-proxy=false"]]]

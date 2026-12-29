@@ -142,7 +142,7 @@
 (deftest ^{:stratum 0} extract-input-maps-event-keys-test
   (testing "extracts event values via input-from-event mapping"
     (let [t {:run {:input-from-event {:branch :pr/branch
-                                       :repo   :pr/repo}}}
+                                      :repo   :pr/repo}}}
           e {:pr/branch "feat/x" :pr/repo "org/repo"}
           result (match/extract-input t e)]
       (is (= {:branch "feat/x" :repo "org/repo"} result)))))

@@ -16,7 +16,7 @@
 
 (defn- ^{:stratum 0} completed-phase-label [phases]
   (if (seq phases) (str/join ", " (map name phases))
-    (messages/t :status/value-none)))
+      (messages/t :status/value-none)))
 
 (defn- ^{:stratum 0} print-field [[message value]]
   (println (messages/t message {:value value})))
@@ -24,7 +24,7 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} field-values [{:keys [status spec-name event-count completed-phases
-                                        completed-dag-task-count last-updated]}]
+                                           completed-dag-task-count last-updated]}]
   [[:status/field-status (util/status-label status)]
    [:status/field-spec (known-or-unknown spec-name)]
    [:status/field-events event-count]
@@ -44,12 +44,14 @@
 
 (defn ^{:stratum 2} print-workflow [summary]
   (display/print-info (messages/t :status/workflow {:workflow-id (:workflow-id summary)}))
+  (println (messages/t :workflow-history/unverified))
   (run! print-field (field-values summary)))
 
 (defn ^{:stratum 2} print-all [summaries]
   (display/print-info (messages/t :status/all-workflows))
   (if-let [recent (seq (take summary-limit summaries))]
-    (run! print-summary recent)
+    (do (println (messages/t :workflow-history/unverified))
+        (run! print-summary recent))
     (println (str "  " (messages/t :status/value-none)))))
 
 (comment

@@ -37,29 +37,29 @@
   (testing ":review/decision :approved → :passed? true"
     (is (= {:passed? true}
            (policy/check-review-approved
-             {:review/decision :approved
-              :review/summary "ok"
-              :review/issues []}
-             {})))))
+            {:review/decision :approved
+             :review/summary "ok"
+             :review/issues []}
+            {})))))
 
 (deftest ^{:stratum 0} check-review-approved-passes-on-conditionally-approved
   (testing ":review/decision :conditionally-approved → :passed? true"
     (is (= {:passed? true}
            (policy/check-review-approved
-             {:review/decision :conditionally-approved}
-             {})))))
+            {:review/decision :conditionally-approved}
+            {})))))
 
 (deftest ^{:stratum 0} check-review-approved-fails-on-changes-requested
   (let [result (policy/check-review-approved
-                 {:review/decision :changes-requested}
-                 {})]
+                {:review/decision :changes-requested}
+                {})]
     (is (false? (:passed? result)))
     (is (= :not-approved (-> result :errors first :type)))))
 
 (deftest ^{:stratum 0} check-review-approved-fails-on-rejected
   (let [result (policy/check-review-approved
-                 {:review/decision :rejected}
-                 {})]
+                {:review/decision :rejected}
+                {})]
     (is (false? (:passed? result)))))
 
 (deftest ^{:stratum 0} check-review-approved-fossil-paths-no-longer-honored

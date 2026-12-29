@@ -195,9 +195,9 @@
         load-wf      loader/load-workflow
         sub-id       :event-trigger]
     (event-stream/subscribe!
-      stream
-      sub-id
-      (partial handle-trigger-event triggers opts runs-atom load-wf run-pipeline))
+     stream
+     sub-id
+     (partial handle-trigger-event triggers opts runs-atom load-wf run-pipeline))
     {:subscriber-id sub-id
      :stop-fn       #(do (event-stream/unsubscribe! stream sub-id)
                          (stop-runs! runs-atom stop-timeout-ms))}))

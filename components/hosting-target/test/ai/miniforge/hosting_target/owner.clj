@@ -5,6 +5,7 @@
   "Adapters a target's owner might name, as a target file does."
   (:require
    [ai.miniforge.audit-sink.interface :as audit-sink]
+   [ai.miniforge.registry-scope.interface :as registry-scope]
    [ai.miniforge.runtime-signing.interface :as signing]
    [babashka.fs :as fs]))
 
@@ -24,6 +25,12 @@
   []
   (let [sink (audit-sink/memory-sink)]
     {:open (constantly sink)}))
+
+(defn- ^{:stratum 0} open-registry
+  "A registry that issues credentials, and lets anyone push and pull."
+  []
+  (let [use! (constantly registry-scope/access-granted)]
+    {:registry (registry-scope/memory-registry) :push! use! :pull use!}))
 
 (defn ^{:stratum 0} unasserted
   "An adapter whose pre-condition fails when it has no settings."
@@ -55,6 +62,11 @@
   "An adapter that cannot be opened."
   [_settings _directory]
   (throw (ex-info secret {})))
+
+(defn ^{:stratum 1} image-registry
+  "A registry that checks no credential."
+  [_settings _directory]
+  {:make-target open-registry})
 
 ;------------------------------------------------------------------------------ Layer 2
 

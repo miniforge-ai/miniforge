@@ -85,12 +85,12 @@
   (if (empty? aliases)
     arguments
     (reduce-kv
-      (fn [acc k v]
-        (if-let [aliased (get aliases k)]
-          (assoc acc aliased v)
-          (assoc acc k v)))
-      {}
-      arguments)))
+     (fn [acc k v]
+       (if-let [aliased (get aliases k)]
+         (assoc acc aliased v)
+         (assoc acc k v)))
+     {}
+     arguments)))
 
 ;------------------------------------------------------------------------------ Layer 1
 ;; Extensible handler registry

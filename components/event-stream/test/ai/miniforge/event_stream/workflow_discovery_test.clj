@@ -14,7 +14,7 @@
   (let [root (io/file (System/getProperty "java.io.tmpdir") (str (random-uuid)))]
     (.mkdirs root)
     (try+ (check root)
-         (finally (doseq [file (reverse (file-seq root))] (.delete ^java.io.File file))))))
+          (finally (doseq [file (reverse (file-seq root))] (.delete ^java.io.File file))))))
 
 (defn- ^{:stratum 0} check-layout-discovery [root]
   (let [live (layout/live-subdir)

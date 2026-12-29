@@ -157,7 +157,7 @@
 (deftest ^{:stratum 1} an-uninspectable-worktree-fails-the-gate-test
   (testing "a supplied worktree git cannot read is a failure, not an artifact-only pass"
     (let [dir (str (Files/createTempDirectory "no-secrets-not-git" (make-array FileAttribute 0)))]
-      (is (= :worktree-uninspectable
+      (is (= :no-secrets-git-unfinished
              (-> (check {:code/files [{:path "a.py" :content "x = 1\n"}]}
                         {:execution/worktree-path dir})
                  :errors first :type)))))
@@ -177,15 +177,15 @@
           (is (= [{:file "src/app.py" :line 2 :commit leaky}] (-> result :errors first :locations)))
           (is (str/includes? (-> result :errors first :message) (subs leaky 0 12))))))))
 
-(deftest ^{:stratum 1} unreadable-history-is-uninspectable-test
-  (testing "a blob read that fails while scanning history fails the gate"
+(deftest ^{:stratum 1} test-a-history-read-that-fails-denies-as-unfinished
+  (testing "given a blob read that exits 128 while scanning history → the gate denies as unfinished"
     (let [dir  (temp-git-repo {"a.py" "x = 1\n"})
           base (str/trim (:out (sh! dir "rev-parse" "HEAD")))
           ctx  (capsule-ctx dir)
           real (:execution/execute-fn ctx)]
       (spit (str dir "/a.py") "x = 2\n")
       (sh! dir "commit" "-qam" "change")
-      (is (= :worktree-uninspectable
+      (is (= :no-secrets-git-unfinished
              (-> (check {:code/files [] :code/base-refs [base]}
                         (assoc ctx :execution/execute-fn
                                (fn [executor env-id cmd opts]
@@ -215,8 +215,8 @@
                                    (if (str/includes? cmd "'rev-list'")
                                      {:ok? true :data {:exit-code 128 :stdout ""}}
                                      (real executor env-id cmd opts)))))]
-        (is (= :secrets-detected (-> result :errors first :type)))
-        (is (= [{:file "deploy.env" :line 1}] (-> result :errors first :locations)))))))
+        (is (= [:no-secrets-git-unfinished :secrets-detected] (mapv :type (:errors result))))
+        (is (= [{:file "deploy.env" :line 1}] (-> result :errors second :locations)))))))
 
 (deftest ^{:stratum 1} the-task-base-precedes-the-environment-base-test
   (testing "with no artifact (a persistence-boundary check), the carried task base is used"
@@ -266,12 +266,12 @@
     (spit (str dir "/src/app.py") (str "import os\npassword = \"" opaque "\"\n"))
     (sh! dir "commit" "-qam" "task checkpoint")
     (let [head (str/trim (:out (sh! dir "rev-parse" "HEAD")))]
-    (testing "a credential committed after the task base is still found, in the file and its commit"
-      (is (= #{{:file "src/app.py" :line 2} {:file "src/app.py" :line 2 :commit head}}
-             (locations {:code/files [] :code/base-refs [base]} dir))))
-    (testing "a resumed workspace's A...HEAD range resolves to the merge base"
-      (is (= #{{:file "src/app.py" :line 2} {:file "src/app.py" :line 2 :commit head}}
-             (locations {:code/files [] :code/base-refs [(str base "...HEAD")]} dir)))))
+      (testing "a credential committed after the task base is still found, in the file and its commit"
+        (is (= #{{:file "src/app.py" :line 2} {:file "src/app.py" :line 2 :commit head}}
+               (locations {:code/files [] :code/base-refs [base]} dir))))
+      (testing "a resumed workspace's A...HEAD range resolves to the merge base"
+        (is (= #{{:file "src/app.py" :line 2} {:file "src/app.py" :line 2 :commit head}}
+               (locations {:code/files [] :code/base-refs [(str base "...HEAD")]} dir)))))
     (testing "with no task base the gate falls back to HEAD, which already holds it"
       (is (= #{} (locations {:code/files []} dir))))))
 

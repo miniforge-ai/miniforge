@@ -80,6 +80,17 @@
     (and (:docker registry-config) (seq runtime-config))
     (update :docker merge runtime-config)))
 
+(defn ^{:stratum 0} with-probe-deadline
+  "Give the registry's :docker and :kubernetes slots DEADLINE-MS, a
+   governed run's deadline or nil, so the probes that pick and check its
+   capsule executor end by then (N11 §2.2)."
+  [registry-config deadline-ms]
+  (reduce (fn [config slot]
+            (cond-> config
+              (and deadline-ms (get config slot)) (assoc-in [slot :deadline-ms] deadline-ms)))
+          registry-config
+          [:docker :kubernetes]))
+
 (defn ^{:stratum 0} select-capsule-executor
   "Select executor for mode; rejects worktree fallback in governed mode (N11 §7.4)."
   [registry mode {:keys [select-exec executor-type]}]
@@ -307,10 +318,10 @@
    acquisition returns."
   [environment]
   (try+ (boundary/head-sha (:worktree-path environment))
-    (catch Object _
-      (cleanup/after-failure!
-       (:throwable &throw-context)
-       #(boundary/release! (:executor environment) (:environment-id environment))))))
+        (catch Object _
+          (cleanup/after-failure!
+           (:throwable &throw-context)
+           #(boundary/release! (:executor environment) (:environment-id environment))))))
 
 (defn- ^{:stratum 0} release-acquired!
   "Release ENVIRONMENT, and the host worktree a governed capsule holds."
@@ -318,6 +329,18 @@
   (cleanup/finish!
    #(boundary/release! (:executor environment) (:environment-id environment))
    #(boundary/release! (:worktree-executor environment) (:worktree-environment-id environment))))
+
+(defn ^{:stratum 0} track-pushed
+  "PHASE-CTX with :execution/pushed-sha set to the commit the boundary
+   persist that returned RESULT put on the remote branch: the one it
+   pushed, or HEAD when it found the branch already there (`:on-remote?`).
+   A persist that committed without pushing, was skipped or failed leaves
+   the last one as it was."
+  [result phase-ctx]
+  (let [{:keys [pushed? on-remote? commit-sha]} (when (and (some? result) (dag/ok? result))
+                                                  (dag/unwrap result))]
+    (cond-> phase-ctx
+      (and (or pushed? on-remote?) (seq commit-sha)) (assoc :execution/pushed-sha commit-sha))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -329,8 +352,8 @@
    returns."
   [event-stream run-id environment]
   (try+ (notifications/warn-open-egress! env-logger event-stream run-id environment)
-    (catch Object _
-      (cleanup/after-failure! (:throwable &throw-context) (partial release-acquired! environment)))))
+        (catch Object _
+          (cleanup/after-failure! (:throwable &throw-context) (partial release-acquired! environment)))))
 
 (defn ^{:stratum 1} refuse-skipped-environment-conflict!
   "Throw an :anomalies/incorrect anomaly when OPTS skip the execution
@@ -537,6 +560,26 @@
     (dissoc phase-ctx :execution/unpersisted-phases)
     (update phase-ctx :execution/unpersisted-phases (fnil conj #{}) (boundary-phase context))))
 
+(defn ^{:stratum 1} track-unpublished
+  "PHASE-CTX noting the phase CONTEXT ran, as :execution/unpublished-phases,
+   when the boundary persist that returned RESULT did not put its work on
+   the remote: it was skipped, failed or threw, or held HEAD back
+   (`:pushed? false`). A persist that pushed, or found the remote branch at
+   HEAD (`:on-remote?`), clears them, since every earlier commit is in
+   HEAD. Two leave them as they were: nothing to do reported without
+   asking a remote (the local tier's), and a held persist whose HEAD is
+   the commit this run last put on the branch (:execution/pushed-sha). A
+   held persist that committed has a new HEAD, so only one with nothing
+   to commit can match; it adds no work."
+  [context result phase-ctx]
+  (let [{:keys [pushed? on-remote? no-changes? commit-sha]} (when (and (some? result) (dag/ok? result))
+                                                              (dag/unwrap result))]
+    (cond
+      (or (true? pushed?) (true? on-remote?)) (dissoc phase-ctx :execution/unpublished-phases)
+      (or (true? no-changes?)
+          (and (some? commit-sha) (= commit-sha (:execution/pushed-sha phase-ctx)))) phase-ctx
+      :else (update phase-ctx :execution/unpublished-phases (fnil conj #{}) (boundary-phase context)))))
+
 (defn ^{:stratum 1} warn-pre-acquired-egress!
   "Warn about the egress of a governed capsule its caller acquired before
    the run, as `mf run --sandbox` does: `opts` carries its :executor,
@@ -575,20 +618,30 @@
    `runner-preparation/acquire-environment`, its only caller, runs
    `refuse-local-when-governed-required!` first."
   [workflow-id {:keys [repo-url branch repo-path execution-mode executor-config
-                       runtime-config resume-workspace event-stream run-id]}]
+                       runtime-config resume-workspace deadline-ms event-stream run-id]}]
   (let [mode (get {:governed :governed} execution-mode :local)
         acquired
         (try+
           (let [fns      (dag-executor-fns)
-                config   (with-runtime-config (registry-config-for-mode mode executor-config)
-                                              runtime-config)
+                config   (-> (registry-config-for-mode mode executor-config)
+                             (with-runtime-config runtime-config)
+                             (with-probe-deadline (when (= :governed mode) deadline-ms)))
                 registry ((:create-registry fns) config)
                 executor (select-capsule-executor registry mode fns)
                 branch   (or (:branch resume-workspace) branch)
                 env-config (cond-> {}
                              repo-url (assoc :repo-url repo-url)
                              branch   (assoc :branch branch)
-                             repo-path (assoc :repo-path repo-path))]
+                             repo-path (assoc :repo-path repo-path)
+                             ;; The run's deadline, when it has one (N11
+                             ;; §2.2). A capsule's executor gives it the
+                             ;; time left at launch, so it stops itself by
+                             ;; then. A local run has one only when its
+                             ;; caller gave it one, as a parent run does
+                             ;; its child, and its worktree executor gets
+                             ;; it too.
+                             deadline-ms
+                             (assoc :deadline-ms deadline-ms))]
             (when-let [a (check-executor-for-mode
                           executor mode
                           (when-not executor (runtime-selection-failure registry fns)))]

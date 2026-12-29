@@ -38,10 +38,12 @@
              :provider-env   ["CLAUDE_CODE_USE_BEDROCK" "CLAUDE_CODE_USE_VERTEX"]}))
 
 (def ^{:stratum 0} governed
-  "A trusted governed launch of Claude whose env carries a fake value."
+  "A trusted governed launch of Claude whose env carries a fake value,
+   with a time limit of 10 minutes, so its gateway has a lifetime."
   {:model-gateway/backend :claude
    :agent-backend         :claude
    :trust-level           :trusted
+   :time-limit-ms         600000
    :env                   {"ANTHROPIC_API_KEY" "sk-ant-api03-FAKE-TEST-VALUE-notarealkey0notarealkey0" "KEEP" "kept"}})
 
 (def ^{:stratum 0} qualified-facts

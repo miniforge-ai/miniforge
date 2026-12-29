@@ -33,8 +33,8 @@
                               (fn [i t] [(keyword "conn" (str "c" i)) t])
                               (registry/supported-types)))
           {:keys [connector-refs connectors]} (pc/instantiate-connectors
-                                                (registry/build-registry)
-                                                env-types)]
+                                               (registry/build-registry)
+                                               env-types)]
       (is (= (count env-types) (count connector-refs))
           "every env ref maps to a uuid")
       (is (= (count env-types) (count connectors))

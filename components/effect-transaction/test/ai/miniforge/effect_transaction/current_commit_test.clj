@@ -115,9 +115,9 @@
           confirmations (atom 0)
           admit! (fn [claim!] (claim! g (constantly true)))]
       (with-redefs [durability/confirm! (fn [file]
-                                        (if (and (> (swap! confirmations inc) 1) confirm-settlement?)
-                                          (confirm! file)
-                                          outage))]
+                                          (if (and (> (swap! confirmations inc) 1) confirm-settlement?)
+                                            (confirm! file)
+                                            outage))]
         (let [result (fx/commit-guarded! dir t (constantly fixture/now) admit!
                                          (partial capture-success! received))]
           (is (= (:effect/id t) (:effect/id result)))
@@ -133,7 +133,7 @@
         admit! (fn [claim!] (claim! g (constantly true)))]
     (is (= :unauthorized
            (:anomaly/type (fx/commit-guarded! dir t (constantly (:grant/expires-at g)) admit!
-                                               (partial capture-success! received)))))
+                                              (partial capture-success! received)))))
     (is (empty? @received))
     (is (= :proposed (:effect/state (fx/read-record dir (:effect/id t)))))))
 
@@ -172,11 +172,11 @@
         confirm! durability/confirm!
         admit! (fn [claim!] (claim! g (constantly true)))]
     (with-redefs [durability/confirm! (fn [file]
-                                      (let [confirmed (confirm! file)]
-                                        (reset! now fixture/much-later)
-                                        confirmed))]
+                                        (let [confirmed (confirm! file)]
+                                          (reset! now fixture/much-later)
+                                          confirmed))]
       (is (= :failed (:effect/state (fx/commit-guarded! dir t #(deref now) admit!
-                                                         (partial capture-success! seen))))))
+                                                        (partial capture-success! seen))))))
     (is (empty? @seen))
     (is (= :failed (:effect/state (fx/read-record dir (:effect/id t)))))))
 
@@ -188,9 +188,9 @@
         outage (anomaly/anomaly :fault "fixture settlement write failed" {})
         admit! (fn [claim!] (claim! g (constantly true)))]
     (with-redefs [record/advance! (fn [root expected changes now]
-                                  (if (= :committing (:effect/state expected))
-                                    outage
-                                    (advance! root expected changes now)))]
+                                    (if (= :committing (:effect/state expected))
+                                      outage
+                                      (advance! root expected changes now)))]
       (is (= {:effect/id (:effect/id t) :effect/state :unknown-outcome}
              (fx/commit-guarded! dir t (constantly fixture/now) admit! (partial capture-success! received)))))
     (is (= 1 (count @received)))
@@ -205,9 +205,9 @@
         outage (anomaly/anomaly :fault "fixture settlement confirmation failed" {})
         admit! (fn [claim!] (claim! g (constantly true)))]
     (with-redefs [durability/confirm! (fn [file]
-                                      (if (= 2 (swap! checked inc))
-                                        outage
-                                        (confirm! file)))]
+                                        (if (= 2 (swap! checked inc))
+                                          outage
+                                          (confirm! file)))]
       (is (= {:effect/id (:effect/id t) :effect/state :unknown-outcome}
              (fx/commit-guarded! dir t (constantly fixture/now) admit! (partial capture-success! received)))))
     (is (= 1 (count @received)))))
@@ -245,7 +245,7 @@
         :count (swap! grants assoc-in [(:grant/id g) :grant/constraints :constraint/max-count] 0)
         :expired nil)
       (let [done (fx/commit-current! dir (:effect/id t) lookup
-                                   (constantly clock) (partial capture-success! received))]
+                                     (constantly clock) (partial capture-success! received))]
         (is (= :failed (:effect/state done)) (name reason))
         (is (empty? @received))
         (is (= done (fx/read-record dir (:effect/id t))))))))
@@ -256,7 +256,7 @@
           {t :transaction} (fixture/merge-case! dir)
           received (atom [])
           result (fx/commit-current! dir (:effect/id t) (constantly value)
-                                    (constantly fixture/now) (partial capture-success! received))]
+                                     (constantly fixture/now) (partial capture-success! received))]
       (is (anomaly/anomaly? result))
       (is (empty? @received))
       (is (= t (fx/read-record dir (:effect/id t)))))))
@@ -271,7 +271,7 @@
             clock (if lookup-fails? (constantly fixture/now) failed-port)
             received (atom [])
             result (fx/commit-current! dir (:effect/id t) lookup clock
-                                      (partial capture-success! received))]
+                                       (partial capture-success! received))]
         (is (anomaly/anomaly? result))
         (is (empty? @received))
         (is (= t (fx/read-record dir (:effect/id t))))))))
@@ -284,7 +284,7 @@
           other (assoc g field value)
           received (atom [])
           result (fx/commit-current! dir (:effect/id t) (constantly other)
-                                    (constantly fixture/now) (partial capture-success! received))]
+                                     (constantly fixture/now) (partial capture-success! received))]
       (is (= :conflict (:anomaly/type result)))
       (is (empty? @received))
       (is (= t (fx/read-record dir (:effect/id t)))))))
@@ -305,7 +305,7 @@
         received (atom [])
         lookup (partial competing-commit! dir t g)
         result (fx/commit-current! dir (:effect/id t) lookup
-                                  (constantly fixture/now) (partial capture-success! received))]
+                                   (constantly fixture/now) (partial capture-success! received))]
     (is (= :conflict (:anomaly/type result)))
     (is (empty? @received))
     (is (= :succeeded (:effect/state (fx/read-record dir (:effect/id t)))))))
@@ -323,15 +323,15 @@
 
 (deftest ^{:stratum 1} invalid-boundary-inputs-do-not-call-runtime-test
   (doseq [args [[nil (random-uuid)] ["" (random-uuid)] [" " (random-uuid)]
-               [(File. "") (random-uuid)]
-               [(fixture/tmp-dir) nil] [(fixture/tmp-dir) {:effect/id (random-uuid)}]]]
+                [(File. "") (random-uuid)]
+                [(fixture/tmp-dir) nil] [(fixture/tmp-dir) {:effect/id (random-uuid)}]]]
     (testing (pr-str args)
       (is (= :invalid-input
              (:anomaly/type (apply fx/commit-current! (concat args [throw-port! throw-port! throw-port!]))))))))
 
 (deftest ^{:stratum 1} absent-effect-does-not-read-runtime-test
   (let [result (fx/commit-current! (fixture/tmp-dir) (random-uuid)
-                                  throw-port! throw-port! throw-port!)]
+                                   throw-port! throw-port! throw-port!)]
     (is (= :anomalies.effect-transaction/not-found (:anomaly/subtype result)))))
 
 (deftest ^{:stratum 1} delegated-grants-fail-closed-test
@@ -340,7 +340,7 @@
         delegated (assoc g :grant/parent-id (random-uuid))
         received (atom [])
         result (fx/commit-current! dir (:effect/id t) (constantly delegated)
-                                  (constantly fixture/now) (partial capture-success! received))]
+                                   (constantly fixture/now) (partial capture-success! received))]
     (is (= :failed (:effect/state result)))
     (is (empty? @received))))
 

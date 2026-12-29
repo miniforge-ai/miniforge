@@ -273,10 +273,11 @@
   "Check one artifact against all applicable rules from a pack (or vector of
    packs). (check-artifact pack artifact context) returns
    {:passed? bool :violations [...] :blocking [...] :require-approval [...]
-   :warnings [...] :audits [...] :read-only? bool} where :passed? is true when
-   there are no hard-halt blocking violations. A rule whose glob does not
-   compile fails the check: one :policy-pack/invalid-glob blocking entry, and
-   no rule runs."
+   :warnings [...] :audits [...] :rules-checked [rule-id] :read-only? bool}
+   where :passed? is true when :blocking and :require-approval are empty, and
+   :rules-checked names each rule that ran. A rule whose glob does not compile
+   fails the check: one :policy-pack/invalid-glob blocking entry, and no rule
+   runs."
   checking/check-artifact)
 
 (def ^{:stratum 0} check-artifacts
@@ -574,7 +575,10 @@
 
 ;------------------------------------------------------------------------------ Software Factory
 (def ^{:stratum 0} evaluate-external-pr
-  "Evaluate an external PR diff against policy packs in read-only mode."
+  "Evaluate an external PR diff against policy packs in read-only mode.
+   `:evaluation/passed?` is true only when every artifact passes
+   `check-artifact`: a hard-halt, require-approval or unknown-action
+   violation, or a rule scope that does not compile, fails the evaluation."
   software-factory/evaluate-external-pr)
 
 (def ^{:stratum 0} parse-pr-diff

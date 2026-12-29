@@ -20,14 +20,18 @@
    function at a time: the refusals before anything exists, the env-config
    the gate checks, the record, the attach and the release result."
   (:require
+   [ai.miniforge.config.interface :as config]
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway :as gateway]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-acquire :as sut]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-fixtures :as fx]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-sidecar :as sidecar]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.launch :as launch]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.network :as network]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process :as process]
    [ai.miniforge.dag-executor.result :as result]
    [ai.miniforge.llm.interface :as llm]
+   [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -35,6 +39,10 @@
 (def ^{:stratum 0} podman (descriptor/make-descriptor {:runtime-kind :podman}))
 
 (def ^{:stratum 0} attempt "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0")
+
+(def ^{:stratum 0} now
+  "The clock `prepare` reads in these tests."
+  1767000000000)
 
 (deftest ^{:stratum 0} test-the-image-wait-is-the-acquisitions-timeout
   (testing "given an acquisition timeout → the image wait is that timeout"
@@ -58,14 +66,20 @@
       (is (= {:released? true :evidence/model-gateway {:requests 1}}
              (get-in (sut/merged-release capsule-err gw-ok) [:error :data :model-gateway])))
       (is (= :egress/gateway-release-failed
-             (get-in (sut/merged-release capsule-err gw-err) [:error :data :model-gateway :code]))))))
+             (get-in (sut/merged-release capsule-err gw-err) [:error :data :model-gateway :code]))))
+    (testing "given a capsule the runtime did not remove → its :released? false, kept with either gateway outcome"
+      (let [kept (result/ok {:released? false})]
+        (is (= {:released? false :evidence/model-gateway {:requests 1}} (:data (sut/merged-release kept gw-ok))))
+        (is (= :egress/gateway-release-failed (fx/code (sut/merged-release kept gw-err))))
+        (is (= {:released? false} (get-in (sut/merged-release kept gw-err) [:error :data :capsule])))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} prepare
+  "`sut/prepare` with the fixture backends, at `now`."
   [gateways env-config process-env]
   (with-redefs [llm/backends fx/backends]
-    (sut/prepare podman gateways (delay fx/qualified-facts) "c" attempt env-config process-env)))
+    (sut/prepare podman gateways (delay fx/qualified-facts) "c" attempt env-config process-env now)))
 
 (deftest ^{:stratum 1} test-start-records-the-gateway-under-the-capsules-name
   (let [gateways (atom {})
@@ -136,7 +150,7 @@
 (deftest ^{:stratum 1} test-an-isolated-profile-needs-the-runtimes-qualified-facts
   (let [run (fn [facts env-config]
               (with-redefs [llm/backends fx/backends]
-                (sut/prepare podman (atom {}) facts "c" attempt env-config {})))]
+                (sut/prepare podman (atom {}) facts "c" attempt env-config {} now)))]
     (testing "given facts the registry's qualification accepts → a launch"
       (is (result/ok? (run (delay fx/qualified-facts) fx/governed))))
     (testing "given a rootless runtime → unqualified, naming the fact"
@@ -166,7 +180,7 @@
     (is (= :egress/gateway-unrecorded (fx/code (prepare nil fx/governed {})))))
   (testing "given a backend or credential the gateway cannot serve → not substitutable"
     (is (= :egress/credential-not-substitutable
-           (fx/code (prepare (atom {}) (assoc fx/governed :model-gateway/backend :codex) {}))))
+           (fx/code (prepare (atom {}) (assoc fx/governed :model-gateway/backend :codex :agent-backend :codex) {}))))
     (is (= :egress/credential-not-substitutable
            (fx/code (prepare (atom {}) (dissoc fx/governed :env) {"CLAUDE_CODE_OAUTH_TOKEN" "FAKE-oauth"})))))
   (testing "given :model-gateway/backend set to nil or false → refused first, not a launch without a gateway"
@@ -177,8 +191,45 @@
     (is (= :egress/capability-missing (fx/code (prepare (atom {}) (assoc fx/governed :network-profile :restricted) {}))))
     (is (= :egress/gateway-needs-network (fx/code (prepare (atom {}) (assoc fx/governed :network-profile :none) {}))))
     (is (= :egress/profile-forbidden (fx/code (prepare (atom {}) (assoc fx/governed :network-profile :full) {})))))
+  (testing "given :none and no credential → the profile's refusal, before the credential's (§5.8.9 step 1)"
+    (is (= :egress/gateway-needs-network
+           (fx/code (prepare (atom {}) (-> fx/governed (assoc :network-profile :none) (dissoc :env)) {})))))
   (testing "given a refused launch → its refusal carries no credential value"
     (is (not (fx/holds-value? (prepare (atom {}) (assoc fx/governed :network-profile :none) {}))))))
+
+(deftest ^{:stratum 2} test-a-gateway-of-another-backend-than-the-agents-is-refused
+  (let [mismatched (prepare (atom {}) (assoc fx/governed :agent-backend :codex) {})]
+    (testing "given :agent-backend :codex and a :claude gateway → refused, naming both backends and no value"
+      (is (= :egress/credential-not-substitutable (fx/code mismatched)))
+      (is (= {:backend :claude :agent-backend :codex} (get-in mismatched [:error :data])))
+      (is (every? #(str/includes? (get-in mismatched [:error :message]) %) [":claude" ":codex"]))
+      (is (not (fx/holds-value? mismatched)))))
+  (with-redefs [gateway/resolve-gateway (fn [& _] (throw (ex-info "the credential was resolved" {})))]
+    (testing "given a mismatch and a credential that cannot be resolved → the mismatch, the credential never resolved"
+      (is (= {:backend :claude :agent-backend :codex}
+             (get-in (prepare (atom {}) (assoc fx/governed :agent-backend :codex) {}) [:error :data])))))
+  (doseq [[configured ok?] [[:codex false] [:claude true]]]
+    (with-redefs [config/load-merged-config (constantly {:llm {:backend configured}})]
+      (testing (str "given no :agent-backend and a configured " configured " → the configured backend decides")
+        (is (= ok? (:ok? (prepare (atom {}) (dissoc fx/governed :agent-backend) {}))))))))
+
+(deftest ^{:stratum 2} test-the-env-config-names-the-agent-backend-prepare-checked
+  (let [env-config (with-redefs [config/load-merged-config (constantly {:llm {:backend :claude}})]
+                     (get-in (prepare (atom {}) (dissoc fx/governed :agent-backend) {}) [:data :env-config]))]
+    (testing "given no :agent-backend and a configured :claude → the env-config names :claude"
+      (is (= :claude (:agent-backend env-config))))
+    (testing "given a config read after prepare that throws → the launch plan never reads it"
+      (with-redefs [config/load-merged-config (fn [] (throw (ex-info "the config was read again" {})))]
+        (is (= "sha256:abc" (:image-digest (launch/build-launch-plan "sha256:abc" env-config {}))))))))
+
+(deftest ^{:stratum 2} test-a-backend-that-is-not-a-keyword-is-named-by-its-type
+  (let [given "sk-ant-api03-FAKE-BACKEND-VALUE-notarealkey0notarealkey0"
+        r     (prepare (atom {}) (assoc fx/governed :model-gateway/backend given) {})]
+    (testing "given a credential-like string as the backend → refused, naming its type and never the value"
+      (is (= :egress/credential-not-substitutable (fx/code r)))
+      (is (= {:backend-type "java.lang.String"} (get-in r [:error :data])))
+      (is (str/includes? (get-in r [:error :message]) "java.lang.String"))
+      (is (not (str/includes? (pr-str r) given))))))
 
 (deftest ^{:stratum 2} test-the-gate-sees-the-token-and-the-gateway-not-the-value
   (testing "given a governed launch → the plan names the gateway and the token, and no value"
@@ -198,6 +249,34 @@
           "the value stays in the resolved closure")
       (is (not (fx/holds-value? env-config)))
       (is (not (fx/holds-value? plan))))))
+
+(deftest ^{:stratum 2} test-the-launch-holds-the-sidecars-lifetime
+  (let [added (+ gateway/default-drain-ms process/default-release-timeout-ms)
+        bound (fn [env-config] (get-in (prepare (atom {}) env-config {}) [:data :launch :lifetime-ms]))
+        none  (dissoc fx/governed :time-limit-ms)]
+    (testing "given a 10-minute :time-limit-ms → that limit plus the drain time plus the release's bound"
+      (is (= (+ 600000 added) (bound fx/governed))))
+    (testing "given only a deadline 60 s after the clock → the time left before it"
+      (is (= (+ 60000 added) (bound (assoc none :deadline-ms (+ now 60000))))))
+    (testing "given only a task timeout of 30 s → that timeout"
+      (is (= (+ 30000 added) (bound (assoc none :resources {:resources/timeout-seconds 30})))))
+    (testing "given all three → the soonest, as the capsule's time limit takes"
+      (is (= (+ 30000 added) (bound (assoc fx/governed :deadline-ms (+ now 60000)
+                                           :resources {:resources/timeout-seconds 30})))))))
+
+(deftest ^{:stratum 2} test-a-launch-without-a-usable-time-limit-is-refused
+  (testing "given no deadline, :time-limit-ms or task timeout, or a nil :time-limit-ms → :egress/gateway-unbounded naming the backend"
+    (doseq [env-config [(dissoc fx/governed :time-limit-ms) (assoc fx/governed :time-limit-ms nil)]]
+      (let [r (prepare (atom {}) env-config {})]
+        (is (= :egress/gateway-unbounded (fx/code r)))
+        (is (= {:backend :claude} (get-in r [:error :data])))
+        (is (str/includes? (get-in r [:error :message]) ":claude"))
+        (is (nil? (:data r))))))
+  (testing "given a limit that is not a whole number or gives no positive lifetime → :egress/gateway-unbounded naming the limit"
+    (doseq [v [1.5 "600000" -10000000]]
+      (let [r (prepare (atom {}) (assoc fx/governed :time-limit-ms v) {})]
+        (is (= :egress/gateway-unbounded (fx/code r)) (pr-str v))
+        (is (= {:backend :claude :time-limit-ms v} (get-in r [:error :data])) (pr-str v))))))
 
 (deftest ^{:stratum 2} test-each-acquisition-gets-its-own-token
   (testing "given two acquisitions of the same launch → two different tokens"

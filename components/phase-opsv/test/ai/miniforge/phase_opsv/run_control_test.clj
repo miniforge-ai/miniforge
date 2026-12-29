@@ -89,9 +89,9 @@
 (deftest ^{:stratum 1} stop-closes-all-fences-before-abort-callbacks-test
   (let [supervisor (opsv/create-run-supervisor) observed (atom [])
         first (opsv/register-run-control! supervisor (random-uuid) "/tmp/authority-a"
-                (partial record-abort observed :first))
+                                          (partial record-abort observed :first))
         second (opsv/register-run-control! supervisor (random-uuid) "/tmp/authority-b"
-                 (partial record-fenced-abort observed first))
+                                           (partial record-fenced-abort observed first))
         result (opsv/stop-supervised-runs! supervisor f/now)]
     (is (:cleanup-confirmed? result))
     (is (:effects-settled? result))
@@ -103,7 +103,7 @@
 (deftest ^{:stratum 1} failed-abort-does-not-skip-other-runs-or-reopen-admission-test
   (let [supervisor (opsv/create-run-supervisor) fail? (atom true) other (atom 0)
         first (opsv/register-run-control! supervisor (random-uuid) "/tmp/a"
-                (partial failing-abort fail?))]
+                                          (partial failing-abort fail?))]
     (opsv/register-run-control! supervisor (random-uuid) "/tmp/b" (partial count-abort other))
     (is (false? (:cleanup-confirmed? (opsv/stop-supervised-runs! supervisor f/now))))
     (is (= 1 @other))

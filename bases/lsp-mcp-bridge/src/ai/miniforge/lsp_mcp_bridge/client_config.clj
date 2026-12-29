@@ -83,7 +83,7 @@
         servers (get existing "mcpServers" {})
         updated (assoc existing
                        "mcpServers" (assoc servers
-                                          "miniforge-lsp" (mcp-server-entry-claude-code)))]
+                                           "miniforge-lsp" (mcp-server-entry-claude-code)))]
     (config-file/write-json-file path updated)
     (println "  Claude Code configured. Restart Claude Code to pick up changes.")))
 
@@ -100,7 +100,7 @@
             servers (get existing "mcpServers" {})
             updated (assoc existing
                            "mcpServers" (assoc servers
-                                              "miniforge-lsp" (mcp-server-entry-claude-desktop)))]
+                                               "miniforge-lsp" (mcp-server-entry-claude-desktop)))]
         (config-file/write-json-file path updated)
         (println "  Claude Desktop configured. Restart Claude Desktop to pick up changes.")))))
 

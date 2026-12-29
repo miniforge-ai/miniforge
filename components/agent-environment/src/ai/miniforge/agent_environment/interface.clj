@@ -158,6 +158,15 @@
   (anomaly/let-ok [ledger (ledger-store/pin-store (:controller/ledger c) expected)]
     (assoc c :controller/ledger ledger)))
 
+(defn ^{:stratum 0} initial-acquisition
+  "Confirm the first live lease for an untagged shared-kernel request.
+   Supply the original provision grant ID and exact request from protected
+   admission records. Returns the lease and, when recorded, the workload
+   UID for separate verification. A miss never allocates. Recheck before use."
+  [c acting grant-id request]
+  (or (v/check v/Controller c v/Acting acting :uuid grant-id schema/Request request)
+      (active-lease/initial-acquisition c acting grant-id request)))
+
 (defn ^{:stratum 0} placement-lease
   "Recover the exact recorded lease for a trusted placement request, even when expired.
    Requires the original tenant, principal and placement-tagged request."
@@ -198,7 +207,7 @@
                (= (:acting/tenant-id acting) (:environment/tenant-id request))
                (= (:acting/principal-id acting) (:environment/principal-id request)))
       (anomaly/let-ok [changed (controller/change-entry! c (lease/request-key request)
-                                                        (partial lease/abandon-expired request ((:controller/clock c))))]
+                                                         (partial lease/abandon-expired request ((:controller/clock c))))]
         (= (lease/request-digest request)
            (get-in changed [:ledger/after :entry/abandoned-placements (:environment/placement-id request)]))))))
 
@@ -350,6 +359,15 @@
    acquired it may release; no live grant is needed, as with `cancel!`."
   [c acting lease]
   (or (v/check v/Acting acting schema/Lease lease) (lifecycle/release! c acting lease)))
+
+(defn ^{:stratum 0} release-if!
+  "As release!, with a trusted zero-argument permission check immediately
+   before sending a delete, after the ledger takes the intent. Only true
+   permits dispatch. Hold the target fence throughout. A refusal leaves
+   cleanup uncertain. Supply current authority on every retry."
+  [c acting lease permitted?]
+  (or (v/check v/Acting acting schema/Lease lease fn? permitted?)
+      (lifecycle/release! c acting lease permitted?)))
 
 (defn ^{:stratum 0} memory-ledger
   "An empty ledger store held in memory. It does not survive its process:

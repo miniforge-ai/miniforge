@@ -24,6 +24,7 @@
    [ai.miniforge.effect-transaction.messages :as msg]
    [ai.miniforge.effect-transaction.record :as record]
    [ai.miniforge.effect-transaction.store :as store]
+   [ai.miniforge.effect-transaction.workflow-scope :as workflow]
    [ai.miniforge.execution-grant.interface :as grant])
   (:import
    [java.time Instant]))
@@ -44,8 +45,8 @@
 
 (defn ^{:stratum 0} unsent! [dir record now outcome current?]
   (let [written (anomaly/let-ok [failed (record/advance! dir record {:effect/state :failed
-                                                                    :effect/failure (msg/t :grant/recheck-failed {:outcome outcome})}
-                                                    now)
+                                                                     :effect/failure (msg/t :grant/recheck-failed {:outcome outcome})}
+                                                         now)
                                  _ (store/confirm-exact! dir failed)]
                   (when (current?) failed))]
     (if (or (nil? written) (anomaly/anomaly? written)) {:effect/id (:effect/id record) :effect/state :unknown-outcome} written)))
@@ -72,14 +73,15 @@
 
 (defn ^{:stratum 0} read-proposed
   "Load the proposed record owned by the requested dispatch boundary."
-  ([dir id] (read-proposed dir id nil))
-  ([dir id owner-store-id]
+  ([dir id] (read-proposed dir id nil nil))
+  ([dir id owner-store-id owner]
    (let [t (store/read-record dir id)]
      (cond
        (anomaly/anomaly? t) t
        (nil? t) (store/not-found id)
        (or (not= :proposed (:effect/state t))
-           (not= owner-store-id (:effect/owner-store-id t)))
+           (not= owner-store-id (:effect/owner-store-id t))
+           (not (workflow/matches? owner (:effect/proposal t))))
        (record/wrong-state (msg/t :commit/not-proposed) (record/lifecycle-position t))
        :else t))))
 

@@ -1,0 +1,16 @@
+[tool.poetry]
+name = "sandbox-orders"
+version = "0.1.0"
+description = "Two isolated local services for the fictional Sandbox orders scenario"
+authors = ["Christopher Lester <christopher@miniforge.ai>"]
+package-mode = false
+
+[tool.poetry.dependencies]
+python = "^3.12"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100

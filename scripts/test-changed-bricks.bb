@@ -1,4 +1,22 @@
 #!/usr/bin/env bb
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+
 ;; Brick-Parallel Test Runner for Changed Bricks
 ;; ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ;;
@@ -36,7 +54,7 @@
   "Query poly for changed brick names since main. Returns a vector of strings."
   [key]
   (let [{:keys [out]} (p/sh {:out :string :env clean-git-env}
-                             "poly" "ws" (str "get:changes:" key) "since:main")
+                            "poly" "ws" (str "get:changes:" key) "since:main")
         trimmed (str/trim out)]
     (if (or (str/blank? trimmed) (= trimmed "nil") (= trimmed "[]"))
       []
@@ -167,15 +185,15 @@
   [brick-groups]
   (let [brick-names (set (keys brick-groups))]
     (reduce
-      (fn [groups [group-key members]]
-        (let [present (filter brick-names members)]
-          (if (<= (count present) 1)
-            groups
-            (let [merged-nses (vec (mapcat #(get groups %) present))
-                  without (apply dissoc groups present)]
-              (assoc without group-key merged-nses)))))
-      brick-groups
-      affinity-groups)))
+     (fn [groups [group-key members]]
+       (let [present (filter brick-names members)]
+         (if (<= (count present) 1)
+           groups
+           (let [merged-nses (vec (mapcat #(get groups %) present))
+                 without (apply dissoc groups present)]
+             (assoc without group-key merged-nses)))))
+     brick-groups
+     affinity-groups)))
 
 (defn partition-isolated-bricks
   "Split brick-groups into {:isolated ... :parallel ...} by brick name."
@@ -197,7 +215,6 @@
                                          "clojure" "-M:dev:test" "-e" expr))]
     exit))
 
-
 ;; --------------------------------------------------------------------------- Main
 
 (defn -main []
@@ -207,15 +224,15 @@
         ;; Group namespaces by brick so we can parallelize across bricks
         ;; but run sequentially within each brick
         brick-groups (-> (into {}
-                              (concat
-                               (for [c components
-                                     :let [nses (find-test-nses "components" c)]
-                                     :when (seq nses)]
-                                 [c nses])
-                               (for [b bases
-                                     :let [nses (find-test-nses "bases" b)]
-                                     :when (seq nses)]
-                                 [b nses])))
+                               (concat
+                                (for [c components
+                                      :let [nses (find-test-nses "components" c)]
+                                      :when (seq nses)]
+                                  [c nses])
+                                (for [b bases
+                                      :let [nses (find-test-nses "bases" b)]
+                                      :when (seq nses)]
+                                  [b nses])))
                          coalesce-by-affinity)
         {:keys [isolated parallel]} (partition-isolated-bricks brick-groups)
         total-nses (reduce + 0 (map count (vals brick-groups)))]

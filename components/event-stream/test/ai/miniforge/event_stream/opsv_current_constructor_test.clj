@@ -60,7 +60,7 @@
 
 (deftest ^{:stratum 1} identity-generation-failure-is-not-decorated-as-an-event
   (doseq [failure [(anomaly/anomaly :unavailable "fixture generator failure" {})
-                  (response/make-anomaly :anomalies/unavailable "fixture legacy failure" {})]]
+                   (response/make-anomaly :anomalies/unavailable "fixture legacy failure" {})]]
     (doseq [stream [(current-stream) (events/create-event-stream {:sinks []})]]
       (swap! stream assoc :snowflake-generator failure)
       (is (every? #(identical? failure %) (construct-all stream (random-uuid) (random-uuid) {})))

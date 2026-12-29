@@ -23,7 +23,7 @@
   (let [record (fixtures/action)]
     (is (fixtures/valid-action? record))
     (is (fixtures/valid-action? (update record :action/approval
-                                       set/rename-keys {:status :approval-status})))
+                                        set/rename-keys {:status :approval-status})))
     (is (fixtures/valid-action? (assoc-in record [:action/approval :approval-status] :approved)))
     (doseq [status [:rejected :cancelled nil false]]
       (is (false? (fixtures/valid-action? (assoc-in record [:action/approval :approval-status] status)))))
@@ -39,4 +39,4 @@
                   [:action/pre-state] [:action/post-state]]]
       (is (false? (fixtures/valid-action? (assoc-in record path false)))))
     (is (false? (fixtures/valid-action?
-                  (set/rename-keys record {:action/id :control-action/id}))))))
+                 (set/rename-keys record {:action/id :control-action/id}))))))

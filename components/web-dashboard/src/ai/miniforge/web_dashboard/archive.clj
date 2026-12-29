@@ -92,12 +92,12 @@
           first-ms   (some-> (first files) event-files/file-ms)
           head-count (+ 2 (count (take-while #(= first-ms (event-files/file-ms %)) files)))]
       (some-> (summary/derive-summary (first (event-files/read-ordered (take head-count files)))
-                              (->> (first (event-files/newest-batches files tail-file-count))
-                                   (take-last tail-file-count)
-                                   reverse
-                                   vec)
-                              nil
-                              (reduce + 0 (map #(.length ^File %) files)))
+                                      (->> (first (event-files/newest-batches files tail-file-count))
+                                           (take-last tail-file-count)
+                                           reverse
+                                           vec)
+                                      nil
+                                      (reduce + 0 (map #(.length ^File %) files)))
               (assoc :events-dir (str events-dir))))))
 
 ;------------------------------------------------------------------------------ Layer 2

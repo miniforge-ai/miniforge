@@ -191,7 +191,7 @@
                    (update live :spec dissoc :terminationGracePeriodSeconds)
                    (assoc-in live [:spec :terminationGracePeriodSeconds] 1)
                    (update-in live [:spec :volumes] (fn [vs] (mapv #(cond-> % (:projected %)
-                                                                     (assoc-in [:projected :sources 0 :serviceAccountToken :expirationSeconds] 3600))
+                                                                            (assoc-in [:projected :sources 0 :serviceAccountToken :expirationSeconds] 3600))
                                                                    vs)))]]
         (is (str/includes? (submit pod) "miniforge-agent-environment-provider-pods"))))))
 

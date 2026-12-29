@@ -96,7 +96,7 @@
   (let [total-cols (+ (count columns) (if (pos? sel-w) 1 0))
         gap-total  (max 0 (dec total-cols))
         fixed (reduce + sel-w (map (fn [c] (if (= :flex (:width c)) 0 (:width c)))
-                                    columns))
+                                   columns))
         flex-count (count (filter #(= :flex (:width %)) columns))
         flex-w (if (pos? flex-count)
                  (max 10 (quot (- cols fixed gap-total) flex-count))
@@ -137,14 +137,14 @@
             offset (if (<= (inc sel) visible-count) 0
                        (inc (- sel visible-count)))]
         (layout/table [cols rows]
-          {:columns resolved-cols :data data
-           :selected-row (when selectable? selected)
-           :offset offset
-           :header-fg (get theme :header palette/status-info)
-           :row-fg (get theme :row-fg :default)
-           :row-bg (get theme :row-bg :default)
-           :selected-fg (get theme :selected-fg :white)
-           :selected-bg (get theme :selected-bg :blue)})))))
+                      {:columns resolved-cols :data data
+                       :selected-row (when selectable? selected)
+                       :offset offset
+                       :header-fg (get theme :header palette/status-info)
+                       :row-fg (get theme :row-fg :default)
+                       :row-bg (get theme :row-bg :default)
+                       :selected-fg (get theme :selected-fg :white)
+                       :selected-bg (get theme :selected-bg :blue)})))))
 
 (defn render-tree-widget
   "Render a tree widget from spec.
@@ -173,10 +173,10 @@
                    (or pane-sel (:selected-idx model))
                    -1)]
     (widget/tree [cols rows]
-      {:nodes nodes
-       :expanded expanded
-       :selected selected
-       :scroll-offset scroll})))
+                 {:nodes nodes
+                  :expanded expanded
+                  :selected selected
+                  :scroll-offset scroll})))
 
 (defn render-kanban-widget
   "Render a kanban widget from spec."
@@ -197,15 +197,15 @@
             (/ (- rows 2.0) rows)
             ratio)]
     (layout/split-v [cols rows] r
-      (fn [size] (interpret-node model theme size (first children)))
-      (fn [size] (interpret-node model theme size (second children))))))
+                    (fn [size] (interpret-node model theme size (first children)))
+                    (fn [size] (interpret-node model theme size (second children))))))
 
 (defn interpret-split-h
   "Interpret a horizontal split node."
   [model theme [cols rows] {:keys [ratio children]}]
   (layout/split-h [cols rows] ratio
-    (fn [size] (interpret-node model theme size (first children)))
-    (fn [size] (interpret-node model theme size (second children)))))
+                  (fn [size] (interpret-node model theme size (first children)))
+                  (fn [size] (interpret-node model theme size (second children)))))
 
 (defn interpret-box
   "Interpret a box node."
@@ -215,14 +215,14 @@
                            (ctx-fn model))
                          title)]
     (layout/box [cols rows]
-      {:title resolved-title :border :single :fg (get theme :border :default)
-       :content-fn (fn [size] (interpret-node model theme size child))})))
+                {:title resolved-title :border :single :fg (get theme :border :default)
+                 :content-fn (fn [size] (interpret-node model theme size child))})))
 
 (defn interpret-text
   "Interpret a text node."
   [_model theme [cols rows] {:keys [content style]}]
   (layout/text [cols rows] content
-    (merge {:fg (get theme :fg :default)} style)))
+               (merge {:fg (get theme :fg :default)} style)))
 
 (defn interpret-node
   "Interpret a single view-spec node, dispatching by :type.
@@ -250,27 +250,27 @@
   (let [{:keys [tab-bar title-bar body]} screen-spec]
     (layout/split-v [cols rows] (/ 2.0 rows)
       ;; Header: tab-bar or title-bar
-      (fn [[c r]]
-        (cond
-          tab-bar
-          (let [context (when-let [ctx-fn-kw (:context-fn tab-bar)]
-                          (let [ctx-fn (project/get-context ctx-fn-kw)]
-                            (ctx-fn model)))]
-            (tab-bar/render model context [c r]))
+                    (fn [[c r]]
+                      (cond
+                        tab-bar
+                        (let [context (when-let [ctx-fn-kw (:context-fn tab-bar)]
+                                        (let [ctx-fn (project/get-context ctx-fn-kw)]
+                                          (ctx-fn model)))]
+                          (tab-bar/render model context [c r]))
 
-          title-bar
-          (let [text (if-let [text-fn-kw (:text-fn title-bar)]
-                       (let [ctx-fn (project/get-context text-fn-kw)]
-                         (ctx-fn model))
-                       (msg/t :title/app-default))]
-            (layout/text [c r] text
-              {:fg (get theme :header palette/status-info) :bold? true}))
+                        title-bar
+                        (let [text (if-let [text-fn-kw (:text-fn title-bar)]
+                                     (let [ctx-fn (project/get-context text-fn-kw)]
+                                       (ctx-fn model))
+                                     (msg/t :title/app-default))]
+                          (layout/text [c r] text
+                                       {:fg (get theme :header palette/status-info) :bold? true}))
 
-          :else
-          (tab-bar/render model nil [c r])))
+                        :else
+                        (tab-bar/render model nil [c r])))
       ;; Body
-      (fn [size]
-        (interpret-node model theme size body)))))
+                    (fn [size]
+                      (interpret-node model theme size body)))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

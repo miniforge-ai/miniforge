@@ -140,20 +140,15 @@
   (let [budget-usd (budget/resolve-cost-budget-usd :tester config context)
         max-turns (get @tester-prompt-data :prompt/max-turns 10)
         ;; Start the CLI in the task worktree, as the planner, implementer
-        ;; and reviewer do: the tester writes test files by relative path,
-        ;; and Cursor reads its allowlist where it starts.
+        ;; and reviewer do: the tester writes test files by relative path.
         mcp-opts (assoc (artifact-session/session->mcp-opts session budget-usd max-turns)
                         :disallowed-tools tester-disallowed-tools
                         :workdir (:workdir session))]
-    ;; Carry the role disallow-list into the Cursor backend's deny rules
-    ;; (Claude honors :disallowed-tools per invocation; Codex does not read
-    ;; it), or return the refusal when they cannot be installed.
-    (or (artifact-session/cursor-allowlist-refusal session llm-client mcp-opts)
-        (if on-chunk
-          (llm/chat-stream llm-client user-prompt on-chunk
-                           (merge {:system @tester-system-prompt} mcp-opts))
-          (llm/chat llm-client user-prompt
-                    (merge {:system @tester-system-prompt} mcp-opts))))))
+    (if on-chunk
+      (llm/chat-stream llm-client user-prompt on-chunk
+                       (merge {:system @tester-system-prompt} mcp-opts))
+      (llm/chat llm-client user-prompt
+                (merge {:system @tester-system-prompt} mcp-opts)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -205,7 +200,7 @@
             (let [{:keys [llm-result artifact worktree-artifacts context-misses]}
                   (artifact-session/with-session context
                     #(invoke-tester-session % llm-client user-prompt config context
-                                           on-chunk code-artifact))
+                                            on-chunk code-artifact))
                   response llm-result
                   normalized (result-boundary/normalize-llm-result
                               {:role :verify
@@ -228,7 +223,7 @@
                     (response/success tests-with-meta
                                       {:tokens (:tokens normalized)
                                        :metrics (tester-artifact/test-artifact-metrics tests-with-meta
-                                                                                        normalized)}))
+                                                                                       normalized)}))
                   (response/error "LLM response could not be parsed as test artifact"
                                   {:metrics (usage/with-spend {} (usage/total [normalized]))}))
                 (result-boundary/error-response normalized "LLM call failed")))
@@ -246,13 +241,13 @@
 
   ;; Invoke with a code artifact
   (specialized/invoke tester
-               {:test-framework "clojure.test"}
-               {:code {:code/id (random-uuid)
-                       :code/files [{:path "src/auth/login.clj"
-                                     :content "(ns auth.login)\n(defn login [user] ...)"
-                                     :action :create}]}
-                :spec {:acceptance-criteria ["User can log in"
-                                             "Invalid credentials show error"]}})
+                      {:test-framework "clojure.test"}
+                      {:code {:code/id (random-uuid)
+                              :code/files [{:path "src/auth/login.clj"
+                                            :content "(ns auth.login)\n(defn login [user] ...)"
+                                            :action :create}]}
+                       :spec {:acceptance-criteria ["User can log in"
+                                                    "Invalid credentials show error"]}})
   ;; => {:status :success, :output {:test/id ..., :test/files [...], ...}}
 
   :leave-this-here)

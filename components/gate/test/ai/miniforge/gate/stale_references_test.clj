@@ -26,6 +26,7 @@
                                                     relative-to-cwd temp-git-repo
                                                     without-blocking]]
             [ai.miniforge.gate.messages :as messages]
+            [ai.miniforge.gate.registry :as registry]
             [ai.miniforge.gate.stale-references :as stale]
             [ai.miniforge.gate.stale-references.check :as check]
             [ai.miniforge.gate.stale-references.repo :as repo])
@@ -138,22 +139,23 @@
              {:code/files [{:path "a.clj" :content "x" :action :modify}]} {})]
       (is (true? (:passed? r)))
       (is (= :stale-references-skipped (-> r :warnings first :type)))))
-  (testing "worktree is not a git repo -> fail-open with the
-            git-unavailable warning"
-    (let [dir (str (Files/createTempDirectory "stale-ref-nogit" (make-array FileAttribute 0)))
-          r (check/check-stale-references
-             {:code/files [{:path "a.clj" :content "x" :action :modify}]}
-             {:execution/worktree-path dir})]
-      (is (true? (:passed? r)))
-      (is (str/includes? (-> r :warnings first :message) "git unavailable"))))
-  (testing "no readable after-content -> fail-open with the no-content
-            warning"
+  (testing "no readable content before or after -> fail-open with the
+            no-content warning"
     (let [dir (temp-git-repo {"a.clj" "(ns a)"})
           r (check/check-stale-references
              {:code/file-paths ["missing.clj"]}
              {:execution/worktree-path dir})]
       (is (true? (:passed? r)))
-      (is (str/includes? (-> r :warnings first :message) "no readable after-content")))))
+      (is (str/includes? (-> r :warnings first :message) "no readable content before or after")))))
+
+(deftest ^{:stratum 0} test-a-worktree-that-is-not-a-git-repository-denies
+  (testing "given the gate as registered on a worktree that is not a git repository → denied with the unfinished error"
+    (let [dir (str (Files/createTempDirectory "stale-ref-nogit" (make-array FileAttribute 0)))
+          r ((:check (registry/get-gate :stale-references))
+             {:code/files [{:path "a.clj" :content "x" :action :modify}]}
+             {:execution/worktree-path dir})]
+      (is (false? (:passed? r)))
+      (is (= [:stale-references-git-unfinished] (mapv :type (:errors r)))))))
 
 (deftest ^{:stratum 0} check-does-not-open-a-fifo
   (testing "given an untracked link to a FIFO in the worktree → the gate
@@ -307,27 +309,27 @@
       (is (true? (:passed? result)))
       (is (= [":skipped"] (mapv :token (:warnings result)))))))
 
-(deftest ^{:stratum 0} changed-paths-are-listed-as-named-on-disk
-  (testing "NUL-delimited and untrimmed: names git would quote or trim come back intact"
+(deftest ^{:stratum 0} test-changed-paths-are-listed-as-named-on-disk
+  (testing "given names git would quote or trim → they come back intact, NUL-delimited and untrimmed"
     (let [dir (temp-git-repo {"README.md" "x\n"})]
       (spit (str dir "/café.clj") "(ns cafe)\n")
       (spit (str dir "/ lead.clj") "(ns lead)\n")
       (spit (str dir "/README.md") "y\n")
       (is (= #{"README.md" "café.clj" " lead.clj"}
-             (set (#'repo/worktree-changed-paths dir "HEAD")))))))
+             (set (#'repo/worktree-changed-paths {} dir "HEAD")))))))
 
-(deftest ^{:stratum 0} after-content-reads-under-the-worktree
+(deftest ^{:stratum 0} test-after-content-reads-under-the-worktree
   (testing "given an absolute path → it is read under the worktree, not from
             the host's root"
     (let [outside (temp-git-repo {"x.clj" "(ns outside)"})
           dir     (temp-git-repo {"README.md" "x\n"})]
-      (is (= "x\n" (repo/after-content dir "README.md")))
-      (is (nil? (repo/after-content dir (str outside "/x.clj"))))))
+      (is (= "x\n" (repo/after-content {} dir "README.md")))
+      (is (nil? (repo/after-content {} dir (str outside "/x.clj"))))))
   (testing "given a relative worktree → it is resolved from the process
             directory once, as git resolves it"
     (let [dir      (temp-git-repo {"README.md" "x\n"})
           relative (relative-to-cwd dir)]
-      (is (= "x\n" (repo/after-content relative "README.md"))))))
+      (is (= "x\n" (repo/after-content {} relative "README.md"))))))
 
 (deftest ^{:stratum 0} check-measures-a-retry-from-the-task-base
   ;; Dogfood 2026-12-04: an earlier attempt added `:anomaly/message` to a

@@ -137,7 +137,7 @@
                          :opsv/abort-gate
                          (assoc-in pack
                                    [:experiment-pack/guardrails
-                                   :abort-thresholds :tail-latency]
+                                    :abort-thresholds :tail-latency]
                                    ##NaN)
                          context))))
   (is (false? (:passed? (gate/check-gate

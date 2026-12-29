@@ -22,6 +22,7 @@
   (:require
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
    [ai.miniforge.dag-executor.protocols.impl.runtime.images :as images]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway :as gateway]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-image :as gateway-image]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process :as process]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.session-files :as session-files]
@@ -65,7 +66,7 @@
 (defn- ^{:stratum 0} ensure!
   "`ensure-image!` with a wait no fake build outlasts."
   [descriptor]
-  (gateway-image/ensure-image! descriptor 5000))
+  (gateway-image/ensure-image! descriptor 5000 gateway/default-build-timeout-ms))
 
 (defn- ^{:stratum 0} instructions
   "The lines of the bundled Dockerfile for `image-key` that start with
@@ -99,7 +100,7 @@
       (with-redefs [process/run-runtime-timed (fake-build calls 0 id)]
         (is (:built? (:data (ensure! (descriptor/make-descriptor {:runtime-kind :docker})))))
         (is (:built? (:data (ensure! (descriptor/make-descriptor {:runtime-kind :podman
-                                                                 :executable   "/opt/other/podman"})))))))))
+                                                                  :executable   "/opt/other/podman"})))))))))
 
 (deftest ^{:stratum 1} test-an-image-already-tagged-with-the-gateways-name-is-never-used
   (testing "given an image tagged with the gateway's name before the first call → the build's id, and no lookup by name"
@@ -167,7 +168,7 @@
         gate  (promise)]
     (with-redefs [process/run-runtime-timed (fake-build calls 0 id (atom true) gate)]
       (doseq [_ (range 2)]
-        (let [r (gateway-image/ensure-image! podman 10)]
+        (let [r (gateway-image/ensure-image! podman 10 gateway/default-build-timeout-ms)]
           (is (= :egress/gateway-image-building (get-in r [:error :code])))
           (is (str/includes? (get-in r [:error :message]) "still building after 10 ms"))
           (is (str/includes? (get-in r [:error :message]) "Retry the run"))))
@@ -224,7 +225,7 @@
         [e flag] (with-redefs [process/run-runtime-timed (fn [t d & args]
                                                            (swap! dirs conj (.getParentFile (io/file (last args))))
                                                            (apply interrupted-command t d args))]
-                   [(try (gateway-image/build! podman (.getBytes "FROM scratch\n")) nil
+                   [(try (gateway-image/build! podman (.getBytes "FROM scratch\n") gateway/default-build-timeout-ms) nil
                          (catch InterruptedException e e))
                     (Thread/interrupted)])]
     (testing "given a build an interrupt ends → it throws the interrupt, its flag set, not a build failure"
@@ -241,12 +242,15 @@
         gate           (promise)
         claim          gateway-image/claim!
         claims         (atom 0)
-        second-claimed (promise)]
+        second-claimed (promise)
+        first-read     (promise)]
     (with-redefs [process/run-runtime-timed (fn [_t _d & args]
                                               (if (= ["image" "inspect"] (take 2 args))
                                                 {:exit (if (@stores @store) 0 1) :out "" :err ""}
                                                 (let [in @store]
-                                                  (when (= 1 (swap! builds-run inc)) (deref gate 5000 nil))
+                                                  (when (= 1 (swap! builds-run inc))
+                                                    (deliver first-read true)
+                                                    (deref gate 5000 nil))
                                                   (spit (second (drop-while #(not= "--iidfile" %) args)) id)
                                                   (swap! stores conj in)
                                                   {:exit 0 :out "" :err ""})))
@@ -254,8 +258,9 @@
                                               (let [f (claim k kept build)]
                                                 (when (= 2 (swap! claims inc)) (deliver second-claimed true))
                                                 f))]
-      (is (= :egress/gateway-image-building (get-in (gateway-image/ensure-image! podman 10) [:error :code]))
+      (is (= :egress/gateway-image-building (get-in (gateway-image/ensure-image! podman 10 gateway/default-build-timeout-ms) [:error :code]))
           "the first acquisition leaves its build running in store a")
+      (is (deref first-read 5000 false) "the first build has read store a before the store changes")
       (reset! store :b)
       (let [joined (future (ensure! podman))]
         (deref second-claimed 5000 nil)
@@ -265,6 +270,16 @@
         (testing "given the next acquisition in store b → it builds there and gets the id"
           (is (= {:image id :built? true} (:data (ensure! podman))))
           (is (= 2 @builds-run)))))))
+
+(deftest ^{:stratum 1} test-the-build-runs-for-at-most-the-ceiling-it-is-given
+  (let [limits (atom [])
+        build  (fake-build (atom []) 0 id)]
+    (with-redefs [process/run-runtime-timed (fn [ms d & args]
+                                              (when (= "build" (first args)) (swap! limits conj ms))
+                                              (apply build ms d args))]
+      (testing "given a build ceiling of 1800000 ms → the build's runtime command runs for at most 1800000 ms"
+        (is (result/ok? (gateway-image/ensure-image! podman 5000 1800000)))
+        (is (= [1800000] @limits))))))
 
 (deftest ^{:stratum 1} test-an-error-in-the-build-propagates-and-is-not-kept
   (with-redefs [process/run-runtime-timed (fn [& _] (throw (AssertionError. "FAKE fatal")))]
@@ -303,9 +318,9 @@
         proceed (promise)
         k       [:podman "podman" "fake-sha"]
         running (gateway-image/claim! k nil (fn []
-                                             (deliver worker (Thread/currentThread))
-                                             (deref proceed 5000 nil)
-                                             (result/ok {:image id})))
+                                              (deliver worker (Thread/currentThread))
+                                              (deref proceed 5000 nil)
+                                              (result/ok {:image id})))
         ^Thread w (deref worker 1000 nil)]
     (locking gateway-image/builds
       (deliver proceed true)

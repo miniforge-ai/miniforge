@@ -17,9 +17,8 @@
 ;; limitations under the License.
 (ns ai.miniforge.agent.context-read-root-integration-test
   "Every context server a host session configures reads the session's
-   worktree when it has one: Claude's mcp-config.json, Codex's command line
-   and its .codex/config.toml, and Cursor's .cursor/mcp.json. Its reads and
-   its ripgrep fallback then see what context_write wrote. Starting a
+   worktree when it has one: Claude's mcp-config.json, and Codex's command
+   line and its .codex/config.toml. Its reads and its ripgrep fallback then see what context_write wrote. Starting a
    session takes over 100 ms, so these run with the integration tests."
   (:require
    [ai.miniforge.agent.artifact-session :as session]
@@ -59,9 +58,7 @@
                      ["mcpServers" "context" "args"])
      :codex-command-line (get-in written [:supervision :codex :context-server :args])
      :codex-file (json/parse-string
-                  (second (re-find #"(?m)^\[mcp_servers\.artifact\]\n(?:.*\n)*?args = (.*)$" codex-toml)))
-     :cursor-file (get-in (json/parse-string (slurp (str config-root "/.cursor/mcp.json")))
-                          ["mcpServers" "artifact" "args"])}))
+                  (second (re-find #"(?m)^\[mcp_servers\.artifact\]\n(?:.*\n)*?args = (.*)$" codex-toml)))}))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -102,11 +99,11 @@
       (doseq [role [:implementer :reviewer]]
         (testing (str "given a " (name role) " session whose source root is not its worktree → every backend reads the worktree")
           (is (= {:claude "after the work" :codex-command-line "after the work"
-                  :codex-file "after the work" :cursor-file "after the work"}
+                  :codex-file "after the work"}
                  (through-each-server role {:workdir worktree :source-root source} read-notes)))))
       (testing "given a session with no worktree → every backend reads the source root"
         (is (= {:claude "before the work" :codex-command-line "before the work"
-                :codex-file "before the work" :cursor-file "before the work"}
+                :codex-file "before the work"}
                (through-each-server :implementer {:source-root source} read-notes))))
       (finally (run! fs/delete-tree [source worktree])))))
 
@@ -122,7 +119,7 @@
         (testing (str "given a worktree session's " tool " → every backend reads and finds the new text, and none finds the replaced text")
           (let [sees-the-change {:reads "after the edit" :finds-the-replaced-text? false :finds-the-new-text? true}]
             (is (= {:claude sees-the-change :codex-command-line sees-the-change
-                    :codex-file sees-the-change :cursor-file sees-the-change}
+                    :codex-file sees-the-change}
                    (through-each-server :implementer {:workdir worktree :source-root source}
                                         (fn []
                                           (spit (str worktree "/notes.txt") "after the work")

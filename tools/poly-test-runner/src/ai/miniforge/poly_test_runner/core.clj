@@ -71,8 +71,8 @@
                 ;; point of this runner by escaping the doseq uncaught.
                 (.printStackTrace e)
                 (println (str (color/error color-mode "Couldn't run test statement")
-                               " for the " (color/project project-name color-mode)
-                               " project: " statement " " (color/error color-mode e)))
+                              " for the " (color/project project-name color-mode)
+                              " project: " statement " " (color/error color-mode e)))
                 {:pass 0 :fail 0 :error 1}))
             result-str (str "Test results: " pass " passes, " fail " failures, " error " errors.")]
         (if (or (pos? error) (pos? fail))
@@ -99,9 +99,9 @@
         bricks-to-test* (delay bricks-to-test)
         projects-to-test* (delay projects-to-test)
         test-statements* (->> [(builtin/brick-test-namespaces (into components bases) @bricks-to-test*)
-                                (builtin/project-test-namespaces name @projects-to-test* namespaces)]
-                               (into [] (comp cat (map builtin/->test-statement)))
-                               (delay))]
+                               (builtin/project-test-namespaces name @projects-to-test* namespaces)]
+                              (into [] (comp cat (map builtin/->test-statement)))
+                              (delay))]
     (reify test-runner-contract/TestRunner
       (test-runner-name [_] "Resilient clojure.test runner (completes every brick within a project even if an earlier one errors)")
 
@@ -114,6 +114,6 @@
       (run-tests [this {:keys [color-mode eval-in-project is-verbose] :as opts}]
         (when (test-runner-contract/tests-present? this opts)
           (let [run-message (builtin/run-message name components bases @bricks-to-test*
-                                                  @projects-to-test* color-mode)]
+                                                 @projects-to-test* color-mode)]
             (run-test-statements-without-early-abort
              name eval-in-project @test-statements* run-message is-verbose color-mode)))))))

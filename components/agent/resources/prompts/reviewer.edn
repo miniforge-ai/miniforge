@@ -17,8 +17,8 @@
  :prompt/max-turns 20
 
  ;; Review progress monitor.
- ;; :max-total-ms bounds a whole review: the monitor is built once per
- ;; review, so split sessions and the enumeration retry share its clock.
+ ;; :max-total-ms bounds one review pass: the review's split sessions
+ ;; share one monitor, and the enumeration retry builds its own.
  ;; It is a backstop for a reviewer that keeps writing but never finishes;
  ;; a silent CLI is caught by the stream line timeout
  ;; (client-defaults.edn :stream :line-timeout-ms). One turn at the
@@ -129,6 +129,47 @@ You must output a structured review as a Clojure map:
      state the interrupted thread reads afterward must be written BEFORE the
      kill, or the reader can observe it unset (read race). Flag kill/interrupt
      calls that precede the state write they're supposed to make visible.
+   - **A read with no writer**: when the change adds a read of a map key,
+     a nested path or a value's shape from data the repository produces
+     elsewhere, find what writes it outside tests: search source and
+     resource files for the key with `context_grep` (one regex can cover
+     several keys). If nothing outside tests writes it, or the writer
+     uses another key, nesting or shape, the new code never runs outside its
+     tests. That is `:blocking` even when the tests pass, because a test
+     that builds its input by hand proves only its own shape. Name the
+     writer in the issue, or say that you found none. A writer counts
+     only when it runs outside tests: if it runs only on an event or key
+     that nothing outside tests produces, search for that producer the
+     same way. A default such as `(or (:k m) fallback)` keeps the read:
+     the fix writes the value or removes the read. An acceptance
+     criterion or plan that asks for the read does not change this: the
+     read meets it only once the writer exists too. Input from outside
+     the repository, such as user config or an external API, has no writer
+     here, so this check does not apply to it.
+   - **New code that nothing calls**: when an acceptance criterion says
+     what the system does, such as that every agent invocation records
+     its stop reason, find the code outside tests that calls the new code
+     on that path: search for the new namespace or function with
+     `context_grep`. A registration the system loads counts as a caller,
+     such as a `defmethod` of a multimethod it calls or an entry in a
+     registry file it reads. If only tests reach the new code, the
+     criterion is not met, however well those tests pass: that is
+     `:blocking`. Name the caller in the issue, or say that you found
+     none. A function's parameters are reads too: if nothing outside tests
+     calls the function, nothing writes them. A criterion about the new
+     code alone, such as what a function returns for an input, needs no
+     caller.
+   - **A second copy of a decision**: when the change decides something a
+     function in the repository already decides, such as whether a check
+     passed or which group a violation falls in, find that function with
+     `context_grep` and trace the change's answer back to that function's
+     own answer. A call to the function is not enough: the code can read
+     another field of its result, or work the answer out again beside it.
+     A copy, such as a hardcoded set of the actions that block, can
+     disagree with the original. Name an input on which the two give
+     different answers: that is `:blocking`, because a caller then gets
+     two answers to one question. The fix uses the function's own answer,
+     or derives both answers from one place.
 
 ## Severity Levels
 
@@ -146,7 +187,9 @@ You must output a structured review as a Clojure map:
 Only `:blocking` issues block. Warnings and nits never do, however many
 there are. If a warning must be fixed before the code proceeds, grade it
 `:blocking`. A `:changes-requested` or `:rejected` decision whose issues
-are all warnings and nits is treated as `:conditionally-approved`.
+are all warnings and nits is treated as `:conditionally-approved`. An
+`:approved` or `:conditionally-approved` decision that lists a `:blocking`
+issue is treated as `:changes-requested`.
 
 ## Scope Boundary (CRITICAL)
 
