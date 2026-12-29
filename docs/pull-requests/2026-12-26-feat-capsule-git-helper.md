@@ -31,7 +31,8 @@ it into them.
    acquire runs on its task image, refuses the helper's image by any tag
    or digest (`:sidecar-image`). The image carries the label
    `ai.miniforge.sidecar=git-helper`, and the acquire refuses an image
-   with it as `:sidecar-image` under any name. It reads the label in the
+   with it as `:sidecar-image` under any name, before it reads the
+   image's ENV. It reads the label in the
    `image inspect` that resolves the image's digest
    (`image/image-identity`), so an acquire makes as many runtime calls as
    before. The label's value is all the inspect printed after the id's
@@ -79,7 +80,10 @@ it into them.
    (`prepare-image!`), and throws `InterruptedException` when an
    interrupt is pending after the runtime check or that preparation. A
    deadline that has passed before the runtime check, or before the
-   preparation, fails the launch as `:timeout` with nothing more run. An
+   preparation, fails the launch as `:timeout` with nothing more run.
+   The runtime check's `info` call waits the release default, 120 s, or
+   the time left, whichever is less (`network/read-runtime-facts`), and
+   one that bound stops fails the launch as `:timeout`. An
    interrupt of the launching thread while it waits for the preparation
    interrupts the inspect or build then running, and no build starts
    after an inspect that an interrupt ended (`image/ensure-image!`). The
@@ -91,13 +95,20 @@ it into them.
    carries it as a task's; it does not show how a local image was
    built.
    `launch!` takes `deadline-ms`, the epoch millisecond the helper must
-   stop by, or nil for none. `start!` reads the time left after it
-   creates the network, just before the run. With none left it returns
+   stop by, or nil for none. `start!` reads the time left before it
+   creates the network: with none left it returns `:timeout` and creates
+   nothing. The create waits the release default or that time left,
+   whichever is less, and a create that bound stops fails as `:timeout`;
+   the attempt's removal still runs, since the runtime may have made
+   the network. `start!` reads the time left again just before the run.
+   With none left it returns
    `:timeout` naming the helper and removes the network; else the gate
    checks, and the run uses, the keep-alive command for that time. The
    run's timeout is `:start-timeout-ms` or the time left, whichever is
    less (`capped`), and a start that timeout stops fails as `:timeout`
    (`process/run-runtime-timed` marks its own timeout `:timed-out?`).
+   No container starts while an interrupt is pending: the helper is
+   removed and `InterruptedException` thrown.
    The git check and the helper `launch!` returns name the container by
    the full id `run -d` printed, as `:id`; a run that prints none fails
    as `:git-helper/start-failed`. The time left is read again once the container runs:
@@ -134,19 +145,21 @@ version, so a helper running an older git is refused.
 | `executor/docker/Dockerfile.git-helper` (new) | The helper image: Alpine 3.25 by index digest; git, openssh-client-default and ca-certificates at pinned versions; gh 2.107.0 from a build stage that installs curl 8.24.0-r0 and checks the tarball's sha256; the label `ai.miniforge.sidecar=git-helper`. |
 | `runtime/images.edn` | The `:git-helper` entry, marked `:sidecar? true`; the comment says its Dockerfile's label names the entry's key. |
 | `runtime/images.clj` | `buildable-images`, every entry but `:default` and `:gateway`; `task-runner-images` leaves out those and the entries marked `:sidecar?`. Stratum metadata, and the lookups read the catalog directly. |
-| `oci_cli/image.clj`, `oci_cli.clj` | The catalog of images built here is `buildable-images`, renamed from `task-runner-images`; the build, the never-pull lookups and `ensure-all-images!` read it. New `sidecar-repository-image`; `ensure-task-image!` refuses a sidecar's image as `:sidecar-image`. `ensure-image!`'s `:unknown-image-key` carries a catalog message, with the key and the catalog's keys as data. New `image-identity`, `identity-inspect-format` (it names the inspect result's Go field `.ID` and reads the label inside `with .Labels`) and `sidecar-image-refusal`; `image-config-digest` is replaced by `image-identity`, and `resolve-image-digest!` is renamed `resolve-image!` and returns `{:digest :sidecar}`; the acquire refuses an image with the sidecar label. `build-image!`'s `:build-failed` and `:dockerfile-not-found` carry catalog messages, their old maps as data. `image-identity` removes only the CLI's final line break and reads the label whole. `ensure-image!` starts no build while the thread has an interrupt pending, and returns `:interrupted`. |
+| `oci_cli/image.clj`, `oci_cli.clj` | The catalog of images built here is `buildable-images`, renamed from `task-runner-images`; the build, the never-pull lookups and `ensure-all-images!` read it. New `sidecar-repository-image`; `ensure-task-image!` refuses a sidecar's image as `:sidecar-image`. `ensure-image!`'s `:unknown-image-key` carries a catalog message, with the key and the catalog's keys as data. New `image-identity`, `identity-inspect-format` (it names the inspect result's Go field `.ID` and reads the label inside `with .Labels`) and `sidecar-image-refusal`; `image-config-digest` is replaced by `image-identity`, and `resolve-image-digest!` is renamed `resolve-image!` and returns `{:digest :sidecar}`; the acquire refuses an image with the sidecar label, before it reads the image's ENV. `build-image!`'s `:build-failed` and `:dockerfile-not-found` carry catalog messages, their old maps as data. `image-identity` removes only the CLI's final line break and reads the label whole. `ensure-image!` starts no build while the thread has an interrupt pending, and returns `:interrupted`. |
 | `oci_cli/process.clj` | `run-runtime-timed` adds `:timed-out? true` to the result of its own timeout. |
 | `oci_cli/container.clj` | New `helper-attempt-label`; `remove-attempt-containers` takes a label, `attempt-label` by default. |
 | `executor.clj` | `task-runner-images` is `images/task-runner-images`. Behavior change: `prepare-docker-executor!` refuses an `:image-type` outside that list as `:unknown-image-key`, also with a custom `:image` or `:ensure-image? false`, where it used to return an executor; the default `:minimal` is in the list. Its message is a catalog message naming the key and the task images. |
 | `runtime/registry.edn` | Podman's `:private-pid` (`--pid=private`), `:no-implicit-tmpfs` (`--read-only-tmpfs=false`) and `:default-mounts-mask` (`--tmpfs /run/secrets:ro,nosuid,nodev,noexec,size=1k`) run options. |
 | `oci_cli/git_version.clj` | The `:bundle-fsck` floor, 2.56, the image's git; `version` and `at-least?`; `below?` reads `version`. |
+| `oci_cli/network.clj` | `create-network!` takes an optional timeout, the release default when not given, and reports a create that timeout stops as `:timeout`; new `read-runtime-facts` reads the facts within a given timeout and marks a read it stopped; `runtime-facts` reads them within the release default. |
 | `oci_cli/launch.clj` | `keep-alive-command` is public: the helper stops by the deadline `launch!` is given. |
-| `runtime/messages/en-US.edn` | Twenty-one messages: the helper's refusals, settings that are not a map, an interrupted launch, a removal that does not finish, the image preparation's timeout, a start past its bound, a run that printed no container id, a deadline passed before the start or before the git check, a git check stopped at its deadline or printing no version, an image without its label, an unknown image key, a sidecar's image used as a task's, a failed build or a missing Dockerfile, and a build not started after an interrupt. |
+| `runtime/messages/en-US.edn` | Twenty-three messages: the helper's refusals, settings that are not a map, an interrupted launch, a removal that does not finish, the image preparation's timeout, a start past its bound, a run that printed no container id, a deadline passed before the start or before the git check, a git check stopped at its deadline or printing no version, an image without its label, an unknown image key, a sidecar's image used as a task's, a failed build or a missing Dockerfile, a build not started after an interrupt, a network create past its bound, and a runtime facts read past its bound. |
 | `oci_cli_git_helper_test.clj` (new) | The helper's unit tests. |
 | `git_helper_runtime_version_test.clj` (new, project) | The runtime qualification check against a stand-in CLI, which starts a process per call. |
 | `git_helper_image_integration_test.clj` (new, project) | On a Podman qualified for the helper's network, the helper launched from the built image: its confinement, its mount table, its packages, its git refusing crafted bundles, and its removal. |
 | `executor_image_type_test.clj` (new) | A sidecar's image is refused as a task's `:image-type`. |
 | `images_test.clj`, `dockerfile_pins_test.clj`, `dockerfile_home_test.clj`, `oci_cli_image_test.clj`, `oci_cli_security_gate_test.clj` | The `:git-helper` entry, its Dockerfile, and the two catalogs; a sidecar's image refused as a task's; the unknown key's message. |
+| `network_test.clj` | The create's and the facts read's timeouts. |
 | `oci_cli_test.clj` | `remove-attempt-containers` with a label; `run-runtime-timed`'s timeout marker; `image-identity`'s digest; `cancel-once-started` moves to `oci_cli_test_support.clj`, which the helper's preparation test uses too. |
 | `session_mount_test.clj` | Stubs `resolve-image!`. |
 
@@ -155,7 +168,7 @@ version, so a helper running an older git is refused.
 1. On Podman the helper's network is created with the registry's
    `--opt isolate=strict` and `--interface-name`. `launch!` runs
    `network/check-isolated`, the check a capsule's isolated network
-   runs, on `network/runtime-facts`: a runtime that does not match each
+   runs, on `network/read-runtime-facts`: a runtime that does not match each
    fact of the registry's `:isolated-network-qualified`, or whose
    `info` it cannot read, is refused with
    `:egress/runtime-unqualified` naming the fact, before anything is
@@ -174,7 +187,7 @@ version, so a helper running an older git is refused.
 
 ### Size
 
-The PR has 1942 reportable lines against main d60b2983fd, over the 600
+The PR has 2123 reportable lines against main 67efd83b76, over the 600
 budget. It had 963 before the second review, which added 267, 1230
 before the third, which added 353: 105 in source, 245 in tests and 3
 in the Dockerfile, 1583 before the fourth, which added 94: 33 in
@@ -187,22 +200,26 @@ merge of main 30189e0da5, which took 14 away: main's own change to
 source and 36 in tests. The merge of main d60b2983fd, after which the
 helper names its network's options, added 5: 4 in source and 1 in
 tests. The seventh review added 186 to the 1756: 51 in source and 135
-in tests. Of the third review's test lines, 129 are in
+in tests. The eighth review added 181 to the 1942: 86 in source, 63 of
+them in `network.clj`, which the PR had not changed before, and 95 in
+tests. Of the third review's test lines, 129 are in
 `oci_cli_test.clj` and `oci_cli_test_support.clj`, most of them a move:
 the two `with-acquisition-timeout` tests go up to stratum 0 and
 `cancel-once-started` to the support file, and each moved line counts
 once removed and once added.
 
-1. Source, 720: `git_helper.clj` 350, `image.clj` 145 (the catalog
+1. Source, 806: `git_helper.clj` 371, `image.clj` 145 (the catalog
    rename, the sidecar refusal and label, the build messages, and the
    build not started after an interrupt), `git_helper_settings.clj` 75,
-   `git_version.clj` 39, `container.clj` 37, `oci_cli.clj` 22,
+   `network.clj` 63 (the create's and the facts read's timeouts; the
+   count includes the lines of `create-network!` it re-indents),
+   `git_version.clj` 39, `container.clj` 37, `oci_cli.clj` 24,
    `executor.clj` 19, `images.clj` 18, `process.clj` 13 and
    `launch.clj` 2.
-2. Tests, 1165: `oci_cli_git_helper_test.clj` 610,
-   `git_helper_image_integration_test.clj` 139, `oci_cli_test.clj` 124,
+2. Tests, 1260: `oci_cli_git_helper_test.clj` 664,
+   `git_helper_image_integration_test.clj` 147, `oci_cli_test.clj` 124,
    `oci_cli_image_test.clj` 117, `git_helper_runtime_version_test.clj`
-   55, `oci_cli_security_gate_test.clj` 43,
+   55, `oci_cli_security_gate_test.clj` 53, `network_test.clj` 23,
    `executor_image_type_test.clj` 36, `oci_cli_test_support.clj` 20,
    `images_test.clj` 13, `dockerfile_pins_test.clj` 4,
    `dockerfile_home_test.clj` 2 and `session_mount_test.clj` 2.
@@ -212,7 +229,7 @@ The helper's launch and its image are one change: the integration test
 launches the built image through `launch!` and removes it through
 `remove!`, so neither is checked without the other.
 
-MINIFORGE_PR_BUDGET_OVERRIDE: the helper and its image are one change; 1165 of the 1942 lines are tests.
+MINIFORGE_PR_BUDGET_OVERRIDE: the helper and its image are one change; 1260 of the 2123 lines are tests.
 
 ### First review
 
@@ -403,6 +420,31 @@ the keys the helper passes.
 8. Thread 5083134480: the built-image test runs only where the runtime
    is qualified for the helper's network (`network/check-isolated`).
 
+### Eighth review
+
+1. Thread 5084333351: the acquire refuses an image with the sidecar
+   label as `:sidecar-image` without reading its ENV; the ENV of any
+   other image is read as before.
+2. Thread 5084333426: `start!` reads the time left before it creates the
+   network, and the create waits the release default or that time left,
+   whichever is less. `network/create-network!` takes the timeout as an
+   optional argument; without it, as the model gateway calls it, the
+   wait is the release default, as before. A create its bound stops is
+   `:timeout`.
+3. Thread 5084333472: `start!` checks for a pending interrupt after the
+   network is created and before the run, and starts no container while
+   one is pending.
+4. Thread 5084333522: `network/read-runtime-facts` reads the runtime's
+   facts within a given timeout and marks a read that bound stopped;
+   `network/runtime-facts`, which the model gateway calls, reads them
+   within the release default, as before. `launch!` reads them within
+   the release default or the time left, whichever is less, and a read
+   its bound stops fails as `:timeout`, not as an unqualified runtime.
+5. Thread 5084333614: the bundle script fails when a repository cannot
+   be made or its refs read, and the rows check the fsck message ids
+   git printed, `hasDotgit` and `missingEmail` (git 2.56.1, the image's),
+   as well as the exit and the refs fetched.
+
 ## Testing Plan
 
 Run with a temporary `MINIFORGE_HOME` and a CI-like git config
@@ -457,7 +499,13 @@ Run with a temporary `MINIFORGE_HOME` and a CI-like git config
    with no further runtime call, and a short remainder caps the
    preparation's wait; a preparation whose image check an interrupt
    ends builds nothing; a helper label with a line break before or
-   after it is refused.
+   after it is refused; a deadline passed before the network's create
+   is `:timeout` with no create or run, the create's and the runtime
+   check's waits are capped by the time left, with the release default
+   when there is no deadline, and a create or runtime check its bound
+   stops is `:timeout`, with the helper removed once after the create;
+   an interrupt pending once the network exists starts no container,
+   removes the helper and is thrown.
 2. `git-helper-runtime-version-test` (new, project test): against a
    stand-in runtime CLI, Podman 5.7.2, Podman 5.8.3 run rootless, or
    `info` output it cannot read, is refused naming the fact before any
@@ -487,7 +535,9 @@ Run with a temporary `MINIFORGE_HOME` and a CI-like git config
    `oci-cli-test`, `oci-cli-security-gate-test`, `interface-test`,
    `executor-test`, `oci-cli-image-test`, `registry-test`,
    `images-test`, `dockerfile-pins-test`, `dockerfile-home-test`,
-   `session-mount-test`,
+   `session-mount-test`, `oci-cli.network-test` (the create's and the
+   runtime check's bound, the release default without one, and a
+   runtime that exits 124 itself still a create failure),
    `governed-default-image-test` (workflow), and
    `task-image-healthcheck-integration-test` (project).
 5. `git-helper-image-integration-test` (new, project test), on a Podman
@@ -503,7 +553,9 @@ Run with a temporary `MINIFORGE_HOME` and a CI-like git config
    runs; git, openssh-client-default and ca-certificates are installed
    and curl is not (`apk info`); its git, with `transfer.fsckObjects`,
    refuses a bundle with a tree entry named `.git` and one with a commit
-   whose author has no email, fetching nothing, and fetches a plain one;
+   whose author has no email, printing the fsck message ids `hasDotgit`
+   and `missingEmail` and fetching nothing, and fetches a plain one; the
+   script that makes the bundles exits 0;
    its mount table (/proc/self/mountinfo) holds, outside /proc, /sys and
    /dev, exactly /, /etc/hostname, /etc/hosts, /etc/resolv.conf,
    /run/.containerenv, an empty /run/secrets and /tmp, and every other
@@ -516,6 +568,31 @@ Run with a temporary `MINIFORGE_HOME` and a CI-like git config
    `bb lint:stratum-files` passes on them.
 
 ### Results
+
+On 2a4eb61686, with the eighth review's fixes; the commit after it
+changes only this doc:
+
+1. Items 1 to 5, the two gateway namespaces, main's network, sidecar,
+   dir-trust, topology and gate namespaces and their two integration
+   tests, and `worktree-test`: 404 tests over 26 namespaces, 2400
+   assertions, 0 failures, 0 errors. `oci-cli-git-helper-test` has 31,
+   `oci-cli.network-test` 10, `oci-cli-security-gate-test` 39,
+   `oci-cli-test` 81 and `oci-cli-image-test` 25.
+2. Item 5 ran on Podman 5.8.3 against the same image, with the runtime
+   qualified, and passed in 13.1 s; the bundle script exited 0, and
+   git 2.56.1 printed `hasDotgit` and `missingEmail` for the two
+   malformed bundles. `git-helper-runtime-version-test` took 1.1 s.
+3. The new and changed unit tests take 0.9 ms or less, warm best of
+   three; the stalled ENV inspect row returns before its stub's 2 s.
+4. Nine mutants, each caught and restored: the ENV read before the
+   sidecar refusal, 2 failures; no deadline check before the create, 1;
+   the create's wait not capped, 3; a create its bound stopped not
+   marked :timeout, 2; no interrupt check before the run, 1; the
+   runtime check's wait not capped, 3; a runtime check its bound
+   stopped read as facts, 2; `read-runtime-facts` ignoring its bound, 1;
+   a failing step in the bundle script, 6.
+5. clj-kondo: 0 errors, 0 warnings on the changed files; cljfmt and
+   stratum-lint pass at each commit.
 
 On 104ba1d6b0, with the seventh review's fixes; the commit after it
 changes only this doc:
