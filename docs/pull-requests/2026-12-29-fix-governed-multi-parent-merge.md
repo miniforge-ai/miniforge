@@ -110,7 +110,7 @@ DAG's multi-parent anomaly for that error. A local run's task merges on the host
 
 ## Size
 
-538 reportable lines in ten commits and merges of #3687, measured against #3687, under the 600-line budget.
+538 reportable lines in ten commits, merges of #3687 and a merge of main, measured against main, under the 600-line budget.
 
 ## Related Issues/PRs
 
