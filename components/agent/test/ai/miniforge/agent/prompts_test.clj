@@ -170,6 +170,14 @@
    writer."
   #"A default such as `\(or \(:k m\) fallback\)` keeps the read:\s+the fix writes the value or removes the read\.")
 
+(def ^{:stratum 0} second-copy-of-a-decision-blocks
+  "The reviewer item on a second copy of a decision, matched whole: its
+   trigger, the trace past the call, the hardcoded-set example, the
+   blocking rule and the fix. Nothing follows the fix in the item: next
+   comes a sibling item, a blank line and then a line indented less
+   than the item's text, or the end of the prompt."
+  #"\*\*A second copy of a decision\*\*: when the change decides something a\s+function in the repository already decides, such as whether a check\s+passed or which group a violation falls in, find that function with\s+`context_grep` and trace the change's answer back to that function's\s+own answer\. A call to the function is not enough: the code can read\s+another field of its result, or work the answer out again beside it\.\s+A copy, such as a hardcoded set of the actions that block, can\s+disagree with the original\. Name an input on which the two give\s+different answers: that is `:blocking`, because a caller then gets\s+two answers to one question\. The fix uses the function's own answer,\s+or derives both answers from one place\.(?=\n[ ]{0,3}- |\n(?:[ ]*\n)+(?:[ ]{0,4}\S|\z)|\z)")
+
 (defn- ^{:stratum 0} fault-anomaly
   [f]
   (try+
@@ -286,6 +294,11 @@
                  (:prompt/system (prompts/load-prompt-data :reviewer)))))
   (testing "given the reviewer prompt → a fallback default does not fix a read with no writer"
     (is (re-find default-keeps-the-read
+                 (:prompt/system (prompts/load-prompt-data :reviewer))))))
+
+(deftest ^{:stratum 1} test-reviewer-prompt-blocks-a-second-copy-of-a-decision
+  (testing "given the reviewer prompt → the whole second-copy item is present: trigger, trace past the call, hardcoded-set example, blocking rule and fix"
+    (is (re-find second-copy-of-a-decision-blocks
                  (:prompt/system (prompts/load-prompt-data :reviewer))))))
 
 (deftest ^{:stratum 1} test-reviewer-prompt-blocks-on-severity-alone

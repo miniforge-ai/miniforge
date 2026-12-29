@@ -26,10 +26,13 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli :as oci-cli]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.acquisition :as acq]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container :as oci-ctr]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-acquire :as gateway-acquire]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-fixtures :as fx]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-sidecar :as sidecar]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.image :as oci-image]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.launch :as launch]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.network :as network]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process :as oci-run]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.session-files :as session-files]
    [ai.miniforge.dag-executor.result :as result]
    [ai.miniforge.llm.interface :as llm]
@@ -66,11 +69,16 @@
 (defn- ^{:stratum 1} with-fake-runtime
   "Calls (f calls) with every runtime step of an acquire and a release
    faked and appended to the atom `calls` as [step ...], the gate and the
-   launch plan real. `overrides` replaces a step's fake."
+   launch plan real. `prepare` is real and gets an empty process env in
+   place of this host's, so no host variable reaches it. `overrides`
+   replaces a step's fake."
   [overrides f]
   (let [calls (atom [])
         step  (fn [k r] (fn [& args] (swap! calls conj (into [k] args)) r))
-        fakes (merge {#'oci-image/ensure-task-image!     (step :build (result/ok {}))
+        fakes (merge {#'gateway-acquire/prepare
+                      (let [prepare gateway-acquire/prepare]
+                        (fn [d g c a env-config _] (prepare d g c a env-config {})))
+                      #'oci-image/ensure-task-image!     (step :build (result/ok {}))
                       #'oci-image/resolve-image-digest!   (constantly digest)
                       #'oci-image/image-env               (constantly {})
                       #'oci-image/container-image-digest  (constantly nil)
@@ -121,6 +129,15 @@
                       " result, log or gateway record")
           (is (not (fx/holds-value? @calls)) "the resolved value is a closure, which prints as an object")
           (is (not (fx/holds-value? [@acquired recorded released out (str err)]))))))))
+
+(deftest ^{:stratum 2} test-no-host-variable-reaches-the-gateways-prepare
+  (with-fake-runtime {}
+    (fn [_]
+      (let [seen (atom ::not-read)]
+        (with-redefs [gateway-acquire/runtime-no-proxy (fn [process-env] (reset! seen process-env) {})]
+          (acquire! (executor) fx/governed))
+        (testing "given this host's environment → prepare reads an empty process env"
+          (is (= {} @seen)))))))
 
 (deftest ^{:stratum 2} test-a-launch-without-the-key-gets-no-gateway
   (with-fake-runtime {}
@@ -207,6 +224,20 @@
             (testing (str "given " what " and a directory delete that throws → the acquire fails; its gateway released")
               (is (= :acquire-failed (fx/code (acquire! (assoc (executor) :session-root (delay root)) fx/governed))))
               (is (some #{:sidecar-release} (steps calls))))))
+        (delete root)))))
+
+(deftest ^{:stratum 2} test-a-gateway-release-that-throws-in-a-rollback-still-deletes-the-directory
+  (let [delete session-files/delete-tree!
+        failed {#'sidecar/start! (fn [_ l]
+                                   (assoc-in (result/err :egress/gateway-start-failed "no")
+                                             [:error :data :release-record] {:attempt (:attempt l) :sidecar "x-gateway"}))}]
+    (doseq [[what overrides] (conj rollbacks ["a start that fails and leaves its record" failed])]
+      (let [root (session-files/root!)]
+        (with-fake-runtime (assoc overrides #'sidecar/release! (fn [& _] (throw (AssertionError. "FAKE sidecar"))))
+          (fn [_]
+            (testing (str "given " what " and a sidecar release that throws → the acquire fails; the directory deleted")
+              (is (= :acquire-failed (fx/code (acquire! (assoc (executor) :session-root (delay root)) fx/governed))))
+              (is (empty-root? root)))))
         (delete root)))))
 
 (deftest ^{:stratum 2} test-a-failed-start-lists-no-capsule-and-retries-its-gateway-once
@@ -351,6 +382,18 @@
           (is (= {:requests 0} (get-in released [:error :data :model-gateway :evidence/model-gateway])))
           (is (= :sidecar-release (last (steps calls)))))))))
 
+(deftest ^{:stratum 2} test-a-gateway-release-that-throws-keeps-the-capsules-result
+  (with-fake-runtime {#'oci-ctr/remove-container (constantly (result/ok {:released? false}))}
+    (fn [_]
+      (let [ex (executor)
+            id (get-in (acquire! ex fx/governed) [:data :environment-id])
+            e  (with-redefs [sidecar/release! (fn [& _] (throw (AssertionError. "FAKE sidecar")))]
+                 (try+ (proto/release-environment! ex id) nil
+                       (catch Object _ (:throwable &throw-context))))]
+        (testing "given a capsule not removed and a sidecar release that throws → that throw, with the capsule's result"
+          (is (= "FAKE sidecar" (ex-message e)))
+          (is (= [{:released? false}] (keep #(get-in (ex-data %) [::acq/outcome :data]) (.getSuppressed ^Throwable e)))))))))
+
 (deftest ^{:stratum 2} test-an-acquire-abandoned-at-its-deadline-releases-the-gateway
   (let [late     (promise)
         started  (promise)
@@ -375,3 +418,55 @@
             (deliver late true)
             (is (= "x-gateway" (:sidecar (deref released 5000 nil))) "the late ok acquire is released")
             (is (= [:stop :remove] (take-last 2 (steps calls))) "its capsule first")))))))
+
+(deftest ^{:stratum 2} test-the-capsule-gets-the-time-left-after-its-gateway-started
+  ;; The gate's clock is an atom the fake sidecar start advances, so the
+  ;; time the start takes is set by the test, not slept.
+  (let [gate   launch/gate-before-deadline
+        create oci-ctr/create-container
+        start  (System/currentTimeMillis)
+        clock  (atom start)
+        argv   (atom nil)
+        run    (fn [start-ms]
+                 (reset! clock start)
+                 (reset! argv nil)
+                 (with-fake-runtime
+                   {#'launch/gate-before-deadline (fn [env-config _ gate-fn] (gate env-config #(deref clock) gate-fn))
+                    #'sidecar/start!              (fn [_ l]
+                                                    (swap! clock + start-ms)
+                                                    (result/ok {:attempt (:attempt l) :sidecar "x-gateway"
+                                                                :capsule-attach ["x-net"]}))
+                    #'oci-ctr/create-container    create
+                    #'oci-run/run-runtime-process (fn [_ args & _] (reset! argv (vec args)) {:exit 0 :out "id\n" :err ""})}
+                   (fn [calls]
+                     [(acquire! (executor) (assoc fx/governed :deadline-ms (+ start 60000))) (steps calls)])))]
+    (testing "given a gateway start of 10 s under a deadline 60 s ahead → the capsule's run sleeps 50 s"
+      (let [[r] (run 10000)]
+        (is (:ok? r))
+        (is (= ["--entrypoint" "/bin/sleep"] (take 2 (take-last 4 @argv))))
+        (is (= "50" (last @argv)))))
+    (testing "given a gateway start that ends past the deadline → :timeout, no capsule run, the sidecar released"
+      (let [[r done] (run 70000)]
+        (is (= :timeout (fx/code r)))
+        (is (nil? @argv))
+        (is (= [:build :sidecar-release] done))))))
+
+(deftest ^{:stratum 2} test-the-record-takes-the-warnings-of-the-gate-the-capsule-launched-from
+  (let [check launch/security-gate-check
+        runs  (atom 0)]
+    (with-fake-runtime {#'launch/security-gate-check
+                        (fn [& args]
+                          (assoc-in (apply check args) [:data :security/warnings] [(str "run " (swap! runs inc))]))}
+      (fn [_]
+        (testing "given two gate runs whose warnings differ → the record holds the second's alone"
+          (is (= ["run 2"] (get-in (acquire! (executor) fx/governed) [:data :metadata :security/warnings]))))))))
+
+(deftest ^{:stratum 2} test-a-gate-that-throws-after-the-gateway-started-releases-it
+  (let [check launch/security-gate-check
+        runs  (atom 0)]
+    (with-fake-runtime {#'launch/security-gate-check
+                        (fn [& args] (if (= 2 (swap! runs inc)) (throw (ex-info "FAKE gate" {})) (apply check args)))}
+      (fn [calls]
+        (testing "given a gate that throws on its run after the gateway's start → the acquire fails; the sidecar released"
+          (is (= :acquire-failed (fx/code (acquire! (executor) fx/governed))))
+          (is (= [:build :sidecar-start :sidecar-release] (steps calls))))))))

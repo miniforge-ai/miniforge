@@ -748,6 +748,18 @@
           (is (= [(str capsule "-net")] (:networks (get @gateways capsule))) "the record a release can retry"))
         (some-> (staged-dir rt) delete)))))
 
+(deftest ^{:stratum 2} test-the-acquire-keeps-the-record-of-a-failed-start-whose-release-throws
+  (let [delete   session-files/delete-tree!
+        rt       (fake-runtime {:fail #{:deliver}})
+        gateways (atom {})
+        e        (with-redefs [session-files/delete-tree! (fn [_] (throw (AssertionError. "FAKE disk")))]
+                   (with-runtime rt #(try+ (gateway-acquire/start! podman gateways (launch) 1000) nil
+                                           (catch Object _ (:throwable &throw-context)))))]
+    (testing "given a delivery that fails and a release that throws an Error → that throw, the record kept"
+      (is (= "FAKE disk" (ex-message e)))
+      (is (= [(str capsule "-net")] (:networks (get @gateways capsule))) "the record a release can retry"))
+    (some-> (staged-dir rt) delete)))
+
 (deftest ^{:stratum 2} test-a-directory-that-cannot-be-removed-is-a-release-failure-not-a-throw
   (let [rt     (fake-runtime {})
         failed (fake-runtime {:fail #{:run}})

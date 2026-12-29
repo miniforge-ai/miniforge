@@ -55,7 +55,7 @@ release and drain (#3348, #3376). Nothing in the acquire path called them. This 
       record holds it, so the rollback and a later release can retry it. A thrown start's record is read from
       anywhere in the throw's suppressed tree (`throwables/suppressed-tree`). `gateway-sidecar/start!` suppresses
       it on the throw and on the Error or interrupt in its cause chain (`throwables/suppress-where-rethrown!`), and
-      a release that throws carries it on its own throw, which `after-failure!` rethrows or suppresses.
+      a release that throws carries it on its own throw, after a step's returned failure as after a throw.
    4. `attach!`: joins the capsule, by the id its create returned, to each network this launch's record names
       (`:capsule-attach`) after `create`. It never reads another acquisition's record of the same name.
    5. `release!`: releases the recorded gateway after its capsule and forgets the record once released, so a failed
@@ -73,13 +73,19 @@ release and drain (#3348, #3376). Nothing in the acquire path called them. This 
    starts shares one rollback: it removes the capsule, releases the gateway, then deletes the session directory once
    the capsule is gone, so a delete that throws never keeps the gateway, and it returns the gateway's outcome for the
    failure to keep. A capsule removal that throws still releases the gateway, keeps the directory and is rethrown
-   with the gateway's outcome (`cleaning-up-on-throw`). A start that fails, returned or thrown, created no capsule,
+   with the gateway's outcome (`cleaning-up-on-throw`). A gateway release that throws still deletes the directory
+   once the capsule is gone. The directory stays while the capsule's removal has not succeeded: it is mounted into
+   the capsule, and its claim keeps the name from another acquire. After the gateway's start the gate runs again,
+   with the time left before the run's deadline then, and the capsule launches from that plan, so its keep-alive
+   ends by the deadline whatever the start took. A deadline passed by then launches nothing, and the start's
+   rollback releases the gateway. The record takes that gate's warnings. A start that fails, returned or thrown,
+   created no capsule,
    so its rollback lists none: it releases this attempt's gateway once, a record the start left included, and deletes
    the session directory. A create that throws stays the failure, with its rollback's outcome, or what the rollback
    threw, attached. `release-environment!` releases the gateway after the capsule, whether or not the capsule's
    release succeeded. An Error in the capsule's release, which its unchanged `try` does not catch, still releases the
-   gateway and is rethrown with the gateway's outcome. A record built without `gateways`, as tests do, refuses a
-   gateway launch.
+   gateway and is rethrown with the gateway's outcome, and a gateway release that throws carries the capsule's
+   result (`attaching-on-throw`). A record built without `gateways`, as tests do, refuses a gateway launch.
 3. `oci-cli/network`: `connect!`, `network connect`, failing with `:egress/network-attach-failed`.
 4. `oci-cli/container`: `remove-attempt-containers` takes the capsule's name and lists by it as well as by the
    attempt label, so a failed create's rollback leaves the sidecar, which carries the same label, to its own release.
@@ -90,7 +96,8 @@ release and drain (#3348, #3376). Nothing in the acquire path called them. This 
    cleanup after the throw through `resource-cleanup`'s `after-failure!`, which suppresses the cleanup's own throw
    onto the failure, rethrows an Error or an interrupt in preference and forms no suppression cycle. The cleanup's
    result goes on what is rethrown. `acquire-failed-result` returns each attached result under `:outcomes`, from
-   `suppressed-tree`, the throw and every throwable it suppresses. `removing-unless-ok` uses both and moves to
+   `suppressed-tree`, the throw and every throwable it suppresses, each once by identity in first-seen order, so two
+   throwables that suppress each other end the walk. `removing-unless-ok` uses both and moves to
    stratum 2. `suppress-where-rethrown!` and `suppressed-tree` live in a new namespace, `oci-cli/throwables`, so
    `acquisition` keeps to three layers.
 6. `oci-cli/launch`: `agent-backend`, the agent backend `build-launch-plan` keeps credentials for, is shared with
@@ -122,7 +129,12 @@ release and drain (#3348, #3376). Nothing in the acquire path called them. This 
       sidecar release keeps the capsule's release, that a throw keeps the outcomes it would replace under
       `:outcomes`, and which refusals name only a type or the two backends. It says that the sidecar is removed
       after the capsule whether the capsule's removal succeeds, fails or throws.
-9. N11-delta-2 §5.8.9 says that a capsule whose removal fails does not keep the sidecar, and why.
+   6. The model gateway bullet says that the gate runs again after the start, that a failed acquire deletes its
+      session directory even when the gateway's release throws, that a sidecar release that throws carries the
+      capsule's release, that a start whose removal throws keeps its record, and that `suppressed-tree` visits each
+      throwable once.
+9. N11-delta-2 §5.8.9 says that a capsule whose removal fails does not keep the sidecar, and why. Its step 4 gates
+   the capsule's launch again with the time left after the gateway's start.
 10. N11-delta-2 §5.8.1's refusal list gains a backend that is not a keyword and an agent backend other than the
     gateway's.
 
@@ -171,16 +183,25 @@ release and drain (#3348, #3376). Nothing in the acquire path called them. This 
       suppressed; a create whose exception has an Error as its cause, which is rethrown with the outcome on it; a
       create that throws, then a delete whose throw has an Error as its cause; and an Error from the capsule listing
       after a create that throws, or from the capsule removal after an attach that fails, with the gateway released.
+   9. A gateway release that throws keeps the capsule's result on the throw. One that throws in a rollback, after a
+      failed create, a failed attach or a failed start, still deletes the session directory. A gateway start that
+      takes 10 s of a deadline 60 s ahead gives the capsule's `run` argv a 50 s sleep; one that ends past the
+      deadline gives `:timeout`, runs no capsule and releases the sidecar. The record holds the second gate's
+      warnings alone, and a second gate that throws releases the sidecar. The fixture gives `prepare` an empty
+      process env, never this host's, and a row checks it.
 3. `oci_cli_test.clj`: the rollback's listing names the attempt label and the capsule's name.
 4. `network_test.clj`: `connect!`'s argv and its failure. `gateway_sidecar_test.clj`: a removal that fails after a
    throw is suppressed on what propagates, the throw or the Error in its cause chain; and `gateway-acquire/start!`
    over the real `start!`, whose throw has an Error cause, keeps the record when the removal fails and when it throws
-   an Error, which puts the record a level down in the suppressed tree.
-5. On this head, the 28 dag-executor namespaces this branch touches or relies on pass: 407 tests, 2373 assertions. The
+   an Error, which puts the record a level down in the suppressed tree. A delivery that fails, whose release then
+   throws an Error, keeps the record too. `throwables_test.clj`: the walk's first-seen order on an acyclic tree, and
+   a two-node cycle visited once.
+5. On this head, the 29 dag-executor namespaces this branch touches or relies on pass: 416 tests, 2395 assertions. The
    project tests that drive an OCI acquire against a fake runtime (`environment_deadline_integration_test`,
-   `oci_output_integration_test`) and `dir_trust_id_integration_test` pass: 28 tests, 88 assertions. Tests that call a
-   real runtime were not run, since they could build images. The slowest new test takes 25 ms. On 4fd7381ce1, eight
-   mutants of the wiring were each caught:
+   `oci_output_integration_test`), `dir_trust_id_integration_test` and #3642's
+   `acquisition_interrupt_integration_test` pass: 30 tests, 155 assertions. Tests that call a real runtime were not
+   run, since they could build images. No new test takes 50 ms. On 4fd7381ce1, eight mutants of the wiring were each
+   caught:
    the gateway release dropped from `release-attempt!`, from the `removing-unless-ok` cleanup and from
    `release-environment!`; the attach skipped; the image build and the gate run after a refusal; a failed start ignored;
    the env-config not replaced, which leaves the credential in the capsule env; and a factory without `gateways`. On
@@ -197,7 +218,12 @@ release and drain (#3348, #3376). Nothing in the acquire path called them. This 
    throws without the record; the record read only from the throw's own suppressed list; a rollback's capsule removal
    that throws skipping the gateway's release; the same in `release-environment!`; the credential resolved before the
    profile; and every check run before the first refusal. The mutants of the three catches now on
-   `cleaning-up-on-throw` restore their earlier behavior and are each still caught.
+   `cleaning-up-on-throw` restore their earlier behavior and are each still caught. For the reviews of 9fafe2b8a9
+   and 174cb1d7d8, nine more, each undoing one fix, are each caught: `tree-seq` in place of the identity walk; the
+   host env passed to `prepare`; the plain `release!` after a returned start failure; the gateway release in
+   `release-environment!` without the capsule's result; the directory not deleted when the gateway release throws;
+   one gate only; the first gate's warnings on the record; the attempt's rollback after a refused second gate; and a
+   second gate that throws without the start's rollback.
 6. A probe against this machine's rootful Podman 5.8.3 ran on an earlier version of this work, which carried #3330's
    gateway program and predates the task image build in the acquire. It used a local stub upstream and a visibly fake
    key, and removed everything it created:
@@ -219,8 +245,9 @@ No caller sets `:model-gateway/backend` until #3265's wiring, so no run changes 
 
 MINIFORGE_PR_BUDGET_OVERRIDE: the lines past 595 fix confirmed review findings in this PR's own change.
 
-The PR is at 1114 reportable lines. It was at 595 before Copilot's review of 4fd7381ce1, whose threads found faults
-in this PR's own acquire and release:
+The PR is at 1272 reportable lines of its own. Until #3376 takes main d1bab827c0, this PR's diff against #3376 also
+holds #3624 and #3657, 352 lines, so `bb pr-budget` counts 1624. It was at 595 before Copilot's review of
+4fd7381ce1, whose threads found faults in this PR's own acquire and release:
 
 1. The rollback removed the sidecar by its label (5068349562).
 2. A directory delete that threw skipped the gateway's release, and a failed release was dropped (5068349586).
@@ -248,7 +275,18 @@ they stay in it. It was at 959 before the fixes for Copilot's review of c1c445bf
 3. `prepare` stops at its first refusal, in §5.8.9 step 1's order (5073204937).
 4. The deadline test's cancel waits until the body reaches create (5073204994).
 
-Changes 1, 2 and 5 do this, and Testing Plan 1, 2.4, 2.8, 4 and 5 cover it.
+Changes 1, 2 and 5 do this, and Testing Plan 1, 2.4, 2.8, 4 and 5 cover it. It was at 1114 before the fixes for
+Copilot's reviews of 9fafe2b8a9 and 174cb1d7d8:
+
+1. The capsule's keep-alive came from the gate before the gateway's start, so a slow start could carry it past the
+   run's deadline (5080651515).
+2. A start that returned a failure, and whose release then threw, lost its record (5080651454).
+3. A gateway release that threw in a rollback left the session directory (5080651489).
+4. A gateway release that threw in `release-environment!` lost the capsule's result (5080651531).
+5. `suppressed-tree` did not end on two throwables that suppress each other (5082123197).
+6. The lifecycle tests gave `prepare` this host's process env (5082123274).
+
+Changes 1.3, 2 and 5 fix them, and Testing Plan 2.9 and 4 cover them.
 
 ## Related Issues/PRs
 
