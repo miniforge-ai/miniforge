@@ -125,10 +125,11 @@ verifier, and the pinned options set `fetch.recurseSubmodules=false`, so no nest
 
 ## Size
 
-392 reportable lines, under the 600-line budget: 147 source, 245 test, counted from #3701's head. Five commits, of
+394 reportable lines, under the 600-line budget: 147 source, 247 test, counted from #3701's head. Six commits, of
 150 lines (the directions, the push signing pin and their tests), 153 (`fix-gpg-home`, the gate's call and their unit
 tests), 40 (the real-gpg project test), 5 (that test's bound) and 110 (the unknown and unlisted home refusals, any-case
-conf names, the GNUPGHOME pin and the test's gpg link), two merges of #3701's branch, and this doc.
+conf names, the GNUPGHOME pin and the test's gpg link) and 2 (a test's `:doc`), three merges of #3701's branch, and
+this doc.
 
 ## Deployment Plan
 
