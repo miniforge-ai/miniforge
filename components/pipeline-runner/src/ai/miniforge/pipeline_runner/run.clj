@@ -22,12 +22,12 @@
             [ai.miniforge.pipeline-runner.core :as core]
             [ai.miniforge.pipeline-runner.messages :as msg]
             [ai.miniforge.pipeline-runner.preflight :as preflight]
+            [ai.miniforge.pipeline-runner.progress :as progress]
             [ai.miniforge.pipeline-runner.publication :as publication]
             [ai.miniforge.pipeline-runner.record-identity :refer [record-ids]]
             [ai.miniforge.pipeline-runner.record-outcomes :refer [record-outcomes]]
             [ai.miniforge.pipeline-runner.recovery :as recovery]
-            [ai.miniforge.pipeline-runner.scheduler
-             :refer [skip-remaining-tasks! step-pipeline]]
+            [ai.miniforge.pipeline-runner.scheduler :refer [step!]]
             [ai.miniforge.dag-executor.interface :as dag]
             [ai.miniforge.schema.interface :as schema]
             [clojure.string :as str])
@@ -75,44 +75,18 @@
       unprocessed                      (msg/t :run/records-left-unprocessed {:count unprocessed}))))
 
 (defn- ^{:stratum 0} run-pipeline-dag
-  "Loop over the DAG until all stages reach a terminal state.
-   Returns {:stage-runs [...] :cursors {...} :failed? bool :stages [...]
-   :stage-outputs {stage-id records}}, where :stages includes the spawned ones.
+  "Run the stages of `run-atom` until every task is terminal, and return
+   what the run leaves; see `progress/finish`.
 
-   Guards against DAG deadlock: when the run is not yet terminal but no task
-   is ready to execute — which happens when (first (dag/ready-tasks @run-atom))
-   returns nil and the silent failed transitions leave state unchanged — the
-   loop would spin forever. Detecting an empty ready-set before calling
-   step-pipeline lets us skip remaining pending tasks and surface the deadlock
-   as a normal pipeline failure."
-  [run-atom stage-map connectors context]
-  (loop [stage-outputs {}
-         stage-runs    []
-         cursors       {}
-         sm            stage-map]
+   A run that is not terminal and has no task ready would loop forever, as
+   when a failed transition left the run atom unchanged. It ends as a failed
+   run instead, with its pending tasks skipped."
+  [run-atom progress connectors context]
+  (loop [progress progress]
     (cond
-      (dag/all-terminal? @run-atom)
-      {:stage-runs    stage-runs
-       :cursors       cursors
-       :failed?       (boolean (seq (:run/failed @run-atom)))
-       :stages        (vals sm)
-       :stage-outputs stage-outputs}
-
-      ;; DAG deadlock: non-terminal run with no ready tasks.
-      ;; Skip any remaining pending tasks and return as a failed run so the
-      ;; caller receives a deterministic failure instead of an infinite loop.
-      (empty? (dag/ready-tasks @run-atom))
-      (do (skip-remaining-tasks! run-atom)
-          {:stage-runs    stage-runs
-           :cursors       cursors
-           :failed?       true
-           :stages        (vals sm)
-           :stage-outputs stage-outputs})
-
-      :else
-      (let [[outputs' runs' cursors' sm']
-            (step-pipeline run-atom sm connectors context stage-outputs stage-runs cursors)]
-        (recur outputs' runs' cursors' sm')))))
+      (dag/all-terminal? @run-atom)        (progress/finish run-atom progress)
+      (empty? (dag/ready-tasks @run-atom)) (progress/give-up! run-atom progress)
+      :else                                (recur (step! run-atom progress connectors context)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -130,7 +104,6 @@
                        :pipeline-run/version version
                        :pipeline-run/mode (or mode :full-refresh)})
         pipeline-run (:pipeline-run run-result)
-        stage-map    (into {} (map (juxt :stage/id identity)) stages)
         task-defs    (map stage->task-def stages)
         run-atom     (dag/create-run-atom
                       (dag/create-dag-from-tasks (random-uuid) task-defs))
@@ -138,7 +111,7 @@
         policy       (publication/policy pipeline-def)
         dag-context  (assoc context :pipeline/record-id record-id :pipeline/publication policy)
         {:keys [stage-runs cursors failed?] :as dag-result}
-        (run-pipeline-dag run-atom stage-map connectors dag-context)
+        (run-pipeline-dag run-atom (progress/begin stages) connectors dag-context)
         outcomes     (outcomes-by-record record-id (:pipeline-run/recovers context) connectors dag-result)
         records      (:pipeline-run/record-outcomes outcomes)
         stopped      (first (remove #(= :completed (:status %)) stage-runs))
