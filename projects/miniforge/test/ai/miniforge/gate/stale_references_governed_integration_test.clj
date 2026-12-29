@@ -43,14 +43,15 @@
   ((:check (registry/get-gate :stale-references)) artifact ctx))
 
 (defn- ^{:stratum 0} timing-out
-  "CTX whose executor stops every command that runs git grep at its
-   deadline, recording in SEEN each command it is given."
-  [ctx seen]
+  "CTX whose executor stops every command that contains STOP, a git
+   subcommand, at its deadline, recording in SEEN each command it is
+   given."
+  [ctx seen stop]
   (update ctx :execution/execute-fn
           (fn [execute!]
             (fn [executor env-id cmd opts]
               (swap! seen conj cmd)
-              (if (str/includes? cmd "grep")
+              (if (str/includes? cmd stop)
                 {:ok? false :timed-out? true :error {:code :timeout :message "deadline"}}
                 (execute! executor env-id cmd opts))))))
 
@@ -61,6 +62,15 @@
   []
   (temp-git-repo {producer "(ns producer)\n(defn read-ledger [] 0)\n"
                   consumer "(ns report (:require [producer :as p]))\n(p/read-ledger)\n"}))
+
+(deftest ^{:stratum 1} test-a-governed-producer-named-dash-is-read-as-a-file
+  (testing "given a capsule checkout whose producer is a file named - that keeps its def → passed: the file is read, not standard input"
+    (let [dir (temp-git-repo {"-" "(ns producer)\n(defn read-ledger [] 0)\n"
+                              consumer "(ns report (:require [producer :as p]))\n(p/read-ledger)\n"})]
+      (spit (str (fs/path dir "-")) "(ns producer)\n(defn read-ledger [] 0)\n(defn total [] 1)\n")
+      (let [r (gate-check {:code/file-paths ["-"]} (capsule-ctx dir))]
+        (is (true? (:passed? r)))
+        (is (empty? (:errors r)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -92,12 +102,21 @@
     (let [dir  (checkout)
           seen (atom [])]
       (fs/delete (fs/path dir producer))
-      (let [r (gate-check {:code/files [{:path producer :action :delete}]} (timing-out (capsule-ctx dir) seen))]
+      (let [r (gate-check {:code/files [{:path producer :action :delete}]} (timing-out (capsule-ctx dir) seen "grep"))]
         (is (false? (:passed? r)))
         (is (= [:stale-references-git-unfinished] (mapv :type (:errors r))))
         (is (string? (-> r :errors first :check/unfinished)))
         (is (str/includes? (last @seen) "grep"))
         (is (= 1 (count (filter #(str/includes? % "grep") @seen))))))))
+
+(deftest ^{:stratum 2} test-a-governed-base-read-that-times-out-reads-no-current-file
+  (testing "given a capsule whose first base read is stopped at its deadline, and an artifact naming only paths → denied as unfinished, and no command runs after it"
+    (let [dir  (checkout)
+          seen (atom [])
+          r    (gate-check {:code/file-paths [producer consumer]} (timing-out (capsule-ctx dir) seen "ls-tree"))]
+      (is (= [:stale-references-git-unfinished] (mapv :type (:errors r))))
+      (is (str/includes? (last @seen) "ls-tree"))
+      (is (= 1 (count (filter #(str/includes? % "ls-tree") @seen)))))))
 
 (deftest ^{:stratum 2} test-a-governed-retry-is-measured-from-the-task-base
   (testing "given a capsule checkout whose committed attempt removed a def a consumer calls, an empty artifact and the task base → denied, naming the def and the consumer"
