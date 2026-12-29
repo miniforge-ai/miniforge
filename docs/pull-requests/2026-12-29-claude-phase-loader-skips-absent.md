@@ -29,7 +29,8 @@ Base branch: `main`.
 | File | Change |
 |------|--------|
 | `components/phase/src/ai/miniforge/phase/loader.clj` | Skips a listed namespace with no `.clj`, `.cljc` or `__init.class` file on the classpath. Records `{:loaded [...] :skipped [...]}`; `skipped-phase-namespaces` reads the skipped list. `require-ns!` requires one namespace. |
-| `components/phase/src/ai/miniforge/phase/registry.clj` | The unknown-phase error adds the skipped namespaces to its message and to its data, as `:skipped-namespaces`. |
+| `components/phase/src/ai/miniforge/phase/registry.clj` | The unknown-phase error adds the skipped namespaces to its message and to its data, as `:skipped-namespaces`. Its message text comes from the catalog below. |
+| `components/phase/src/ai/miniforge/phase/messages.clj`, `components/phase/resources/config/phase/registry-messages/system.edn`, `components/phase/deps.edn` | A system-locale catalog for the unknown-phase message, read through the shared messages component, which the phase component now declares. |
 | `components/phase/src/ai/miniforge/phase/interface.clj` | The `ensure-phase-implementations-loaded!` docstring says what it skips and returns. |
 | `components/phase/test/ai/miniforge/phase/loader_test.clj` | Tests for a skipped namespace, the unknown-phase error that names it, and a present namespace whose load fails. |
 | `components/phase/resources/config/phase/test-optional-namespaces.edn` | Test config: the loader's test namespace and one with no source anywhere. |
@@ -42,6 +43,9 @@ Base branch: `main`.
   that namespace would register then fails with the unknown-phase error, and the error names the skipped namespace.
 - `ensure-phase-implementations-loaded!` returned the vector of namespaces it loaded. It now returns the map above.
   Outside the loader tests, its only callers are in `interface.clj`, and they discard the value.
+- The unknown-phase message was raw text in `registry.clj`. It is runtime output about a workflow's phase config, so
+  it moves to a system-locale catalog with the new skipped-namespaces label. The catalog lives at
+  `config/phase/registry-messages/` because phase-software-factory already ships `config/phase/messages/system.edn`.
 - `require-ns!` is public so a test can make a present namespace's load fail without a source file that throws.
 - A failed load still leaves nothing recorded, so the next call tries again. The existing concurrency test still pins
   that a second caller waits for the first and the namespaces load once.
@@ -55,7 +59,8 @@ Base branch: `main`.
 - Against main's loader, the skip test errors with `FileNotFoundException` on the absent namespace. The concurrency
   test fails there too, because it now expects the map. The load-error test redefines `require-ns!`, which main does not
   have. It pins behaviour main already had.
-- Stratum-lint, clj-kondo and cljfmt are clean on the changed Clojure files.
+- Stratum-lint, clj-kondo and cljfmt are clean on the changed Clojure files. `bb check:resource-collisions` passes: no
+  resource path is shipped twice.
 - Not checked here: the spec's last criterion, that dogfood verification no longer reports the TUI classpath error.
   The TUI project already carries the brick that caused it.
 

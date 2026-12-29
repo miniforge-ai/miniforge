@@ -24,6 +24,7 @@
 
    Pattern borrowed from Ixi's interceptors-pedestal component."
   (:require [ai.miniforge.phase.loader :as loader]
+            [ai.miniforge.phase.messages :as msg]
             [malli.core :as m]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -109,10 +110,9 @@
   [{:keys [phase]}]
   (let [available (keys @defaults-registry)
         skipped (loader/skipped-phase-namespaces)]
-    (throw (ex-info (str "Unknown phase type: " phase
-                         ". Available: " available
+    (throw (ex-info (str (msg/t :anomaly/unknown-phase {:phase phase :available available})
                          (when (seq skipped)
-                           (str ". Skipped, not on the classpath: " skipped)))
+                           (msg/t :anomaly/unknown-phase-skipped-ns {:skipped skipped})))
                     {:phase phase
                      :available available
                      :skipped-namespaces skipped}))))
