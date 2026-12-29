@@ -46,9 +46,14 @@ DAG's multi-parent anomaly for that error. A local run's task merges on the host
    paths and git output. `:merge-parent-stale` and `:merge-parent-unresolvable` both map to branch-unresolvable, with
    `:merge/reason :stale` or `:unresolvable`. Kubernetes' `:merge-parents-unsupported` maps to strategy-unsupported.
 5. `dag-task-execution/execute-single-task` fails a task whose acquisition failed with such an error with that anomaly
-   under `:merge/anomaly`, as a host merge failure does, and marks it as no rate limit. Other failures are unchanged.
-   `run-mini-workflow` marks a task failed by `:dag/merge-anomaly` before its sub-workflow as no rate limit too.
-6. `I-DAG-MULTI-PARENT-MERGE` gains §7.2.1 on governed runs.
+   under `:merge/anomaly`, as a host merge failure does, and marks it as no rate limit. It catches the acquisition
+   failure with a slingshot selector on `:anomalies.executor/acquisition-failed`; other failures, an interrupt among
+   them, are handled as before. `run-mini-workflow` marks a task failed by `:dag/merge-anomaly` before its sub-workflow
+   as no rate limit too.
+6. `configurable-dag/build-dag-context` gives the DAG context the run context's `:execution/opts`. A configurable run
+   passes its flat options as the DAG context, so its tasks read no `:execution/opts`, and a governed configurable
+   run's multi-parent task would have taken the host merge. A standard run's DAG context already held them.
+7. `I-DAG-MULTI-PARENT-MERGE` gains §7.2.1 on governed runs.
 
 ## Behaviour difference from a local run
 
@@ -75,8 +80,9 @@ DAG's multi-parent anomaly for that error. A local run's task merges on the host
    2. A parent the registry lacks, or one with no commit, fails the task with the not-pushed anomaly and no `:branch`.
    3. Two parents at one commit collapse to `:branch` alone.
    4. A local task still calls the host merge and passes no merge parents.
-   5. A governed run's DAG context, as `execution-dag/dag-context` and `configurable-dag/build-dag-context` build
-      it, takes the capsule merge.
+   5. A governed run's DAG context takes the capsule merge, for a standard run (`execution-dag/dag-context` over
+      `create-context`) and for a configurable run (`execute-dag-for-plan` with the run's flat options). The other
+      rows' standard-run contexts are built the same way.
    6. The capsule's environment config, built through `acquire-environment`, holds the first parent's branch and both
       parents.
    7. Each capsule merge error code maps to its category; another code, or a failure that is no acquisition failure,
@@ -88,11 +94,15 @@ DAG's multi-parent anomaly for that error. A local run's task merges on the host
    11. A governed task asking for `:sequential-merge`, or an unknown strategy, is refused naming `:git-merge`.
    12. A governed task whose unpushed parent's id reads like a rate limit fails with the not-pushed anomaly, as no rate
        limit, and its sub-workflow does not run.
+   13. Each failure in a task's run reaches its own handler: a capsule merge error, an acquisition failure with no
+       merge error, an interrupt (which stays set), an ex-info and an exception.
 2. Project row `dag-governed-parents-integration-test`, with real git: governed tasks `:a` and `:b` push their branches
    to a remote; task `:c` gets both parents at the commits on the remote, and the host repository has no merge ref.
-3. The four namespaces above plus `dag-orchestrator-test`, `dag-task-environment-test` and
-   `merge-parent-branches-integration-test`: 84 tests, 314 assertions, 0 failures.
-4. 23 mutants, one per changed behaviour, each killed by a new row.
+3. The four namespaces above plus `dag-orchestrator-test`, `dag-task-environment-test`,
+   `merge-parent-branches-integration-test` and the configurable-run suites (`configurable-dag-test`,
+   `configurable-dag-stop-test`, `configurable-test`, `configurable-integration-test`): 107 tests, 437 assertions, 0
+   failures.
+4. 28 mutants, one per changed behaviour, each killed by a new row.
 5. Warm timings, best of three: each component row under 3 ms; the project row 962 ms, so it is under
    `projects/miniforge/test`.
 

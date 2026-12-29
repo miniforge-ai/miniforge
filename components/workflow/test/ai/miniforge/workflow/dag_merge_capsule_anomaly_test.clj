@@ -22,6 +22,7 @@
   (:require
    [clojure.test :refer [deftest is testing]]
    [ai.miniforge.dag-executor.interface :as dag]
+   [ai.miniforge.response.interface :as response]
    [ai.miniforge.workflow.dag-merge-capsule-anomaly :as sut]
    [ai.miniforge.workflow.dag-task-execution :as execution]
    [ai.miniforge.workflow.environment-records :as records]))
@@ -84,6 +85,35 @@
       (is (= ["src/a.clj"] (:merge/conflicts anomaly)))
       (is (= "The merge of the task's parents conflicted in: src/a.clj" (get-in result [:error :message])))
       (is (false? (get-in result [:error :data :rate-limited?]))))))
+
+(deftest ^{:stratum 1} test-each-task-failure-is-caught-by-its-own-handler
+  (doseq [[label thrown expected]
+          [["a capsule merge conflict" #(records/build ::capsule (random-uuid) :governed {}
+                                                       {:acquire-env! (constantly conflict) :result-ok? dag/ok?
+                                                        :result-unwrap dag/unwrap})
+            {:code :task-execution-failed :merge? true}]
+           ["an acquisition failure with no merge error"
+            #(response/throw-anomaly! :anomalies.executor/acquisition-failed "no capsule" {})
+            {:code :task-execution-failed :merge? false :message #"^Task failed: throw\+: .*no capsule"}]
+           ["an interrupt" #(throw (InterruptedException. "stop"))
+            {:code :task-cancelled :merge? false :message #"^Task cancelled: stop$"}]
+           ["an ex-info" #(throw (ex-info "boom" {:x 1}))
+            {:code :task-execution-failed :merge? false :message #"^Task failed: boom$"}]
+           ["an exception" #(throw (IllegalStateException. "bad"))
+            {:code :task-execution-failed :merge? false :message #"^Task failed: bad$"}]]]
+    (testing (str "given " label " in a task's run → " (:code expected))
+      (let [result (execution/execute-single-task
+                    {:task/id :c :task/description "c" :task/deps []}
+                    {:llm-backend {:fake true}
+                     :execution/workflow {:workflow/pipeline []}
+                     :execution/opts {:branch "main"}
+                     :execution/run-pipeline-fn (fn [& _] (thrown))})
+            interrupted? (Thread/interrupted)]
+        (is (= (:code expected) (get-in result [:error :code])) label)
+        (is (= (:merge? expected) (contains? (get-in result [:error :data]) :merge/anomaly)) label)
+        (when-let [message (:message expected)]
+          (is (re-find message (get-in result [:error :message] "")) label))
+        (is (= (= :task-cancelled (:code expected)) interrupted?) label)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
