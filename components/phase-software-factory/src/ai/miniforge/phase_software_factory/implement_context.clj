@@ -60,7 +60,8 @@
    `:search-index-failed` when the search index is an anomaly, and
    `:pack-build-failed` when a step throws. A pack with no search results
    would check fewer files against the capsule (`pack-paths`). An Error
-   or an interrupt propagates."
+   propagates, and so does an interrupt, whether it was thrown or left as
+   the thread's flag."
   [worktree-path files-in-scope index-opts]
   (let [built (try+
                 (if-let [index (repo-index/build-index worktree-path index-opts)]
@@ -79,6 +80,9 @@
                   (when-let [fatal (cleanup/fatal-cause (:throwable &throw-context))]
                     (cleanup/propagate! fatal))
                   :pack-build-failed))]
+    ;; read-blobs! returns a cancelled commit scan's interrupt as nil, with the thread's flag set.
+    (when (.isInterrupted (Thread/currentThread))
+      (cleanup/propagate! (InterruptedException.)))
     (if (keyword? built)
       (anomaly/sub-anomaly :unavailable :anomalies.phase/context-pack-unbuilt
                            (messages/t :implement/context-pack-unbuilt {:cause (name built)})

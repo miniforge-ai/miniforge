@@ -44,7 +44,11 @@ the capsule with those blobs' ids, so the pack and the check use the same bytes.
       anomaly, and `:pack-build-failed` when a step throws. Before, a failed scan or a step that
       threw gave nil, and a search-index anomaly was passed on to `build-pack`.
    2. Its catch is the repo's `try+` pattern: an Error or an interrupt propagates. Before, `catch
-      Exception` also took an interrupt as no pack.
+      Exception` also took an interrupt as no pack. A commit scan or search index cancelled while
+      it reads blobs returns nil with the thread's interrupt flag set and throws nothing
+      (`scanner-git/read-blobs!`), so after the build `build-context-pack` checks the flag and, when
+      it is set, propagates the interrupt (`cleanup/propagate!`), as `capsule-git` and `host-git`
+      do. This holds in both modes and for a built pack too.
    3. The inner catch around `build-search-index` is gone. A search index that throws now gives no
       pack (`:pack-build-failed`); before, it gave a pack with no search results. This holds in
       both modes, since both build the same pack.
@@ -113,7 +117,9 @@ the capsule with those blobs' ids, so the pack and the check use the same bytes.
    5. A pack that could not be built: the cause its anomaly names.
    6. 12 differing files: the warning names 10 and counts 12.
    7. `build-context-pack`: `:search-index-failed`, `:scan-failed` and `:pack-build-failed`, the
-      options passed to `build-index`, and an Error that propagates.
+      options passed to `build-index`, and an Error that propagates. A scan, or a search index,
+      that sets the thread's flag and throws nothing: the interrupt propagates and the flag stays
+      set. With the flag clear, a scan that gives no index is still `:scan-failed`.
    8. A governed run passes `{:source :commit}`, a local run nil; a checkout that changes while the
       pack is built gives `:checkout-changed`; the first warning gives `:no-common-commit`.
    9. A local run whose pack cannot be built: one `:implement/context-pack-unbuilt` warning per
@@ -132,6 +138,8 @@ the capsule with those blobs' ids, so the pack and the check use the same bytes.
    5. No cap on the paths named.
    6. Ids are paired with paths when their counts differ.
    7. `enter-implement` logs no warning for a local pack that cannot be built.
+   8. `build-context-pack` does not check the thread's flag.
+   9. `build-context-pack` always propagates an interrupt, flag set or not.
 4. The phase-software-factory component tests, the workflow run 7 regression test, and the DAG
    task-scope and lint-redirect integration tests, unchanged.
 
@@ -143,7 +151,7 @@ Run on the JVM on the changed tree, before the commits:
    tests, 2455 assertions, 0 failures, 0 errors.
 2. The two context-source namespaces: 30 tests, 200 assertions, 0 failures.
 3. In the host filter row, status read the smudged file clean, as the row needs.
-4. All seven mutants fail the tests, with the number of failing assertions:
+4. All nine mutants fail the tests, with the number of failing assertions:
    1. No `{:source :commit}`: 1, in the component test's index-options row. The integration test
       does not catch it, since a pack read from disk still lists the same blob ids.
    2. The host `hash-object` comparison: 15, in six tests, the host filter row included.
@@ -152,6 +160,8 @@ Run on the JVM on the changed tree, before the commits:
    5. No cap: 3.
    6. Ids paired when the counts differ: 1.
    7. No local warning for a pack that cannot be built: 3, all in the local row.
+   8. No check of the thread's flag: 2, the scan and search-index rows.
+   9. An interrupt always propagated: 7, the flag-clear row among them.
    After the source was restored, 0 failures.
 5. Times, best of three: each new or changed component test 0.1–1.0 ms, and the test with the local
    warning row 3.0–5.3 ms in three runs; the host filter integration test 830 ms, which is why it is under
@@ -163,6 +173,9 @@ Run on the JVM on the changed tree, before the commits:
    200 assertions; each of the seven mutants fails the tests with the same counts as above. The
    merge's diff against this branch equals #3663's head against the new main, its diff against main
    equals this branch against #3663's head, and its remerge diff is empty.
+8. With the check of the thread's flag, on the merged tree: the 48 namespaces, 456 tests, 2458
+   assertions, 0 failures, 0 errors; the two context-source namespaces 30 tests and 203
+   assertions; mutants 8 and 9 as above, and the first seven with the same counts.
 
 ## Deployment Plan
 
@@ -172,7 +185,8 @@ Main, with #3663 merged as bb3a6a55da, is merged into this branch. Behavior chan
 2. The no-pack warning has new text and carries `:implement/cause`, and for `:files-differ` the
    paths and count.
 3. In both modes, a search index that throws gives no pack instead of a pack without search
-   results, and an interrupt during the pack build propagates instead of giving no pack.
+   results, and an interrupt during the pack build propagates instead of giving no pack, whether
+   it was thrown or left as the thread's flag.
 4. A local implement whose pack cannot be built logs `:implement/context-pack-unbuilt`, naming the
    cause, on each such round. Before, it logged nothing.
 5. A governed pack holding a file whose checkout attributes convert it on disk gives `:files-differ`

@@ -300,7 +300,14 @@
                                   repo-index/build-search-index (fn [_] (search-index))]
                       [(impl-context/build-context-pack "/host/worktree" ["src/a.clj"] {:source :commit}) @asked])))
         cause   #(get-in % [:anomaly/data :implement/cause])
-        unread  #(anomaly/sub-anomaly :unavailable :anomalies.repo-index/search-commit-unreadable "unread" {})]
+        unread  #(anomaly/sub-anomaly :unavailable :anomalies.repo-index/search-commit-unreadable "unread" {})
+        flag!   #(.interrupt (Thread/currentThread))
+        ;; The result, or :interrupted, and the thread's flag, read before any `is` and then cleared.
+        flagged (fn [build-index search-index]
+                  (try
+                    [(try+ (build build-index search-index) (catch InterruptedException _ :interrupted))
+                     (.isInterrupted (Thread/currentThread))]
+                    (finally (Thread/interrupted))))]
     (testing "given a search index that is an anomaly → no pack, and the cause
               :search-index-failed with catalog text"
       (let [[built asked] (build (constantly index) unread)]
@@ -313,7 +320,14 @@
     (testing "given a step that throws → :pack-build-failed"
       (is (= :pack-build-failed (cause (first (build #(throw (ex-info "scan failed" {})) unread))))))
     (testing "given a step that throws an Error → it propagates"
-      (is (thrown? StackOverflowError (build #(throw (StackOverflowError.)) unread))))))
+      (is (thrown? StackOverflowError (build #(throw (StackOverflowError.)) unread))))
+    (testing "given a scan or a search index cancelled with the thread's flag set and no throw, as
+              read-blobs! leaves it → the interrupt propagates and the flag stays set"
+      (is (= [:interrupted true] (flagged #(do (flag!) nil) unread)) "the scan")
+      (is (= [:interrupted true] (flagged (constantly index) #(do (flag!) (unread)))) "the search index"))
+    (testing "given the flag clear and a scan that gives no index → still :scan-failed, and the flag clear"
+      (let [[[built] flag?] (flagged (constantly nil) unread)]
+        (is (= [:scan-failed false] [(cause built) flag?]))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
