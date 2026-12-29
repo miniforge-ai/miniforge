@@ -26,6 +26,7 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli :as oci-cli]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.acquisition :as acq]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container :as oci-ctr]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-acquire :as gateway-acquire]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-fixtures :as fx]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-sidecar :as sidecar]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.image :as oci-image]
@@ -66,11 +67,16 @@
 (defn- ^{:stratum 1} with-fake-runtime
   "Calls (f calls) with every runtime step of an acquire and a release
    faked and appended to the atom `calls` as [step ...], the gate and the
-   launch plan real. `overrides` replaces a step's fake."
+   launch plan real. `prepare` is real and gets an empty process env in
+   place of this host's, so no host variable reaches it. `overrides`
+   replaces a step's fake."
   [overrides f]
   (let [calls (atom [])
         step  (fn [k r] (fn [& args] (swap! calls conj (into [k] args)) r))
-        fakes (merge {#'oci-image/ensure-task-image!     (step :build (result/ok {}))
+        fakes (merge {#'gateway-acquire/prepare
+                      (let [prepare gateway-acquire/prepare]
+                        (fn [d g c a env-config _] (prepare d g c a env-config {})))
+                      #'oci-image/ensure-task-image!     (step :build (result/ok {}))
                       #'oci-image/resolve-image-digest!   (constantly digest)
                       #'oci-image/image-env               (constantly {})
                       #'oci-image/container-image-digest  (constantly nil)
@@ -120,6 +126,15 @@
                       " result, log or gateway record")
           (is (not (fx/holds-value? @calls)) "the resolved value is a closure, which prints as an object")
           (is (not (fx/holds-value? [@acquired recorded released out (str err)]))))))))
+
+(deftest ^{:stratum 2} test-no-host-variable-reaches-the-gateways-prepare
+  (with-fake-runtime {}
+    (fn [_]
+      (let [seen (atom ::not-read)]
+        (with-redefs [gateway-acquire/runtime-no-proxy (fn [process-env] (reset! seen process-env) {})]
+          (acquire! (executor) fx/governed))
+        (testing "given this host's environment → prepare reads an empty process env"
+          (is (= {} @seen)))))))
 
 (deftest ^{:stratum 2} test-a-launch-without-the-key-gets-no-gateway
   (with-fake-runtime {}
