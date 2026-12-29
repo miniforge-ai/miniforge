@@ -59,7 +59,7 @@ No setting to change. A Podman capsule started after this change has the tmpfs. 
 
 ## Related Issues/PRs
 
-1. #3561, the git helper container, which adds the registry flag. This PR is stacked on it.
+1. #3561, the git helper container, which adds the registry flag. It is merged; this PR is based on main.
 
 ## Checklist
 
