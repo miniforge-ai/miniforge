@@ -45,7 +45,9 @@ command that reaches the repository may use only the transport of the address th
       will need another way to give it once a caller runs its git commands through the gate. Nothing calls the gate
       yet.
 4. `fix-helpers/check` returns dag/ok `{:listing :context :exec-path}` where it returned nil: the listing it judged,
-   the path context it judged it in, and git's exec path.
+   the path context it judged it in, and git's exec path. Its git reads (`git-out`) pass `:ignore-defaults-env?` to
+   `bounded-git/run`, so git starts from the clean environment alone and an `:extra-env` bound in
+   `babashka.process/*defaults*`, such as GIT_DIR or PATH, is not merged over it.
 5. `fix-gate` (new): `gate [worktree-path git-env url direction]`, direction `:fetch`, `:push` or `:local`:
    1. `clean-env` of `git-env`, the environment both the helper check and the command use.
    2. The helper check, then for `:fetch` and `:push` `fix-target/check` on the same listing. `:local`, a command
@@ -54,7 +56,8 @@ command that reaches the repository may use only the transport of the address th
       `url` itself; `pinned-args`; and the clean environment with `pinned-env` for the address's transport.
    4. For an ssh address, ssh is the program `fix-helper-paths/program-path` finds in the check's context. With none
       found that the worktree and its git dirs cannot replace, the address is refused (`:fix/target-no-ssh`).
-   5. The docstring says to run the command with the three values as given, right after the gate.
+   5. The docstring says to run the command with the three values as given, right after the gate, and with
+      `release/run-bounded`'s `:ignore-defaults-env?`, as the check's own git runs.
 6. `config/pr-lifecycle/fix-helpers.edn`: a `:pinned` exemption names what pins it under `:by`: a `-c` key
    (`:config`), a variable (`:env`) or a global option (`:arg`). `core.askPass` (GIT_ASKPASS), `core.editor`
    (GIT_EDITOR), `sequence.editor` (GIT_SEQUENCE_EDITOR), `core.pager` and `pager.<cmd>` (`--no-pager`) move to
@@ -102,11 +105,14 @@ command that reaches the repository may use only the transport of the address th
       its remote's upload-pack, with `fetchRecurseSubmodules` set true in the repository's config, and in another run
       in `.gitmodules`. The `:fetch` triple's fetch of the PR remote succeeds and runs no marker; the same fetch
       without `submodule.recurse=false` and `fetch.recurseSubmodules=false` enters the submodule and runs it.
+   7. `test-the-gate-judges-the-worktree-whatever-the-process-defaults-bind`: core.sshCommand set in the worktree's
+      config, and `babashka.process/*defaults*` binding GIT_DIR to another repository's git dir and PATH in
+      `:extra-env`. The `:fetch` gate still refuses the worktree's core.sshCommand.
 5. Under bb: the eight unit namespaces (`fix-git-pins`, `fix-gate`, `fix-helper-rules`, `fix-helpers`,
    `fix-helper-match`, `fix-helper-paths`, `fix-target`, `fix-target-url`), 49 tests and 445 assertions; the three
-   project namespaces (`fix-gate-integration`, `fix-helpers-integration`, `fix-target-integration`), 11 tests and 134
+   project namespaces (`fix-gate-integration`, `fix-helpers-integration`, `fix-target-integration`), 12 tests and 135
    assertions; 0 failures, 0 errors. clj-kondo reports 0 errors; cljfmt and stratum lint pass.
-6. Mutants, 26 of 26 killed:
+6. Mutants, 27 of 27 killed:
    1. The clean environment keeping GIT_SSL_NO_VERIFY, the trace variables, GIT_CONFIG_KEY_<n> or the repository
       variables (4).
    2. `pinned-args` without `--no-pager`; `pinned-env` without GIT_NO_LAZY_FETCH, GIT_ASKPASS, GIT_PAGER or
@@ -118,19 +124,20 @@ command that reaches the repository may use only the transport of the address th
    4. The helper check returning no listing on success (1); a `:by` schema open to other keys, for each kind (3);
       core.askpass not pinned, and an editor or the pager pinned by another variable or option (3).
    5. `pinned-args` without both submodule recursion options, killed by the project submodule test (1).
+   6. `git-out` without `:ignore-defaults-env?`, killed by the project defaults test (1).
 7. On the JVM, the eight component and three project namespaces, `*warn-on-reflection*` on and no warning in the
-   fix-loop namespaces: six passes in one JVM, each even pass in reverse order, 360 tests, 3474 assertions, 0
+   fix-loop namespaces: six passes in one JVM, each even pass in reverse order, 366 tests, 3480 assertions, 0
    failures, 0 errors. The slowest component test's best warm pass was 15 ms
-   (`test-a-path-the-shell-would-not-read-as-written-is-refused`); the new component tests took 0 ms. The six
-   `fix-gate-integration-test` tests took 525 ms to 2214 ms at their best warm pass, over the 100 ms a brick test may
+   (`test-a-path-the-shell-would-not-read-as-written-is-refused`); the new component tests took 0 ms. The seven
+   `fix-gate-integration-test` tests took 413 ms to 2214 ms at their best warm pass, over the 100 ms a brick test may
    take, so they are project tests.
 
 ## Size
 
-514 reportable lines, under the 600-line budget: 160 source, 354 test, counted from main. Six commits, of 122 lines
+533 reportable lines, under the 600-line budget: 167 source, 366 test, counted from main. Seven commits, of 122 lines
 (`fix-git-env`, `fix-git-pins` and their test), 195 (the check's result, `fix-gate`, its message and tests), 40 (the
-`:by` pins, the helper config and their tests), 126 (the project gate test), 1 (a schema test row) and 32 (the
-submodule test), a merge of main, and this doc.
+`:by` pins, the helper config and their tests), 126 (the project gate test), 1 (a schema test row), 32 (the
+submodule test) and 31 (the process defaults option and its test), a merge of main, and this doc.
 
 ## Deployment Plan
 
@@ -139,7 +146,8 @@ No migration. Nothing calls `gate` yet. The helper check no longer refuses a val
 
 ## Security Considerations
 
-The gate runs only the helper check's three git reads, on the clean environment. Its refusals name keys, scopes,
+The gate runs only the helper check's three git reads, on the clean environment, with no `:extra-env` from the
+process defaults. Its refusals name keys, scopes,
 origins, a transport, a host or a port, never a value or a URL.
 
 ## Related Issues/PRs
