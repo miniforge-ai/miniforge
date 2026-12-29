@@ -92,6 +92,13 @@
      (ls-remote-sha \"abc123\\trefs/heads/main\\n\" \"main\") ;=> \"abc123\""
   workspace/ls-remote-sha)
 
+;; Git config keys that run a program
+(def ^{:stratum 0} command-config-keys
+  "Regexes over a whole git config key, lowercase, one per kind of key
+   that makes git run a program or load config that can
+   (`command-config/key-patterns`): the keys the host git guard watches."
+  command-config/key-patterns)
+
 ;; Railway-binding macro
 ;; (.cursor/rules/languages/clojure-railway-binding.mdc — dewey 211)
 (defmacro ^{:stratum 0} when-let-ok

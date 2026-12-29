@@ -1,0 +1,16 @@
+;; The address rules of the fix loop's git commands that reach the PR
+;; repository (`fix-target-rules`, `fix-target`).
+;;
+;; :fix-target/schemes holds each transport the address may use, with its
+;; default port: an address that names another port is refused. A file
+;; address, or a path, is allowed only when the operator's global or
+;; system config sets protocol.file.allow.
+;;
+;; :fix-target/http-variables holds the http settings the fix loop's git
+;; commands may read. Any other http.<variable> or http.<url>.<variable>,
+;; in any scope, is refused when set: proxies, TLS settings, client
+;; certificates, cookie files, host resolution, redirects and extra
+;; headers stay refused until an operator approves them.
+{:fix-target/schemes {"https" 443 "ssh" 22}
+ :fix-target/http-variables
+ ["postbuffer" "lowspeedlimit" "lowspeedtime" "maxrequests" "minsessions" "version" "emptyauth"]}

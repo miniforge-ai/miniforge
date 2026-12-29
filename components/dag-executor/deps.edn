@@ -10,6 +10,7 @@
         ai.miniforge/subprocess {:local/root "../subprocess"}
         ai.miniforge/agent {:local/root "../agent"}
         ai.miniforge/llm {:local/root "../llm"}
+        ai.miniforge/model-gateway {:local/root "../model-gateway"}
         ai.miniforge/redaction {:local/root "../redaction"}
         ai.miniforge/resource-cleanup {:local/root "../resource-cleanup"}
         ai.miniforge/artifact {:local/root "../artifact"}
