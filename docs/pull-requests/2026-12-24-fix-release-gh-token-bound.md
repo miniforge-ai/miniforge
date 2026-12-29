@@ -616,6 +616,14 @@ Copilot's review of f9406acbe4:
    in the sandbox runs each `gh pr` command against origin's repository,
    and that an origin naming no repository, such as an SSH origin on a
    GitHub Enterprise Server host or an SSH host alias, needs an https URL.
+2. Thread 5086621569: `crash-matrix-test` adds a retry whose base
+   differs from the first attempt's. A release into feat/parent dies after
+   gh opens its PR; the retry's fetch of feat/parent fails, so it releases
+   into main. The lookup into every base takes the PR GitHub created after
+   the dispatch, and the release fails as `:pr-unconfirmed` naming
+   feat/parent; the same PR created before the dispatch leaves the
+   creation pending as `:pr-unresolved`. `release!` there takes extra
+   context, such as a `:base-branch`.
 
 ### Merge with main
 
@@ -656,7 +664,7 @@ conflict and defines each name once. The PR's count is unchanged.
 
 ### Size
 
-`bb pr-budget` counts 3372 reportable lines against main 3fb3a4c08f,
+`bb pr-budget` counts 3426 reportable lines against main 3fb3a4c08f,
 over its 600 line limit. The PR counted 529 before the reviews of
 50d28a1ed9 and e5dee03706, 890 before the review of 3f45be3abd, 1518
 before the merge with main 4cd53933f7, and 1757 before the review of
@@ -691,9 +699,10 @@ without a catch and a crash-matrix row through the effect store. The
 review of cd787ad9ad adds 47: 3 for the creation check reading the
 record's dispatch time and 44 for the crash-matrix row of later
 attempts. The merge with main 3fb3a4c08f adds none, and the review of
-f9406acbe4 adds 9 in the configuration docs.
+f9406acbe4 adds 63: 9 in the configuration docs and 54 for the
+crash-matrix row of a retry into another base.
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 2601 lines fix review findings, the last 9 the configuration docs; 230 from main.
+MINIFORGE_PR_BUDGET_OVERRIDE: 2655 lines fix review findings, the last 63 docs and a retry row; 230 from main.
 
 ## Testing Plan
 
@@ -1318,6 +1327,12 @@ returning what was read, 2. The new and changed release tests take
 305 ms and passed three runs in a row. clj-kondo: 0 errors, 0
 warnings; cljfmt reports every changed file formatted; `bb
 lint:stratum-files` passes on the changed files.
+
+For the review of f9406acbe4, on the working tree of 3d32b57c66: 42
+namespaces and `config-hooks-limit-test` ran 480 tests and 2264
+assertions, with 0 failures and 0 errors; the retry row into another
+base takes 59 ms. The mutant that passes the probe the PR's own base as
+the release's was caught by it and the stored-pending row, 3 failures.
 
 For the review of cd787ad9ad, on the working tree of f3d6efb3c4: the
 same 42 namespaces ran 477 tests and 2240 assertions, with 0 failures

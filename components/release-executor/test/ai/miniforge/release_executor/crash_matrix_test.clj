@@ -62,25 +62,35 @@
 
 (defn ^{:stratum 0} release!
   "Release run `origin` over the fake remote `state` with `before`/`after`
-   hooks. A crash returns ::crashed."
-  [state origin before after]
-  (try
-    (pipeline/execute-release-phase
-     {:workflow/artifacts [] :workflow/spec {:spec/description "Add the feature"}}
-     {:executor (remote/executor state before after) :environment-id "fake-env"
-      :worktree-path "/tmp/wt" :create-pr? true
-      :provenance {:workflow (random-uuid) :origin origin}
-      :effect-store-dir (:effect-store-dir @state)}
-     {:release-meta {:release/branch-name "feature/x"
-                     :release/commit-message "feat: add the feature"
-                     :release/pr-title "feat: add the feature"
-                     :release/pr-body "## Summary\nAdds the feature"}})
-    (catch Error _ ::crashed)))
+   hooks, its context merged with CONTEXT, such as a :base-branch. A crash
+   returns ::crashed."
+  ([state origin before after] (release! state origin before after {}))
+  ([state origin before after context]
+   (try
+     (pipeline/execute-release-phase
+      {:workflow/artifacts [] :workflow/spec {:spec/description "Add the feature"}}
+      (merge {:executor (remote/executor state before after) :environment-id "fake-env"
+              :worktree-path "/tmp/wt" :create-pr? true
+              :provenance {:workflow (random-uuid) :origin origin}
+              :effect-store-dir (:effect-store-dir @state)}
+             context)
+      {:release-meta {:release/branch-name "feature/x"
+                      :release/commit-message "feat: add the feature"
+                      :release/pr-title "feat: add the feature"
+                      :release/pr-body "## Summary\nAdds the feature"}})
+     (catch Error _ ::crashed))))
 
 (defn- ^{:stratum 0} mid-effect
   "RECORD when it is left mid-effect, else nil."
   [record]
   (when (#{:committing :unknown-outcome} (:effect/state record)) record))
+
+(defn- ^{:stratum 0} unfetchable-parent
+  "A hook that makes the fetch of feat/parent fail, as for a parent branch
+   not on origin."
+  [_state line]
+  (when (str/starts-with? line "git fetch origin feat/parent")
+    {:exit-code 1 :stdout "" :stderr "fatal: couldn't find remote ref feat/parent"}))
 
 (defn- ^{:stratum 0} unanswered-lookup
   "A hook that makes the lookup into every base, a `gh pr list` with no
@@ -195,6 +205,24 @@
         (is (= :pr-unconfirmed retry-2) case)
         (is (seq @seen) case)
         (is (every? #{at} @seen) case)
+        (is (= 1 (count (:prs @state))) case)))))
+
+(deftest ^{:stratum 1} test-a-retry-into-another-base-settles-only-a-pr-opened-after-the-dispatch
+  (testing "given a release into feat/parent that died after gh opened its PR, and a retry whose feat/parent fetch
+            fails, so it releases into main → the lookup into every base takes the PR GitHub created after the
+            dispatch, and the release fails as :pr-unconfirmed naming feat/parent; given that PR created before the
+            dispatch less the margin → the creation stays pending as :pr-unresolved; one PR either way"
+    (doseq [[case created expected] [["created after the dispatch" nil :pr-unconfirmed]
+                                     ["created before the dispatch" "2020-01-01T00:00:00Z" :pr-unresolved]]]
+      (let [state  (atom (remote/initial-state))
+            origin (random-uuid)
+            _      (release! state origin (fn [_ _]) (crash-on "gh pr create") {:base-branch "feat/parent"})
+            _      (when created (swap! state assoc-in [:prs 0 :created-at] created))
+            again  (release! state origin unfetchable-parent (fn [_ _]) {:base-branch "feat/parent"})]
+        (is (= "feat/parent" (get-in @state [:prs 0 :base])) case)
+        (is (= expected (-> again :errors first :type)) case)
+        (when (= :pr-unconfirmed expected)
+          (is (str/includes? (str (-> again :errors first :message)) "\"feat/parent\"") case))
         (is (= 1 (count (:prs @state))) case)))))
 
 ;------------------------------------------------------------------------------ Layer 2
