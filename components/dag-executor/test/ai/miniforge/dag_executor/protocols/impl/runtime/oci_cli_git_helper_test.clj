@@ -167,10 +167,10 @@
   "Runs `git-helper/launch!` for c1 in a1 with PACKAGED settings, the
    runtime steps stubbed: `run` gives RUN, its whole result, or for an
    exit code that exit with `container-id` printed, and `git --version`
-   prints VERSION. The clock reads `clock-ms`, and the capsule's deadline
-   is DEADLINE-MS, 90 s after it by default. Returns [result calls], each
-   call a [step argument] pair."
-  [packaged run version & [deadline-ms]]
+   prints VERSION. The clock reads CLOCK, `clock-ms` by default, and the
+   capsule's deadline is DEADLINE-MS, 90 s after it by default. Returns
+   [result calls], each call a [step argument] pair."
+  [packaged run version & [deadline-ms clock]]
   (let [calls (atom [])
         step! (fn [step arg] (swap! calls conj [step arg]))]
     (with-redefs [oci-img/ensure-image!          (fn [_ k & _] (step! :ensure k) (result/ok {}))
@@ -184,7 +184,7 @@
                                                       (result/ok {:released? true}))
                   network/remove-network!        (fn [_ net _] (step! :remove-network net)
                                                    (result/ok {:released? true}))
-                  git-helper/now-ms              (constantly clock-ms)]
+                  git-helper/now-ms              (or clock (constantly clock-ms))]
       [(git-helper/launch! descriptor "c1" "a1" (or deadline-ms (+ clock-ms 90000)) packaged) @calls])))
 
 (deftest ^{:stratum 1} test-a-runtime-not-qualified-for-the-helpers-network-is-refused-naming-the-fact
@@ -397,6 +397,34 @@
             (is (str/includes? (get-in r [:error :message]) (images/image :git-helper)) (pr-str label))
             (is (= [] @calls) (pr-str label))))))))
 
+(deftest ^{:stratum 1} test-the-launch-checks-the-capsules-deadline-before-its-preflight
+  ;; launch! with the runtime check, the image's preparation and the start
+  ;; stubbed, the clock reading CLOCK and the deadline DEADLINE-MS: [result
+  ;; calls], each call a step, the preparation's [:prepare its timeout].
+  (let [launched (fn [deadline-ms clock]
+                   (let [calls (atom [])]
+                     (with-redefs [git-helper/now-ms         clock
+                                   network/runtime-facts     (fn [_] (swap! calls conj :facts) qualified-facts)
+                                   git-helper/prepare-image! (fn [_ s] (swap! calls conj [:prepare (:prepare-timeout-ms s)])
+                                                               (result/ok {:digest digest}))
+                                   git-helper/start!         (fn [& _] (swap! calls conj :start) (result/ok helper))]
+                       [(git-helper/launch! descriptor "c1" "a1" deadline-ms nil) @calls])))]
+    (testing "given a deadline that has passed when the launch begins → :timeout naming the helper, and no runtime
+              call"
+      (let [[r calls] (launched clock-ms (constantly clock-ms))]
+        (is (= :timeout (get-in r [:error :code])))
+        (is (str/includes? (get-in r [:error :message]) "c1-git"))
+        (is (= [] calls))))
+    (testing "given the deadline passing during the runtime check → :timeout, and the image is not prepared"
+      (let [[r calls] (launched (+ clock-ms 5000) (stepped-clock [clock-ms (+ clock-ms 5000)]))]
+        (is (= :timeout (get-in r [:error :code])))
+        (is (= [:facts] calls))))
+    (testing "given 5 s left before the image's preparation → its wait is 5 s, under the setting's 120 s; with no
+              deadline, or more time left than the setting, the setting's"
+      (is (= [:facts [:prepare 5000] :start] (second (launched (+ clock-ms 5000) (constantly clock-ms)))))
+      (is (= [:facts [:prepare 120000] :start] (second (launched nil (constantly clock-ms)))))
+      (is (= [:facts [:prepare 120000] :start] (second (launched (+ clock-ms 600000) (constantly clock-ms))))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-the-helpers-start-and-git-check-are-bounded-by-the-time-left
@@ -587,8 +615,10 @@
     (let [[r calls] (launch-with nil 0 "git version 2.56.1\n" (+ clock-ms 30000))]
       (is (result/ok? r))
       (is (= ["--entrypoint" "/bin/sleep" digest "30"] (take-last 4 (some (fn [[step argv]] (when (= :run step) argv)) calls))))))
-  (testing "given a deadline that has passed by then → :timeout naming the helper, no run, and the network removed"
-    (let [[r calls] (launch-with nil 0 "git version 2.56.1\n" clock-ms)]
+  (testing "given a deadline that passes once the network exists → :timeout naming the helper, no run, and the network
+            removed"
+    (let [[r calls] (launch-with nil 0 "git version 2.56.1\n" (+ clock-ms 30000)
+                                 (stepped-clock [clock-ms clock-ms (+ clock-ms 30000)]))]
       (is (= :timeout (get-in r [:error :code])))
       (is (str/includes? (get-in r [:error :message]) "c1-git"))
       (is (= [:ensure :digest :network :remove :remove-network] (steps calls))))))

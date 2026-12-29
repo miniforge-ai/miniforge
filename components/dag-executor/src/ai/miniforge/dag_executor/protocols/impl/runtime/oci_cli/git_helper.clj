@@ -363,7 +363,10 @@
    to make the helper's network isolated must be qualified for them on
    every fact the registry names (`network/check-isolated` on its
    `network/runtime-facts`), the image is built when missing, never
-   pulled, and its digest resolved, in bounded time (`prepare-image!`).
+   pulled, and its digest resolved, within :prepare-timeout-ms or the
+   time left before DEADLINE-MS, whichever is less (`prepare-image!`).
+   A deadline that has passed before the runtime check, or before the
+   image's preparation, is a :timeout failure, with nothing more run.
    `start!` then gates the plan with the time left. An interrupt pending after the
    runtime check or the image's preparation, whose runtime commands fail
    when one stops them, is thrown as InterruptedException instead of
@@ -375,13 +378,21 @@
    (fn [s]
      (let [kind     (descriptor/kind descriptor)
            helper   (helper-for capsule-name attempt)
-           settled  (fn [r] (if-let [late (interrupted helper)] (throw late) r))]
+           settled  (fn [r] (if-let [late (interrupted helper)] (throw late) r))
+           ;; :timeout when no time is LEFT before the capsule's deadline.
+           passed   (fn [left]
+                      (when (and left (not (pos? left)))
+                        (result/err :timeout (messages/t :oci/git-helper-deadline-passed {:name (:container helper)})
+                                    {:deadline-ms deadline-ms})))]
        (or (when (= (registry/default kind :uid) (:uid s))
              (result/err :git-helper/shared-uid (messages/t :oci/git-helper-shared-uid {:uid (:uid s)})))
+           (passed (some-> deadline-ms (- (now-ms))))
            (when (registry/flag kind :isolated-network-create)
              (let [qualified (settled (network/check-isolated descriptor (network/runtime-facts descriptor)))]
                (when (result/err? qualified) qualified)))
-           (result/and-then
-            (settled (prepare-image! descriptor s))
-            (fn [{:keys [digest]}]
-              (start! descriptor s helper digest deadline-ms))))))))
+           (let [left (some-> deadline-ms (- (now-ms)))]
+             (or (passed left)
+                 (result/and-then
+                  (settled (prepare-image! descriptor (update s :prepare-timeout-ms capped left)))
+                  (fn [{:keys [digest]}]
+                    (start! descriptor s helper digest deadline-ms))))))))))
