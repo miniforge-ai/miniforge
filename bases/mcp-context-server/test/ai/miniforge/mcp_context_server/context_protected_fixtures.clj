@@ -45,19 +45,16 @@
   (and (:isError response)
        (str/includes? (get-in response [:content 0 :text]) "Refusing to write")))
 
-(defn ^{:stratum 0} release-fifo!
-  "Open FIFO for reading and writing, then close it, until PENDING, a
-   future, is done, at most 20 times. A git blocked opening the FIFO then
-   reads end of file, so a test of code that never stops waiting on it
-   fails instead of hanging. Opening it this way does not block. Returns
-   at once when PENDING is done."
-  [fifo pending]
-  (loop [tries 20]
-    (when (and (pos? tries) (not (future-done? pending)))
-      (with-open [_ (java.io.RandomAccessFile. (str fifo) "rw")]
-        (deref pending 200 nil))
-      (deref pending 1000 nil)
-      (recur (dec tries)))))
+(defn ^{:stratum 0} child-processes
+  "This process's child processes, as process handles."
+  []
+  (->> (.children (java.lang.ProcessHandle/current)) .iterator iterator-seq vec))
+
+(defn ^{:stratum 0} exited?
+  "Whether PROCESS, a process handle, has exited within MS ms."
+  [^java.lang.ProcessHandle process ms]
+  (deref (.onExit process) ms nil)
+  (not (.isAlive process)))
 
 (defn ^{:stratum 0} serve!
   "Point the server's reads and writes at the worktree `dir`."
@@ -70,6 +67,33 @@
 
 (defn ^{:stratum 1} file ^java.io.File [& names]
   (apply io/file *base* names))
+
+(defn ^{:stratum 1} new-child-processes
+  "The child processes with ARG among their arguments that are not in
+   BEFORE, a `child-processes` taken earlier."
+  [arg before]
+  (let [old (set (map #(.pid ^java.lang.ProcessHandle %) before))]
+    (filterv (fn [^java.lang.ProcessHandle h]
+               (and (not (old (.pid h))) (some #{arg} (.orElse (.arguments (.info h)) (into-array String [])))))
+             (child-processes))))
+
+(defn ^{:stratum 1} release-fifo!
+  "Open FIFO for reading and writing, then close it, while PENDING, a
+   future, is not done or one of PROCESSES has not exited, at most 20
+   times. A git blocked opening the FIFO then reads end of file and exits
+   by itself, so a test of code that never stops waiting on it, or that
+   leaves it running, fails instead of hanging. Opening it this way does
+   not block. Returns at once when nothing is left waiting."
+  [fifo pending processes]
+  (let [settled? (fn [ms]
+                   (deref pending ms nil)
+                   (and (future-done? pending) (every? #(exited? % ms) processes)))]
+    (loop [tries 20]
+      (when (and (pos? tries) (not (settled? 0)))
+        (with-open [_ (java.io.RandomAccessFile. (str fifo) "rw")]
+          (settled? 200))
+        (settled? 1000)
+        (recur (dec tries))))))
 
 (defn ^{:stratum 1} with-repository [f]
   (let [base (.toFile (Files/createTempDirectory "context-protected-test-" (no-attributes)))

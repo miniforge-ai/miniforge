@@ -22,7 +22,8 @@
   (:require [ai.miniforge.mcp-context-server.context-cache :as cache]
             [ai.miniforge.mcp-context-server.context-cache.git-dirs :as git-dirs]
             [ai.miniforge.mcp-context-server.context-protected-fixtures
-             :refer [content context-write file git! link! no-attributes refused? release-fifo! serve! with-repository]]
+             :refer [child-processes content context-write exited? file git! link! new-child-processes no-attributes
+                     refused? release-fifo! serve! with-repository]]
             [clojure.java.io :as io]
             [clojure.java.shell :as shell]
             [clojure.test :refer [deftest is testing use-fixtures]])
@@ -160,13 +161,17 @@
     (git! (file "stuck") "config" "include.path" "fifo")
     (serve! (file "stuck"))
     (with-redefs-fn {#'git-dirs/git-deadline-ms 300}
-      #(let [write (future (context-write "src/a.clj"))]
+      #(let [before (child-processes)
+             write  (future (context-write "src/a.clj"))]
          (try
-           (let [in-time (deref write 5000 ::late)]
-             ;; A git with no deadline still waits on the FIFO: free it, so the test ends either way.
-             (release-fifo! (file "stuck" ".git" "fifo") write)
+           (let [in-time (deref write 5000 ::late)
+                 gits    (new-child-processes "--absolute-git-dir" before)
+                 ended?  (every? (fn [git] (exited? git 2000)) gits)]
+             ;; A git with no deadline, or one left running, still waits on the FIFO: free it, so it exits by itself.
+             (release-fifo! (file "stuck" ".git" "fifo") write gits)
              (is (not= ::late in-time) "within 5 s of a 300 ms deadline")
-             (is (refused? in-time)))
+             (is (refused? in-time))
+             (is ended? "git has exited within 2 s of the write returning"))
            ;; If the FIFO tries run out, interrupt the write, so git-lines kills its git.
            (finally (future-cancel write))))))
   (testing "given a .git that is a link to nothing → every write is refused"

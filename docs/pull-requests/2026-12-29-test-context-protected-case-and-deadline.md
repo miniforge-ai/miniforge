@@ -53,43 +53,54 @@ read, and a dangling link out of the worktree.
       the assertions run, so a late write fails them instead of leaving its git waiting.
    3. A `finally` cancels the future. If `release-fifo!`'s tries run out with the write still waiting, that
       interrupts it, and `git-lines` kills its git on the way out.
-3. `release-fifo!`, new in `context_protected_fixtures.clj`: while the future is not done, at most 20 times, it
-   opens the FIFO for reading and writing, waits up to 200 ms for the future, closes the FIFO, and waits up to
-   1000 ms more. Opening a FIFO for both does not block. A git blocked opening it for reading then goes on and
-   reads end of file. It returns at once when the future is done.
-4. Layers: the new tests and `release-fifo!` call no function defined in their own file, so stratum-lint labels
-   them 0, like the other tests and fixtures in these files. It relabels nothing.
+   4. Before the FIFO is opened, each git the write started, a new child of the test process whose arguments
+      include `--absolute-git-dir`, must have exited within 2000 ms of the write returning. `release-fifo!` then
+      frees any that has not, so it exits by itself; the test signals no process.
+3. `release-fifo!`, new in `context_protected_fixtures.clj`: while the future is not done or one of the given
+   processes has not exited, at most 20 times, it opens the FIFO for reading and writing, waits up to 200 ms for
+   them, closes the FIFO, and waits up to 1000 ms more. Opening a FIFO for both does not block. A git blocked
+   opening it for reading then goes on and reads end of file. It returns at once when nothing is left waiting.
+   Beside it, `child-processes` lists the test process's children, `exited?` waits up to a given time for one to
+   exit, and `new-child-processes` picks out those not in an earlier list whose arguments include a given one.
+4. Layers: the new tests, `child-processes` and `exited?` call no function defined in their own file, so
+   stratum-lint labels them 0, like the other tests and Layer 0 fixtures. `new-child-processes` and `release-fifo!`
+   call those, so they are 1, with the file's other Layer 1 fixtures. It relabels nothing.
 
 ## Testing Plan
 
 1. The protected tests on the JVM, root `-M:dev:test`, and under babashka from the server's `bb.edn` with `test`
    added to the classpath.
-2. Four mutants, in memory:
+2. Five mutants, in memory:
    1. S3: `git-lines` waits 10000 ms in place of reading `git-deadline-ms`.
    2. N1: `git-lines` waits for git with no deadline: `(.waitFor git)`.
    3. P-large: `linked-config?` reads a protected tree whole, whatever its size: `(< max-protected-dirs (count
       seen))` becomes `false`. Only the large-tree block, one of those macOS skipped, checks this.
    4. C2: `linked-config?` refuses every write once a top-level link, not itself a protected path, names one by
       another letter case, as `OpenCode.json` does.
+   5. K1: `git-lines` no longer kills git: `(finally (.destroyForcibly git))` becomes `(finally nil)`.
 
 ### Results
 
 On #3646's head 4adf38ae52, on macOS, with this change and without it:
 
-1. With it, on the JVM and under babashka alike: 7 tests, 133 assertions, no failure, no error.
+1. With it, on the JVM and under babashka alike: 7 tests, 134 assertions, no failure, no error.
 2. Without it, #3646's test: 5 tests, 116 assertions passed and one error, the `FileAlreadyExistsException` above.
-   The 17 more assertions are the 15 in the blocks that never ran, the new timing assertion and the new write.
+   The 18 more assertions are the 15 in the blocks that never ran, the new timing assertion, the new write and
+   the check that git has exited.
 3. Mutants:
-   1. S3, on the JVM and under babashka: with this change, two failures, both in the case of a config git waits
-      on: the result is late, so it is also not a refusal; 9.6 s on the JVM. With #3646's test, no assertion changes.
-   2. N1, on the JVM and under babashka: with this change, the same two failures, and the test ends; 10.1 s on the
-      JVM. It was not run against #3646's test or this PR's first commit, which would wait with no end.
+   1. S3, on the JVM and under babashka: with this change, three failures, all in the case of a config git waits
+      on: the result is late, so it is not a refusal, and git has not exited 2 s after; 11.9 s on the JVM. With
+      #3646's test, no assertion changes.
+   2. N1, on the JVM and under babashka: with this change, the same three failures, and the test ends; 12.5 s on
+      the JVM. It was not run against #3646's test or this PR's first commit, which would wait with no end.
    3. P-large, on the JVM and under babashka: with this change, one failure, in the large-tree block. With #3646's
       test, no assertion changes.
    4. C2: with this change, on the JVM and under babashka, one failure, the new write. With this PR's first commit,
       5220c057ed, under babashka, every assertion passes.
-   5. With the source restored, no failure.
-4. Times on the JVM, in the last job's runs before and after the mutants: the two new tests 104–149 ms;
+   5. K1, on the JVM and under babashka: one failure, "git has exited within 2 s of the write returning"; 6.9 s
+      on the JVM. After each run `ps` lists no git process with `--absolute-git-dir` among its arguments.
+   6. With the source restored, no failure.
+4. Times on the JVM, in an earlier job's runs before and after the mutants: the two new tests 104–149 ms;
    `test-links-to-them-are-refused`, which now runs every block, 1332–2816 ms, against 164–190 ms in an earlier
    run on #3646's test, when it stopped at the error; the file's other tests 75–2341 ms. Under babashka the new
    tests took 131–308 ms; the host's one-minute load average was 41 when those runs ended. Earlier runs, before
@@ -110,5 +121,5 @@ Test-only. Nothing needs setting.
 
 1. [x] `test-links-to-them-are-refused` runs every block on macOS.
 2. [x] Each moved block's text is unchanged.
-3. [x] S3 and P-large fail this test and pass #3646's on macOS; N1 and C2 fail this test.
+3. [x] S3 and P-large fail this test and pass #3646's on macOS; N1, C2 and K1 fail this test.
 4. [ ] Copilot review.
