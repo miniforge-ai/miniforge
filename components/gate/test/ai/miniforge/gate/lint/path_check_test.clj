@@ -22,7 +22,9 @@
   (:require [ai.miniforge.gate.git-fixtures :as git-fixture
              :refer [attempt contents linked-attempt linked-paths old-text outside-text
                      undecodable-attempt worktree-ctx]]
+            [ai.miniforge.gate.git-change :as git-change]
             [ai.miniforge.gate.interface :as gate]
+            [ai.miniforge.gate.lint.path-check :as path-check]
             [clojure.java.io :as io]
             [clojure.java.shell :as shell]
             [clojure.test :refer [deftest is testing]]))
@@ -80,6 +82,21 @@
     (shell/sh "rm" "-rf" "src" :dir dir)
     (git-fixture/link! dir "src" outside)
     outside))
+
+(deftest ^{:stratum 0} test-the-in-place-check-sorts-paths-by-the-letter-printed
+  (let [paths   ["a.clj" "b.clj" "c.clj" "d.clj" "e.clj" "x\uFFFD.clj" "f.clj" "g.clj"]
+        printed (str "Ia.clj\u0000Nb.clj\u0000Hc.clj\u0000Ld.clj\u0000Ie.clj~\u0000Zg.clj\u0000")
+        handed  (atom nil)]
+    (testing (str "given a script that prints I, N, H and L paths, one path changed, one it does not print, one with "
+                  "an unknown letter, and one holding U+FFFD → I in place, H hard-linked, L in none, and the rest "
+                  "misnamed, in the order given; the U+FFFD path is not handed to the script")
+      (with-redefs [git-change/run (fn [_ctx argv] (reset! handed (drop 4 argv)) printed)]
+        (is (= {:in-place ["a.clj"] :misnamed ["b.clj" "e.clj" "x\uFFFD.clj" "f.clj" "g.clj"] :hard-linked ["c.clj"]}
+               (path-check/in-place {} paths))))
+      (is (= (remove #(= "x\uFFFD.clj" %) paths) @handed)))
+    (testing "given a script that cannot run → nil"
+      (with-redefs [git-change/run (constantly nil)]
+        (is (nil? (path-check/in-place {} paths)))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

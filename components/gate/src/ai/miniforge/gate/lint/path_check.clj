@@ -33,21 +33,29 @@
   "\uFFFD")
 
 (def ^{:stratum 0} in-place-script
-  "A POSIX sh script printing each of its arguments, paths relative to the
-   working directory, that names a regular file with one link at that very
-   path under the directory: not itself a symbolic link, resolved by
-   `realpath` (links followed) to itself, and seen by `find` with a link
-   count of 1. A link, a path through a linked directory, a hard-linked
-   file, a directory, a submodule or a vanished path is left out. Each
-   printed path ends in a NUL. Once a path is a regular file, `realpath`
-   and `find` have no reason to fail on it, so either failing ends the
-   script nonzero, never with a list silently cut short. `./` keeps a name
-   that starts with `-` from being read as an option; the `x` sentinel
-   keeps a resolved name's trailing line breaks."
+  "A POSIX sh script printing, for each of its arguments, paths relative
+   to the working directory, a letter and the path, ending in a NUL. I: a
+   regular file with one link at that very path under the directory, not
+   itself a symbolic link, resolved by `realpath` (links followed) to
+   itself, and seen by `find` with a link count of 1. N: a regular file
+   that `realpath` resolves to another name, as a name in another case
+   does on a file system that ignores case, or a path through a linked
+   directory. H: a regular file that resolves to itself and has more than
+   one link. L: a link, a directory, a submodule or a vanished path. Once
+   a path is a regular file, `realpath` and `find` have no reason to fail
+   on it, so either failing ends the script nonzero, never with a list
+   silently cut short. `./` keeps a name that starts with `-` from being
+   read as an option; the `x` sentinel keeps a resolved name's trailing
+   line breaks."
   (str "root=$(realpath .) || exit 1; "
-       "for p; do [ -f \"./$p\" ] && [ ! -L \"./$p\" ] || continue; "
-       "f=$(realpath \"./$p\" && printf x) || exit 2; f=${f%?x}; [ \"$f\" = \"$root/$p\" ] || continue; "
-       "m=$(find \"./$p\" -links 1) || exit 2; [ -z \"$m\" ] || printf '%s\\000' \"$p\"; done; exit 0"))
+       "for p; do c=L; if [ -f \"./$p\" ] && [ ! -L \"./$p\" ]; then c=N; "
+       "f=$(realpath \"./$p\" && printf x) || exit 2; f=${f%?x}; "
+       "if [ \"$f\" = \"$root/$p\" ]; then c=H; m=$(find \"./$p\" -links 1) || exit 2; [ -z \"$m\" ] || c=I; fi; fi; "
+       "printf '%s%s\\000' \"$c\" \"$p\"; done; exit 0"))
+
+(def ^{:stratum 0} kinds
+  "What each letter `in-place-script` prints says of its path."
+  {"I" :in-place "N" :misnamed "H" :hard-linked "L" :left-out})
 
 (def ^{:stratum 0} absent-script
   "A POSIX sh script printing each of its arguments, deleted paths
@@ -56,7 +64,8 @@
    exists, are no link, that one resolving to itself: a command given the
    path reaches no file through a link, even one that makes the
    directories on its way. The working directory always exists, so the
-   walk ends. Output and failure as `in-place-script`'s."
+   walk ends. Each printed path ends in a NUL; failure as
+   `in-place-script`'s."
   (str "root=$(realpath .) || exit 1; "
        "for p; do [ -e \"./$p\" ] || [ -L \"./$p\" ] && continue; d=./$p; ok=; "
        "while d=${d%/*}; [ ! -L \"$d\" ]; do [ -e \"$d\" ] || continue; "
@@ -77,33 +86,42 @@
        :message (messages/t message-key {:path  declaration/config-path
                                          :files (str/join ", " left-out)})})))
 
+(defn- ^{:stratum 0} printed
+  "The entries SCRIPT prints, each ended by a NUL, run where the checkout
+   is over NAMED, or nil when it cannot run or exits nonzero."
+  [ctx script named]
+  (let [out (if (seq named) (git-change/run ctx (into ["sh" "-c" script "sh"] named)) "")]
+    (when out
+      (into [] (remove empty?) (str/split out #"\u0000")))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} checked
-  "The PATHS SCRIPT prints back, run where the checkout is, or nil when
-   it cannot run or exits nonzero. A path holding `replacement-char`, or
-   one the script was handed changed (an argument encoding other than
-   UTF-8 can do that), is left out: the file it names may not be the one
-   git listed."
-  [ctx script paths]
-  (let [named (into [] (remove #(str/includes? % replacement-char)) paths)
-        out   (if (seq named) (git-change/run ctx (into ["sh" "-c" script "sh"] named)) "")]
-    (when out
-      (into [] (comp (remove empty?) (filter (set named))) (str/split out #"\u0000")))))
-
-;------------------------------------------------------------------------------ Layer 2
-
-(defn ^{:stratum 2} in-place
-  "The changed PATHS a command may rewrite in place (`in-place-script`),
-   or nil when the check cannot run."
+(defn ^{:stratum 1} in-place
+  "The changed PATHS sorted by `in-place-script`: {:in-place :misnamed
+   :hard-linked}, each a vector in the order of PATHS, those a command may
+   rewrite in place first; or nil when the check cannot run. A path the
+   script marks L is in none of them. A path holding `replacement-char`
+   is not handed to the script, and it, like one the script did not print
+   back as handed (an argument encoding other than UTF-8 can change it),
+   is misnamed: the file it names may not be the one git listed."
   [ctx paths]
-  (checked ctx in-place-script paths))
+  (let [named   (into [] (remove #(str/includes? % replacement-char)) paths)
+        entries (printed ctx in-place-script named)
+        found   (select-keys (into {} (map (juxt #(subs % 1) #(subs % 0 1))) entries) named)]
+    (when entries
+      (dissoc (merge {:in-place [] :misnamed [] :hard-linked []}
+                     (group-by #(get kinds (get found %) :misnamed) paths))
+              :left-out))))
 
-(defn ^{:stratum 2} absent
+(defn ^{:stratum 1} absent
   "The deleted PATHS a command may be given (`absent-script`), or nil
-   when the check cannot run."
+   when the check cannot run. A path holding `replacement-char`, or one
+   the script was handed changed (an argument encoding other than UTF-8
+   can do that), is left out: the file it names may not be the one git
+   listed."
   [ctx paths]
-  (checked ctx absent-script paths))
+  (let [named (into [] (remove #(str/includes? % replacement-char)) paths)]
+    (some->> (printed ctx absent-script named) (filterv (set named)))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

@@ -109,7 +109,7 @@
         status       (get declared :status)
         formatters   (get-in declared [:config :format/formatters])
         changed      (when (seq formatters) (declaration/changed-paths ctx base))
-        paths        (some->> changed (path-check/in-place ctx))
+        paths        (some-> (some->> changed (path-check/in-place ctx)) (get :in-place))
         errors       (when paths (into [] (keep (partial formatter-error ctx paths)) formatters))
         left-out     (path-check/left-out-entry :format-left-out :format/left-out formatters changed paths)
         path         {:path declaration/config-path}]

@@ -101,7 +101,7 @@
         deleted    (only-named (declaration/deleted-paths ctx base))
         changed    (when deleted (only-named (declaration/changed-paths ctx base)))
         givable    (when (some declaration/repository-linter? linters) deleted)
-        in-place   (when changed (path-check/in-place ctx changed))
+        in-place   (when changed (some-> (path-check/in-place ctx changed) (get :in-place)))
         absent     (when in-place (path-check/absent ctx givable))]
     (when absent
       {:changed changed :deleted deleted :in-place in-place :absent absent})))
