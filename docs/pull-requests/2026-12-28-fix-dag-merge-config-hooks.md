@@ -90,8 +90,8 @@ Every merge git command also passes `-c maintenance.auto=false -c gc.auto=0`.
       sets hook keys, the step returns the deadline's result and runs no check and no git.
    8. `test-the-config-check-ends-by-the-deadline`: with 5000 ms left the check is limited to 5000 ms, and a check
       that fails once the deadline has passed gives the deadline's result.
-   9. `release-executor.git-test/test-a-limit-shortens-the-config-listing`: no limit, or one above 30 s, keeps 30 s;
-      a limit below it is used; none left gives 1 ms.
+   9. `release-executor.config-hooks-limit-test/test-a-limit-shortens-the-config-listing`: no limit, or one above 30 s,
+      keeps 30 s; a limit below it is used; none left gives 1 ms.
 2. In projects/miniforge/test, real git in a temp repository. The test hook creates a marker file on each event a merge
    step can run one on, post-index-change included.
    1. `dag-merge-config-hooks-integration-test/test-a-hook-the-config-defines-stops-the-merge`: two parents, the hook
@@ -106,11 +106,11 @@ Every merge git command also passes `-c maintenance.auto=false -c gc.auto=0`.
    4. `dag-combined-output-integration-test/test-one-leaf-does-not-land-when-the-config-defines-a-hook`: one leaf, the
       hook defined after the combine; the landing fails naming the keys, the leaf's file is not in the checkout, no
       marker.
-   5. Best warm runs of three: 611, 772, 712 and 570 ms.
+   5. Best warm runs of three: 813, 925, 900 and 889 ms.
 3. From projects/miniforge with `-M:test:integration`: those namespaces with `merge-parent-branches-integration-test`,
    `merge-resolution-test`, `dag-merge-exec-test`, `dag-orchestrator-test`, `push-config-integration-test` and
-   release's `git-test`,
-   108 tests, 388 assertions, 0 failures, 0 errors, with git 2.54.0 first on `PATH` and again with git 2.48.1.
+   `config-hooks-limit-test`,
+   143 tests, 650 assertions, 0 failures, 0 errors, with git 2.54.0 first on `PATH` and again with git 2.48.1.
 4. Sixteen mutants, installed in memory. Each is killed, and with each restored the suite of item 3 passes again:
    1. `add` put on the exempt list: killed by items 1.2, 1.3 and 1.5, and on git 2.54 by item 2.2, whose hook runs at
       the resolution's `add`.
@@ -133,7 +133,9 @@ Every merge git command also passes `-c maintenance.auto=false -c gc.auto=0`.
 
 ## Size
 
-363 reportable lines in three commits, under the 600-line budget.
+526 reportable lines in seven commits and a merge of main, under the 600-line budget. One commit restores the
+`release-executor` test file `git_test.clj` to main's content after the pre-commit hook's stratum autofix had
+relabelled it, and that commit carries a commit-budget override for that reason.
 
 ## Deployment Plan
 
