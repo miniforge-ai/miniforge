@@ -76,11 +76,6 @@
   (when (.isInterrupted (Thread/currentThread))
     (InterruptedException. (messages/t :oci/git-helper-interrupted {:name (:container helper)}))))
 
-(defn ^{:stratum 0} not-error?
-  "True when THROWN, what a try+ caught, is not a java.lang.Error."
-  [thrown]
-  (not (instance? Error thrown)))
-
 (defn ^{:stratum 0} version-refusal
   "nil when VERSION-RESULT, the exec result of the helper's
    `git --version`, exited 0 and names a git at or above the :bundle-fsck
@@ -233,7 +228,9 @@
    :git-helper/removal, or on the throw as a suppressed exception, as a
    removal that throws does (`cleanup/after-failure!`). An Error or
    interrupt is thrown first: an Error the removal throws after a failure
-   or a throw that is neither is thrown, with that one suppressed on it."
+   or a throw that is neither is thrown, with that one suppressed on it,
+   and an interrupt the removal throws after a failure, from the thread
+   it ran on, is thrown with this thread's flag set (`cleanup/propagate!`)."
   [descriptor settings helper digest deadline-ms]
   (let [kind    (descriptor/kind descriptor)
         outcome (try+
@@ -284,9 +281,11 @@
           (cleanup/propagate! (doto ^Throwable (interrupted helper) (.addSuppressed (:throwable &throw-context))))))
 
       :else
-      ;; An Error the removal throws is not caught: it ends the launch.
+      ;; An Error or interrupt the removal throws ends the launch.
       (let [removal (try+ {:value (undo!)}
-                          (catch not-error? _ {:thrown (:throwable &throw-context)}))
+                          (catch Object _
+                            (let [t (:throwable &throw-context)]
+                              (if (cleanup/fatal-cause t) (cleanup/propagate! t) {:thrown t}))))
             problem (removal-problem helper removal)]
         (if-let [late (interrupted helper)]
           (cleanup/after-failure! late #(when problem (throw (failure removal problem))))

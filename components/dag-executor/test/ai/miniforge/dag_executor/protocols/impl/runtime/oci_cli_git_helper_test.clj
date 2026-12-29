@@ -392,6 +392,19 @@
           (is (nil? result) case)
           (is (= 1 removals) case))))))
 
+(deftest ^{:stratum 2} test-an-interrupt-a-failed-launchs-removal-throws-is-thrown-with-the-flag-set
+  (testing "given a git older than the floor, and a removal that throws InterruptedException on the thread it runs
+            on → that InterruptedException, with this thread's interrupt set; one removal"
+    (let [{:keys [result thrown interrupted? removals]}
+          (start-with {:run    (constantly {:exit 0 :out "" :err ""})
+                       :exec   (constantly (version-result "git version 2.43.7\n" 0))
+                       :remove #(throw (InterruptedException. "removal stopped"))})]
+      (is (instance? InterruptedException thrown))
+      (is (= "removal stopped" (ex-message thrown)))
+      (is (true? interrupted?))
+      (is (nil? result))
+      (is (= 1 removals)))))
+
 (deftest ^{:stratum 2} test-an-error-the-removal-throws-ends-the-launch
   (testing "given a git older than the floor, and a removal that throws an Error → that Error; one removal"
     (let [{:keys [result thrown removals]}
