@@ -1,0 +1,98 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.gate.stale-references-governed-integration-test
+  "The :stale-references gate as registered on a governed run's context:
+   every read is of the capsule's checkout, a real git repository the fake
+   executor runs in (`git-fixtures/capsule-ctx`), while the host worktree
+   path does not exist."
+  (:require [ai.miniforge.gate.git-fixtures :refer [capsule-ctx temp-git-repo]]
+            [ai.miniforge.gate.registry :as registry]
+            [ai.miniforge.gate.stale-references.check]
+            [babashka.fs :as fs]
+            [clojure.string :as str]
+            [clojure.test :refer [deftest is testing]]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} ^:private producer
+  "The producer whose public def the task removes."
+  "src/producer.clj")
+
+(def ^{:stratum 0} ^:private consumer
+  "A file outside the change that still calls the removed def."
+  "tasks/report.clj")
+
+(defn- ^{:stratum 0} gate-check
+  "The gate's registered check of ARTIFACT on CTX."
+  [artifact ctx]
+  ((:check (registry/get-gate :stale-references)) artifact ctx))
+
+(defn- ^{:stratum 0} timing-out
+  "CTX whose executor stops every command that runs git grep at its deadline."
+  [ctx]
+  (update ctx :execution/execute-fn
+          (fn [execute!]
+            (fn [executor env-id cmd opts]
+              (if (str/includes? cmd "grep")
+                {:ok? false :timed-out? true :error {:code :timeout :message "deadline"}}
+                (execute! executor env-id cmd opts))))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} checkout
+  "A capsule checkout holding `producer` and `consumer` at HEAD."
+  []
+  (temp-git-repo {producer "(ns producer)\n(defn read-ledger [] 0)\n"
+                  consumer "(ns report (:require [producer :as p]))\n(p/read-ledger)\n"}))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-a-governed-task-that-deletes-a-referenced-producer-is-denied
+  (testing "given a capsule checkout where an attempt deleted a producer whose def a consumer calls, and an empty artifact → denied, naming the def and the consumer"
+    (let [dir (checkout)]
+      (fs/delete (fs/path dir producer))
+      (let [result (gate-check {:code/files []} (capsule-ctx dir))]
+        (is (false? (:passed? result)))
+        (is (= [["read-ledger" [consumer]]] (mapv (juxt :token :files) (:errors result))))))))
+
+(deftest ^{:stratum 2} test-a-governed-task-that-edits-a-producer-on-disk-is-denied
+  (testing "given a capsule checkout where the task renamed a def on disk and the artifact names only the path → denied, naming the def and the consumer"
+    (let [dir (checkout)]
+      (spit (str (fs/path dir producer)) "(ns producer)\n(defn load-ledger [] 0)\n")
+      (let [result (gate-check {:code/file-paths [producer]} (capsule-ctx dir))]
+        (is (false? (:passed? result)))
+        (is (= [["read-ledger" [consumer]]] (mapv (juxt :token :files) (:errors result))))))))
+
+(deftest ^{:stratum 2} test-a-governed-checkout-below-its-repository-s-top-is-refused
+  (testing "given a capsule checkout that is a directory below its repository's top → refused, naming the capsule's checkout"
+    (let [dir (checkout)
+          r   (gate-check {:code/file-paths [producer]} (capsule-ctx (str (fs/path dir "src"))))]
+      (is (= [:checkout-below-top] (mapv :type (:errors r))))
+      (is (str/includes? (-> r :errors first :message) "/workspace")))))
+
+(deftest ^{:stratum 2} test-a-governed-read-that-times-out-denies
+  (testing "given a capsule whose search for consumers is stopped at its deadline → denied as unfinished, never passed"
+    (let [dir (checkout)]
+      (fs/delete (fs/path dir producer))
+      (let [r (gate-check {:code/files [{:path producer :action :delete}]} (timing-out (capsule-ctx dir)))]
+        (is (false? (:passed? r)))
+        (is (= [:stale-references-git-unfinished] (mapv :type (:errors r))))
+        (is (string? (-> r :errors first :check/unfinished)))))))
+
+(comment
+  (clojure.test/run-tests 'ai.miniforge.gate.stale-references-governed-integration-test))

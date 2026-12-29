@@ -159,7 +159,15 @@
                     subprocess/run-bounded   (recording host printed-host)]
         (is (= "capsule" (repo/git ctx #{0} "rev-parse" "--git-dir"))))
       (is (empty? @host))
-      (is (= [{:timeout-ms configured-ms :workdir "/workspace"}] @capsule-opts)))))
+      (is (= [{:timeout-ms configured-ms :workdir "/workspace"}] @capsule-opts))))
+  (testing "given a host worktree and no executor → the gate's git is git-argv's, run by answer-argv, in that worktree"
+    (let [host (atom [])]
+      (with-redefs [timeouts-config/timeouts (deadlines {:gate/git-timeout-ms configured-ms})
+                    subprocess/run-bounded   (recording host printed-host)]
+        (is (= "host" (repo/git {:execution/worktree-path "/w"} #{0} "rev-parse" "--git-dir"))))
+      (is (= [[(git-change/answer-argv (git-change/git-argv "rev-parse" "--git-dir"))
+               {:timeout-ms configured-ms :dir "/w"}]]
+             @host)))))
 
 (deftest ^{:stratum 1} test-a-check-whose-call-did-not-exit-is-denied
   (let [closed (git-change/failing-closed reading :test-unfinished :lint/git-unfinished)]
