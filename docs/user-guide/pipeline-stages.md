@@ -295,7 +295,9 @@ records whose delivery is unknown.
 7. A publish stage that a spawn function asked for then, and not now, cannot
    send what it left open. The run fails and names the stage. Under
    `:allow-partial` it ends `:partial` when the stage had delivered some of
-   its records.
+   its records. Under `:require-complete` the run also fails and names the
+   stage when a rule's rejection still stands and may have kept its record
+   from that stage.
 8. Earlier deliveries are found by the stage's name. Do not rename a publish
    stage before you recover a run: it would send every record again.
 
