@@ -32,13 +32,18 @@ main before the first PR that lets a production path set `:model-gateway/backend
       passes: the backend, the agent backend, the records, the capabilities, the topology (which still refuses
       `:none` and `:full`), `resolve-gateway` and the sidecar's lifetime (#3676). A refused launch never reads the
       facts.
-2. `oci-cli`: the executor record gains `runtime-facts`. The factory sets it to a delay of `network/runtime-facts`,
-   so one executor reads the facts at most once. A record built without it, as tests do, refuses a gateway launch
-   whose profile needs an isolated network, as facts that could not be read (`:info`).
-3. `gateway_rollback_integration_test` (new, in `projects/miniforge/test`): two live Podman tests, described in
+2. `oci-cli`: the executor record gains `runtime-facts`. The factory sets it to `network/kept-once-read` of
+   `network/runtime-facts`. That keeps the first read that succeeds, so one executor makes one good read. A read
+   that fails (`info` fails, times out or does not parse) returns nil and is not kept: that launch is refused as
+   `:info`, and the next gateway launch reads again. A record built without `runtime-facts`, as tests do, refuses a
+   gateway launch whose profile needs an isolated network, as facts that could not be read (`:info`).
+3. `oci-cli/network`: `kept-once-read`, the deref-able above, and the `runtime-facts` docstring says a caller keeps
+   a successful read.
+4. `gateway_rollback_integration_test` (new, in `projects/miniforge/test`): two live Podman tests, described in
    Testing Plan 4.
-4. N11-delta-2 Annex A: the gateway bullet and the registry bullet say that `prepare` calls `check-isolated`
-   through `check-qualified`, with the facts the executor reads once. They no longer say only tests call it.
+5. N11-delta-2 Annex A: the gateway bullet and the registry bullet say that `prepare` calls `check-isolated`
+   through `check-qualified`, with the facts the executor keeps once a read succeeds. They no longer say only tests
+   call it.
 
 ### The rollback's name filter on each runtime
 
@@ -63,13 +68,18 @@ No runtime needs a different form, so `registry.edn` gains no override.
    2. `oci-cli-gateway-test/test-an-unqualified-runtime-is-refused-before-anything-and-read-once`: a launch without
       the key reads no facts. An unqualified runtime is refused with no runtime call. A second gateway launch on the
       same executor does not read the facts again.
-   3. The shared fixtures gain `qualified-facts`, built from Podman's registry entry, which the fake runtime returns.
-2. On this head, the 29 dag-executor namespaces the gateway stack touches or relies on pass: 435 tests, 2577
-   assertions, 0 failures. Four mutants are each caught: `check-qualified` left out of `prepare`; a check that
-   always qualifies; the facts read on every launch; and the facts read before the other checks.
-3. Both new unit tests run in under 1 ms.
+   3. `oci-cli-gateway-test/test-a-failed-facts-read-is-read-again-by-the-next-launch`: a first read that fails is
+      refused as `:info`, a second launch whose read succeeds qualifies, and a third launch reads nothing more.
+   4. `network-test/test-kept-once-read-keeps-only-a-successful-read`: a nil read, then a good one, is read twice;
+      a later deref reads nothing.
+   5. The shared fixtures gain `qualified-facts`, built from Podman's registry entry, which the fake runtime returns.
+2. On this head, the 29 dag-executor namespaces the gateway stack touches or relies on pass: 437 tests, 2586
+   assertions, 0 failures. Five mutants are each caught: `check-qualified` left out of `prepare`; a check that
+   always qualifies; the facts read on every launch; a failed read kept (the earlier `delay`); and the facts read
+   before the other checks.
+3. The four new unit tests each run in under 1 ms.
 4. Live tests in `projects/miniforge/test/ai/miniforge/dag_executor/gateway_rollback_integration_test.clj`, run on
-   this machine's Podman 5.8.3 with `MINIFORGE_LIVE_GATEWAY=1`: 2 tests, 12 assertions, 0 failures, 12.9 s.
+   this machine's Podman 5.8.3 with `MINIFORGE_LIVE_GATEWAY=1`: 2 tests, 12 assertions, 0 failures, 13.1 s.
    1. `test-the-rollbacks-listing-removes-the-capsule-and-leaves-its-sidecar`: a capsule and a sidecar under one
       attempt label. The rollback's listing removes the capsule and leaves the sidecar. It uses the pinned Alpine
       3.19 base already in the store and never pulls.
@@ -81,6 +91,8 @@ No runtime needs a different form, so `registry.edn` gains no override.
    The run used the task and gateway images already in the store. The gateway image build an acquisition runs was
    checked first with `--pull=never --network=none`: every step came from the layer cache and gave the stored
    image's id. The store's images, containers and networks were the same before and after.
+
+   CI skips both live tests, because it does not set `MINIFORGE_LIVE_GATEWAY`. A green CI run is not the live run.
 5. The live launch failed once, on an earlier base of this branch, with `:egress/gateway-start-failed` in place of
    the attach failure. Run again on that commit, the error was the credential delivery's `exec` finding the
    sidecar stopped. That base predates #3330, so the sidecar's `bb -m ai.miniforge.model-gateway.main` found no
@@ -99,6 +111,11 @@ declared capabilities. Today only Podman's measured setup qualifies (§8.1).
 2. #3676: the sidecar's lifetime, which this is stacked on, and #3575, #3582 and #3605 below it.
 3. #3265: sets `:model-gateway/backend`; it merges only after this is on main.
 4. N11-delta-2 §8.1, EG.45 and Test Obligation 35.
+
+### Follow-up
+
+The facts read uses the fixed 120 s bound (`default-release-timeout-ms`), not the launch's time left. #3561 adds
+`network/read-runtime-facts` with a bound. Once it merges, this read takes the launch's time left.
 
 ## Checklist
 
