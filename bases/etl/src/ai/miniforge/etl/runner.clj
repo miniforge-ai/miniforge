@@ -16,17 +16,11 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.etl.runner
-  "Orchestrates one pack execution: load pipeline + env EDNs, instantiate
-   connectors from the pack-declared `:env/connectors`, admit the pipeline
-   as a plan, bind the plan against the env's stage overrides, and run it
-   on the execution backend the caller names.
-
-   Every piece of configuration (which connector type, which auth
-   credential, which output destination) stays in the pack; the runner
-   just wires pack data into live instances.
-
-   JVM-only: transitively loads the concrete connector chain through
-   `etl.registry`."
+  "Runs one pack: `etl.inputs` reads its pipeline and environment, the
+   pipeline is admitted as a plan and bound with the environment's stage
+   overrides, and `etl.execution` runs the plan on the backend the caller
+   names. Configuration stays in the pack; the runner wires it to live
+   instances. JVM-only: loads the connector chain through `etl.inputs`."
   {:miniforge/runtime :jvm-only}
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]

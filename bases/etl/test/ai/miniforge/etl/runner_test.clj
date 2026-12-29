@@ -68,6 +68,10 @@
       (is (schema/failed? result))
       (is (string? (:error result))))))
 
+(def ^{:stratum 0} ^:private absent
+  "The path of a pipeline file that is not there."
+  "no-such-directory/pipeline.edn")
+
 (def ^{:stratum 0} ^:private ratio-input-records
   "Numerator and denominator for one date, plus a record with no value."
   [{:date "2024-01" :series_id "NUM" :value "10"}
@@ -147,6 +151,14 @@
           (run! io/delete-file (reverse (file-seq dir))))))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-a-pipeline-that-is-not-there-fails-as-its-loader-says
+  (testing "given a pipeline path with no file → validation and the run both fail with the pipeline loader's error"
+    (let [loaded    (pc/load-pipeline absent)
+          validated (runner/validate-pack absent absent)
+          run       (runner/run-pack absent absent {})]
+      (is (every? schema/failed? [loaded validated run]))
+      (is (= (:error loaded) (:error validated) (:error run))))))
 
 (defn- ^{:stratum 1} invalid-rule-pipeline
   "A pipeline whose validate stage has one built-in rule descriptor `rule`."
@@ -316,6 +328,7 @@
                         (runner/run-pack pipeline env {})]]
           (is (schema/failed? result))
           (is (= :invalid-input (get-in result [:anomaly :anomaly/type]))))
+        (is (= (:error (runner/validate-pack pipeline env)) (:error (runner/run-pack pipeline env {}))))
         (is (not (.exists (io/file output))))
         (finally
           (run! io/delete-file (reverse (file-seq dir))))))))
