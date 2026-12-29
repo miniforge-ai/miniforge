@@ -303,7 +303,8 @@
    keys (:codex-answers / :codex-answer-log, placed on state by
    step-generate-metadata) ride the result on success AND failure — a
    failed release whose releaser answered pegs still made observations
-   the consultation record needs."
+   the consultation record needs. A failure after the PR opened carries
+   its :pr-number and :pr-url."
   [state]
   (let [{:keys [logger failure release-artifact write-metrics
                 branch commit-sha pr-number pr-url
@@ -314,10 +315,11 @@
             (some? codex-answers) (assoc :codex-answers codex-answers)
             (some? codex-answer-log) (assoc :codex-answer-log codex-answer-log)))]
     (if failure
-      (attach-answer-channel
-       (result/phase-failure (:type failure) (:message failure)
-                             {:hint    (:hint failure)
-                              :metrics (or write-metrics {})}))
+      (cond-> (attach-answer-channel
+               (result/phase-failure (:type failure) (:message failure)
+                                     {:hint    (:hint failure)
+                                      :metrics (or write-metrics {})}))
+        pr-url (assoc :pr-number pr-number :pr-url pr-url))
       (do
         (when logger
           (log/info logger :release-executor :phase-completed
@@ -1085,7 +1087,7 @@
               ;; not on the pushed branch. Publish is best-effort: on
               ;; failure we warn and continue (the PR + doc file still exist
               ;; locally) rather than fail the whole release for a doc-only
-              ;; step.
+              ;; step. A refused force push fails the release, as in step-push.
               (let [publish-r
                     (if host-mode?
                       (let [add-r    (git/exec! worktree-path ["git" "add" rel-path])
@@ -1102,8 +1104,14 @@
                         (if (and commit-r (result/succeeded? commit-r))
                           (sandbox/force-push! executor environment-id branch (gh-exec-opts state))
                           (or commit-r add-r))))]
-                (if (result/succeeded? publish-r)
+                (cond
+                  (result/succeeded? publish-r)
                   (assoc state :pr-doc-path rel-path :pr-doc-content content)
+
+                  (:refusal publish-r)
+                  (fail state (:refusal publish-r) (:error publish-r))
+
+                  :else
                   (do
                     (when logger
                       (log/warn logger :release-executor :pr-doc-publish-failed

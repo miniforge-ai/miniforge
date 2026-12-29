@@ -24,7 +24,9 @@
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.release-executor.core :as sut]
+   [ai.miniforge.release-executor.git :as git]
    [ai.miniforge.release-executor.pipeline :as pipeline]
+   [ai.miniforge.release-executor.push-auth :as push-auth]
    [ai.miniforge.release-executor.sandbox :as sandbox]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]))
@@ -500,6 +502,29 @@
                  :release-meta   {:release/pr-title "feat: add thing"}}))
         (is (= [["env-1" "mf/feature" (sut/gh-exec-opts {:github-token "ghp_x"})]] @forced))
         (is (empty? (filter #(str/starts-with? % "git push") @cmds)))))))
+
+(deftest ^{:stratum 0} test-a-refused-pr-doc-push-fails-the-release-and-keeps-the-pr
+  (doseq [[mode extra push-var] [["sandbox" {:executor :mock :environment-id "env-1"} #'sandbox/force-push!]
+                                 ["host" {:host-mode? true :worktree-path "/tmp/wt"} #'git/force-push!]]
+          [given push-r expected] [["a refused force push" (push-auth/origin-refusal [:push/origin-group {}]) :origin-group]
+                                   ["a force push that fails" {:success? false :error "denied"} nil]]]
+    (testing (str mode ": given " given " → " (if expected (str "the release fails as " expected ", with the PR's number and URL")
+                                                  "a warning, and the release goes on without the doc path"))
+      (let [state  (with-redefs-fn {#'sandbox/write-file! (fn [& _] {:success? true})
+                                    #'sandbox/exec!       (fn [& _] {:success? true :output ""})
+                                    #'git/write-file!     (fn [& _] {:success? true})
+                                    #'git/exec!           (fn [& _] {:success? true :output ""})
+                                    push-var              (fn [& _] push-r)}
+                     #(sut/step-generate-pr-doc (merge {:create-pr? true :branch "mf/feature" :pr-number 7
+                                                        :pr-url "https://github.com/o/r/pull/7"
+                                                        :release-meta {:release/pr-title "feat: add thing"}}
+                                                       extra)))
+            result (sut/pipeline->result state)]
+        (is (= expected (get-in state [:failure :type])))
+        (is (nil? (:pr-doc-path state)))
+        (when expected
+          (is (not (:success? result)))
+          (is (= [7 "https://github.com/o/r/pull/7"] [(:pr-number result) (:pr-url result)])))))))
 
 ;; ============================================================================
 ;; format-files-changed
