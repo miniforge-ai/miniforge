@@ -92,7 +92,7 @@
 (defn ^{:stratum 0} check-qualified
   "Ok unless `profile` needs an isolated network and the runtime's live
    facts do not match its registry qualification (`network/check-isolated`,
-   N11-delta-2 §8.1). `runtime-facts` is the executor's delay of them, nil
+   N11-delta-2 §8.1). `runtime-facts` derefs to the executor's facts, nil
    when it keeps none, and is read only for such a profile."
   [descriptor profile runtime-facts]
   (if (some #{network/isolated-capability} (get topology/profile-capabilities profile))

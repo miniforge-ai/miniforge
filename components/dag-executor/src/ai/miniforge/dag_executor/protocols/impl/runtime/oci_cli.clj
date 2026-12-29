@@ -92,10 +92,12 @@
   ;; created, so release finds it by environment id; nil (as in tests that
   ;; build the record directly) refuses a launch that names a gateway.
   ;;
-  ;; `runtime-facts` is a delay of the runtime's live facts
-  ;; (`network/runtime-facts`), read once, by the first gateway launch whose
-  ;; profile needs an isolated network (N11-delta-2 §8.1); nil (as in tests
-  ;; that build the record directly) refuses that launch.
+  ;; `runtime-facts` derefs to the runtime's live facts
+  ;; (`network/runtime-facts`), read by the first gateway launch whose
+  ;; profile needs an isolated network (N11-delta-2 §8.1) and kept once a
+  ;; read succeeds (`network/kept-once-read`); a failed read is made again
+  ;; by the next such launch. nil (as in tests that build the record
+  ;; directly) refuses that launch.
   ;;
   ;; `session-root` is a delay of the host directory that holds each
   ;; container's session files (`session-files`); nil (as in tests that
@@ -419,7 +421,7 @@
       :network     (:network config)
       :git-remotes (atom {})
       :gateways    (atom {})
-      :runtime-facts (delay (network/runtime-facts descriptor))
+      :runtime-facts (network/kept-once-read (partial network/runtime-facts descriptor))
       :session-root (delay (session-files/root!))
       :logger      (get config :logger (log/create-logger {:min-level :info :output :edn}))})))
 

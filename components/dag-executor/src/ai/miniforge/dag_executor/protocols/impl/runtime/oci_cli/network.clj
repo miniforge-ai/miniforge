@@ -90,8 +90,8 @@
 (defn ^{:stratum 0} runtime-facts
   "The live facts the registry's `:isolated-network-qualified` entry
    names, read with one `info` call, as a map of field to string; nil when
-   the runtime declares none or its output does not parse. A caller reads
-   them once per run and passes them to `check-isolated`."
+   the runtime declares none or its output does not parse. A caller keeps
+   a successful read (`kept-once-read`) and passes it to `check-isolated`."
   [descriptor]
   (when-let [{:keys [info-format fields]} (registry/flag (descriptor/kind descriptor)
                                                          :isolated-network-qualified)]
@@ -99,6 +99,19 @@
           values (str/split (str/trim (get r :out "")) #"\|" -1)]
       (when (and (zero? (:exit r)) (= (count fields) (count values)))
         (zipmap fields values)))))
+
+(defn ^{:stratum 0} kept-once-read
+  "A deref-able of `read!` (no arguments) that keeps its first non-nil
+   result and returns it from then on. A nil result, a read that failed,
+   is not kept, so the next deref reads again."
+  [read!]
+  (let [kept (atom nil)]
+    (reify clojure.lang.IDeref
+      (deref [_]
+        (or @kept
+            (let [r (read!)]
+              (when (some? r) (reset! kept r))
+              r))))))
 
 (defn- ^{:stratum 0} owned-networks
   "The networks labeled with `attempt`, as a map of name to immutable id,

@@ -92,6 +92,17 @@
   (let [r (network/check-isolated (descriptor/make-descriptor {:runtime-kind :docker}) nil)]
     (is (= :egress/capability-missing (get-in r [:error :code])))))
 
+(deftest ^{:stratum 0} test-kept-once-read-keeps-only-a-successful-read
+  (let [reads (atom 0)
+        facts (network/kept-once-read #(when (< 1 (swap! reads inc)) {:rootless "false"}))]
+    (testing "given a read that fails, then one that succeeds → nil, then the facts, read twice"
+      (is (nil? @facts))
+      (is (= {:rootless "false"} @facts))
+      (is (= 2 @reads)))
+    (testing "given the facts kept → a later deref reads nothing"
+      (is (= {:rootless "false"} @facts))
+      (is (= 2 @reads)))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} with-members

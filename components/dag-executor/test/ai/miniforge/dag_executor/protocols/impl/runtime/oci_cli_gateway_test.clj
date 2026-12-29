@@ -253,6 +253,21 @@
             (acquire! ex fx/governed)
             (is (= 1 @reads))))))))
 
+(deftest ^{:stratum 2} test-a-failed-facts-read-is-read-again-by-the-next-launch
+  (let [reads (atom 0)]
+    (with-fake-runtime {#'network/runtime-facts (fn [_] (when (< 1 (swap! reads inc)) fx/qualified-facts))}
+      (fn [_]
+        (let [ex (executor)]
+          (testing "given a first read that fails → that launch is refused as facts that could not be read"
+            (let [r (acquire! ex fx/governed)]
+              (is (= :egress/runtime-unqualified (fx/code r)))
+              (is (= :info (get-in r [:error :data :fact])))))
+          (testing "given a second launch whose read succeeds → it qualifies"
+            (is (:ok? (acquire! ex fx/governed))))
+          (testing "given a third launch → the good read is kept, not made again"
+            (acquire! ex fx/governed)
+            (is (= 2 @reads))))))))
+
 (deftest ^{:stratum 2} test-each-failure-after-the-sidecar-releases-it
   (testing "given a sidecar that does not start → no capsule is created and nothing is recorded"
     (with-fake-runtime {#'sidecar/start! (constantly (result/err :egress/gateway-start-failed "no"))}

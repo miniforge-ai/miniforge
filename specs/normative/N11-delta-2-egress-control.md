@@ -1884,7 +1884,8 @@ PR. Paths are under `components/dag-executor/src/ai/miniforge/dag_executor/` unl
   7.0.9-205.fc44.aarch64), and `:network-attach`, checked on Podman 5.8.3. `:network-modes/internal` is not declared.
   `check-isolated` (`oci_cli/network.clj`) checks the isolated capability and its facts. `prepare` calls it through
   `check-qualified` for a gateway launch whose profile needs `:network-modes/isolated`, once every earlier check
-  passes, with the facts the executor reads once (`runtime-facts`, a delay the factory makes).
+  passes, with the executor's facts (`runtime-facts`). The executor keeps the first read that succeeds
+  (`network/kept-once-read`); a read that fails is not kept, and the next such launch reads again.
   `check-capabilities` (`oci_cli/gateway_topology.clj`) checks the capabilities a gateway profile needs, and
   `prepare` calls it for a launch with `:model-gateway/backend`, before anything exists. `descriptor/capable?` is
   used for the `:rootless` finding in `plan_security.clj`, in `check-isolated` and in
