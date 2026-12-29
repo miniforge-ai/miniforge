@@ -52,7 +52,7 @@
   :push/config-interrupted "Not pushed: listing the repository's config was interrupted, so a hook it defines cannot be ruled out"
   :push/config-timed-out "Not pushed: git did not list the repository's config within {timeout-ms} ms, so a hook it defines cannot be ruled out. The config, or a file it includes, may be a FIFO no process writes."
   :push/probe-destination-differs "origin pushes somewhere other than its single fetch URL, so git ls-remote cannot confirm the push"
-  :push/origin-group "Not pushed: git config sets remotes.origin, a remote group named origin, and git sends a push to origin to that group's remotes, not to the address the release checked. Remove remotes.origin; git config --show-origin --get-all remotes.origin shows where it is set."
+  :push/origin-group "Not pushed: git config sets remotes.origin, a remote group named origin, and git can send a push to origin to that group's remotes, not to the address the release checked. Remove remotes.origin; git config --show-origin --get-all remotes.origin shows where it is set."
   :push/origin-unconfigured "Not pushed: git config sets no URL for origin (remote.origin.url), so the release cannot check where a push to origin goes. Set it with git config remote.origin.url <url>."
   :push/origin-config-unread "Not pushed: git could not read where a push to origin goes (origin's URL, a remote group named origin, or the URLs the push uses), or the read was stopped, so it cannot be checked"
   :push/origin-percent-encoded "Not pushed: a URL that git push origin goes to holds a %, so the release cannot name the one repository it reaches. Write origin's URL, and any insteadOf or pushInsteadOf rule that rewrites it, without percent-encoding."

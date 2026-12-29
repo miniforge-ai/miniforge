@@ -40,7 +40,7 @@
    reads where `git push origin` goes (`push-target-refusal`): the
    release refuses to push when origin has no configured URL, git config
    sets a remote group named origin, or a URL the push goes to holds a
-   `%`, in host mode and in the sandbox, with or without a token."
+   `%`, on the host, with or without a token."
   (:require
    [ai.miniforge.release-executor.messages :as msg]
    [ai.miniforge.release-executor.result :as result]
@@ -162,8 +162,9 @@
 (def ^{:stratum 0} origin-target-argv
   "The read of the keys that decide whether `git push origin` goes to
    origin's URL: `remote.origin.url`, and `remotes.origin`, a remote
-   group named origin, which git 2.56.1 pushes to instead (`git remote
-   get-url` and `git ls-remote` still read the URL). git prints each
+   group named origin, which a push by name can go to in place of the
+   URL, by git version (`git remote get-url` and `git ls-remote` still
+   read the URL). git prints each
    match as its key, lowercased apart from a subsection, a space and its
    value, and exits 1 with nothing on stderr when neither key is set."
   ["git" "config" "--get-regexp" "^(remotes\\.origin|remote\\.origin\\.url)$"])

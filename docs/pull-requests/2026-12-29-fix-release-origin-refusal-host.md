@@ -8,8 +8,8 @@
 
 ## Layer
 
-`release-executor`: the host push path in `git` and the reads in `push-auth`, on main after #3708. The sandbox
-half is the next PR, stacked on this one.
+`release-executor`: the host push path in `git` and the reads in `push-auth`, on main after #3708. This PR covers
+host pushes.
 
 ## Overview
 
@@ -17,7 +17,8 @@ Before each host push to origin (`push-branch!`, `push-commit!`, `force-push!`),
 that stands in for a push (`remote-branch-sha!`), the release now reads where `git push origin` goes and refuses the
 command when:
 
-1. git config sets `remotes.origin`, a remote group named origin, which git 2.56.1 pushes to in place of origin's URL;
+1. git config sets `remotes.origin`, a remote group named origin, which a push by name can go to in place of origin's
+   URL, by git version;
 2. origin has no configured URL (`remote.origin.url` unset, or its last value empty);
 3. a URL the push goes to, after insteadOf and pushInsteadOf, holds a `%`;
 4. a read fails, or is stopped at its deadline or interrupted.
@@ -26,11 +27,15 @@ A refused command does not run. Its result is a failure with `:refusal` naming t
 `:origin-unconfigured`, `:origin-percent-encoded`, `:origin-config-unread`) and a message from the catalog. This
 applies with and without a token.
 
+An origin with only `remote.origin.pushurl` set, and no `remote.origin.url`, is refused as `:origin-unconfigured`,
+although git 2.48.1 and 2.54.0 both push to that URL: the release asks for origin's URL to be set.
+
 ## Motivation
 
-The token check before a push read origin's URLs, but `git push origin` follows a remote group named origin when one
-is set, while `git remote get-url` and `git ls-remote` still read origin's URL. The check and the push could then
-judge different places.
+The token check before a push reads origin's URLs with `git remote get-url`, and that read does not follow a remote
+group: git can resolve `git push origin` through `remotes.origin` when it is set, while `get-url` and `ls-remote`
+read origin's URL. The push therefore first reads `remotes.origin` and `remote.origin.url` together, and then the
+URLs the push uses, so it goes ahead only when origin names one configured URL.
 
 ## Changes
 
