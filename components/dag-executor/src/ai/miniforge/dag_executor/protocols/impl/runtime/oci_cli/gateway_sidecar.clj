@@ -253,7 +253,8 @@
    process's user owns and alone can write, it is deleted and the result
    is the same refusal; a delete that fails (`remove-program-dir!`) is
    under its `:cleanup`, and the attempt and directory under its
-   `:release-record` (`with-cleanup`). A throw while it is checked or
+   `:release-record` (`with-cleanup`); one that throws carries the refusal
+   on its throw (`attaching-on-throw`). A throw while it is checked or
    filled removes it and propagates (`cleanup/after-failure!`); a delete
    that throws carries the attempt and directory under `:release-record`
    on its own throw (`carrying-record`). The
@@ -271,9 +272,10 @@
             (let [{:keys [status row]} (dir-trust/check-made-dir made (:uid root))]
               (if (= :trusted status)
                 (fill-program! (.toFile made) files config)
-                (with-cleanup (unsafe-program-dir status row made)
-                  (remove-program-dir! (str made))
-                  {:attempt attempt :program-dir (str made)})))
+                (let [refusal (unsafe-program-dir status row made)]
+                  (with-cleanup refusal
+                    (attaching-on-throw refusal #(remove-program-dir! (str made)))
+                    {:attempt attempt :program-dir (str made)}))))
             (catch Object _
               (cleanup/after-failure! (:throwable &throw-context)
                                       #(carrying-record {:attempt attempt :program-dir (str made)} remove!)))))))))

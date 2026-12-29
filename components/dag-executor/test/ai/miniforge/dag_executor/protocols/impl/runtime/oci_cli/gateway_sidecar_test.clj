@@ -359,6 +359,26 @@
           (is (sidecar/owned-dir? dir (sidecar/program-dir-prefix attempt)))))
       (finally (delete (str root))))))
 
+(deftest ^{:stratum 1} test-a-refused-program-directory-whose-delete-throws-an-error-keeps-the-refusal-and-the-record
+  (let [root   (Files/createTempDirectory "gateway-root-" (make-array FileAttribute 0))
+        delete session-files/delete-tree!]
+    (try
+      (let [e    (with-redefs [sidecar/temp-root          (constantly (str root))
+                               dir-trust/check-made-dir   (constantly {:status :not-own-dir
+                                                                       :row    {:path "FAKE" :uid 4242 :mode 040755 :dir? true}})
+                               session-files/delete-tree! (fn [_] (throw (AssertionError. "FAKE disk")))]
+                   (try+ (sidecar/stage-program! program-files {} attempt) nil
+                         (catch Object _ (:throwable &throw-context))))
+            tree (throwables/suppressed-tree e)]
+        (testing "given a refused program directory whose delete throws an Error → that Error, the refusal on it"
+          (is (= "FAKE disk" (ex-message e)))
+          (is (= [:egress/gateway-program-dir-unsafe]
+                 (keep #(get-in (::acq/outcome (ex-data %)) [:error :code]) tree))))
+        (testing "given the same → the directory's record on it, for a release to retry"
+          (is (some #(sidecar/owned-dir? % (sidecar/program-dir-prefix attempt))
+                    (keep #(get-in (ex-data %) [:release-record :program-dir]) tree)))))
+      (finally (delete (str root))))))
+
 (deftest ^{:stratum 1} test-the-ready-wait-bounds-each-read-and-ignores-a-late-ready-line
   (let [limits (atom [])
         now    (atom 0)
