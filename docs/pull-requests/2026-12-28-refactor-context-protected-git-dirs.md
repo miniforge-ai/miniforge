@@ -46,6 +46,7 @@ move, unchanged, to a new test namespace, `context-protected-fixtures`. Behavior
    `link!`.
    1. All but `*base*` become public, because the tests call them.
    2. One label changes, as `--fix` sets it: `serve!` from 1 to 0, since it uses nothing in its file.
+   3. The namespace gets a docstring and a rich comment.
 5. `context_protected_test.clj`:
    1. It refers the helpers from the fixtures namespace.
    2. The deadline case redefines `#'git-dirs/git-deadline-ms`, where the var now is, in place of
@@ -107,8 +108,8 @@ and no dependency changes.
 
 ## Checklist
 
-- [x] Each moved form's text is unchanged, apart from `defn-` to `defn` and the labels `--fix` sets
-- [x] stratum-lint, after `--fix`, reports no finding in the changed files
-- [x] Tests pass on the JVM and under babashka, except the one case that fails on main the same way
-- [x] The server starts from its own `bb.edn` and refuses a write to `.git/config`
-- [ ] Copilot review
+1. [x] Each moved form's text is unchanged, apart from `defn-` to `defn` and the labels `--fix` sets.
+2. [x] stratum-lint, after `--fix`, reports no finding in the changed files.
+3. [x] Tests pass on the JVM and under babashka, except the one case that fails on main the same way.
+4. [x] The server starts from its own `bb.edn` and refuses a write to `.git/config`.
+5. [ ] Copilot review.
