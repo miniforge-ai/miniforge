@@ -227,7 +227,9 @@
    checks it and each directory above its real path; when a user other
    than this one and root can change one of them, or the file system
    gives no owner and mode to check, the directory is deleted and the
-   result is `:egress/gateway-program-dir-unsafe`. A throw while it is
+   result is `:egress/gateway-program-dir-unsafe`; a delete that fails
+   (`remove-program-dir!`) is under its `:cleanup`, and the attempt and
+   directory under its `:release-record` (`with-cleanup`). A throw while it is
    checked or filled removes it and propagates (`cleanup/after-failure!`).
    The directory's name starts with `program-dir-prefix` of `attempt`."
   [files config attempt]
@@ -240,8 +242,9 @@
         (let [{:keys [status real row]} (dir-trust/check-made-dir made)]
           (if (= :trusted status)
             (fill-program! (.toFile ^Path real) files config)
-            (do (remove!)
-                (unsafe-program-dir status row made))))
+            (with-cleanup (unsafe-program-dir status row made)
+              (remove-program-dir! (str made))
+              {:attempt attempt :program-dir (str made)})))
         (catch Object _
           (cleanup/after-failure! (:throwable &throw-context) remove!))))))
 

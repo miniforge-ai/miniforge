@@ -74,7 +74,8 @@ same name from another acquisition stays.
       `dir-trust/check-made-dir` checks the directory and each directory above its real path. When a user other
       than this one and root could change one of them, or the file system gives no POSIX owner and mode, the
       directory is deleted and the result is `:egress/gateway-program-dir-unsafe`, naming the directory with its
-      owner uid and mode. `:dir` is the real path.
+      owner uid and mode. A deletion that fails goes under the refusal's `:cleanup` and into its message, with the
+      attempt and the directory under `:release-record`. `:dir` is the real path.
    3. `release!`: finds the sidecar by its name and the ownership label together, reads the evidence lines from
       its stdout and removes it, both by its full id (`ps --no-trunc`), then removes each network through
       `network/remove-network!`. A runtime resolves an exact name before a short id, so a short id that is also
@@ -132,7 +133,8 @@ same name from another acquisition stays.
       naming it. The directory stays owner-only until every path in it has its mode, and its own is set last.
       Under a temp root writable by all without the sticky bit, and on a file system with no owner and mode to
       check, staging is refused with `:egress/gateway-program-dir-unsafe` before any file is written, and the
-      root holds nothing afterwards.
+      root holds nothing afterwards. When the refused directory's deletion throws, the refusal is returned, with
+      the failed deletion under `:cleanup` and in its message and the directory under `:release-record`.
    2. `start!` creates the network with the route metric and the label, then runs exactly the argv
       `sidecar-run-args` gives, delivers the secret on stdin once, and reads the ready line. No argv holds the
       token or the value. `release!` returns the evidence lines and leaves no sidecar, network or directory. The

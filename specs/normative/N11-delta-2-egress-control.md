@@ -628,7 +628,8 @@ the container's configuration, which `inspect` prints, so §2.2 item 2's env fil
    checks that directory and each directory above its real path, the file system's root included: each must be
    owned by uid 0 or the executor's own uid, and not writable by its group or others unless its sticky bit is set.
    Otherwise, or on a file system that gives no POSIX owner and mode, it deletes the directory and fails the
-   launch with `:egress/gateway-program-dir-unsafe`, before any network or container exists.
+   launch with `:egress/gateway-program-dir-unsafe`, before any network or container exists. A deletion that
+   fails is reported with that refusal, with the directory to remove.
 6. The sidecar runs with the capsule's hardening flags: `--cap-drop=ALL`, `--read-only`,
    `--security-opt=no-new-privileges`, a non-root user, and the registry's memory, CPU and process limits.
 7. Its complete mount set is the read-only root, the read-only program directory, and item 1's tmpfs. Nothing
@@ -1675,7 +1676,8 @@ sender's, apart from the controls' own. Source NAT can hide that sender's addres
 52. A program directory made under a temp root writable by all without the sticky bit fails the launch with
     `:egress/gateway-program-dir-unsafe`, and the root holds nothing afterwards. So does one on a file system
     that gives no POSIX owner and mode. With the sticky bit set on that root, the check passes. This host's
-    default temp root passes.
+    default temp root passes. When that directory's deletion fails, the launch still fails with the refusal,
+    which reports the failed deletion and names the directory.
 53. With another container that takes the sidecar's name once its `run` returns, the value reaches only the
     container that `run` started, and the delivery, the logs and the state reads name its full id. A `run`
     whose output is not one full container id fails the start.

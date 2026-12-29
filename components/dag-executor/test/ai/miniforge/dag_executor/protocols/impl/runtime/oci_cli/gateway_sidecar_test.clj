@@ -277,6 +277,24 @@
           (is (empty? (.list (.toFile root))))))
       (finally (Files/deleteIfExists root)))))
 
+(deftest ^{:stratum 1} test-a-refused-program-directory-that-cannot-be-deleted-keeps-the-refusal
+  (let [root   (Files/createTempDirectory "gateway-root-" (make-array FileAttribute 0))
+        delete session-files/delete-tree!]
+    (try
+      (let [r   (with-redefs [sidecar/temp-root          (constantly (str root))
+                              dir-trust/unix-view?       (constantly false)
+                              session-files/delete-tree! (fn [_] (throw (java.io.IOException. "FAKE cannot delete")))]
+                  (sidecar/stage-program! program-files {} attempt))
+            dir (get-in r [:error :data :release-record :program-dir])]
+        (testing "given a refused program directory whose deletion throws → the refusal is returned, not a throw"
+          (is (= :egress/gateway-program-dir-unsafe (get-in r [:error :code]))))
+        (testing "given the same refusal → the failed deletion and the record to release again ride on it"
+          (is (= :egress/gateway-release-failed (get-in r [:error :data :cleanup :code])))
+          (is (str/includes? (get-in r [:error :message]) "FAKE cannot delete"))
+          (is (= attempt (get-in r [:error :data :release-record :attempt])))
+          (is (sidecar/owned-dir? dir (sidecar/program-dir-prefix attempt)))))
+      (finally (delete (str root))))))
+
 (deftest ^{:stratum 1} test-the-ready-wait-bounds-each-read-and-ignores-a-late-ready-line
   (let [limits (atom [])
         now    (atom 0)
