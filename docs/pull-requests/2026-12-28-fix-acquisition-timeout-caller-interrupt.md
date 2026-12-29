@@ -38,6 +38,7 @@ on, and a result it returned was not handed to `abandon!`.
 | File | Change |
 |------|--------|
 | `runtime/oci_cli/acquisition.clj` | `with-acquisition-timeout` catches InterruptedException around its wait and runs the cancel or `abandon!` as that exception's cleanup (`cleanup/after-failure!`). The state holds `{::ok result}` once the body finishes, in place of `:finished`, and the deadline branch and the handler read the result from it. The docstring says what an interrupt does. |
+| `components/dag-executor/deps.edn` | Lists `ai.miniforge/resource-cleanup`, whose interface `acquisition.clj` now requires. `submodules.clj` already required it before this PR, so the missing entry predates it; the projects supplied the component. |
 | `acquisition_interrupt_integration_test.clj` (new, project test) | `test-an-interrupted-caller-cancels-the-body-and-hands-its-result-to-abandon` and its helpers `interrupted-caller` and `interrupted-as-the-body-returns`; `test-a-body-that-has-finished-is-not-waited-for-again` and its helper `held-after-finishing`. |
 
 ## Testing Plan
@@ -117,7 +118,7 @@ recorded, 53.
 
 ### Size
 
-The PR has 195 reportable lines. It had 125 before the review of
+The PR has 196 reportable lines. It had 125 before the review of
 bd15249de8. The test moved out of
 `oci-cli-test` in two commits, the project test added first and the
 component copy removed second, since one move counts both and comes to
