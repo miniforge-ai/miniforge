@@ -230,6 +230,7 @@
    :topology       (result/unwrap (topology/topology :standard capsule attempt :claude))
    :resolved       resolved
    :token          token
+   :lifetime-ms    725000
    :program-files  program-files
    :image-wait-ms  1000})
 
@@ -472,6 +473,8 @@
       (is (result/ok? r))
       (is (= {:attempt attempt :sidecar side :drain-ms gateway/default-drain-ms :networks [net] :capsule-attach [net]}
              (dissoc record :program-dir)))
+      (is (= 725000 (:lifetime-ms (edn/read-string (slurp (io/file program-dir gateway/config-name)))))
+          "the staged config holds the launch's lifetime")
       (let [[create run deliver logs state & more] @(:calls rt)]
         (is (= ["network" "create" "--opt" "isolate=strict" "--opt" "metric=200"] (take 6 create)))
         (is (= ["--label" (str "ai.miniforge.launch-attempt=" attempt) net] (take-last 3 create)))

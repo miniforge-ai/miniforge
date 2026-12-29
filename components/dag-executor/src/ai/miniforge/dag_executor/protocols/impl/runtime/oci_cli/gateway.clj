@@ -33,6 +33,7 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container
     :refer [attempt-label build-resource-args build-security-args]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.env :refer [normalize-env]]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process :refer [default-release-timeout-ms]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.registry :as registry]
    [ai.miniforge.dag-executor.result :as result]
    [ai.miniforge.model-gateway.interface :as model-gateway]
@@ -326,14 +327,27 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
+(defn ^{:stratum 2} lifetime-ms
+  "The lifetime of the sidecar of `resolved` for a capsule whose time limit
+   is `time-limit-ms` (§5.8.9): that limit, plus `drain-ms`, plus the
+   release's bound on a stop or remove (`default-release-timeout-ms`). A
+   sum past Long/MAX_VALUE, from any of the three, is Long/MAX_VALUE,
+   never a wrapped value or a throw. Nil when `time-limit-ms` is not an
+   integer."
+  [resolved time-limit-ms]
+  (when (int? time-limit-ms)
+    (long (min Long/MAX_VALUE (+' time-limit-ms (drain-ms resolved) default-release-timeout-ms)))))
+
 (defn ^{:stratum 2} gateway-config
   "The non-secret configuration the gateway reads from its mounted file.
-   Its `:drain-ms` is `drain-ms`'s, and its `:secret-wait-ms` the
-   declaration's (§5.8.1), else `default-secret-wait-ms`."
-  [{:keys [declaration upstream] :as resolved}]
+   Its `:drain-ms` is `drain-ms`'s, its `:lifetime-ms` the given one
+   (`lifetime-ms`), and its `:secret-wait-ms` the declaration's (§5.8.1),
+   else `default-secret-wait-ms`."
+  [{:keys [declaration upstream] :as resolved} lifetime-ms]
   {:declaration    declaration
    :upstream       upstream
    :drain-ms       (drain-ms resolved)
+   :lifetime-ms    lifetime-ms
    :port           port
    :max-body       max-body
    :max-event      max-event

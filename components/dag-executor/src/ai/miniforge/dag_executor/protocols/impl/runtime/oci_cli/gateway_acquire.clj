@@ -312,9 +312,12 @@
    keyword, an agent backend (`launch/agent-backend`) other than it, whose
    CLI would read a credential the gateway does not serve, an executor that
    keeps no gateway records, the profile's capabilities, its topology
-   (`:none` and `:full` refused), then `resolve-gateway`'s. `process-env`
-   is miniforge's own env."
-  [descriptor gateways container-name attempt env-config process-env]
+   (`:none` and `:full` refused), `resolve-gateway`'s, then the sidecar's
+   lifetime: `:egress/gateway-unbounded` for a launch with no time limit
+   (`launch/with-launch-time-limit`, read at `now-ms`) or one that gives
+   no positive lifetime (`gateway/lifetime-ms`). Otherwise `l` holds that
+   lifetime under :lifetime-ms. `process-env` is miniforge's own env."
+  [descriptor gateways container-name attempt env-config process-env now-ms]
   (if (contains? env-config :model-gateway/backend)
     (let [backend  (:model-gateway/backend env-config)
           profile  (topology/launch-profile env-config)
@@ -338,8 +341,21 @@
           caps     (delay (topology/check-capabilities descriptor profile))
           topo     (delay (topology/topology profile container-name attempt backend))
           resolved (delay (gateway/resolve-gateway backend (get-in llm/backends [backend :gateway])
-                                                   (llm/backend-credential-env backend) env-config process-env))]
-      (or (some #(let [r @%] (when-not (result/ok? r) r)) [named matched store caps topo resolved])
+                                                   (llm/backend-credential-env backend) env-config process-env))
+          bounded  (delay (let [limit    (:time-limit-ms (launch/with-launch-time-limit env-config now-ms))
+                                lifetime (gateway/lifetime-ms (:data @resolved) limit)]
+                            (cond
+                              (nil? limit)
+                              (result/err :egress/gateway-unbounded (messages/t :gateway/unbounded {:backend backend})
+                                          {:backend backend})
+
+                              (not (pos-int? lifetime))
+                              (result/err :egress/gateway-unbounded
+                                          (messages/t :gateway/lifetime-invalid {:backend backend :limit limit})
+                                          {:backend backend :time-limit-ms limit})
+
+                              :else (result/ok lifetime))))]
+      (or (some #(let [r @%] (when-not (result/ok? r) r)) [named matched store caps topo resolved bounded])
           (let [token   (gateway/new-token)
                 sidecar (gateway/sidecar-name-for container-name)]
             (result/ok {:env-config (gateway-env-config (assoc env-config :agent-backend @agent)
@@ -350,5 +366,6 @@
                                      :topology       (:data @topo)
                                      :resolved       (:data @resolved)
                                      :token          token
+                                     :lifetime-ms    (:data @bounded)
                                      :program-files  model-gateway/program-files}}))))
     (result/ok {:env-config env-config})))

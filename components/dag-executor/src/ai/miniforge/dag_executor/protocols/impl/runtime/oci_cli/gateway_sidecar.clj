@@ -428,6 +428,7 @@
    holds the :attempt (the ownership id), the capsule's :container-name,
    the :topology (`gateway-topology/topology`'s data), the :resolved
    gateway (`gateway/resolve-gateway`'s data), the run's :token, the
+   sidecar's :lifetime-ms (`gateway/lifetime-ms`) for its config, the
    gateway's :program-files, and :image-wait-ms, the longest the image
    build may hold the acquisition (`gateway-image/ensure-image!`); a build
    it starts runs at most the resolved gateway's :build-timeout-ms. The
@@ -449,11 +450,12 @@
    (`attaching-on-throw`).
    `release!` runs out of reach of an interrupt, so a step the interrupt
    ended, which leaves the flag set, is still removed."
-  [descriptor {:keys [attempt container-name topology resolved token program-files image-wait-ms] :as launch}]
+  [descriptor {:keys [attempt container-name topology resolved token lifetime-ms program-files image-wait-ms]
+               :as   launch}]
   (let [sidecar (gateway/sidecar-name-for container-name)
         image   (gateway-image/ensure-image! descriptor image-wait-ms (:build-timeout-ms resolved))
         id      (get-in image [:data :image])
-        staged  (when id (stage-program! program-files (gateway/gateway-config resolved) attempt))
+        staged  (when id (stage-program! program-files (gateway/gateway-config resolved lifetime-ms) attempt))
         dir     (get-in staged [:data :dir])
         record  {:attempt     attempt
                  :sidecar     sidecar

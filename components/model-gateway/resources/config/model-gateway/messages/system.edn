@@ -11,6 +11,9 @@
   :drain-ms-invalid
   "The model gateway's configuration has no whole-number :drain-ms from 1 to {max}, so it did not start."
 
+  :lifetime-ms-invalid
+  "The model gateway's configuration has no positive whole-number :lifetime-ms, so it did not start."
+
   :listener-error
   "The model gateway's listener failed on a request with {class}; the request is not logged."
 

@@ -27,9 +27,12 @@
    deletes it before it listens, then prints its ready line. On the
    runtime's stop signal it stops accepting, waits up to the config's
    `:drain-ms` for requests in flight, and prints its drained line with the
-   request count (§5.8.10). A config without a `:drain-ms` from 1 to
-   `limits/max-drain-ms` does not start. Every line it prints is an EDN
-   map; none holds the token or the value."
+   request count (§5.8.10). Once its config's `:lifetime-ms` has passed
+   since its ready line, it prints its lifetime line and stops in the same
+   way (§5.8.9). A config without a `:drain-ms` from 1 to
+   `limits/max-drain-ms`, or without a positive `:lifetime-ms`, does not
+   start. Every line it prints is an EDN map; none holds the token or the
+   value."
   (:require
    [ai.miniforge.model-gateway.http.server :as server]
    [ai.miniforge.model-gateway.limits :as limits]
@@ -52,11 +55,30 @@
 (defn ^{:stratum 0} config-problem
   "Why the gateway cannot start with `config`, or nil: `:drain-ms-invalid`
    unless its `:drain-ms`, which the executor sets from the backend's
-   declaration, is an integer from 1 to `limits/max-drain-ms`. The gateway
-   has no drain time of its own."
+   declaration, is an integer from 1 to `limits/max-drain-ms`, then
+   `:lifetime-ms-invalid` unless its `:lifetime-ms`, which the executor
+   sets from the run's time limit, is a positive integer. The gateway has
+   no drain time or lifetime of its own."
   [config]
   (let [drain (:drain-ms config)]
-    (when-not (and (pos-int? drain) (<= drain limits/max-drain-ms)) :drain-ms-invalid)))
+    (cond
+      (not (and (pos-int? drain) (<= drain limits/max-drain-ms))) :drain-ms-invalid
+      (not (pos-int? (:lifetime-ms config)))                      :lifetime-ms-invalid)))
+
+(defn ^{:stratum 0} end-lifetime!
+  "Ends the gateway once its lifetime has passed (N11-delta-2 §5.8.9):
+   marks `stopping`, prints the lifetime line, then calls `exit!` with 0,
+   whose shutdown hook drains as the stop signal's does. Does neither when
+   `stopping` already holds true, as a stop signal that came first sets it,
+   so the drained line stays the last. It holds `stopping`'s lock while it
+   prints, and the hook takes that lock to set it."
+  [stopping log! exit!]
+  (when (locking stopping
+          (when-not @stopping
+            (reset! stopping true)
+            (log! {:model-gateway/lifetime-ended true})
+            true))
+    (exit! 0)))
 
 (defn ^{:stratum 0} await-secret!
   "Waits up to `wait-ms` for the secret file at `path`, reads it and
@@ -130,12 +152,21 @@
       (do (binding [*out* *err*]
             (println (messages/system problem {:min redact/min-value-bytes :max limits/max-drain-ms})))
           (System/exit 1))
-      (let [tally (atom {:started 0 :written 0})
-            stop  (server/start! ctx log! tally config (get secret :bind "0.0.0.0"))]
-        ;; The runtime's stop signal (SIGTERM) runs this hook: no new
-        ;; connection is accepted, and the drained line closes the
-        ;; evidence release reads (N11-delta-2 §5.8.10).
+      (let [tally    (atom {:started 0 :written 0})
+            stopping (atom false)
+            stop     (server/start! ctx log! tally config (get secret :bind "0.0.0.0"))]
+        ;; The runtime's stop signal (SIGTERM) and the lifetime's exit run
+        ;; this hook: no new connection is accepted, and the drained line
+        ;; closes the evidence release reads (N11-delta-2 §5.8.10).
         (.addShutdownHook (Runtime/getRuntime)
-                          (Thread. ^Runnable (fn [] (stop) (server/drain! tally log! (:drain-ms config)))))
+                          (Thread. ^Runnable (fn []
+                                               (locking stopping (reset! stopping true))
+                                               (stop)
+                                               (server/drain! tally log! (:drain-ms config)))))
         (log! {:model-gateway/ready true :port (:port config)})
+        (doto (Thread. ^Runnable (fn []
+                                   (Thread/sleep (long (:lifetime-ms config)))
+                                   (end-lifetime! stopping log! #(System/exit %))))
+          (.setDaemon true)
+          (.start))
         @(promise)))))

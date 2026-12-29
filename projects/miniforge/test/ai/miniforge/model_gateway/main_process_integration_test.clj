@@ -19,9 +19,10 @@
   "Runs the gateway program as its sidecar does, `bb -cp <program dir> -m
    ai.miniforge.model-gateway.main <config.edn>` over the files
    `program-files` lists, and stops it as the runtime does, with SIGTERM,
-   while a request is in flight. Only this test runs `-main` and its
-   shutdown hook. It starts a babashka process and takes about 200 ms, so it
-   runs with the project's tests (`bb test:integration`)."
+   while a request is in flight, or lets its lifetime end it. Only these
+   tests run `-main` and its shutdown hook. Each starts a babashka process
+   and takes 70 to 400 ms, so they run with the project's tests
+   (`bb test:integration`)."
   (:require
    [ai.miniforge.model-gateway.interface :as gateway]
    [ai.miniforge.model-gateway.request-test :as fixture]
@@ -98,6 +99,22 @@
   (doseq [child (reverse (file-seq f))]
     (.delete ^File child)))
 
+(defn- ^{:stratum 0} gateway-config
+  "The gateway's config for a gateway on `port` that relays to `upstream`,
+   reads its secret from `secret` and ends after `lifetime-ms`."
+  [^File secret upstream port lifetime-ms]
+  {:declaration         (assoc fixture/declaration :stream-interrupted
+                               {:event "error" :data {:type "error" :error {:type "api_error"}}})
+   :upstream            upstream
+   :port                port
+   :max-body            4096
+   :max-event           4096
+   :drain-ms            5000
+   :lifetime-ms         lifetime-ms
+   :response-timeout-ms 60000
+   :secret-file         (str secret)
+   :secret-wait-ms      10000})
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} test-sigterm-writes-the-in-flight-request-line-before-the-drained-line
@@ -109,16 +126,8 @@
           config   (io/file dir "config.edn")
           err      (io/file dir "stderr.log")]
       (spit secret (pr-str {:token fixture/token :value value :bind "127.0.0.1"}))
-      (spit config (pr-str {:declaration         (assoc fixture/declaration :stream-interrupted
-                                                        {:event "error" :data {:type "error" :error {:type "api_error"}}})
-                            :upstream            (str "http://127.0.0.1:" (.getLocalPort ^ServerSocket (:server upstream)))
-                            :port                port
-                            :max-body            4096
-                            :max-event           4096
-                            :drain-ms            5000
-                            :response-timeout-ms 60000
-                            :secret-file         (str secret)
-                            :secret-wait-ms      10000}))
+      (spit config (pr-str (gateway-config secret (str "http://127.0.0.1:" (.getLocalPort ^ServerSocket (:server upstream)))
+                                           port 600000)))
       (let [{:keys [^Process process lines ready reader]} (start-gateway! (program-dir! (io/file dir "program"))
                                                                           config err)]
         (try
@@ -143,4 +152,28 @@
             (.destroyForcibly process)
             (.close ^ServerSocket (:server upstream))
             (some-> ^java.net.Socket @(:held upstream) (.close))
+            (delete-tree! dir)))))))
+
+(deftest ^{:stratum 1} test-the-lifetime-ends-the-gateway-with-the-drained-line-last
+  (testing "given a running gateway whose lifetime is 300 ms → it exits 0 by itself, and its lifetime line comes just before the drained line that ends its output"
+    (let [dir    (temp-dir)
+          port   (free-port)
+          secret (io/file dir "secret.edn")
+          config (io/file dir "config.edn")
+          err    (io/file dir "stderr.log")]
+      (spit secret (pr-str {:token fixture/token :value value :bind "127.0.0.1"}))
+      (spit config (pr-str (gateway-config secret "http://127.0.0.1:9" port 300)))
+      (let [{:keys [^Process process lines ready reader]} (start-gateway! (program-dir! (io/file dir "program"))
+                                                                          config err)]
+        (try
+          (is (deref ready 30000 false) (slurp err))
+          (is (.waitFor process 20 TimeUnit/SECONDS) "the gateway exited by itself")
+          (is (= 0 (.exitValue process)))
+          (deref reader 10000 nil)
+          (is (= [{:model-gateway/ready true :port port}
+                  {:model-gateway/lifetime-ended true}
+                  {:model-gateway/drained true :model-gateway/requests 0}]
+                 @lines))
+          (finally
+            (.destroyForcibly process)
             (delete-tree! dir)))))))

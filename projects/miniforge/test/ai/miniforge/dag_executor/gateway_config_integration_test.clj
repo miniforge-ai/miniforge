@@ -39,11 +39,13 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} config-from
-  "The gateway's config for a `:claude` launch with `declaration`, as the
+  "The gateway's config for a `:claude` launch with `declaration` and a
+   capsule time limit of `limit-ms`, 10 minutes when not given, as the
    gateway reads it back from the EDN text of its config file."
-  [declaration]
-  (let [resolved (gateway/resolve-gateway :claude declaration names {} {"ANTHROPIC_API_KEY" fake-value})]
-    (edn/read-string (pr-str (gateway/gateway-config (:data resolved))))))
+  ([declaration] (config-from declaration 600000))
+  ([declaration limit-ms]
+   (let [resolved (:data (gateway/resolve-gateway :claude declaration names {} {"ANTHROPIC_API_KEY" fake-value}))]
+     (edn/read-string (pr-str (gateway/gateway-config resolved (gateway/lifetime-ms resolved limit-ms)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -58,4 +60,8 @@
     (testing "given the packaged declaration without :drain-ms → the config holds the fallback and passes the check"
       (let [config (config-from (dissoc packaged :drain-ms))]
         (is (= gateway/default-drain-ms (:drain-ms config)))
+        (is (nil? (main/config-problem config)))))
+    (testing "given the longest task timeout's limit → the config's lifetime passes the check"
+      (let [config (config-from packaged (* (quot Long/MAX_VALUE 1000) 1000))]
+        (is (= Long/MAX_VALUE (:lifetime-ms config)))
         (is (nil? (main/config-problem config)))))))
