@@ -18,7 +18,7 @@ checks that no user but this one and root can change the program directory or an
 
 ### Size
 
-This PR is 1018 reportable lines against #3342, 418 over the 600-line budget. 563 of them are tests. The
+This PR is 1149 reportable lines against #3342, 549 over the 600-line budget. 648 of them are tests. The
 excess comes from review fixes to `start!` and `release!` and from their record:
 
 1. Rollback on a throw or an interrupt, and release out of reach of an interrupt.
@@ -30,6 +30,8 @@ excess comes from review fixes to `start!` and `release!` and from their record:
 5. The sidecar named by its full id, and the program directory opened last, 43 lines with their tests.
 6. The state read after the ready line, 97 lines, and the program directory's check, 230 lines, each with its
    tests.
+7. The image build's ceiling passed through, the delivery and the ready wait naming the sidecar by the id its
+   `run` printed, and a staging refusal kept when its directory cannot be deleted, 131 lines with their tests.
 
 `start!`'s rollback is `release!`, so the two cannot land in separate PRs.
 
@@ -178,7 +180,7 @@ same name from another acquisition stays.
    without the sticky bit, and a process running as root. A directory made under this host's java.io.tmpdir is
    trusted, with its real path. Under a parent writable by all, the check names that parent, and passes once the
    parent's sticky bit is set.
-3. `network-test`: the options follow the keys, in order. 33 tests, 276 assertions with `gateway-sidecar-test` and
+3. `network-test`: the options follow the keys, in order. 37 tests, 303 assertions with `gateway-sidecar-test` and
    `dir-trust-test`, on the JVM. These mutants each failed the tests: no rollback on a throw, `release!` within
    reach of an interrupt, a failed release after a throw dropped, a directory failure thrown or dropped, a failed
    release without the evidence,
@@ -190,8 +192,10 @@ same name from another acquisition stays.
    the ready wait on the JVM's clock, `ps` without `--no-trunc`, the program directory's modes set from the
    root down, a ready line accepted without the state read after it, one accepted on a failed state read, the
    program directory filled without its check, a refused directory left on disk, the check run on the made path
-   instead of its real one, a check that ignores the sticky bit, the owner or group write, and a file system
-   without POSIX attributes treated as trusted.
+   instead of its real one, a check that ignores the sticky bit, the owner or group write, a file system
+   without POSIX attributes treated as trusted, a fixed build ceiling in place of the resolved one, the secret
+   delivered to the sidecar's name, the ready wait reading by name, the steps given the name, a `run` whose output
+   is not checked, a staging refusal's delete through the old path, and its failed delete dropped.
 4. By hand on Podman 5.8.3, with the program files of #3330 and the declaration of #3311, a fake key, and the
    upstream set by the §5.2 override to a local TLS stub. The stub ran in a container on the gateway network,
    from the gateway image's JDK, with a test certificate the sidecar's bb was told to trust. For this run only,
