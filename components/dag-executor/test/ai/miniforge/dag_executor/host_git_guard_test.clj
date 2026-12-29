@@ -27,6 +27,7 @@
    [ai.miniforge.dag-executor.host-git-fixtures :as fixtures]
    [ai.miniforge.dag-executor.host-git-guard :as sut]
    [ai.miniforge.dag-executor.result :as result]
+   [clojure.java.shell :as shell]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]])
   (:import
@@ -58,6 +59,24 @@
    report than a throw from inside a fixture."
   [dir]
   (result/unwrap-or (sut/snapshot dir) nil))
+
+(def ^{:stratum 0 :private true} old-custom-transfer-config
+  "Custom transfer paths that git-lfs before 3.8.1 reads: one in another
+   section, one with a three-byte character where its matcher has a `.`,
+   one with `ſ` and text after `path`, and one whose subsection holds the
+   words in capitals, which git keeps as written."
+  (str "\n[x \"lfs.customtransfer.n\"]\n\tpath = /bin/a\n"
+       "[x \"lfs\u20accustomtransfer.n\"]\n\tpath = /bin/b\n"
+       "[lfs \"cu\u017Ftomtransfer.n\"]\n\tpathx = /bin/c\n"
+       "[a \"LFSxcustomtransferxnxPATH\"]\n\tb = 1\n"))
+
+(defn- ^{:stratum 0} command-keys-in-locale
+  "The keys of `dir`'s own config that git reads with the guard's
+   command-config pattern, run with LC_ALL set to `locale`."
+  [dir locale]
+  (let [r (shell/sh "git" "-C" (str dir) "config" "--local" "--null" "--get-regexp" sut/command-config-pattern
+                    :env (assoc (into {} (System/getenv)) "LC_ALL" locale))]
+    (set (keep #(first (str/split-lines %)) (str/split (:out r) #"\u0000")))))
 
 (deftest ^{:stratum 0} snapshot-of-a-non-repository-is-an-error-not-an-empty-snapshot-test
   (testing "given a path that is not a git repo → result/err, so the guard fails closed"
@@ -350,3 +369,15 @@
           (is (= sut/valueless-entry (last (:after pager)))
               "the local entry is kept as its own value, after any global ones"))
         (finally (fixtures/delete-tree! host))))))
+
+(deftest ^{:stratum 1} test-git-reads-old-custom-transfer-keys-in-either-locale
+  (let [repo (fixtures/temp-dir!)]
+    (try
+      (fixtures/git! repo "init" "--quiet")
+      (spit (File. (str repo) ".git/config") old-custom-transfer-config :append true)
+      (doseq [locale ["C" "en_US.UTF-8"]]
+        (testing (str "given the four keys read with LC_ALL=" locale " → git returns each with the joined pattern")
+          (is (= #{"x.lfs.customtransfer.n.path" "x.lfs\u20accustomtransfer.n.path" "lfs.cu\u017Ftomtransfer.n.pathx"
+                   "a.LFSxcustomtransferxnxPATH.b"}
+                 (command-keys-in-locale repo locale)))))
+      (finally (fixtures/delete-tree! repo)))))
