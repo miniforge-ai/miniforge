@@ -1707,11 +1707,12 @@ PR. Paths are under `components/dag-executor/src/ai/miniforge/dag_executor/` unl
   agent backend other than the gateway's (`launch/agent-backend`, which `build-launch-plan` reads too), or gives
   the env-config the gate checks, with a new token. The sidecar starts before the capsule, and the capsule, by the
   id its create returned, joins the networks its own launch's record names before bootstrap (`attach!`,
-  `connect!`). A failure after the start, or a release, removes the capsule, then the sidecar, whether or not the
-  capsule's removal succeeded. A failed acquire then deletes its session directory once the capsule is gone, and
-  keeps a failed sidecar release under `[:error :data :model-gateway]`; a release whose sidecar release fails
-  keeps the capsule's own release under `:capsule`. A start whose own removal fails keeps the record it left under
-  the capsule's name, unless another record holds that name, so a release can try again. A start that fails,
+  `connect!`). A failure after the start, or a release, removes the capsule, then the sidecar, whether the capsule's
+  removal succeeds, fails or throws. A failed acquire then deletes its session directory once the capsule is gone,
+  and keeps a failed sidecar release under `[:error :data :model-gateway]`; a release whose sidecar release fails
+  keeps the capsule's own release under `:capsule`. A start whose own removal fails keeps the record it left, a
+  thrown start's from anywhere in the throw's suppressed tree (`throwables/suppressed-tree`), under the capsule's
+  name, unless another record holds that name, so a release can try again. A start that fails,
   returned or thrown, lists no capsule: it releases its own gateway once, a kept record included, and deletes its
   session directory. A throw in an acquire or its rollback keeps the gateway's release and any failure it
   replaced under the `:acquire-failed` error's `:outcomes` (`oci_cli/acquisition.clj`). `oci_cli/gateway.clj`

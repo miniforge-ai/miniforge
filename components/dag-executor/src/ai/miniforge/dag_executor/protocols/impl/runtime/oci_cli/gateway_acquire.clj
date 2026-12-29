@@ -172,47 +172,48 @@
    `{:env-config e :launch l}`, `e` the env-config the security gate
    checks (`gateway-env-config`), which names the agent backend prepare
    checked under :agent-backend, and `l` what `start!` takes, with a new
-   token; or the first refusal: a value that is not a backend's keyword,
-   an agent backend (`launch/agent-backend`) other than it, whose CLI would
-   read a credential the gateway does not serve, an executor that keeps no
-   gateway records,
-   `resolve-gateway`'s, the profile's capabilities, then its topology.
-   `process-env` is miniforge's own env."
+   token; or the first refusal, each check run only once those before it
+   pass, in §5.8.9 step 1's order: a value that is not a backend's
+   keyword, an agent backend (`launch/agent-backend`) other than it, whose
+   CLI would read a credential the gateway does not serve, an executor that
+   keeps no gateway records, the profile's capabilities, its topology
+   (`:none` and `:full` refused), then `resolve-gateway`'s. `process-env`
+   is miniforge's own env."
   [descriptor gateways container-name attempt env-config process-env]
   (if (contains? env-config :model-gateway/backend)
     (let [backend  (:model-gateway/backend env-config)
           profile  (topology/launch-profile env-config)
-          named    (if (keyword? backend)
-                     (result/ok nil)
-                     (result/err :egress/credential-not-substitutable
-                                 (messages/t :gateway/backend-unnamed {:type (backend-label backend)})
-                                 {:backend-type (backend-label backend)}))
-          agent    (when (keyword? backend) (launch/agent-backend env-config))
-          matched  (if (or (not (keyword? backend)) (= backend agent))
-                     (result/ok nil)
-                     (result/err :egress/credential-not-substitutable
-                                 (messages/t :gateway/backend-mismatch
-                                             {:backend backend :agent (backend-label agent)})
-                                 {:backend backend :agent-backend (backend-label agent)}))
-          store    (if gateways
-                     (result/ok nil)
-                     (result/err :egress/gateway-unrecorded
-                                 (messages/t :gateway/unrecorded {:backend backend})
-                                 {:backend backend}))
-          resolved (gateway/resolve-gateway backend (get-in llm/backends [backend :gateway])
-                                            (llm/backend-credential-env backend) env-config process-env)
-          caps     (topology/check-capabilities descriptor profile)
-          topo     (topology/topology profile container-name attempt backend)]
-      (or (first (remove result/ok? [named matched store resolved caps topo]))
+          named    (delay (if (keyword? backend)
+                            (result/ok nil)
+                            (result/err :egress/credential-not-substitutable
+                                        (messages/t :gateway/backend-unnamed {:type (backend-label backend)})
+                                        {:backend-type (backend-label backend)})))
+          agent    (delay (launch/agent-backend env-config))
+          matched  (delay (if (= backend @agent)
+                            (result/ok nil)
+                            (result/err :egress/credential-not-substitutable
+                                        (messages/t :gateway/backend-mismatch
+                                                    {:backend backend :agent (backend-label @agent)})
+                                        {:backend backend :agent-backend (backend-label @agent)})))
+          store    (delay (if gateways
+                            (result/ok nil)
+                            (result/err :egress/gateway-unrecorded
+                                        (messages/t :gateway/unrecorded {:backend backend})
+                                        {:backend backend})))
+          caps     (delay (topology/check-capabilities descriptor profile))
+          topo     (delay (topology/topology profile container-name attempt backend))
+          resolved (delay (gateway/resolve-gateway backend (get-in llm/backends [backend :gateway])
+                                                   (llm/backend-credential-env backend) env-config process-env))]
+      (or (some #(let [r @%] (when-not (result/ok? r) r)) [named matched store caps topo resolved])
           (let [token   (gateway/new-token)
                 sidecar (gateway/sidecar-name-for container-name)]
-            (result/ok {:env-config (gateway-env-config (assoc env-config :agent-backend agent)
-                                                        {:resolved (:data resolved) :sidecar sidecar :token token}
+            (result/ok {:env-config (gateway-env-config (assoc env-config :agent-backend @agent)
+                                                        {:resolved (:data @resolved) :sidecar sidecar :token token}
                                                         process-env)
                         :launch     {:attempt        attempt
                                      :container-name container-name
-                                     :topology       (:data topo)
-                                     :resolved       (:data resolved)
+                                     :topology       (:data @topo)
+                                     :resolved       (:data @resolved)
                                      :token          token
                                      :program-files  model-gateway/program-files}}))))
     (result/ok {:env-config env-config})))

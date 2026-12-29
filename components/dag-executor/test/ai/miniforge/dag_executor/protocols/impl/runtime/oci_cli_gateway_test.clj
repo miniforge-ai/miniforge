@@ -332,14 +332,21 @@
 
 (deftest ^{:stratum 2} test-an-acquire-abandoned-at-its-deadline-releases-the-gateway
   (let [late     (promise)
-        released (promise)]
+        started  (promise)
+        released (promise)
+        cancel   future-cancel]
     (with-fake-runtime {#'oci-ctr/create-container (fn [& _]
+                                                     (deliver started true)
                                                      ;; Past the deadline, whose interrupt it ignores.
                                                      (while (not (realized? late)) (Thread/onSpinWait))
                                                      (result/ok {:container-id "id"}))
                         #'sidecar/release!         (fn [_ record]
                                                      (deliver released record)
-                                                     (result/ok {:released? true}))}
+                                                     (result/ok {:released? true}))
+                        ;; The deadline can fire before the body reaches create, so the cancel waits for
+                        ;; create to start, as `cancel-once-started` in oci_cli_test.clj does. It stands in
+                        ;; for the `future-cancel` that `with-acquisition-timeout` calls and must change with it.
+                        #'future-cancel            (fn [f] (deref started 2000 nil) (cancel f))}
       (fn [calls]
         (let [ex (executor)]
           (testing "given a create that finishes ok after the deadline → a timeout; the capsule, then its gateway, released"

@@ -22,6 +22,7 @@
   (:require
    [ai.miniforge.config.interface :as config]
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway :as gateway]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-acquire :as sut]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-fixtures :as fx]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-sidecar :as sidecar]
@@ -157,6 +158,9 @@
     (is (= :egress/capability-missing (fx/code (prepare (atom {}) (assoc fx/governed :network-profile :restricted) {}))))
     (is (= :egress/gateway-needs-network (fx/code (prepare (atom {}) (assoc fx/governed :network-profile :none) {}))))
     (is (= :egress/profile-forbidden (fx/code (prepare (atom {}) (assoc fx/governed :network-profile :full) {})))))
+  (testing "given :none and no credential → the profile's refusal, before the credential's (§5.8.9 step 1)"
+    (is (= :egress/gateway-needs-network
+           (fx/code (prepare (atom {}) (-> fx/governed (assoc :network-profile :none) (dissoc :env)) {})))))
   (testing "given a refused launch → its refusal carries no credential value"
     (is (not (fx/holds-value? (prepare (atom {}) (assoc fx/governed :network-profile :none) {}))))))
 
@@ -167,6 +171,10 @@
       (is (= {:backend :claude :agent-backend :codex} (get-in mismatched [:error :data])))
       (is (every? #(str/includes? (get-in mismatched [:error :message]) %) [":claude" ":codex"]))
       (is (not (fx/holds-value? mismatched)))))
+  (with-redefs [gateway/resolve-gateway (fn [& _] (throw (ex-info "the credential was resolved" {})))]
+    (testing "given a mismatch and a credential that cannot be resolved → the mismatch, the credential never resolved"
+      (is (= {:backend :claude :agent-backend :codex}
+             (get-in (prepare (atom {}) (assoc fx/governed :agent-backend :codex) {}) [:error :data])))))
   (doseq [[configured ok?] [[:codex false] [:claude true]]]
     (with-redefs [config/load-merged-config (constantly {:llm {:backend configured}})]
       (testing (str "given no :agent-backend and a configured " configured " → the configured backend decides")
