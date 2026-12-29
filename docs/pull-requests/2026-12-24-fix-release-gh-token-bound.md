@@ -146,6 +146,9 @@ anomaly. This PR handles both first, so neither ever reaches a header.
 | `config/profile.clj` (review of 5fa4d0505d) | `read-first-line` reads on past the first LF to the end of gh's output and returns whether anything followed; `output-token` gives no token when something did. |
 | `release-executor/messages/en-US.edn` (review of 5fa4d0505d) | New `:pr/recorded-other-base`, `:pr/recorded-base-unread` and `:pr/push-url-encoded`. |
 | `recorded_pr_base_test.clj` (new), `fake_remote.clj`, `gh_repository_pin_test.clj`, `pr_lookup_test.clj`, `profile_test.clj`, `git_test.clj`, `sandbox_test.clj`, `core_sandbox_test.clj`, `core_pipeline_test.clj`, `push_token_check_test.clj` (review of 5fa4d0505d) | A recorded PR's base on the host and in the sandbox; the fake remote records each PR's base and answers the read; `%` push URLs; the submodule flag at each push site. |
+| `release_executor/pipeline.clj` (review of 53ee4d4228) | `step-create-pr`'s `elsewhere` check runs in the sandbox as on the host, and fails a release with no `:pr-repository` as `:pr-repository-unknown`. |
+| `release-executor/messages/en-US.edn` (review of 53ee4d4228) | New `:pr/recorded-repository-unknown`; `:pr/recorded-elsewhere` names the repository as origin's. |
+| `gh_repository_pin_test.clj`, `recorded_pr_base_test.clj` (review of 53ee4d4228) | Sandbox records in another github.com repository, on another host and with no repository, each with no gh call; the sandbox rows of the base check carry origin's repository. |
 | `push_submodules_integration_test.clj`, `gh_token_open_pipe_test.clj` (new, project tests) | Real pushes with `push.recurseSubmodules` set to `only` and `on-demand`; a gh that leaves a child printing after the token, or holding its stdout. Both run processes for longer than a brick test may take. |
 | `git_test.clj` (third) | The push tests' `run-bounded` stubs answer the check's reads: `force-push-injects-token-test` with a github.com origin, the retry and retry-scope tests by origin, and the interrupt test counts the pushes and the create among its calls. The retry test checks that the first push carries the token. |
 
@@ -177,9 +180,11 @@ the token, and gh in the sandbox with it, no longer read an inherited
 `GH_REPO`.
 
 A sandbox release with a `:target-repository` fails before gh runs, as
-`:pr-repository-unpinned`. On the host, a release whose earlier
-attempt recorded a PR in another repository fails, as
-`:pr-repository-differs`, where it reused that PR before.
+`:pr-repository-unpinned`. On the host and in the sandbox, a release
+whose earlier attempt recorded a PR outside origin's repository fails,
+as `:pr-repository-differs`, where it reused that PR before, and one
+with no origin repository to check the record against fails as
+`:pr-repository-unknown`. gh is not asked about such a PR.
 
 A release looks its PR up among the PRs into its base only, so a
 release stacked on a parent branch opens its own PR there instead of
@@ -481,6 +486,14 @@ Copilot's review of 5fa4d0505d:
    inside its deadline, and gives no token when anything follows the
    first line.
 
+Copilot's review of 53ee4d4228:
+
+1. Thread 5083158226: in the sandbox too, a PR an earlier attempt
+   recorded is checked against `:pr-repository`, origin's repository,
+   before gh reads its base. One outside it, by host, owner or name,
+   fails the release as `:pr-repository-differs`, and a release with no
+   `:pr-repository` fails as `:pr-repository-unknown`.
+
 ### Merge with main
 
 The merge of main 4cd53933f7 took in #3449 and #3519, which look a PR
@@ -509,7 +522,7 @@ catalog's `:target-repository`, the `--hostname` argument and the
 
 ### Size
 
-`bb pr-budget` counts 2541 reportable lines against main 46ffd07f0e,
+`bb pr-budget` counts 2573 reportable lines against main 46ffd07f0e,
 over its 600 line limit. The PR counted 529 before the reviews of
 50d28a1ed9 and e5dee03706, 890 before the review of 3f45be3abd, 1518
 before the merge with main 4cd53933f7, and 1757 before the review of
@@ -532,9 +545,10 @@ source, 4 in the configuration docs and 189 in tests, 30 of them in
 `sandbox_test.clj`, where `bb lint:stratum-files` moves
 `find-pr-bounds-its-read-of-origin-test` to stratum 0 and each moved
 line counts once removed and once added. The review of 5fa4d0505d adds
-262: 112 in source and 150 in tests.
+262: 112 in source and 150 in tests. The review of 53ee4d4228 adds 32,
+most of them tests.
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 1770 lines fix review findings in this PR's change; 230 come from merges with main.
+MINIFORGE_PR_BUDGET_OVERRIDE: 1802 lines fix review findings in this PR's change; 230 come from merges with main.
 
 ## Testing Plan
 
@@ -760,7 +774,7 @@ Run with a temporary `MINIFORGE_HOME`:
     (new); `test-a-pr-recorded-outside-origin-s-repository-is-not-reused`
     (new): on the host a recorded upstream PR fails the release with no
     gh command, origin's repository in another case is reused, and a
-    sandbox release reuses the record. In `push-token-check-test`: a hook
+    sandbox release reused the record until item 37. In `push-token-check-test`: a hook
     repointing origin to `https://tenant.ghe.com?@github.com/me/r.git`,
     after which the three pushes and the `ls-remote` run with `GH_TOKEN`
     and `GITHUB_TOKEN` empty.
@@ -770,7 +784,7 @@ Run with a temporary `MINIFORGE_HOME`:
     check's listing applying the defaults; a digit branch viewed; a
     sandbox target allowed; a recorded PR elsewhere reused; the
     repository compared with case; the record checked in the sandbox
-    too. Each must be caught.
+    too, which item 37 made the code's behaviour. Each must be caught.
 31. For Copilot's review of 320692788a: in `shell-test`,
     `test-an-extra-env-bound-in-the-process-defaults-is-ignored-by-shell-unless-interrupted`
     (new). `git-process-defaults-integration-test` also reads `HEAD`
@@ -833,6 +847,17 @@ Run with a temporary `MINIFORGE_HOME`:
     read as a base; no default base; the host read not pinned; the `%`
     push URL check skipped; output after the token ignored; no read past
     the first LF; `Reader.ready` read as the end. Each must be caught.
+37. For Copilot's review of 53ee4d4228: in `gh-repository-pin-test`,
+    `test-a-pr-recorded-outside-origin-s-repository-is-not-reused` adds
+    sandbox releases whose record names a PR in another github.com
+    repository, or in origin's owner and name on another host, failing
+    as `:pr-repository-differs`; one with no origin repository failing
+    as `:pr-repository-unknown`; each with no gh call; and one in
+    origin's repository, reused after one read of its base.
+    `recorded-pr-base-test` gives its sandbox rows origin's repository.
+38. Source mutants for item 37, each run and restored: a release with
+    no repository not refused; the repository checked on the host only;
+    the repository checked after gh reads the base. Each must be caught.
 
 Results: the two namespaces ran 19 tests and 39 assertions, with 0
 failures and 0 errors. The new test takes under 1 ms. The source mutant
@@ -1076,6 +1101,16 @@ and, warm best of three, 65 ms and 314 ms for gh's child. clj-kondo: 0
 errors, 0 warnings; cljfmt reports every changed file formatted; `bb
 lint:stratum-files` passes on the changed files.
 
+For the review of 53ee4d4228 (items 37 and 38): the release-executor
+test namespaces and their project tests, 31 namespaces, ran 404 tests
+and 1821 assertions, with 0 failures and 0 errors.
+`gh-repository-pin-test` has 10 tests and `recorded-pr-base-test` 1.
+All three mutants of item 38 were caught and restored: no repository
+not refused, 1 failure; the host only, 5 failures and 2 errors; the
+check after the base read, 4 failures. The changed tests take under
+1 ms. clj-kondo: 0 errors, 0 warnings; cljfmt reports every changed
+file formatted; `bb lint:stratum-files` passes on the changed files.
+
 ## Deployment Plan
 
 None.
@@ -1103,6 +1138,7 @@ None.
       `:scope/target-repository-differs`, `:scope/origin-percent-encoded`,
       `:scope/origin-moved`, `:scope/origin-moved-unnamed`,
       `:scope/token-unusable`, `:pr/recorded-other-base`,
+      `:pr/recorded-repository-unknown`,
       `:pr/recorded-base-unread`, `:pr/push-url-encoded`)
 - [x] `bb lint:stratum-files` passes without warn mode
 - [x] clj-kondo clean on changed files
