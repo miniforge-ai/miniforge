@@ -45,6 +45,20 @@
   (and (:isError response)
        (str/includes? (get-in response [:content 0 :text]) "Refusing to write")))
 
+(defn ^{:stratum 0} release-fifo!
+  "Open FIFO for reading and writing, then close it, until PENDING, a
+   future, is done, at most 20 times. A git blocked opening the FIFO then
+   reads end of file, so a test of code that never stops waiting on it
+   fails instead of hanging. Opening it this way does not block. Returns
+   at once when PENDING is done."
+  [fifo pending]
+  (loop [tries 20]
+    (when (and (pos? tries) (not (future-done? pending)))
+      (with-open [_ (java.io.RandomAccessFile. (str fifo) "rw")]
+        (deref pending 200 nil))
+      (deref pending 1000 nil)
+      (recur (dec tries)))))
+
 (defn ^{:stratum 0} serve!
   "Point the server's reads and writes at the worktree `dir`."
   [dir]

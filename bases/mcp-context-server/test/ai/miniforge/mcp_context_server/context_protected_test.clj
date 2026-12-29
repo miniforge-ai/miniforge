@@ -22,7 +22,7 @@
   (:require [ai.miniforge.mcp-context-server.context-cache :as cache]
             [ai.miniforge.mcp-context-server.context-cache.git-dirs :as git-dirs]
             [ai.miniforge.mcp-context-server.context-protected-fixtures
-             :refer [content context-write file git! link! no-attributes refused? serve! with-repository]]
+             :refer [content context-write file git! link! no-attributes refused? release-fifo! serve! with-repository]]
             [clojure.java.io :as io]
             [clojure.java.shell :as shell]
             [clojure.test :refer [deftest is testing use-fixtures]])
@@ -121,7 +121,8 @@
   (testing "given a config file by another letter case that is a link → its target is refused"
     (doseq [[alias target] [[".cursor/CLI.json" "cfg/cli.json"] ["OpenCode.json" "cfg/opencode.json"]]]
       (link! alias (str (file "repo" target)))
-      (is (refused? (context-write target)) alias))))
+      (is (refused? (context-write target)) alias))
+    (is (not (:isError (context-write "cfg/notes.md"))) "a file beside their targets is still written")))
 
 (deftest ^{:stratum 0} test-a-config-directory-by-another-letter-case-is-refused
   (testing "given a config directory by another letter case, or one that is a dangling link → its config file is refused"
@@ -158,9 +159,12 @@
     (git! (file "stuck") "config" "include.path" "fifo")
     (serve! (file "stuck"))
     (with-redefs-fn {#'git-dirs/git-deadline-ms 300}
-      #(let [start (System/nanoTime)]
-         (is (refused? (context-write "src/a.clj")))
-         (is (< (/ (- (System/nanoTime) start) 1e6) 5000) "within 5 s of a 300 ms deadline"))))
+      #(let [write   (future (context-write "src/a.clj"))
+             in-time (deref write 5000 ::late)]
+         ;; A git with no deadline still waits on the FIFO: free it, so the test ends either way.
+         (release-fifo! (file "stuck" ".git" "fifo") write)
+         (is (not= ::late in-time) "within 5 s of a 300 ms deadline")
+         (is (refused? in-time)))))
   (testing "given a .git that is a link to nothing → every write is refused"
     (.mkdirs (file "dangling"))
     (Files/createSymbolicLink (.toPath (file "dangling" ".git")) (.toPath (io/file "metadata")) (no-attributes))
