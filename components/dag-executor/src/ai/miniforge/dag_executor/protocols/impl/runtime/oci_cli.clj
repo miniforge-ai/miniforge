@@ -66,8 +66,8 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn ^{:stratum 0} ensure-all-images!
-  "Ensure every image built here is available: the task runners and the
-   sidecars (`buildable-images`).
+  "Ensure every image of the catalog build is available: the task runners
+   and the images marked :sidecar? (`buildable-images`).
 
    Arguments:
    - descriptor: Runtime descriptor

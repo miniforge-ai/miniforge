@@ -55,8 +55,9 @@
 ;; ============================================================================
 (def ^{:stratum 0} buildable-images
   "The images built here from bundled Dockerfiles and never pulled: the task
-   runners and the sidecars (`images/buildable-images`). Sourced from
-   `runtime/images.edn` so image references stay configuration-not-code.
+   runners and the images marked :sidecar? (`images/buildable-images`).
+   Sourced from `runtime/images.edn` so image references stay
+   configuration-not-code.
    Resolved at namespace load and exposed as a map for callers that expect
    map semantics."
   (images/buildable-images))
@@ -161,8 +162,9 @@
 
 (def ^{:stratum 0} identity-inspect-format
   "`inspect --format` template printing the image's id and, on the next
-   line, its `ai.miniforge.sidecar` label, empty without one. A sidecar's
-   Dockerfile sets that label (Dockerfile.git-helper).
+   line, its `ai.miniforge.sidecar` label, empty without one. An image
+   marked :sidecar? in images.edn sets that label in its Dockerfile
+   (Dockerfile.git-helper).
    It names the Go fields of the inspect result: `.ID`, not the JSON key
    `.Id`. The Docker CLI runs the template on that result first and, when
    that fails, on the inspect JSON with missing keys as errors, where an
@@ -199,8 +201,8 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} task-image-key
-  "The images.edn key of `image`, a task image or a sidecar's built here
-   (`buildable-images`), or nil when it is neither. Those images are built
+  "The images.edn key of `image`, a task image or one marked :sidecar?,
+   both built here (`buildable-images`), or nil when it is neither. Those images are built
    from their bundled Dockerfiles (`ensure-image!`) and never pulled."
   [image]
   (some (fn [[k spec]] (when (= image (:image spec)) k)) buildable-images))
@@ -322,8 +324,8 @@
    present locally. A task image is never pulled, so a build that fails is
    err :image-not-built, whose message says the image must be built
    locally. A task image given by digest is refused unbuilt
-   (`build-by-digest-refusal`). A sidecar's image, by any tag or digest
-   (`sidecar-repository-image`), is refused, built or not: it never holds a
+   (`build-by-digest-refusal`). An image marked :sidecar?, by any tag or
+   digest (`sidecar-repository-image`), is refused, built or not: it never holds a
    task. ok when the image is present, or when it is not a task image,
    which `resolve-image!` resolves."
   [descriptor image]
@@ -346,7 +348,7 @@
 
    Arguments:
    - descriptor: Runtime descriptor
-   - image-key: Key from buildable-images (:minimal, :clojure or a sidecar's)
+   - image-key: Key from buildable-images (:minimal, :clojure or one marked :sidecar?)
    - opts: {:force? bool} - force rebuild even if exists
 
    Returns result monad with image info. An entry given by digest is
