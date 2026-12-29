@@ -35,6 +35,9 @@ at all fails its dependent with a message to rerun the workflow from the start.
       task id in the form the DAG keys its tasks by: a file event holds a UUID id as a string, which it reads as the
       UUID. The rule is the plan's (`normalize-task-id`), now in `workflow.task-id` and exported by the workflow's
       checkpoints interface, so both read task ids one way.
+   4. `workflow-resume/extract-completed-dag-tasks` and `extract-dag-pause-info` read the completed task ids of the
+      `:dag/task-completed` events and of the last `:dag/paused` event by the same rule. A resume takes its completed
+      ids from them when the checkpoint holds none, and they then match the plan's ids.
 2. Restoring:
    1. `workflow-resume/reconstruct-context` returns `:completed-dag-branches`: the event entries, under the paused
       result's. `mf resume` passes them to the run as `:pre-completed-dag-branches`.
@@ -86,22 +89,26 @@ at all fails its dependent with a message to rerun the workflow from the start.
    back with `read-workflow-events-by-id`, give each task's branch, PR branch and commit, and `{}` for a task with no
    branch. A second row: a checkpoint whose completed task ids are UUIDs and those tasks' file events, through
    `reconstruct-context`, `create-context` and `execution-dag/dag-context`, give the dependent its parent's written
-   branch. Best warm runs of three: 29 ms and 20 ms; they write files, so they are under `projects/miniforge/test`.
+   branch. A third: the same with a checkpoint holding no completed ids; the resume's DAG runs only the dependent, which
+   gets its parent's written branch. A fourth: a written `:dag/paused` event's UUID task ids come back as UUIDs from
+   `reconstruct-context`. Best warm runs of three: 29 ms, 20 ms, 25 ms and 14 ms; they write files, so they are under
+   `projects/miniforge/test`.
 4. `resume-test` (`mf resume`) and the new `resume-from-spec-test` (spec resume): the rerun's options carry the entries.
-5. Twenty-six mutants, installed in memory, each killed by one of those rows: no missing-record check, the check on
+5. Twenty-eight mutants, installed in memory, each killed by one of those rows: no missing-record check, the check on
    every dependency, the record ignored, a `{}` record registered, the pause without entries, with only the
    registry's or only the batch's, without `{}` for a task with no branch, or with `{}` for an earlier task with no
    record, the records a resume uses not limited to its completed tasks, the checkpoint read dropped or reading another
    key, the interface on the old function, each DAG context and CLI path dropping the entries or the earlier task ids,
-   the anomaly's reason, the event filter, event task ids read without the plan's rule, `{}` dropped from the events,
-   the PR branch, and `reconstruct-context` ignoring the checkpoint. With each restored, the 153 tests of those
+   the anomaly's reason, the event filter, event task ids read without the plan's rule (for the branches, the completed
+   ids and the pause's ids), `{}` dropped from the events,
+   the PR branch, and `reconstruct-context` ignoring the checkpoint. With each restored, the 156 tests of those
    namespaces and the rate-limit, resilience, configurable-DAG, governed-parents, task-execution, orchestrator and
-   runner-context tests pass: 640 assertions. Each new component row runs in under 10 ms.
+   runner-context tests pass: 647 assertions. Each new component row runs in under 10 ms.
 6. The workflow component and project test namespaces fail on the same tests as on main, and on no others.
 
 ## Size
 
-498 reportable lines in eight commits and four merges of #3690, measured against #3690, under the 600-line budget.
+559 reportable lines in ten commits and five merges of #3690, measured against #3690, under the 600-line budget.
 
 ## Related Issues/PRs
 
