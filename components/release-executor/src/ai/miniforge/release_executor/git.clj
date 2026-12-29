@@ -394,25 +394,27 @@
      :unresolved :pr/reuse-unresolved
      :none       :pr/reuse-no-url}))
 
-(defn ^{:stratum 0} config-hooks-failure
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} config-hooks-failure
   "Nil when the repository's own config sets no hook key
    (`config-listing/hook-key?`), else a shell-failure naming the keys,
    which it also holds as :config/hook-keys. The failure of
    `config-listing/repository-config-keys` when its listing fails, so a
-   hook cannot be ruled out; LIMIT-MS is its limit. A hook the config
+   hook cannot be ruled out. The listing runs at most
+   `config-list-timeout-ms`, or LIMIT-MS when that is less. A hook the config
    defines can run whatever core.hooksPath says, during a push as well
    (reference-transaction, when the push updates the remote-tracking
    ref)."
   ([worktree-path git-args] (config-hooks-failure worktree-path git-args nil))
   ([worktree-path git-args limit-ms]
-   (let [listed (config-listing/repository-config-keys worktree-path git-args limit-ms)]
+   (let [listed (config-listing/repository-config-keys worktree-path git-args
+                                                       (cond-> config-list-timeout-ms limit-ms (min limit-ms)))]
      (if-not (:success? listed)
        listed
        (when-let [found (seq (filter config-listing/hook-key? (:config/keys listed)))]
          (result/shell-failure (msg/t :push/config-hooks {:keys (str/join ", " found)})
                                {:config/hook-keys (vec found)}))))))
-
-;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} validate-commit-sha
   "Nil when `sha` is a full commit id (`full-commit-id`), else a

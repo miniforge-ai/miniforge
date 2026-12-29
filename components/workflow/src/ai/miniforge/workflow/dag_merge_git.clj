@@ -26,6 +26,7 @@
    [ai.miniforge.pr-lifecycle.interface :as pr-lifecycle]
    [ai.miniforge.release-executor.interface :as release]
    [ai.miniforge.subprocess.interface :as subprocess]
+   [ai.miniforge.workflow.dag-merge-program-keys :as program-keys]
    [ai.miniforge.workflow.messages :as messages]
    [ai.miniforge.workflow.runner-defaults :as runner-defaults]
    [clojure.java.shell :as shell]
@@ -106,26 +107,44 @@
   [args]
   (vec (take (if (= "worktree" (first args)) 2 1) args)))
 
+(defn ^{:stratum 0} refusal
+  "A step's result without running it: exit -1, ERR, and :config-refusal
+   with STEP, the HOOK-KEYS and the PROGRAM-KEYS."
+  [step err hook-keys program-keys]
+  {:exit           -1
+   :out            ""
+   :err            err
+   :config-refusal {:step step :hook-keys hook-keys :program-keys program-keys}})
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} config-refusal
   "Nil when ARGS, a merge step's git arguments, run a step in
-   `hook-free-steps`, or when the config git reads in CWD sets no hook key
-   (`release/config-hooks-failure`, the check `push-commit!` makes).
-   Otherwise the step's result without running it: exit -1, the check's
-   message as :err, and :config-refusal with the step and the hook keys
-   the config sets, each once, none when git could not list that config.
-   Under `*deadline-ms*` the check runs at most until the deadline, and a
-   check that fails once it has passed gives `deadline-passed`."
+   `hook-free-steps`, or when the config git reads in CWD
+   (`release/repository-config-keys`, local and worktree scopes) sets no
+   hook key (`release/hook-key?`, the check `push-commit!` makes) and no
+   key `program-keys/refused-key?` refuses. Otherwise the step's result
+   without running it (`refusal`), each key once: the hook keys, or else
+   the program keys, or neither when git could not list that config, with
+   the listing's message as :err. Under `*deadline-ms*` the listing runs at
+   most until the deadline, and a listing that fails once it has passed
+   gives `deadline-passed`."
   [cwd args]
-  (when-let [step (let [step (step-of args)] (when-not (hook-free-steps step) step))]
-    (when-let [failure (release/config-hooks-failure (str cwd) pr-lifecycle/hooks-disabled-git-args
-                                                     (some-> *deadline-ms* (- (clock/now-ms))))]
-      (or (deadline-passed *deadline-ms*)
-          {:exit           -1
-           :out            ""
-           :err            (:error failure)
-           :config-refusal {:step (str/join " " step) :hook-keys (vec (distinct (get failure :config/hook-keys)))}}))))
+  (when-let [step (let [step (step-of args)] (when-not (hook-free-steps step) (str/join " " step)))]
+    (let [listed (release/repository-config-keys (str cwd) pr-lifecycle/hooks-disabled-git-args
+                                                 (some-> *deadline-ms* (- (clock/now-ms))))
+          ks     (distinct (get listed :config/keys))
+          hooks  (filterv release/hook-key? ks)
+          progs  (filterv program-keys/refused-key? ks)]
+      (cond
+        (not (:success? listed))
+        (or (deadline-passed *deadline-ms*) (refusal step (:error listed) [] []))
+
+        (seq hooks)
+        (refusal step (messages/t :dag.merge/config-hooks {:step step :keys (str/join ", " hooks)}) hooks [])
+
+        (seq progs)
+        (refusal step (messages/t :dag.merge/config-programs {:step step :keys (str/join ", " progs)}) [] progs)))))
 
 (defn- ^{:stratum 1} run-git-by
   "Git in `cwd` with `args` and the environment ENV, stopped by
