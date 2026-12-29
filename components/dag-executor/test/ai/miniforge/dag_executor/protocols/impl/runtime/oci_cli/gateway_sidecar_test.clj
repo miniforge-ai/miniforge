@@ -747,6 +747,32 @@
     (when-let [dir (:program-dir kept)]
       (when (.exists (io/file dir)) (delete dir)))))
 
+(deftest ^{:stratum 2} test-a-gate-failure-whose-delete-throws-keeps-the-directorys-record
+  (let [delete session-files/delete-tree!
+        start  (fn [gateways launch thrown]
+                 (with-redefs [session-files/delete-tree! (fn [_] (throw thrown))]
+                   (with-runtime (fake-runtime {})
+                     #(try+ (gateway-acquire/start! podman gateways launch 1000) nil
+                            (catch Object _ (:throwable &throw-context))))))
+        kept?  (fn [record] (sidecar/owned-dir? (:program-dir record) (sidecar/program-dir-prefix attempt)))]
+    (testing "given a gate refusal whose delete throws an Error → that throw, the directory's record kept, the refusal on it"
+      (let [gateways (atom {})
+            e        (start gateways (assoc (launch) :token (subs image-id 7 50)) (AssertionError. "FAKE disk"))
+            kept     (get @gateways capsule)]
+        (is (= "FAKE disk" (ex-message e)))
+        (is (kept? kept) "the record a release can retry")
+        (is (= [:security-policy-violation]
+               (keep #(get-in (::acq/outcome (ex-data %)) [:error :code]) (throwables/suppressed-tree e))))
+        (some-> (:program-dir kept) delete)))
+    (testing "given a gate that throws and a delete that throws → the gate's throw, the directory's record kept"
+      (let [gateways (atom {})
+            e        (with-redefs [sidecar/gated-argv (fn [& _] (throw (java.io.IOException. "FAKE gate")))]
+                       (start gateways (launch) (java.io.IOException. "FAKE disk")))
+            kept     (get @gateways capsule)]
+        (is (= "FAKE gate" (ex-message e)))
+        (is (kept? kept) "the record a release can retry")
+        (some-> (:program-dir kept) delete)))))
+
 (deftest ^{:stratum 2} test-a-directory-that-cannot-be-removed-is-a-release-failure-not-a-throw
   (let [rt     (fake-runtime {})
         failed (fake-runtime {:fail #{:run}})
