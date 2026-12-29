@@ -403,8 +403,12 @@
         cancel   future-cancel]
     (with-fake-runtime {#'oci-ctr/create-container (fn [& _]
                                                      (deliver started true)
-                                                     ;; Past the deadline, whose interrupt it ignores.
-                                                     (while (not (realized? late)) (Thread/onSpinWait))
+                                                     ;; Past the deadline, whose interrupt it ignores, for
+                                                     ;; at most 10 s, so an acquire that no longer stops at
+                                                     ;; its timeout fails this test instead of hanging it.
+                                                     (let [end (+ (System/nanoTime) 10000000000)]
+                                                       (while (and (not (realized? late)) (< (System/nanoTime) end))
+                                                         (Thread/onSpinWait)))
                                                      (result/ok {:container-id "id"}))
                         #'sidecar/release!         (fn [_ record]
                                                      (deliver released record)
@@ -493,3 +497,12 @@
         (testing "given a gate that throws on its run after the gateway's start → the acquire fails; the sidecar released"
           (is (= :acquire-failed (fx/code (acquire! (executor) fx/governed))))
           (is (= [:build :sidecar-start :sidecar-release] (steps calls))))))))
+
+(deftest ^{:stratum 2} test-a-launch-without-a-gateway-is-gated-once
+  (let [check launch/security-gate-check
+        runs  (atom 0)]
+    (with-fake-runtime {#'launch/security-gate-check (fn [& args] (swap! runs inc) (apply check args))}
+      (fn [_]
+        (testing "given a launch without :model-gateway/backend → the security gate runs once, as before the gateway"
+          (is (:ok? (acquire! (executor) (dissoc fx/governed :model-gateway/backend))))
+          (is (= 1 @runs)))))))

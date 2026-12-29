@@ -22,6 +22,7 @@
    failed start made."
   (:require
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.acquisition :as acq]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.dir-trust :as dir-trust]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway :as gateway]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-acquire :as gateway-acquire]
@@ -30,6 +31,7 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-topology :as topology]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process :as process]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.session-files :as session-files]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.throwables :as throwables]
    [ai.miniforge.dag-executor.protocols.impl.runtime.process :as runtime-process]
    [ai.miniforge.dag-executor.result :as result]
    [ai.miniforge.subprocess.interface :as subprocess]
@@ -362,6 +364,26 @@
           (is (str/includes? (get-in r [:error :message]) "FAKE cannot delete"))
           (is (= attempt (get-in r [:error :data :release-record :attempt])))
           (is (sidecar/owned-dir? dir (sidecar/program-dir-prefix attempt)))))
+      (finally (delete (str root))))))
+
+(deftest ^{:stratum 1} test-a-refused-program-directory-whose-delete-throws-an-error-keeps-the-refusal-and-the-record
+  (let [root   (Files/createTempDirectory "gateway-root-" (make-array FileAttribute 0))
+        delete session-files/delete-tree!]
+    (try
+      (let [e    (with-redefs [sidecar/temp-root          (constantly (str root))
+                               dir-trust/check-made-dir   (constantly {:status :not-own-dir
+                                                                       :row    {:path "FAKE" :uid 4242 :mode 040755 :dir? true}})
+                               session-files/delete-tree! (fn [_] (throw (AssertionError. "FAKE disk")))]
+                   (try+ (sidecar/stage-program! program-files {} attempt) nil
+                         (catch Object _ (:throwable &throw-context))))
+            tree (throwables/suppressed-tree e)]
+        (testing "given a refused program directory whose delete throws an Error → that Error, the refusal on it"
+          (is (= "FAKE disk" (ex-message e)))
+          (is (= [:egress/gateway-program-dir-unsafe]
+                 (keep #(get-in (::acq/outcome (ex-data %)) [:error :code]) tree))))
+        (testing "given the same → the directory's record on it, for a release to retry"
+          (is (some #(sidecar/owned-dir? % (sidecar/program-dir-prefix attempt))
+                    (keep #(get-in (ex-data %) [:release-record :program-dir]) tree)))))
       (finally (delete (str root))))))
 
 (deftest ^{:stratum 1} test-the-ready-wait-bounds-each-read-and-ignores-a-late-ready-line
@@ -758,7 +780,59 @@
     (testing "given a delivery that fails and a release that throws an Error → that throw, the record kept"
       (is (= "FAKE disk" (ex-message e)))
       (is (= [(str capsule "-net")] (:networks (get @gateways capsule))) "the record a release can retry"))
+    (testing "given the same → the delivery's failure on the throw, for the acquire's :outcomes"
+      (is (= [:egress/gateway-start-failed]
+             (keep #(get-in (::acq/outcome (ex-data %)) [:error :code]) (throwables/suppressed-tree e)))))
     (some-> (staged-dir rt) delete)))
+
+(deftest ^{:stratum 2} test-a-staging-throw-whose-delete-throws-keeps-the-directorys-record
+  (let [delete   session-files/delete-tree!
+        gateways (atom {})
+        e        (with-redefs [sidecar/fill-program!       (fn [& _] (throw (java.io.IOException. "FAKE write")))
+                               session-files/delete-tree! (fn [_] (throw (java.io.IOException. "FAKE disk")))]
+                   (with-runtime (fake-runtime {})
+                     #(try+ (gateway-acquire/start! podman gateways (launch) 1000) nil
+                            (catch Object _ (:throwable &throw-context)))))
+        kept     (get @gateways capsule)]
+    (testing "given a program file's write that throws and a delete that throws → the write's throw, the directory's record kept"
+      (is (= "FAKE write" (ex-message e)))
+      (is (= attempt (:attempt kept)))
+      (is (str/includes? (str (:program-dir kept)) (sidecar/program-dir-prefix attempt)) "the record a release can retry")
+      (is (some-> (:program-dir kept) io/file .isDirectory)))
+    (testing "given that record → its release lists no container and deletes the directory"
+      (let [rt       (fake-runtime {})
+            released (with-runtime rt #(sidecar/release! podman kept))]
+        (is (:ok? released) (pr-str released))
+        (is (= [] @(:calls rt)))
+        (is (not (some-> (:program-dir kept) io/file .exists)))))
+    (when-let [dir (:program-dir kept)]
+      (when (.exists (io/file dir)) (delete dir)))))
+
+(deftest ^{:stratum 2} test-a-gate-failure-whose-delete-throws-keeps-the-directorys-record
+  (let [delete session-files/delete-tree!
+        start  (fn [gateways launch thrown]
+                 (with-redefs [session-files/delete-tree! (fn [_] (throw thrown))]
+                   (with-runtime (fake-runtime {})
+                     #(try+ (gateway-acquire/start! podman gateways launch 1000) nil
+                            (catch Object _ (:throwable &throw-context))))))
+        kept?  (fn [record] (sidecar/owned-dir? (:program-dir record) (sidecar/program-dir-prefix attempt)))]
+    (testing "given a gate refusal whose delete throws an Error → that throw, the directory's record kept, the refusal on it"
+      (let [gateways (atom {})
+            e        (start gateways (assoc (launch) :token (subs image-id 7 50)) (AssertionError. "FAKE disk"))
+            kept     (get @gateways capsule)]
+        (is (= "FAKE disk" (ex-message e)))
+        (is (kept? kept) "the record a release can retry")
+        (is (= [:security-policy-violation]
+               (keep #(get-in (::acq/outcome (ex-data %)) [:error :code]) (throwables/suppressed-tree e))))
+        (some-> (:program-dir kept) delete)))
+    (testing "given a gate that throws and a delete that throws → the gate's throw, the directory's record kept"
+      (let [gateways (atom {})
+            e        (with-redefs [sidecar/gated-argv (fn [& _] (throw (java.io.IOException. "FAKE gate")))]
+                       (start gateways (launch) (java.io.IOException. "FAKE disk")))
+            kept     (get @gateways capsule)]
+        (is (= "FAKE gate" (ex-message e)))
+        (is (kept? kept) "the record a release can retry")
+        (some-> (:program-dir kept) delete)))))
 
 (deftest ^{:stratum 2} test-a-directory-that-cannot-be-removed-is-a-release-failure-not-a-throw
   (let [rt     (fake-runtime {})

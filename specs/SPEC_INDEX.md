@@ -6,8 +6,8 @@
 
 # miniforge Specification Index
 
-**Version:** 0.34.0-draft
-**Date:** 2026-12-24
+**Version:** 0.35.0-draft
+**Date:** 2026-12-28
 **Status:** Living specification during OSS development
 
 ---
@@ -253,6 +253,7 @@ and their N5/N7/N10 references):
 
 | File | Base contract | Applicability |
 |------|---------------|---------------|
+| [N2-delta-repair-memory.md](normative/N2-delta-repair-memory.md) | N2 | Local software factory repair history |
 | [N2-delta-phase-checkpoint-and-resume.md](normative/N2-delta-phase-checkpoint-and-resume.md) | N2 | Persisted workflow state |
 | [N5-delta-supervisory-control-plane.md](normative/N5-delta-supervisory-control-plane.md) | N5 | Miniforge supervisory UI/API |
 | [N5-delta-2-pr-scoring.md](normative/N5-delta-2-pr-scoring.md) | N5 supervisory | Miniforge PR fleet |
@@ -717,9 +718,10 @@ Normative specs are enforced by:
 
 ## Version History
 
-- **0.34.0-draft** (2026-12-24) - N11-delta-2 draft 0.2.0 adds §5.8, the per-capsule model gateway: a
-  run-scoped token in the capsule, the credential in a babashka sidecar on an isolated per-capsule network, and
-  its checks, redaction, lifecycle, image and test obligations.
+- **0.35.0-draft** (2026-12-28) - Propose bounded checkpoint evidence for local repair attempts.
+- **0.34.0-draft** (2026-12-24) - N11-delta-2 draft 0.2.0 adds §5.8, the per-capsule model gateway.
+  The capsule gets a run-scoped token. A Babashka sidecar holds the credential on an isolated per-capsule network.
+  The section covers checks, redaction, lifecycle, image and test obligations.
 
 - **0.33.0-draft** (2026-12-19) - Propose N16 and scoped Sandbox amendments to N3, N5 and N6.
 

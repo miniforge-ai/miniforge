@@ -58,6 +58,12 @@
   (run! #(.remove env %) git-env/repository-env-vars)
   env)
 
+(defn- ^{:stratum 0} start-git
+  "Starts the git `builder` describes and returns its process. It is a
+   function of its own so that a test can keep the git each write starts."
+  ^Process [^ProcessBuilder builder]
+  (.start builder))
+
 (defn- ^{:stratum 0} in-repository?
   "True when `root` or a directory above it has a `.git` entry, a link to
    nothing included."
@@ -99,7 +105,7 @@
   (let [builder (doto (ProcessBuilder. ^java.util.List git-dir-args)
                   (.directory (io/file (str root))))]
     (drop-repository-env! (.environment builder))
-    (when-let [^Process git (try (.start builder) (catch java.io.IOException _ nil))]
+    (when-let [^Process git (try (start-git builder) (catch java.io.IOException _ nil))]
       (try
         (when (and (.waitFor git git-deadline-ms TimeUnit/MILLISECONDS) (zero? (.exitValue git)))
           (str/split-lines (slurp (.getInputStream git))))
