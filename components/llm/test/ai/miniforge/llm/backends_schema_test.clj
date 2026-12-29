@@ -75,6 +75,7 @@
    ["an upstream that does not parse" [:upstream] unparseable-upstream]
    ["an unknown field" [:drain-msec] drain-ms]
    ["a drain time of zero" [:drain-ms] 0]
+   ["a drain time that is not a number" [:drain-ms] "5000"]
    ["a secret wait of zero" [:secret-wait-ms] 0]
    ["a secret wait that is not a number" [:secret-wait-ms] "30000"]
    ["an upper-case header" [:credential-header] "X-Api-Key"]
