@@ -35,6 +35,16 @@
   :run/outcomes           "  record outcomes: {path}"
   :run/outcomes-save-failed "etl run: what became of each record could not be written to {path} — {error}"
 
+  ;; A run that a process owns, or that one left unfinished when it died (--resume, --replace)
+  :run/unfinished         "etl run: run {run} of this pipeline did not finish. Go on with it with --resume, or give it up with --replace."
+  :run/owned              "etl run: this pipeline is running already, in this process or another one."
+  :run/plan-changed       "etl run: unfinished run {run} was started from another pipeline, environment or inputs, so it cannot be resumed. Give it up with --replace."
+  :run/code-changed       "etl run: unfinished run {run} was started by other code, or to go on from another earlier run, so it cannot be resumed. Give it up with --replace."
+  :run/code-unpinned      "etl run: this process has no source to compare with the code that began the unfinished run, so it cannot resume it. Give that run up with --replace."
+  :run/store-refused      "etl run: the run store refused this run ({reason})."
+  :run/end-not-recorded   "etl run: the run is over, but the run store could not record that."
+  :run/failed-end-not-recorded "{error} — and the run store could not record that the run is over."
+
   ;; Going on from an earlier run (--recover)
   :run/recover-hint       "  to send only what is still undelivered, run again with --recover {run}"
   :run/recover-id-invalid "etl run: --recover takes the id of a run, not {value}"
