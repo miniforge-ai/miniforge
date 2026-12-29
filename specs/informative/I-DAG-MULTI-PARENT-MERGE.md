@@ -858,6 +858,21 @@ and uses the returned `:merge/ref` (or the bare `:merge/sha` for
 single-effective-parent fast path) as the sub-workflow's `:branch`.
 Single-parent tasks keep their current code path entirely unchanged.
 
+#### 7.2.1 Governed runs
+
+In a governed run the parents' branches are on the run's remote, not in the host repository, so `task-sub-opts` does
+not call `merge-parent-branches!`. It reads each dependency's registered branch and the commit its task last pushed,
+in dependency order, and drops a later parent at the same commit as an earlier one (§6.3). One parent left is the
+task's `:branch`. With more, `:branch` is the first parent's, and `:workspace/merge-parents` lists every parent with
+its commit. The task's capsule merges them after its clone checks out the first (`capsule-merge/merge-parents!`),
+once each parent is at its recorded commit.
+
+1. A dependency with no branch or pushed commit recorded fails the task before its capsule is acquired, with
+   `:anomalies/dag-multi-parent-branch-unresolvable` and `:merge/reason :not-pushed`.
+2. A merge error fails the capsule's acquisition. The task fails with the §6 anomaly for that error, under
+   `:merge/anomaly`.
+3. A conflict fails the task with its conflicted paths. No resolution sub-workflow (§6.1) runs in a capsule.
+
 `execute-plan-as-dag` no longer rejects non-forest plans. v1's forest
 validator is dropped from the gate path; `validate-forest` survives
 as an informational helper.
