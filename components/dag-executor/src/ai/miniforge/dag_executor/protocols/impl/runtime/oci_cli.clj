@@ -56,6 +56,7 @@
             task-runner-images]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.launch
     :refer [default-workdir security-gate-check]]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.network :as network]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process
     :refer [default-exec-timeout-ms default-stop-timeout exec-deadline runtime-cmd]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
@@ -82,11 +83,17 @@
 ;; ============================================================================
 ;; OciCliExecutor Record
 ;; ============================================================================
-(defrecord ^{:stratum 0} OciCliExecutor [config descriptor image network git-remotes session-root gateways]
+(defrecord ^{:stratum 0} OciCliExecutor [config descriptor image network git-remotes session-root gateways
+                                          runtime-facts]
   ;; `gateways` is an atom of environment-id -> the model gateway's
   ;; `gateway-sidecar/start!` record, put there before the capsule is
   ;; created, so release finds it by environment id; nil (as in tests that
   ;; build the record directly) refuses a launch that names a gateway.
+  ;;
+  ;; `runtime-facts` is a delay of the runtime's live facts
+  ;; (`network/runtime-facts`), read once, by the first gateway launch whose
+  ;; profile needs an isolated network (N11-delta-2 §8.1); nil (as in tests
+  ;; that build the record directly) refuses that launch.
   ;;
   ;; `session-root` is a delay of the host directory that holds each
   ;; container's session files (`session-files`); nil (as in tests that
@@ -136,7 +143,7 @@
         ;; gate checks and every later step uses.
         (let [attempt (new-attempt)
               container-name (container-name-for task-id attempt)
-              prepared (gateway-acquire/prepare descriptor gateways container-name attempt
+              prepared (gateway-acquire/prepare descriptor gateways runtime-facts container-name attempt
                                                 env-config (into {} (System/getenv)))
               env-config (get-in prepared [:data :env-config] env-config)
               built (result/and-then prepared (fn [_] (ensure-task-image! descriptor image)))
@@ -361,6 +368,7 @@
       :network     (:network config)
       :git-remotes (atom {})
       :gateways    (atom {})
+      :runtime-facts (delay (network/runtime-facts descriptor))
       :session-root (delay (session-files/root!))})))
 
 ;------------------------------------------------------------------------------ Layer 2

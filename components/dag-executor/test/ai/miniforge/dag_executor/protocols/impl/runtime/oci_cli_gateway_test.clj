@@ -79,6 +79,7 @@
                       (step :sidecar-release (result/ok {:released? true :evidence/model-gateway {:requests 0}}))
                       #'sidecar/check-unowned             (step :check-unowned nil)
                       #'network/connect!                  (step :connect (result/ok {}))
+                      #'network/runtime-facts             (constantly fx/qualified-facts)
                       #'oci-ctr/create-container
                       (fn [_ c _ _ env _ _ & {:keys [execution-plan]}]
                         (swap! calls conj [:create c execution-plan env])
@@ -160,6 +161,22 @@
         (is (= :egress/provider-mode-unsupported
                (fx/code (acquire! (executor) (assoc-in fx/governed [:env "CLAUDE_CODE_USE_VERTEX"] "1")))))
         (is (= [:build] (steps calls)))))))
+
+(deftest ^{:stratum 2} test-an-unqualified-runtime-is-refused-before-anything-and-read-once
+  (let [reads (atom 0)]
+    (with-fake-runtime {#'network/runtime-facts (fn [_] (swap! reads inc) (assoc fx/qualified-facts :rootless "true"))}
+      (fn [calls]
+        (let [ex (executor)]
+          (testing "given a launch without the key → the facts are not read"
+            (acquire! (executor) (dissoc fx/governed :model-gateway/backend))
+            (is (zero? @reads))
+            (reset! calls []))
+          (testing "given live facts the qualification does not accept → refused before the image build"
+            (is (= :egress/runtime-unqualified (fx/code (acquire! ex fx/governed))))
+            (is (empty? @calls)))
+          (testing "given a second gateway launch on the same executor → the facts are not read again"
+            (acquire! ex fx/governed)
+            (is (= 1 @reads))))))))
 
 (deftest ^{:stratum 2} test-each-failure-after-the-sidecar-releases-it
   (testing "given a sidecar that does not start → no capsule is created and nothing is recorded"

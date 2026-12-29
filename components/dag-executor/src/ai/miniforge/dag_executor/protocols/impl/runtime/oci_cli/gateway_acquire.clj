@@ -72,6 +72,16 @@
     (result/ok? gateway)         (result/ok (merge (:data capsule) (dissoc (:data gateway) :released?)))
     :else                        gateway))
 
+(defn ^{:stratum 0} check-qualified
+  "Ok unless `profile` needs an isolated network and the runtime's live
+   facts do not match its registry qualification (`network/check-isolated`,
+   N11-delta-2 §8.1). `runtime-facts` is the executor's delay of them, nil
+   when it keeps none, and is read only for such a profile."
+  [descriptor profile runtime-facts]
+  (if (some #{network/isolated-capability} (get topology/profile-capabilities profile))
+    (network/check-isolated descriptor (some-> runtime-facts deref))
+    (result/ok nil)))
+
 (defn- ^{:stratum 0} keep-left-record!
   "Records `record`, what a failed start could not remove, under the
    capsule's `capsule-name` unless another record holds that name."
@@ -167,9 +177,10 @@
    checks (`gateway-env-config`) and `l` what `start!` takes, with a new
    token; or the first refusal: a value that is not a backend's keyword,
    an executor that keeps no gateway records,
-   `resolve-gateway`'s, the profile's capabilities, then its topology.
-   `process-env` is miniforge's own env."
-  [descriptor gateways container-name attempt env-config process-env]
+   `resolve-gateway`'s, the profile's capabilities, the runtime's live
+   facts (`check-qualified`), read only once every earlier check passes,
+   then its topology. `process-env` is miniforge's own env."
+  [descriptor gateways runtime-facts container-name attempt env-config process-env]
   (if (contains? env-config :model-gateway/backend)
     (let [backend  (:model-gateway/backend env-config)
           profile  (topology/launch-profile env-config)
@@ -187,7 +198,8 @@
                                             (llm/backend-credential-env backend) env-config process-env)
           caps     (topology/check-capabilities descriptor profile)
           topo     (topology/topology profile container-name attempt backend)]
-      (or (first (remove result/ok? [named store resolved caps topo]))
+      (or (first (remove result/ok? [named store resolved caps]))
+          (first (remove result/ok? [(check-qualified descriptor profile runtime-facts) topo]))
           (let [token   (gateway/new-token)
                 sidecar (gateway/sidecar-name-for container-name)]
             (result/ok {:env-config (gateway-env-config env-config
