@@ -42,8 +42,10 @@ Seventh part of #2423. The runner can go on from an earlier run; this lets a per
       once and the second has them all. The cursor moves only then.
    2. An earlier run with its own request key is found again.
    3. Text that is no id and a run without a file are refused. So is a file that is cut short, holds no run, holds
-      another run or has damaged outcomes. Nothing is published.
-2. `report-test`: the hint appears when a record can be sent again, and not when the only open delivery is unknown.
+      another run or has damaged outcomes. Each of the first five is refused with its own message, and nothing is
+      published.
+2. `report-test`: the hint appears when a record can be sent again. It does not when the only open delivery is
+   unknown, or when the outcomes were kept in no file.
 3. `etl-run-test`: the CLI passes the option and returns the JVM command's exit status. It passes `false` and `nil` on
    as text.
 4. `main-options-test`: so does the JVM command, and `--recover` without an id is refused.

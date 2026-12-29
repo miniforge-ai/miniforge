@@ -91,6 +91,9 @@
     (let [[rejected delivered _failed unknown] record-outcomes
           result (with-outcomes (finished :partial) [rejected delivered unknown])]
       (is (not-any? #{(msg/t :run/recover-hint {:run run-id})} (report/run-lines result)))))
+  (testing "a record may be sent again, but its outcomes are in no file → no word either: nothing to go on from"
+    (let [result (dissoc (with-outcomes (finished :failed) record-outcomes) :outcomes/path)]
+      (is (not-any? #{(msg/t :run/recover-hint {:run run-id})} (report/run-lines result)))))
   (testing "a run without outcomes → no line about records"
     (is (not-any? #(str/includes? % "records:") (report/run-lines (finished :completed))))))
 

@@ -75,6 +75,14 @@
 (defn- ^{:stratum 0} outcomes-file [dir run-id]
   (io/file dir ".outcomes" "pipeline.edn" (str run-id ".edn")))
 
+(defn- ^{:stratum 0} reading-error
+  "What the EDN reader says of `text` that it cannot read, or nil."
+  [text]
+  (try
+    (edn/read-string text)
+    nil
+    (catch Exception e (ex-message e))))
+
 (defn- ^{:stratum 0} run-id-of [result]
   (get-in result [:pipeline-run :pipeline-run/id]))
 
@@ -149,18 +157,21 @@
       (is (nil? (read-edn *dir* "archive.edn"))))))
 
 (deftest ^{:stratum 2} test-a-run-that-cannot-be-found-is-refused
-  (let [broken (random-uuid)
-        other  (random-uuid)]
+  (let [[missing broken other] (repeatedly random-uuid)
+        path  (comp str (partial outcomes-file *dir*))
+        no-id "../pipeline"
+        cut   "{:pipeline-run/id "]
     (.mkdirs (.getParentFile (outcomes-file *dir* broken)))
-    (spit (outcomes-file *dir* broken) "{:pipeline-run/id ")
+    (spit (outcomes-file *dir* broken) cut)
     (spit (outcomes-file *dir* other) "[]")
-    (doseq [[label run-id] [["text that is no id" "../pipeline"]
-                            ["a run that left no file" (random-uuid)]
-                            ["a file cut short" broken]
-                            ["a file that holds no run" other]]]
-      (testing (str label " → refused, and nothing is published")
+    (doseq [[label run-id reason params]
+            [["text that is no id" no-id :run/recover-id-invalid {:value no-id}]
+             ["a run that left no file" missing :run/recover-not-found {:run missing :path (path missing)}]
+             ["a file cut short" broken :run/recover-unreadable {:path (path broken) :error (reading-error cut)}]
+             ["a file that holds no run" other :run/recover-not-a-run {:path (path other)}]]]
+      (testing (str label " → refused for that reason, and nothing is published")
         (let [result (run-pack! *dir* "archive.edn" {:outcomes/recover run-id})]
-          (is (schema/failed? result))
+          (is (= (msg/t reason params) (:error result)))
           (is (nil? (:pipeline-run result)))
           (is (nil? (read-edn *dir* "main.edn"))))))))
 
