@@ -57,12 +57,14 @@
    global options `fix-git-pins/pinned-args`; :env the clean environment
    with `fix-git-pins/pinned-env` for the address's transport. ssh runs
    as `fix-helper-paths/program-path` finds it in the check's context.
-   Run the command with these three as given, right after the gate: the
-   check judged the config as it stood then, and the pins are what keep
-   a setting it allowed or left from mattering. Else the check's
-   dag/err, :fix-gpg-home-refused for :local when the worktree or a git
-   dir can change the gpg configuration a signer reads, or
-   :git-target-refused for an ssh address with no such ssh."
+   Run the command with these three as given, right after the gate, and
+   with `release/run-bounded`'s :ignore-defaults-env?, as the check's own
+   git runs, so an :extra-env bound in `babashka.process/*defaults*` adds
+   nothing to :env: the check judged the config as it stood then, and the
+   pins are what keep a setting it allowed or left from mattering. Else
+   the check's dag/err, :fix-gpg-home-refused for :local when the
+   worktree or a git dir can change the gpg configuration a signer reads,
+   or :git-target-refused for an ssh address with no such ssh."
   [worktree-path git-env url direction]
   (let [env (git-env/clean-env git-env)]
     (dag/when-let-ok [{{:keys [listing context]} :data} (helpers/check worktree-path env direction)

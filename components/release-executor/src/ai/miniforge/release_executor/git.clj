@@ -36,6 +36,7 @@
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.redaction.interface :as redaction]
+   [ai.miniforge.release-executor.config-listing :as config-listing]
    [ai.miniforge.release-executor.messages :as msg]
    [ai.miniforge.release-executor.pr-lookup :as pr-lookup]
    [ai.miniforge.release-executor.push-auth :as push-auth]
@@ -363,25 +364,6 @@
       :else (result/shell-failure (str "Failed to check out branch: " (get checkout :err ""))
                                   {:branch nil}))))
 
-(defn- ^{:stratum 0} repository-hook-keys
-  "The keys in `git config --list --show-scope --name-only -z` output
-   `out` that set up a hook in the repository's own config: the local and
-   worktree scopes, files they include counted, which a process that
-   writes the repository can change, unlike the user's global or system
-   config or the command line. A hook is defined (git 2.54 and later) by
-   hook.<name>.command, its program, and hook.<name>.event, the events it
-   runs on; hook.<name>.enabled can turn one back on, and the nameless
-   hook.command and hook.event count too. core.hooksPath does not turn
-   these off."
-  [out]
-  (let [repository-scopes #{"local" "worktree"}
-        hook-key          #"(?s)hook\.(?:.*\.)?(?:command|event|enabled)"]
-    (into []
-          (comp (filter (comp repository-scopes first))
-                (map second)
-                (filter (partial re-matches hook-key)))
-          (partition 2 (str/split (str out) #"\u0000")))))
-
 (defn- ^{:stratum 0} validate-store
   "Nil when `store`'s :objects names a directory, else a shell-failure."
   [{:keys [objects]}]
@@ -452,6 +434,26 @@
      :none       :pr/reuse-no-url}))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} config-hooks-failure
+  "Nil when the repository's own config sets no hook key
+   (`config-listing/hook-key?`), else a shell-failure naming the keys,
+   which it also holds as :config/hook-keys. The failure of
+   `config-listing/repository-config-keys` when its listing fails, so a
+   hook cannot be ruled out. The listing runs at most
+   `config-list-timeout-ms`, or LIMIT-MS when that is less. A hook the config
+   defines can run whatever core.hooksPath says, during a push as well
+   (reference-transaction, when the push updates the remote-tracking
+   ref)."
+  ([worktree-path git-args] (config-hooks-failure worktree-path git-args nil))
+  ([worktree-path git-args limit-ms]
+   (let [listed (config-listing/repository-config-keys worktree-path git-args
+                                                       (cond-> config-list-timeout-ms limit-ms (min limit-ms)))]
+     (if-not (:success? listed)
+       listed
+       (when-let [found (seq (filter config-listing/hook-key? (:config/keys listed)))]
+         (result/shell-failure (msg/t :push/config-hooks {:keys (str/join ", " found)})
+                               {:config/hook-keys (vec found)}))))))
 
 (defn- ^{:stratum 1} validate-commit-sha
   "Nil when `sha` is a full commit id (`full-commit-id`), else a
@@ -773,47 +775,6 @@
                               (merge {:pr-url nil :pr-number nil} (shell/stop-data r)))))
     (catch Exception e
       (result/shell-failure (.getMessage e) {:pr-url nil :pr-number nil}))))
-
-(defn ^{:stratum 1} config-hooks-failure
-  "Nil when the repository's own config sets no hook key
-   (`repository-hook-keys`), else a shell-failure naming the keys, which
-   it also holds as :config/hook-keys. A failure too when
-   `git <git-args> config --list` fails, cannot start,
-   runs past `config-list-timeout-ms` (`shell/run-bounded` then kills it)
-   or is interrupted, so a hook cannot be ruled out. An interrupt kills
-   the listing's git (`shell/run-bounded`), which leaves the thread's
-   interrupt flag set. No failure carries :timed-out? or :interrupted?: on a
-   push result those keys say the push may have reached origin, and this
-   refusal comes before any push. A hook the config defines can run
-   whatever core.hooksPath says, during a push as well
-   (reference-transaction, when the push updates the remote-tracking ref).
-   The listing reads the config the push does: an :extra-env bound in
-   `babashka.process/*defaults*` adds nothing to either
-   (:ignore-defaults-env?). With LIMIT-MS the listing runs at most that
-   long, if it is less."
-  ([worktree-path git-args] (config-hooks-failure worktree-path git-args nil))
-  ([worktree-path git-args limit-ms]
-   (let [argv (into ["git"] (concat git-args ["config" "--list" "--show-scope" "--name-only" "-z"]))
-         timeout-ms (cond-> config-list-timeout-ms limit-ms (min (max 1 limit-ms)))]
-     (try
-       (let [listed (shell/run-bounded argv {:dir worktree-path :timeout-ms timeout-ms
-                                             :ignore-defaults-env? true})
-             found  (repository-hook-keys (:out listed))]
-         (cond
-           (:timed-out? listed)
-           (result/shell-failure (msg/t :push/config-timed-out {:timeout-ms timeout-ms}))
-
-           (:interrupted? listed)
-           (result/shell-failure (msg/t :push/config-interrupted))
-
-           (not= 0 (:exit listed))
-           (result/shell-failure (msg/t :push/config-unreadable {:error (str/trim (str (:err listed)))}))
-
-           (seq found)
-           (result/shell-failure (msg/t :push/config-hooks {:keys (str/join ", " found)})
-                                 {:config/hook-keys found})))
-       (catch Exception e
-         (result/shell-failure (msg/t :push/config-unreadable {:error (or (.getMessage e) (str e))})))))))
 
 (defn- ^{:stratum 1} ls-remote-branch-sha!
   "The commit origin's `branch` points at, from `git <git-args> ls-remote`

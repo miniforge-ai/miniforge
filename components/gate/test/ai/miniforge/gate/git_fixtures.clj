@@ -177,7 +177,9 @@
 (def ^{:stratum 0} undecodable-names?
   "True where the file system takes a name that is not UTF-8, as Linux's
    do. macOS refuses one, so `undecodable-attempt` makes no such file
-   there."
+   there. The tests that use it run their rows of such a file only where
+   this holds, and elsewhere assert only that the unchanged
+   src/<U+FFFD>.clj is not rewritten."
   (= "Linux" (System/getProperty "os.name")))
 
 ;------------------------------------------------------------------------------ Layer 1
