@@ -261,7 +261,8 @@
    keep-alive stops the helper by then (`gate-refusal`), starts the
    container from that plan (`run-argv`) within :start-timeout-ms or the
    time left, whichever is less (`capped`), a start that bound stops
-   being a :timeout failure, reads the time left again, and checks its
+   being a :timeout failure, and no container starts while an interrupt
+   is pending; it reads the time left again, and checks its
    git (`version-refusal`) within :version-timeout-ms or that time left;
    with none left then, a :timeout failure. The git check names the
    container by the full id `run -d` printed, and a run that printed
@@ -300,6 +301,8 @@
                                   (gate-refusal descriptor digest (launch/keep-alive-command left)))
                         start-ms (capped (:start-timeout-ms settings) left)
                         run     (when (and (result/ok? created) (not passed?) (nil? refusal))
+                                  ;; An interrupt already pending starts no container.
+                                  (when-let [pending (interrupted helper)] (throw pending))
                                   (apply process/run-runtime-timed start-ms descriptor
                                          (run-argv kind settings helper digest left)))
                         ;; The full container id `run -d` printed.

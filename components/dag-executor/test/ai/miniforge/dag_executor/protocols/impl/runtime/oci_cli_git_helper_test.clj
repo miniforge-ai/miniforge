@@ -456,6 +456,13 @@
     (testing "given a create that its bound stops → :timeout, no run, and the attempt's helper removed once"
       (let [{:keys [result calls]} (started! (+ clock-ms 20000) (fn [_] (result/err :timeout "slow" {})))]
         (is (= :timeout (get-in result [:error :code])))
+        (is (= [[:network 20000] :remove] calls))))
+    (testing "given an interrupt pending once the network exists → no container starts, the helper is removed once,
+              and InterruptedException is thrown with the interrupt set"
+      (let [{:keys [thrown interrupted? calls]}
+            (started! (+ clock-ms 20000) (fn [net] (.interrupt (Thread/currentThread)) (result/ok {:network net})))]
+        (is (instance? InterruptedException thrown))
+        (is (true? interrupted?))
         (is (= [[:network 20000] :remove] calls))))))
 
 (deftest ^{:stratum 1} test-a-preparation-cancelled-during-the-image-check-builds-nothing
