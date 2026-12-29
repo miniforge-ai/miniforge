@@ -38,28 +38,6 @@
     nil
     (catch Exception e (ex-message e))))
 
-(deftest ^{:stratum 0} test-a-file-with-damaged-outcomes-is-refused
-  (testing "the file is a run's, but its outcomes say nothing → refused, or every record would be sent again"
-    (let [run-id  (fx/run-id-of (fx/run-pack! fx/*dir* nil {}))
-          file    (fx/outcomes-file fx/*dir* run-id)
-          damaged (assoc (edn/read-string (slurp file)) :pipeline-run/record-outcomes [{}])
-          _       (fx/write-edn! file damaged)
-          result  (fx/run-pack! fx/*dir* "archive.edn" {:outcomes/recover run-id})]
-      (is (schema/failed? result))
-      (is (nil? (:pipeline-run result)))
-      (is (nil? (fx/read-edn fx/*dir* "archive.edn"))))))
-
-(deftest ^{:stratum 0} test-a-file-that-holds-another-run-is-refused
-  (testing "the file named for the run holds another run's outcomes → refused, or that run's deliveries would count"
-    (let [found  (fx/run-id-of (fx/run-pack! fx/*dir* nil {}))
-          asked  (random-uuid)
-          file   (fx/outcomes-file fx/*dir* asked)
-          _      (io/copy (fx/outcomes-file fx/*dir* found) file)
-          result (fx/run-pack! fx/*dir* "archive.edn" {:outcomes/recover asked})]
-      (is (= (msg/t :run/recover-another-run {:path (str file) :run asked :found found}) (:error result)))
-      (is (nil? (:pipeline-run result)))
-      (is (nil? (fx/read-edn fx/*dir* "archive.edn"))))))
-
 (deftest ^{:stratum 0} test-an-unknown-connector-type-is-reported-before-the-earlier-run
   (testing "given an unknown connector type and a recovery from a run that left no file → the failure of the inputs"
     (let [unknown  (assoc-in (fx/env fx/*dir* nil) [:env/connectors :conn/main :connector/type] fx/unknown-type)

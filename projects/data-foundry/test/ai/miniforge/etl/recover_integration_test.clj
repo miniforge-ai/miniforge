@@ -19,8 +19,10 @@
   "Going on from an earlier run's outcomes file: each test runs the pack of
    `recover-fixtures` twice, through `runner/run-pack` on local files."
   (:require
+   [ai.miniforge.etl.messages :as msg]
    [ai.miniforge.etl.recover-fixtures :as fx]
    [ai.miniforge.schema.interface :as schema]
+   [clojure.edn :as edn]
    [clojure.java.io :as io]
    [clojure.test :refer [deftest is testing use-fixtures]]))
 
@@ -48,5 +50,27 @@
     (let [failed    (fx/run-pack! fx/*dir* nil {:request/key "a-key"})
           recovered (fx/run-pack! fx/*dir* "archive.edn" {:outcomes/recover (fx/run-id-of failed)})]
       (is (schema/succeeded? recovered) (pr-str (:error recovered))))))
+
+(deftest ^{:stratum 0} test-a-file-with-damaged-outcomes-is-refused
+  (testing "the file is a run's, but its outcomes say nothing → refused, or every record would be sent again"
+    (let [run-id  (fx/run-id-of (fx/run-pack! fx/*dir* nil {}))
+          file    (fx/outcomes-file fx/*dir* run-id)
+          damaged (assoc (edn/read-string (slurp file)) :pipeline-run/record-outcomes [{}])
+          _       (fx/write-edn! file damaged)
+          result  (fx/run-pack! fx/*dir* "archive.edn" {:outcomes/recover run-id})]
+      (is (schema/failed? result))
+      (is (nil? (:pipeline-run result)))
+      (is (nil? (fx/read-edn fx/*dir* "archive.edn"))))))
+
+(deftest ^{:stratum 0} test-a-file-that-holds-another-run-is-refused
+  (testing "the file named for the run holds another run's outcomes → refused, or that run's deliveries would count"
+    (let [found  (fx/run-id-of (fx/run-pack! fx/*dir* nil {}))
+          asked  (random-uuid)
+          file   (fx/outcomes-file fx/*dir* asked)
+          _      (io/copy (fx/outcomes-file fx/*dir* found) file)
+          result (fx/run-pack! fx/*dir* "archive.edn" {:outcomes/recover asked})]
+      (is (= (msg/t :run/recover-another-run {:path (str file) :run asked :found found}) (:error result)))
+      (is (nil? (:pipeline-run result)))
+      (is (nil? (fx/read-edn fx/*dir* "archive.edn"))))))
 
 (use-fixtures :each fx/in-temp-dir)
