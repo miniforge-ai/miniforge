@@ -34,18 +34,19 @@ value or a `remote.<name>.*` subsection that is a URL.
 2. `fetch-addresses` asks `fetch-address` for each remote. The transport-helper check reads the address as git prints
    it, where it read it trimmed.
 3. `config/pr-lifecycle/messages/system.edn`: `:rebase/remote-unresolved`, which says git would use the remote's name as
-   the address.
+   the address, and to give the remote a url; a remote other than origin can instead be removed, with any
+   `extensions.partialClone` setting that names it. Origin is always checked, so removing it does not help.
 
 ## Testing Plan
 
 1. `branch-rebase-integration-test/test-a-remote-git-finds-no-address-for-is-refused` (new, projects/miniforge/test,
    real git): origin with no settings, origin with settings but no url, origin whose url is `origin`, a partial clone
-   whose `extensions.partialClone` names a remote with no settings, and a promisor with no url. Then addresses as
-   names: `extensions.partialClone` set to an https URL with a user and password, or with a token as its user and no
-   colon, a `remote.<url>.promisor` key whose subsection is a URL with a user and password, and
-   `extensions.partialClone` set to a URL with a GitHub token in its path. Each refuses the rebase with
-   `:rebase-failed`, naming the remote without its user and password, redacted, and the message holds none of them;
-   origin's branch and the checkout are as they were.
+   whose `extensions.partialClone` names a remote with no settings, and a promisor with no url. Then addresses as names:
+   `extensions.partialClone` set to an https URL with a user and password, or with a token as its user and no colon, a
+   `remote.<url>.promisor` key whose subsection is a URL with a user and password, and `extensions.partialClone` set to
+   a URL with a GitHub token in its path. Each refuses the rebase with `:rebase-failed`, naming the remote without its
+   user and password, redacted, and the message holds none of them and gives the remedy that keeps origin; origin's
+   branch and the checkout are as they were.
 2. `branch-rebase-integration-test/test-an-address-git-does-not-give-stops-the-rebase` (new, `bounded-git/run`
    redefined for `ls-remote`): an answer stopped at its deadline refuses with git's error; an empty answer refuses
    naming origin. Each stops at that first answer, and origin is as it was.
@@ -54,22 +55,23 @@ value or a `remote.<name>.*` subsection that is a URL.
       `fix-stage/git-result`, which `fetch-address` does not call. Its rows are unchanged.
    2. `the-replay-has-the-repositorys-object-format-test` gives its repository an origin, itself, since `checked`
       refuses a checkout with none.
-4. Under babashka: `branch-rebase-integration-test`, 32 tests, 237 assertions, 0 failures, 0 errors. Pr-lifecycle's
+4. Under babashka: `branch-rebase-integration-test`, 32 tests, 246 assertions, 0 failures, 0 errors. Pr-lifecycle's
    component and project test namespaces, 67 of 68 loaded: 657 tests, 3672 assertions, 0 failures and 1 error, a
    Babashka row of `gh-output-test`, a test this PR does not change. `fix-loop-head-test` does not load under babashka and
    runs on the JVM.
-5. Under babashka, 6 mutants, all killed: the name and empty answers taken as addresses (killed by both new tests),
-   a failed or stopped read taken as an answer (killed by the stub test and by the failed-read row), and the refused
-   remote named with its user and password, or not redacted (killed by the address rows).
-6. On the JVM, `branch-rebase-integration-test`, six passes in one JVM: 32 tests and 237 assertions on the first
-   pass, 192 tests and 1422 assertions in all, 0 failures, 0 errors. The new tests' best warm passes were 8292 ms and
-   913 ms, so both are project tests. Pr-lifecycle's 68 component and project test namespaces: 693 tests, 3828
-   assertions, 0 failures, 0 errors.
+5. Under babashka, 7 mutants, all killed: the name and empty answers taken as addresses (killed by both new tests), a
+   failed or stopped read taken as an answer (killed by the stub test and by the failed-read row), and the refused
+   remote named with its user and password, or not redacted (killed by the address rows), and the message's former
+   remedy, remove its settings (killed by the new test).
+6. On the JVM, before the remedy text, `branch-rebase-integration-test`, six passes in one JVM: 32 tests and 237
+   assertions on the first pass, 192 tests and 1422 assertions in all, 0 failures, 0 errors. The new tests' best warm
+   passes were 8292 ms and 913 ms, so both are project tests. Pr-lifecycle's 68 component and project test namespaces:
+   693 tests, 3828 assertions, 0 failures, 0 errors.
 
 ## Size
 
-87 reportable lines from main (d60b2983fd), under the 600-line budget: 30 source, 57 test, in two commits of 69 and
-36 lines.
+86 reportable lines from main (67efd83b76), under the 600-line budget: 28 source, 58 test. Three commits change
+code, of 69, 36 and 3 lines.
 
 ## Deployment Plan
 
