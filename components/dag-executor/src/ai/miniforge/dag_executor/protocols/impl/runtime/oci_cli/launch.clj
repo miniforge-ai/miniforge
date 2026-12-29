@@ -41,7 +41,7 @@
 ;; ============================================================================
 (def ^{:stratum 0} default-workdir "/workspace")
 
-(defn- ^{:stratum 0} keep-alive-command
+(defn ^{:stratum 0} keep-alive-command
   "The capsule's main process. With a time limit in milliseconds it is
    `/bin/sleep` for that many seconds, rounded up: when it exits the
    container stops, and every command running in it ends, so the capsule
