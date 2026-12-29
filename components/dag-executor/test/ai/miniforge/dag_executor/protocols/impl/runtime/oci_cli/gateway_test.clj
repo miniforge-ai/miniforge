@@ -307,6 +307,8 @@
     (testing "given limits whose sum would pass Long/MAX_VALUE → Long/MAX_VALUE, never a wrapped value"
       (is (= Long/MAX_VALUE (gateway/lifetime-ms g (- Long/MAX_VALUE added -1))))
       (is (= Long/MAX_VALUE (gateway/lifetime-ms g Long/MAX_VALUE))))
+    (testing "given a declared :drain-ms of Long/MAX_VALUE, which the schema accepts → Long/MAX_VALUE, not a throw"
+      (is (= Long/MAX_VALUE (gateway/lifetime-ms (assoc-in g [:declaration :drain-ms] Long/MAX_VALUE) 600000))))
     (testing "given a limit that is not an integer → nil"
       (doseq [v [nil 1.5 "600000"]]
         (is (nil? (gateway/lifetime-ms g v)) (pr-str v))))

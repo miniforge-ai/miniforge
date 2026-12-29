@@ -320,14 +320,12 @@
   "The lifetime of the sidecar of `resolved` for a capsule whose time limit
    is `time-limit-ms` (§5.8.9): that limit, plus `drain-ms`, plus the
    release's bound on a stop or remove (`default-release-timeout-ms`). A
-   sum past Long/MAX_VALUE is Long/MAX_VALUE, never a wrapped value. Nil
-   when `time-limit-ms` is not an integer."
+   sum past Long/MAX_VALUE, from any of the three, is Long/MAX_VALUE,
+   never a wrapped value or a throw. Nil when `time-limit-ms` is not an
+   integer."
   [resolved time-limit-ms]
   (when (int? time-limit-ms)
-    (let [added (+ (drain-ms resolved) default-release-timeout-ms)]
-      (if (> time-limit-ms (- Long/MAX_VALUE added))
-        Long/MAX_VALUE
-        (+ time-limit-ms added)))))
+    (long (min Long/MAX_VALUE (+' time-limit-ms (drain-ms resolved) default-release-timeout-ms)))))
 
 (defn ^{:stratum 2} gateway-config
   "The non-secret configuration the gateway reads from its mounted file.
