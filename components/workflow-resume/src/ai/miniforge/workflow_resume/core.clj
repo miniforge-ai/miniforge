@@ -76,14 +76,16 @@
 (defn ^{:stratum 0} extract-completed-dag-branches
   "Each completed task's branch-registry entry, from its `:dag/task-completed`
    event: the branch it persisted, the branch its PR pushed, and the commit
-   it last pushed, by task id. A task that persisted no branch has `{}`,
-   which a resume tells from a task with no record."
+   it last pushed, by task id, in the form the DAG keys its tasks by
+   (`normalize-task-id`): a file event holds a UUID id as a string. A task
+   that persisted no branch has `{}`, which a resume tells from a task with
+   no record."
   [events]
   (into {}
         (keep (fn [event]
                 (let [data (get-in event [:dag/result :data])]
                   (when (= :dag/task-completed (:event/type event))
-                    [(:dag/task-id event)
+                    [(workflow-checkpoints/normalize-task-id (:dag/task-id event))
                      (if (:task-branch data)
                        {:branch     (:task-branch data)
                         :pr-branch  (get-in data [:pr-info :branch])

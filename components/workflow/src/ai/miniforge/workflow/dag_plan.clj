@@ -32,7 +32,8 @@
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.logging.interface :as log]
    [ai.miniforge.workflow.dag-merge-git :as merge-git]
-   [ai.miniforge.workflow.dag-plan-component-deps :as component-deps]))
+   [ai.miniforge.workflow.dag-plan-component-deps :as component-deps]
+   [ai.miniforge.workflow.task-id :as task-id]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -97,15 +98,9 @@
      :metrics {}}))
 
 ;; Level Traversal
-(defn ^{:stratum 0} normalize-task-id
-  "Preserve task IDs in their domain-native form.
-   UUID strings are parsed to UUIDs so mixed string/UUID inputs still align."
-  [x]
-  (cond
-    (uuid? x) x
-    (string? x) (or (parse-uuid x) x)
-    (keyword? x) x
-    :else x))
+(def ^{:stratum 0} normalize-task-id
+  "Preserve task IDs in their domain-native form (`task-id/normalize-task-id`)."
+  task-id/normalize-task-id)
 
 (defn ^{:stratum 0} build-deps-map [tasks]
   (->> tasks
