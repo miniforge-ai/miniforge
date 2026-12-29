@@ -19,7 +19,7 @@
 (defn ^{:stratum 0} with-run [supervisor abort! test-fn]
   (let [{:keys [ctx runtime calls]} (f/setup)
         handles (opsv/register-run-control! supervisor (:execution/id ctx)
-                   (:authority-directory runtime) abort!)
+                                            (:authority-directory runtime) abort!)
         controlled (merge runtime handles)]
     (try+
       (test-fn (assoc-in ctx [:execution/opts :opsv/pr-execution] controlled) controlled calls)

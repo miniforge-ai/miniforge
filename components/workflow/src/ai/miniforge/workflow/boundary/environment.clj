@@ -37,11 +37,11 @@
 
 (defn ^{:stratum 1} publish-persisted! [stream workflow-id data]
   (try+ (events/publish! stream (events/workspace-persisted stream workflow-id data))
-    (catch Object _ (preserve-critical! (:throwable &throw-context)) nil)))
+        (catch Object _ (preserve-critical! (:throwable &throw-context)) nil)))
 
 (defn ^{:stratum 1} publish-open-egress! [stream workflow-id capsule-id status]
   (try+ (events/publish! stream (events/capsule-open-egress stream workflow-id capsule-id status))
-    (catch Object _ (preserve-critical! (:throwable &throw-context)) nil)))
+        (catch Object _ (preserve-critical! (:throwable &throw-context)) nil)))
 
 (defn ^{:stratum 1} git
   "Run git in REPO with ARGS. Returns `{:exit :out :err}` as
@@ -50,10 +50,10 @@
    returned as a result."
   [repo & args]
   (try+ (apply shell/sh "git" "-C" (str repo) args)
-    (catch Object _
-      (let [error (:throwable &throw-context)]
-        (preserve-critical! error)
-        {:exit git-not-run-exit :out "" :err (str (ex-message error))}))))
+        (catch Object _
+          (let [error (:throwable &throw-context)]
+            (preserve-critical! error)
+            {:exit git-not-run-exit :out "" :err (str (ex-message error))}))))
 
 (defn ^{:stratum 1} head-sha [working-dir]
   (when working-dir
@@ -67,9 +67,9 @@
 (defn ^{:stratum 2} release! [executor environment-id]
   (when (and executor environment-id)
     (try+ (report-release (dag/release-environment! executor environment-id))
-      (catch Object _
-        (let [error (:throwable &throw-context)]
-          (preserve-critical! error)
-          (warn-release! (ex-message error)))))))
+          (catch Object _
+            (let [error (:throwable &throw-context)]
+              (preserve-critical! error)
+              (warn-release! (ex-message error)))))))
 
 (comment ::environment-effect-boundary)

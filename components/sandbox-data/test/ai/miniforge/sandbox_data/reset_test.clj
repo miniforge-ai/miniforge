@@ -52,19 +52,19 @@
 
 (defn- ^{:stratum 1} paid! [exercise!]
   (with-test-ledger
-   (fn [open]
-     (let [seed (fixture/ticket)
-           baseline (data/orders-baseline sample/plan)
-           scope (assoc (select-keys seed [:tenant :environment]) :fingerprint (:fingerprint baseline))
-           request {:ticket (assoc seed :operation (random-uuid) :attempt (random-uuid)
-                                   :intent-digest (apply str (repeat 64 "d")))
-                    :confirm true :revision 2}
-           read! (fn [challenge]
-                   (assoc (select-keys seed [:tenant :environment]) :challenge challenge
-                          :revision 3 :orders sample/joined))]
-       (is (= {:revision 1} (seed/deliver! (open) seed sample/plan (constantly {:revision 1}))))
-       (is (= 2 (:ledger/revision (data/pay-order! (:ledger (open)) scope 4281 1))))
-       (exercise! open request read! #(data/outstanding-orders (:ledger (open)) scope))))))
+    (fn [open]
+      (let [seed (fixture/ticket)
+            baseline (data/orders-baseline sample/plan)
+            scope (assoc (select-keys seed [:tenant :environment]) :fingerprint (:fingerprint baseline))
+            request {:ticket (assoc seed :operation (random-uuid) :attempt (random-uuid)
+                                    :intent-digest (apply str (repeat 64 "d")))
+                     :confirm true :revision 2}
+            read! (fn [challenge]
+                    (assoc (select-keys seed [:tenant :environment]) :challenge challenge
+                           :revision 3 :orders sample/joined))]
+        (is (= {:revision 1} (seed/deliver! (open) seed sample/plan (constantly {:revision 1}))))
+        (is (= 2 (:ledger/revision (data/pay-order! (:ledger (open)) scope 4281 1))))
+        (exercise! open request read! #(data/outstanding-orders (:ledger (open)) scope))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -120,7 +120,7 @@
            ports (assoc (open) :authorized? check)
            never (fn [_] (is false))]
        (is (anomaly/anomaly? (reset/submit! ports request sample/plan
-                                           (fn [_] (reset! active false) {:revision 3}))))
+                                            (fn [_] (reset! active false) {:revision 3}))))
        (is (false? @active))
        (reset! active true)
        (is (anomaly/anomaly? (reset/submit! (open) request sample/plan never)))

@@ -33,6 +33,6 @@
 
 (defn ^{:stratum 1} invoke! [root owner stopped? prepare!]
   (durability/with-current-record! root (str (:workflow/id owner)) settings/budget stopped?
-                                  (partial prepare-current! owner prepare!)))
+    (partial prepare-current! owner prepare!)))
 
 (comment ::never-wait-for-the-provider-under-the-publication-lock)

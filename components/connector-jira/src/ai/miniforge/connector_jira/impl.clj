@@ -65,8 +65,8 @@
 (defn- ^{:stratum 0} error-response
   [status resp]
   (http/error-response status resp
-    {:rate-limited   (msg/t :jira/rate-limited)
-     :request-failed (fn [s e] (msg/t :jira/request-failed {:status s :error e}))}))
+                       {:rate-limited   (msg/t :jira/rate-limited)
+                        :request-failed (fn [s e] (msg/t :jira/request-failed {:status s :error e}))}))
 
 (defn- ^{:stratum 0} require-resource!
   "Look up resource def or throw."

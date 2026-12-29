@@ -61,7 +61,7 @@
         (let [replacement (open-store)
               reopened (service/service
                         (f/ports (assoc ports :store replacement
-                                              :apply-provider-control! (fn [_] (throw (AssertionError. "Duplicate effect"))))))
+                                        :apply-provider-control! (fn [_] (throw (AssertionError. "Duplicate effect"))))))
               event-order #(mapv :event/to (:job-store/events (store/run-history replacement run-id)))]
           (is (= [:running :queued] (event-order)))
           (is (= :queued (:state (service/inspect-control reopened owner run-id control-id))))

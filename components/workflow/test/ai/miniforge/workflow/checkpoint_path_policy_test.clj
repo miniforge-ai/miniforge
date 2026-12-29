@@ -88,7 +88,7 @@
 
 (defn- ^{:stratum 1} verify-sticky-leaf [root]
   (java.nio.file.Files/setAttribute (fs/path root) "unix:mode" (int sticky-world-writable-mode)
-                                   (make-array java.nio.file.LinkOption 0))
+                                    (make-array java.nio.file.LinkOption 0))
   (is (thrown? IOException (directory/prepare! root))))
 
 (deftest ^{:stratum 1} trusted-aliases-are-resolved (fixture/call-with-posix-checkpoint-root verify-trusted-alias))

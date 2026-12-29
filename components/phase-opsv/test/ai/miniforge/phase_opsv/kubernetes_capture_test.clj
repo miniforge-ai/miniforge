@@ -28,11 +28,11 @@
 
 (deftest ^{:stratum 0} test-partial-foreign-and-malformed-pod-lists-stop-before-derived-reads
   (doseq [[path value] [[["metadata" "continue"] "more-results"]
-                      [["items" 0 "metadata" "namespace"] "another-namespace"]
-                      [["items" 0 "spec" "nodeName"] "../other-resource"]
-                      [["items" 0 "spec" "containers" 0 "env" 0 "valueFrom" "configMapKeyRef" "name"] ""]
-                      [["items" 0 "spec" "containers" 0 "env" 0 "valueFrom"] {"fileKeyRef" {"volumeName" "unmodelled" "path" "environment" "key" "workers"}}]
-                      [["items" 0 "spec" "volumes"] [{"name" "disk" "persistentVolumeClaim" {"claimName" "outside-capture"}}]]]]
+                        [["items" 0 "metadata" "namespace"] "another-namespace"]
+                        [["items" 0 "spec" "nodeName"] "../other-resource"]
+                        [["items" 0 "spec" "containers" 0 "env" 0 "valueFrom" "configMapKeyRef" "name"] ""]
+                        [["items" 0 "spec" "containers" 0 "env" 0 "valueFrom"] {"fileKeyRef" {"volumeName" "unmodelled" "path" "environment" "key" "workers"}}]
+                        [["items" 0 "spec" "volumes"] [{"name" "disk" "persistentVolumeClaim" {"claimName" "outside-capture"}}]]]]
     (let [routes (assoc-in (fixture/routes false) (into [fixture/pods-path] path) value)
           [result calls] (fixture/observe! routes {})]
       (is (anomaly/anomaly? result))

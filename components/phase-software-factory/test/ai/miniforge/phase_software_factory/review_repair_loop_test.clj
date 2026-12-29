@@ -86,8 +86,8 @@
                :execution/input {:description "Build widget"}
                :execution/phase-results {:plan {:result {:output nil}}
                                          :review {:result {:output {:review/decision :changes-requested
-                                                                     :review/feedback [{:severity :blocking
-                                                                                         :description "Missing require"}]}}}}}
+                                                                    :review/feedback [{:severity :blocking
+                                                                                       :description "Missing require"}]}}}}}
           {:keys [task]} (build-implement-task ctx)]
       (is (= [{:severity :blocking :description "Missing require"}]
              (:task/review-feedback task))
@@ -319,13 +319,13 @@
    (let [result {:output (merge {:review/decision decision} review-output)
                  :metrics {:tokens 100 :duration-ms 5000}}
          ctx {:phase {:started-at (- (System/currentTimeMillis) 1000)
-                     :iterations iterations
-                     :budget {:iterations max-iterations}
-                     :result result}
-             :phase-config {:phase :review}
-             :execution/phase-results {}
-             :execution/input {:description "test task"}
-             :execution/metrics {}}
+                      :iterations iterations
+                      :budget {:iterations max-iterations}
+                      :result result}
+              :phase-config {:phase :review}
+              :execution/phase-results {}
+              :execution/input {:description "test task"}
+              :execution/metrics {}}
          ;; Call leave-review via the interceptor
          interceptor (phase/get-phase-interceptor {:phase :review})
          leave-fn (:leave interceptor)

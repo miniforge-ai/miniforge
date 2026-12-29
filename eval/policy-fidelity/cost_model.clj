@@ -75,20 +75,20 @@
                  sum-files)                                             ; file suffix: full
       b-warmup (* (+ sysB rulesB) 1.25)]                                ; one-time write, amortized
   (println (format "Fixture: %d files, %d review-applicable rules\n" nf nr))
-    (println (format "%-22s %8s %12s %12s" "config" "calls" "input-tok" "USD/gate"))
-    (doseq [[label calls tk model]
-            [["sonnet-A uncached" a-calls a-unc "sonnet-4.6"]
-             ["sonnet-A cached"   a-calls a-cac "sonnet-4.6"]
-             ["opus-A   uncached" a-calls a-unc "opus-4.8"]
-             ["opus-B   uncached" b-calls b-unc "opus-4.8"]
-             ["opus-B   cached/gate" b-calls b-cac "opus-4.8"]
-             ["opus-B   cross-run" b-calls b-xrun "opus-4.8"]
-             ["sonnet-B uncached" b-calls b-unc "sonnet-4.6"]]]
-      (println (format "%-22s %8d %12d %12.4f"
-                       label calls (long tk) (cost model tk))))
-    (println (format "\nopus-B one-time rule-pack write (amortized over a TTL window): $%.4f" (cost "opus-4.8" b-warmup)))
-    (println (format "\nuncached: opus-B is %.2fx the cost of sonnet-A" (/ (cost "opus-4.8" b-unc) (cost "sonnet-4.6" a-unc))))
-    (println (format "cached:   opus-B is %.2fx the cost of sonnet-A" (/ (cost "opus-4.8" b-cac) (cost "sonnet-4.6" a-cac))))
-    (println (format "caching cuts opus-B input cost %.0f%%" (* 100.0 (- 1.0 (/ b-cac b-unc)))))
-    (println (format "caching cuts sonnet-A input cost %.0f%%" (* 100.0 (- 1.0 (/ a-cac a-unc))))))
+  (println (format "%-22s %8s %12s %12s" "config" "calls" "input-tok" "USD/gate"))
+  (doseq [[label calls tk model]
+          [["sonnet-A uncached" a-calls a-unc "sonnet-4.6"]
+           ["sonnet-A cached"   a-calls a-cac "sonnet-4.6"]
+           ["opus-A   uncached" a-calls a-unc "opus-4.8"]
+           ["opus-B   uncached" b-calls b-unc "opus-4.8"]
+           ["opus-B   cached/gate" b-calls b-cac "opus-4.8"]
+           ["opus-B   cross-run" b-calls b-xrun "opus-4.8"]
+           ["sonnet-B uncached" b-calls b-unc "sonnet-4.6"]]]
+    (println (format "%-22s %8d %12d %12.4f"
+                     label calls (long tk) (cost model tk))))
+  (println (format "\nopus-B one-time rule-pack write (amortized over a TTL window): $%.4f" (cost "opus-4.8" b-warmup)))
+  (println (format "\nuncached: opus-B is %.2fx the cost of sonnet-A" (/ (cost "opus-4.8" b-unc) (cost "sonnet-4.6" a-unc))))
+  (println (format "cached:   opus-B is %.2fx the cost of sonnet-A" (/ (cost "opus-4.8" b-cac) (cost "sonnet-4.6" a-cac))))
+  (println (format "caching cuts opus-B input cost %.0f%%" (* 100.0 (- 1.0 (/ b-cac b-unc)))))
+  (println (format "caching cuts sonnet-A input cost %.0f%%" (* 100.0 (- 1.0 (/ a-cac a-unc))))))
 (System/exit 0)

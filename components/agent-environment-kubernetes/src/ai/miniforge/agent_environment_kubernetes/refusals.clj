@@ -228,8 +228,8 @@
                    :when (and (not= (normalize toleration) (normalize altered))
                               (or (not= :value change) (not (str/blank? (:key toleration)))))]
                [(conj id change) (if (some? i)
-                                  (assoc-in own [:spec :tolerations i] altered)
-                                  (tolerating own altered))]))))
+                                   (assoc-in own [:spec :tolerations i] altered)
+                                   (tolerating own altered))]))))
 
 (def ^{:private true :stratum 1} own-options
   "Security options that no pod or container may set, with values for each.
@@ -418,7 +418,7 @@
   (into {:refusal/list-all-pods ["list" "pods" "-A"]}
         (mapcat (partial granting [[["get" "list" "watch"] ["pods"]]
                                    [["get"] ["pods/log" "pods/attach" "pods/portforward"
-                                                         "pods/status" "pods/ephemeralcontainers" "pods/resize"]]
+                                             "pods/status" "pods/ephemeralcontainers" "pods/resize"]]
                                    [["create"] ["pods/attach" "pods/portforward"]]
                                    [proxy-verbs ["pods/proxy"]]]))
         foreign-namespaces))

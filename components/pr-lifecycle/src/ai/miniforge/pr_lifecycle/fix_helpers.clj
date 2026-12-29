@@ -29,6 +29,7 @@
    [ai.miniforge.pr-lifecycle.fix-helper-rules :as rules]
    [ai.miniforge.pr-lifecycle.messages :as messages]
    [ai.miniforge.resource-cleanup.interface :as cleanup]
+   [clojure.java.io :as io]
    [clojure.string :as str]
    [slingshot.slingshot :refer [try+]]))
 
@@ -37,9 +38,10 @@
 (def ^{:stratum 0} reason-messages
   "The message that says why a value was refused, by reason
    (`fix-helper-match/verdict`)."
-  {:not-allowed          :fix/helper-not-allowed
-   :program-unresolved   :fix/helper-program-unresolved
-   :git-not-in-exec-path :fix/helper-git-not-in-exec-path})
+  {:not-allowed              :fix/helper-not-allowed
+   :program-unresolved       :fix/helper-program-unresolved
+   :program-path-not-literal :fix/helper-program-path-not-literal
+   :git-not-in-exec-path     :fix/helper-git-not-in-exec-path})
 
 (defn ^{:stratum 0} parse-listing
   "The entries of `git config --show-scope --show-origin --list -z`
@@ -76,26 +78,28 @@
 (defn ^{:stratum 0} refusals
   "Each entry of `listing` (`parse-listing`) whose key `registry` and
    `rules` judge (`match/judged?`) and whose value they do not allow in
-   `ctx` (`match/verdict`), as {:key :scope :origin :reason}. Values are
+   `ctx` (`match/verdict`), as {:key :scope :origin :reason}, and :path
+   for a program found at a path the check does not accept. Values are
    left out."
   [ctx rules registry listing]
   (vec (for [{:keys [key value] :as e} listing
              :when (match/judged? rules registry key)
              :let [reason (match/verdict ctx rules key value)]
              :when reason]
-         (assoc (select-keys e [:key :scope :origin]) :reason reason))))
+         (merge (select-keys e [:key :scope :origin]) reason))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} refused-error
   "dag/err :fix-helper-refused for the worktree at `path`, naming each of
    `refused` (`refusals`) by key, scope and origin with why its value is
-   refused; `exec-path` is git's exec path."
+   refused, and the path a reason names; `exec-path` is git's exec path."
   [path exec-path refused]
-  (let [line (fn [{:keys [key scope origin reason]}]
+  (let [line (fn [{:keys [key scope origin reason] program-path :path}]
                (messages/system-t :fix/helper-refusal
                                   {:key key :scope scope :origin origin
-                                   :reason (messages/system-t (get reason-messages reason) {:exec-path exec-path})}))]
+                                   :reason (messages/system-t (get reason-messages reason)
+                                                              {:exec-path exec-path :program-path program-path})}))]
     (dag/err :fix-helper-refused
              (messages/system-t :fix/helper-refused {:path path :refusals (str/join "; " (map line refused))})
              {:refused refused})))
@@ -108,15 +112,19 @@
    approves (`refusals`); else dag/err :fix-helper-refused
    (`refused-error`), or :fix-helper-unreadable when git's exec path, the
    worktree's top level and git dirs, or the listing cannot be read. An
-   interrupt throws InterruptedException, the thread's flag set (`git-out`). Runs
+   interrupt throws InterruptedException, the thread's flag set (`git-out`).
+   The exec path is git's output less the newline it ends with, and a
+   relative `worktree-path` is taken from the directory this process runs
+   in. Runs
    `git --exec-path`, `git rev-parse` and `git config --list` under the
    fix path's deadline. The listing takes includeIf conditions (onbranch:,
    gitdir:, hasconfig:remote.*.url:) as the checkout meets them now, so
    run this on the HEAD, branch and remotes the git command it guards
    runs on, right before that command."
   [worktree-path git-env]
-  (let [out (partial git-out worktree-path git-env)
-        exec-path (some-> (out ["--exec-path"]) str/trim)
+  (let [worktree-path (.getAbsolutePath (io/file worktree-path))
+        out (partial git-out worktree-path git-env)
+        exec-path (some-> (out ["--exec-path"]) (str/replace #"\n\z" ""))
         roots (some-> (out ["rev-parse" "--path-format=absolute" "--show-toplevel" "--git-dir" "--git-common-dir"])
                       str/split-lines)
         listing (some-> (out ["config" "--show-origin" "--show-scope" "--includes" "--list" "-z"]) parse-listing)]

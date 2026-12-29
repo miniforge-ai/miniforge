@@ -56,7 +56,7 @@
       (let [queued (f/queue decision)
             control-id (:event/control-id queued)
             before (run/transition validated (assoc queued :event/control-intent (intent validated queued)
-                                                     :event/acceptance-protocol :receipt-v1))
+                                                    :event/acceptance-protocol :receipt-v1))
             proof (receipt before queued)
             bare (f/control decision :applied)
             event (assoc bare :event/acceptance-proof proof)
@@ -79,7 +79,7 @@
                                [:proof/candidate-hash (:proof/sha256 proof)] [:proof/policy-revision "old"]]]
             (is (refused? (run/transition before (assoc-in event [:event/acceptance-proof key] value)))))
           (is (refused? (run/transition applied (assoc-in verify [:event/acceptance-proof :proof/receipt-id]
-                                                         (random-uuid))))))))))
+                                                          (random-uuid))))))))))
 
 (deftest ^{:stratum 2} test-legacy-durable-intent-replays-without-a-proof
   (let [validated (:validated f/paths)

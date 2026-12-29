@@ -217,17 +217,17 @@
                                :last-failure nil})
         new-total (inc (:total-calls current-stats))
         new-successful (if success?
-                        (inc (:successful-calls current-stats))
-                        (:successful-calls current-stats))
+                         (inc (:successful-calls current-stats))
+                         (:successful-calls current-stats))
         new-success-rate (if (> new-total 0)
-                          (double (/ new-successful new-total))
-                          0.0)
+                           (double (/ new-successful new-total))
+                           0.0)
         updated-stats (-> current-stats
-                         (assoc :total-calls new-total)
-                         (assoc :successful-calls new-successful)
-                         (assoc :success-rate new-success-rate)
-                         (assoc :last-failure (when-not success?
-                                                (str (java.time.Instant/now)))))
+                          (assoc :total-calls new-total)
+                          (assoc :successful-calls new-successful)
+                          (assoc :success-rate new-success-rate)
+                          (assoc :last-failure (when-not success?
+                                                 (str (java.time.Instant/now)))))
         new-health (assoc-in health [:backends backend-key] updated-stats)]
     (save-health! new-health)
     updated-stats))
@@ -305,8 +305,8 @@
          to-key (keyword to-backend)
          cooldown-until-str (str now)
          updated-health (-> health
-                           (assoc-in [:switch-cooldowns from-key] cooldown-until-str)
-                           (assoc :default-backend to-key))]
+                            (assoc-in [:switch-cooldowns from-key] cooldown-until-str)
+                            (assoc :default-backend to-key))]
      (save-health! updated-health)
      {:from from-key
       :to to-key
@@ -391,8 +391,8 @@
    Returns: Map with :should-switch?, :from, :to, or nil if no switch"
   ([current-backend]
    (check-and-switch-if-needed current-backend
-                                default-success-rate-threshold
-                                default-switch-cooldown-ms))
+                               default-success-rate-threshold
+                               default-switch-cooldown-ms))
   ([current-backend threshold cooldown-ms]
    (when (and (should-switch-backend? current-backend threshold)
               (not (in-cooldown? current-backend cooldown-ms)))

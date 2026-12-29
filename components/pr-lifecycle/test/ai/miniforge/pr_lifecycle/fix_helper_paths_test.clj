@@ -57,7 +57,7 @@
    limit of 40."
   [base worktree & dirs]
   (sut/context (str base "/" worktree) [(str base "/repo/.git") (str base "/gitdir")]
-               {"PATH" (str/join ":" (map #(str base "/" %) dirs))} (str base "/exec") 40))
+    {"PATH" (str/join ":" (map #(str base "/" %) dirs))} (str base "/exec") 40))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -115,6 +115,21 @@
           (is (not (sut/inside? c p)) p))
         (finally (fs/delete-tree base))))))
 
+(deftest ^{:stratum 1} test-the-file-system-root-as-a-root-holds-every-path
+  (testing "given the worktree or a git dir at / → / and every path below it inside, PATH and the exec path unsafe; given a root /a → /ab is not below it"
+    (let [base (layout!)
+          at #(str base "/" %)
+          c {:roots ["/"] :max-links 40}]
+      (try
+        (is (sut/under? ["/"] "/tmp/tool"))
+        (is (not (sut/under? ["/a"] "/ab")))
+        (doseq [p ["/" (at "opt/gh") (at "bin/tool")]]
+          (is (sut/inside? c p) p))
+        (let [ctx (sut/context "/" [(at "repo/.git")] {"PATH" (at "bin")} (at "exec") 40)]
+          (is (and (:unsafe-path? ctx) (:unsafe-exec-path? ctx)))
+          (is (nil? (sut/program-path ctx "tool"))))
+        (finally (fs/delete-tree base))))))
+
 (deftest ^{:stratum 1} test-a-name-resolves-as-git-finds-it
   (testing "given a name on the exec path and PATH, on PATH only, in an earlier PATH directory, behind a directory or a file without execute bits, or as a link to a file outside → the first file git runs, as found and as its real path; given no such file or a name with a / → none"
     (let [base (layout!)
@@ -139,7 +154,7 @@
         (finally (fs/delete-tree base))))))
 
 (deftest ^{:stratum 1} test-an-entry-the-worktree-could-change-refuses-the-name
-  (testing "given the file found, or an entry ahead of it that either lookup skips, leading into the worktree, also when the worktree is reached through a link; given lookups by the shell and git that pick different files → none; given such an entry after the file found → the file"
+  (testing "given the file found, or an entry ahead of it that either lookup skips, leading into the worktree, also when the worktree is reached through a link; given lookups by the shell and git that pick different files; given such an entry after the file found → none"
     (let [base (layout!)
           at #(str base "/" %)]
       (try
@@ -155,7 +170,7 @@
                        [(ctx base "repo" "ahead" "bin") "tool"]
                        [(ctx base "repo" "plain" "bin") "tool"]]]
           (is (nil? (sut/program-path c n)) (pr-str (:path c))))
-        (is (= (at "bin/tool") (:program/path (sut/program-path (ctx base "repo" "bin" "linked") "tool"))))
+        (is (nil? (sut/program-path (ctx base "repo" "bin" "linked") "tool")))
         (link! base "exec/tool" (at "repo/scripts/x"))
         (is (nil? (sut/program-path (ctx base "repo" "bin") "tool")))
         (with-redefs [sut/owner-executable? #(not (str/starts-with? (str %) (at "first")))]
@@ -185,7 +200,7 @@
           (is (and (:unsafe-path? c) (:unsafe-exec-path? c)) (pr-str dirs))
           (is (nil? (sut/program-path c "tool")) (pr-str dirs)))
         (is (:unsafe-path? (sut/context (at "wt-link") git-dirs {"PATH" (str (at "repo/scripts") ":" (at "bin"))}
-                                        (at "exec") 40)))
+                             (at "exec") 40)))
         (let [c (of {"PATH" (at "bin")} (at "exec"))]
           (is (not (or (:unsafe-path? c) (:unsafe-exec-path? c))))
           (is (some? (sut/program-path c "tool"))))

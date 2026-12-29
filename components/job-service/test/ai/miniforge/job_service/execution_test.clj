@@ -45,8 +45,8 @@
                                     :submission/idempotency-key "legacy"
                                     :submission/request-digest (apply str (repeat 64 "a"))
                                     :submission/admission {:run/id run-id :run/created-at fixtures/t0
-                                                          :run/workflow {:id "implement" :version "1.0.0"}
-                                                          :run/policy-revision "legacy-policy"}})
+                                                           :run/workflow {:id "implement" :version "1.0.0"}
+                                                           :run/policy-revision "legacy-policy"}})
         calls (atom [])
         svc (service/service (fixtures/ports {:store store :runner (fixtures/recording-runner #(swap! calls conj %))}))]
     (is (= [{:recovery/run-id run-id :recovery/result :missing-request}]

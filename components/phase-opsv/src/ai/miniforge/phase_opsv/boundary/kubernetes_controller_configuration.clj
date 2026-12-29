@@ -33,6 +33,6 @@
 
 (defn ^{:stratum 2} project [input]
   (anomaly/let-ok [input (admitted input)
-                  selected (membership input)
-                  controlled (controllers selected)]
+                   selected (membership input)
+                   controlled (controllers selected)]
     (or (configuration/project input selected controlled) (conflict))))

@@ -49,10 +49,10 @@
 (defn ^{:stratum 1} read-object
   ([data] (read-object data 3))
   ([data limit]
-    (binding [factory/*json-factory* strict]
-      (let [text (str (.decode (.newDecoder StandardCharsets/UTF_8) (ByteBuffer/wrap data)))]
-        (when (shallow? text limit)
-          (with-open [input (StringReader. text)]
-            (when (= 1 (count (take 2 (json/parsed-seq input false))))
-              (let [value (exact/read-str text :bigdec true)]
-                (when (map? value) value)))))))))
+   (binding [factory/*json-factory* strict]
+     (let [text (str (.decode (.newDecoder StandardCharsets/UTF_8) (ByteBuffer/wrap data)))]
+       (when (shallow? text limit)
+         (with-open [input (StringReader. text)]
+           (when (= 1 (count (take 2 (json/parsed-seq input false))))
+             (let [value (exact/read-str text :bigdec true)]
+               (when (map? value) value)))))))))

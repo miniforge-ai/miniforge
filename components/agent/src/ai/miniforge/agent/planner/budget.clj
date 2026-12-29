@@ -70,7 +70,7 @@
    the phase timeout."
   [spec-text existing-files effective-system model reserve]
   (let [assemble (partial assemble-with-shed
-                         spec-text existing-files effective-system model reserve)
+                          spec-text existing-files effective-system model reserve)
         total    (count existing-files)
         kept     (count (filter :keep-inline? existing-files))
         r        (assemble planner-prompt/format-existing-files-shed (- total kept))]

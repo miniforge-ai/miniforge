@@ -49,10 +49,10 @@
 (def ^{:stratum 0} Page
   [:map {:closed true}
    [:candidates [:vector [:map {:closed true}
-                         [:scope [:vector {:min 1} :string]]
-                         [:run-id :uuid]
-                         [:control-id {:optional true} :uuid]
-                         [:running? {:optional true} [:= true]]]]]
+                          [:scope [:vector {:min 1} :string]]
+                          [:run-id :uuid]
+                          [:control-id {:optional true} :uuid]
+                          [:running? {:optional true} [:= true]]]]]
    [:next-cursor [:maybe :string]]])
 
 (defn- ^{:stratum 0} stop! [^ScheduledThreadPoolExecutor pool wait-ms]

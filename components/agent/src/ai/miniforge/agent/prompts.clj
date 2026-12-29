@@ -66,15 +66,15 @@
         (or (when (map? prompt-data)
               (:prompt/system prompt-data))
             (response/throw-anomaly! :anomalies/fault
-                                    "Prompt data missing :prompt/system key"
-                                    (malformed-prompt-data agent-type
-                                                           resource-path
-                                                           prompt-data))))
+                                     "Prompt data missing :prompt/system key"
+                                     (malformed-prompt-data agent-type
+                                                            resource-path
+                                                            prompt-data))))
       (response/throw-anomaly! :anomalies/fault
-                                "Could not find prompt resource"
-                                {:agent-type agent-type
-                                 :resource-path resource-path
-                                 :config/error :invalid-config}))))
+                               "Could not find prompt resource"
+                               {:agent-type agent-type
+                                :resource-path resource-path
+                                :config/error :invalid-config}))))
 
 (defn load-prompt-data
   "Load full prompt data map from resources.
@@ -98,10 +98,10 @@
       (with-open [rdr (io/reader resource)]
         (edn/read (java.io.PushbackReader. rdr)))
       (response/throw-anomaly! :anomalies/fault
-                                "Could not find prompt resource"
-                                {:agent-type agent-type
-                                 :resource-path resource-path
-                                 :config/error :invalid-config}))))
+                               "Could not find prompt resource"
+                               {:agent-type agent-type
+                                :resource-path resource-path
+                                :config/error :invalid-config}))))
 
 ;------------------------------------------------------------------------------ Layer 1
 ;; Progress-monitor factory
@@ -146,7 +146,7 @@
    callers pass code, markdown, diffs, and EDN that must not be escaped."
   [template substitutions]
   (selmer-util/without-escaping
-    (selmer/render (or template "") (template-context substitutions))))
+   (selmer/render (or template "") (template-context substitutions))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

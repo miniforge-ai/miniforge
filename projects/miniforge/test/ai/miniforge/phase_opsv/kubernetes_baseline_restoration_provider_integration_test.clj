@@ -46,7 +46,7 @@
 
 (defn- ^{:stratum 0} check-current-approval [fixture]
   (let [changed (assoc-in fixture [:recovery/runtime :context :execution/opts
-                                  :opsv/recovery-plan-admission :recovery/approved-plan-hashes] #{})
+                                   :opsv/recovery-plan-admission :recovery/approved-plan-hashes] #{})
         [result calls] (fixtures/execute changed)]
     (is (not= :succeeded (:effect/state result)))
     (is (empty? calls))))
@@ -97,9 +97,9 @@
 
 (deftest ^{:stratum 1} fresh-physical-target-and-revision-are-required-before-restoration-dispatch-test
   (doseq [[path value] [[[inventory/deployment-path "metadata" "resourceVersion"] "changed-before-dispatch"]
-                       [[inventory/deployment-path "metadata" "uid"] "foreign-deployment"]
-                       [[native/cluster-path "metadata" "uid"] "foreign-cluster-root"]
-                       [[inventory/deployment-path "spec" "replicas"] 99]]]
+                        [[inventory/deployment-path "metadata" "uid"] "foreign-deployment"]
+                        [[native/cluster-path "metadata" "uid"] "foreign-cluster-root"]
+                        [[inventory/deployment-path "spec" "replicas"] 99]]]
     (fixtures/with-proposed (partial check-live-change path value))))
 
 (deftest ^{:stratum 1} revoked-current-plan-approval-prevents-all-restoration-provider-reads-test

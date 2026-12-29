@@ -62,64 +62,64 @@
 
 (deftest ^{:stratum 1} checkpoint-byte-limit-is-inclusive-and-counts-even-trailing-whitespace
   (fixture/call-with-temp-checkpoint-root
-    (fn [root]
-      (let [{id :workflow/id phase :checkpoint/phase-path} (committed! root)]
-        (pad-to-limit! phase)
-        (is (= files/max-record-bytes (Files/size (fs/path phase))))
-        (is (= id (:workflow/id (read-reference! root id))))
-        (spit phase " " :append true)
-        (is (= :invalid-input (:anomaly/type (read-reference! root id))))))))
+   (fn [root]
+     (let [{id :workflow/id phase :checkpoint/phase-path} (committed! root)]
+       (pad-to-limit! phase)
+       (is (= files/max-record-bytes (Files/size (fs/path phase))))
+       (is (= id (:workflow/id (read-reference! root id))))
+       (spit phase " " :append true)
+       (is (= :invalid-input (:anomaly/type (read-reference! root id))))))))
 
 (deftest ^{:stratum 1} malformed-utf8-in-any-committed-record-prevents-a-reference
   (fixture/call-with-temp-checkpoint-root
-    (fn [root]
-      (doseq [key [:checkpoint/manifest-path :checkpoint/machine-snapshot-path :checkpoint/phase-path]]
-        (let [{id :workflow/id :as checkpoint} (committed! root)]
-          (is (= id (:workflow/id (read-reference! root id))))
-          (append-truncated-utf8! (get checkpoint key))
-          (is (= :unavailable (:anomaly/type (read-reference! root id))) (str key)))))))
+   (fn [root]
+     (doseq [key [:checkpoint/manifest-path :checkpoint/machine-snapshot-path :checkpoint/phase-path]]
+       (let [{id :workflow/id :as checkpoint} (committed! root)]
+         (is (= id (:workflow/id (read-reference! root id))))
+         (append-truncated-utf8! (get checkpoint key))
+         (is (= :unavailable (:anomaly/type (read-reference! root id))) (str key)))))))
 
 (deftest ^{:stratum 1} a-root-replaced-during-lock-acquisition-is-never-read
   (fixture/call-with-temp-checkpoint-root
-    (fn [parent]
-      (let [root (fs/create-dir (fs/path parent "current"))
-            saved (fs/path parent "original")
-            {id :workflow/id} (committed! root)
-            original (directory-key root)
-            failure (files/refused :unavailable)]
-        (is (some? original))
-        (with-redefs [durability/resolve-qualified-root (fn [_] (if (= original (directory-key root)) root failure))
-                      lock/with-run-lock (partial swap-before-inspection! lock/with-run-lock saved)
-                      files/read! (fn [_] (throw (AssertionError.)))]
-          (is (identical? failure (checkpoints/inspect-current-checkpoint-reference! ::qualified-root id)))
-          (is (= original (directory-key saved))))))))
+   (fn [parent]
+     (let [root (fs/create-dir (fs/path parent "current"))
+           saved (fs/path parent "original")
+           {id :workflow/id} (committed! root)
+           original (directory-key root)
+           failure (files/refused :unavailable)]
+       (is (some? original))
+       (with-redefs [durability/resolve-qualified-root (fn [_] (if (= original (directory-key root)) root failure))
+                     lock/with-run-lock (partial swap-before-inspection! lock/with-run-lock saved)
+                     files/read! (fn [_] (throw (AssertionError.)))]
+         (is (identical? failure (checkpoints/inspect-current-checkpoint-reference! ::qualified-root id)))
+         (is (= original (directory-key saved))))))))
 
 (deftest ^{:stratum 1} losing-the-root-while-reading-suppresses-the-reference
   (fixture/call-with-temp-checkpoint-root
-    (fn [root]
-      (let [{id :workflow/id} (committed! root)
-            actual-read! files/read!
-            failure (files/refused :unavailable)
-            current (atom (fs/path root))]
-        (with-redefs [durability/resolve-qualified-root (fn [_] @current)
-                      files/read! (fn [path] (reset! current failure) (actual-read! path))]
-          (is (identical? failure (checkpoints/inspect-current-checkpoint-reference! ::qualified-root id))))))))
+   (fn [root]
+     (let [{id :workflow/id} (committed! root)
+           actual-read! files/read!
+           failure (files/refused :unavailable)
+           current (atom (fs/path root))]
+       (with-redefs [durability/resolve-qualified-root (fn [_] @current)
+                     files/read! (fn [path] (reset! current failure) (actual-read! path))]
+         (is (identical? failure (checkpoints/inspect-current-checkpoint-reference! ::qualified-root id))))))))
 
 (deftest ^{:stratum 1} published-reference-excludes-execution-state-and-changes-with-the-content
   (fixture/call-with-temp-checkpoint-root
-    (fn [root]
-      (let [{id :workflow/id snapshot :checkpoint/machine-snapshot-path} (committed! root)
-            reference (read-reference! root id)]
-        (is (not (anomaly/anomaly? reference)))
-        (is (= id (:workflow/id reference)))
-        (is (= (str (fs/file-name (fs/parent snapshot))) (:checkpoint/generation reference)))
-        (is (= #{:workflow/id :checkpoint/generation :checkpoint/content-hash :checkpoint/recorded-at}
-               (set (keys reference))))
-        (is (= reference (read-reference! root id)))
-        (rewrite! snapshot #(assoc % :execution/output {:changed true}))
-        (let [changed (read-reference! root id)]
-          (is (not (anomaly/anomaly? changed)))
-          (is (not= (:checkpoint/content-hash reference) (:checkpoint/content-hash changed))))))))
+   (fn [root]
+     (let [{id :workflow/id snapshot :checkpoint/machine-snapshot-path} (committed! root)
+           reference (read-reference! root id)]
+       (is (not (anomaly/anomaly? reference)))
+       (is (= id (:workflow/id reference)))
+       (is (= (str (fs/file-name (fs/parent snapshot))) (:checkpoint/generation reference)))
+       (is (= #{:workflow/id :checkpoint/generation :checkpoint/content-hash :checkpoint/recorded-at}
+              (set (keys reference))))
+       (is (= reference (read-reference! root id)))
+       (rewrite! snapshot #(assoc % :execution/output {:changed true}))
+       (let [changed (read-reference! root id)]
+         (is (not (anomaly/anomaly? changed)))
+         (is (not= (:checkpoint/content-hash reference) (:checkpoint/content-hash changed))))))))
 
 (defn- ^{:stratum 1} check-persisted-bytes! [root]
   (let [{id :workflow/id phase :checkpoint/phase-path} (committed! root)
@@ -136,58 +136,58 @@
 
 (deftest ^{:stratum 1} manifest-cannot-name-the-phase-of-another-run
   (fixture/call-with-temp-checkpoint-root
-    (fn [root]
-      (let [{id :workflow/id manifest :checkpoint/manifest-path} (committed! root)
-            {foreign-phase :checkpoint/phase-path} (committed! root)]
-        (rewrite! manifest #(assoc-in % [:workflow/phase-checkpoints :plan] foreign-phase))
-        (is (= :conflict (:anomaly/type (read-reference! root id))))))))
+   (fn [root]
+     (let [{id :workflow/id manifest :checkpoint/manifest-path} (committed! root)
+           {foreign-phase :checkpoint/phase-path} (committed! root)]
+       (rewrite! manifest #(assoc-in % [:workflow/phase-checkpoints :plan] foreign-phase))
+       (is (= :conflict (:anomaly/type (read-reference! root id))))))))
 
 (deftest ^{:stratum 1} phase-identity-and-manifest-completeness-are-checked-independently
   (fixture/call-with-temp-checkpoint-root
-    (fn [root]
-      (let [{id :workflow/id phase :checkpoint/phase-path manifest :checkpoint/manifest-path} (committed! root)]
-        (rewrite! phase #(assoc % :workflow/id (random-uuid)))
-        (is (= :conflict (:anomaly/type (read-reference! root id))))
-        (rewrite! manifest #(assoc % :workflow/phase-checkpoints {}))
-        (is (= :conflict (:anomaly/type (read-reference! root id))))))))
+   (fn [root]
+     (let [{id :workflow/id phase :checkpoint/phase-path manifest :checkpoint/manifest-path} (committed! root)]
+       (rewrite! phase #(assoc % :workflow/id (random-uuid)))
+       (is (= :conflict (:anomaly/type (read-reference! root id))))
+       (rewrite! manifest #(assoc % :workflow/phase-checkpoints {}))
+       (is (= :conflict (:anomaly/type (read-reference! root id))))))))
 
 (deftest ^{:stratum 1} an-alias-to-protected-generation-files-cannot-satisfy-the-manifest
   (fixture/call-with-temp-checkpoint-root
-    (fn [root]
-      (let [{id :workflow/id manifest :checkpoint/manifest-path snapshot :checkpoint/machine-snapshot-path} (committed! root)
-            generation (fs/parent snapshot)
-            alias (alias-directory! (fs/path (fs/parent generation) "0000000000000-aaaaaaaa") generation)]
-        (rewrite! manifest #(assoc % :workflow/machine-snapshot-path (str (fs/path alias (fs/file-name snapshot)))))
-        (is (= :unavailable (:anomaly/type (read-reference! root id))))))))
+   (fn [root]
+     (let [{id :workflow/id manifest :checkpoint/manifest-path snapshot :checkpoint/machine-snapshot-path} (committed! root)
+           generation (fs/parent snapshot)
+           alias (alias-directory! (fs/path (fs/parent generation) "0000000000000-aaaaaaaa") generation)]
+       (rewrite! manifest #(assoc % :workflow/machine-snapshot-path (str (fs/path alias (fs/file-name snapshot)))))
+       (is (= :unavailable (:anomaly/type (read-reference! root id))))))))
 
 (deftest ^{:stratum 1} an-edn-value-cannot-impersonate-end-of-file
   (fixture/call-with-temp-checkpoint-root
-    (fn [root]
-      (let [{id :workflow/id manifest :checkpoint/manifest-path} (committed! root)]
-        (spit manifest " :ai.miniforge.workflow.boundary.checkpoint-recovery-files/end {}" :append true)
-        (is (= :invalid-input (:anomaly/type (read-reference! root id))))))))
+   (fn [root]
+     (let [{id :workflow/id manifest :checkpoint/manifest-path} (committed! root)]
+       (spit manifest " :ai.miniforge.workflow.boundary.checkpoint-recovery-files/end {}" :append true)
+       (is (= :invalid-input (:anomaly/type (read-reference! root id))))))))
 
 (deftest ^{:stratum 1} an-interrupted-process-lock-wait-returns-unavailable
   (fixture/call-with-temp-checkpoint-root
-    (fn [root]
-      (let [{id :workflow/id} (committed! root)]
-        (try+
-          (.interrupt (Thread/currentThread))
-          (let [result (read-reference! root id)
-                interrupted? (Thread/interrupted)]
-            (is (= :unavailable (:anomaly/type result)))
-            (is (true? interrupted?)))
-          (finally (Thread/interrupted)))))))
+   (fn [root]
+     (let [{id :workflow/id} (committed! root)]
+       (try+
+         (.interrupt (Thread/currentThread))
+         (let [result (read-reference! root id)
+               interrupted? (Thread/interrupted)]
+           (is (= :unavailable (:anomaly/type result)))
+           (is (true? interrupted?)))
+         (finally (Thread/interrupted)))))))
 
 (deftest ^{:stratum 1} an-interrupted-file-lock-wait-preserves-cancellation
   (fixture/call-with-temp-checkpoint-root
-    (fn [root]
-      (let [failure (anomaly/exception-anomaly :unavailable "interrupted" (InterruptedException.))
-            result (with-redefs [lock/with-run-lock (constantly failure)]
-                     (read-reference! root (random-uuid)))
-            interrupted? (Thread/interrupted)]
-        (is (= failure result))
-        (is (true? interrupted?))))))
+   (fn [root]
+     (let [failure (anomaly/exception-anomaly :unavailable "interrupted" (InterruptedException.))
+           result (with-redefs [lock/with-run-lock (constantly failure)]
+                    (read-reference! root (random-uuid)))
+           interrupted? (Thread/interrupted)]
+       (is (= failure result))
+       (is (true? interrupted?))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

@@ -284,8 +284,8 @@
           ok-adapter (make-mock-adapter
                       {:adapter-id :ok-adapter
                        :discover-agents (fn [_] [{:agent/external-id "ok-ext"
-                                                   :agent/name "OK Agent"
-                                                   :agent/vendor :ok-adapter}])})
+                                                  :agent/name "OK Agent"
+                                                  :agent/vendor :ok-adapter}])})
           orch (sut/create-orchestrator
                 (base-orchestrator-opts
                  {:registry reg :adapters [failing-adapter ok-adapter]}))]
@@ -300,9 +300,9 @@
   (testing "poll pass records heartbeat and detects status changes"
     (let [reg (registry/create-registry)
           agent-rec (registry/register-agent! reg
-                     {:agent/external-id "ext-poll"
-                      :agent/name "Poll Agent"
-                      :agent/vendor :test-adapter})
+                                              {:agent/external-id "ext-poll"
+                                               :agent/name "Poll Agent"
+                                               :agent/vendor :test-adapter})
           agent-id (:agent/id agent-rec)
           adapter (make-mock-adapter
                    {:poll-agent-status
@@ -322,9 +322,9 @@
     (let [reg (registry/create-registry)
           poll-count (atom 0)
           agent-rec (registry/register-agent! reg
-                     {:agent/external-id "ext-term"
-                      :agent/name "Term Agent"
-                      :agent/vendor :test-adapter})
+                                              {:agent/external-id "ext-term"
+                                               :agent/name "Term Agent"
+                                               :agent/vendor :test-adapter})
           _ (registry/transition-agent! reg (:agent/id agent-rec) :running)
           _ (registry/transition-agent! reg (:agent/id agent-rec) :completed)
           adapter (make-mock-adapter
@@ -342,9 +342,9 @@
     (let [reg (registry/create-registry)
           poll-count (atom 0)
           agent-rec (registry/register-agent! reg
-                     {:agent/external-id "ext-fail"
-                      :agent/name "Fail Agent"
-                      :agent/vendor :test-adapter})
+                                              {:agent/external-id "ext-fail"
+                                               :agent/name "Fail Agent"
+                                               :agent/vendor :test-adapter})
           _ (registry/transition-agent! reg (:agent/id agent-rec) :running)
           _ (registry/transition-agent! reg (:agent/id agent-rec) :failed)
           adapter (make-mock-adapter
@@ -362,9 +362,9 @@
     (let [reg (registry/create-registry)
           poll-count (atom 0)
           agent-rec (registry/register-agent! reg
-                     {:agent/external-id "ext-terminated"
-                      :agent/name "Terminated Agent"
-                      :agent/vendor :test-adapter})
+                                              {:agent/external-id "ext-terminated"
+                                               :agent/name "Terminated Agent"
+                                               :agent/vendor :test-adapter})
           _ (registry/transition-agent! reg (:agent/id agent-rec) :running)
           _ (registry/transition-agent! reg (:agent/id agent-rec) :terminated)
           adapter (make-mock-adapter
@@ -381,9 +381,9 @@
   (testing "poll pass catches exceptions from adapter poll"
     (let [reg (registry/create-registry)
           _ (registry/register-agent! reg
-             {:agent/external-id "ext-err"
-              :agent/name "Err Agent"
-              :agent/vendor :test-adapter})
+                                      {:agent/external-id "ext-err"
+                                       :agent/name "Err Agent"
+                                       :agent/vendor :test-adapter})
           adapter (make-mock-adapter
                    {:poll-agent-status
                     (fn [_] (throw (Exception. "poll failed")))})
@@ -397,9 +397,9 @@
   (testing "poll pass handles nil status update gracefully"
     (let [reg (registry/create-registry)
           _ (registry/register-agent! reg
-             {:agent/external-id "ext-nil"
-              :agent/name "Nil Agent"
-              :agent/vendor :test-adapter})
+                                      {:agent/external-id "ext-nil"
+                                       :agent/name "Nil Agent"
+                                       :agent/vendor :test-adapter})
           adapter (make-mock-adapter
                    {:poll-agent-status (fn [_] nil)})
           orch (sut/create-orchestrator
@@ -415,9 +415,9 @@
           published (atom [])
           _ (stream/subscribe! es :test-sub #(swap! published conj %))
           _agent-rec (registry/register-agent! reg
-                      {:agent/external-id "ext-state"
-                       :agent/name "State Agent"
-                       :agent/vendor :test-adapter})
+                                               {:agent/external-id "ext-state"
+                                                :agent/name "State Agent"
+                                                :agent/vendor :test-adapter})
           ;; Agent starts as :initializing, poll returns :running
           adapter (make-mock-adapter
                    {:poll-agent-status
@@ -439,9 +439,9 @@
           published (atom [])
           _ (stream/subscribe! es :test-sub #(swap! published conj %))
           _agent-rec (registry/register-agent! reg
-                      {:agent/external-id "ext-same"
-                       :agent/name "Same Agent"
-                       :agent/vendor :test-adapter})
+                                               {:agent/external-id "ext-same"
+                                                :agent/name "Same Agent"
+                                                :agent/vendor :test-adapter})
           ;; Agent starts as :initializing, poll returns :initializing (same)
           adapter (make-mock-adapter
                    {:poll-agent-status
@@ -462,9 +462,9 @@
     (let [reg (registry/create-registry)
           poll-log (atom [])
           _ (registry/register-agent! reg
-             {:agent/external-id "ext-v1" :agent/name "V1 Agent" :agent/vendor :vendor-1})
+                                      {:agent/external-id "ext-v1" :agent/name "V1 Agent" :agent/vendor :vendor-1})
           _ (registry/register-agent! reg
-             {:agent/external-id "ext-v2" :agent/name "V2 Agent" :agent/vendor :vendor-2})
+                                      {:agent/external-id "ext-v2" :agent/name "V2 Agent" :agent/vendor :vendor-2})
           a1 (make-mock-adapter
               {:adapter-id :vendor-1
                :poll-agent-status (fn [agent-rec]
@@ -489,7 +489,7 @@
     (let [reg (registry/create-registry)
           poll-count (atom 0)
           _ (registry/register-agent! reg
-             {:agent/external-id "ext-orphan" :agent/name "Orphan Agent" :agent/vendor :unknown-vendor})
+                                      {:agent/external-id "ext-orphan" :agent/name "Orphan Agent" :agent/vendor :unknown-vendor})
           adapter (make-mock-adapter
                    {:adapter-id :other-vendor
                     :poll-agent-status (fn [_] (swap! poll-count inc) {:status :running})})
@@ -603,9 +603,9 @@
           dm (dq/create-decision-manager)
           callback-decisions (atom [])
           agent-rec (registry/register-agent! reg
-                     {:agent/external-id "ext-dec"
-                      :agent/name "Dec Agent"
-                      :agent/vendor :test-adapter})
+                                              {:agent/external-id "ext-dec"
+                                               :agent/name "Dec Agent"
+                                               :agent/vendor :test-adapter})
           _ (registry/transition-agent! reg (:agent/id agent-rec) :running)
           orch (sut/create-orchestrator
                 (base-orchestrator-opts
@@ -636,9 +636,9 @@
     (let [reg (registry/create-registry)
           dm (dq/create-decision-manager)
           agent-rec (registry/register-agent! reg
-                     {:agent/external-id "ext-opts"
-                      :agent/name "Opts Agent"
-                      :agent/vendor :test-adapter})
+                                              {:agent/external-id "ext-opts"
+                                               :agent/name "Opts Agent"
+                                               :agent/vendor :test-adapter})
           _ (registry/transition-agent! reg (:agent/id agent-rec) :running)
           orch (sut/create-orchestrator
                 (base-orchestrator-opts
@@ -656,9 +656,9 @@
     (let [reg (registry/create-registry)
           dm (dq/create-decision-manager)
           agent-rec (registry/register-agent! reg
-                     {:agent/external-id "ext-done"
-                      :agent/name "Done Agent"
-                      :agent/vendor :test-adapter})
+                                              {:agent/external-id "ext-done"
+                                               :agent/name "Done Agent"
+                                               :agent/vendor :test-adapter})
           _ (registry/transition-agent! reg (:agent/id agent-rec) :running)
           _ (registry/transition-agent! reg (:agent/id agent-rec) :completed)
           orch (sut/create-orchestrator
@@ -678,9 +678,9 @@
           published (atom [])
           _ (stream/subscribe! es :test-sub #(swap! published conj %))
           agent-rec (registry/register-agent! reg
-                     {:agent/external-id "ext-ev-dec"
-                      :agent/name "Event Dec Agent"
-                      :agent/vendor :test-adapter})
+                                              {:agent/external-id "ext-ev-dec"
+                                               :agent/name "Event Dec Agent"
+                                               :agent/vendor :test-adapter})
           _ (registry/transition-agent! reg (:agent/id agent-rec) :running)
           orch (sut/create-orchestrator
                 (base-orchestrator-opts
@@ -697,9 +697,9 @@
     (let [reg (registry/create-registry)
           dm (dq/create-decision-manager)
           agent-rec (registry/register-agent! reg
-                     {:agent/external-id "ext-multi"
-                      :agent/name "Multi Agent"
-                      :agent/vendor :test-adapter})
+                                              {:agent/external-id "ext-multi"
+                                               :agent/name "Multi Agent"
+                                               :agent/vendor :test-adapter})
           _ (registry/transition-agent! reg (:agent/id agent-rec) :running)
           orch (sut/create-orchestrator
                 (base-orchestrator-opts
@@ -724,9 +724,9 @@
           dm (dq/create-decision-manager)
           delivered (atom nil)
           agent-rec (registry/register-agent! reg
-                     {:agent/external-id "ext-res"
-                      :agent/name "Resolve Agent"
-                      :agent/vendor :test-adapter})
+                                              {:agent/external-id "ext-res"
+                                               :agent/name "Resolve Agent"
+                                               :agent/vendor :test-adapter})
           _ (registry/transition-agent! reg (:agent/id agent-rec) :running)
           adapter (make-mock-adapter
                    {:deliver-decision
@@ -766,9 +766,9 @@
     (let [reg (registry/create-registry)
           dm (dq/create-decision-manager)
           agent-rec (registry/register-agent! reg
-                     {:agent/external-id "ext-noadapt"
-                      :agent/name "No Adapter Agent"
-                      :agent/vendor :missing-adapter})
+                                              {:agent/external-id "ext-noadapt"
+                                               :agent/name "No Adapter Agent"
+                                               :agent/vendor :missing-adapter})
           _ (registry/transition-agent! reg (:agent/id agent-rec) :running)
           orch (sut/create-orchestrator
                 (base-orchestrator-opts
@@ -794,9 +794,9 @@
           adapter (make-mock-adapter
                    {:deliver-decision (fn [_ _] {:delivered? true})})
           agent-rec (registry/register-agent! reg
-                     {:agent/external-id "ext-ev"
-                      :agent/name "Event Agent"
-                      :agent/vendor :test-adapter})
+                                              {:agent/external-id "ext-ev"
+                                               :agent/name "Event Agent"
+                                               :agent/vendor :test-adapter})
           _ (registry/transition-agent! reg (:agent/id agent-rec) :running)
           orch (sut/create-orchestrator
                 (base-orchestrator-opts
@@ -819,9 +819,9 @@
           adapter (make-mock-adapter
                    {:deliver-decision (fn [_ _] {:delivered? true})})
           agent-rec (registry/register-agent! reg
-                     {:agent/external-id "ext-nocomm"
-                      :agent/name "No Comment Agent"
-                      :agent/vendor :test-adapter})
+                                              {:agent/external-id "ext-nocomm"
+                                               :agent/name "No Comment Agent"
+                                               :agent/vendor :test-adapter})
           _ (registry/transition-agent! reg (:agent/id agent-rec) :running)
           orch (sut/create-orchestrator
                 (base-orchestrator-opts
@@ -840,9 +840,9 @@
           adapter (make-mock-adapter
                    {:deliver-decision (fn [_ _] {:delivered? false :error "timeout"})})
           agent-rec (registry/register-agent! reg
-                     {:agent/external-id "ext-delfail"
-                      :agent/name "Del Fail Agent"
-                      :agent/vendor :test-adapter})
+                                              {:agent/external-id "ext-delfail"
+                                               :agent/name "Del Fail Agent"
+                                               :agent/vendor :test-adapter})
           _ (registry/transition-agent! reg (:agent/id agent-rec) :running)
           orch (sut/create-orchestrator
                 (base-orchestrator-opts
@@ -863,9 +863,9 @@
           adapter (make-mock-adapter
                    {:deliver-decision (fn [_ _] {:delivered? true})})
           agent-rec (registry/register-agent! reg
-                     {:agent/external-id "ext-resdata"
-                      :agent/name "ResData Agent"
-                      :agent/vendor :test-adapter})
+                                              {:agent/external-id "ext-resdata"
+                                               :agent/name "ResData Agent"
+                                               :agent/vendor :test-adapter})
           _ (registry/transition-agent! reg (:agent/id agent-rec) :running)
           orch (sut/create-orchestrator
                 (base-orchestrator-opts
@@ -892,8 +892,8 @@
                    {:discover-agents (fn [_] [agent-info])
                     :poll-agent-status (fn [_] {:status :running})
                     :deliver-decision (fn [_ d]
-                                       (swap! deliver-log conj d)
-                                       {:delivered? true})})
+                                        (swap! deliver-log conj d)
+                                        {:delivered? true})})
           orch (sut/create-orchestrator
                 (base-orchestrator-opts
                  {:registry reg
@@ -991,7 +991,7 @@
   (testing "poll pass with no adapters is safe"
     (let [reg (registry/create-registry)
           _ (registry/register-agent! reg
-             {:agent/external-id "ext-lonely" :agent/name "Lonely" :agent/vendor :no-adapter})
+                                      {:agent/external-id "ext-lonely" :agent/name "Lonely" :agent/vendor :no-adapter})
           orch (sut/create-orchestrator
                 (base-orchestrator-opts {:registry reg :adapters []}))]
       ;; Should not throw

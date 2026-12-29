@@ -94,8 +94,8 @@
 (defn ^{:stratum 1} opsv-event-schema
   [event-type payload-entries]
   (event-schema/with-identity
-   (into [:map [:event/type [:= event-type]]]
-         (concat payload-entries envelope-entries))))
+    (into [:map [:event/type [:= event-type]]]
+          (concat payload-entries envelope-entries))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

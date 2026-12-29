@@ -17,8 +17,8 @@
 
 (defn- ^{:stratum 1} verify-priority! [primary secondary expected suppressed]
   (let [operation (partial owned/call-with-release! :owned
-                            (partial throw-failure! secondary)
-                            (partial throw-failure! primary))
+                           (partial throw-failure! secondary)
+                           (partial throw-failure! primary))
         actual (capture operation)
         interrupted? (Thread/interrupted)]
     (is (identical? expected actual))

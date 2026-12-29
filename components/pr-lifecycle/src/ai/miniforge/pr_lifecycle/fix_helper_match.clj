@@ -35,19 +35,32 @@
   "git-credential-")
 
 (defn ^{:stratum 0} matches?
-  "True when key `k` matches one of `regexes` whole."
+  "True when key `k` matches one of `regexes` whole, `.` matching any
+   character, a line terminator included: git takes a subsection name
+   holding a carriage return, U+0085, U+2028 or U+2029."
   [regexes k]
-  (boolean (some #(re-matches (re-pattern %) k) regexes)))
+  (boolean (some #(re-matches (re-pattern (str "(?s)" %)) k) regexes)))
 
 (defn ^{:stratum 0} credential-key?
-  "True when key `k` is a credential helper key of `rules`."
+  "True when key `k` is a credential helper key of `rules`, `.` matching
+   any character, as in `matches?`."
   [rules k]
-  (boolean (re-matches (re-pattern (:fix-helpers/credential-helper-key rules)) k)))
+  (boolean (re-matches (re-pattern (str "(?s)" (:fix-helpers/credential-helper-key rules))) k)))
 
 (defn ^{:stratum 0} entry-text
   "`prefix` and program word `word`, then each of `args` after one space."
   [prefix word args]
   (apply str prefix word (map #(str " " %) args)))
+
+(defn ^{:stratum 0} path-status
+  "Nil when `p` is an absolute path spelled only with letters, digits and
+   `.`, `_`, `+`, `,`, `@`, `-` and `/`: the shell git runs a value through
+   reads such a path as one word, as written, and it holds no % for git
+   to replace. Else {:reason :program-path-not-literal :path p}: a program
+   found at a path the check does not accept."
+  [p]
+  (when-not (re-matches #"/[A-Za-z0-9._+,@/-]*" p)
+    {:reason :program-path-not-literal :path p}))
 
 (defn ^{:stratum 0} absolute-ok?
   "True when `p` is an absolute path to a regular file with its owner
@@ -68,11 +81,13 @@
 
 (defn ^{:stratum 1} allowed
   "The values the entries of `rules` for key `k` allow, each as [text
-   status]: status nil when its program resolves in `ctx`, else
-   :program-unresolved, or :git-not-in-exec-path for a credential helper's
-   short name whose `git` the shell would not find in git's exec path. An
-   entry gives its bare name, the file that name is found as, and each of
-   its :paths. Under a credential helper key an entry with no prefix gives
+   status]: status nil when its program resolves in `ctx`, else why not,
+   as {:reason}: :program-unresolved; :program-path-not-literal, with its
+   :path, for a program found at a path `path-status` does not accept; or
+   :git-not-in-exec-path for a credential helper's short name whose `git`
+   the shell would not find in git's exec path. An entry gives its bare
+   name, the file that name is found as, and each of its :paths.
+   Under a credential helper key an entry with no prefix gives
    instead of the bare name the name after git-credential-, which git runs
    as `git credential-<name>` through the shell; that git must be the one
    in the exec path, which runs git-credential-<name> from there."
@@ -81,33 +96,34 @@
         :when (matches? entry-keys k)
         :let [found (helper-paths/program-path ctx program)
               short? (and (credential-key? rules k) (= "" prefix))
-              unresolved (when-not found :program-unresolved)]
+              unresolved (when-not found {:reason :program-unresolved})]
         [word status] (concat
                        (when-not short? [[program unresolved]])
-                       (when found [[(:program/path found) nil]])
-                       (for [p paths] [p (when-not (absolute-ok? ctx p) :program-unresolved)])
+                       (when found [[(:program/path found) (path-status (:program/path found))]])
+                       (for [p paths] [p (if (absolute-ok? ctx p) (path-status p) {:reason :program-unresolved})])
                        (when (and short? (str/starts-with? program credential-program-prefix))
                          [[(subs program (count credential-program-prefix))
                            (or unresolved
                                (when-not (= (str (io/file (:exec-path ctx) "git"))
                                             (:program/path (helper-paths/program-path ctx "git")))
-                                 :git-not-in-exec-path))]]))]
+                                 {:reason :git-not-in-exec-path}))]]))]
     [(entry-text prefix word args) status]))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} verdict
   "Nil when value `v` of key `k` is allowed in `ctx` (`allowed`), also an
-   empty credential helper, which resets the list; else why not:
-   :not-allowed when no entry allows that text, or the status of an entry
-   that does but whose program does not resolve. A key set without a
-   value (nil) matches no entry, so it is not allowed."
+   empty credential helper, which resets the list; else why not, as
+   {:reason}: :not-allowed when no entry allows that text, or the status
+   of an entry that does but whose program does not resolve or is found
+   at a path the check does not accept. A key set without a value (nil)
+   matches no entry, so it is not allowed."
   [ctx rules k v]
   (when-not (and (= "" v) (credential-key? rules k))
     (let [hits (keep (fn [[text status]] (when (= text v) (or status :allowed)))
                      (allowed ctx rules k))]
       (when-not (some #{:allowed} hits)
-        (or (first hits) :not-allowed)))))
+        (or (first hits) {:reason :not-allowed})))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

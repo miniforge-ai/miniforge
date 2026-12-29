@@ -70,13 +70,13 @@
                      (refusal/refusal :invalid-input :anomalies.caller-identity/unreadable-directory
                                       (assoc data :path (str path))))]
     (try+
-     (if-let [[value] (reference-edn/read-form (io/file path))]
-       value
-       (unreadable {:problem :directory/more-than-one-form}))
-     (catch Error _ (throw+))
-     (catch InterruptedException _ (.interrupt (Thread/currentThread)) (throw+))
+      (if-let [[value] (reference-edn/read-form (io/file path))]
+        value
+        (unreadable {:problem :directory/more-than-one-form}))
+      (catch Error _ (throw+))
+      (catch InterruptedException _ (.interrupt (Thread/currentThread)) (throw+))
      ;; Not the reader's message: it can quote the text it stopped at, a signing key included.
-     (catch Object _ (unreadable {})))))
+      (catch Object _ (unreadable {})))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

@@ -10,9 +10,9 @@
 
 Adds the fix loop's helper allowlist and `fix-helpers/check`, which lists a worktree's git config and refuses each
 value of a key that runs a program unless the allowlist approves that exact value. Part of the stack that replaces
-PR #2263. It follows `fix/pr-fix-command-config-keys`, which made the registry of such keys data, and
-`fix/pr-fix-helper-paths`, which finds the file a helper's name runs. It adds no caller: a later PR of this stack
-runs `check` before the fix loop's git commands.
+PR #2263. It follows #3623 (`fix/pr-fix-command-config-keys`, merged), which made the registry of such keys data,
+and is stacked on #3624 (`fix/pr-fix-helper-paths`, not yet merged), which finds the file a helper's name runs. It
+adds no caller: a later PR of this stack runs `check` before the fix loop's git commands.
 
 ## Motivation
 
@@ -36,30 +36,43 @@ that the program the value names is a file the worktree cannot change.
    compile, throws.
 3. `fix-helper-match` (new):
    1. `judged?`: a key is judged when it matches the registry (`dag/command-config-keys`, added to the
-      dag-executor interface) and no exempt key.
+      dag-executor interface) and no exempt key. `matches?` and `credential-key?` compile their patterns with
+      `(?s)`, so `.` also matches the carriage return, U+0085, U+2028 and U+2029 that git takes in a subsection name.
    2. `allowed`: the exact texts an entry allows for a key, each the prefix, a program form and the args, joined by
       single spaces. The program forms are its bare name, the file that name is found as, and each of its paths.
+      A found file or a path is accepted only when `path-status` accepts its spelling: absolute, with ASCII letters,
+      digits and `.`, `_`, `+`, `,`, `@`, `-` and `/` only, which the shell git runs the value through reads as one
+      word, as written, and which holds no `%` for git to replace.
       Under a credential helper key an entry with no prefix gives instead of its bare name the name after
       `git-credential-`, which git runs as `git credential-<name>` through the shell.
    3. `verdict`: nil when the value equals an allowed text whose program resolves, or is an empty credential helper.
-      Otherwise the reason:
+      Otherwise `{:reason}`:
       1. `:not-allowed`: no entry allows that text;
       2. `:program-unresolved`: an entry does, but its program is not found by `fix-helper-paths/program-path`, or
          an absolute form is not a regular file with its owner execute bit outside the worktree and its git dirs;
-      3. `:git-not-in-exec-path`: a credential short name, and the `git` the shell would find is not the one in
+      3. `:program-path-not-literal`, with `:path`: an entry does and its program is found, but at a path
+         `path-status` does not accept;
+      4. `:git-not-in-exec-path`: a credential short name, and the `git` the shell would find is not the one in
          git's exec path.
 4. `fix-helpers` (new): `check` runs `git --exec-path`, `git rev-parse` for the top level and git dirs, and
-   `git config --show-origin --show-scope --includes --list -z` under the fix path's deadline. It returns nil
-   when every judged value is allowed, else `:fix-helper-refused`, whose message names each refused key with its
-   scope, origin and reason and leaves the value out. It returns `:fix-helper-unreadable` when any of the three
-   cannot be read. includeIf conditions are met as the checkout is now, so the caller runs `check` on the HEAD,
-   branch and remotes of the command it guards, right before it. An interrupt of these reads, returned by
-   `bounded-git/run` with the thread's flag set or thrown, throws InterruptedException with the flag set, and an
-   Error is rethrown, so a cancelled fix loop does not read as an unreadable config.
-5. Six messages in `messages/system.edn` for the refusals.
+   `git config --show-origin --show-scope --includes --list -z` under the fix path's deadline. It takes a relative
+   worktree path from the directory this process runs in, and git's exec path as git prints it less the newline it
+   ends with. It returns nil when every judged value is allowed, else `:fix-helper-refused`, whose message names
+   each refused key with its scope, origin and reason, and the path a `:program-path-not-literal` refusal names,
+   and leaves the value out. It returns `:fix-helper-unreadable` when any of the three cannot be read. includeIf
+   conditions are met as the checkout is now, so the caller runs `check` on the HEAD, branch and remotes of the
+   command it guards, right before it. An interrupt of these reads, returned by `bounded-git/run` with the thread's
+   flag set or thrown, throws InterruptedException with the flag set, and an Error is rethrown, so a cancelled fix
+   loop does not read as an unreadable config.
+5. Seven messages in `messages/system.edn` for the refusals.
 
 Keys in the registry with no entry and no exemption, such as `core.pager` and `core.editor`, are refused with any
 value.
+
+The limit of `path-status`: a helper installed at a path holding any other character, such as a space, a letter
+outside ASCII, `~` or `%`, is refused even when that path is safe, with a message that says the program is found
+there and which characters the check accepts. Such a helper passes when the value names it by its bare name and
+PATH finds it, or when it is installed at a path spelled with the accepted characters.
 
 ## Testing Plan
 
@@ -69,7 +82,8 @@ value.
    2. `test-each-pinned-key-is-set-by-the-fix-loop-git-options`: each pinned key's pin is a `-c` key of
       `git-dir/hooks-disabled-args`.
 2. `fix-helper-match-test`, in temp layouts:
-   1. `test-exempt-and-unregistered-keys-are-not-judged`.
+   1. `test-exempt-and-unregistered-keys-are-not-judged`: also a registry key, and a credential helper key, whose
+      subsection holds a carriage return, U+0085, U+2028 or U+2029.
    2. `test-an-approved-value-is-accepted-in-each-form`: short names, absolute paths, `!gh` by name and path, an
       empty helper, git-lfs with its args, gpg, and a program at one of an entry's paths.
    3. `test-a-value-that-is-not-exactly-an-entry-is-refused`: extra, missing or doubled spaces, a tab, other args, a
@@ -79,6 +93,9 @@ value.
    4. `test-a-value-whose-program-does-not-resolve-is-refused-as-such`: a program PATH or the exec path lacks, a
       PATH in the worktree, a `:paths` file that is not executable, is a directory or is in the worktree, and a
       shell `git` outside the exec path.
+   5. `test-a-path-the-shell-would-not-read-as-written-is-refused`: a program found in a PATH directory, or an
+      entry's `:paths` file, whose path holds `$( )`, a space, a `;` or a `%` is refused as
+      `:program-path-not-literal` with its path; the bare name is still accepted.
 3. `fix-helpers-test`:
    1. `test-a-listing-is-read-as-scope-origin-key-and-value`: values with newlines, empty values, keys without
       values, and malformed output.
@@ -90,6 +107,12 @@ value.
       `check` throw InterruptedException with the flag set; an Error is rethrown.
    5. `test-the-check-reads-git-and-judges-with-its-roots`: with git's answers stubbed, a PATH entry in a git dir
       refuses the value, and a missing exec path, wrong root count or missing listing is unreadable.
+   6. `test-the-exec-path-keeps-each-character-but-the-newline`: an exec path ending in a space that links into the
+      worktree is refused, beside the same path without the space outside it, which is accepted.
+   7. `test-a-relative-worktree-path-is-judged-from-where-it-points`: with the worktree path `.`, an approved helper
+      on a PATH outside it is accepted.
+   8. `test-a-program-found-at-a-path-the-check-does-not-accept-is-named`: a program found at a path with a space
+      gives a refusal naming the path, and a message saying the program is found there, not that it is not found.
 4. `fix-helpers-integration-test` (miniforge project, real git):
    1. `test-the-check-judges-every-scope-and-an-included-file`: approved helpers pass; refused values in the global
       config, an included file and the command scope (`GIT_CONFIG_COUNT`) are each named by key, scope and origin;
@@ -98,25 +121,35 @@ value.
    2. `test-a-never-read-key-runs-nothing-on-the-fix-loop-subcommands`: every never-read key, and an alias named
       for each subcommand, set to a script that leaves a marker; each of the 16 subcommands the fix loop runs
       succeeds and leaves no marker, while the same script run as an alias does.
-5. Under babashka: the three component namespaces, 11 tests, 95 assertions passed; the project namespace, 2 tests,
+5. Under babashka: the three component namespaces, 15 tests, 122 assertions passed; the project namespace, 2 tests,
    79 assertions passed.
-6. Under babashka, 47 mutants, all killed, with the restored namespaces' 13 tests and 174 assertions passing.
+6. Under babashka, 58 mutants, all killed, with the restored namespaces passing.
    Among them: each schema constraint loosened, regexes matched in part, args joined without spaces, an absolute
    path not checked for its place, file type or execute bit, a credential full name accepted as a short name, the
    shell's `git` not compared, the unresolved reason dropped, exempt keys judged, the listing's framing not
    checked, values kept in refusals, a failed or throwing git run read, an interrupt (returned, flagged or
-   thrown) or an Error not rethrown, roots not counted or not passed, and includes turned off.
-7. On the JVM, the three component namespaces, `*warn-on-reflection*` on and no warning in the new namespaces: 11 tests,
-   95 assertions, 0 failures, 0 errors. Six passes in one JVM, each even pass in reverse order: 66 tests, 570
-   assertions. The slowest best warm pass was 10 ms (`test-a-value-that-is-not-exactly-an-entry-is-refused`, first pass
-   14 ms). The project namespace, as `bb test:integration` runs it: 2 tests, 79 assertions, 0 failures, 0 errors.
+   thrown) or an Error not rethrown, roots not counted or not passed, and includes turned off. Then 11 for the four
+   fixes: `(?s)` dropped from `matches?` and from `credential-key?`; the exec path trimmed of whitespace; a relative
+   worktree path kept; any absolute path accepted, `%` accepted, the found file's path or an entry's path not
+   checked, a path not accepted read as unresolved, the refusal or its message without the path.
+7. On the JVM, the three component namespaces, `*warn-on-reflection*` on and no warning in the new namespaces: 15 tests,
+   122 assertions, 0 failures, 0 errors. Six passes in one JVM, each even pass in reverse order: 90 tests, 732
+   assertions. The slowest best warm pass was 15 ms (`test-a-path-the-shell-would-not-read-as-written-is-refused`,
+   first pass 19 ms). The project namespace, six passes in one JVM: 2 tests and 79 assertions on the first pass, 12
+   tests and 474 assertions in all, 0 failures, 0 errors.
 
 ## Size
 
-596 reportable lines, under the 600-line budget: 247 source, 349 test, counted from the merge of
-`fix/pr-fix-command-config-keys` into `fix/pr-fix-helper-paths`. Five commits, of 99 lines (the allowlist file, its
-schema and the registry in the dag-executor interface), 188 (`fix-helper-match`), 178 (`fix-helpers` and its
-messages), 102 (the project test) and 43 (an interrupt of `check`'s git reads rethrown).
+MINIFORGE_PR_BUDGET_OVERRIDE: 694 of 600 reportable lines (270 source, 424 test), counted from #3624's head
+(`fix/pr-fix-helper-paths`, fa7c5eb910). The PR was at 596 when Copilot's review found four defects in code it
+adds: a key whose subsection holds a line terminator not matched, git's exec path trimmed of its whitespace, a
+relative worktree path refusing every bare helper, and a program path inserted into a value the shell would not read
+as written. Each is fixed here, with its tests, so that none reaches main through this PR.
+
+Commits: 99 lines (the allowlist file, its schema and the registry in the dag-executor interface), 188
+(`fix-helper-match`), 178 (`fix-helpers` and its messages), 102 (the project test), 43 (an interrupt of `check`'s git
+reads rethrown), 20 (`(?s)`), 25 (the exec path), 24 (a relative worktree path) and 105 (`path-status`). Each is under
+the 200-line commit budget; merges add no lines to the count.
 
 ## Deployment Plan
 
@@ -125,13 +158,15 @@ No migration. Nothing calls `check` yet.
 ## Security Considerations
 
 `check` runs only `git --exec-path`, `git rev-parse` and `git config --list`, which run no program the config names.
-Values are compared whole as strings and never parsed. Refusals name keys, scopes and origins and never values, so a
-credential in a value does not reach a log.
+Values are compared whole as strings and never parsed. Refusals name keys, scopes and origins, and for
+`:program-path-not-literal` the program path the check found on PATH or in the allowlist; never values, so a credential
+in a value does not reach a log.
 
 ## Related Issues/PRs
 
 Part of the stack that replaces PR #2263 (`fix/pr-monitor-cli-wiring`), which was over the 600-line PR budget.
-Follows `fix/pr-fix-command-config-keys` and `fix/pr-fix-helper-paths`, and merges after both. Replaces the
+Follows #3623 (`fix/pr-fix-command-config-keys`, merged). Stacked on #3624 (`fix/pr-fix-helper-paths`), and merges
+after it. Replaces the
 helper check of #3436 (`fix/pr-fix-helper-rules`).
 
 ## Checklist

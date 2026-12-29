@@ -236,6 +236,8 @@
   "the value is not on the helper allowlist (config/pr-lifecycle/fix-helpers.edn)"
   :fix/helper-program-unresolved
   "the value is on the helper allowlist, but its program is not found as a regular file with its owner execute bit outside the worktree and its git dirs, or PATH or git's exec path has an entry that is empty, relative or inside them"
+  :fix/helper-program-path-not-literal
+  "the value is on the helper allowlist and its program is found, at {program-path}, but that path holds a character the check does not accept: it accepts ASCII letters, digits and . _ + , @ - / only"
   :fix/helper-git-not-in-exec-path
   "the value is a credential helper's short name, which git runs as `git credential-<name>` through the shell, and the git the shell finds is not the one in git's exec path {exec-path}; name the helper by its absolute path"
   :fix/helper-config-unreadable

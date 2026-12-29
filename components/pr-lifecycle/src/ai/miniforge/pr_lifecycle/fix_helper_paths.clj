@@ -41,24 +41,27 @@
    file system, in the case on disk; nil when it does not exist."
   [f]
   (try+
-   (str (.toRealPath (.toPath (io/file f)) (make-array LinkOption 0)))
-   (catch Exception _ nil)))
+    (str (.toRealPath (.toPath (io/file f)) (make-array LinkOption 0)))
+    (catch Exception _ nil)))
 
 (defn ^{:stratum 0} under?
-  "True when real path `p` is one of `roots` or below one."
+  "True when real path `p` is one of `roots` or below one, by whole path
+   components: every absolute path is below the root `/`."
   [roots p]
-  (boolean (and p (some #(or (= p %) (str/starts-with? p (str % "/"))) roots))))
+  (boolean (and p (some #(or (= p %) (str/starts-with? p (cond-> % (not (str/ends-with? % "/")) (str "/"))))
+                        roots))))
 
 (defn ^{:stratum 0} followed-paths
-  "Every path resolving absolute path `p` passes through: each directory and
-   entry on the way as written, and for each symbolic link, followed one hop
-   at a time (`Files/readSymbolicLink`), the paths of its target, a relative
-   one taken from where the link is and `..` from where the walk has got to.
+  "Every path resolving absolute path `p` passes through: its root, each
+   directory and entry on the way as written, and for each symbolic link,
+   followed one hop at a time (`Files/readSymbolicLink`), the paths of its
+   target, a relative one taken from where the link is and `..` from where
+   the walk has got to.
    Nil when the walk follows more than `max-links` links or meets a link
    that cannot be read or leads to no file."
   [max-links p]
   (let [^Path path (.toPath (io/file p))]
-    (loop [^Path at (.getRoot path) parts (map str path) links 0 seen []]
+    (loop [^Path at (.getRoot path) parts (map str path) links 0 seen [(.getRoot path)]]
       (if-let [[part & more] (seq parts)]
         (case part
           "." (recur at more links seen)
@@ -81,10 +84,10 @@
    permissions. False when `f` cannot be read."
   [f]
   (try+
-   (contains? (Files/getPosixFilePermissions (.toPath (io/file f)) (make-array LinkOption 0))
-              PosixFilePermission/OWNER_EXECUTE)
-   (catch UnsupportedOperationException _ (.canExecute (io/file f)))
-   (catch Exception _ false)))
+    (contains? (Files/getPosixFilePermissions (.toPath (io/file f)) (make-array LinkOption 0))
+               PosixFilePermission/OWNER_EXECUTE)
+    (catch UnsupportedOperationException _ (.canExecute (io/file f)))
+    (catch Exception _ false)))
 
 (defn ^{:stratum 0} path-candidates
   "Every entry named `n` in directories `dirs`, in their order, that
@@ -138,10 +141,12 @@
    process may execute, the file the shell runs. Returns :program/path,
    the file as found there, and :program/real-path, its real path. Nil
    when `n` holds a `/`, when PATH or the exec path is unsafe, when no
-   file is found or the two lookups pick different files, and when an
-   entry named `n` up to the one found, a link or a file either lookup
-   skips included (`path-candidates`), is `inside?`: the worktree or a git
-   dir could make it the file that runs."
+   file is found or the two lookups pick different files, and when any
+   entry named `n` on the exec path or PATH, a link or a file either
+   lookup skips included (`path-candidates`), is `inside?`: the worktree
+   or a git dir could make it the file that runs, and a shell that cannot
+   execute the file found, as when the interpreter its first line names
+   is missing, can go on to a later entry."
   [{:keys [path exec-path unsafe-path? unsafe-exec-path?] :as ctx} n]
   (when-not (or unsafe-path? unsafe-exec-path? (str/includes? n "/"))
     (let [entries (path-candidates (cons exec-path path) n)
@@ -149,12 +154,12 @@
           run (first (filter #(.canExecute ^File %) files))]
       (when (and run
                  (= run (first (filter owner-executable? files)))
-                 (not-any? #(inside? ctx (str %)) (concat (take-while #(not= run %) entries) [run])))
+                 (not-any? #(inside? ctx (str %)) entries))
         {:program/path (str run) :program/real-path (real-path run)}))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
   (program-path (context (real-path ".") [(real-path ".git")] {"PATH" (System/getenv "PATH")}
-                         "/usr/libexec/git-core" 40)
+                  "/usr/libexec/git-core" 40)
                 "git")
   :leave-this-here)

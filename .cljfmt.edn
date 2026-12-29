@@ -1,0 +1,13 @@
+;; cljfmt settings, read by `bb fmt:clj`, `bb fmt:clj:all` and
+;; `bb fmt:clj:check`, and by editors that format with cljfmt. cljfmt's
+;; defaults apply: community argument indentation and its built-in indent
+;; table. These entries indent the block macros this repository uses
+;; (slingshot's try+, its own let-ok forms and test guards) like the core
+;; forms they mirror: try, let, when-let and when.
+{:extra-indents {try+               [[:block 0]]
+                 let-ok             [[:block 1]]
+                 when-let-ok        [[:block 1]]
+                 when-docker        [[:block 0]]
+                 when-task-runner   [[:block 0]]
+                 when-clojure-image [[:block 0]]
+                 when-k8s           [[:block 0]]}}
