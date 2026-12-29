@@ -83,6 +83,14 @@
         failed (schema/failure :pipeline-run error {:anomaly cause :run/unfinished? true})]
     (merge failed (dissoc result :success? :error :anomaly :run/unfinished?))))
 
+(defn- ^{:stratum 0} awaited?
+  "Whether a plain run of the plan waits for the run `owned`: it has not
+   ended, and some stage of it started. The store refuses a run on the same
+   grounds, with :store/run-unfinished; the two must agree."
+  [owned]
+  (let [{:run/keys [status stages]} (run-store/current-state owned)]
+    (and (= :running status) (boolean (some (comp seq :stage/attempts) (vals stages))))))
+
 (defn- ^{:stratum 0} ended-as [status state]
   (run-store/end-run state {:status status :at (Instant/now)}))
 
@@ -129,15 +137,18 @@
 (defn ^{:stratum 1} end!
   "Record in the store that the run of `owned` ended as `result` says, and
    return `result`. A result that has no run, because nothing started, or
-   that is marked :run/unfinished? leaves the run as it is. When the end
-   cannot be recorded, the result becomes a failure with that mark."
+   that is marked :run/unfinished? leaves the run as it is. It gets that
+   mark when the next plain run would wait for the run: some stage of it
+   started, in this process or an earlier one. When the end cannot be
+   recorded, the result becomes a failure with that mark."
   [owned result]
   (let [status (get-in result [:pipeline-run :pipeline-run/status])
         over?  (and status (not (:run/unfinished? result)))
         ended  (when over? (run-store/update-run! owned (partial ended-as status)))]
-    (if (anomaly/anomaly? ended)
-      (end-not-recorded result ended)
-      result)))
+    (cond
+      (anomaly/anomaly? ended) (end-not-recorded result ended)
+      (awaited? owned)         (assoc result :run/unfinished? true)
+      :else                    result)))
 
 ;------------------------------------------------------------------------------ Layer 2
 

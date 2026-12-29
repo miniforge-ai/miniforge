@@ -141,10 +141,11 @@
    under :execution/backend, and finds the owned run there under
    :pipeline-run/owned, with the watermark as `as-owned` reads it. When the
    run is over its record outcomes and its cursors are written, and only
-   then does the store say that it ended, as `keep-run!` does. Returns the run's result: with :run/unfinished? true
-   when the run is not over and can be resumed, and with the number of
-   stages that had ended before under :run/resumed-stages when it was
-   resumed."
+   then does the store say that it ended, as `keep-run!` does. Returns the
+   run's result: with :run/unfinished? true when the run is not over and
+   the next plain run would wait for it, as `runs/end!` says, and with the
+   number of stages that had ended before under :run/resumed-stages when
+   it was resumed."
   [pipeline-path {:keys [plan] :as admission} context]
   (let [owning (runs/own! pipeline-path plan context)
         owned  (:owned owning)]

@@ -221,7 +221,7 @@
       (is (= [fx/records fx/records] (written))))))
 
 (deftest ^{:stratum 2} test-a-resumed-recovery-whose-earlier-run-is-gone-runs-no-stage
-  (testing "given a recovery whose process died, and the earlier run's outcomes gone since → it fails for that reason, and runs no stage"
+  (testing "given a recovery whose process died, and the earlier run's outcomes gone since → it fails for that reason, still unfinished, and runs no stage"
     (let [earlier (fx/run-id-of (fx/run-pack! fx/*dir* nil {}))
           _       (die-while-keeping! {:outcomes/recover earlier})
           file    (fx/outcomes-file fx/*dir* earlier)
@@ -229,7 +229,7 @@
           _       (unpublish!)
           resumed (run-with resume)]
       (is (= (msg/t :run/recover-not-found {:run earlier :path (str file)}) (:error resumed)))
-      (is (nil? (:pipeline-run resumed)))
+      (is (= [nil true] ((juxt :pipeline-run :run/unfinished?) resumed)))
       (is (= [nil nil] (written))))))
 
 (deftest ^{:stratum 2} test-a-recovery-kept-under-another-key-is-resumed-by-naming-its-earlier-run

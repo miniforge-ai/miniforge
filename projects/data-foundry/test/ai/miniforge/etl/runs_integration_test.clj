@@ -114,6 +114,10 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(def ^{:stratum 1} ^:private nothing-ran
+  "The result of a run that failed before a stage of its process ran."
+  (schema/failure :pipeline-run run-error))
+
 (defn- ^{:stratum 1} status-in-store
   "The status that the store has for the run of `plan` beside the pipeline."
   [plan]
@@ -322,13 +326,27 @@
 (deftest ^{:stratum 2} test-a-run-that-is-not-over-is-left-as-it-is
   (let [plan        (admitted archive)
         owned       (owned-after plan {} 3)
-        nothing-ran (schema/failure :pipeline-run run-error)
         unfinished  (assoc completed :run/unfinished? true)]
-    (testing "given a result without a run → the result as it was, and the run still running"
-      (is (= [nothing-ran :running] [(runs/end! owned nothing-ran) (status-in-store plan)])))
+    (testing "given a result without a run, of a run whose stages started → marked unfinished, and the run still running"
+      (is (= [(assoc nothing-ran :run/unfinished? true) :running] [(runs/end! owned nothing-ran) (status-in-store plan)])))
     (testing "given a result marked unfinished → the result as it was, and the run still running"
       (is (= [unfinished :running] [(runs/end! owned unfinished) (status-in-store plan)])))
     (run-store/release-run! owned)))
+
+(deftest ^{:stratum 2} test-a-result-without-a-run-is-marked-when-the-next-run-would-wait
+  (let [plan      (admitted archive)
+        unstarted (owned-after plan {} 0)
+        unmarked  (runs/end! unstarted nothing-ran)
+        _         (run-store/release-run! unstarted)
+        next-run  (own plan {})
+        _         (end-stages! (:owned next-run) plan 1)
+        marked    (runs/end! (:owned next-run) nothing-ran)
+        _         (run-store/release-run! (:owned next-run))
+        refused   (own plan {})]
+    (testing "given a run that started no stage → the result as it was, and the next run begins"
+      (is (= [nothing-ran true] [unmarked (schema/succeeded? next-run)])))
+    (testing "given a run with a stage that started → marked unfinished, and the store refuses the next run"
+      (is (= [true :store/run-unfinished] [(:run/unfinished? marked) (reason refused)])))))
 
 (deftest ^{:stratum 2} test-an-end-that-cannot-be-recorded-fails-the-run
   (let [plan         (admitted archive)
