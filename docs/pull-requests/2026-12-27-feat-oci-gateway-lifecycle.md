@@ -176,7 +176,7 @@ release and drain (#3348, #3376). Nothing in the acquire path called them. This 
    throw is suppressed on what propagates, the throw or the Error in its cause chain; and `gateway-acquire/start!`
    over the real `start!`, whose throw has an Error cause, keeps the record when the removal fails and when it throws
    an Error, which puts the record a level down in the suppressed tree.
-5. On this head, the 28 dag-executor namespaces this branch touches or relies on pass: 407 tests, 2370 assertions. The
+5. On this head, the 28 dag-executor namespaces this branch touches or relies on pass: 407 tests, 2373 assertions. The
    project tests that drive an OCI acquire against a fake runtime (`environment_deadline_integration_test`,
    `oci_output_integration_test`) and `dir_trust_id_integration_test` pass: 28 tests, 88 assertions. Tests that call a
    real runtime were not run, since they could build images. The slowest new test takes 25 ms. On 4fd7381ce1, eight
