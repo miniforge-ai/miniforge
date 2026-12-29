@@ -38,7 +38,8 @@ send the other ninety a second time.
    gives no account. Under `:require-complete` a recovery therefore completes only when every delivery of both runs
    succeeded. `accounted` is public, for the stage that opens no sink.
 3. `scheduler`: `inputs-of` adds to a publish stage's inputs the earlier run's rejections that still hold
-   (`recovery/rejections-not-lifted`).
+   (`recovery/rejections-not-lifted`), and takes the records they name out of its records and datasets. The stage
+   that rejected such a record would have kept it out; that stage may not be in this run.
 4. `run`:
    1. `execute-pipeline` refuses a run that cannot go on from the earlier one (`recovery/problem`), before preflight.
    2. `outcomes-by-record` joins the outcomes of both runs (`recovery/outcomes-after`) and puts the earlier run's id
@@ -66,7 +67,8 @@ A run without an earlier one behaves as before.
    9. A recovery that reads only rejected records fails, unless the earlier run had published some.
    10. A publish stage that is not spawned again leaves its failed record open, so the run fails and names the stage.
    11. A record read again whose check fails keeps its rejection, so a third run without it publishes nothing. A
-       rejection by a stage that the run does not have also holds.
+       rejection by a stage that the run does not have also holds. Under `:allow-partial` the sink is then given
+       the other records only, in its records and its datasets.
    12. With two checks in a row, a rejection by the second holds while that check gives no answer, though the first
        accepts the record.
    13. A record that a transform drops before its check keeps its rejection, because the check did not see it again.
@@ -75,7 +77,7 @@ A run without an earlier one behaves as before.
    16. Deliveries that stand count as the stage's own: one that stays unknown fails the stage under
        `:require-complete`, and they are listed when the sink gives no account of the record that was due.
    17. A run that cannot be recovered is refused before any stage runs, in eleven cases.
-2. I broke the code of this PR in 16 places, one at a time, such as handing on no earlier rejection, sending every
+2. I broke the code of this PR in 20 places, one at a time, such as handing on no earlier rejection, sending every
    record again, and dropping the kept deliveries. Each fails a test. Two passed unnoticed until test 1.16.
 3. The runner's other tests pass unchanged, apart from the shared fixtures.
 

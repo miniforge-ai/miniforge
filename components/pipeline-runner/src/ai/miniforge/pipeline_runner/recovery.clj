@@ -150,7 +150,7 @@
       (not (outcomes? record-outcomes))                      (msg/t :run/recovery-outcomes-malformed params))))
 
 (defn ^{:stratum 0} due-records
-  "Those of `records` whose ids are in the set `ids`."
+  "Those of `records` whose ids `ids` holds: a set of ids, or another test of one."
   [record-id ids records]
   (into [] (comp (filter (comp ids first)) (map second))
         (map vector (record-ids record-id records) records)))

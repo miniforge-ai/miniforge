@@ -215,7 +215,14 @@
     (let [earlier          (run require-complete checked-stages one-rejected (sink (atom []) {}))
           gone             (rejected-at "Page 1" earlier)
           [finished given] (go-on gone require-complete checked-stages [{:id "a"}] {})]
-      (is (= [:failed []] [(:pipeline-run/status finished) given])))))
+      (is (= [:failed []] [(:pipeline-run/status finished) given]))))
+  (testing "its record is read again where some may be left out → the sink gets the others only, and it stays rejected"
+    (let [gone     (rejected-at "Page 1" (run require-complete checked-stages one-rejected (sink (atom []) {})))
+          seen     (atom nil)
+          read     [{:id "a"} {:id "b"}]
+          finished (:pipeline-run (result-after gone allow-partial checked-stages read (->ReadingSink seen)))]
+      (is (= [[{:id "a"}] {"Check" [{:id "a"}]}] @seen))
+      (is (= [:partial :rejected] [(:pipeline-run/status finished) (get (column :record/verdict finished) "b")])))))
 
 (deftest ^{:stratum 1} test-a-rejection-holds-while-its-check-does-not-see-the-record
   (testing "a transform drops the record before its check reads it again → its rejection holds, and nothing is sent"
