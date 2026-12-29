@@ -106,6 +106,23 @@
           (is (nil? (sut/check (at "repo") env))))
         (finally (fs/delete-tree base))))))
 
+(deftest ^{:stratum 0} test-a-relative-worktree-path-is-judged-from-where-it-points
+  (testing "given the worktree path . and an approved helper on a PATH outside it → accepted"
+    (let [base (str (fs/create-temp-dir {:prefix "fix-helpers-relative-"}))
+          at #(str base "/" %)
+          roots (str (at "repo") "\n" (at "repo") "\n" (at "repo") "\n")
+          listing "local\u0000file:.git/config\u0000filter.lfs.process\ngit-lfs filter-process\u0000"]
+      (try
+        (io/make-parents (io/file base "bin/git-lfs"))
+        (spit (at "bin/git-lfs") "")
+        (.setExecutable (io/file (at "bin/git-lfs")) true)
+        (fs/create-dirs (at "repo"))
+        (fs/create-dirs (at "exec"))
+        (with-redefs [sut/git-out (fn [_ _ args]
+                                    (case (first args) "--exec-path" (str (at "exec") "\n") "rev-parse" roots "config" listing))]
+          (is (nil? (sut/check "." {"PATH" (at "bin")}))))
+        (finally (fs/delete-tree base))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} test-an-interrupt-of-a-git-read-is-rethrown-with-the-flag-set

@@ -29,6 +29,7 @@
    [ai.miniforge.pr-lifecycle.fix-helper-rules :as rules]
    [ai.miniforge.pr-lifecycle.messages :as messages]
    [ai.miniforge.resource-cleanup.interface :as cleanup]
+   [clojure.java.io :as io]
    [clojure.string :as str]
    [slingshot.slingshot :refer [try+]]))
 
@@ -109,14 +110,17 @@
    (`refused-error`), or :fix-helper-unreadable when git's exec path, the
    worktree's top level and git dirs, or the listing cannot be read. An
    interrupt throws InterruptedException, the thread's flag set (`git-out`).
-   The exec path is git's output less the newline it ends with. Runs
+   The exec path is git's output less the newline it ends with, and a
+   relative `worktree-path` is taken from the directory this process runs
+   in. Runs
    `git --exec-path`, `git rev-parse` and `git config --list` under the
    fix path's deadline. The listing takes includeIf conditions (onbranch:,
    gitdir:, hasconfig:remote.*.url:) as the checkout meets them now, so
    run this on the HEAD, branch and remotes the git command it guards
    runs on, right before that command."
   [worktree-path git-env]
-  (let [out (partial git-out worktree-path git-env)
+  (let [worktree-path (.getAbsolutePath (io/file worktree-path))
+        out (partial git-out worktree-path git-env)
         exec-path (some-> (out ["--exec-path"]) (str/replace #"\n\z" ""))
         roots (some-> (out ["rev-parse" "--path-format=absolute" "--show-toplevel" "--git-dir" "--git-common-dir"])
                       str/split-lines)
