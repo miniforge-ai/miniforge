@@ -219,7 +219,8 @@
   "`release!` for a failed acquire's rollback, whose caller has no
    environment id to release again: a release that fails is tried once
    more, keeping the first one's evidence, and one that fails again
-   carries what it left (`left`) under `:gateway-left`. A throw is not
+   carries what it left (`left`) under `:gateway-left`, when a record is
+   left. A throw is not
    retried. The caller runs it out of reach of an interrupt."
   [descriptor gateways container-name attempt]
   (let [once (release! descriptor gateways container-name attempt)
@@ -228,9 +229,9 @@
                (if-let [again (release! descriptor gateways container-name attempt)]
                  (with-evidence-of again once)
                  once))]
-    (if (or (nil? r) (result/ok? r))
-      r
-      (result/map-err r #(assoc-in % [:data :gateway-left] (left gateways container-name attempt))))))
+    (if-let [what (when-not (or (nil? r) (result/ok? r)) (left gateways container-name attempt))]
+      (result/map-err r #(assoc-in % [:data :gateway-left] what))
+      r)))
 
 (defn ^{:stratum 2} prepare
   "What the acquisition of capsule `container-name`, launch `attempt`,

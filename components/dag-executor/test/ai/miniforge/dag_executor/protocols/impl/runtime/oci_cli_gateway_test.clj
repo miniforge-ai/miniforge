@@ -122,6 +122,17 @@
 (defn- ^{:stratum 1} acquire! [ex env-config]
   (proto/acquire-environment! ex task-id (merge {:workdir "/workspace" :acquisition-timeout-ms 0} env-config)))
 
+(deftest ^{:stratum 1} test-a-rollback-release-with-no-record-left-names-nothing
+  (let [busy (result/err :egress/gateway-release-failed "busy")]
+    (doseq [[what second-release] [["finds no record" nil] ["fails with no record left" busy]]]
+      (testing (str "given a release that fails, then one that " what " → the failure, with no :gateway-left")
+        (let [n (atom 0)
+              r (with-redefs [gateway-acquire/release! (releases n [busy second-release])]
+                  (gateway-acquire/rollback-release! nil (atom {}) "cap" "a1"))]
+          (is (= 2 @n))
+          (is (= :egress/gateway-release-failed (fx/code r)))
+          (is (not (contains? (get-in r [:error :data]) :gateway-left))))))))
+
 (deftest ^{:stratum 1} test-a-late-acquires-failed-release-is-logged-with-what-it-left
   (let [gateways (atom {"cap" {:attempt "a1" :sidecar "cap-gateway" :networks ["n1"] :token fake-token}})
         run      (fn [release!]
