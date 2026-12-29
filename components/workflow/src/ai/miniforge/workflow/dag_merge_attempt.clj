@@ -114,19 +114,25 @@
    - An anomaly map — branch unresolvable, unrelated histories.
 
    Pure pipeline of registry + git; doesn't touch worktrees or refs.
-   Keeps `merge-parent-branches!` focused on orchestration. Before the
-   first git step reads a parent, the merge step's config check runs once
-   (`merge-git/config-refusal`), so a refused config gives the refusal's
-   anomaly, not that of the read it stopped."
+   Keeps `merge-parent-branches!` focused on orchestration. A parent
+   branch name that is no valid ref gives branch-name-invalid before any
+   git runs. Then, before the first git step reads a parent, the merge
+   step's config check runs once (`merge-git/config-refusal`), so a
+   refused config gives the refusal's anomaly, not that of the read it
+   stopped."
   [host-repo registry deps task-id strategy]
   (let [resolved (dag/resolve-multi-parent-base
                   (or registry (dag/create-branch-registry))
                   deps)
-        refused  (when (seq (:merge/parents resolved))
+        invalid  (first (remove #(anomaly/valid-ref-name? (:branch %)) (:merge/parents resolved)))
+        refused  (when (and (seq (:merge/parents resolved)) (not invalid))
                    (anomaly/config-refusal-anomaly task-id (merge-git/config-refusal host-repo ["merge"])))]
     (cond
       (not (seq (:merge/parents resolved)))
       {:fallback :no-registered-parents}
+
+      invalid
+      (anomaly/branch-name-invalid-anomaly invalid)
 
       refused
       refused

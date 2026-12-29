@@ -96,6 +96,17 @@
       :refs   (:out (run-git! repo "for-each-ref" "--format=%(refname)" "refs/miniforge/"))
       :ran?   (fs/exists? (marker repo))})))
 
+(deftest ^{:stratum 1} test-an-invalid-parent-name-comes-before-the-config-check
+  (testing "given an include in the repository's config and a parent branch named -x → branch-name-invalid, as before any git runs"
+    (run-git! *repo* "config" "include.path" (str (fs/file *repo* ".git" "absent.inc")))
+    (let [registry (reduce-kv dag/register-branch (dag/create-branch-registry)
+                              {:a {:branch "-x"} :b {:branch "task-b"}})]
+      (is (= :anomalies/dag-multi-parent-branch-name-invalid
+             (:anomaly/category (dag-orch/merge-parent-branches!
+                                 {:execution/repo-path *repo* :execution/worktree-path *repo*
+                                  :workflow-id (str (random-uuid)) :dag/branch-registry (atom registry)}
+                                 two-parent-task)))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-a-clean-filter-defined-during-resolution-stops-its-add
