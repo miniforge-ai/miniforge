@@ -37,14 +37,14 @@
 ;; Client state and protocol
 
 (defrecord LSPClient
-  [process
-   tool-id
-   reader
-   writer
-   pending-requests  ; atom: {id -> {:promise :timeout-ch}}
-   server-capabilities
-   initialized?
-   notification-handler])
+           [process
+            tool-id
+            reader
+            writer
+            pending-requests  ; atom: {id -> {:promise :timeout-ch}}
+            server-capabilities
+            initialized?
+            notification-handler])
 
 (def ^:private timeouts
   "LSP client timeouts, loaded from EDN so operators can tune per environment.

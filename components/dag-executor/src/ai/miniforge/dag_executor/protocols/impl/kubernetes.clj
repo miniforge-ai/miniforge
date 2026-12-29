@@ -153,6 +153,14 @@
 ;; ============================================================================
 ;; Kubernetes Operations
 ;; ============================================================================
+(defn- ^{:stratum 0} marked-lookup
+  "POD-RESULT, `client/get-pod-for-job`'s result, with `:timed-out? true`
+   when the lookup ran out of the call's time (`:pod-timeout`), as the
+   other executors mark a call that did."
+  [pod-result]
+  (cond-> pod-result
+    (= :pod-timeout (get-in pod-result [:error :code])) (assoc :timed-out? true)))
+
 (defn ^{:stratum 0} copy-to-pod
   "Copy files from host to pod."
   [kubectl-path namespace pod-name local-path remote-path]
@@ -176,16 +184,16 @@
   "Delete a job and its pods."
   [kubectl-path namespace job-name]
   (let [result (client/run-kubectl kubectl-path
-                            "delete" "job" job-name "-n" namespace
-                            "--grace-period=5")]
+                                   "delete" "job" job-name "-n" namespace
+                                   "--grace-period=5")]
     (result/ok {:released? (zero? (:exit result))})))
 
 (defn ^{:stratum 0} get-job-status
   "Get the status of a job."
   [kubectl-path namespace job-name]
   (let [result (client/run-kubectl kubectl-path
-                            "get" "job" job-name "-n" namespace
-                            "-o" "jsonpath={.status.conditions[0].type}")]
+                                   "get" "job" job-name "-n" namespace
+                                   "-o" "jsonpath={.status.conditions[0].type}")]
     (if (zero? (:exit result))
       (result/ok {:status (case (str/trim (:out result))
                             "Complete" :stopped
@@ -202,14 +210,15 @@
 ;; ============================================================================
 (defrecord ^{:stratum 1} KubernetesExecutor [config operator-budget namespace image kubectl-path
                                ;; Runtime state: job-name -> pod-name mapping
-                               pod-cache]
+                                             pod-cache]
   proto/TaskExecutor
 
   (executor-type [_this] :kubernetes)
 
   (available? [_this]
     (try+
-      (result/ok (client/cluster-info kubectl-path))
+      ;; A governed run's registry config carries its :deadline-ms.
+      (result/ok (client/cluster-info kubectl-path (run-deadline/ms-left config (run-deadline/now-ms))))
       (catch Exception e
         (result/ok {:available? false :reason (.getMessage e)}))))
 
@@ -250,14 +259,14 @@
         (acquisition/acquire! #(creation/create! kubectl-path job-spec
                                                  (:kubernetes/creation-request-timeout-ms
                                                   (run-deadline/step-config config env-config)))
-                            #(client/wait-for-pod-ready kubectl-path namespace job-name
-                                                        (run-deadline/step-config config env-config))
-                            (constantly nil)
-                            (fn [created observed]
-                              (admission/retain! pod-cache context kubectl-path
-                                                 (:kubernetes/pod-observation-request-timeout-ms
-                                                  (run-deadline/step-config config env-config))
-                                                 created observed))))))
+                              #(client/wait-for-pod-ready kubectl-path namespace job-name
+                                                          (run-deadline/step-config config env-config))
+                              (constantly nil)
+                              (fn [created observed]
+                                (admission/retain! pod-cache context kubectl-path
+                                                   (:kubernetes/pod-observation-request-timeout-ms
+                                                    (run-deadline/step-config config env-config))
+                                                   created observed))))))
 
   (execute! [_this environment-id command opts]
     (try+
@@ -272,7 +281,7 @@
               (let [pod-name (:pod-name (:data pod-result))]
                 (swap! pod-cache assoc environment-id pod-name)
                 (kubernetes-exec/exec-in-pod kubectl-path namespace pod-name command opts started))
-              pod-result))))
+              (marked-lookup pod-result)))))
       (catch Exception e
         (result/err :exec-failed (.getMessage e)))))
 

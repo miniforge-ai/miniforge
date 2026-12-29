@@ -29,7 +29,8 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli :as oci-cli]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli-test-support
     :refer [basic-auth env-file-path fake-token git-config-of inspect-env-result private-fn
-            recorded-remote-executor supported-kinds-under-test token-in?]]
+            recorded-remote-executor small-capture-bytes small-capture-drain stop-deadline-ms
+            supported-kinds-under-test token-in?]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.acquisition :as oci-acq]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container :as oci-ctr]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-sidecar :as gateway-sidecar]
@@ -40,7 +41,6 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as runtime-messages]
    [ai.miniforge.dag-executor.protocols.impl.runtime.registry :as registry]
    [ai.miniforge.dag-executor.result :as result]
-   [ai.miniforge.subprocess.interface :as subprocess]
    [clojure.java.shell :as shell]
    [clojure.string]
    [clojure.test :refer [deftest is testing]]
@@ -150,8 +150,8 @@
 ;; ============================================================================
 (defn- ^{:stratum 0} capture-create-container-args
   "Run create-container with `oci-run/run-runtime-process` stubbed and return
-   the captured argv. Keeps the parameterized stop-timeout tests focused on
-   the assertions rather than mock plumbing. `:resources` is passed as
+   the captured argv. Keeps the parameterized argv tests focused on the
+   assertions rather than mock plumbing. `:resources` is passed as
    create-container's resources argument; the other options are passed
    through as its keyword options."
   [descriptor & {:keys [resources] :as create-opts}]
@@ -174,6 +174,11 @@
   "A process limit a caller passes in :resources: any value other than the
    registry default, so the test can tell which one reached argv."
   512)
+
+(def ^{:stratum 0} ^:private time-limited-plan
+  "A launch plan with a two-minute time limit and the keep-alive command
+   `launch/build-launch-plan` derives from it."
+  {:time-limit-ms 120000 :command ["/bin/sleep" "120"]})
 
 ;; ============================================================================
 ;; acquisition timeout — production-side guard against stuck Docker
@@ -255,9 +260,9 @@
           deadline-ms 50
           r           (with-redefs [future-call (fn [f] (reset! task (java.util.concurrent.FutureTask. ^Callable f)))]
                         (oci-acq/with-acquisition-timeout
-                         deadline-ms
-                         #(deliver ran true)
-                         #(deliver abandoned %)))
+                          deadline-ms
+                          #(deliver ran true)
+                          #(deliver abandoned %)))
           ^java.util.concurrent.FutureTask unstarted @task]
       (.run unstarted)
       (is (= :timeout (get-in r [:error :code])))
@@ -293,13 +298,13 @@
                                     (deref in-cleanup 2000 nil)
                                     (cancel f))]
         (let [r (oci-acq/with-acquisition-timeout
-                 50
-                 (fn [] @go {:ok? true :data {:environment-id "late"}})
-                 (fn [_]
-                   (deliver in-cleanup true)
-                   (deliver finished (try (Thread/sleep 300)
-                                          :finished
-                                          (catch InterruptedException _ :interrupted)))))]
+                  50
+                  (fn [] @go {:ok? true :data {:environment-id "late"}})
+                  (fn [_]
+                    (deliver in-cleanup true)
+                    (deliver finished (try (Thread/sleep 300)
+                                           :finished
+                                           (catch InterruptedException _ :interrupted)))))]
           (is (= :timeout (get-in r [:error :code])))
           (is (= :finished (deref finished 2000 :not-finished))))))))
 
@@ -308,9 +313,9 @@
     (let [descriptor {:runtime/executable "/bin/sleep"}
           started? (promise)
           worker (Thread.
-                   (fn []
-                     (deliver started? true)
-                     (oci-run/run-runtime descriptor "5")))]
+                  (fn []
+                    (deliver started? true)
+                    (oci-run/run-runtime descriptor "5")))]
       (.start worker)
       (is (= true (deref started? 1000 false)))
       (.interrupt worker)
@@ -328,10 +333,10 @@
           started? (promise)
           runtime-result (promise)
           worker (Thread.
-                   (fn []
-                     (deliver started? true)
-                     (deliver runtime-result
-                              (oci-run/run-runtime descriptor "5"))))]
+                  (fn []
+                    (deliver started? true)
+                    (deliver runtime-result
+                             (oci-run/run-runtime descriptor "5"))))]
       (.start worker)
       (is (= true (deref started? 1000 false)))
       (.interrupt worker)
@@ -498,7 +503,7 @@
               (is (= (when (anomaly/anomaly? token) token) (get-in r [:error :data :anomaly]))))))))
     (testing "given a credential whose token is not a string → no credential env"
       (is (= {} ((private-fn 'git-credential-env) "https://github.com/o/r.git"
-                                                 {:user "x-access-token" :token 4242}))))))
+                                                  {:user "x-access-token" :token 4242}))))))
 
 ;; ============================================================================
 ;; executor-type reflects descriptor kind
@@ -511,34 +516,9 @@
                     {:runtime-kind kind :image "test:latest"})]
           (is (= kind (proto/executor-type exec))))))))
 
-(def ^{:stratum 0} ^:private small-capture-bytes
-  "A capture limit `yes` passes with its first write."
-  1024)
-
 (def ^{:stratum 0} ^:private endless-writer
   "A runtime executable that writes to stdout until it is stopped."
   {:runtime/executable "/usr/bin/yes"})
-
-(def ^{:stratum 0} ^:private stop-deadline-ms
-  "Deadline for the endless writer. `yes` passes the small limit within
-   milliseconds, so reaching this (exit 124) means it was never stopped."
-  10000)
-
-(def ^{:stratum 0} ^:private term-ignoring-writer-args
-  "Arguments to `sh` for a writer only SIGKILL stops. It ignores SIGTERM,
-   and SIGPIPE too and loops on past failed writes, because Process.destroy
-   closes its stdout: a writer that died of the closed pipe would let the
-   test pass without the SIGKILL escalation."
-  ["-c" "trap '' TERM PIPE; while :; do echo y; done"])
-
-(def ^{:stratum 0} ^:private shell-runtime
-  "A runtime executable the arguments above run under."
-  {:runtime/executable "/bin/sh"})
-
-(def ^{:stratum 0} ^:private kill-escalation-slack-ms
-  "Wall-clock allowance for stopping a SIGTERM-resistant writer: the
-   one-second grace before SIGKILL, plus scheduling."
-  5000)
 
 ;; ============================================================================
 ;; run-runtime-timed / run-runtime-process-timed — per-subprocess deadline
@@ -715,19 +695,23 @@
                  (get env (str "GIT_CONFIG_VALUE_" (dec n)))))
           (is (not (contains? env "PATH"))))))))
 
-(deftest ^{:stratum 0} persist-without-push-resolves-no-token-test
-  (testing "a persist that reaches no remote (:push? false, nothing to
-            commit) never resolves the credential, so a slow token lookup
-            (gh auth token) cannot hold it up. With :push? true the
-            ls-remote that checks for a held commit needs the credential."
-    (let [lookups (atom 0)]
-      (with-redefs [oci-git/resolve-git-token (fn [_url _opts] (swap! lookups inc) fake-token)
-                    oci-ctr/exec-in-container (fn [_d _id _cmd _opts _started]
-                                                {:data {:exit-code 0 :stdout ""}})]
-        (is (true? (get-in (proto/persist-workspace! (recorded-remote-executor) "c1"
-                                                     {:branch "task/x" :push? false})
-                           [:data :no-changes?])))
-        (is (zero? @lookups))))))
+(deftest ^{:stratum 0} test-a-held-persist-resolves-no-token
+  (testing "given :push? false, with changes or a clean worktree → no
+            credential is resolved and no remote command runs, so a slow
+            token lookup (gh auth token) cannot hold it up"
+    (let [executor (recorded-remote-executor)]
+      (doseq [status [" M src/a.clj" ""]]
+        (let [lookups (atom 0)
+              cmds    (atom [])]
+          (with-redefs [oci-git/resolve-git-token (fn [_url _opts] (swap! lookups inc) fake-token)
+                        oci-ctr/container-git-count (fn [_ _ _] 0)
+                        oci-ctr/exec-in-container (fn [_d _id cmd _opts _started]
+                                                    (swap! cmds conj (str cmd))
+                                                    {:data {:exit-code 0
+                                                            :stdout (if (clojure.string/includes? (str cmd) "status --porcelain") status "")}})]
+            (is (result/ok? (proto/persist-workspace! executor "c1" {:branch "task/x" :push? false})))
+            (is (zero? @lookups) (pr-str status))
+            (is (not-any? #(clojure.string/includes? % "ls-remote") @cmds) (pr-str status))))))))
 
 (deftest ^{:stratum 0} git-credential-env-is-read-by-git-test
   (testing "git takes the credential config from the env over the
@@ -937,12 +921,6 @@
       (deref started body-start-wait-ms nil)
       (cancel f))))
 
-(defn- ^{:stratum 1} small-capture-drain
-  "A drain with `small-capture-bytes` as its limit. Calls the component
-   directly: the runtime-process name it stands in for is redefined."
-  [stream opts]
-  (subprocess/drain-stream stream (assoc opts :max-bytes small-capture-bytes)))
-
 (deftest ^{:stratum 1} bootstrap-workspace-returns-the-url-it-cloned-test
   (testing "bootstrap reports the URL it cloned: :https-url with a credential,
             the given :repo-url without one"
@@ -952,13 +930,35 @@
                     oci-ctr/container-git-count  (fn [_ _ _] 0)
                     oci-ctr/exec-in-container (fn [_d _c cmd _opts _started]
                                                 (result/ok {:exit-code 0
-                                                            :stdout (if (= ["git" "--version"] cmd)
-                                                                      "git version 2.43.0\n"
-                                                                      "")}))]
+                                                            :stdout (cond
+                                                                      (= ["git" "--version"] cmd) "git version 2.43.0\n"
+                                                                      (some #{"for-each-ref"} cmd) "main\n"
+                                                                      :else "")}))]
         (let [r ((private-fn 'bootstrap-workspace!) (docker-descriptor) "c1" "/workspace"
                                                     {:repo-url "git@github.com:o/r.git"})]
           (is (result/ok? r))
           (is (= expected (get-in r [:data :clone-url])) (str "token " (pr-str token))))))))
+
+(deftest ^{:stratum 1} test-a-default-branch-error-names-no-address
+  (testing "given a token, an scp address whose path holds a query and a fragment,
+            cloned as https, and a clone that checks out no branch or one not
+            UTF-8 → each error has its code and catalog text, and no part of
+            the address"
+    (doseq [[listed code] [["" :capsule-default-branch-unresolved]
+                           ["caf\uFFFD\n" :capsule-default-branch-not-utf8]]]
+      (with-redefs [oci-git/resolve-git-token (fn [_url _opts] fake-token)
+                    oci-ctr/container-git-count  (fn [_ _ _] 0)
+                    oci-ctr/exec-in-container (fn [_d _c cmd _opts _started]
+                                                (result/ok {:exit-code 0
+                                                            :stdout (cond
+                                                                      (= ["git" "--version"] cmd) "git version 2.43.0\n"
+                                                                      (some #{"for-each-ref"} cmd) listed
+                                                                      :else "")}))]
+        (let [r ((private-fn 'bootstrap-workspace!) (docker-descriptor) "c1" "/workspace"
+                                                    {:repo-url "git@github.com:o/r.git?access_token=tok-4242#frag-4242"})]
+          (is (= code (get-in r [:error :code])) (pr-str listed))
+          (is (not (contains? (:error r) :data)) (pr-str listed))
+          (is (not (re-find #"github|o/r|4242" (pr-str r))) (pr-str listed)))))))
 
 ;; ============================================================================
 ;; image-exists? (public)
@@ -1042,10 +1042,12 @@
                                   (swap! calls conj (vec args))
                                   (get responses (vec args) {:exit 0 :out "" :err ""}))]
                     (get-in (oci-ctr/remove-attempt-containers (docker-descriptor) "c1" "a-1") [:data :released?])))
-        listing ["ps" "-a" "-q" "--filter" "label=ai.miniforge.launch-attempt=a-1" "--filter" "name=^c1$"]]
-    (testing "given the attempt's containers of the capsule's name listed → each is removed by id, and released"
-      (is (true? (removal {listing {:exit 0 :out "id1\nid2\n" :err ""}})))
-      (is (= [listing ["rm" "-f" "id1"] ["rm" "-f" "id2"]] @calls)))
+        listing ["ps" "-a" "-q" "--no-trunc" "--filter" "label=ai.miniforge.launch-attempt=a-1" "--filter" "name=^c1$"]
+        id1     (apply str (repeat 64 "a"))
+        id2     (apply str (repeat 64 "b"))]
+    (testing "given the attempt's containers of the capsule's name listed by full id → each is removed by that id, and released"
+      (is (true? (removal {listing {:exit 0 :out (str id1 "\n" id2 "\n") :err ""}})))
+      (is (= [listing ["rm" "-f" id1] ["rm" "-f" id2]] @calls)))
     (testing "given none listed → released, and nothing removed"
       (is (true? (removal {})))
       (is (= [listing] @calls)))
@@ -1053,8 +1055,8 @@
       (is (false? (removal {listing {:exit 125 :out "" :err "no runtime"}})))
       (is (= [listing] @calls)))
     (testing "given a removal fails → not released"
-      (is (false? (removal {listing {:exit 0 :out "id1\n" :err ""}
-                            ["rm" "-f" "id1"] {:exit 1 :out "" :err "busy"}}))))))
+      (is (false? (removal {listing {:exit 0 :out (str id1 "\n") :err ""}
+                            ["rm" "-f" id1] {:exit 1 :out "" :err "busy"}}))))))
 
 (deftest ^{:stratum 1} create-container-plan-env-replaces-legacy-env-test
   (testing "plan env is authoritative when present; partial plans retain legacy env"
@@ -1223,25 +1225,22 @@
       (let [args (capture-create-container-args {:runtime/kind kind})]
         (is (= ["run" "-d" "--pull=never"] (take 3 args)) (str kind))))))
 
-(deftest ^{:stratum 1} create-container-stop-timeout-test
+(deftest ^{:stratum 1} test-a-plans-time-limit-reaches-the-container-as-its-entrypoint
   (doseq [kind supported-kinds-under-test]
     (testing (str "runtime " kind)
-      (testing "  includes --stop-timeout when execution-plan has :time-limit-ms"
+      (testing "  given a plan with a time limit → its keep-alive command is the
+                container's entrypoint, so an image ENTRYPOINT that ignores
+                its arguments cannot replace it"
         (let [args (capture-create-container-args
                     (descriptor-for-kind kind)
-                    :execution-plan {:time-limit-ms 120000})]
-          (is (some #(= "--stop-timeout" %) args))
-          (is (some #(= "120" %) args))))
+                    :execution-plan time-limited-plan)]
+          (is (= ["--entrypoint" "/bin/sleep" "alpine" "120"] (take-last 4 args)))
+          (is (not-any? #{"--stop-timeout"} args))))
 
-      (testing "  omits --stop-timeout when no execution-plan"
+      (testing "  given no plan → the container keeps running until released"
         (let [args (capture-create-container-args (descriptor-for-kind kind))]
-          (is (not (some #(= "--stop-timeout" %) args)))))
-
-      (testing "  enforces minimum 5s stop-timeout"
-        (let [args (capture-create-container-args
-                    (descriptor-for-kind kind)
-                    :execution-plan {:time-limit-ms 2000})]
-          (is (some #(= "5" %) args)))))))
+          (is (= ["alpine" "sleep" "infinity"] (take-last 3 args)))
+          (is (not-any? #{"--stop-timeout" "--entrypoint"} args)))))))
 
 (deftest ^{:stratum 1} bootstrap-workspace-command-failure-returns-error-result-test
   (testing "bootstrap command failures are returned as result data"
@@ -1374,6 +1373,21 @@
         (is (= 1 ((private-fn 'container-git-count) (docker-descriptor) "c1" nil)))
         (is (= ["inspect" "--format" "{{range .Config.Env}}{{json .}}{{println}}{{end}}" "c1"] @args))))))
 
+(deftest ^{:stratum 1} runtime-runners-stop-a-child-past-the-capture-limit-test
+  (testing "a child that writes without end is stopped once a stream passes
+            the capture limit, and both runners fail with the output-limit
+            exit code instead of returning cut output"
+    (with-redefs [runtime-process/drain-stream small-capture-drain]
+      (let [expected-err (runtime-messages/t :oci/output-limit
+                                             {:bytes small-capture-bytes})
+            text-result  ((private-fn 'run-runtime-timed) stop-deadline-ms endless-writer)
+            bytes-result ((private-fn 'run-runtime-process-timed) stop-deadline-ms endless-writer [])]
+        (doseq [r [text-result bytes-result]]
+          (is (= runtime-process/output-limit-exit-code (:exit r)))
+          (is (= "" (:out r)))
+          (is (= expected-err (:err r))))
+        (is (zero? (alength ^bytes (:out-bytes bytes-result))))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-a-refused-token-fails-a-credentialed-command-before-it-runs
@@ -1430,43 +1444,17 @@
           abandoned (promise)
           r         (with-redefs [future-cancel (cancel-once-started started)]
                       (oci-acq/with-acquisition-timeout
-                       50
-                       (fn []
-                         (deliver started true)
-                         (try (Thread/sleep 5000) (catch InterruptedException _))
-                         late)
-                       (fn [x] (deliver abandoned [x (.isInterrupted (Thread/currentThread))]))))]
+                        50
+                        (fn []
+                          (deliver started true)
+                          (try (Thread/sleep 5000) (catch InterruptedException _))
+                          late)
+                        (fn [x] (deliver abandoned [x (.isInterrupted (Thread/currentThread))]))))]
       (is (= :timeout (get-in r [:error :code])))
       (is (= [late false] (deref abandoned 2000 :not-abandoned))))
     (let [abandoned (atom [])]
       (is (= :done (oci-acq/with-acquisition-timeout 5000 (fn [] :done) #(swap! abandoned conj %))))
       (is (= [] @abandoned)))))
-
-(deftest ^{:stratum 2} runtime-runners-stop-a-child-past-the-capture-limit-test
-  (testing "a child that writes without end is stopped once a stream passes
-            the capture limit, and both runners fail with the output-limit
-            exit code instead of returning cut output"
-    (with-redefs [runtime-process/drain-stream small-capture-drain]
-      (let [expected-err (runtime-messages/t :oci/output-limit
-                                             {:bytes small-capture-bytes})
-            text-result  ((private-fn 'run-runtime-timed) stop-deadline-ms endless-writer)
-            bytes-result ((private-fn 'run-runtime-process-timed) stop-deadline-ms endless-writer [])]
-        (doseq [r [text-result bytes-result]]
-          (is (= runtime-process/output-limit-exit-code (:exit r)))
-          (is (= "" (:out r)))
-          (is (= expected-err (:err r))))
-        (is (zero? (alength ^bytes (:out-bytes bytes-result))))))))
-
-(deftest ^{:stratum 2} runtime-runner-kills-a-term-ignoring-child-past-the-capture-limit-test
-  (testing "a writer that ignores SIGTERM is still stopped at the capture
-            limit, by the SIGKILL that follows the grace period"
-    (with-redefs [runtime-process/drain-stream small-capture-drain]
-      (let [started (System/currentTimeMillis)
-            result  (apply (private-fn 'run-runtime-timed)
-                           stop-deadline-ms shell-runtime term-ignoring-writer-args)
-            took    (- (System/currentTimeMillis) started)]
-        (is (= runtime-process/output-limit-exit-code (:exit result)))
-        (is (< took kill-escalation-slack-ms) (str "returned after " took "ms"))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

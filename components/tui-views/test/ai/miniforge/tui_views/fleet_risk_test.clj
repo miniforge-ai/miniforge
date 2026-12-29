@@ -103,8 +103,8 @@
     (is (some? (prompts/get-template :fleet-triage/system))))
   (testing "render substitutes variables"
     (let [result (prompts/render :chat/system
-                                {:max-line-width 50
-                                 :context "test context"})]
+                                 {:max-line-width 50
+                                  :context "test context"})]
       (is (re-find #"50 characters wide" result))
       (is (re-find #"test context" result))
       (is (not (re-find #"\{\{" result))))))
@@ -131,8 +131,8 @@
   (let [wf-id (random-uuid)]
     (testing "indexes when pr-info has number and url"
       (let [m (events/index-workflow-pr (fresh) wf-id
-                                         {:pr-number 42
-                                          :pr-url "https://github.com/acme/app/pull/42"})]
+                                        {:pr-number 42
+                                         :pr-url "https://github.com/acme/app/pull/42"})]
         (is (= wf-id (get-in m [:workflow-pr-index ["acme/app" 42]])))))
 
     (testing "no-op when pr-info is nil"
@@ -141,7 +141,7 @@
 
     (testing "no-op when url can't be parsed"
       (let [m (events/index-workflow-pr (fresh) wf-id
-                                         {:pr-number 1 :pr-url "not-a-url"})]
+                                        {:pr-number 1 :pr-url "not-a-url"})]
         (is (empty? (:workflow-pr-index m)))))))
 
 ;; ---------------------------------------------------------------------------- annotate-pr-with-workflow
@@ -181,7 +181,7 @@
         m (-> (fresh)
               (assoc :workflow-pr-index {["acme/app" 42] wf-id})
               (events/handle-prs-synced {:pr-items [(make-pr "acme/app" 42)
-                                                     (make-pr "other/repo" 1)]}))]
+                                                    (make-pr "other/repo" 1)]}))]
     (testing "linked PR gets :pr/workflow-id"
       (let [linked (first (filter #(= 42 (:pr/number %)) (:pr-items m)))]
         (is (= wf-id (:pr/workflow-id linked)))))
@@ -194,8 +194,8 @@
 (deftest ^{:stratum 1} handle-fleet-risk-triaged-test
   (testing "stores assessments as agent-risk"
     (let [m (events/handle-fleet-risk-triaged
-              (fresh)
-              {:assessments [{:id ["a/b" 1] :level "high" :reason "Big"}]})]
+             (fresh)
+             {:assessments [{:id ["a/b" 1] :level "high" :reason "Big"}]})]
       (is (= {:level :high :reason "Big"} (get-in m [:agent-risk ["a/b" 1]])))))
 
   (testing "sets flash-message on error"
@@ -213,7 +213,7 @@
 
   (testing "includes miniforge-sourced tag when linked"
     (let [s (events/build-pr-summary-for-triage
-              (make-pr "acme/app" 42 :workflow-id (random-uuid)))]
+             (make-pr "acme/app" 42 :workflow-id (random-uuid)))]
       (is (re-find #"miniforge-sourced" s)))))
 
 ;; ---------------------------------------------------------------------------- pr-triage-summary

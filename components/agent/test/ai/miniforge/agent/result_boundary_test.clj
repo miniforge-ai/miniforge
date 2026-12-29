@@ -74,23 +74,23 @@
   (testing "reads [:llm-error :timeout :type] from the normalized boundary"
     (is (= :stream-idle
            (sut/llm-timeout-type
-             {:llm-error {:type "adaptive_timeout"
-                          :message "Adaptive timeout: No stream output for 360000ms (type: stream-idle, ...)"
-                          :timeout {:type :stream-idle
-                                    :elapsed-ms 360087
-                                    :message "No stream output for 360000ms"
-                                    :stats {:lines-read 0}}}})))
+            {:llm-error {:type "adaptive_timeout"
+                         :message "Adaptive timeout: No stream output for 360000ms (type: stream-idle, ...)"
+                         :timeout {:type :stream-idle
+                                   :elapsed-ms 360087
+                                   :message "No stream output for 360000ms"
+                                   :stats {:lines-read 0}}}})))
 
     (is (= :network-drop
            (sut/llm-timeout-type
-             {:llm-error {:type "adaptive_timeout"
-                          :timeout {:type :network-drop
-                                    :backend-key :claude
-                                    :elapsed-ms 30000}}})))
+            {:llm-error {:type "adaptive_timeout"
+                         :timeout {:type :network-drop
+                                   :backend-key :claude
+                                   :elapsed-ms 30000}}})))
 
     (is (= :hard-limit
            (sut/llm-timeout-type
-             {:llm-error {:timeout {:type :hard-limit :elapsed-ms 600000}}}))))
+            {:llm-error {:timeout {:type :hard-limit :elapsed-ms 600000}}}))))
 
   (testing "returns nil for non-error / no-timeout normalized maps"
     (is (nil? (sut/llm-timeout-type {:llm-error nil})))
@@ -101,7 +101,7 @@
 
   (testing "missing :type inside :timeout returns nil — does not crash on partial maps"
     (is (nil? (sut/llm-timeout-type
-                {:llm-error {:timeout {:elapsed-ms 1000}}})))))
+               {:llm-error {:timeout {:elapsed-ms 1000}}})))))
 
 (deftest ^{:stratum 0} stream-idle-error?-identifies-stream-idle-timeouts
   ;; The 2026-06-05 dogfood (`adhoc-944448986`) reviewer-LLM stream-idle'd
@@ -111,16 +111,16 @@
   ;; missing piece — fires on the production shape.
   (testing "production stream-idle shape"
     (is (true? (sut/stream-idle-error?
-                 {:llm-error {:type "adaptive_timeout"
-                              :message "Adaptive timeout: No stream output for 360000ms (type: stream-idle, elapsed: 360087ms)"
-                              :timeout {:type :stream-idle
-                                        :elapsed-ms 360087}}}))))
+                {:llm-error {:type "adaptive_timeout"
+                             :message "Adaptive timeout: No stream output for 360000ms (type: stream-idle, elapsed: 360087ms)"
+                             :timeout {:type :stream-idle
+                                       :elapsed-ms 360087}}}))))
 
   (testing "other timeout types do NOT match — symmetry with network-drop / hard-limit"
     (is (false? (sut/stream-idle-error?
-                  {:llm-error {:timeout {:type :network-drop :elapsed-ms 30000}}})))
+                 {:llm-error {:timeout {:type :network-drop :elapsed-ms 30000}}})))
     (is (false? (sut/stream-idle-error?
-                  {:llm-error {:timeout {:type :hard-limit :elapsed-ms 600000}}}))))
+                 {:llm-error {:timeout {:type :hard-limit :elapsed-ms 600000}}}))))
 
   (testing "non-timeout errors and missing-error normalized maps do NOT match"
     (is (false? (sut/stream-idle-error? {:llm-error nil})))
@@ -134,16 +134,16 @@
   ;; timeout taxonomy without each phase rolling its own get-in.
   (testing "production network-drop shape"
     (is (true? (sut/network-drop-error?
-                 {:llm-error {:type "adaptive_timeout"
-                              :timeout {:type :network-drop
-                                        :backend-key :claude
-                                        :elapsed-ms 30000}}}))))
+                {:llm-error {:type "adaptive_timeout"
+                             :timeout {:type :network-drop
+                                       :backend-key :claude
+                                       :elapsed-ms 30000}}}))))
 
   (testing "other timeout types do NOT match"
     (is (false? (sut/network-drop-error?
-                  {:llm-error {:timeout {:type :stream-idle :elapsed-ms 360000}}})))
+                 {:llm-error {:timeout {:type :stream-idle :elapsed-ms 360000}}})))
     (is (false? (sut/network-drop-error?
-                  {:llm-error {:timeout {:type :hard-limit :elapsed-ms 600000}}})))))
+                 {:llm-error {:timeout {:type :hard-limit :elapsed-ms 600000}}})))))
 
 (deftest ^{:stratum 0} backend-timeout-error?-covers-all-adaptive-no-verdict-timeouts
   ;; A 2026-06-14 dogfood (rn-03) reviewer timed out with a non-stream-idle

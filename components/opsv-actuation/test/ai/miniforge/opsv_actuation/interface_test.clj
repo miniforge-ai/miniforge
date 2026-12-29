@@ -51,8 +51,8 @@
     (is (= (:effect/id candidate) (:effect/id proposal)))
     (is (= (:pr/title candidate) (:pr/title proposal)))
     (doseq [field [:workflow-run/id :effect/id
-                  :opsv/policy-diff :opsv/evidence-bundle-id
-                  :opsv/rollback-instructions]]
+                   :opsv/policy-diff :opsv/evidence-bundle-id
+                   :opsv/rollback-instructions]]
       (is (str/includes? body (str (get candidate field)))))
     (is (str/includes? body "latency"))
     (is (= (content-hash/content-hash (provider-content proposal))
@@ -80,15 +80,15 @@
         reordered (update candidate :opsv/verification-result reverse-map)]
     (is (= proposal (actuation/prepare-pr reordered)))
     (doseq [field [:pr/title :opsv/policy-diff :opsv/rollback-instructions
-                  :pr/repo :pr/base :pr/branch]]
+                   :pr/repo :pr/base :pr/branch]]
       (let [changed (actuation/prepare-pr (update candidate field str "-changed"))]
         (is (not= (:pr/payload-hash proposal) (:pr/payload-hash changed)))))))
 
 (deftest ^{:stratum 1} proposal-requires-a-full-git-object-id-test
   (doseq [sha ["0123456" "ABCDEF0123456789012345678901234567890123"
-              "z123456789012345678901234567890123456789" "" nil
-              "0123456789012345678901234567890123456789suffix"
-              "0123456789012345678901234567890123456789\n"]]
+               "z123456789012345678901234567890123456789" "" nil
+               "0123456789012345678901234567890123456789suffix"
+               "0123456789012345678901234567890123456789\n"]]
     (is (anomaly/anomaly? (actuation/prepare-pr (assoc candidate :pr/head-sha sha)))))
   (let [original (actuation/prepare-pr candidate)]
     (doseq [sha [(apply str (repeat 40 "a")) (apply str (repeat 64 "b"))]]

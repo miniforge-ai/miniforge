@@ -123,7 +123,7 @@
     #_{:clj-kondo/ignore [:unresolved-symbol]}
     (catch dispatch/nonfatal? _
       (println (messages/t :warn/publish-pr
-                          {:error (ex-message (:throwable &throw-context))})))))
+                           {:error (ex-message (:throwable &throw-context))})))))
 
 ;; Lifecycle event publishers
 (defn ^{:stratum 1} publish-workflow-started!

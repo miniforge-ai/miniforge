@@ -24,6 +24,7 @@
   (:require
    [ai.miniforge.dag-executor.protocols.executor :as proto]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli :as oci-cli]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.acquisition :as acq]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container :as oci-ctr]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-fixtures :as fx]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-sidecar :as sidecar]
@@ -32,7 +33,8 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.session-files :as session-files]
    [ai.miniforge.dag-executor.result :as result]
    [ai.miniforge.llm.interface :as llm]
-   [clojure.test :refer [deftest is testing]]))
+   [clojure.test :refer [deftest is testing]]
+   [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -56,6 +58,8 @@
   (assoc (oci-cli/create-oci-cli-executor {:runtime-kind :podman}) :session-root nil))
 
 (defn- ^{:stratum 0} steps [calls] (mapv first @calls))
+
+(defn- ^{:stratum 0} empty-root? [root] (empty? (.list (java.io.File. ^String root))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -205,6 +209,87 @@
               (is (some #{:sidecar-release} (steps calls))))))
         (delete root)))))
 
+(deftest ^{:stratum 2} test-a-failed-start-lists-no-capsule-and-retries-its-gateway-once
+  (let [delete session-files/delete-tree!
+        left   (fn [l] {:attempt (:attempt l) :sidecar "x-gateway"})]
+    (doseq [[what start! code released-at]
+            [["returns its failure"
+              (fn [l] (assoc-in (result/err :egress/gateway-start-failed "no") [:error :data :release-record] (left l)))
+              :egress/gateway-start-failed
+              #(get-in % [:error :data :model-gateway :evidence/model-gateway])]
+             ["throws"
+              (fn [l] (throw (doto (ex-info "interrupted" {}) (.addSuppressed (ex-info "no" {:release-record (left l)})))))
+              :acquire-failed
+              #(some :evidence/model-gateway (map :data (get-in % [:error :data :outcomes])))]]]
+      (let [root   (session-files/root!)
+            listed (atom 0)]
+        (with-fake-runtime {#'sidecar/start!                    (fn [_ l] (start! l))
+                            #'oci-ctr/remove-attempt-containers (fn [& _] (swap! listed inc) (result/ok {:released? false}))}
+          (fn [calls]
+            (let [ex (assoc (executor) :session-root (delay root))
+                  r  (acquire! ex fx/governed)]
+              (testing (str "given a start that " what " and left its record → its failure; its gateway released once,"
+                            " no capsule listed, the directory deleted")
+                (is (= code (fx/code r)))
+                (is (= [:build :sidecar-release] (steps calls)))
+                (is (= {:requests 0} (released-at r)) "the release's outcome stays with the failure")
+                (is (zero? @listed))
+                (is (empty? @(:gateways ex)))
+                (is (empty-root? root))))))
+        (delete root)))))
+
+(deftest ^{:stratum 2} test-a-throw-keeps-the-failure-it-replaced-and-the-gateways-release
+  (let [delete   session-files/delete-tree!
+        busy     (fn [_] (throw (java.io.IOException. "busy")))
+        released #(keep (fn [o] (get-in o [:data :evidence/model-gateway])) (get-in % [:error :data :outcomes]))
+        replaced #(keep (fn [o] (get-in o [:error :code])) (get-in % [:error :data :outcomes]))]
+    (doseq [[what overrides message failures]
+            [["a create that fails, then a directory delete that throws"
+              {#'oci-ctr/create-container (constantly (result/err :container-create-failed "no"))
+               #'session-files/delete-tree! busy}
+              "busy" [:container-create-failed]]
+             ["an attach that fails, then a directory delete that throws"
+              {#'network/connect! (constantly (result/err :egress/network-attach-failed "no"))
+               #'session-files/delete-tree! busy}
+              "busy" [:egress/network-attach-failed]]
+             ["a create that throws, then a directory delete that throws"
+              {#'oci-ctr/create-container (fn [& _] (throw (java.io.IOException. "env file")))
+               #'session-files/delete-tree! busy}
+              "env file" []]
+             ["an attach that throws"
+              {#'network/connect! (fn [& _] (throw (java.io.IOException. "attach")))}
+              "attach" []]
+             ["a create that throws, then a directory delete that fails with an Error"
+              {#'oci-ctr/create-container (fn [& _] (throw (java.io.IOException. "env file")))
+               #'session-files/delete-tree! (fn [_] (throw (AssertionError. "disk")))}
+              "disk" []]
+             ["a create that throws with an Error as its cause"
+              {#'oci-ctr/create-container (fn [& _] (throw (ex-info "wrapped" {} (AssertionError. "fatal"))))}
+              "fatal" []]
+             ["a create that throws, then a directory delete whose throw has an Error as its cause"
+              {#'oci-ctr/create-container (fn [& _] (throw (java.io.IOException. "env file")))
+               #'session-files/delete-tree! (fn [_] (throw (ex-info "wrapped" {} (AssertionError. "disk"))))}
+              "disk" []]
+             ["a create that throws, then a capsule listing that throws an Error"
+              {#'oci-ctr/create-container (fn [& _] (throw (java.io.IOException. "env file")))
+               #'oci-ctr/remove-attempt-containers (fn [& _] (throw (AssertionError. "list")))}
+              "list" []]
+             ["an attach that fails, then a capsule removal that throws an Error"
+              {#'network/connect! (constantly (result/err :egress/network-attach-failed "no"))
+               #'oci-ctr/remove-container (fn [& _] (throw (AssertionError. "rm")))}
+              "rm" [:egress/network-attach-failed]]]]
+      (let [root (session-files/root!)]
+        (with-fake-runtime overrides
+          (fn [_]
+            (let [r (acquire! (assoc (executor) :session-root (delay root)) fx/governed)]
+              (testing (str "given " what " → the rethrown failure's message, with the gateway's release and the"
+                            " failure it replaced")
+                (is (= :acquire-failed (fx/code r)))
+                (is (= message (get-in r [:error :message])))
+                (is (= [{:requests 0}] (released r)))
+                (is (= failures (replaced r)))))))
+        (delete root)))))
+
 (deftest ^{:stratum 2} test-a-launch-without-the-key-never-joins-a-record-left-under-its-name
   (with-fake-runtime {}
     (fn [calls]
@@ -237,6 +322,24 @@
           (is (not-any? #{:sidecar-release} (steps calls)))
           (is (= other (get @(:gateways ex) (oci-ctr/container-name-for task-id)))))))))
 
+(deftest ^{:stratum 2} test-a-capsule-release-that-throws-an-error-still-releases-its-gateway
+  (let [root   (session-files/root!)
+        delete session-files/delete-tree!]
+    (with-fake-runtime {}
+      (fn [calls]
+        (let [ex (assoc (executor) :session-root (delay root))
+              id (get-in (acquire! ex fx/governed) [:data :environment-id])
+              e  (with-redefs [session-files/delete-tree! (fn [_] (throw (AssertionError. "disk")))]
+                   (try+ (proto/release-environment! ex id) nil
+                         (catch Object _ (:throwable &throw-context))))]
+          (testing "given a capsule removed whose directory delete throws an Error → that Error, the sidecar released"
+            (is (= "disk" (ex-message e)))
+            (is (= :sidecar-release (last (steps calls))))
+            (is (= [{:requests 0}] (keep #(get-in (ex-data %) [::acq/outcome :data :evidence/model-gateway])
+                                         (.getSuppressed ^Throwable e)))
+                "the gateway's release is on the Error")))))
+    (delete root)))
+
 (deftest ^{:stratum 2} test-a-capsule-that-is-not-removed-still-releases-its-gateway
   (with-fake-runtime {#'oci-ctr/remove-container (constantly (result/err :release-failed "busy"))}
     (fn [calls]
@@ -250,14 +353,21 @@
 
 (deftest ^{:stratum 2} test-an-acquire-abandoned-at-its-deadline-releases-the-gateway
   (let [late     (promise)
-        released (promise)]
+        started  (promise)
+        released (promise)
+        cancel   future-cancel]
     (with-fake-runtime {#'oci-ctr/create-container (fn [& _]
+                                                     (deliver started true)
                                                      ;; Past the deadline, whose interrupt it ignores.
                                                      (while (not (realized? late)) (Thread/onSpinWait))
                                                      (result/ok {:container-id "id"}))
                         #'sidecar/release!         (fn [_ record]
                                                      (deliver released record)
-                                                     (result/ok {:released? true}))}
+                                                     (result/ok {:released? true}))
+                        ;; The deadline can fire before the body reaches create, so the cancel waits for
+                        ;; create to start, as `cancel-once-started` in oci_cli_test.clj does. It stands in
+                        ;; for the `future-cancel` that `with-acquisition-timeout` calls and must change with it.
+                        #'future-cancel            (fn [f] (deref started 2000 nil) (cancel f))}
       (fn [calls]
         (let [ex (executor)]
           (testing "given a create that finishes ok after the deadline → a timeout; the capsule, then its gateway, released"

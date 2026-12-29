@@ -53,7 +53,7 @@
         (path-policy/check! directory)
         (fs/real-path
          (reduce create-private! (check-ancestry! (fs/real-path ancestor) (empty? segments))
-                  (creation-steps segments))))
+                 (creation-steps segments))))
       (fs/real-path (fs/create-dirs directory)))))
 
 (comment ::protected-directory-creation)

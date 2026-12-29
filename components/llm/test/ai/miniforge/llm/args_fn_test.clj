@@ -42,7 +42,7 @@
   (testing "keyword server + tool → mcp__<server>__<tool>"
     (is (= "mcp__context__context_read"
            (impl/claude-mcp-allowlist-string
-             [{:mcp/server :context :mcp/tool :context_read}]))))
+            [{:mcp/server :context :mcp/tool :context_read}]))))
 
   (testing "bare keyword → (name kw) — native tools"
     (is (= "Write" (impl/claude-mcp-allowlist-string [:Write])))
@@ -51,15 +51,15 @@
   (testing "multiple mcp entries joined with commas"
     (is (= "mcp__ctx__a,mcp__ctx__b"
            (impl/claude-mcp-allowlist-string
-             [{:mcp/server :ctx :mcp/tool :a}
-              {:mcp/server :ctx :mcp/tool :b}]))))
+            [{:mcp/server :ctx :mcp/tool :a}
+             {:mcp/server :ctx :mcp/tool :b}]))))
 
   (testing "mixed mcp maps + native keywords"
     (is (= "mcp__ctx__read,Write,mcp__ctx__grep"
            (impl/claude-mcp-allowlist-string
-             [{:mcp/server :ctx :mcp/tool :read}
-              :Write
-              {:mcp/server :ctx :mcp/tool :grep}]))))
+            [{:mcp/server :ctx :mcp/tool :read}
+             :Write
+             {:mcp/server :ctx :mcp/tool :grep}]))))
 
   (testing "empty vector produces empty string"
     (is (= "" (impl/claude-mcp-allowlist-string [])))))
@@ -127,7 +127,7 @@
 
   (testing "a session call that names its tools gets only those built-ins; an empty list gets none"
     (let [args-for (fn [tools] ((private-fn 'claude-args) {:prompt "p" :tools tools
-                                                            :supervision {:settings-path "/tmp/s.json"}}))
+                                                           :supervision {:settings-path "/tmp/s.json"}}))
           tools-flag (fn [args] (take 2 (drop-while #(not= "--tools" %) args)))]
       (is (= ["--tools" "Read,Write"] (tools-flag (args-for ["Read" "Write"]))))
       (is (= ["--tools" ""] (tools-flag (args-for []))))))
@@ -330,30 +330,6 @@
       (is (not-any? #(str/starts-with? % "system_prompt") args))))
   (testing "a call without one sends no developer instructions"
     (is (not-any? #(str/starts-with? % "developer_instructions") ((private-fn 'codex-args) {:prompt "p"})))))
-
-;; ============================================================================
-;; cursor-args
-;; ============================================================================
-(deftest ^{:stratum 1} cursor-args-minimal-test
-  (testing "minimal prompt produces [-p --force <prompt>] (autonomous writes)"
-    (let [args ((private-fn 'cursor-args) {:prompt "fix it"})]
-      (is (= ["-p" "--force" "fix it"] args)))))
-
-(deftest ^{:stratum 1} cursor-args-no-approve-mcps-test
-  (testing "MCP scoping is via the permissions allowlist, not --approve-mcps"
-    (let [args ((private-fn 'cursor-args) {:prompt "p" :mcp-allowed-tools ["t1"]})]
-      (is (not (some #(= "--approve-mcps" %) args)))
-      (is (= "p" (last args))))))
-
-(deftest ^{:stratum 1} cursor-args-model-test
-  (testing "model adds --model <model> before the prompt"
-    (let [args ((private-fn 'cursor-args) {:prompt "p" :model "gpt-5.2"})]
-      (is (= ["-p" "--force" "--model" "gpt-5.2" "p"] args)))))
-
-(deftest ^{:stratum 1} cursor-args-system-test
-  (testing "system is prepended to the prompt (no system-prompt flag on cursor)"
-    (let [args ((private-fn 'cursor-args) {:prompt "do it" :system "be terse"})]
-      (is (= ["-p" "--force" "be terse\n\ndo it"] args)))))
 
 ;; ============================================================================
 ;; opencode-args

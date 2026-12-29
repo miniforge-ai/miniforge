@@ -17,8 +17,8 @@
  :prompt/max-turns 20
 
  ;; Review progress monitor.
- ;; :max-total-ms bounds a whole review: the monitor is built once per
- ;; review, so split sessions and the enumeration retry share its clock.
+ ;; :max-total-ms bounds one review pass: the review's split sessions
+ ;; share one monitor, and the enumeration retry builds its own.
  ;; It is a backstop for a reviewer that keeps writing but never finishes;
  ;; a silent CLI is caught by the stream line timeout
  ;; (client-defaults.edn :stream :line-timeout-ms). One turn at the
@@ -129,6 +129,23 @@ You must output a structured review as a Clojure map:
      state the interrupted thread reads afterward must be written BEFORE the
      kill, or the reader can observe it unset (read race). Flag kill/interrupt
      calls that precede the state write they're supposed to make visible.
+   - **A read with no writer**: when the change adds a read of a map key,
+     a nested path or a value's shape from data the repository produces
+     elsewhere, find what writes it outside tests: search source and
+     resource files for the key with `context_grep` (one regex can cover
+     several keys). If nothing outside tests writes it, or the writer
+     uses another key, nesting or shape, the new code never runs outside its
+     tests. That is `:blocking` even when the tests pass, because a test
+     that builds its input by hand proves only its own shape. Name the
+     writer in the issue, or say that you found none. A writer counts
+     only when it runs outside tests: if it runs only on an event or key
+     that nothing outside tests produces, search for that producer the
+     same way. A default such as `(or (:k m) fallback)` keeps the read:
+     the fix writes the value or removes the read. An acceptance
+     criterion or plan that asks for the read does not change this: the
+     read meets it only once the writer exists too. Input from outside
+     the repository, such as user config or an external API, has no writer
+     here, so this check does not apply to it.
 
 ## Severity Levels
 
@@ -146,7 +163,9 @@ You must output a structured review as a Clojure map:
 Only `:blocking` issues block. Warnings and nits never do, however many
 there are. If a warning must be fixed before the code proceeds, grade it
 `:blocking`. A `:changes-requested` or `:rejected` decision whose issues
-are all warnings and nits is treated as `:conditionally-approved`.
+are all warnings and nits is treated as `:conditionally-approved`. An
+`:approved` or `:conditionally-approved` decision that lists a `:blocking`
+issue is treated as `:changes-requested`.
 
 ## Scope Boundary (CRITICAL)
 

@@ -70,32 +70,32 @@
     (let [secret-id (get f/signing-keys "app-a")
           secret-caller (assoc-in f/directory [:directory/callers secret-id] #{})]
       (doseq [[directory problem] [[secret-caller :caller/no-signing-key]
-                                 [(assoc-in f/directory [:directory/signing-keys "app-z"] (get f/signing-keys "app-a"))
-                                  :signing-key/undefined-callers]
-                                 [(assoc-in f/directory [:directory/signing-keys (get f/signing-keys "app-a")]
-                                            (apply str (repeat 64 "1")))
-                                  :signing-key/undefined-callers]
-                                 [(assoc-in secret-caller [:directory/signing-keys secret-id] secret-id)
-                                  :signing-key/shared]
-                                 [(assoc-in f/directory [:directory/signing-keys "app-b"]
-                                            (str (get f/signing-keys "app-a") "00"))
-                                  :directory/signing-keys]
-                                 [(assoc-in f/directory [:directory/signing-keys (get f/signing-keys "app-a")]
-                                            (get f/signing-keys "app-a"))
-                                  :signing-key/undefined-callers]
-                                 [(assoc-in secret-caller [:directory/signing-keys secret-id] request/zero-key)
-                                  :signing-key/zero]
-                                 [(assoc-in f/directory [:directory/callers (get f/signing-keys "app-a")] #{"erin"})
-                                  :directory/callers]
-                                 [(assoc f/directory (get f/signing-keys "app-a") 1) :directory/entry]
-                                 [(assoc f/directory (keyword (get f/signing-keys "app-a")) 1) :directory/entry]
-                                 [(update-in f/directory [:directory/signing-keys "app-a"] str/upper-case)
-                                  :directory/signing-keys]
-                                 [(update-in f/directory [:directory/signing-keys "app-a"] subs 2)
-                                  :directory/signing-keys]
-                                 [(assoc f/directory :directory/signing-keys (zipmap (vals f/signing-keys)
-                                                                                     (keys f/signing-keys)))
-                                  :directory/signing-keys]]]
+                                   [(assoc-in f/directory [:directory/signing-keys "app-z"] (get f/signing-keys "app-a"))
+                                    :signing-key/undefined-callers]
+                                   [(assoc-in f/directory [:directory/signing-keys (get f/signing-keys "app-a")]
+                                              (apply str (repeat 64 "1")))
+                                    :signing-key/undefined-callers]
+                                   [(assoc-in secret-caller [:directory/signing-keys secret-id] secret-id)
+                                    :signing-key/shared]
+                                   [(assoc-in f/directory [:directory/signing-keys "app-b"]
+                                              (str (get f/signing-keys "app-a") "00"))
+                                    :directory/signing-keys]
+                                   [(assoc-in f/directory [:directory/signing-keys (get f/signing-keys "app-a")]
+                                              (get f/signing-keys "app-a"))
+                                    :signing-key/undefined-callers]
+                                   [(assoc-in secret-caller [:directory/signing-keys secret-id] request/zero-key)
+                                    :signing-key/zero]
+                                   [(assoc-in f/directory [:directory/callers (get f/signing-keys "app-a")] #{"erin"})
+                                    :directory/callers]
+                                   [(assoc f/directory (get f/signing-keys "app-a") 1) :directory/entry]
+                                   [(assoc f/directory (keyword (get f/signing-keys "app-a")) 1) :directory/entry]
+                                   [(update-in f/directory [:directory/signing-keys "app-a"] str/upper-case)
+                                    :directory/signing-keys]
+                                   [(update-in f/directory [:directory/signing-keys "app-a"] subs 2)
+                                    :directory/signing-keys]
+                                   [(assoc f/directory :directory/signing-keys (zipmap (vals f/signing-keys)
+                                                                                       (keys f/signing-keys)))
+                                    :directory/signing-keys]]]
         (let [refusal (ci/signed-reference-adapter directory)]
           (is (= :anomalies.caller-identity/invalid-directory (anomaly/subtype refusal)))
           (is (contains? (get-in refusal [:anomaly/data :problems]) problem) (pr-str refusal))
@@ -126,7 +126,7 @@
     (let [read (f/received :request/method "GET" :request/target "/v1/workflows"
                            :request/body-sha256 (f/sha256-hex ""))]
       (is (not (anomaly/anomaly? (login (f/as "app-a" "bob" :request (dissoc read :request/idempotency-key
-                                                                               :request/content-type))))))))
+                                                                             :request/content-type))))))))
   (testing "given a principal app-a may not act for → the reference adapter's refusal"
     (is (= :anomalies.caller-identity/not-delegated (anomaly/subtype (login (f/as "app-a" "erin")))))))
 

@@ -135,7 +135,6 @@
         length (count (.getBytes body "UTF-8"))]
     (str "Content-Length: " length "\r\n\r\n" body)))
 
-
 (defn decode-message
   "Decode a JSON-RPC message from JSON string.
 

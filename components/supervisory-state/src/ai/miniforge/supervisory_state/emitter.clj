@@ -94,7 +94,7 @@
                           :supervisory/policy-evaluated
                           nil
                           (messages/t :snapshot/policy {:id (:policy-eval/id policy-entity)
-                                                       :passed? (:policy-eval/passed? policy-entity)}))
+                                                        :passed? (:policy-eval/passed? policy-entity)}))
       (attach-entity policy-entity)))
 
 (defn ^{:stratum 1} attention-derived
@@ -103,7 +103,7 @@
                           :supervisory/attention-derived
                           nil
                           (messages/t :snapshot/attention {:severity (name (:attention/severity attention-entity))
-                                                          :summary (:attention/summary attention-entity)}))
+                                                           :summary (:attention/summary attention-entity)}))
       (attach-entity attention-entity)))
 
 (defn ^{:stratum 1} task-node-upserted
@@ -112,7 +112,7 @@
                           :supervisory/task-node-upserted
                           (:task/workflow-run-id task-entity)
                           (messages/t :snapshot/task {:id (:task/id task-entity)
-                                                     :column (name (or (:task/kanban-column task-entity) :blocked))}))
+                                                      :column (name (or (:task/kanban-column task-entity) :blocked))}))
       (attach-entity task-entity)))
 
 (defn ^{:stratum 1} decision-upserted
@@ -121,7 +121,7 @@
                           :supervisory/decision-upserted
                           (:decision/workflow-run-id decision-entity)
                           (messages/t :snapshot/decision {:id (:decision/id decision-entity)
-                                                         :status (name (or (:decision/status decision-entity) :pending))}))
+                                                          :status (name (or (:decision/status decision-entity) :pending))}))
       (attach-entity decision-entity)))
 
 (defn ^{:stratum 1} intervention-upserted
@@ -130,7 +130,7 @@
                           :supervisory/intervention-upserted
                           nil
                           (messages/t :snapshot/intervention {:id (:intervention/id intervention-entity)
-                                                             :state (name (or (:intervention/state intervention-entity) :proposed))}))
+                                                              :state (name (or (:intervention/state intervention-entity) :proposed))}))
       (attach-entity intervention-entity)))
 
 (defn- ^{:stratum 1} emit-diff!

@@ -94,7 +94,7 @@
 ;; Tests
 (deftest ^{:stratum 0} detail-defaults-follow-the-current-catalog
   (let [catalog (assoc (messages/catalog) :evidence/unknown-value "inconnu"
-                                         :evidence/missing-value "absent")]
+                       :evidence/missing-value "absent")]
     (with-redefs [messages/catalog (constantly catalog)]
       (let [fields (:fields (bundles/bundle-detail-spec))]
         (is (= "absent" (get-in fields [0 2 :default])))

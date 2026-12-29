@@ -50,7 +50,7 @@
 (defn- ^{:stratum 1} interrupt-publication [options unknown? ready _directory calls]
   (let [ctx (cond-> ready
               unknown? (assoc-in [:execution/opts :opsv/pr-execution :provider :run-command]
-                                (partial terminal/unsuccessful-command calls)))
+                                 (partial terminal/unsuccessful-command calls)))
         stream (:event-stream ctx)
         before (events/get-events stream)
         publish (partial f/reject-event-type :opsv.actuation/emitted events/publish!)
@@ -73,7 +73,7 @@
             stream (events/create-current-event-stream options)]
         (try+
           (terminal/with-ready #(assoc % :event-stream stream)
-                               (partial interrupt-publication options unknown?))
+            (partial interrupt-publication options unknown?))
           (finally (events/close-current-event-stream! stream)))))))
 
 (comment

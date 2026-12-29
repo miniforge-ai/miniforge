@@ -120,7 +120,7 @@
   (and directory (uuid? id) (some? backend)
        (= backend (physical-backend directory))
        (= id (:store/id (read-store (marker directory)))
-             (:store/id (read-store (spend-generation directory)))
-             (:store/id (read-store (control-generation directory))))))
+          (:store/id (read-store (spend-generation directory)))
+          (:store/id (read-store (control-generation directory))))))
 
 (comment (open! nil))

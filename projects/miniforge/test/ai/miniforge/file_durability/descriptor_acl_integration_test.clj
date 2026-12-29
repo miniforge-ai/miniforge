@@ -43,12 +43,12 @@
   (when (acl/macos?)
     (doseq [[owner expected] [["held" 1] ["replacement" 0]]]
       (support/with-root
-       (partial verify! (fixture/scenario owner fixture/descriptor-mode expected :directory fixture/held-descriptor))))))
+        (partial verify! (fixture/scenario owner fixture/descriptor-mode expected :directory fixture/held-descriptor))))))
 
 (deftest ^{:stratum 1 :integration true} test-invalid-or-unopened-descriptors-refuse
   (when (acl/macos?)
     (doseq [subject ["-1" "1.5" "1e0" "" "2147483648" "2147483647"]]
       (support/with-root
-       (partial verify! (fixture/scenario "absent" fixture/descriptor-mode 1 :file subject))))))
+        (partial verify! (fixture/scenario "absent" fixture/descriptor-mode 1 :file subject))))))
 
 (comment (clojure.test/run-tests 'ai.miniforge.file-durability.descriptor-acl-integration-test))

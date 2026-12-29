@@ -48,22 +48,22 @@
 (deftest check-provision-validated-passes-with-expected-met-test
   (testing "Expected outputs all present ⇒ passes"
     (let [r (sut/check-provision-validated
-              {:outputs {:gke-endpoint "x" :db-host "y"}}
-              {:expected-outputs #{:gke-endpoint :db-host}})]
+             {:outputs {:gke-endpoint "x" :db-host "y"}}
+             {:expected-outputs #{:gke-endpoint :db-host}})]
       (is (true? (:passed? r)))
       (is (= 2 (:output-count r))))))
 
 (deftest check-provision-validated-reads-nested-content-test
   (testing "Outputs nested under :content map are recognized"
     (let [r (sut/check-provision-validated
-              {:content {:outputs {:gke "x"}}} {})]
+             {:content {:outputs {:gke "x"}}} {})]
       (is (true? (:passed? r)))
       (is (= 1 (:output-count r))))))
 
 (deftest check-provision-validated-reads-artifact-content-test
   (testing "Outputs nested under :artifact/content map are recognized"
     (let [r (sut/check-provision-validated
-              {:artifact/content {:outputs {:gke "x"}}} {})]
+             {:artifact/content {:outputs {:gke "x"}}} {})]
       (is (true? (:passed? r))))))
 
 (deftest check-provision-validated-fails-on-empty-outputs-test
@@ -91,9 +91,9 @@
 (deftest check-deploy-healthy-fails-when-not-all-ready-test
   (testing "Some pods not ready ⇒ :pods-not-ready error with details"
     (let [r (sut/check-deploy-healthy
-              {:pod-count 3 :ready-count 1
-               :pods [(pod "p1" true) (pod "p2" false) (pod "p3" false)]}
-              {})]
+             {:pod-count 3 :ready-count 1
+              :pods [(pod "p1" true) (pod "p2" false) (pod "p3" false)]}
+             {})]
       (is (false? (:passed? r)))
       (is (= :pods-not-ready (get-in r [:errors 0 :type])))
       (is (= 2 (count (get-in r [:errors 0 :pod-details])))))))
@@ -101,9 +101,9 @@
 (deftest check-deploy-healthy-reads-content-key-test
   (testing "Pod data nested under :content is recognized"
     (let [r (sut/check-deploy-healthy
-              {:content {:pod-count 2 :ready-count 2
-                         :pods [(pod "a" true) (pod "b" true)]}}
-              {})]
+             {:content {:pod-count 2 :ready-count 2
+                        :pods [(pod "a" true) (pod "b" true)]}}
+             {})]
       (is (true? (:passed? r))))))
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -112,8 +112,8 @@
 (deftest check-health-endpoint-passes-with-all-passing-results-test
   (testing "Every health and smoke result passing ⇒ passes; counts reported"
     (let [r (sut/check-health-endpoint
-              {:health-results [{:passed? true :url "http://x/h" :status-code 200}]
-               :smoke-results [{:passed? true :command "curl x"}]} {})]
+             {:health-results [{:passed? true :url "http://x/h" :status-code 200}]
+              :smoke-results [{:passed? true :command "curl x"}]} {})]
       (is (true? (:passed? r)))
       (is (= 1 (:health-checks-passed r)))
       (is (= 1 (:smoke-tests-passed r))))))
@@ -126,7 +126,7 @@
 (deftest check-health-endpoint-fails-on-failing-health-test
   (testing "Any failing health result ⇒ :health-check-failed error with status"
     (let [r (sut/check-health-endpoint
-              {:health-results [{:passed? false :url "http://x/h" :status-code 503}]} {})]
+             {:health-results [{:passed? false :url "http://x/h" :status-code 503}]} {})]
       (is (false? (:passed? r)))
       (is (= :health-check-failed (get-in r [:errors 0 :type])))
       (is (= 503 (get-in r [:errors 0 :status-code]))))))
@@ -135,8 +135,8 @@
   (testing "Health all pass but smoke fails ⇒ :smoke-test-failed error
             (health is checked first, then smoke)"
     (let [r (sut/check-health-endpoint
-              {:health-results [{:passed? true :url "x" :status-code 200}]
-               :smoke-results  [{:passed? false :command "ls" :stderr "no such"}]} {})]
+             {:health-results [{:passed? true :url "x" :status-code 200}]
+              :smoke-results  [{:passed? false :command "ls" :stderr "no such"}]} {})]
       (is (false? (:passed? r)))
       (is (= :smoke-test-failed (get-in r [:errors 0 :type])))
       (is (= "ls" (get-in r [:errors 0 :command]))))))
@@ -144,8 +144,8 @@
 (deftest check-health-endpoint-reads-nested-results-test
   (testing "Results nested under {:health {:results [...]}}/{:smoke {...}} recognized"
     (let [r (sut/check-health-endpoint
-              {:health {:results [{:passed? true :url "x" :status-code 200}]}
-               :smoke  {:results [{:passed? true :command "ok"}]}} {})]
+             {:health {:results [{:passed? true :url "x" :status-code 200}]}
+              :smoke  {:results [{:passed? true :command "ok"}]}} {})]
       (is (true? (:passed? r)))
       (is (= 1 (:health-checks-passed r)))
       (is (= 1 (:smoke-tests-passed r))))))

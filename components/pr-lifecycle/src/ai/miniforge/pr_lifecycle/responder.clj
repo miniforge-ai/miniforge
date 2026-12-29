@@ -104,7 +104,7 @@
               (let [context (comment-fix/gather-context worktree-path number groups)
                     ;; Process comment groups in parallel
                     fix-futures (mapv #(future (comment-fix/process-comment-group
-                                               worktree-path number run-fix-fn context opts %))
+                                                worktree-path number run-fix-fn context opts %))
                                       groups)
                     fixes (mapv deref fix-futures)
                     pushed? (if (some :succeeded? fixes) (push-fn) false)]

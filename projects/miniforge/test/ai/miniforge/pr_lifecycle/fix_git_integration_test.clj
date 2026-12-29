@@ -18,9 +18,10 @@
 (ns ai.miniforge.pr-lifecycle.fix-git-integration-test
   "The fix loop's git runs no program the checkout names: not an ext::
    remote's command, even when the checkout's config allows the
-   transport, and not the fsmonitor core.fsmonitor names. Its commit
-   reads HEAD without replace refs. Project tests: each builds a real
-   repository, which takes longer than a brick test may."
+   transport, not the fsmonitor core.fsmonitor names, and not a hook that
+   a file the config includes defines. Its commit reads HEAD without
+   replace refs. Project tests: each builds a real repository, which takes
+   longer than a brick test may."
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.git-repo-fixtures :refer [branch git! marker-script! pushed-repo! repo!]]
@@ -84,6 +85,23 @@
         (git! dir "status" "--porcelain")
         (is (fs/exists? marker) "git runs the program, so its absence above means the fix path ran none")
         (finally (fs/delete-tree dir) (fs/delete-tree tmp))))))
+
+(deftest ^{:stratum 1} commit-fix-runs-no-hook-the-config-defines-test
+  (doseq [event ["post-index-change" "reference-transaction"]]
+    (testing (str "given a fix to a file the config includes, which now defines a " event " hook → nothing is staged or committed, and the hook does not run")
+      (let [dir (repo-with-unrelated-change)
+            tmp (fs/create-temp-dir {:prefix "fix-loop-hook-"})
+            marker (fs/path tmp "hook-ran")
+            head (git! dir "rev-parse" "HEAD")]
+        (try
+          (git! dir "config" "include.path" "../a.txt")
+          (spit (str (fs/path dir "a.txt")) (str "[hook \"marker\"]\n\tcommand = touch '" marker "'\n\tevent = " event "\n"))
+          (let [result (fix/commit-fix dir {:fix/type :review-changes} branch nil [{:path "a.txt" :action :modify}])]
+            (is (= :stage-failed (get-in result [:error :code])))
+            (is (not (fs/exists? marker))))
+          (spit (str (fs/path dir "a.txt")) "")
+          (is (= [head ""] [(git! dir "rev-parse" "HEAD") (git! dir "diff" "--cached" "--name-only")]))
+          (finally (fs/delete-tree dir) (fs/delete-tree tmp)))))))
 
 (deftest ^{:stratum 1} commit-fix-reads-head-without-replace-refs-test
   (testing "a replace ref gives HEAD an empty tree and the index is emptied to match it: the fix is refused and HEAD stays, so no commit drops c.txt and d.txt"

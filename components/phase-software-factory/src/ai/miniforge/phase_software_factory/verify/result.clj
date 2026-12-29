@@ -9,6 +9,8 @@
 (defn ^{:stratum 0} summary [passed? tests assertions failures errors output]
   {:passed? passed?
    :test-count tests
+   ;; A caller that counted failures puts the fewest tests that passed here.
+   :pass-count tests
    :assertion-count assertions
    :fail-count failures
    :error-count errors

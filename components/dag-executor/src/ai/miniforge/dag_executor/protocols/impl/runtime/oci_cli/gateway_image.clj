@@ -46,11 +46,6 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:stratum 0} build-timeout-ms
-  "The longest a gateway image build may run. A first build pulls the JDK
-   base image and downloads babashka."
-  (* 15 60 1000))
-
 (def ^{:stratum 0} built-ids
   "{[runtime-kind executable context-sha256] {:image id}} for the builds
    this process made. Each build stores a new map, so a caller can tell an
@@ -120,15 +115,16 @@
   (zero? (:exit (unless-interrupted (run-runtime-timed default-exec-timeout-ms descriptor "image" "inspect" id)))))
 
 (defn ^{:stratum 1} build!
-  "Builds `dockerfile` (its bytes) with `descriptor`'s runtime, from a new
-   directory holding only that file as the context, and returns the id the
-   runtime wrote to its `--iidfile`, or a failure. Then it removes the
+  "Builds `dockerfile` (its bytes) with `descriptor`'s runtime, for at most
+   `timeout-ms`, from a new directory holding only that file as the
+   context, and returns the id the runtime wrote to its `--iidfile`, or a
+   failure. Then it removes the
    directory. A build an interrupt ended throws (`unless-interrupted`) and
    is no build failure. A throw before that removes it through
    `cleanup/after-failure!` and propagates. A removal that fails after the
    build returned keeps the build's result, with the removal's message
    under `:cleanup`; an Error or interrupt from it propagates."
-  [descriptor dockerfile]
+  [descriptor dockerfile timeout-ms]
   (let [dir     (.toFile (Files/createTempDirectory "miniforge-gateway-image-" (make-array FileAttribute 0)))
         ctx     (io/file dir "context")
         iid     (io/file dir "iid")
@@ -136,11 +132,11 @@
                   (.mkdir ctx)
                   (io/copy dockerfile (io/file ctx "Dockerfile"))
                   (let [r  (unless-interrupted
-                             (run-runtime-timed build-timeout-ms descriptor "build"
-                                                "--iidfile" (str iid)
-                                                "-t" (images/image :gateway)
-                                                "-f" (str (io/file ctx "Dockerfile"))
-                                                (str ctx)))
+                            (run-runtime-timed timeout-ms descriptor "build"
+                                               "--iidfile" (str iid)
+                                               "-t" (images/image :gateway)
+                                               "-f" (str (io/file ctx "Dockerfile"))
+                                               (str ctx)))
                         id (when (and (zero? (:exit r)) (.exists ^File iid)) (image-id (slurp iid)))]
                     (cond
                       (not (zero? (:exit r))) (failed (str/trim (str (:err r))))
@@ -205,19 +201,22 @@
    which joins a build already running. An acquisition waits on the build
    at most `wait-ms`: past that it fails with
    `:egress/gateway-image-building`, and the build goes on, keeping its id
-   for a later acquisition. A failed build is refused and not kept, so the
+   for a later acquisition. A build it starts runs at most `build-ms`, the
+   resolved gateway's `:build-timeout-ms` (§5.8.1). One image serves every
+   backend, so a build already running keeps the ceiling it started with.
+   A failed build is refused and not kept, so the
    next acquisition builds again. A build's id is returned only when
    `present?` finds it in the store the runtime reaches now, since the
    runtime can reach another store than the one the build ran in, as the
    cached id is; otherwise the acquisition is refused, and the next one
    finds the kept id missing and builds again."
-  [descriptor wait-ms]
+  [descriptor wait-ms build-ms]
   (let [dockerfile (resource-bytes (images/dockerfile :gateway))
         k          [(descriptor/kind descriptor) (descriptor/executable descriptor) (some-> dockerfile sha256-hex)]]
     (loop []
       (let [kept    (get @built-ids k)
             hit?    (boolean (and dockerfile kept (present? descriptor (:image kept))))
-            running (when (and dockerfile (not hit?)) (claim! k kept (partial build! descriptor dockerfile)))
+            running (when (and dockerfile (not hit?)) (claim! k kept (partial build! descriptor dockerfile build-ms)))
             r       (when (future? running) (deref running wait-ms ::building))]
         (cond
           (nil? dockerfile)     (failed (messages/t :gateway/image-no-dockerfile {:path (images/dockerfile :gateway)}))

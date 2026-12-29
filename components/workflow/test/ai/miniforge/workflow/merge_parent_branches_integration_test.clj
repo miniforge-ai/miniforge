@@ -556,7 +556,7 @@
     (create-parent-branch! "task-c" conflict-path "from c\n")
     (let [seen (atom [])
           ctx (with-edit-fn (ctx-with-registry three-parent-branches)
-                            (step-resolving-edit-fn seen #{1}))
+                (step-resolving-edit-fn seen #{1}))
           result (dag-orch/merge-parent-branches! ctx sequential-three-parent-task)]
       (is (= :anomalies/dag-multi-parent-unresolvable (:anomaly/category result)))
       (is (= #{1 2} (set (map :merge/step @seen)))

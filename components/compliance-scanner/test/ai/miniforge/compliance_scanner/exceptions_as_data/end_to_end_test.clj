@@ -44,59 +44,59 @@
 
 (deftest ^{:stratum 1} synthetic-tree-yields-expected-counts
   (with-fixture
-   (fn [root]
+    (fn [root]
      ;; 1) Non-boundary cleanup-needed site
-     (write! root
-             "components/cleanup-needed/src/ai/miniforge/cleanup_needed/core.clj"
-             "(ns ai.miniforge.cleanup-needed.core)
+      (write! root
+              "components/cleanup-needed/src/ai/miniforge/cleanup_needed/core.clj"
+              "(ns ai.miniforge.cleanup-needed.core)
               (defn fetch! [url]
                 (throw (ex-info \"GET request failed\" {:url url})))")
 
      ;; 2) Non-boundary :fatal-only site (programmer-error guard)
-     (write! root
-             "components/fatal-only/src/ai/miniforge/fatal_only/core.clj"
-             "(ns ai.miniforge.fatal-only.core)
+      (write! root
+              "components/fatal-only/src/ai/miniforge/fatal_only/core.clj"
+              "(ns ai.miniforge.fatal-only.core)
               (defn dispatch [k]
                 (case k
                   :a 1
                   (throw (ex-info (str \"Unknown dispatch: \" k) {:k k}))))")
 
      ;; 3) Boundary file — should be skipped entirely
-     (write! root
-             "bases/cli/src/ai/miniforge/cli/main.clj"
-             "(ns ai.miniforge.cli.main)
+      (write! root
+              "bases/cli/src/ai/miniforge/cli/main.clj"
+              "(ns ai.miniforge.cli.main)
               (defn -main [& _]
                 (throw (ex-info \"bad cli\" {})))")
 
      ;; 4) Test file — should NOT be scanned (linter is production-source-only)
-     (write! root
-             "components/cleanup-needed/test/ai/miniforge/cleanup_needed/core_test.clj"
-             "(ns ai.miniforge.cleanup-needed.core-test)
+      (write! root
+              "components/cleanup-needed/test/ai/miniforge/cleanup_needed/core_test.clj"
+              "(ns ai.miniforge.cleanup-needed.core-test)
               (deftest x (is (thrown? Exception (throw (ex-info \"t\" {})))))")
 
      ;; 5) Docstring with the word \"throws\" — must not trigger
-     (write! root
-             "components/clean-mod/src/ai/miniforge/clean_mod/core.clj"
-             "(ns ai.miniforge.clean-mod.core)
+      (write! root
+              "components/clean-mod/src/ai/miniforge/clean_mod/core.clj"
+              "(ns ai.miniforge.clean-mod.core)
               (defn pure
                 \"Returns x; never throws or calls ex-info.\"
                 [x]
                 x)")
 
-     (let [{:keys [violations files-scanned counts]}
-           (exc/scan-repo (.getAbsolutePath root))]
-       (testing "files-scanned excludes test files and includes only src"
+      (let [{:keys [violations files-scanned counts]}
+            (exc/scan-repo (.getAbsolutePath root))]
+        (testing "files-scanned excludes test files and includes only src"
          ;; src files: 3 (cleanup, fatal, boundary, clean-mod). Test file excluded.
-         (is (= 4 files-scanned)))
+          (is (= 4 files-scanned)))
 
-       (testing "boundary file contributes no violations"
-         (is (every? #(not (re-find #"cli/main" (:file %))) violations)))
+        (testing "boundary file contributes no violations"
+          (is (every? #(not (re-find #"cli/main" (:file %))) violations)))
 
-       (testing "test file contributes no violations"
-         (is (every? #(not (re-find #"/test/" (:file %))) violations)))
+        (testing "test file contributes no violations"
+          (is (every? #(not (re-find #"/test/" (:file %))) violations)))
 
-       (testing "expected counts"
+        (testing "expected counts"
          ;; 1 cleanup-needed, 1 fatal-only, 0 boundary, 0 docstring, 0 test
-         (is (= 2 (count violations)))
-         (is (= 1 (:cleanup-needed counts)))
-         (is (= 1 (:fatal-only counts))))))))
+          (is (= 2 (count violations)))
+          (is (= 1 (:cleanup-needed counts)))
+          (is (= 1 (:fatal-only counts))))))))

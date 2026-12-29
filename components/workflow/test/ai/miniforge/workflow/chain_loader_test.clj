@@ -47,7 +47,7 @@
 (deftest ^{:stratum 0} load-chain-not-found-test
   (testing "throws when chain not found"
     (is (thrown-with-msg? Exception #"not found"
-          (chain-loader/load-chain :nonexistent-chain "1.0.0")))))
+                          (chain-loader/load-chain :nonexistent-chain "1.0.0")))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -65,8 +65,8 @@
 (deftest ^{:stratum 1} find-latest-chain-resource-test
   (testing "latest discovery chooses the lexically last matching resource"
     (with-redefs [resources/names (constantly ["spec-to-pr-v1.0.0.edn"
-                                              "spec-to-pr-v1.2.0.edn"
-                                              "sdlc-to-deploy-v1.0.0.edn"])]
+                                               "spec-to-pr-v1.2.0.edn"
+                                               "sdlc-to-deploy-v1.0.0.edn"])]
       (is (= spec-to-pr-latest-path
              (chain-loader/find-latest-chain-resource :spec-to-pr))))))
 

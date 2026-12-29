@@ -52,7 +52,7 @@
         changes (map #(str/split % #"\t" 2) (str/split-lines diff))
         inputs (filter #(test-input-root (second %)) changes)
         tests (mapv second (filter #(and (not= "D" (first %))
-                                        (re-matches #"(components|bases)/[^/]+/test/.+_test\.cljc?" (second %))) inputs))
+                                         (re-matches #"(components|bases)/[^/]+/test/.+_test\.cljc?" (second %))) inputs))
         roots (vec (sort (set (map #(test-input-root (second %)) inputs))))
         tree (if (seq roots) (apply execute! checkout "git" "ls-tree" "-r" head "--" roots) "")
         linked? (boolean (re-find #"(?m)^(120000|160000)\s" tree))]

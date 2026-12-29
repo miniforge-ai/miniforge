@@ -248,9 +248,9 @@
   ;; Milestone transitions (direct use)
   (emit-milestone-started! {:execution/id (random-uuid) :event-stream (atom {})} :verify)
   (emit-milestone-completed! {:execution/id (random-uuid) :event-stream (atom {})} :verify
-                              {:artifacts ["test-report.edn"] :tokens 500})
+                             {:artifacts ["test-report.edn"] :tokens 500})
   (emit-milestone-failed! {:execution/id (random-uuid) :event-stream (atom {})} :verify
-                           {:error {:message "gate failed"} :outcome :failure})
+                          {:error {:message "gate failed"} :outcome :failure})
   (emit-milestone-reached! {:execution/id (random-uuid) :event-stream (atom {})} :verify
-                            {:artifacts ["test-report.edn"] :tokens 500})
+                           {:artifacts ["test-report.edn"] :tokens 500})
   :leave-this-here)

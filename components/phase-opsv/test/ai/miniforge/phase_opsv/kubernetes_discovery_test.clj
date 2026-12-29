@@ -35,8 +35,8 @@
 
 (deftest ^{:stratum 0} test-read-failures-are-returned-without-partial-discovery
   (doseq [[kind expected] [[:kubernetes [:kubernetes]]
-                         [:cpu [:kubernetes :cpu]]
-                         [:backlog [:kubernetes :cpu :backlog]]]]
+                           [:cpu [:kubernetes :cpu]]
+                           [:backlog [:kubernetes :cpu :backlog]]]]
     (let [failure (anomaly/anomaly :unavailable "fixture failure" {})
           scenario (assoc (fixture/scenario) kind failure)
           [result calls] (fixture/discover! (fixture/configuration) scenario)]

@@ -24,22 +24,22 @@
     (let [executor (Executors/newSingleThreadScheduledExecutor)]
       (try+ (with-redefs [scheduler/schedule-future! (partial throw-failure failure)]
               (scheduler/schedule-on! executor idle-interval-ms idle-task))
-        (is false "scheduling must fail")
-        (catch Object _
-          (is (identical? failure (:throwable &throw-context)))
-          (is (.isShutdown executor)))
-        (finally (.shutdownNow executor))))))
+            (is false "scheduling must fail")
+            (catch Object _
+              (is (identical? failure (:throwable &throw-context)))
+              (is (.isShutdown executor)))
+            (finally (.shutdownNow executor))))))
 
 (deftest ^{:stratum 1} stop-cancels-and-releases-owned-resources-idempotently
   (let [handle (scheduler/start! :fixture idle-interval-ms idle-task)
         executor (:heartbeat/executor handle)
         future (:heartbeat/future handle)]
     (try+ (scheduler/stop! handle)
-      (is (.isCancelled ^ScheduledFuture future))
-      (is (.isShutdown ^java.util.concurrent.ScheduledExecutorService executor))
-      (is (nil? (scheduler/stop! handle)))
-      (is (nil? (scheduler/stop! nil)))
-      (finally (scheduler/stop! handle)))))
+          (is (.isCancelled ^ScheduledFuture future))
+          (is (.isShutdown ^java.util.concurrent.ScheduledExecutorService executor))
+          (is (nil? (scheduler/stop! handle)))
+          (is (nil? (scheduler/stop! nil)))
+          (finally (scheduler/stop! handle)))))
 
 (deftest ^{:stratum 1} cancellation-failure-does-not-leak-executor
   (let [failure (Exception. "fixture cancellation failure")
@@ -47,10 +47,10 @@
         executor (:heartbeat/executor handle)]
     (try+ (with-redefs [scheduler/cancel-future! (partial throw-failure failure)]
             (scheduler/stop! handle))
-      (is false "cancellation must fail")
-      (catch Throwable caught
-        (is (identical? failure caught))
-        (is (.isShutdown executor)))
-      (finally (.shutdownNow executor)))))
+          (is false "cancellation must fail")
+          (catch Throwable caught
+            (is (identical? failure caught))
+            (is (.isShutdown executor)))
+          (finally (.shutdownNow executor)))))
 
 (comment ::scheduler-cleanup-acceptance)

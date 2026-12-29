@@ -33,7 +33,8 @@
    [ai.miniforge.caller-identity.reference.request :as request]
    [ai.miniforge.caller-identity.reference.secret-file :as secret-file]
    [ai.miniforge.caller-identity.reference.signed :as signed]
-   [ai.miniforge.caller-identity.schema :as schema]))
+   [ai.miniforge.caller-identity.schema :as schema]
+   [malli.util :as mu]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -93,6 +94,10 @@
    `options` may supply a zero-argument `:now` function returning an Instant."
   ([directory] (signed-reference-adapter directory {}))
   ([directory options] (signed/signed-adapter directory options)))
+
+(def ^{:stratum 0} UnsignedMaterial
+  "Closed request material for local signing, before attaching the signature."
+  (mu/dissoc signed/Material :material/signature))
 
 (defn ^{:stratum 0} request-signature
   "Sign `signed/Material` using a 32-byte lowercase hexadecimal key.

@@ -61,11 +61,11 @@
 (defn ^{:stratum 1} issued-grant []
   (let [expires-at (.plusSeconds now grant-lifetime-seconds)]
     (grant/issue {:principal principal
-                 :effect-class :effect/pr-create
-                 :scope {:effect/id (random-uuid)}
-                 :constraints {:constraint/max-count 1}
-                 :delegable? false
-                 :expires-at expires-at} now)))
+                  :effect-class :effect/pr-create
+                  :scope {:effect/id (random-uuid)}
+                  :constraints {:constraint/max-count 1}
+                  :delegable? false
+                  :expires-at expires-at} now)))
 
 (defn ^{:stratum 1} stop-request [id]
   {:workflow-run/id id

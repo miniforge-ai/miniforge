@@ -46,8 +46,8 @@
 (defn- ^{:stratum 1} verify-refused-facts [stream _options]
   (doseq [artifacts [nil false ["not-an-artifact-id"]]]
     (is (anomaly/any-anomaly?
-          (publishers/publish-phase-completed! stream (context) :opsv/plan
-                                               (completed-phase artifacts)))))
+         (publishers/publish-phase-completed! stream (context) :opsv/plan
+                                              (completed-phase artifacts)))))
   (is (empty? (events/get-events stream))))
 
 (deftest ^{:stratum 1} termination-reason-reaches-the-projection-only-when-present

@@ -10,7 +10,7 @@
 
 Adds `oci-cli.gateway-image`, which builds the model gateway sidecar's image (N11-delta-2 §8.3) from its bundled
 Dockerfile with the runtime's `--iidfile` option and returns the id the build wrote. `task-runner-images` now leaves
-the gateway image out, so `ensure-all-images!` no longer builds it by name. Stacked on #3334. Nothing calls
+the gateway image out, so `ensure-all-images!` no longer builds it by name. Based on main. Nothing calls
 `ensure-image!` yet: the sidecar lifecycle that runs the image comes in the next PR.
 
 ## Motivation
@@ -56,7 +56,8 @@ name, so only the executor's build may be run. This PR therefore takes the image
       id for a later acquisition in the process. The message says so, says that the layers fetched so far stay
       cached, and says to retry the run.
    3. `build!`: copies the Dockerfile into a new directory, the build context and nothing else, and runs
-      `build --iidfile <file> -t <name> -f <Dockerfile> <context>`, for at most 15 minutes. It reads the id from
+      `build --iidfile <file> -t <name> -f <Dockerfile> <context>`, for at most the ceiling `ensure-image!` gives
+      it, its `build-ms` argument. It reads the id from
       the iidfile and removes the directory. A throw before that removes it through `resource-cleanup`'s
       `after-failure!` and propagates, the removal's own failure suppressed on it. A removal that fails after the
       build returned keeps the build's result, success or failure, with the removal's message under `:cleanup`;
@@ -74,7 +75,14 @@ name, so only the executor's build may be run. This PR therefore takes the image
    the classpath, which hid the missing entry. resource-cleanup depends only on slingshot, so no cycle forms.
 7. `specs/normative/N11-delta-2-egress-control.md`, Annex A: the model gateway bullet says `task-runner-images`
    leaves the gateway image out, so `ensure-all-images!` does not build it, and records how `ensure-image!`
-   (`oci_cli/gateway_image.clj`) builds and keeps it, with nothing but its tests calling it.
+   (`oci_cli/gateway_image.clj`) builds and keeps it, with nothing but its tests calling it, and the build ceiling
+   it is given.
+8. The build ceiling is configuration (rule 007). The Gateway schema (`backend_schema.clj`) takes an optional
+   `:build-timeout-ms`, a positive integer, beside `:drain-ms`, and `backends.edn` declares 900000 for `:claude`.
+   `resolve-gateway` (`oci_cli/gateway.clj`) puts the active value in the resolved gateway: the declaration's, else
+   `default-build-timeout-ms`, 15 minutes, the fallback. `ensure-image!` takes it as `build-ms` and passes it to
+   `build!`, which no longer has a constant of its own. One image serves every backend, so a build already running
+   keeps the ceiling it started with; §5.8.1's table lists the key and says so, and Annex A names it.
 
 ## Testing Plan
 
@@ -106,7 +114,8 @@ name, so only the executor's build may be run. This PR therefore takes the image
    10. An `image inspect` an interrupt ends propagates the interrupt, its flag set, keeps the kept id and starts no
        build. A build an interrupt ends throws the interrupt, its flag set, and removes its directory. A build that
        ran in one store and is joined from another, after the runtime moved, is refused; the next call in the new
-       store builds there and gets the id. The fake build now puts its image in the store, as a real one does.
+       store builds there and gets the id. The fake build now puts its image in the store, as a real one does. The
+   test changes the store only once the first build has read it, which a promise the build delivers shows.
 2. `dockerfile-pins-test` reads the gateway Dockerfile through `images/entry`, finds its download pinned and
    checked, and keeps #3318's check of one babashka version across images. `images-test`: `:gateway` is fully
    qualified and has its Dockerfile, and a test fails if it goes back into `task-runner-images`.
@@ -131,6 +140,11 @@ name, so only the executor's build may be run. This PR therefore takes the image
    state.
 8. Each of the review fixes' mutants failed the tests: the interrupt check dropped from `present?`, or from `build!`,
    and a completed build's id returned without `present?`.
+9. The build ceiling: `gateway-test` checks that `resolve-gateway` gives the declaration's `:build-timeout-ms`, and
+   the fallback without one. `gateway-image-test` checks that the build's runtime command runs for at most the
+   ceiling `ensure-image!` is given. `backends-schema-test` refuses 0, a negative value and a non-integer, and
+   accepts 1800000. Each mutant failed the tests: the declared value ignored, the build run with a fixed ceiling,
+   and the schema taking any value.
 
 ## Deployment Plan
 
@@ -140,7 +154,7 @@ build path that read the gateway entry from `task-runner-images`.
 ## Related Issues/PRs
 
 1. #3315: the N11-delta-2 §5.8 and §8.3 spec.
-2. #3334: the gateway's topology and sidecar gate. This PR is stacked on it.
+2. #3334, merged: the gateway's topology and sidecar gate. This PR was stacked on it.
 3. #3318, merged: the gateway image's Dockerfile and `:gateway` entry. This PR takes the entry out of
    `task-runner-images`.
 4. #3325, #3329 and #3330: the gateway program the image runs.
