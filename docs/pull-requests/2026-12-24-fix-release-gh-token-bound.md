@@ -153,6 +153,9 @@ anomaly. This PR handles both first, so neither ever reaches a header.
 | `pipeline.clj`, `core.clj` (review of 67b7a64dcb) | Each sandbox gh call gets `:pr-repository`; a listed PR goes through `elsewhere`; `step-scope-github-token` refuses an origin naming no repository in the sandbox too. |
 | `sandbox_gh_repository_test.clj` (new), `sandbox_test.clj`, `pr_body_test.clj`, `pr_redaction_test.clj`, `github_token_scope_test.clj`, `core_sandbox_test.clj`, `step_update_pr_body_test.clj`, `fake_remote.clj` (review of 67b7a64dcb) | The argv each sandbox gh command receives; a listed PR in another repository; the reuse after "already exists"; the sandbox refusal of each origin form that names no repository; the mocks read argv commands and an origin that names one. |
 | `config/profile.clj`, `gh_token_open_pipe_test.clj` (review of 67b7a64dcb) | The `gh-cli-token` and `read-first-line` docstrings say what the read guarantees; the row for a child printing after gh exits is removed. |
+| `pipeline.clj`, `release-executor/messages/en-US.edn` (review of 4889f12663) | A PR `create-pr!` reports opening goes through `elsewhere` before the body step, with the new `:pr/opened-elsewhere` and `:pr/opened-repository-unknown`; a creation left mid-effect is settled by a lookup into every base. |
+| `pr_lookup.clj` (review of 4889f12663) | New `any-base`; `lookup-argv` given it passes no `--base`. |
+| `gh_repository_pin_test.clj`, `sandbox_gh_repository_test.clj`, `recorded_pr_base_test.clj`, `pr_lookup_test.clj`, `core_sandbox_test.clj`, `gh_token_open_pipe_test.clj` (review of 4889f12663) | A PR gh reports opening in another repository, on the host and in the sandbox; a pending creation GitHub retargeted and merged; `any-base`'s argv; a fixture whose gh opens the PR in origin's repository; the timeout row's gh stays alive past the deadline. |
 | `gh_repository_pin_test.clj`, `recorded_pr_base_test.clj` (review of 53ee4d4228) | Sandbox records in another github.com repository, on another host and with no repository, each with no gh call; the sandbox rows of the base check carry origin's repository. |
 | `push_submodules_integration_test.clj`, `gh_token_open_pipe_test.clj` (new, project tests) | Real pushes with `push.recurseSubmodules` set to `only` and `on-demand`; a gh that leaves a child holding its stdout. Both run processes for longer than a brick test may take. |
 | `git_test.clj` (third) | The push tests' `run-bounded` stubs answer the check's reads: `force-push-injects-token-test` with a github.com origin, the retry and retry-scope tests by origin, and the interrupt test counts the pushes and the create among its calls. The retry test checks that the first push carries the token. |
@@ -258,7 +261,9 @@ nothing.
 
 The gh token lookup may not read output that a child of gh writes
 after gh exits, so that output does not always refuse the token. The
-read is bounded by the deadline in every case.
+read is bounded by the deadline in every case. No test covers a child
+of gh that outlives gh: whether its output is read depends on when the
+JVM closes the exited process's stdout.
 
 `gh api` takes its host from gh's default host (`GH_HOST`, else its
 saved logins), not from the repository. The release runs no `gh api`;
@@ -544,6 +549,23 @@ guarantees.
 sandbox build `-R` the same way; `commands/reuse-existing-pr!` is
 removed.
 
+Copilot's review of 4889f12663:
+
+1. Thread 5084705616: a PR `create-pr!` reports opening, or reuses
+   after "already exists", is checked against `:pr-repository` before
+   the body step edits its number. One outside it fails the release as
+   `:pr-repository-differs`; the creation stays recorded, so a retry
+   fails the same way.
+2. Thread 5084705855: a creation an earlier attempt left mid-effect is
+   settled by a lookup into every base (`pr-lookup/any-base`). A PR
+   GitHub retargeted, merged or not, is found and judged as a recorded
+   one, so its other base fails the release as `:pr-unconfirmed` and no
+   second PR opens. Ordinary lookups keep the base filter.
+3. Thread 5084705907: the timeout row of `gh-token-open-pipe-test`
+   uses a gh that prints the token and then does not exit before the
+   deadline (`exec sleep 2`), so the lookup returns `:timeout` without
+   depending on when the JVM closes an exited process's stdout.
+
 ### Merge with main
 
 The merge of main 4cd53933f7 took in #3449 and #3519, which look a PR
@@ -577,7 +599,7 @@ of the five keys once.
 
 ### Size
 
-`bb pr-budget` counts 2988 reportable lines against main aa66e49aef,
+`bb pr-budget` counts 3098 reportable lines against main aa66e49aef,
 over its 600 line limit. The PR counted 529 before the reviews of
 50d28a1ed9 and e5dee03706, 890 before the review of 3f45be3abd, 1518
 before the merge with main 4cd53933f7, and 1757 before the review of
@@ -602,9 +624,11 @@ source, 4 in the configuration docs and 189 in tests, 30 of them in
 line counts once removed and once added. The review of 5fa4d0505d adds
 262: 112 in source and 150 in tests. The review of 53ee4d4228 adds 32,
 most of them tests. The review of 67b7a64dcb adds 415, 305 of them in
-tests, and the merge with main aa66e49aef adds none.
+tests, and the merge with main aa66e49aef adds none. The review of
+4889f12663 adds 110: 30 in source, the opened PR's repository check
+and the lookup into every base, and 80 in tests.
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 2217 lines fix review findings in this PR's change; 230 come from merges with main.
+MINIFORGE_PR_BUDGET_OVERRIDE: 2327 lines fix review findings, the last 110 two PR checks and tests; 230 are from main.
 
 ## Testing Plan
 
@@ -932,6 +956,21 @@ Run with a temporary `MINIFORGE_HOME`:
     the repository; the reuse into any base; a listed PR not checked;
     the creation not given the repository; a sandbox origin with no
     repository allowed. Each must be caught.
+41. For Copilot's review of 4889f12663: in `gh-repository-pin-test`
+    and `sandbox-gh-repository-test`, a gh pr create, on the host or in
+    the capsule, printing a PR URL in another repository fails the
+    release as `:pr-repository-differs`, and gh edits no body.
+    `recorded-pr-base-test` settles a pending creation, on the host and
+    in the sandbox, whose PR GitHub retargeted to main and merged: the
+    reconciling lookup lists every base, the release fails as
+    `:pr-unconfirmed` naming both bases, and gh opens no PR.
+    `pr-lookup-test` checks `any-base` passes no `--base`.
+    `gh-token-open-pipe-test`'s gh prints the token and does not exit
+    before the deadline, giving `:timeout`.
+42. Source mutants for item 41, each run and restored: the opened PR's
+    repository not checked; the recovery lookup filtered by the
+    release's base; `any-base` still passing `--base`; a timed-out wait
+    returning what was read. Each must be caught.
 
 Results: the two namespaces ran 19 tests and 39 assertions, with 0
 failures and 0 errors. The new test takes under 1 ms. The source mutant
@@ -1198,6 +1237,20 @@ unpinned, 3; the reuse into any base, 1; a listed PR not checked, 3
 failures and 1 error; the creation not given the repository, 1; a
 sandbox origin with no repository allowed, 37. The new and changed
 tests take 1 ms or less, warm best of three. clj-kondo: 0 errors, 0
+warnings; cljfmt reports every changed file formatted; `bb
+lint:stratum-files` passes on the changed files.
+
+For the review of 4889f12663 (items 41 and 42), on 50682607f3: the
+release-executor and config test namespaces and their project tests,
+42 namespaces, ran 473 tests and 2191 assertions, with 0 failures and
+0 errors. `recorded-pr-base-test` has 2 tests and
+`sandbox-gh-repository-test` 4. All four mutants of item 42 were
+caught and restored: the opened PR's repository not checked, 6
+failures and 1 error; the recovery lookup filtered by the release's
+base, 10; `any-base` still passing `--base`, 11; a timed-out wait
+returning what was read, 2. The new and changed release tests take
+2.2 ms or less, warm best of three; `gh-token-open-pipe-test` takes
+305 ms and passed three runs in a row. clj-kondo: 0 errors, 0
 warnings; cljfmt reports every changed file formatted; `bb
 lint:stratum-files` passes on the changed files.
 
