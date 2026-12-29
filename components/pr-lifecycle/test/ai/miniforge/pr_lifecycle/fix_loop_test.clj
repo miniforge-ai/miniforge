@@ -151,20 +151,19 @@
 
 ;------------------------------------------------------------------------------ Fix Gates
 (deftest ^{:stratum 0} test-a-refused-fix-names-the-commit-id-and-redacts-what-the-gates-repeat
-  (testing "given the secrets gate's finding committed with a card-shaped short id, and a syntax error repeating a credential → the refusal names both gates and the id as written, without the credential"
+  (testing "given the secrets gate's finding named by a full commit id that starts with 12 card-shaped digits, and a syntax error repeating a credential → the refusal names both gates and the whole id, without the credential"
     (with-redefs [gate/check-gates
                   (constantly {:passed? false
                                :failed-gates [{:gate :syntax
                                                :errors [{:type :syntax-error :message "src/a.clj:1: unexpected AKIAIOSFODNN7EXAMPLE"}]}
                                               {:gate :no-secrets
-                                               :errors [{:type :secrets-detected :message "ignored"
-                                                         :locations [{:file "settings.txt" :line 1
-                                                                      :commit "123456789015abcdef0123456789abcdef012345"}]}]}]})]
+                                               :errors [{:type :secrets-detected
+                                                         :message "Secret-shaped values at settings.txt:1 (123456789015abcdef0123456789abcdef012345)."}]}]})]
       (let [result (fix/check-fix "/nonexistent" "c0" {} {:code/files []} nil nil)
             message (get-in result [:error :message])]
         (is (= :fix-rejected (get-in result [:error :code])))
         (is (str/includes? message "syntax, no-secrets"))
-        (is (str/includes? message "settings.txt:1 (123456789015)"))
+        (is (str/includes? message "settings.txt:1 (123456789015abcdef0123456789abcdef012345)"))
         (is (str/includes? message (str "src/a.clj:1: unexpected " (redaction/marker))))
         (is (not (str/includes? message "AKIAIOSFODNN7EXAMPLE")))))))
 

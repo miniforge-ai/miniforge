@@ -92,12 +92,6 @@
   [ctx]
   (no-secrets/check-no-secrets {} ctx))
 
-(def ^{:stratum 0} secrets-detected-message
-  "(secrets-detected-message locations): the text of the :no-secrets
-   gate's :secrets-detected error for its :locations, each
-   {:file :line :commit}, as the gate writes it."
-  no-secrets/detected-message)
-
 (def ^{:stratum 0} change-diff
   "(change-diff artifact ctx paths): CTX's checkout's diff of PATHS
    against the base every gate measures the change from, for files that

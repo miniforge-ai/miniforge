@@ -102,10 +102,14 @@
                               (if (string? content) content (pr-str content))))))
 
 (defn- ^{:stratum 0} location-text
-  "file:line, with the commit's short id for a line found in history."
+  "file:line, with the commit's full id for a line found in history. A
+   short id can be 12 to 19 digits alone, which redaction reads as a
+   payment card number and replaces; a full id, 40 or 64 characters, is
+   longer than any card number, so a message that names it can be
+   redacted whole and still name the commit."
   [{:keys [file line commit]}]
   (str (or file (msg/t :no-secrets/artifact-content)) ":" line
-       (when commit (str " (" (subs commit 0 (min 12 (count commit))) ")"))))
+       (when commit (str " (" commit ")"))))
 
 (defn- ^{:stratum 0} outgoing-commits
   "The commits between BASE and HEAD, oldest first, or nil when they
@@ -116,16 +120,6 @@
            (remove str/blank?)))
 
 ;------------------------------------------------------------------------------ Layer 1
-
-(defn ^{:stratum 1} detected-message
-  "The text of a :secrets-detected error for LOCATIONS, each
-   {:file :line :commit}: every file:line, with the commit's short id for
-   a line found in history, and when any has a commit, that those commits
-   must be rewritten."
-  [locations]
-  (str (msg/t :no-secrets/detected {:locations (str/join ", " (map location-text locations))})
-       (when (some :commit locations)
-         (str " " (msg/t :no-secrets/in-history)))))
 
 (defn- ^{:stratum 1} snapshot-tree
   "The tree a commit of the worktree would record: a copy of the real
@@ -209,7 +203,10 @@
       (seq found)
       {:passed? false
        :errors [{:type      :secrets-detected
-                 :message   (detected-message found)
+                 :message   (str (msg/t :no-secrets/detected
+                                        {:locations (str/join ", " (map location-text found))})
+                                 (when (some :commit found)
+                                   (str " " (msg/t :no-secrets/in-history))))
                  :locations found}]}
 
       (some :unreadable? parts)

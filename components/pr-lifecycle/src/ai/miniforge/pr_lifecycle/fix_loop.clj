@@ -25,7 +25,6 @@
    [ai.miniforge.gate.interface :as gate]
    [ai.miniforge.pr-lifecycle.events :as events]
    [ai.miniforge.pr-lifecycle.fix-commit :as fix-commit]
-   [ai.miniforge.pr-lifecycle.fix-gate-message :as gate-message]
    [ai.miniforge.pr-lifecycle.fix-head :as fix-head]
    [ai.miniforge.pr-lifecycle.fix-prompt :as fix-prompt]
    [ai.miniforge.pr-lifecycle.fix-stage :as fix-stage]
@@ -37,6 +36,7 @@
    [ai.miniforge.pr-lifecycle.triage :as triage]
    [ai.miniforge.loop.interface :as loop]
    [ai.miniforge.logging.interface :as log]
+   [ai.miniforge.redaction.interface :as redaction]
    [ai.miniforge.release-executor.interface :as release]
    [ai.miniforge.resource-cleanup.interface :as resource-cleanup]
    [ai.miniforge.schema.interface :as schema]
@@ -158,7 +158,8 @@
    checkout. The fix loop runs it again on the fix commit's own files
    before the push.
    Returns dag/ok, or dag/err :fix-rejected with each failed gate's
-   errors, redacted (`fix-gate-message/error-text`).
+   errors, redacted: the secret gate names a file and line, never the
+   match, but the syntax gate repeats what the reader could not read.
    BASE-TEXTS, when given, maps paths to their text at BASE as the fix
    loop read and checked it (`fix-head/commit-files`): the gates measure
    the artifact's files from it, not from what git shows at BASE."
@@ -173,9 +174,10 @@
     (if passed?
       (dag/ok {:gates fix-gates})
       (let [gates   (mapv :gate failed-gates)
-            message (messages/system-t :fix/gates-failed
-                                       {:gates  (str/join ", " (map name gates))
-                                        :errors (str/join "; " (keep gate-message/error-text (mapcat :errors failed-gates)))})]
+            message (redaction/redact
+                     (messages/system-t :fix/gates-failed
+                                        {:gates  (str/join ", " (map name gates))
+                                         :errors (str/join "; " (keep :message (mapcat :errors failed-gates)))}))]
         (when logger
           (log/warn logger :pr-lifecycle :fix/gates-failed
                     {:message message :data {:gates gates}}))
