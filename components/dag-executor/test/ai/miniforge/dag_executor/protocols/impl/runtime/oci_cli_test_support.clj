@@ -19,8 +19,9 @@
   "Helpers the OCI-CLI executor tests share: private-var access across the
    oci-cli namespaces, the runtime kinds under test, the fake token and its
    Basic header, env-file and git-config readers, an executor with a
-   recorded remote, the stand-in runtime CLI (`with-fake-runtime`), and a
-   small capture limit with its drain (`small-capture-drain`)."
+   recorded remote, the stand-in runtime CLI (`with-fake-runtime`), a
+   small capture limit with its drain (`small-capture-drain`), and a
+   `future-cancel` that waits for the body to start (`cancel-once-started`)."
   (:require
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli :as oci-cli]
@@ -29,18 +30,25 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(def ^{:stratum 0} body-start-wait-ms
+  "How long `cancel-once-started` waits for the acquire body to start: far
+   longer than a thread takes to start under load. A body not started by
+   then is cancelled unrun and its test fails, rather than the cancel
+   waiting forever."
+  2000)
+
 ;; Private fn accessor helper
 (defn ^{:stratum 0} private-fn [sym]
   (var-get (some #(ns-resolve % sym)
-                ['ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli
-                 'ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.acquisition
-                 'ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.capsule-git
-                 'ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container
-                 'ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.env
-                 'ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.git-credentials
-                 'ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.image
-                 'ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.launch
-                 'ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process])))
+                 ['ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli
+                  'ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.acquisition
+                  'ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.capsule-git
+                  'ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container
+                  'ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.env
+                  'ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.git-credentials
+                  'ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.image
+                  'ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.launch
+                  'ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process])))
 
 ;; Phase 2: argument-construction tests run against every supported kind so
 ;; a Podman regression in flag shaping shows up at unit-test time.
@@ -95,6 +103,16 @@
   {:exit 0 :out (clojure.string/join "\n" (map pr-str entries))})
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} cancel-once-started
+  "A `future-cancel` that cancels only once STARTED is delivered. The
+   deadline can fire before the future's thread begins the body; a body
+   cancelled then never runs, so it never sees the interrupt."
+  [started]
+  (let [cancel future-cancel]
+    (fn [f]
+      (deref started body-start-wait-ms nil)
+      (cancel f))))
 
 (defn ^{:stratum 1} small-capture-drain
   "A drain with `small-capture-bytes` as its limit, for a test to put in

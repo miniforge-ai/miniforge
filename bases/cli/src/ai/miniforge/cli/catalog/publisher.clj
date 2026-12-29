@@ -45,9 +45,10 @@
 (defn ^{:stratum 0} remote-publication! [config record directory prepared]
   (state/verify-source! directory config)
   (github/in-repository config
-    #(release/publish-committed-release prepared
-       {:worktree-path directory :create-pr? true :base-branch (:base_branch record)
-        :provenance {:workflow (:id record) :origin (:id record)}})))
+                        #(release/publish-committed-release prepared
+                                                            {:worktree-path directory :create-pr? true :base-branch (:base_branch record)
+                                                             :target-repository (str state/github-host "/" (:target-repo config))
+                                                             :provenance {:workflow (:id record) :origin (:id record)}})))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -62,8 +63,8 @@
             (if (= "prepared" (:status result))
               (let [_ (state/checked [:= true] (:factory_review_passed result))
                     prepared (select-keys (:prepared result) [:branch :base-branch :commit-sha :release-meta
-                                                             :code-artifacts :write-metrics :workflow-data
-                                                             :codex-answers :codex-answer-log])
+                                                              :code-artifacts :write-metrics :workflow-data
+                                                              :codex-answers :codex-answer-log])
                     _ (import! source record prepared bundle)
                     context {:execution/status :completed
                              :execution/phase-results {:review {:result {:status :success}}}}
@@ -80,7 +81,7 @@
                      :updated_at (runtime/now)))]
         (if (= "pr_open" (:status outcome)) outcome
             (runtime/publication-failed! config source
-              (cond-> outcome @uncertain? (assoc :status "running" :publication_error (:reason outcome)
-                                                :reason "publication_pending_reconciliation")))))
+                                         (cond-> outcome @uncertain? (assoc :status "running" :publication_error (:reason outcome)
+                                                                            :reason "publication_pending_reconciliation")))))
       (catch Exception error
         (runtime/execution-failed! config source record error (if @uncertain? "running" "failed"))))))

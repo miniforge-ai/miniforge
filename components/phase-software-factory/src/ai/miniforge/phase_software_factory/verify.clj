@@ -152,7 +152,9 @@
 
 (defn- ^{:stratum 0} bounded-test-timeout
   "TIMEOUT-MS cut to TIME-LEFT-MS, the time left before the run's
-   deadline, when the run has one; at least 1 ms."
+   deadline, when the run has one; at least 1 ms. The tests' termination
+   begins then: on the host `run-tests!` kills their process tree, and in
+   a capsule the supervisor sends TERM first (`unless-run-ended`)."
   [timeout-ms time-left-ms]
   (cond-> timeout-ms
     time-left-ms (-> (min time-left-ms) (max 1))))
@@ -336,8 +338,8 @@
                                   :rate-limited?       rate-limited?
                                   :check-unfinished?   (some? unfinished-reason)})
         termination (phase-terminal/derive-termination-reason
-                      result {:stalled?      timeout?
-                              :rate-limited? rate-limited?})
+                     result {:stalled?      timeout?
+                             :rate-limited? rate-limited?})
         updated-ctx (-> ctx
                         (assoc-in [:phase :ended-at] end-time)
                         (assoc-in [:phase :duration-ms] duration-ms)
@@ -372,10 +374,10 @@
     ;; honest: no codex board addresses a failing-verify loop yet.
     (gap-wiring/record-phase-misses! next-ctx :verify)
     (phase/emit-phase-milestone! next-ctx :verify
-      (merge {:outcome     (phase/outcome result (= :completed phase-status))
-              :duration-ms duration-ms
-              :tokens      (get metrics :tokens 0)}
-             termination))
+                                 (merge {:outcome     (phase/outcome result (= :completed phase-status))
+                                         :duration-ms duration-ms
+                                         :tokens      (get metrics :tokens 0)}
+                                        termination))
     next-ctx))
 
 (defn ^{:stratum 1} run-tests!
@@ -414,8 +416,8 @@
       ;; deadline; process/shell only returns after the child exits and
       ;; would block here indefinitely on a hung test command.
       (let [proc     (process/process
-                       {:dir (str worktree-path) :continue true}
-                       "sh" "-c" cmd)
+                      {:dir (str worktree-path) :continue true}
+                      "sh" "-c" cmd)
             stop!    (partial destroy-process-tree! (:proc proc))
             drains   [(subprocess/drain-stream (:out proc) {:on-overflow stop!})
                       (subprocess/drain-stream (:err proc) {:on-overflow stop!})]
@@ -446,8 +448,8 @@
                 (assoc (test-error-result (messages/t :verify/deadline-passed-running {:test-cmd cmd}))
                        :deadline-passed? true)
                 (assoc (test-error-result
-                         (messages/t :verify/timed-out
-                                     {:timeout-ms timeout-ms :test-cmd cmd}))
+                        (messages/t :verify/timed-out
+                                    {:timeout-ms timeout-ms :test-cmd cmd}))
                        :timed-out? true))))
           (catch InterruptedException _
             ;; The phase thread was interrupted mid-run. Kill the test
@@ -459,7 +461,7 @@
             (future-cancel done-fut)
             (.interrupt (Thread/currentThread))
             (assoc (test-error-result
-                     (messages/t :verify/interrupted {:test-cmd cmd}))
+                    (messages/t :verify/interrupted {:test-cmd cmd}))
                    :interrupted? true))))
       (catch Exception e
         (test-error-result (.getMessage e))))))
@@ -487,7 +489,11 @@
    before the run's deadline as the tests start. A failure that runs no
    tests when the run in CTX was cancelled, or reached its deadline,
    before they start, as when either lands while verify waits for a
-   test-run slot."
+   test-run slot. In a capsule, tests cut to the run's deadline get TERM
+   from the supervisor at that deadline and KILL
+   `env-deadline/stop-grace-seconds` later, so tests that ignore TERM run
+   until then. The call can return later still: dag-executor's
+   `env-deadline/host-grace-ms` says by how much."
   [ctx timeout-ms run-tests]
   (let [time-left (run-control/time-left-ms ctx)]
     (cond
@@ -590,8 +596,8 @@
                              :deadline-ms (run-control/run-deadline-ms ctx)
                              :timeout-ms))
         test-results (with-test-run-slot (get-in ctx [:execution/opts :dag/test-run-slots])
-                                         (run-control/time-left-ms ctx)
-                                         (partial unless-run-ended ctx timeout-ms run-tests))
+                       (run-control/time-left-ms ctx)
+                       (partial unless-run-ended ctx timeout-ms run-tests))
 
         ;; Phase result carries environment reference and test metrics (N6 environment model).
         ;; No serialized code — changes live in the environment's worktree.
@@ -604,8 +610,8 @@
         ;; An uncounted error is the failed run, not a test: :tests-pass shows the summary.
         fail-count (if (:uncounted-error? test-results) 0 (+ raw-fails raw-errors))
         metrics    (cond-> (phase/test-metrics pass-count
-                                                fail-count
-                                                (get test-results :output ""))
+                                               fail-count
+                                               (get test-results :output ""))
                      ;; Packages that passed without a count of their tests.
                      (:package-count test-results)
                      (assoc :package-count (:package-count test-results))

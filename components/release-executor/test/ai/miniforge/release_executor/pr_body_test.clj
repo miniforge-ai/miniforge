@@ -43,7 +43,8 @@
        (execute! [_ _env-id command _opts]
          (swap! commands conj command)
          (let [response (or (some (fn [[substr resp]]
-                                    (when (clojure.string/includes? (str command) substr)
+                                    (when (clojure.string/includes? (if (string? command) command (clojure.string/join " " command))
+                                                                    substr)
                                       resp))
                                   responses)
                             default-response)]
@@ -60,50 +61,38 @@
 ;; sandbox/edit-pr-body! — command generation
 ;; ============================================================================
 (deftest ^{:stratum 1} edit-pr-body-generates-gh-pr-edit-command-test
-  (testing "edit-pr-body! calls gh pr edit with pr number and body"
+  (testing "given PR 42, a body and origin's repository → one gh pr edit argv pinned to that repository, the body
+            one argument as written"
     (let [[exec cmds] (create-mock-executor)
-          _result (sandbox/edit-pr-body! exec "env-1" 42 "## Summary\nNew body")]
-      (is (= 1 (count @cmds)))
-      (let [cmd (first @cmds)]
-        (is (clojure.string/includes? cmd "gh pr edit 42"))
-        (is (clojure.string/includes? cmd "--body"))
-        (is (clojure.string/includes? cmd "## Summary"))))))
-
-(deftest ^{:stratum 1} edit-pr-body-escapes-single-quotes-test
-  (testing "edit-pr-body! escapes single quotes in body"
-    (let [[exec cmds] (create-mock-executor)
-          _result (sandbox/edit-pr-body! exec "env-1" 10 "it's a test")
-          cmd (first @cmds)]
-      (is (clojure.string/includes? cmd "it'\\''s a test")))))
+          _result (sandbox/edit-pr-body! exec "env-1" 42 "## Summary\nit's new" "github.com/o/r" {})]
+      (is (= [["gh" "pr" "edit" "-R" "github.com/o/r" "42" "--body" "## Summary\nit's new"]] @cmds)))))
 
 (deftest ^{:stratum 1} edit-pr-body-handles-nil-body-test
-  (testing "edit-pr-body! treats nil body as empty string"
+  (testing "given a nil body → an empty --body argument"
     (let [[exec cmds] (create-mock-executor)
-          _result (sandbox/edit-pr-body! exec "env-1" 5 nil)
-          cmd (first @cmds)]
-      (is (clojure.string/includes? cmd "gh pr edit 5"))
-      (is (clojure.string/includes? cmd "--body")))))
+          _result (sandbox/edit-pr-body! exec "env-1" 5 nil "github.com/o/r" {})]
+      (is (= ["--body" ""] (subvec (first @cmds) 6))))))
 
 (deftest ^{:stratum 1} edit-pr-body-forwards-exec-opts-test
   (testing "edit-pr-body! accepts optional exec-opts (e.g. :env for GH_TOKEN)"
     (let [[exec cmds] (create-mock-executor)]
       ;; Should not throw — opts are forwarded to exec!
-      (sandbox/edit-pr-body! exec "env-1" 7 "body" {:env {"GH_TOKEN" "tok"}})
+      (sandbox/edit-pr-body! exec "env-1" 7 "body" "github.com/o/r" {:env {"GH_TOKEN" "tok"}})
       (is (= 1 (count @cmds))))))
 
 (deftest ^{:stratum 1} edit-pr-body-returns-success-on-zero-exit-test
   (testing "edit-pr-body! returns success when executor exits 0"
     (let [[exec _cmds] (create-mock-executor)
-          result (sandbox/edit-pr-body! exec "env-1" 1 "body")]
+          result (sandbox/edit-pr-body! exec "env-1" 1 "body" "github.com/o/r" {})]
       (is (:success? result)))))
 
 (deftest ^{:stratum 1} edit-pr-body-returns-failure-on-nonzero-exit-test
   (testing "edit-pr-body! returns failure when executor exits non-zero"
     (let [[exec _cmds] (create-mock-executor
-                         :responses {"gh pr edit" {:exit-code 1
-                                                   :stdout ""
-                                                   :stderr "HTTP 403"}})
-          result (sandbox/edit-pr-body! exec "env-1" 1 "body")]
+                        :responses {"gh pr edit" {:exit-code 1
+                                                  :stdout ""
+                                                  :stderr "HTTP 403"}})
+          result (sandbox/edit-pr-body! exec "env-1" 1 "body" "github.com/o/r" {})]
       (is (not (:success? result)))
       (is (some? (:error result))))))
 

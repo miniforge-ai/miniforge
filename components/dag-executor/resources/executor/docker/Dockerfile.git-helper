@@ -60,3 +60,7 @@ COPY --from=gh /usr/local/bin/gh /usr/local/bin/gh
 # account above gives that uid a passwd entry, which OpenSSH's client
 # needs to run. With no command the image only reports its git version.
 CMD ["git", "--version"]
+
+# Marks the image as a sidecar's: the acquire refuses an image with this
+# label as a task's, however it is named (`image/image-identity`).
+LABEL ai.miniforge.sidecar="git-helper"

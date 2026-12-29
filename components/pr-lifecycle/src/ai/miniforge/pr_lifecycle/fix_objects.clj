@@ -66,11 +66,11 @@
    digits>/<the rest>. True when written; nil when it cannot be."
   [dir oid type content]
   (try+
-   (let [file (fs/path dir (subs oid 0 2) (subs oid 2))]
-     (fs/create-dirs (fs/parent file))
-     (fs/write-bytes file (git-object/loose-object type content))
-     true)
-   (catch Exception _ nil)))
+    (let [file (fs/path dir (subs oid 0 2) (subs oid 2))]
+      (fs/create-dirs (fs/parent file))
+      (fs/write-bytes file (git-object/loose-object type content))
+      true)
+    (catch Exception _ nil)))
 
 (defn ^{:stratum 0} unique-names?
   "True when no two of tree `entries` (`git-object/tree-records`) have

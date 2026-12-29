@@ -66,21 +66,21 @@
    not JSON or an EDN string does not read."
   [text]
   (try+
-   (let [wire        (json/parse-string text)
-         json-stages (get wire "plan/stages")
-         run-id      (parse-uuid (get wire "plan/run-id"))
-         pipeline    (edn/read-string (get wire "plan/pipeline"))
-         hashes      (update-keys (get wire "plan/hashes") keyword)
-         stages      (mapv read-stage-edn json-stages)
-         plan        {:plan/version     (get wire "plan/version")
-                      :plan/request-key (get wire "plan/request-key")
-                      :plan/run-id      run-id
-                      :plan/pipeline    pipeline
-                      :plan/hashes      hashes
-                      :plan/stages      stages}]
-     {:plan plan :stages json-stages})
-   (catch Exception _ nil)
-   (catch map? _ nil)))
+    (let [wire        (json/parse-string text)
+          json-stages (get wire "plan/stages")
+          run-id      (parse-uuid (get wire "plan/run-id"))
+          pipeline    (edn/read-string (get wire "plan/pipeline"))
+          hashes      (update-keys (get wire "plan/hashes") keyword)
+          stages      (mapv read-stage-edn json-stages)
+          plan        {:plan/version     (get wire "plan/version")
+                       :plan/request-key (get wire "plan/request-key")
+                       :plan/run-id      run-id
+                       :plan/pipeline    pipeline
+                       :plan/hashes      hashes
+                       :plan/stages      stages}]
+      {:plan plan :stages json-stages})
+    (catch Exception _ nil)
+    (catch map? _ nil)))
 
 (defn- ^{:stratum 1} disagreeing-name
   "The stage's name when its JSON fields differ from its EDN, else nil."

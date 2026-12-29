@@ -32,7 +32,7 @@
 
 (defn ^{:stratum 2} digest-with-exception-handling [value]
   (boundary/call-with-exception-handling nil :invalid-input :digest/invalid
-                                        (partial content-digest value)))
+                                         (partial content-digest value)))
 
 (comment
   (digest-with-exception-handling {:measurement [1 2 3]}))

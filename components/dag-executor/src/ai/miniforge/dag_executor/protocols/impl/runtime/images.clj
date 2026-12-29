@@ -53,17 +53,20 @@
   (get @images image-key))
 
 (defn ^{:stratum 2} buildable-images
-  "Return the map of images built here from their bundled Dockerfiles and
-   never pulled: everything except :default, sidecars included."
+  "Return the map of images the catalog build makes from their bundled
+   Dockerfiles, and never pulls: everything except :default and :gateway,
+   the entries marked :sidecar? included. :gateway is the model gateway
+   sidecar's, which no capsule runs and which the executor builds itself
+   (`oci-cli.gateway-image`)."
   []
-  (dissoc @images :default))
+  (dissoc @images :default :gateway))
 
 (defn ^{:stratum 2} task-runner-images
   "Return the map of images a task can run in: `buildable-images` without
    the entries marked :sidecar? true, which run next to a capsule and
    never hold a task."
   []
-  (into {} (remove (fn [[k e]] (or (= :default k) (:sidecar? e)))) @images))
+  (into {} (remove (fn [[k e]] (or (#{:default :gateway} k) (:sidecar? e)))) @images))
 
 (defn ^{:stratum 2} default-image
   "Fully-qualified default image reference used when an executor config

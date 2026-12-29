@@ -96,7 +96,7 @@
   "Compare two strings without an early exit."
   [left right]
   (java.security.MessageDigest/isEqual (.getBytes (str left) "UTF-8")
-                                        (.getBytes (str right) "UTF-8")))
+                                       (.getBytes (str right) "UTF-8")))
 
 ;------------------------------------------------------------------------------ Layer 1
 

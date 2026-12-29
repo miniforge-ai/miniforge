@@ -143,7 +143,7 @@
       (is (= 32 (count (set (map :check/id refusing))))))
     (testing "every run action is both allowed and denied by some check"
       (is (every? #(= #{true false} (set (keep (fn [[_ action _ _ allowed?]] (when (= % action) allowed?))
-                                                conformance/decisions)))
+                                               conformance/decisions)))
                   ci/actions)))
     (testing "given an adapter that refuses everything → only the refusal checks pass"
       (is (= refusal-checks (passed refusing))))

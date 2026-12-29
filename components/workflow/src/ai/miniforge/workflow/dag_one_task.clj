@@ -25,10 +25,12 @@
    lands. A merge of two tasks' branches names no phase, so it is not one.
    Whatever git cannot say counts as no."
   (:require
+   [ai.miniforge.clock.interface :as clock]
    [ai.miniforge.phase.interface.boundary-commit :as boundary-commit]
    [ai.miniforge.pr-lifecycle.interface :as pr-lifecycle]
    [ai.miniforge.release-executor.interface :as release-executor]
    [ai.miniforge.resource-cleanup.interface :as cleanup]
+   [ai.miniforge.workflow.dag-merge-git :as merge-git]
    [ai.miniforge.workflow.dag-one-task-config :as probes-config]
    [clojure.string :as str]
    [slingshot.slingshot :refer [try+]]))
@@ -39,8 +41,13 @@
   "The `git status` whose output `clean-commit` reads. The options keep
    config from hiding a change. fsmonitor is off because git starts the
    program `core.fsmonitor` names, and a task's worktree shares the config
-   that sets it with the host."
-  ["-c" "core.fsmonitor=false" "-c" "core.fileMode=true"
+   that sets it with the host. core.symlinks=true counts a tracked link
+   checked out as a plain file as a change, so on a filesystem without
+   links every tracked link reads as one. core.trustctime=true and
+   core.checkStat=default compare every stat field, so an edit that keeps
+   a file's size and modification time is still seen."
+  ["-c" "core.fsmonitor=false" "-c" "core.fileMode=true" "-c" "core.symlinks=true"
+   "-c" "core.trustctime=true" "-c" "core.checkStat=default"
    "status" "--porcelain=v2" "--branch" "--untracked-files=normal" "--ignore-submodules=none"])
 
 (def ^{:stratum 0} index-args
@@ -90,37 +97,53 @@
   [index]
   (boolean (re-find #"(?m)^[a-zS] " index)))
 
-(defn ^{:stratum 0} git-output
+(defn ^{:stratum 0} probe-timeout-ms
+  "How long a probe's git may run: :dag/one-task-git-timeout-ms, cut under
+   `merge-git/*deadline-ms*` to the time left before it less
+   `release-executor/drain-grace-ms`, so the wait for git's output after a
+   stop ends by the deadline too. Nil once that leaves no time."
+  []
+  (let [limit (:dag/one-task-git-timeout-ms probes-config/probes)]
+    (if-let [deadline-ms merge-git/*deadline-ms*]
+      (let [left (- deadline-ms (clock/now-ms) release-executor/drain-grace-ms)]
+        (when (pos? left) (min limit left)))
+      limit)))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} git-output
   "What git printed for ARGS in WORKTREE, or nil when it exits non-zero,
-   runs past :dag/one-task-git-timeout-ms or cannot start. An interrupt is
-   rethrown. git runs with `release-executor/run-bounded`, the hooks
+   runs past `probe-timeout-ms` or cannot start. With no time left before
+   the run's deadline, git does not start, and the answer is nil. An
+   interrupt is rethrown. git runs with `release-executor/run-bounded`, the hooks
    directory's hooks off (`pr-lifecycle/hooks-disabled-git-args`), and
    `release-executor/local-git-env`: a git hook exports GIT_DIR and
    GIT_WORK_TREE, and a git that inherits them reads the hook's repository
    instead. GIT_OPTIONAL_LOCKS=0 keeps `status` from writing the refreshed
    index, which would run a post-index-change hook."
   [worktree args]
-  (try+
-    (let [{:keys [exit out]}
-          (release-executor/run-bounded (into ["git" "-C" (str worktree)]
-                                              (concat pr-lifecycle/hooks-disabled-git-args args))
-                                        {:env        (release-executor/local-git-env)
-                                         :extra-env  {"GIT_OPTIONAL_LOCKS" "0"}
-                                         :timeout-ms (:dag/one-task-git-timeout-ms probes-config/probes)})]
-      ;; run-bounded sets the thread's flag for an interrupt, and an
-      ;; interrupt during its cleanup after the deadline sets it on the
-      ;; timed-out result too.
-      (when (.isInterrupted (Thread/currentThread))
-        (cleanup/propagate! (InterruptedException.)))
-      (when (zero? exit) out))
-    (catch Object _
-      (when-let [fatal (cleanup/fatal-cause (:throwable &throw-context))]
-        (cleanup/propagate! fatal))
-      nil)))
+  (when-let [timeout-ms (probe-timeout-ms)]
+    (try+
+      (let [{:keys [exit out]}
+            (release-executor/run-bounded (into ["git" "-C" (str worktree)]
+                                                (concat pr-lifecycle/hooks-disabled-git-args args))
+                                          {:env        (release-executor/local-git-env)
+                                           :extra-env  {"GIT_OPTIONAL_LOCKS" "0"}
+                                           :timeout-ms timeout-ms})]
+        ;; run-bounded sets the thread's flag for an interrupt, and an
+        ;; interrupt during its cleanup after the deadline sets it on the
+        ;; timed-out result too.
+        (when (.isInterrupted (Thread/currentThread))
+          (cleanup/propagate! (InterruptedException.)))
+        (when (zero? exit) out))
+      (catch Object _
+        (when-let [fatal (cleanup/fatal-cause (:throwable &throw-context))]
+          (cleanup/propagate! fatal))
+        nil))))
 
-;------------------------------------------------------------------------------ Layer 1
+;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 1} verified-tree?
+(defn ^{:stratum 2} verified-tree?
   "True when landing COMMIT-SHA in WORKTREE gives the tree one task's checks
    ran on. BASE is the merge base of that commit and the checkout; when they
    are the same commit, the tasks changed nothing. The probes run without

@@ -7,7 +7,7 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} t (messages/create-translator "config/opsv-provider-github/messages/system.edn"
-                                  :opsv-provider-github/system))
+                                                 :opsv-provider-github/system))
 
 (comment
   (t :input/invalid))

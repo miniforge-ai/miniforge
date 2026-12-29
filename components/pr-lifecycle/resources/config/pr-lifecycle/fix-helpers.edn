@@ -1,0 +1,60 @@
+;; The fix loop's helper allowlist (`fix-helper-rules`, `fix-helpers`). A
+;; value of a git config key in the host git guard's registry
+;; (config/dag-executor/command-config-keys.edn) is accepted only when it
+;; is exactly a value an entry allows, unless the key is exempt.
+;;
+;; An entry allows <prefix><program word>, then its args, each after one
+;; space. The program word is the bare :program name, which git or the
+;; shell finds on git's exec path, then PATH; the file that lookup finds;
+;; or one of :paths, for a program installed off PATH. With :prefix "!"
+;; the shell runs the rest. Under a credential helper key
+;; (:fix-helpers/credential-helper-key), git runs a value that is not "!"
+;; or absolute as `git credential-<value>`, so there the word is the name
+;; after git-credential-, and an empty value, which resets the list, is
+;; accepted.
+;;
+;; An exempt key is not judged: :pinned, its value overridden on every
+;; guarded git command by what :by names (`fix-git-pins`): a -c key
+;; (:config), a variable git reads before that key (:env) or a global
+;; option (:arg); :expanded, an include, whose entries the listing (`git
+;; config --includes`) shows and judges; :never-read, read by none of the
+;; git subcommands the fix loop runs.
+{:fix-helpers/max-links 40
+ :fix-helpers/credential-helper-key "credential\\.(.*\\.)?helper"
+ :fix-helpers/entries
+ [{:keys ["credential\\.(.*\\.)?helper"] :program "git-credential-osxkeychain" :prefix "" :args []}
+  {:keys ["credential\\.(.*\\.)?helper"] :program "git-credential-store" :prefix "" :args []}
+  {:keys ["credential\\.(.*\\.)?helper"] :program "git-credential-cache" :prefix "" :args []}
+  {:keys ["credential\\.(.*\\.)?helper"] :program "git-credential-libsecret" :prefix "" :args []}
+  {:keys ["credential\\.(.*\\.)?helper"] :program "git-credential-manager" :prefix "" :args []
+   :paths ["/usr/local/share/gcm-core/git-credential-manager"]}
+  {:keys ["credential\\.(.*\\.)?helper"] :program "gh" :prefix "!" :args ["auth" "git-credential"]}
+  {:keys ["filter\\.lfs\\.process"] :program "git-lfs" :prefix "" :args ["filter-process"]}
+  {:keys ["filter\\.lfs\\.clean"] :program "git-lfs" :prefix "" :args ["clean" "--" "%f"]}
+  {:keys ["filter\\.lfs\\.smudge"] :program "git-lfs" :prefix "" :args ["smudge" "--" "%f"]}
+  {:keys ["gpg\\.program" "gpg\\.openpgp\\.program"] :program "gpg" :prefix "" :args []}
+  {:keys ["gpg\\.program" "gpg\\.openpgp\\.program"] :program "gpg2" :prefix "" :args []}
+  {:keys ["gpg\\.x509\\.program"] :program "gpgsm" :prefix "" :args []}
+  {:keys ["gpg\\.ssh\\.program"] :program "ssh-keygen" :prefix "" :args []}]
+ :fix-helpers/exempt
+ [{:key "core\\.hookspath" :reason :pinned :by {:config "core.hooksPath"}}
+  {:key "core\\.fsmonitor" :reason :pinned :by {:config "core.fsmonitor"}}
+  {:key "core\\.askpass" :reason :pinned :by {:env "GIT_ASKPASS"}}
+  {:key "core\\.editor" :reason :pinned :by {:env "GIT_EDITOR"}}
+  {:key "sequence\\.editor" :reason :pinned :by {:env "GIT_SEQUENCE_EDITOR"}}
+  {:key "core\\.pager" :reason :pinned :by {:arg "--no-pager"}}
+  {:key "pager\\..*" :reason :pinned :by {:arg "--no-pager"}}
+  {:key "include\\.path" :reason :expanded}
+  {:key "includeif\\..*\\.path" :reason :expanded}
+  {:key "alias\\..*" :reason :never-read}
+  {:key "interactive\\.difffilter" :reason :never-read}
+  {:key "(difftool|mergetool)\\..*\\.(cmd|path)" :reason :never-read}
+  {:key "tar\\..*\\.command" :reason :never-read}
+  {:key "man\\.viewer" :reason :never-read}
+  {:key "(man|browser)\\..*\\.(cmd|path)" :reason :never-read}
+  {:key "(web|help|instaweb)\\.browser" :reason :never-read}
+  {:key "instaweb\\.httpd" :reason :never-read}
+  {:key "guitool\\..*\\.cmd" :reason :never-read}
+  {:key "trailer\\..*\\.(command|cmd)" :reason :never-read}
+  {:key "imap\\.tunnel" :reason :never-read}
+  {:key "sendemail\\.(.*\\.)?(tocmd|cccmd|headercmd|sendmailcmd|smtpserver)" :reason :never-read}]}

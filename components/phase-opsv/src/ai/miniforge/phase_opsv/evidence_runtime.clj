@@ -97,7 +97,7 @@
                                         :opsv/evidence-assembly-store]))
         supplied-assembly (when (and bundle-id supplied-store)
                             (evidence/get-opsv-assembly supplied-store
-                                                       bundle-id))]
+                                                        bundle-id))]
     (if (assembly-for-workflow? supplied-assembly (context/workflow-id ctx))
       (with-supplied-assembly ctx supplied-store supplied-assembly)
       (restore-or-allocate ctx supplied-store bundle-id))))

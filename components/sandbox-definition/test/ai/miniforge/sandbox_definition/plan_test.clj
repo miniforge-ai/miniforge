@@ -130,9 +130,9 @@
 (deftest ^{:stratum 2} stricter-egress-wins
   (let [sample (edn/read-string fixture/sample)]
     (doseq [[requested available effective] [[:none :none :none]
-                                            [:none :restricted :none]
-                                            [:restricted :none :none]
-                                            [:restricted :restricted :restricted]]]
+                                             [:none :restricted :none]
+                                             [:restricted :none :none]
+                                             [:restricted :restricted :restricted]]]
       (let [text (pr-str (assoc sample :egress requested))
             profile (assoc target :egress available)
             approved (resolve-sample text catalog profile)

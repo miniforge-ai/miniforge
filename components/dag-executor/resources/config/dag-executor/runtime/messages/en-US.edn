@@ -26,6 +26,7 @@
   ;; Isolated per-capsule network (N11-delta-2 §5.8.2)
   :network/capability-missing "Runtime {kind} cannot create an isolated network ({capability}), which a governed launch with a model gateway needs."
   :network/create-failed      "Could not create the capsule network {network}: {err}"
+  :network/create-timeout     "Creating the capsule network {network} took longer than {ms} ms"
   :network/list-failed        "Could not list the networks this launch created, so {network} was not removed."
   :network/in-use             "The capsule network {network} is still used by: {containers}."
   :network/remove-failed      "Could not remove the capsule network {network}."
@@ -62,10 +63,20 @@
   :oci/merge-git-too-old     "The task image's git ({version}) is older than {floor}, which merging the task's parent branches needs"
   :oci/merge-parent-check-failed "A check before merging the task's parent branches failed: {command} exited {exit}"
   :oci/git-helper-settings-invalid "The git helper's settings are not valid at {key}"
+  :oci/git-helper-settings-not-map "The git helper's settings must be a map, not a {type}"
+  :oci/git-helper-deadline-passed "The capsule's deadline passed before git helper {name} started, so it was not started"
+  :oci/git-helper-deadline-passed-after-check "The capsule's deadline passed while git helper {name} had its git checked"
+  :oci/git-helper-deadline-passed-at-check "The capsule's deadline passed while git helper {name} started, before its git was checked"
   :oci/git-helper-shared-uid "The git helper's uid {uid} is the capsule's, and the helper needs a user of its own"
   :oci/git-helper-image-not-local "The git helper image {image} has no local digest"
+  :oci/git-helper-image-unmarked "The local image {image} does not carry the label ai.miniforge.sidecar={label} that the git helper's Dockerfile sets; remove that image so the next launch builds it"
   :oci/git-helper-start-failed "Could not start the git helper container {name}: {err}"
+  :oci/git-helper-start-timeout "Starting the git helper container {name} took longer than {ms} ms"
+  :oci/git-helper-facts-timeout "Reading the runtime's facts for git helper {name} took longer than {ms} ms"
+  :oci/git-helper-run-no-id "Starting the git helper container {name} printed no full container id"
   :oci/git-helper-git-too-old "The git helper image's git ({version}) is older than {floor}, which checking a bundle's objects needs"
+  :oci/git-helper-version-timeout "The git helper's git --version did not finish before its deadline"
+  :oci/git-helper-version-check-failed "The git helper's git --version check failed (exit {exit}): {detail}"
   :oci/git-helper-interrupted "Launching the git helper {name} was interrupted"
   :oci/git-helper-removal-incomplete "The git helper container {name} or its network {network} may not have been removed"
   :oci/git-helper-prepare-timeout "Preparing the git helper image {image} took longer than {ms} ms"
@@ -81,6 +92,9 @@
   :oci/pinned-image-not-local "Image {image} is pinned by digest and has no local digest: its pull failed, or the runtime could not inspect it. Check that the digest exists in that registry, and that this host can reach the registry and pull from it."
   :oci/buildable-image-pinned "Image {image} is built from a bundled Dockerfile, so its images.edn entry must name it by tag, not by digest: a build names the image it makes by tag."
   :oci/unknown-image-key     "Image key {key} is not one of {available}"
+  :oci/image-build-failed    "Building image {image} from {dockerfile} failed; the runtime's output is in the error data"
+  :oci/image-build-interrupted "Not built: {image}: the thread was interrupted before the build began"
+  :oci/dockerfile-not-found  "No Dockerfile at {path}, on the classpath or on disk"
   :oci/sidecar-image-refused "Image {image} is a sidecar's, which runs next to a capsule and never holds a task"
   :oci/image-not-built       "Task image {image} is not present locally and its build from the bundled Dockerfile failed. Task images must be built locally (ensure-image!); they are never pulled from a registry."
   :oci/env-line-break        "Container env entries whose name is not a plain identifier or whose value has a line break cannot be passed safely: {names}"
@@ -125,4 +139,68 @@
   :state/log-merged             "Task merged successfully"
   :state/log-completed          "Task completed successfully"
   :state/log-failed             "Task failed"
-  :state/log-metrics-updated    "Run metrics updated"}}
+  :state/log-metrics-updated    "Run metrics updated"
+
+  ;; Model gateway (N11-delta-2 §5.8). Names only, never a value.
+  :gateway/no-declaration
+  "The {backend} backend declares no model gateway, so a governed capsule cannot receive its credential. Use a backend whose backends.edn entry has a :gateway map."
+  :gateway/credential-not-served
+  "The {backend} model gateway serves {served} only, and this launch has {variable} instead. Set {served} for a governed run."
+  :gateway/no-value
+  "{variable} is not set, and the {backend} model gateway needs it. Set it in miniforge's environment."
+  :gateway/credential-charset
+  "{variable} holds a character other than A-Z, a-z, 0-9, '.', '_', '~' or '-', so the {backend} model gateway cannot serve it."
+  :gateway/credential-too-short
+  "{variable} is shorter than {min} bytes, so the {backend} model gateway will not serve it. Set the full credential."
+  :gateway/drain-invalid
+  "The {backend} model gateway's declared :drain-ms is {drain-ms}; it must be a whole number from 1 to {max}. Nothing was created."
+  :gateway/upstream-invalid
+  "{variable} in miniforge's environment must be an https URL with a host, a port from 1 to 65535 if it gives one, and no query or fragment to be the {backend} model gateway's upstream."
+  :gateway/image-env-unreadable
+  "Cannot read the ENV of image {image}, so a model gateway launch cannot blank a credential it sets. Nothing was created."
+  :gateway/provider-mode-unsupported
+  "{variable} is set for the capsule. It makes the agent CLI call another provider and bypass the model gateway, which a governed run requires. Unset it. Nothing was created."
+  :gateway/needs-network
+  "The {backend} CLI needs the model gateway, and the :none network profile allows no network. Use :standard or :restricted for a governed run."
+  :gateway/profile-forbidden
+  "A governed launch with a model gateway cannot use the {profile} network profile. Use :standard or :restricted."
+  :gateway/capability-missing
+  "Runtime {kind} lacks {capability}, which the model gateway needs under the {profile} network profile."
+  :gateway/gate-refused
+  "The model gateway sidecar's launch broke these rules of its security gate: {rules}. Nothing was created."
+  :gateway/image-failed
+  "Could not build the model gateway image, so the governed launch stopped before anything was created: {reason}"
+  :gateway/image-building
+  "The model gateway image {image} was still building after {ms} ms, so the governed launch stopped before anything was created. The build goes on while this process runs, and a later acquisition in it uses the image; the layers it has fetched stay cached either way. Retry the run."
+  :gateway/image-no-id
+  "the build wrote no image id to its --iidfile"
+  :gateway/image-not-in-store
+  "the store the runtime reaches now does not hold the image the build made, as when the runtime has moved to another store; the next acquisition builds it there"
+  :gateway/image-interrupted
+  "The model gateway image step was interrupted."
+  :gateway/image-no-dockerfile
+  "the Dockerfile {path} is not on the classpath"
+  :gateway/program-missing
+  "The model gateway program file {file} is not on miniforge's classpath, so the governed launch stopped before anything was created."
+  :gateway/program-dir-unsafe
+  "{path}, the model gateway's temp root or a directory above it, can be changed by a user other than this one and root (owner uid {uid}, mode {mode}), so the governed launch stopped before its program directory was made. Set java.io.tmpdir to a directory that only this user and root can change."
+  :gateway/program-dir-unchecked
+  "The file system of {dir} gives no POSIX owner and mode, so the model gateway's temp root could not be checked and the governed launch stopped before its program directory was made."
+  :gateway/program-dir-no-uid
+  "This process's uid could not be read from {program} -u, so the model gateway's temp root could not be checked and the governed launch stopped before its program directory was made."
+  :gateway/program-dir-not-own
+  "{path}, the model gateway's program directory, is not a directory that this process's user owns and alone can write (owner uid {uid}, mode {mode}), so the governed launch stopped before any program file was written."
+  :gateway/run-failed
+  "Could not start the model gateway sidecar {sidecar}, so the governed launch stopped: {err}"
+  :gateway/run-no-id
+  "The model gateway sidecar {sidecar} was started, but the runtime printed no full container id for it, so the governed launch stopped."
+  :gateway/delivery-failed
+  "Could not deliver the credential to the model gateway sidecar {sidecar}, so the governed launch stopped: {err}"
+  :gateway/not-ready
+  "The model gateway sidecar {sidecar} did not report ready within {ms} ms, so the governed launch stopped."
+  :gateway/exited
+  "The model gateway sidecar {sidecar} exited during its start, so the governed launch stopped. Its output is not copied here: no message may hold any part of the credential the sidecar was given."
+  :gateway/sidecar-remove-failed
+  "Could not remove the model gateway sidecar {sidecar}."
+  :gateway/program-dir-remove-failed
+  "Could not remove the model gateway's program directory {dir}: {err}"}}

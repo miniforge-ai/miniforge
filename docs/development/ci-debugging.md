@@ -18,16 +18,23 @@ When CI fails and you can't reproduce locally:
 
 ## Log Artifacts
 
-All CI jobs capture detailed logs and upload them as artifacts:
+Find these logs in the workflow artifacts:
 
 ### Lint Job
 
 - **clj-kondo.log** - Clojure linting output with file-by-file errors
 - **markdownlint.log** - Markdown formatting issues
 
-### Test Job
+### Test suites
 
-- **test-output.log** - Full test execution output
+The Test check reports the combined result. Open the failing suite and download
+`test-logs-<suite>-<sha>`:
+
+- **polylith**: `test-output.log`.
+- **opsv**, **authority**, **remaining**: `integration-output.log`. Reproduce with `bb test:integration <suite>`.
+
+Each integration suite logs its image build to `task-image-build.log`. The remaining suite also produces
+`dev-test-output.log` and `graalvm-output.log`. Its provider and checkpoint checks log to the job.
 
 ### Build Job
 
@@ -124,7 +131,7 @@ the actual arity mismatch errors.
 - Environment-specific behavior
 - Timing issues in tests
 
-**Solution**: Download test-output.log and compare with local test output
+**Solution**: Download the failing suite’s log and compare with local test output
 
 ### Issue: Build fails in CI but succeeds locally
 

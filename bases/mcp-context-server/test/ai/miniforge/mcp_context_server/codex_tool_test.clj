@@ -34,18 +34,18 @@
   ;; no codex_path param; MINIFORGE_CODEX_PATH is not set in the test env
   (when-not (System/getenv "MINIFORGE_CODEX_PATH")
     (let [text (text-of (codex-tool/handle-consider-situation
-                          {"situation" "an agent needs to act"}))]
+                         {"situation" "an agent needs to act"}))]
       (is (str/includes? text "codex anomaly: codex-unconfigured"))
       (is (str/includes? text "MINIFORGE_CODEX_PATH")))))
 
 (deftest ^{:stratum 1} non-string-codex-path-is-treated-as-absent
   (when-not (System/getenv "MINIFORGE_CODEX_PATH")
     (let [text (text-of (codex-tool/handle-consider-situation
-                          {"situation" "anything" "codex_path" 42}))]
+                         {"situation" "anything" "codex_path" 42}))]
       (is (str/includes? text "codex anomaly: codex-unconfigured")))))
 
 (deftest ^{:stratum 1} unreadable-codex-is-an-anomaly-not-an-empty-answer
   (let [text (text-of (codex-tool/handle-consider-situation
-                        {"situation" "anything"
-                         "codex_path" "/nonexistent/codex"}))]
+                       {"situation" "anything"
+                        "codex_path" "/nonexistent/codex"}))]
     (is (str/includes? text "codex anomaly: codex-unreadable"))))

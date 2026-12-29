@@ -157,8 +157,8 @@
                       (doto (Thread. r "tui-resize-check")
                         (.setDaemon true)))))]
     (.scheduleAtFixedRate executor
-                         (fn [] (check-resize-and-tick! app last-size last-tick))
-                         250 250 java.util.concurrent.TimeUnit/MILLISECONDS)
+                          (fn [] (check-resize-and-tick! app last-size last-tick))
+                          250 250 java.util.concurrent.TimeUnit/MILLISECONDS)
     executor))
 
 ;------------------------------------------------------------------------------ Layer 2

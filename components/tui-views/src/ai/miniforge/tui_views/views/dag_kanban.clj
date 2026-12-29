@@ -87,24 +87,24 @@
   (let [columns (group-tasks-by-status (:workflows model))]
     (layout/split-v [cols rows] (/ 2.0 rows)
       ;; Title bar
-      (fn [[c r]]
-        (layout/text [c r] (msg/t :kanban/title)
-                     {:fg palette/status-info :bold? true}))
+                    (fn [[c r]]
+                      (layout/text [c r] (msg/t :kanban/title)
+                                   {:fg palette/status-info :bold? true}))
       ;; Content + footer
-      (fn [[c r]]
-        (layout/split-v [c r] (/ (- r 2.0) r)
+                    (fn [[c r]]
+                      (layout/split-v [c r] (/ (- r 2.0) r)
           ;; Kanban board
-          (fn [[kc kr]]
-            (layout/box [kc kr]
-              {:title (msg/t :kanban/board-title) :border :single :fg :default
-               :content-fn
-               (fn [[ic ir]]
-                 (widget/kanban [ic ir] {:columns columns}))}))
+                                      (fn [[kc kr]]
+                                        (layout/box [kc kr]
+                                                    {:title (msg/t :kanban/board-title) :border :single :fg :default
+                                                     :content-fn
+                                                     (fn [[ic ir]]
+                                                       (widget/kanban [ic ir] {:columns columns}))}))
           ;; Footer
-          (fn [[fc fr]]
-            (layout/text [fc fr]
-              (msg/t :kanban/footer)
-              {:fg :default})))))))
+                                      (fn [[fc fr]]
+                                        (layout/text [fc fr]
+                                                     (msg/t :kanban/footer)
+                                                     {:fg :default})))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

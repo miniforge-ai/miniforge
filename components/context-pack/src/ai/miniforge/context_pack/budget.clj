@@ -52,7 +52,7 @@
           (assoc :tokens-used new-total)
           (update :sources conj (factory/->source kind path tokens))
           (cond->
-            (and over-budget? (= policy :warn))
+           (and over-budget? (= policy :warn))
             (assoc :exhausted? true))))))
 
 ;------------------------------------------------------------------------------ Layer 2

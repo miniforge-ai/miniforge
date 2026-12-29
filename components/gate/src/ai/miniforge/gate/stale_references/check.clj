@@ -21,7 +21,8 @@
    outside the change still references it -- one importing the producer's
    family, neither a test nor in its component. A removed produced keyword
    found the same way (any file for a namespaced one) only warns. A git
-   read that ends without exiting denies (`git-change/failing-closed`)."
+   read that ends without exiting, cannot start or fails denies
+   (`git-change/failing-closed`)."
   (:require [ai.miniforge.gate.git-change :as git-change]
             [ai.miniforge.gate.messages :as messages]
             [ai.miniforge.gate.registry :as registry]
@@ -65,12 +66,21 @@
   "The gate's check of `artifact`, the implement phase output: its changed
    files are :code/files ({:path :content :action}), else :code/file-paths,
    and every path the worktree has changed against the base. Passes with a
-   warning when there is no worktree, git cannot read it, or no changed
-   file has content."
+   warning when there is no worktree or no changed file has content before
+   or after the change: a deleted producer has lost every name. A git
+   read that gives no answer, one in a worktree that is not a git
+   repository included, denies (`git-change/failing-closed`). The worktree
+   is read on the host by `git -C`, which in a governed run is not the
+   capsule checkout `git-change/checked` probes, so the check probes the
+   worktree itself: one below its repository's top is refused
+   (`git-change/below-top-denial`)."
   [artifact ctx]
   (let [worktree (get ctx :execution/worktree-path)
         files (:code/files artifact)
-        git-ok? (and worktree (some? (repo/git ctx worktree "rev-parse" "--git-dir")))
+        ;; After a probe that gives no answer no other read runs; the
+        ;; check's result is then replaced by `failing-closed`'s denial.
+        prefix (when worktree (some-> (repo/git ctx worktree #{0} "rev-parse" "--show-prefix") str/trim-newline))
+        git-ok? (= "" prefix)
         artifact-paths (or (seq (keep :path files)) (:code/file-paths artifact))
         base (when git-ok? (repo/change-base worktree artifact ctx))
         ;; CUMULATIVE: the attempt's artifact plus everything the worktree
@@ -130,6 +140,9 @@
                        :message (stale-message token files survives-in hits)}))
         {warned true denied false} (group-by (comp refs/keyword-token? :token) stale)]
     (cond
+      (seq prefix)
+      (git-change/below-top-denial worktree prefix)
+
       (empty? paths)
       {:passed? true}
 
@@ -138,12 +151,7 @@
        :warnings [{:type :stale-references-skipped
                    :message (messages/t :stale-references/no-worktree)}]}
 
-      (not git-ok?)
-      {:passed? true
-       :warnings [{:type :stale-references-skipped
-                   :message (messages/t :stale-references/git-unavailable)}]}
-
-      (empty? after-of)
+      (and (empty? after-of) (empty? before-of))
       {:passed? true
        :warnings [{:type :stale-references-skipped
                    :message (messages/t :stale-references/no-content)}]}

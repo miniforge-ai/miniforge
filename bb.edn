@@ -14,10 +14,14 @@
 
  :tasks
  {:requires ([babashka.fs :as fs]
+             [hook-timing]
              [babashka.process :as p]
              [ai.miniforge.bb-dev-tools.interface :as bb-dev-tools]
              [ai.miniforge.bb-proc.interface :as bb-proc]
              [ai.miniforge.bb-platform.interface :as platform])
+
+  :enter (hook-timing/enter! (:name (current-task)))
+  :leave (hook-timing/leave! (:name (current-task)))
 
   :init (do
           (defn run! [& args]
@@ -106,6 +110,21 @@
    :task (do
            (println "📝 Formatting all Markdown files...")
            (run! "markdownlint" "--fix" "."))}
+
+  fmt:clj
+  {:doc  "Format staged Clojure files with cljfmt (.cljfmt.edn) and re-stage them"
+   :requires ([fmt])
+   :task (some-> (fmt/clj-staged) (System/exit))}
+
+  fmt:clj:all
+  {:doc  "Format every tracked Clojure file with cljfmt"
+   :requires ([fmt])
+   :task (some-> (fmt/clj-all :fix) (System/exit))}
+
+  fmt:clj:check
+  {:doc  "Fail when a tracked Clojure file is not cljfmt-formatted (CI)"
+   :requires ([fmt])
+   :task (some-> (fmt/clj-all :check) (System/exit))}
 
   ;; ──────────────────────────────────────────────────────────────────────────
   ;; Commit budget — keep agent commits small + reviewable
@@ -204,10 +223,18 @@
    :requires ([test-runner])
    :task (test-runner/poly-all)}
 
+  test:integration:plan
+  {:doc "Verify the CI suite matrix against every discovered project test before starting the runners"
+   :extra-paths ["development/test"]
+   :requires ([clojure.test :as t] [integration-shards-test])
+   :task (let [report (t/run-tests 'integration-shards-test)]
+           (when-not (and (pos? (:test report)) (t/successful? report))
+             (System/exit 1)))}
+
   test:integration
-  {:doc  "Run project-level integration tests"
+  {:doc  "Run project integration tests (optional CI shard: opsv, authority or remaining)"
    :requires ([test-runner])
-   :task (test-runner/integration)}
+   :task (apply test-runner/integration *command-line-args*)}
 
   test:kind
   {:doc  "Run the opt-in agent-environment tests against a local kind cluster (needs MINIFORGE_KIND_CONTEXT and MINIFORGE_KIND_KUBECONFIG)"
@@ -281,7 +308,7 @@
 
   pre-commit
   {:doc     "Run pre-commit checks (commit budget, structure, lint, format, smoke tests, graalvm). Full test suite runs in CI."
-   :depends [commit-budget poly:check lint:clj lint:stratum fmt:md test:precommit test:graalvm]
+   :depends [commit-budget poly:check lint:clj lint:stratum fmt:clj fmt:md test:precommit test:graalvm]
    :task    (println "\n✅ ALL PRE-COMMIT CHECKS PASSED\n")}
 
   ;; ──────────────────────────────────────────────────────────────────────────

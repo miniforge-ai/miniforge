@@ -149,31 +149,31 @@
   ([options acting binding profile] (issue! options acting binding profile (constantly true)))
   ([{:keys [authority-ledger authority-store environment clock credential-ttl-seconds placement-id placement-lock-id]} acting worker-binding profile reserve!]
    (let [auth (cond-> {:model/audience audience :model/acting acting :model/binding worker-binding
-                        :model/profile profile}
-                 placement-id (assoc :credential/placement-id placement-id))
-        now (clock)
-        requested (.plusSeconds ^Instant now credential-ttl-seconds)]
-    (if-not (and (= :native-codex-responses (:model/profile profile))
-                 (m/validate Credential (assoc auth :credential/expires-at requested)))
-      (denied)
-      (anomaly/let-ok [lease (current-lease environment acting worker-binding)]
-        (if (binding/live? auth lease (clock))
-          (let [limit (:model/expires-at lease)
-                expiry (if (.isAfter requested ^Instant limit) limit requested)
-                token (secret)
-                k (credential-key token)]
-            (if (.isAfter ^Instant expiry ^Instant (clock))
-              (let [id (second k)
-                    result (grant/with-model-admission! authority-store (cond-> [(lock-id id)] placement-lock-id (conj placement-lock-id))
-                             (fn [current?]
-                               (anomaly/let-ok [reserved (reserve! id)]
-                                 (if (and reserved (current?))
-                                   (ledger/write-entry! authority-ledger k nil (assoc auth :credential/expires-at expiry))
-                                   (denied)))))]
-                (if (anomaly/anomaly? result)
-                  (assoc-in result [:anomaly/data :credential/id] id)
-                  {:credential/id id :credential/token token :credential/expires-at expiry}))
-              (denied)))
-          (denied)))))))
+                       :model/profile profile}
+                placement-id (assoc :credential/placement-id placement-id))
+         now (clock)
+         requested (.plusSeconds ^Instant now credential-ttl-seconds)]
+     (if-not (and (= :native-codex-responses (:model/profile profile))
+                  (m/validate Credential (assoc auth :credential/expires-at requested)))
+       (denied)
+       (anomaly/let-ok [lease (current-lease environment acting worker-binding)]
+         (if (binding/live? auth lease (clock))
+           (let [limit (:model/expires-at lease)
+                 expiry (if (.isAfter requested ^Instant limit) limit requested)
+                 token (secret)
+                 k (credential-key token)]
+             (if (.isAfter ^Instant expiry ^Instant (clock))
+               (let [id (second k)
+                     result (grant/with-model-admission! authority-store (cond-> [(lock-id id)] placement-lock-id (conj placement-lock-id))
+                              (fn [current?]
+                                (anomaly/let-ok [reserved (reserve! id)]
+                                  (if (and reserved (current?))
+                                    (ledger/write-entry! authority-ledger k nil (assoc auth :credential/expires-at expiry))
+                                    (denied)))))]
+                 (if (anomaly/anomaly? result)
+                   (assoc-in result [:anomaly/data :credential/id] id)
+                   {:credential/id id :credential/token token :credential/expires-at expiry}))
+               (denied)))
+           (denied)))))))
 
 (comment ::model-workload-credentials)

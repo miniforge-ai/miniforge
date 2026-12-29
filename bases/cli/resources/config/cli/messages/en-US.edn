@@ -10,6 +10,7 @@
    "    --interactive     Interactive mode (chat-based)"
    "    --worktree <path> Custom worktree path"
    "    --no-pr           Commit each task's work locally: push no branch, open no PR"
+   "    --max-time <t>    A governed run's time limit: seconds, or minutes or hours (90m, 12h)"
    "    --resume <id>     Resume a workflow from its last checkpoint (legacy — prefer `resume`)"
    ""
    "  operator serve      Consume operator interventions while no run is active"
@@ -134,6 +135,10 @@
   :doctor/no-config "none, defaults apply; create one with '{command}'"
   :doctor/config-unparseable "{config-path} does not parse: {error}"
   :doctor/hint-config-unparseable "runs ignore this file and use the defaults; fix it, or replace it with '{command}'"
+  :doctor/label-git-lazy-fetch "Git --no-lazy-fetch"
+  :doctor/hint-git-lazy-fetch "Without this option, pushing a PR fix or a rebased branch will fail; install git 2.45 or later to get it"
+  :doctor/label-ripgrep "ripgrep (rg)"
+  :doctor/hint-ripgrep "context_grep searches every file with rg, so without it context_grep finds nothing; install ripgrep"
   :doctor/label-checkpoints "Checkpoints"
   :doctor/checkpoints-summary "{runs} run(s) under {root}; oldest {oldest-days} days"
   :doctor/checkpoints-none "none under {root}"
@@ -167,6 +172,7 @@
   :runtime/info-selection "Selected by:    {selection}"
   :runtime/info-probed "Probed:         {probed}"
   :runtime/error-no-runtime "No usable container runtime: {code} — {message}"
+  :workflow-history/unverified "Unverified history. This view cannot confirm the admitted mode or the actual runtime."
   :status/workflow "Status for workflow: {workflow-id}"
   :status/all-workflows "All workflows:"
   ;; Workflow-status field labels emitted by `print-workflow-status` and
@@ -330,6 +336,11 @@
   :run/detected-format "Detected {format} format: {path}"
   :run/unrecognized-format "Unrecognized file format in: {path}\nExpected :spec/title (spec), :dag-id (DAG), or :plan/id (plan)"
   :run/failed "Failed to run workflow: {error}"
+  :run/max-time-invalid "Refused: --max-time {value} is not a time limit. Give a positive whole number of seconds, or of minutes or hours with m or h, such as 90m or 12h. Nothing was started."
+  :run/max-time-too-large "Refused: --max-time {value} is {seconds} seconds, longer than the longest limit a run can have, {longest} seconds. Nothing was started."
+  :run/max-time-governed-only "Refused: --max-time {value} sets a governed run's time limit (--execution-mode governed), and this run is {mode}, which has none. Nothing was started."
+  :run/max-time-resume "Refused: --max-time {value} sets the time limit of a new run, not of one resumed with --resume. Nothing was resumed."
+  :run/max-time-plan "Refused: --max-time {value} sets a governed run's time limit, and a plan or DAG file runs on this host with none. Nothing was started."
 
   ;; ── Worktree ──────────────────────────────────────────────────────────
   :worktree/root-not-found "No git worktree found from: {path}"

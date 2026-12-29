@@ -20,6 +20,7 @@
    config/dag-executor/runtime/git-helper.edn over `default-settings`,
    checked against `Settings`, and the options of its /tmp."
   (:require
+   [ai.miniforge.dag-executor.protocols.impl.runtime.images :as images]
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
    [ai.miniforge.dag-executor.protocols.impl.runtime.registry :as registry]
    [ai.miniforge.dag-executor.result :as result]
@@ -49,19 +50,27 @@
    :prepare-timeout-ms 120000})
 
 (def ^{:stratum 0} Settings
-  "The helper's settings."
+  "The helper's settings. :image-key must name an images.edn entry marked
+   :sidecar?, so a task image is refused before any runtime call. :cpus
+   must be above 0: Docker reads 0 as no CPU limit."
   [:map {:closed true}
-   [:image-key :keyword]
+   [:image-key (into [:enum] (sort (keep (fn [[k e]] (when (:sidecar? e) k)) (images/buildable-images))))]
    [:uid pos-int?]
    [:gid pos-int?]
    [:home [:re #"^/[A-Za-z0-9._/-]*$"]]
    [:tmpfs-size [:re #"^[1-9][0-9]*[kmg]$"]]
    [:memory [:re #"^[1-9][0-9]*[kmg]$"]]
-   [:cpus [:re #"^[0-9]+(?:\.[0-9]+)?$"]]
+   [:cpus [:re #"^(?:[1-9][0-9]*(?:\.[0-9]+)?|0\.[0-9]*[1-9][0-9]*)$"]]
    [:pids-limit pos-int?]
    [:start-timeout-ms pos-int?]
    [:version-timeout-ms pos-int?]
    [:prepare-timeout-ms pos-int?]])
+
+(def ^{:stratum 0} Packaged
+  "What git-helper.edn may hold: nothing, which gives `default-settings`,
+   or a map, which `Settings` checks over them. A two-element vector
+   would merge as one key and value, so it is refused here."
+  [:maybe map?])
 
 (defn ^{:stratum 0} tmpfs-options
   "The options of the helper's /tmp tmpfs for runtime KIND. noexec:
@@ -79,11 +88,15 @@
 (defn ^{:stratum 1} settings
   "PACKAGED, the settings git-helper.edn gives, over `default-settings`:
    ok when they match `Settings`, else an error naming the first key that
-   does not."
+   does not. A PACKAGED that is not `Packaged` is refused before the
+   merge."
   [packaged]
-  (let [merged (merge default-settings packaged)]
-    (if-let [explained (m/explain Settings merged)]
-      (result/err :git-helper/invalid-settings
-                  (messages/t :oci/git-helper-settings-invalid
-                              {:key (-> explained :errors first :in first)}))
-      (result/ok merged))))
+  (if-not (m/validate Packaged packaged)
+    (result/err :git-helper/invalid-settings
+                (messages/t :oci/git-helper-settings-not-map {:type (pr-str (type packaged))}))
+    (let [merged (merge default-settings packaged)]
+      (if-let [explained (m/explain Settings merged)]
+        (result/err :git-helper/invalid-settings
+                    (messages/t :oci/git-helper-settings-invalid
+                                {:key (-> explained :errors first :in first)}))
+        (result/ok merged)))))

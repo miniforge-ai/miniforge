@@ -33,12 +33,12 @@
 
 (deftest ^{:stratum 0 :integration true} test-lock-refuses-a-named-pipe-without-a-reader
   (support/with-root
-   (fn [root]
-     (durability/prepare-protected-directory! (fs/file root layout/records-directory))
-     (process/shell "mkfifo" (str (storage/lock-file root)))
-     (let [result (client/call! root (fixture/request :reserve))]
-       (is (= protocol/refused-exit (:worker/exit result)))
-       (is (= :refused (get-in result [:worker/reply :record/status])))))))
+    (fn [root]
+      (durability/prepare-protected-directory! (fs/file root layout/records-directory))
+      (process/shell "mkfifo" (str (storage/lock-file root)))
+      (let [result (client/call! root (fixture/request :reserve))]
+        (is (= protocol/refused-exit (:worker/exit result)))
+        (is (= :refused (get-in result [:worker/reply :record/status])))))))
 
 (defn- ^{:stratum 0} refused-read! [root tamper!]
   (is (= 0 (:worker/exit (client/call! root (fixture/request :reserve)))))
@@ -49,17 +49,17 @@
 
 (deftest ^{:stratum 0 :integration true} test-held-file-channel-lock-excludes-the-record-worker
   (support/with-root
-   (fn [root]
-     (durability/prepare-protected-directory! (fs/file root layout/records-directory))
-     (let [target (storage/lock-file root)]
-       (Files/createFile target file/private-file-attributes)
-       (with-open [channel (FileChannel/open target #{StandardOpenOption/WRITE LinkOption/NOFOLLOW_LINKS}
-                                            (make-array FileAttribute 0))
-                   _held ^java.lang.AutoCloseable (.lock channel)]
-         (let [result (client/call! root (fixture/request :reserve))]
-           (is (= 0 (:worker/exit result)))
-           (is (= :busy (get-in result [:worker/reply :record/status])))
-           (is (not (fs/exists? (storage/record-file root))))))))))
+    (fn [root]
+      (durability/prepare-protected-directory! (fs/file root layout/records-directory))
+      (let [target (storage/lock-file root)]
+        (Files/createFile target file/private-file-attributes)
+        (with-open [channel (FileChannel/open target #{StandardOpenOption/WRITE LinkOption/NOFOLLOW_LINKS}
+                                              (make-array FileAttribute 0))
+                    _held ^java.lang.AutoCloseable (.lock channel)]
+          (let [result (client/call! root (fixture/request :reserve))]
+            (is (= 0 (:worker/exit result)))
+            (is (= :busy (get-in result [:worker/reply :record/status])))
+            (is (not (fs/exists? (storage/record-file root))))))))))
 
 (defn- ^{:stratum 0} check-ownership! [root]
   (is (= :created (get-in (client/call! root (fixture/request :reserve)) [:worker/reply :record/status])))

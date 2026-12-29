@@ -34,6 +34,12 @@
   "The parent's :run-time-limit: 30 s from `parent-start-ms`."
   {:time-limit-ms 30000 :deadline-ms 1030000})
 
+(def ^{:stratum 0} ^:private long-parent-limit
+  "A parent's :run-time-limit of 12 hours from `parent-start-ms`, as
+   `mf run --max-time 12h` gives it: later than 6 hours from
+   `child-start-ms`."
+  {:time-limit-ms 43200000 :deadline-ms 44200000})
+
 (def ^{:stratum 0} ^:private child-workflow
   "A task workflow whose own limit, one hour, is longer than the time the
    parent has left."
@@ -93,28 +99,55 @@
     (testing "given a governed child → it gets the parent's deadline and the time left"
       (is (= {:time-limit-ms time-left :deadline-ms (:deadline-ms parent-limit)}
              (:run-time-limit (time-limit/with-run-time-limit
-                               child-workflow {:execution-mode :governed :run-time-limit parent-limit}
-                               child-start-ms)))))
+                                child-workflow {:execution-mode :governed :run-time-limit parent-limit}
+                                child-start-ms)))))
     (testing "given a local child → it inherits the deadline too"
       (is (= {:time-limit-ms time-left :deadline-ms (:deadline-ms parent-limit)}
              (:run-time-limit (time-limit/with-run-time-limit
-                               child-workflow {:run-time-limit parent-limit} child-start-ms)))))
+                                child-workflow {:run-time-limit parent-limit} child-start-ms)))))
     (testing "given a child limit that ends first → the child's own limit wins"
       (is (= {:time-limit-ms child-own-limit-ms :deadline-ms (+ child-start-ms child-own-limit-ms)}
              (:run-time-limit (time-limit/with-run-time-limit
-                               child-own-workflow
-                               {:execution-mode :governed :run-time-limit parent-limit}
-                               child-start-ms)))))
+                                child-own-workflow
+                                {:execution-mode :governed :run-time-limit parent-limit}
+                                child-start-ms)))))
     (testing "given a child started after the deadline → it has no time left"
       (is (= (- late-start-ms) (get-in (time-limit/with-run-time-limit
                                          child-workflow {:run-time-limit parent-limit}
                                          (+ (:deadline-ms parent-limit) late-start-ms))
-                                        [:run-time-limit :time-limit-ms]))))))
+                                       [:run-time-limit :time-limit-ms]))))))
+
+(deftest ^{:stratum 1} test-a-child-with-no-limit-of-its-own-takes-the-parents-deadline
+  (testing "given a governed child whose workflow sets no limit, under a parent deadline more
+            than 6 hours away → the parent's deadline, not 6 hours from the child's start"
+    (is (= {:time-limit-ms (- (:deadline-ms long-parent-limit) child-start-ms)
+            :deadline-ms   (:deadline-ms long-parent-limit)}
+           (:run-time-limit (time-limit/with-run-time-limit
+                              {:workflow/id :child}
+                              {:execution-mode :governed :run-time-limit long-parent-limit}
+                              child-start-ms))))))
 
 (deftest ^{:stratum 1} test-a-dag-task-run-inherits-the-limit
   (is (= parent-limit (:run-time-limit (sub-workflow/task-sub-opts {:execution/time-limit parent-limit}))))
   (is (not (contains? (sub-workflow/task-sub-opts {}) :run-time-limit))
       "a run without a limit passes none"))
+
+(deftest ^{:stratum 1} test-a-dag-task-run-stops-at-its-parents-deadline
+  (let [parent   {:execution/workflow {:workflow/pipeline [{:phase :plan} {:phase :implement} {:phase :release}]}
+                  :execution/opts {:execution-mode :governed :max-time-seconds 43200}
+                  :execution/time-limit long-parent-limit}
+        task-wf  (sub-workflow/task-sub-workflow {:task/id :a :task/description "a"} parent)
+        task-opts (sub-workflow/task-sub-opts parent)]
+    (testing "given a DAG task of a governed run → its workflow sets no limit, and the run's
+              --max-time is not passed to it"
+      (is (not (contains? task-wf :workflow/config)))
+      (is (= :governed (:execution-mode task-opts)))
+      (is (not (contains? task-opts :max-time-seconds))))
+    (testing "given a parent run of 12 hours and its task's run started 10 s in → the task's
+              run stops at the parent's deadline"
+      (is (= {:time-limit-ms (- (:deadline-ms long-parent-limit) child-start-ms)
+              :deadline-ms   (:deadline-ms long-parent-limit)}
+             (:run-time-limit (time-limit/with-run-time-limit task-wf task-opts child-start-ms)))))))
 
 (deftest ^{:stratum 1} test-a-child-launched-after-the-deadline-is-refused
   (with-redefs [clock/now-ms (constantly (:deadline-ms parent-limit))

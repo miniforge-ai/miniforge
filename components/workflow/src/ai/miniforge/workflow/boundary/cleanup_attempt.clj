@@ -10,9 +10,9 @@
 
 (defn ^{:stratum 0} attempt! [operation report-failure]
   (try+ (operation)
-    (catch Object _
-      (let [throwable (:throwable &throw-context)]
-        (when-let [fatal (cleanup/fatal-cause throwable)] (cleanup/propagate! fatal))
-        (report-failure throwable)))))
+        (catch Object _
+          (let [throwable (:throwable &throw-context)]
+            (when-let [fatal (cleanup/fatal-cause throwable)] (cleanup/propagate! fatal))
+            (report-failure throwable)))))
 
 (comment ::cleanup-observer-boundary)

@@ -21,19 +21,30 @@
    The gateway runs in its own sidecar under babashka, with only the files
    `program-files` lists on its classpath. The OCI executor copies them
    from its own classpath into the sidecar. Every namespace the program
-   loads is therefore either listed here or bundled in babashka.")
+   loads is therefore either listed here or bundled in babashka."
+  (:require
+   [ai.miniforge.model-gateway.limits :as limits]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} program-files
   "Classpath paths of the gateway program's files: its sources, the shared
    message loader they use, and its message catalogs."
-  ["ai/miniforge/model_gateway/messages.clj"
+  ["ai/miniforge/model_gateway/limits.clj"
+   "ai/miniforge/model_gateway/main.clj"
+   "ai/miniforge/model_gateway/messages.clj"
    "ai/miniforge/model_gateway/redact.clj"
    "ai/miniforge/model_gateway/request.clj"
    "ai/miniforge/model_gateway/response.clj"
    "ai/miniforge/model_gateway/sse.clj"
    "ai/miniforge/model_gateway/http/relay.clj"
+   "ai/miniforge/model_gateway/http/server.clj"
    "ai/miniforge/messages/interface.clj"
    "ai/miniforge/messages/core.clj"
-   "config/model-gateway/messages/en-US.edn"])
+   "config/model-gateway/messages/en-US.edn"
+   "config/model-gateway/messages/system.edn"])
+
+(def ^{:stratum 0} max-drain-ms
+  "The longest `:drain-ms` the gateway takes (`limits/max-drain-ms`), so
+   the host refuses a declaration past it before it builds anything."
+  limits/max-drain-ms)

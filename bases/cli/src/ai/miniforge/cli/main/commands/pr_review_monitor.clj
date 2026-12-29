@@ -68,15 +68,15 @@
 
       :else
       (let [r (pr-lifecycle/with-pr-worktree
-               base-repo number sha
-               (fn [{:keys [worktree-path]}]
-                 (pr-review/run-pr-review!
-                  worktree-path
-                  (assoc review-opts
-                         :base-ref  base-ref
-                         :post?     true
-                         :pr-number number
-                         :commit-id sha))))]
+                base-repo number sha
+                (fn [{:keys [worktree-path]}]
+                  (pr-review/run-pr-review!
+                   worktree-path
+                   (assoc review-opts
+                          :base-ref  base-ref
+                          :post?     true
+                          :pr-number number
+                          :commit-id sha))))]
         (when-not (dag/ok? r)
           (display/print-error
            (messages/t :pr/review-monitor-pr-failed

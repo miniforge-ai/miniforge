@@ -28,7 +28,7 @@
    [ai.miniforge.workflow.dag-combined-output :as combined]
    [ai.miniforge.workflow.dag-one-task :as one-task]
    [ai.miniforge.workflow.execution-dag :as execution-dag]
-   [ai.miniforge.workflow.merge-parent-fixtures :refer [run-git! commit-file!]]
+   [ai.miniforge.workflow.merge-parent-fixtures :refer [run-git! commit-file! define-hook!]]
    [ai.miniforge.workflow.phase-test-support :as phase-test-support]
    [babashka.fs :as fs]
    [clojure.string :as str]
@@ -46,7 +46,8 @@
 
 (def ^{:stratum 0} upcasing-textconv
   "A text conversion that upper-cases what it reads. A patch made through it
-   carries different bytes from the commits, so landing must not use it."
+   carries different bytes from the commits, so the landing refuses a
+   repository config that names it."
   "tr a-z A-Z <")
 
 (def ^{:stratum 0} workflow
@@ -155,7 +156,7 @@
     (testing "a caller that does not land the output gets none, and no merge runs"
       (is (= {:success? true}
              (combined/with-combined-output {:success? true} {:pre-completed-ids #{:a}}
-                                            tasks #{:a :b :c}))))))
+               tasks #{:a :b :c}))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -236,16 +237,32 @@
       (is (= ["vendor/lib"] (get-in landed [:anomaly/data :combined/submodules])))
       (is (nil? (repo-file "src/c.txt"))))))
 
-(deftest ^{:stratum 2} a-configured-text-conversion-does-not-change-what-lands-test
-  (testing "with a textconv driver on the changed files, the checkout gets the committed bytes"
+(deftest ^{:stratum 2} test-a-text-conversion-the-repository-s-config-names-stops-the-landing
+  (testing "given a textconv driver in the repository's config → the landing's diff does not run and nothing lands"
     (commit-file! *repo* ".gitattributes" "*.txt diff=upper\n" "attributes")
-    (run-git! *repo* "config" "diff.upper.textconv" upcasing-textconv)
     (task-branch! "task-c" "main" {"old.txt" "old\nmore\n" "src/new.txt" "new\n"})
     (let [output (combined/combine! (run-context {:c "task-c"}) {:c {:task/id :c}} #{:c})
+          _      (run-git! *repo* "config" "diff.upper.textconv" upcasing-textconv)
           landed (combined/land! *repo* output)]
-      (is (= ["old.txt" "src/new.txt"] (:combined/files landed)))
-      (is (= "old\nmore\n" (repo-file "old.txt")) "a changed file")
-      (is (= "new\n" (repo-file "src/new.txt")) "an added file"))))
+      (is (= :fault (:anomaly/type landed)))
+      (is (str/includes? (:anomaly/message landed) "diff.upper.textconv"))
+      (is (= "old\n" (repo-file "old.txt")) "a changed file")
+      (is (nil? (repo-file "src/new.txt")) "an added file"))))
+
+(deftest ^{:stratum 2} test-a-clean-filter-the-repository-s-config-names-stops-the-landing-before-its-probes
+  (testing "given a clean filter in the repository's config and a tracked file git must re-read → the
+            landing is refused naming the filter, the filter never runs, and nothing lands"
+    (commit-file! *repo* ".gitattributes" "*.txt filter=mark\n" "attributes")
+    (task-branch! "task-c" "main" {"src/c.txt" "c\n"})
+    (let [output (combined/combine! (run-context {:c "task-c"}) {:c {:task/id :c}} #{:c})
+          ran    (fs/file *repo* ".git" "filter-ran")]
+      (run-git! *repo* "config" "filter.mark.clean" (str "touch '" ran "'; cat"))
+      (fs/set-last-modified-time (fs/file *repo* "old.txt") (java.time.Instant/now))
+      (let [landed (combined/land! *repo* output)]
+        (is (= :fault (:anomaly/type landed)))
+        (is (str/includes? (:anomaly/message landed) "filter.mark.clean"))
+        (is (not (fs/exists? ran)) "the filter did not run")
+        (is (nil? (repo-file "src/c.txt")))))))
 
 (deftest ^{:stratum 2} a-configured-whitespace-rule-does-not-change-what-lands-test
   (doseq [[rule path] [["fix" "src/b.txt"] ["error" "src/c.txt"]]]
@@ -267,6 +284,19 @@
       (run-git! *repo* "config" "core.fsmonitor" (str program))
       (is (= {:combined/files ["src/c.txt"] :combined/one-task? true} (combined/land! *repo* output)))
       (is (not (fs/exists? started))))))
+
+(deftest ^{:stratum 2} test-one-leaf-does-not-land-when-the-config-defines-a-hook
+  (testing "given one leaf and a hook the checkout's config defines → the landing's diff does not run, nothing lands, and the hook does not run"
+    (task-branch! "task-c" "main" {"src/c.txt" "c\n"})
+    (let [marker (str (fs/file *repo* ".git" "hook-ran"))
+          output (combined/combine! (run-context {:c "task-c"}) {:c {:task/id :c}} #{:c})
+          _      (define-hook! *repo* marker)
+          landed (combined/land! *repo* output)]
+      (is (= :ready (:combined/status output)))
+      (is (= :fault (:anomaly/type landed)))
+      (is (str/includes? (:anomaly/message landed) "hook.mark.command"))
+      (is (nil? (repo-file "src/c.txt")))
+      (is (not (fs/exists? marker))))))
 
 (deftest ^{:stratum 2} leaves-run-without-a-worktree-have-nothing-to-merge-test
   (testing "a leaf that ran in this attempt with no branch is left out of the merge"
@@ -301,6 +331,22 @@
              (response/last-anomaly (:execution/response-chain result))))
       (is (= 7 (get-in result [:execution/metrics :tokens])))
       (is (some #{{:artifact/id :task-artifact}} (:execution/artifacts result))))))
+
+(deftest ^{:stratum 2} test-apply-dag-success-fails-when-the-config-defines-a-hook
+  (testing "given two leaves and a hook the repository's config defines → the run fails with dag-combined-output-failed, the checkout gets none of the work, and the hook does not run"
+    (task-branch! "task-b" "main" {"src/b.txt" "b\n"})
+    (task-branch! "task-c" "main" {"src/c.txt" "c\n"})
+    (let [marker (str (fs/file *repo* ".git" "hook-ran"))
+          _      (define-hook! *repo* marker)
+          output (combined/combine! (run-context {:b "task-b" :c "task-c"})
+                                    {:b {:task/id :b} :c {:task/id :c}} #{:b :c})
+          result (succeed-dag {:combined-output output})
+          error  (first (filter #(= :dag-combined-output-failed (:type %))
+                                (:execution/errors result)))]
+      (is (= :failed (:execution/status result)))
+      (is (= :config-hooks (get-in error [:anomaly :merge/reason])))
+      (is (= [nil nil] [(repo-file "src/b.txt") (repo-file "src/c.txt")]))
+      (is (not (fs/exists? marker))))))
 
 (deftest ^{:stratum 2} apply-dag-success-warns-when-the-output-is-unavailable-test
   (testing "a run whose checkout lacks a resumed task's work cannot complete clean"
@@ -406,6 +452,21 @@
     (task-branch! "task-c" "main" {"src/c.txt" "c\n"})
     (run-git! *repo* "config" "core.fileMode" "false")
     (.setExecutable (fs/file *repo* "README.md") true)
+    (let [output (combined/combine! (run-context {:c "task-c"}) {:c {:task/id :c}} #{:c})]
+      (is (= {:combined/files ["src/c.txt"]} (combined/land! *repo* output))))))
+
+(deftest ^{:stratum 2} a-checkout-with-an-edit-that-keeps-its-stat-is-not-marked-test
+  (testing "given core.trustctime=false and an edit that keeps README.md's size and
+            modification time, which that config hides from status → the work lands, unmarked"
+    (task-branch! "task-c" "main" {"src/c.txt" "c\n"})
+    (run-git! *repo* "config" "core.trustctime" "false")
+    (let [f     (fs/file *repo* "README.md")
+          mtime (- (System/currentTimeMillis) 100000)]
+      (.setLastModified f mtime)
+      (run-git! *repo* "update-index" "-q" "--refresh")
+      (Thread/sleep (- 1001 (mod (System/currentTimeMillis) 1000)))
+      (spit f "INITIAL\n")
+      (.setLastModified f mtime))
     (let [output (combined/combine! (run-context {:c "task-c"}) {:c {:task/id :c}} #{:c})]
       (is (= {:combined/files ["src/c.txt"]} (combined/land! *repo* output))))))
 

@@ -79,7 +79,7 @@
   "A runtime envelope with no denial or unfulfilled obligations."
   [:and schema/DecisionEnvelope
    [:fn #(= :allow (:envelope/decision %)
-             (derive-decision (:envelope/reasons %) (:envelope/obligations %)))]])
+            (derive-decision (:envelope/reasons %) (:envelope/obligations %)))]])
 
 ;; Factory
 (defn ^{:stratum 2} envelope

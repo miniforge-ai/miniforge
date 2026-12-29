@@ -21,7 +21,7 @@
 
 (deftest ^{:stratum 1} bare-relative-history-filenames-are-supported
   (let [temporary (fs/create-temp-file {:dir "."
-                                       :prefix "mf-history-relative-"})
+                                        :prefix "mf-history-relative-"})
         filename (fs/path (fs/file-name temporary))]
     (try
       (fs/delete temporary)

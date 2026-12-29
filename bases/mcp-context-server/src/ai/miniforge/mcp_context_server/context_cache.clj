@@ -28,7 +28,8 @@
    estimation, line slicing, glob matching, grep over one file), `state`
    (the cache atom, roots, recording and flushing misses, reads and
    answers, saving the cache file), `read-write` (read-through, loading
-   the cache, write paths), `protected` (the paths no write may change) and
+   the cache, write paths), `protected` (the paths no write may change),
+   `git-dirs` (where a write lands and where git keeps the metadata) and
    `search` (grep and glob with shell fallbacks). The aliases in Layer 0 keep the moved definitions' names
    here for callers."
   (:require [ai.miniforge.mcp-context-server.context-cache.protected :as protected]
@@ -129,16 +130,16 @@
    or a no-matches message when there are none."
   [{:keys [matches total]}]
   (text-response
-    (cond
-      (empty? matches)
-      (msg/t :context/no-grep-matches)
+   (cond
+     (empty? matches)
+     (msg/t :context/no-grep-matches)
 
-      (< (count matches) total)
-      (str (text/format-grep-results matches) "\n"
-           (msg/t :context/grep-matches-capped {:shown (count matches) :total total}))
+     (< (count matches) total)
+     (str (text/format-grep-results matches) "\n"
+          (msg/t :context/grep-matches-capped {:shown (count matches) :total total}))
 
-      :else
-      (text/format-grep-results matches))))
+     :else
+     (text/format-grep-results matches))))
 
 ;; `handle-submit` (the artifact.edn metadata channel) removed: the artifact is
 ;; the worktree/container diff (promotion); the curator derives the summary.
@@ -162,9 +163,9 @@
   [params]
   (let [matches (search/glob-with-union (get params "pattern"))]
     (text-response
-      (if (seq matches)
-        (str/join "\n" matches)
-        (msg/t :context/no-glob-matches)))))
+     (if (seq matches)
+       (str/join "\n" matches)
+       (msg/t :context/no-glob-matches)))))
 
 (defn- ^{:stratum 1} with-write-target
   "Call `f` with the file `path` names in the worktree (write-root) and return
@@ -246,6 +247,6 @@
   "Handler for context_grep MCP tool."
   [params]
   (grep-response
-    (search/grep-with-union (get params "pattern")
-                            (get params "path")
-                            (get params "glob"))))
+   (search/grep-with-union (get params "pattern")
+                           (get params "path")
+                           (get params "glob"))))

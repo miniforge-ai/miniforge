@@ -17,92 +17,42 @@
 ;; limitations under the License.
 (ns ai.miniforge.pipeline-runner.scheduler
   "One scheduling step: run the next ready stage with its collected inputs,
-   wire in the children its result says it spawned, and record the result
-   in the run atom."
-  (:require [ai.miniforge.dag-executor.interface :as dag]
-            [ai.miniforge.pipeline-runner.connector-stage :refer [cursor-entry]]
-            [ai.miniforge.pipeline-runner.publication :refer [rejected-upstream]]
-            [ai.miniforge.pipeline-runner.spawn :refer [inject-spawned-stages!]]
+   and take its result into the run's progress, once its journal has it."
+  (:require [ai.miniforge.anomaly.interface :as anomaly]
+            [ai.miniforge.dag-executor.interface :as dag]
+            [ai.miniforge.pipeline-runner.journal :as journal]
+            [ai.miniforge.pipeline-runner.progress :as progress]
             [ai.miniforge.pipeline-runner.stage-exec :refer [execute-stage]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn ^{:stratum 0} skip-remaining-tasks!
-  "Skip all still-pending tasks. Called when any stage fails to halt execution."
-  [run-atom]
-  (doseq [[task-id task] (:run/tasks @run-atom)
-          :when (= :pending (:task/status task))]
-    (dag/transition-task! run-atom task-id :skipped nil)))
-
-(defn- ^{:stratum 0} collect-inputs
-  "What the stages upstream of `stage-def` produced: the :records, in the
-   order the stage lists those stages, and the same records by stage name
-   under :datasets; and the records that their rules rejected. Stages
-   spawned by different parents may share a name, and then share a dataset."
-  [stage-def stage-map stage-outputs stage-runs]
-  (let [produced (for [dep-id (distinct (:stage/dependencies stage-def))
-                       :let   [records (get stage-outputs dep-id)]
-                       :when  records]
-                   [(get-in stage-map [dep-id :stage/name]) records])]
-    {:datasets           (reduce (fn [datasets [stage-name records]]
-                                   (update datasets stage-name (fnil into []) records))
-                                 {}
-                                 produced)
-     :records            (into [] (mapcat second) produced)
-     :quality/rejections (rejected-upstream stage-map stage-runs (:stage/id stage-def))}))
-
-(defn- ^{:stratum 0} naming-publishers
-  "`context` with the names of the publish stages in `stage-map`, when
-   records have ids: a spawned publish stage needs a name of its own then."
-  [context stage-map]
-  (let [publishers (filter (comp #{:publish} :stage/family) (vals stage-map))]
-    (cond-> context
-      (:pipeline/record-id context) (assoc :pipeline/publish-names (into #{} (map :stage/name) publishers)))))
+(defn- ^{:stratum 0} run-attempt!
+  "Run stage `stage-id`, whose journal has `attempt` as started, and return
+   `progress` after it; see `progress/advance!`. With :halted, an anomaly,
+   the journal could not say how the stage ended."
+  [run-atom progress connectors context stage-id attempt]
+  (let [stage-def (get-in progress [:stages stage-id])
+        _         (progress/start-task! run-atom stage-id)
+        inputs    (progress/inputs progress context stage-def)
+        result    (execute-stage stage-def connectors (progress/naming-stages progress context) inputs)
+        recorded  (journal/record! context attempt result)
+        advanced  (progress/advance! run-atom progress stage-id (:result recorded))]
+    (cond-> advanced
+      (:anomaly recorded) (assoc :halted (:anomaly recorded)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} apply-stage-result!
-  "Update run-atom based on stage result. A stage that did not complete
-   (failed or cancelled) fails its task and skips the remaining tasks."
-  [run-atom stage-id result]
-  (if (= :completed (:status result))
-    (dag/mark-completed! run-atom stage-id nil)
-    (do
-      (dag/mark-failed! run-atom stage-id {:reason (:error-message result)} nil)
-      (skip-remaining-tasks! run-atom))))
-
-;------------------------------------------------------------------------------ Layer 2
-
-(defn ^{:stratum 2} step-pipeline
-  "Execute the next ready stage. Returns [stage-outputs stage-runs cursors stage-map].
-   Its stage run lists the stages it waited for under :stage/dependencies,
-   children spawned during the run included.
-   The children a stage's result lists under :stage/spawns are injected into
-   the run-atom and stage-map before the parent is marked complete."
-  [run-atom stage-map connectors context stage-outputs stage-runs cursors]
+(defn ^{:stratum 1} step!
+  "Execute the next ready stage and return `progress` after it. With
+   :halted, an anomaly, the run's journal could not say that the stage
+   starts, so it did not, or how it ended. Nothing may run after that."
+  [run-atom progress connectors context]
   (let [stage-id  (first (dag/ready-tasks @run-atom))
-        stage-def (get stage-map stage-id)
-        _         (dag/transition-task! run-atom stage-id :ready nil)
-        _         (dag/transition-task! run-atom stage-id :running nil)
-        inputs    (collect-inputs stage-def stage-map stage-outputs stage-runs)
-        result    (execute-stage stage-def connectors (naming-publishers context stage-map) inputs)
-        waited-on (vec (:stage/dependencies stage-def))
-
-        ;; Inject the children the stage decided on before marking parent
-        ;; terminal so they depend on parent-id and become ready once parent
-        ;; completes.
-        children       (:stage/spawns result)
-        new-stage-map  (if (seq children)
-                         (inject-spawned-stages! run-atom stage-map children stage-id)
-                         stage-map)
-        _              (apply-stage-result! run-atom stage-id result)]
-    [(if (:records result) (assoc stage-outputs stage-id (:records result)) stage-outputs)
-     (conj stage-runs (-> (dissoc result :records :cursor)
-                          (assoc :stage/dependencies waited-on)))
-     (if (:cursor result)
-       (assoc cursors stage-id (cursor-entry stage-def (:schema-name result) (:cursor result)))
-       cursors)
-     new-stage-map]))
+        stage-def (get-in progress [:stages stage-id])
+        attempt   (journal/start! (:pipeline-run/owned context) connectors stage-def)]
+    (if (anomaly/anomaly? attempt)
+      (assoc progress :halted attempt)
+      (run-attempt! run-atom progress connectors context stage-id attempt))))
 
 (comment
-  (collect-inputs {:stage/dependencies []} {} {} []))
+  (dag/ready-tasks {:run/tasks {}}))

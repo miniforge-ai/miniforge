@@ -39,7 +39,7 @@
 
 ;------------------------------------------------------------------------------ Regression-floor constants
 (def ^{:stratum 0} ^:private min-total-budget-ms
-  "Floor for the reviewer's :max-total-ms, which bounds a whole review.
+  "Floor for the reviewer's :max-total-ms, which bounds one review pass.
    Below this, long but legitimate reviews are killed mid-turn: one
    turn at the 32,000-token output cap takes about 540s, and a review
    that reaches the cap needs a second turn."
@@ -249,6 +249,23 @@
           :tokens 1}
          extra))
 
+(defn- ^{:stratum 0} counting-readonly-session
+  "A stand-in for `with-readonly-session` that counts the sessions opened
+   and runs each body with no session files."
+  [sessions]
+  (fn [_context body-fn]
+    (swap! sessions inc)
+    {:llm-result (body-fn {})}))
+
+(defn- ^{:stratum 0} answering-readonly-session
+  "A stand-in for `with-readonly-session`: each session it opens returns
+   the next map of `channels`, its §7.7.2 answer keys, with the body's
+   result as `:llm-result`."
+  [channels]
+  (let [remaining (atom channels)]
+    (fn [_context body-fn]
+      (assoc (ffirst (swap-vals! remaining rest)) :llm-result (body-fn {})))))
+
 (deftest ^{:stratum 0} test-reviewer-rejects-degraded-implement-handoff
   (testing "default reviewer rejects curated artifacts marked as degraded handoffs"
     (let [reviewer (reviewer/create-reviewer {:llm-backend nil})
@@ -383,6 +400,28 @@
              (:review/summary result))))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} scripted-chat
+  "A stand-in for `llm/chat` that records each call's options in `calls`
+   and answers each call with the next of `outputs`."
+  [calls outputs]
+  (let [remaining (atom outputs)]
+    (fn [_client _prompt opts]
+      (swap! calls conj opts)
+      (mock-llm-response (ffirst (swap-vals! remaining rest))))))
+
+(defn- ^{:stratum 1} invoke-reviewer-with-session-answers
+  "The result of a gate-less reviewer on `sample-artifact` whose LLM calls
+   go to `chat` and whose read-only sessions record `channels` in order,
+   one per session."
+  [chat channels]
+  (with-redefs [model/resolve-llm-client-for-role (fn [_role client] client)
+                artifact-session/with-readonly-session (answering-readonly-session channels)
+                llm/chat chat
+                llm/success? :success?
+                llm/get-content :content]
+    (core/invoke (reviewer/create-reviewer {:llm-backend ::mock-backend :gates []})
+                 {} sample-artifact)))
 
 (defn- ^{:stratum 1} approval-listing-a-blocker
   "The LLM's reply giving `decision` beside one :blocking issue on `file`."
@@ -669,7 +708,7 @@
     (with-redefs [model/resolve-llm-client-for-role (fn [_role client] client)
                   llm/chat (fn [_client _prompt _opts]
                              (mock-llm-response
-                               "```clojure
+                              "```clojure
 {:review/decision :approved
  :review/issues []
  :review/summary \"LGTM\"}
@@ -678,16 +717,16 @@
                   llm/get-content :content]
       (let [[logger entries] (log/collecting-logger {:min-level :trace})
             failing-gate (loop/custom-gate
-                           :always-fails
-                           :policy
-                           (fn [_artifact _ctx]
-                             (loop/fail-result :always-fails :policy
-                                               [(loop/make-error :failed
-                                                                 "deterministic gate")])))
+                          :always-fails
+                          :policy
+                          (fn [_artifact _ctx]
+                            (loop/fail-result :always-fails :policy
+                                              [(loop/make-error :failed
+                                                                "deterministic gate")])))
             reviewer (reviewer/create-reviewer
-                       {:llm-backend ::mock-backend
-                        :gates [failing-gate]
-                        :logger logger})
+                      {:llm-backend ::mock-backend
+                       :gates [failing-gate]
+                       :logger logger})
             result (core/invoke reviewer {} sample-artifact)
             complete-entry (some #(when (= :reviewer/review-complete (:log/event %)) %)
                                  @entries)
@@ -714,7 +753,7 @@
     (with-redefs [model/resolve-llm-client-for-role (fn [_role client] client)
                   llm/chat (fn [_client _prompt _opts]
                              (mock-llm-response
-                               "```clojure
+                              "```clojure
 {:review/decision :approved
  :review/issues []
  :review/summary \"LGTM\"}
@@ -723,9 +762,9 @@
                   llm/get-content :content]
       (let [[logger entries] (log/collecting-logger {:min-level :trace})
             reviewer (reviewer/create-reviewer
-                       {:llm-backend ::mock-backend
-                        :gates []
-                        :logger logger})
+                      {:llm-backend ::mock-backend
+                       :gates []
+                       :logger logger})
             _result (core/invoke reviewer {} sample-artifact)
             complete-entry (some #(when (= :reviewer/review-complete (:log/event %)) %)
                                  @entries)
@@ -781,8 +820,8 @@
 (deftest ^{:stratum 1} test-reviewer-with-gate-exception
   (testing "Review handles gate exceptions gracefully"
     (let [error-gate (loop/custom-gate :error-gate :test
-                                        (fn [_artifact _context]
-                                          (throw (Exception. "Gate crashed"))))
+                                       (fn [_artifact _context]
+                                         (throw (Exception. "Gate crashed"))))
           reviewer (reviewer/create-reviewer {:gates [error-gate]})
           result (core/invoke reviewer {} sample-artifact)]
 
@@ -1050,13 +1089,61 @@
                                   {} (assoc (review-input (code-artifact 1 5000))
                                             :task/behavior-addendum addendum))]
           (is (< 1 @sessions) "the review was split")
-          (is (= 1 @calls) "split 1's call; the retry would run outside a session")
+          (is (= 1 @calls) "split 1's call; a refused session gets no retry")
           (is (= :error (:status result)))
           (is (str/includes? (str (get-in result [:error :message])) "refused: no session files"))
           (is (true? (get-in result [:metrics :usage-unavailable?])) "split 1's unreported usage is kept")
           (is (true? (get-in result [:metrics :cost-unavailable?])) "split 1's unreported cost is kept"))))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-enumeration-retry-runs-in-its-own-read-only-session
+  (testing "given a rejection that names no blocking finding → the retry runs in
+            a read-only session with the reviewer's tools, on its own clock"
+    (let [sessions (atom 0)
+          calls (atom [])
+          outputs [(pr-str {:review/decision :rejected :review/summary "no" :review/issues []})
+                   (pr-str {:review/decision :approved :review/summary "ok" :review/issues []})]]
+      (with-redefs [model/resolve-llm-client-for-role (fn [_role client] client)
+                    artifact-session/with-readonly-session (counting-readonly-session sessions)
+                    llm/chat (scripted-chat calls outputs)
+                    llm/success? :success?
+                    llm/get-content :content]
+        (let [result (core/invoke (reviewer/create-reviewer {:llm-backend ::mock-backend
+                                                             :gates []})
+                                  {} sample-artifact)
+              [review-opts retry-opts] @calls]
+          (is (= 2 @sessions) "the review and its retry each open a session")
+          (is (= 2 (count @calls)))
+          (is (= @#'r-session/reviewer-disallowed-tools (:disallowed-tools retry-opts)))
+          (is (not (identical? (:progress-monitor review-opts) (:progress-monitor retry-opts)))
+              "the retry does not get only what is left of the review's time")
+          (is (>= (:max-total-ms @(:progress-monitor retry-opts)) min-total-budget-ms)
+              "the retry gets the reviewer's whole time budget")
+          (is (= :approved (get-in result [:output :review/decision]))))))))
+
+(deftest ^{:stratum 2} test-enumeration-retry-answers-join-the-review-answers
+  (let [review-answer {:peg-id "p" :answer "no" :timestamp "t1"}
+        retry-answer  {:peg-id "p" :answer "yes" :timestamp "t2"}
+        rejection     (pr-str {:review/decision :rejected :review/summary "no" :review/issues []})
+        approval      (pr-str {:review/decision :approved :review/summary "ok" :review/issues []})
+        review-record {:codex-answers [review-answer] :codex-answer-log :recorded}]
+    (testing "given a review and its retry that each record an answer → both
+              answers, the review's first"
+      (let [retry-record {:codex-answers [retry-answer] :codex-answer-log :recorded}
+            chat         (scripted-chat (atom []) [rejection approval])
+            result       (invoke-reviewer-with-session-answers chat [review-record retry-record])]
+        (is (= [review-answer retry-answer] (:codex-answers result)))
+        (is (= :recorded (:codex-answer-log result)))))
+    (testing "given an unreadable review whose retry lists no blocker and tears
+              its answer log → the torn log is kept"
+      (let [retry-record {:codex-answers nil :codex-answer-log :unreadable}
+            chat         (scripted-chat (atom []) ["not valid edn" rejection])
+            result       (invoke-reviewer-with-session-answers chat [review-record retry-record])]
+        (is (= :error (:status result)) "the retry lists no blocker, so there is no review")
+        (is (= [review-answer] (:codex-answers result)))
+        (is (= :unreadable (:codex-answer-log result))
+            "the retry's lost answers must not read as a complete record")))))
 
 (deftest ^{:stratum 2} test-reviewer-judges-dag-task-writes-outside-planned-files
   (testing "given a DAG task that writes a file its plan did not name → a blocking

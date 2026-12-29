@@ -469,21 +469,27 @@
             should not silently fall through to a default branch on the
             multi-parent path. (Stage 2 will replace this anomaly path
             with the resolution sub-workflow.)"
-    (let [task-def (make-task-def id-c "C" [id-a id-b])
-          ctx (registry-context {id-a {:branch "task-a-not-in-test-repo"}
-                                 id-b {:branch "task-b-not-in-test-repo"}}
-                                "main")
-          opts (dag-orch/task-sub-opts ctx task-def)]
-      (is (not (contains? opts :branch))
-          "merge anomaly must not produce a branch — sub-workflow would otherwise
-           fork off a stale value")
-      (is (some? (:dag/merge-anomaly opts))
-          "the anomaly is surfaced for the caller (run-mini-workflow) to
-           short-circuit on")
-      (is (= :anomalies/dag-multi-parent-branch-unresolvable
-             (get-in opts [:dag/merge-anomaly :anomaly/category]))
-          "branch-unresolvable is the right category — branches don't exist in
-           the test repo, so rev-parse fails before any merge is attempted"))))
+    (let [root (isolation/temp-root!)
+          task-def (make-task-def id-c "C" [id-a id-b])
+          ctx (assoc (registry-context {id-a {:branch "task-a-not-in-test-repo"}
+                                        id-b {:branch "task-b-not-in-test-repo"}}
+                                       "main")
+                     :execution/repo-path root)]
+      (try
+        (isolation/init-host-repo! root)
+        (let [opts (dag-orch/task-sub-opts ctx task-def)]
+          (is (not (contains? opts :branch))
+              "merge anomaly must not produce a branch — sub-workflow would otherwise
+               fork off a stale value")
+          (is (some? (:dag/merge-anomaly opts))
+              "the anomaly is surfaced for the caller (run-mini-workflow) to
+               short-circuit on")
+          (is (= :anomalies/dag-multi-parent-branch-unresolvable
+                 (get-in opts [:dag/merge-anomaly :anomaly/category]))
+              "branch-unresolvable is the right category — branches don't exist in
+               the test repo, so rev-parse fails before any merge is attempted"))
+        (finally
+          (isolation/delete-tree! root))))))
 
 (deftest ^{:stratum 1} task-sub-opts-multi-dep-rejects-invalid-branch-name-test
   (testing "Multi-parent task: a parent whose registered branch starts with '-'
@@ -659,7 +665,7 @@
     (let [deps           [id-a id-b]
           task-def       (make-task-def id-c "Downstream task" deps)
           release-result {:result {:output {:workflow/pr-info {:pr-number 42
-                                                                :branch "task-c"}}}}
+                                                               :branch "task-c"}}}}
           result         {:execution/phase-results {:release release-result}}
           pr-info        (dag-orch/extract-pr-info-from-result result task-def)]
       (is (= deps (:deps pr-info))

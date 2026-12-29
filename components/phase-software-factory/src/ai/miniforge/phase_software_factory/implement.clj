@@ -22,8 +22,10 @@
    Agent: :implementer
   Default gates: :implement :gates in config/phase/defaults.edn"
   (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.phase.interface :as phase]
    [ai.miniforge.phase.interface.gate :as phase-gate]
+   [ai.miniforge.phase-software-factory.capsule-checkout :as capsule-checkout]
    [ai.miniforge.phase-software-factory.messages :as messages]
    [ai.miniforge.phase-software-factory.phase-config :as phase-config]
    [ai.miniforge.phase-software-factory.codex-pin :as codex-pin]
@@ -64,9 +66,29 @@
         verify-failure (get-in ctx [:execution/phase-results :verify])
         worktree-path (impl-context/resolve-worktree-path ctx)
         files-in-scope (impl-context/resolve-files-in-scope input)
-        ;; Read on every round: a retry and a redirect from verify or review
-        ;; get the files as the previous round left them.
-        pack-ctx (impl-context/build-context-pack worktree-path files-in-scope)
+        governed? (some? (capsule-checkout/capsule-target ctx worktree-path))
+        ;; Decided and built on every round: a retry, and a redirect from
+        ;; verify or review, get the checkout as the previous round left it.
+        eligible (impl-context/context-source ctx worktree-path)
+        ;; A governed run's pack is read from the commit's blobs.
+        built (when (= :worktree eligible)
+                (impl-context/build-context-pack worktree-path files-in-scope (when governed? {:source :commit})))
+        pack (when-not (anomaly/anomaly? built) built)
+        ;; A governed run's pack is used only when its files' bytes in the
+        ;; capsule are the blobs it was read from, and both checkouts are
+        ;; still at the commit the scanned tree is of.
+        differences (when (and governed? pack) (impl-context/pack-differences ctx worktree-path pack))
+        pack-ctx (when (and pack (or (not governed?)
+                                     (and (= [] differences)
+                                          (impl-context/pack-at-capsule-commit? ctx worktree-path pack))))
+                   pack)
+        ;; A governed run reads its files from the capsule either way; with
+        ;; no pack it has no repository map.
+        context-source (if (and governed? (nil? pack-ctx)) :capsule eligible)
+        context-cause (when (and governed? (nil? pack-ctx)) (impl-context/no-pack-cause eligible built differences))
+        ;; A local run with no pack reads its files from disk, so why it has
+        ;; none is said only by this anomaly.
+        context-unbuilt (when (and (not governed?) (anomaly/anomaly? built)) built)
         existing-files (vec (impl-context/resolve-existing-files ctx pack-ctx worktree-path files-in-scope))
         ;; Thesium Codex blackboard pin (SPEC §7.4): pinned FIRST so the
         ;; worries render before the content they apply to.
@@ -75,7 +97,7 @@
                          (into [pin] existing-files)
                          existing-files)
         behavior-addendum (phase/load-guidance-addendum
-                            :implement {:task {:task/intent (:intent input)}})
+                           :implement {:task {:task/intent (:intent input)}})
         review-feedback (impl-context/resolve-review-feedback ctx)
         phase-handoff (impl-context/resolve-phase-handoff ctx)
         ;; A prior implement attempt DENIED by gates: its structured gate
@@ -87,18 +109,18 @@
         earlier-gate-failures (impl-context/earlier-gate-failures ctx gate-failures)
         gate-warnings (impl-context/prior-gate-warnings ctx)
         {:keys [formatted manifest]} (kb-helpers/inject-with-manifest
-                                       (:knowledge-store ctx) :implementer (get input :tags []))
+                                      (:knowledge-store ctx) :implementer (get input :tags []))
         base-task (impl-context/assoc-optional-task-fields
-                    {:task/id (random-uuid)
-                     :task/type :implement
-                     :task/description (:description input)
-                     :task/title (:title input)
-                     :task/intent (:intent input)
-                     :task/constraints (:constraints input)
-                     :task/plan plan-result
-                     :task/existing-files existing-files
-                     :task/behavior-addendum behavior-addendum}
-                    pack-ctx formatted)
+                   {:task/id (random-uuid)
+                    :task/type :implement
+                    :task/description (:description input)
+                    :task/title (:title input)
+                    :task/intent (:intent input)
+                    :task/constraints (:constraints input)
+                    :task/plan plan-result
+                    :task/existing-files existing-files
+                    :task/behavior-addendum behavior-addendum}
+                   pack-ctx formatted)
         ;; 1-based; above 1 only on a retry (see with-prior-retry-state).
         iteration (get-in ctx [:phase :iterations] 1)
         last-error (get-in ctx [:phase :last-error])
@@ -134,7 +156,11 @@
                        :instruction    (messages/t :implement/retry-instruction)}))]
     {:task task
      :rules-manifest manifest
-     :codex-outcome codex-outcome}))
+     :codex-outcome codex-outcome
+     :context-source context-source
+     :context-cause context-cause
+     :context-differences differences
+     :context-unbuilt context-unbuilt}))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -207,17 +233,17 @@
                        ;; normal status determination so the phase retries on
                        ;; the next iteration rather than terminating.
                        stalled? (phase/determine-phase-status
-                                  effective-status iterations max-iterations)
+                                 effective-status iterations max-iterations)
                        ;; Cut turn — retriable, as a stall is. Gates run on
                        ;; error results too, and a gate that denies the cut
                        ;; turn's partial work must not end the phase: that
                        ;; work was never curated or promoted.
                        turn-cut? (phase/determine-phase-status
-                                   effective-status iterations max-iterations)
+                                  effective-status iterations max-iterations)
                        ;; Network drop or backend timeout: uncurated and retried, as a cut turn.
                        (and (or network-dropped? backend-timeout?) (not rate-limited?))
                        (phase/determine-phase-status
-                         effective-status iterations max-iterations)
+                        effective-status iterations max-iterations)
                        gate-failed? :failed
                        invalid-already-implemented? :failed
                        (= :already-implemented agent-status) :already-implemented
@@ -226,10 +252,10 @@
                        ;; Curator said no files — terminal, no retry.
                        curator-empty-diff? :failed
                        :else (phase/determine-phase-status
-                               effective-status iterations max-iterations))
+                              effective-status iterations max-iterations))
         metrics (implement-result/ensure-valid-metrics
-                  (get result :metrics {:tokens 0 :duration-ms duration-ms})
-                  logger)
+                 (get result :metrics {:tokens 0 :duration-ms duration-ms})
+                 logger)
         ;; The agent's cost, or nil when it is unknown (an unpriced
         ;; model). No flat-rate guess: an unknown cost stays off the
         ;; phase metrics, and the workflow marks its total
@@ -296,7 +322,7 @@
                   :else
                   :exhausted)
         termination (phase-terminal/derive-termination-reason
-                      result (merge watchdog-state {:rate-limited? rate-limited?}))
+                     result (merge watchdog-state {:rate-limited? rate-limited?}))
         updated-ctx (cond-> ctx
                       true
                       (-> (assoc-in [:phase :ended-at] end-time)
@@ -352,11 +378,11 @@
                  (not invalid-already-implemented?))
             (assoc-in [:phase :skipped-reason] :already-implemented))]
       (phase/emit-phase-milestone! final-ctx :implement
-        (merge {:outcome     (phase/outcome result
-                                            (contains? #{:completed :already-implemented} phase-status))
-                :duration-ms duration-ms
-                :tokens      (get metrics :tokens 0)}
-               termination))
+                                   (merge {:outcome     (phase/outcome result
+                                                                       (contains? #{:completed :already-implemented} phase-status))
+                                           :duration-ms duration-ms
+                                           :tokens      (get metrics :tokens 0)}
+                                          termination))
       final-ctx)))
 
 (defn ^{:stratum 1} enter-implement
@@ -373,13 +399,24 @@
         implementer-agent (agent/create-implementer {:logger logger})
         ;; Restores the count the workflow clears per attempt, so :budget :iterations binds.
         ctx (impl-context/with-prior-retry-state ctx)
-        {:keys [task rules-manifest codex-outcome]} (build-implement-task ctx)
+        {:keys [task rules-manifest codex-outcome context-source context-cause context-differences context-unbuilt]}
+        (build-implement-task ctx)
+        _ (when (and (= :capsule context-source) (not= :capsule (get ctx :execution/context-source)))
+            (log/warn logger :implement :implement/context-from-capsule
+                      (impl-context/no-pack-warning context-cause context-differences)))
+        ;; Each round builds the pack again, so each local round whose build fails says so.
+        _ (when context-unbuilt
+            (log/warn logger :implement :implement/context-pack-unbuilt
+                      {:message (:anomaly/message context-unbuilt)
+                       :implement/cause (get-in context-unbuilt [:anomaly/data :implement/cause])}))
         ;; Resolved once and carried: the artifact collector, the
         ;; :no-secrets gate and every later persistence boundary
         ;; measure the change from the same resume-aware base.
         ctx (cond-> ctx
               (not (get ctx :execution/task-base-refs))
-              (assoc :execution/task-base-refs (impl-context/task-base-refs ctx)))
+              (assoc :execution/task-base-refs (impl-context/task-base-refs ctx))
+              (and context-source (not= context-source (get ctx :execution/context-source)))
+              (assoc :execution/context-source context-source))
         on-chunk (impl-context/create-streaming-callback ctx)
         peer-advice (impl-context/collect-peer-advice ctx)
         task (cond-> task
@@ -582,22 +619,29 @@
         ;; implement that consulted must not be ledgered as one that never
         ;; did — the gap instrument's :undelivered bucket depends on it.
         result (codex-pin/attach-consultation
-                 result
-                 (codex-pin/consultation-summary
-                   codex-outcome
-                   (:context-reads impl-result)
+                result
+                (codex-pin/consultation-summary
+                 codex-outcome
+                 (:context-reads impl-result)
                    ;; §7.7.2 explicit answers: same off-impl-result read as
                    ;; context-reads — curator-result branches drop the key.
-                   (:codex-answers impl-result)
+                 (:codex-answers impl-result)
                    ;; §7.7.2 lost-vs-unanswered: the session's answer-log
                    ;; marker (:absent|:recorded|:unreadable).
-                   (:codex-answer-log impl-result)))
+                 (:codex-answer-log impl-result)))
         ;; The refs the artifact collector diffs against travel with the
         ;; artifact, so the :no-secrets gate measures the change from the
         ;; same task base rather than from HEAD.
         result (cond-> result
                  (map? (:output result))
-                 (assoc-in [:output :code/base-refs] (get ctx :execution/task-base-refs)))]
+                 (assoc-in [:output :code/base-refs] (get ctx :execution/task-base-refs))
+                 ;; Which context the agent saw: a run with no repository
+                 ;; map shows it here. `response/success` sets :artifact to
+                 ;; the output, and the completed phase keeps the artifact.
+                 (and (map? (:output result)) (get ctx :execution/context-source))
+                 (assoc-in [:output :code/context-source] (get ctx :execution/context-source))
+                 (and (map? (:artifact result)) (get ctx :execution/context-source))
+                 (assoc-in [:artifact :code/context-source] (get ctx :execution/context-source)))]
     (-> (phase/enter-context ctx :implement :implementer gates budget start-time result)
         (assoc-in [:phase :rules-manifest] rules-manifest)
         (assoc-in [:phase :watchdog-state]
@@ -626,8 +670,8 @@
 
   ;; Get with overrides
   (phase/get-phase-interceptor {:phase :implement
-                                   :budget {:tokens 50000}
-                                   :gates [:syntax :lint :no-secrets]})
+                                :budget {:tokens 50000}
+                                :gates [:syntax :lint :no-secrets]})
 
   ;; Check defaults
   (phase/phase-defaults :implement)

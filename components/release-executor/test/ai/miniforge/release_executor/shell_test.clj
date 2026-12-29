@@ -20,6 +20,7 @@
   (:require
    [ai.miniforge.release-executor.shell :as shell]
    [babashka.fs :as fs]
+   [babashka.process :as process]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]))
 
@@ -49,6 +50,25 @@
         (is (= (str (fs/canonicalize dir))
                (str/trim (:out (shell/run-bounded ["pwd" "-P"] {:dir dir})))))
         (finally (fs/delete-tree dir))))))
+
+(deftest ^{:stratum 0} test-an-extra-env-bound-in-the-process-defaults-applies-unless-ignored
+  (let [bound (fn [opts]
+                (binding [process/*defaults* (assoc process/*defaults* :extra-env {"GH_REPO" "o/r" "MF_BOUND" "x"})]
+                  (str/trim (:out (shell/run-bounded ["sh" "-c" "echo \"[${GH_REPO-}] ${MF_BOUND-unset}\""]
+                                                     (assoc opts :extra-env {"GH_REPO" ""}))))))]
+    (testing "given *defaults* binding GH_REPO and another variable in :extra-env → the child sees both, the
+              binding over the caller's own"
+      (is (= "[o/r] x" (bound {}))))
+    (testing "given the same binding and :ignore-defaults-env? → the child sees neither, and a caller's GH_REPO
+              cleared stays cleared"
+      (is (= "[] unset" (bound {:ignore-defaults-env? true}))))))
+
+(deftest ^{:stratum 0} test-an-extra-env-bound-in-the-process-defaults-is-ignored-by-shell-unless-interrupted
+  (testing "given *defaults* binding a variable in :extra-env → a child started through shell-unless-interrupted
+            does not see it"
+    (binding [process/*defaults* (assoc process/*defaults* :extra-env {"MF_BOUND" "x"})]
+      (is (= "unset" (str/trim (:out (shell/shell-unless-interrupted {:out :string :env {"PATH" (System/getenv "PATH")}}
+                                                                     "sh" "-c" "echo ${MF_BOUND-unset}"))))))))
 
 (deftest ^{:stratum 0} options-test
   (testing ":env is the environment the child starts from, :in its stdin, and :out :bytes keeps stdout as bytes"

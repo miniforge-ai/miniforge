@@ -26,11 +26,17 @@ jobs:
   bump:
     name: Bump standards submodule and recompile policy pack
     runs-on: ubuntu-latest
+    # Runs share one branch, so a newer run cancels an older one. Set on this
+    # job, not the workflow, so the alert job is never cancelled with it.
+    concurrency:
+      group: bump-standards
+      cancel-in-progress: true
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
         with:
+          ref: main
           submodules: recursive
           fetch-depth: 0
           token: ${{ secrets.GITHUB_TOKEN }}
@@ -57,10 +63,10 @@ jobs:
 
       - name: Update standards submodule
         env:
-          # repository_dispatch from miniforge-standards carries the pushed
-          # commit in client_payload.sha; workflow_dispatch takes the `sha`
-          # input. Blank means latest main.
-          REQUESTED_SHA: ${{ github.event.client_payload.sha || inputs.sha }}
+          # Only workflow_dispatch sets this. Blank means latest main, which is
+          # what repository_dispatch takes: rerunning an old event must not move
+          # the shared branch back to that event's commit.
+          REQUESTED_SHA: ${{ inputs.sha }}
         run: |
           set -euo pipefail
           git -C standards/miniforge fetch origin
@@ -107,7 +113,10 @@ jobs:
         uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8.1.4
         with:
           token: ${{ steps.app-token.outputs.token }}
-          branch: auto/bump-standards-${{ env.NEW_SHA }}
+          base: main
+          # One branch for every run, so a later standards push updates the open
+          # pull request instead of opening another beside it.
+          branch: auto/bump-standards
           commit-message: |
             chore(standards): bump standards/miniforge to ${{ env.NEW_SHA }}
 

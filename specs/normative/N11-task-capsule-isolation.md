@@ -105,7 +105,9 @@ runtime specification. Undeclared network access MUST be blocked.
 persist in exported artifacts, repo state, or evidence bundles.
 
 **Time** — capsules MUST enforce the task timeout from the runtime specification.
-A capsule MUST self-terminate when the timeout expires.
+A capsule MUST self-terminate when the timeout expires. A run that another run
+starts MUST stop no later than that run's deadline, and MUST take that deadline
+when it sets no limit of its own.
 
 **Resources** — CPU and memory limits from the runtime specification MUST be enforced
 by the capsule substrate.

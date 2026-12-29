@@ -24,10 +24,12 @@
   (:require
    [ai.miniforge.git-env.interface :as git-env]
    [ai.miniforge.release-executor.core :as core]
+   [ai.miniforge.release-executor.config-listing :as config-listing]
    [ai.miniforge.release-executor.git :as git]
    [ai.miniforge.release-executor.metadata :as metadata]
    [ai.miniforge.release-executor.pipeline :as pipeline]
    [ai.miniforge.release-executor.publication :as publication]
+   [ai.miniforge.release-executor.push-auth :as push-auth]
    [ai.miniforge.release-executor.shell :as shell]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -36,6 +38,11 @@
   "Return the stable release branch for [run-id task-id description].
    Root workflows use nil task-id. Retries resolve the same branch."
   metadata/release-branch-name)
+
+(def ^{:stratum 0} usable-token?
+  "True when a GitHub token is a string, not blank, with no NUL, CR or LF:
+   the rule the release executor applies where the token becomes GH_TOKEN."
+  push-auth/usable-token?)
 
 (def ^{:stratum 0} publish-committed-release
   "Publish a prepared commit without a post-push amend. The product owns document policy."
@@ -97,6 +104,12 @@
   "`env` (a map) without `repository-env-vars`. Args: [env]."
   git-env/without-repository-env)
 
+(def ^{:stratum 0} trace-env-var?
+  "True for git's tracing variables (GIT_TRACE, GIT_TRACE_*, GIT_TRACE2*,
+   GIT_CURL_VERBOSE), which can write a credential to a log. Args:
+   [var-name]."
+  shell/trace-env-var?)
+
 (def ^{:stratum 0} local-git-env
   "This process's environment without `repository-env-vars`, for a git
    child process. Args: []."
@@ -112,6 +125,12 @@
    throws only when the process cannot start. Args: [args opts]; opts :dir
    :env :extra-env :in :out :timeout-ms :no-trace?."
   shell/run-bounded)
+
+(def ^{:stratum 0} drain-grace-ms
+  "How long `run-bounded` waits for a stopped process's output readers,
+   after :timeout-ms, before it cancels them
+   (`ai.miniforge.release-executor.shell/drain-grace-ms`)."
+  shell/drain-grace-ms)
 
 (def ^{:stratum 0} interrupted-exit-code
   "`run-bounded`'s :exit for a call an interrupt ended or kept from
@@ -154,11 +173,25 @@
    Returns {:success? bool :error string}"
   git/push-commit!)
 
+(def ^{:stratum 0} repository-config-keys
+  "{:success? true :config/keys [...]}, the keys the repository's own
+   config (local and worktree scopes, included files counted) sets, or a
+   failure that says why git could not list that config. Args:
+   [worktree-path git-args] or [worktree-path git-args limit-ms]."
+  config-listing/repository-config-keys)
+
+(def ^{:stratum 0} hook-key?
+  "Whether a config key, as `git config --list` gives it, sets up a hook
+   (hook.<name>.command, .event or .enabled). Args: [k]."
+  config-listing/hook-key?)
+
 (def ^{:stratum 0} config-hooks-failure
   "Nil when the repository's own config sets no hook key, else a failure
    that names the keys, or says why git could not list that config: the
    check `push-commit!` makes, for a caller that runs git before it.
-   Args: [worktree-path git-args]. Returns {:success? false :error string}."
+   Args: [worktree-path git-args], or [worktree-path git-args limit-ms] to
+   end the listing sooner. Returns {:success? false :error string}, with
+   the keys as :config/hook-keys when the config sets any."
   git/config-hooks-failure)
 
 (def ^{:stratum 0} remote-branch-sha!

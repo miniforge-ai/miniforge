@@ -71,6 +71,18 @@
 (defn- ^{:stratum 0} timeout-error [result]
   (some #(when (= :pipeline-timeout (:type %)) %) (:execution/errors result)))
 
+(defn- ^{:stratum 0} worktree-env-config
+  "The env-config a local acquisition given OPTS records for its worktree."
+  [opts]
+  (let [seen (atom nil)
+        fns  {:create-registry (constantly :registry)
+              :select-exec     (constantly ::worktree)
+              :executor-type   (constantly :worktree)}]
+    (with-redefs [environment/dag-executor-fns (constantly fns)
+                  environment/build-env-record (fn [_ _ _ env-config _] (reset! seen env-config) {})]
+      (environment/acquire-execution-environment! :wf (assoc opts :execution-mode :local)))
+    @seen))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} loop-through-a-late-checkpoint
@@ -147,28 +159,77 @@
       (try+ (preparation/acquire-environment workflow {} {:execution-mode :governed})
             (catch map? thrown thrown)))))
 
+(deftest ^{:stratum 1} test-the-longest-limit-is-the-latest-deadline-a-long-holds
+  (let [longest (time-limit/longest-limit-seconds start-ms)]
+    (testing "given the longest limit → its deadline fits in a long, and one a second later would not"
+      (is (<= (+' start-ms (*' 1000 longest)) Long/MAX_VALUE))
+      (is (> (+' start-ms (*' 1000 (inc longest))) Long/MAX_VALUE)))
+    (testing "given the longest limit computed again 5 s later → the latest deadline a long
+              holds, with no overflow"
+      (is (= Long/MAX_VALUE
+             (get-in (time-limit/with-run-time-limit {:workflow/id :test}
+                       {:execution-mode :governed :max-time-seconds longest}
+                       (+ start-ms 5000))
+                     [:run-time-limit :deadline-ms]))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-a-governed-run-takes-its-workflow-limit-else-the-runner-default
   (testing "given a governed run whose workflow sets :max-total-time-seconds → that limit"
     (is (= {:time-limit-ms configured-limit-ms :deadline-ms (+ start-ms configured-limit-ms)}
            (:run-time-limit (time-limit/with-run-time-limit
-                             configured-workflow {:execution-mode :governed} start-ms)))))
+                              configured-workflow {:execution-mode :governed} start-ms)))))
   (testing "given a governed run whose workflow sets none → the runner default, 6 hours"
     (is (= (* 6 60 60) (defaults/governed-time-limit-seconds)))
     (is (= (* 1000 (defaults/governed-time-limit-seconds))
            (get-in (time-limit/with-run-time-limit
-                    {:workflow/id :test} {:execution-mode :governed} start-ms)
+                     {:workflow/id :test} {:execution-mode :governed} start-ms)
                    [:run-time-limit :time-limit-ms]))))
   (testing "given an earlier deadline already in opts, such as the CLI's → it is kept"
     (is (= run-limit
            (:run-time-limit (time-limit/with-run-time-limit
-                             configured-workflow {:execution-mode :governed :run-time-limit run-limit}
-                             start-ms)))))
+                              configured-workflow {:execution-mode :governed :run-time-limit run-limit}
+                              start-ms)))))
   (testing "given a local run → no limit, whatever its workflow sets"
     (is (= {:execution-mode :local}
            (time-limit/with-run-time-limit configured-workflow {:execution-mode :local} start-ms)))
     (is (= {} (time-limit/with-run-time-limit configured-workflow {} start-ms)))))
+
+(deftest ^{:stratum 2} test-a-governed-runs-max-time-takes-the-place-of-its-workflows-limit
+  (testing "given :max-time-seconds (mf run --max-time) and a workflow limit → the flag's"
+    (is (= {:time-limit-ms 5400000 :deadline-ms (+ start-ms 5400000)}
+           (:run-time-limit (time-limit/with-run-time-limit
+                              configured-workflow {:execution-mode :governed :max-time-seconds 5400} start-ms)))))
+  (testing "given a 12-hour flag, its limit computed again a second later as the runner does →
+            still 12 hours from the first, not the 6-hour default, and still 12 hours long"
+    (let [twelve-hours (* 12 60 60)
+          first-limit  (time-limit/with-run-time-limit {:workflow/id :test}
+                         {:execution-mode :governed :max-time-seconds twelve-hours}
+                         start-ms)]
+      (is (= {:time-limit-ms (* 1000 twelve-hours) :deadline-ms (+ start-ms (* 1000 twelve-hours))}
+             (:run-time-limit (time-limit/with-run-time-limit {:workflow/id :test} first-limit
+                                (+ start-ms 1000)))))))
+  (testing "given a local run → the flag sets no limit"
+    (is (not (contains? (time-limit/with-run-time-limit
+                          configured-workflow {:execution-mode :local :max-time-seconds 5400} start-ms)
+                        :run-time-limit))))
+  (testing "given a deadline already in opts and a flag that ends 30 s before it → the flag's"
+    (is (= {:time-limit-ms 30000 :deadline-ms (+ start-ms 30000)}
+           (:run-time-limit (time-limit/with-run-time-limit
+                              {:workflow/id :test}
+                              {:execution-mode :governed :max-time-seconds 30 :run-time-limit run-limit}
+                              start-ms))))))
+
+(deftest ^{:stratum 2} test-a-runs-limit-computed-again-is-the-first
+  (doseq [[setup workflow opts] [["--max-time" configured-workflow {:execution-mode :governed :max-time-seconds 5400}]
+                                 ["a workflow limit" configured-workflow {:execution-mode :governed}]
+                                 ["neither" {:workflow/id :test} {:execution-mode :governed}]]]
+    (testing (str "given " setup ", the limit computed again a second later, as the runner
+                   does after the CLI → the CLI's limit")
+      (let [first-opts (time-limit/with-run-time-limit workflow opts start-ms)]
+        (is (some? (:run-time-limit first-opts)))
+        (is (= (:run-time-limit first-opts)
+               (:run-time-limit (time-limit/with-run-time-limit workflow first-opts (+ start-ms 1000)))))))))
 
 (deftest ^{:stratum 2} test-a-run-limit-expires-at-its-deadline
   (is (false? (time-limit/expired? nil start-ms)) "no limit never expires")
@@ -300,6 +361,18 @@
           (is (= :failed (:execution/status result)))
           (is (some? (timeout-error result))))))))
 
+(deftest ^{:stratum 2} test-a-paused-runs-wait-ends-at-the-deadline-not-the-next-poll
+  (testing "given a run paused with 50 ms left and a 10 s pause poll → it leaves the wait
+            at the deadline and fails with its timeout"
+    (let [left-ms 50
+          started (clock/now-ms)
+          limit   {:time-limit-ms left-ms :deadline-ms (+ started left-ms)}]
+      (with-redefs [defaults/pause-poll-interval-ms (constantly 10000)]
+        (let [result (iterate-once (test-context limit) (atom {:paused true :stopped false :adjustments {}}))]
+          (is (< (- (clock/now-ms) started) 5000))
+          (is (= :failed (:execution/status result)))
+          (is (some? (timeout-error result))))))))
+
 (deftest ^{:stratum 2} test-a-capsule-gets-the-runs-deadline
   (with-redefs [clock/now-ms (constantly (dec (:deadline-ms run-limit)))]
     (is (= (:deadline-ms run-limit) (outcome/capsule-deadline-ms run-limit))))
@@ -310,17 +383,13 @@
         (is (= :anomalies.executor/timeout (:anomaly/category thrown)))
         (is (= :pipeline-timeout (:execution/error-type thrown)))))))
 
-(deftest ^{:stratum 2} test-a-worktree-gets-no-deadline
-  (let [seen (atom nil)
-        fns  {:create-registry (constantly :registry)
-              :select-exec     (constantly ::worktree)
-              :executor-type   (constantly :worktree)}]
-    (with-redefs [environment/dag-executor-fns (constantly fns)
-                  environment/build-env-record (fn [_ _ _ env-config _] (reset! seen env-config) {})]
-      (environment/acquire-execution-environment! :wf {:execution-mode :local
-                                                       :deadline-ms    (:deadline-ms run-limit)}))
-    (is (some? @seen))
-    (is (not (contains? @seen :deadline-ms)))))
+(deftest ^{:stratum 2} test-a-worktree-gets-the-runs-deadline-only-when-the-run-has-one
+  (testing "given a local run with a deadline, as a DAG task's run inherits → its worktree's env-config carries it"
+    (is (= (:deadline-ms run-limit) (:deadline-ms (worktree-env-config {:deadline-ms (:deadline-ms run-limit)})))))
+  (testing "given a local run with none → the env-config has no :deadline-ms"
+    (let [config (worktree-env-config {})]
+      (is (some? config))
+      (is (not (contains? config :deadline-ms))))))
 
 (deftest ^{:stratum 2} test-a-local-run-has-no-deadline
   (with-redefs [clock/now-ms (constantly Long/MAX_VALUE)

@@ -23,7 +23,7 @@
 
 (defn- make-violation
   [id rule-id category confidence & {:keys [severity doc-status]
-                                      :or {severity :warning doc-status :documented}}]
+                                     :or {severity :warning doc-status :documented}}]
   {:violation/id id
    :violation/rule-id rule-id
    :violation/message (str "Test: " rule-id)

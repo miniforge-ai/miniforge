@@ -171,12 +171,13 @@
 (defn ^{:stratum 0} exec-in-container
   "Execute a command in a running container. With a deadline (`:timeout-ms`,
    else `default-exec-timeout-ms`), the command runs under the in-container
-   supervisor (`env-deadline/supervised-argv`), which stops it and its
-   children at the deadline: stopping the runtime CLI on the host would
-   leave them running. The deadline runs from `started` (System/nanoTime
-   units), so time the caller spent first comes out of the command's
-   budget; the runtime CLI's stdin closes then. The host bounds the CLI a
-   little later."
+   supervisor (`env-deadline/supervised-argv`), which begins stopping it
+   and its children at the deadline: stopping the runtime CLI on the host
+   would leave them running. The deadline runs from `started`
+   (System/nanoTime units), so time the caller spent first comes out of
+   the command's budget; the runtime CLI's stdin closes then. The host
+   bounds the CLI later, so the call can return after the command's
+   deadline; `env-deadline/host-grace-ms` says by how much."
   [descriptor container-id command opts started]
   (let [close-at (exec-deadline started opts)
         timeout-ms (some-> close-at env-deadline/budget-ms)
@@ -205,9 +206,9 @@
         write-cmd (str (or mkdir-cmd "")
                        "cat > " (shell-quote remote-path))
         result (run-runtime-process-timed default-copy-timeout-ms
-                                         descriptor
-                                         ["exec" "-i" container-id "sh" "-c" write-cmd]
-                                         :stdin-bytes (java.nio.file.Files/readAllBytes (.toPath source)))]
+                                          descriptor
+                                          ["exec" "-i" container-id "sh" "-c" write-cmd]
+                                          :stdin-bytes (java.nio.file.Files/readAllBytes (.toPath source)))]
     (if (zero? (:exit result))
       (result/ok {:copied-bytes (.length source)})
       (result/err :copy-failed (:err result)))))
@@ -216,9 +217,9 @@
   "Copy files from container to host."
   [descriptor container-id remote-path local-path]
   (let [result (run-runtime-process-timed default-copy-timeout-ms
-                                         descriptor
-                                         ["exec" container-id "sh" "-c"
-                                          (str "cat " (shell-quote remote-path))])
+                                          descriptor
+                                          ["exec" container-id "sh" "-c"
+                                           (str "cat " (shell-quote remote-path))])
         dest (clojure.java.io/file local-path)]
     (if (zero? (:exit result))
       (do

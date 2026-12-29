@@ -17,7 +17,7 @@
 ;; limitations under the License.
 (ns ai.miniforge.subprocess.pid-guard
   "Which pids a stop may signal: never init or launchd (pid 1), nor this
-   JVM. `termination/signal-handles!` checks every handle against it."
+   JVM. `handles/signal!` checks every handle against it."
   (:import
    (java.lang ProcessHandle)))
 

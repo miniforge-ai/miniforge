@@ -6,9 +6,9 @@
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.control-plane.boundary.initial-attempt :as initial]
             [ai.miniforge.control-plane.full-stop-failure :as failure]
+            [ai.miniforge.control-plane.launch-exclusion :as exclusion]
             [ai.miniforge.control-plane.messages :as messages]
             [ai.miniforge.event-stream.interface.attested :as journal]
-            [ai.miniforge.execution-grant.interface :as grant]
             [ai.miniforge.runtime-signing.interface :as signing]
             [ai.miniforge.workflow-identity.interface :as identity]
             [slingshot.slingshot :refer [try+]])
@@ -61,12 +61,12 @@
           (select-keys controller [:tenant/id :authority/root-id]))
        (fn? (:resolve-inputs controller))
        (every? #(fn? (% host)) [:clock :authorize-start? :consume-start! :directory
-                                 :stop-flag :retain-start! :prepare-launch!])))
+                                :stop-flag :retain-start! :prepare-launch!])))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} prepare! [{:keys [controller retain-start! prepare-launch! authorize-start?] :as host}
-                              signed payload owner]
+                               signed payload owner]
   (let [{:keys [snapshots subject]} (admission controller signed (:workflow/id owner))
         claims (:identity/claims signed)]
     (if (and subject (= (:identity/digest signed) (:workflow/identity-digest owner))
@@ -104,8 +104,8 @@
             id (:workflow/id request)]
         (if-let [signed (identity/admit! (assoc controller :resolve-inputs capture) request actor)]
           (anomaly/let-ok [owner (acquire! host signed id)]
-            (grant/with-run-attempt! (:root pin) owner (stop-flag id)
-                                     (partial prepare! host signed @payload owner)))
+            (exclusion/invoke! (:root pin) owner (stop-flag id)
+                               (partial prepare! host signed @payload owner)))
           (refused)))
       (refused))
     (catch InterruptedException _

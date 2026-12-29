@@ -17,7 +17,8 @@
 ;; limitations under the License.
 (ns ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process
   "Runtime CLI invocation for the OCI-CLI executor: the command line for a
-   descriptor, timed runs of it, and the default timeouts."
+   descriptor, timed runs of it, what a failed run's exit code means, and
+   the default timeouts."
   (:require
    [ai.miniforge.dag-executor.protocols.impl.runtime.deadline :as deadline]
    [ai.miniforge.dag-executor.protocols.impl.runtime.deadline-input :as input]
@@ -25,6 +26,7 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.environment-deadline :as env-deadline]
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
    [ai.miniforge.dag-executor.protocols.impl.runtime.process :as runtime-process]
+   [ai.miniforge.subprocess.interface :as subprocess]
    [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -67,6 +69,18 @@
   "Single-quote a shell argument."
   [s]
   (str "'" (str/replace s "'" "'\"'\"'") "'"))
+
+(defn ^{:stratum 0} exit-failure
+  "What a failed runtime call's `exit` means, as data that holds none of
+   its stderr: `:timed-out` with `ms`, the call's timeout; `:interrupted`;
+   `:capture-limit` with the runner's limit; else `:runtime-failed` with
+   the exit code."
+  [exit ms]
+  (condp = exit
+    runtime-process/timeout-exit-code      {:reason :timed-out :ms ms}
+    runtime-process/interrupted-exit-code  {:reason :interrupted}
+    runtime-process/output-limit-exit-code {:reason :capture-limit :limit-bytes subprocess/max-captured-bytes}
+    {:reason :runtime-failed :exit exit}))
 
 (defn ^{:stratum 0} stopping-drains
   "Drains for `process`'s stdout and stderr. A stream that passes the
@@ -151,8 +165,10 @@
 
    When `timeout-ms` is nil or <= 0 the call is unbounded (identical to the
    pre-fix behaviour). On timeout the process tree is destroyed forcibly and
-   {:exit 124 :out \"\" :err <message>} is returned; callers that check
-   `(zero? :exit)` surface this as a command failure without special-casing.
+   {:exit 124 :out \"\" :err <message> :timed-out? true} is returned; callers
+   that check `(zero? :exit)` surface this as a command failure without
+   special-casing, and :timed-out? tells it from a command that exited 124
+   itself.
    The deadline covers reading stdout and stderr to end-of-stream as well
    (`await-output!`): a child the CLI left holding either open cannot hold
    the call past it, and the call times out rather than return output that
@@ -175,9 +191,10 @@
               (run! runtime-process/cancel-drain! drains)
               (binding [*out* *err*]
                 (println (messages/t :oci/command-timeout-log {:ms timeout-ms})))
-              {:exit 124
-               :out  ""
-               :err  (messages/t :oci/command-timeout {:ms timeout-ms})})
+              {:exit       124
+               :out        ""
+               :err        (messages/t :oci/command-timeout {:ms timeout-ms})
+               :timed-out? true})
             (exited-text-result process drains)))
         (catch InterruptedException e
           (runtime-process/destroy-process-tree! process)

@@ -95,7 +95,7 @@
         (git! repo "config" "core.hooksPath" ".githooks")
         (testing "the PR's head is checked out, its hook and the operator's included, and neither runs"
           (let [r (sched/with-pr-worktree repo pr-number sha
-                                          #(slurp (str (:worktree-path %) "/.githooks/post-checkout")))]
+                    #(slurp (str (:worktree-path %) "/.githooks/post-checkout")))]
             (is (dag/ok? r))
             (is (str/includes? (str (get-in r [:data :result])) marker))
             (is (not (fs/exists? marker))))))

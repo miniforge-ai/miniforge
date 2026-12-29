@@ -97,11 +97,11 @@
 
 (deftest ^{:stratum 1} load-and-cleanup-require-explicit-bounds-and-resource-identity-test
   (doseq [[operation path value] [[:start-load [:opsv/traffic-destinations] []]
-                                 [:start-load [:opsv/load-limits :load/max-requests] 0]
-                                 [:start-load [:opsv/load-limits :load/max-concurrency] 0]
-                                 [:start-load [:opsv/load-limits :load/max-rate-per-second] 0]
-                                 [:stop-load [:opsv/resources 0 :uid] nil]
-                                 [:cleanup-load [:opsv/resources 0 :uid] nil]]]
+                                  [:start-load [:opsv/load-limits :load/max-requests] 0]
+                                  [:start-load [:opsv/load-limits :load/max-concurrency] 0]
+                                  [:start-load [:opsv/load-limits :load/max-rate-per-second] 0]
+                                  [:stop-load [:opsv/resources 0 :uid] nil]
+                                  [:cleanup-load [:opsv/resources 0 :uid] nil]]]
     (let [scope (assoc-in (fixtures/scope operation) (into [:opsv/experiment] path) value)
           g (issued :effect/load-test scope)]
       (is (= :scope-mismatch (:grant/outcome (grant/authorize g (usage scope) fixtures/now)))))))

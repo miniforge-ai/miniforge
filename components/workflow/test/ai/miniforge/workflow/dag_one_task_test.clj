@@ -23,8 +23,10 @@
    stubbed at `release-executor/run-bounded`; the real-git cases are in
    projects/miniforge/test (dag-combined-output-integration-test)."
   (:require
+   [ai.miniforge.clock.interface :as clock]
    [ai.miniforge.pr-lifecycle.interface :as pr-lifecycle]
    [ai.miniforge.release-executor.interface :as release-executor]
+   [ai.miniforge.workflow.dag-merge-git :as merge-git]
    [ai.miniforge.workflow.dag-one-task :as sut]
    [ai.miniforge.workflow.dag-one-task-config :as probes-config]
    [clojure.test :refer [deftest is testing use-fixtures]]))
@@ -89,6 +91,27 @@
           (is (= {"PATH" "/usr/bin"} (:env opts)))
           (is (= {"GIT_OPTIONAL_LOCKS" "0"} (:extra-env opts)))
           (is (= (:dag/one-task-git-timeout-ms probes-config/probes) (:timeout-ms opts))))))))
+
+(deftest ^{:stratum 2} test-a-probe-gets-only-the-time-left-before-the-runs-deadline
+  (let [{:keys [base task-sha]} checkout
+        limit    (:dag/one-task-git-timeout-ms probes-config/probes)
+        drain    release-executor/drain-grace-ms
+        now      (clock/now-ms)
+        timeouts (fn [deadline-ms]
+                   (let [seen (atom [])]
+                     (with-redefs [clock/now-ms                 (constantly now)
+                                   release-executor/run-bounded (fn [argv opts]
+                                                                  (swap! seen conj (:timeout-ms opts))
+                                                                  ((answering nil nil) argv opts))]
+                       (binding [merge-git/*deadline-ms* deadline-ms]
+                         [(sut/verified-tree? "/w" task-sha base) @seen]))))]
+    (testing "given 10 s left before the run's deadline → each probe's git gets the 10 s
+              less the wait for its output after a stop"
+      (is (= [true (repeat 4 (- 10000 drain))] (timeouts (+ now 10000)))))
+    (testing "given no more time left than that wait → no probe starts, and it is not one task"
+      (is (= [false []] (timeouts (+ now drain)))))
+    (testing "given a deadline further off than the probes' timeout → each probe gets the timeout"
+      (is (= [true (repeat 4 limit)] (timeouts (+ now limit drain 1)))))))
 
 (deftest ^{:stratum 2} test-a-probe-git-cannot-answer-counts-as-no
   (let [{:keys [base task-sha answers]} checkout]

@@ -16,7 +16,7 @@
     :opsv/allowed-environments #{"staging"}
     :opsv/time-window-open-environments #{"staging"}
     :opsv/blast-radius-limits {:max-replica-delta 2 :max-node-delta 1
-                              :allowed-namespaces #{"catalog"}}
+                               :allowed-namespaces #{"catalog"}}
     :opsv/apply-enabled? true
     :opsv/apply-service-allowlist #{"catalog"}}})
 

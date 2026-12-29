@@ -103,7 +103,7 @@
       (msg/review-completed []))))
 
 (defn ^{:stratum 0} handle-create-train [train-mgr {:keys [name description]
-                                       :or {description ""}}]
+                                                    :or {description ""}}]
   (try
     (let [train-id (pr-train/create-train
                     train-mgr name
@@ -121,7 +121,7 @@
                        (get pr :pr/url "") (get pr :pr/branch "")
                        (get pr :pr/title "")))
     (msg/prs-added-to-train (pr-train/get-train train-mgr train-id)
-                             (count prs))
+                            (count prs))
     (catch Exception e
       (msg/side-effect-error
        (response/error (.getMessage e) {:data {:type :add-to-train}})))))
@@ -328,7 +328,7 @@
            (when (seq risk-factors)
              (str (tr/t :chat/pr-context-risk-factors) "\n"
                   (str/join "\n"
-                    (map #(tr/t :chat/pr-context-risk-factor {:explanation (:explanation %)}) risk-factors))
+                            (map #(tr/t :chat/pr-context-risk-factor {:explanation (:explanation %)}) risk-factors))
                   "\n"))
            (when policy
              (str (tr/t :chat/pr-context-policy
@@ -430,14 +430,14 @@
                    (msg/chat-action-result
                     {:success? false
                      :message (tr/t :chat/unknown-action {:action (name (or action-type :none))})}))]
-        (if (= :msg/side-effect-error (first result))
-          (let [payload (second result)
-                message (or (get-in payload [:error :message])
-                            (:message payload)
-                            (:error payload)
-                            (tr/t :flash/action-failed))]
-            (msg/chat-action-result {:success? false :message message}))
-          result))
+      (if (= :msg/side-effect-error (first result))
+        (let [payload (second result)
+              message (or (get-in payload [:error :message])
+                          (:message payload)
+                          (:error payload)
+                          (tr/t :flash/action-failed))]
+          (msg/chat-action-result {:success? false :message message}))
+        result))
     (catch Exception e
       (msg/chat-action-result {:success? false :message (.getMessage e)}))))
 
@@ -459,7 +459,7 @@
                        (if (pos? n)
                          (str n " PR(s) selected:\n"
                               (str/join "\n"
-                                (map format-pr-summary-line prs)))
+                                        (map format-pr-summary-line prs)))
                          "No PRs currently selected.")}))
 
     "Unknown context."))
@@ -486,7 +486,7 @@
     (let [summaries-text (str/join "\n" (map :summary pr-summaries))
           ids (mapv :id pr-summaries)
           result (llm/complete @llm-client {:system (fleet-triage-system-prompt)
-                                                :prompt summaries-text})]
+                                            :prompt summaries-text})]
       (if (llm/success? result)
         (let [content (llm/get-content result)
               assessments (parse-risk-triage-response content)
@@ -506,8 +506,8 @@
           messages (mapv chat-msg->llm-msg (or history []))
           request (cond-> {:system system-prompt}
                     (seq messages) (assoc :messages
-                                         (conj messages
-                                               {:role "user" :content message}))
+                                          (conj messages
+                                                {:role "user" :content message}))
                     (empty? messages) (assoc :prompt message))
           result (llm/complete @llm-client request)]
       (if (llm/success? result)

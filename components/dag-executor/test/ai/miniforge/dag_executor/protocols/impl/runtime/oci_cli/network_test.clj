@@ -134,11 +134,42 @@
     (network/check-isolated podman facts)))
 
 (deftest ^{:stratum 1} test-create-uses-the-registry-options-and-the-ownership-label
-  (let [[r [argv]] (run (constantly {}) #(network/create-network! podman "n1" "mfs0123abcd45" "attempt-1"))]
+  (let [[r [argv]] (run (constantly {}) #(network/create-network! podman "n1" "mfs0123abcd45" "attempt-1"
+                                                                  [:isolated-network-create]))]
     (is (result/ok? r))
     (is (= ["network" "create" "--opt" "isolate=strict" "--interface-name" "mfs0123abcd45"
             "--label" "ai.miniforge.launch-attempt=attempt-1" "n1"]
-           argv))))
+           argv)))
+  (testing "each option key the topology names, in order"
+    (let [[_ [argv]] (run (constantly {}) #(network/create-network! podman "n1-net" "mfg0123abcd45" "attempt-1"
+                                                                    [:isolated-network-create :gateway-route-metric]))]
+      (is (= ["network" "create" "--opt" "isolate=strict" "--opt" "metric=200" "--interface-name" "mfg0123abcd45"
+              "--label" "ai.miniforge.launch-attempt=attempt-1" "n1-net"]
+             argv)))))
+
+(deftest ^{:stratum 1} test-the-create-and-the-facts-read-are-bounded-by-the-time-they-are-given
+  (let [timed (fn [reply f]
+                (let [seen (atom [])]
+                  (with-redefs [oci-run/run-runtime-timed (fn [ms _d & args] (swap! seen conj [ms (first args)])
+                                                            (merge {:exit 0 :out "" :err ""} reply))]
+                    [(f) @seen])))
+        create (fn [& ms] #(apply network/create-network! podman "n1" "mfs0123abcd45" "attempt-1"
+                                  [:isolated-network-create] ms))]
+    (testing "given no bound, as the gateway calls them → the create and the info call wait the release default"
+      (is (= [[oci-run/default-release-timeout-ms "network"]] (second (timed {} (create)))))
+      (is (= [[oci-run/default-release-timeout-ms "info"]] (second (timed {} #(network/runtime-facts podman))))))
+    (testing "given a bound of 5 s → the create and the info call wait 5 s"
+      (is (= [[5000 "network"]] (second (timed {} (create 5000)))))
+      (is (= [[5000 "info"]] (second (timed {} #(network/read-runtime-facts podman 5000))))))
+    (testing "given a create or an info call that bound stops → a :timeout failure naming the network and the
+              bound, and facts marked :timed-out?"
+      (let [[r] (timed {:exit 124 :timed-out? true} (create 5000))]
+        (is (= :timeout (get-in r [:error :code])))
+        (is (= {:network "n1" :timeout-ms 5000} (get-in r [:error :data]))))
+      (is (= {:facts nil :timed-out? true}
+             (first (timed {:exit 124 :timed-out? true} #(network/read-runtime-facts podman 5000))))))
+    (testing "given a runtime that exits 124 itself → the create's own failure, not a timeout"
+      (is (= :egress/network-create-failed (get-in (first (timed {:exit 124} (create 5000))) [:error :code]))))))
 
 (deftest ^{:stratum 1} test-a-network-replaced-after-the-listing-survives
   ;; Between the listing and `rm`, the listed network goes and another
@@ -165,8 +196,8 @@
       (is (= {:released? true :removed nil} (result/unwrap r)))
       (is (= [ls-argv] calls))))
   (doseq [[state members] [["running" {"running-capsule" :running "other-capsule" :running}]
-                            ["created, never started" {"created-capsule" :created}]
-                            ["stopped" {"stopped-capsule" :stopped}]]]
+                           ["created, never started" {"created-capsule" :created}]
+                           ["stopped" {"stopped-capsule" :stopped}]]]
     (testing (str "given a " state " container on the network → release fails naming it; nothing is removed")
       (let [[r calls] (run (with-members members) #(network/remove-network! podman "n1" "attempt-1"))]
         (is (= :egress/network-in-use (get-in r [:error :code])))

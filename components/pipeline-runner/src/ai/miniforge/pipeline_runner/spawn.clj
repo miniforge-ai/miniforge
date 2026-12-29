@@ -18,7 +18,7 @@
 (ns ai.miniforge.pipeline-runner.spawn
   "Dynamic spawns as result data: a completed stage's spawn fn decides its
    children, each a stage def whose id derives from the parent's id and the
-   child's name, and the scheduler wires those children into the running
+   child's name, and the run's progress wires those children into the running
    DAG. A spawn fn that returns the same requests again gives the same
    child stage defs, ids included."
   (:require [ai.miniforge.dag-executor.interface :as dag]
@@ -52,14 +52,18 @@
       (not (plan/plain-value? requests)) [:run/spawn-not-plain-data {}])))
 
 (defn- ^{:stratum 0} name-problem
-  "The message key and params for the first publish stage in `requests`
-   with one of the names `taken`, or nil. A record's deliveries are listed
-   by the publish stage's name, so it stands for one stage."
+  "The message key and params for the first publish or validate stage in
+   `requests` whose name another stage of its family has, or nil. `taken`
+   are those names, {family #{name}}. A record's deliveries are listed by
+   the publish stage's name and its rejection by the validate stage's, so a
+   name stands for one stage."
   [taken requests]
-  (some (fn [{:spawn/keys [name family]}]
-          (when (and (= :publish family) (contains? taken name))
-            [:run/spawn-publish-name-taken {:child name}]))
-        requests))
+  (let [messages {:publish  :run/spawn-publish-name-taken
+                  :validate :run/spawn-validate-name-taken}]
+    (some (fn [{:spawn/keys [name family]}]
+            (when (contains? (get taken family) name)
+              [(get messages family) {:child name}]))
+          requests)))
 
 (defn- ^{:stratum 0} child-stage-def
   "The stage def for one spawn request: its id derived from the parent's id
@@ -71,7 +75,7 @@
      :stage/name          (:spawn/name spawn)
      :stage/family        (or (:spawn/family spawn) :ingest)
      :stage/connector-ref (or (:spawn/connector-ref spawn)
-                               (:stage/connector-ref parent-stage-def))
+                              (:stage/connector-ref parent-stage-def))
      :stage/config        (:spawn/config spawn)
      :stage/dependencies  [parent-id]
      :stage/input-datasets  []
@@ -101,9 +105,9 @@
    order it returned the requests, or {:failure <failed-result extras>}. The
    requests are realized inside the catch, so a lazy seq that throws fails
    the stage, and so does an AssertionError (a failed `assert` in the spawn
-   fn); other JVM errors stay fatal. `taken` are the names no publish stage
-   among them may have. Plain try: pipeline-runner has no slingshot
-   dependency (rule 211)."
+   fn); other JVM errors stay fatal. `taken` are the names no publish or
+   validate stage among them may have, by family. Plain try: pipeline-runner
+   has no slingshot dependency (rule 211)."
   [spawn-fn stage-def taken records]
   (try
     (let [answer (spawn-fn records (:stage/config stage-def))]
@@ -130,8 +134,9 @@
    spawn fn is not in the context's :spawn-fns, throws, or returns
    something other than a collection of requests, a request without a name
    or with another request's name, or a request that is not plain data. It
-   also fails when a publish request has a name in the context's
-   :pipeline/publish-names, those of the run's publish stages."
+   also fails when a publish or validate request has a name that the
+   context's :pipeline/stage-names list for its family: those of the run's
+   publish stages and of its validate stages."
   [stage-def context result]
   (let [spawn-key  (get-in stage-def [:stage/config :stage/spawn-fn])
         spawn-fn   (get-in context [:spawn-fns spawn-key])
@@ -146,7 +151,7 @@
                :error-kind    :configuration})
 
       :else
-      (let [{:keys [children failure]} (decide-children spawn-fn stage-def (:pipeline/publish-names context)
+      (let [{:keys [children failure]} (decide-children spawn-fn stage-def (:pipeline/stage-names context)
                                                         (:records result))]
         (if failure
           (failed failure)
@@ -184,6 +189,6 @@
   (with-spawns {:stage/id     (random-uuid)
                 :stage/name   "Issues"
                 :stage/config {:stage/spawn-fn :notes}}
-               {:spawn-fns {:notes (fn [records _] (map #(hash-map :spawn/name (str "Notes #" (:iid %))) records))}}
-               {:status  :completed
-                :records [{:iid 1}]}))
+    {:spawn-fns {:notes (fn [records _] (map #(hash-map :spawn/name (str "Notes #" (:iid %))) records))}}
+    {:status  :completed
+     :records [{:iid 1}]}))

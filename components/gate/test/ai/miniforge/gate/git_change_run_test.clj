@@ -25,7 +25,7 @@
    git-change-interrupt-integration-test runs gates over real
    repositories."
   (:require [ai.miniforge.gate.git-change :as git-change]
-            [ai.miniforge.gate.git-fixtures :refer [deadlines ended exited git-failed host-ctx on-thread]]
+            [ai.miniforge.gate.git-fixtures :refer [at-top deadlines ended exited git-failed host-ctx on-thread]]
             [ai.miniforge.gate.messages :as messages]
             [ai.miniforge.gate.stale-references.repo :as repo]
             [ai.miniforge.gate.timeouts-config :as timeouts-config]
@@ -96,6 +96,13 @@
   (git-change/run ctx ["git" "status"])
   {:passed? true})
 
+(defn- ^{:stratum 0} grepping
+  "A gate check that makes one git call, whose exit 1 is an answer, and
+   passes."
+  [_artifact ctx]
+  (git-change/run ctx ["git" "grep"] #{0 1})
+  {:passed? true})
+
 (defn- ^{:stratum 0} denied-unfinished?
   "True when RESULT denies with one :test-unfinished error marked
    :check/unfinished."
@@ -149,15 +156,23 @@
                       :execution/worktree-path "/elsewhere")]
       (with-redefs [timeouts-config/timeouts (deadlines {:gate/git-timeout-ms configured-ms})
                     subprocess/run-bounded   (recording seen printed-host)]
-        (is (= "host" (repo/git ctx "/w" "rev-parse" "--git-dir"))))
-      (is (= [[["git" "-C" "/w" "rev-parse" "--git-dir"] {:timeout-ms configured-ms}]] @seen)))))
+        (is (= "host" (repo/git ctx "/w" #{0} "rev-parse" "--git-dir"))))
+      (is (= [[(git-change/answer-argv ["git" "-C" "/w" "rev-parse" "--git-dir"]) {:timeout-ms configured-ms}]] @seen)))))
 
 (deftest ^{:stratum 1} test-a-check-whose-call-did-not-exit-is-denied
   (let [closed (git-change/failing-closed reading :test-unfinished :lint/git-unfinished)]
-    (testing "given every call exited, even nonzero, or could not start → the check's own result"
-      (doseq [result [printed-host git-failed {:outcome :not-started}]]
+    (testing "given every call exited 0, or exited 1 where its caller reads 1 as an answer → the check's own result"
+      (with-redefs [subprocess/run-bounded (at-top (constantly printed-host))]
+        (is (= {:passed? true} (closed {} host-ctx))))
+      (with-redefs [subprocess/run-bounded (at-top (constantly (exited 1 "")))]
+        (is (= {:passed? true} ((git-change/failing-closed grepping :test-unfinished :lint/git-unfinished) {} host-ctx)))))
+    (testing "given a call that exited outside its caller's answers, or could not start → denied, marked unfinished, the reason named"
+      (doseq [[result reason] [[git-failed (messages/t :git-change/exited {:exit (:exit git-failed)})]
+                               [{:outcome :not-started} (messages/t :git-change/not-started)]]]
         (with-redefs [subprocess/run-bounded (constantly result)]
-          (is (= {:passed? true} (closed {} host-ctx)) (pr-str result)))))
+          (let [denial (closed {} host-ctx)]
+            (is (denied-unfinished? denial) (pr-str result))
+            (is (str/includes? (-> denial :errors first :message) reason))))))
     (testing "given a host call ended by the deadline, the capture limit or an interrupt → denied, marked unfinished"
       (doseq [outcome [:timed-out :overflowed :interrupted]]
         (with-redefs [subprocess/run-bounded (constantly (ended outcome))]

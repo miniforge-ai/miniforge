@@ -27,7 +27,7 @@
 (defn- ^{:stratum 0} id [s]
   (when (and (string? s) (= 36 (count s))) (parse-uuid s)))
 
-(def ^{:private true :stratum 0} create-length
+(def ^{:stratum 0} create-length
   "The initial create ends at the seventh event. Each reply must add at least one."
   7)
 

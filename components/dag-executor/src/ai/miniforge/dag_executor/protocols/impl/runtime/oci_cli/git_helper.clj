@@ -40,6 +40,7 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.acquisition :as acquisition]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container :as container]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.env :as env]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-sidecar :as gateway-sidecar]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.git-helper-settings :as helper-settings]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.git-version :as git-version]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.image :as image]
@@ -51,14 +52,21 @@
    [ai.miniforge.resource-cleanup.interface :as cleanup]
    [ai.miniforge.response.interface :as response]
    [clojure.string :as str]
-   [slingshot.slingshot :refer [try+]]))
+   [slingshot.slingshot :refer [throw+ try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} network-role
   "The role letter in the helper network's bridge name
-   (`network/bridge-name-for`)."
-  "g")
+   (`network/bridge-name-for`). The gateway's network uses another
+   (`gateway-topology/topology`), so the two sidecars of one launch
+   attempt ask the runtime for different bridges."
+  "h")
+
+(def ^{:stratum 0} network-create
+  "The registry flag keys of the helper network's options
+   (`network/create-network!`): an isolated network."
+  [:isolated-network-create])
 
 (defn ^{:stratum 0} helper-for
   "The helper of capsule CAPSULE-NAME in launch attempt ATTEMPT: its
@@ -76,21 +84,30 @@
   (when (.isInterrupted (Thread/currentThread))
     (InterruptedException. (messages/t :oci/git-helper-interrupted {:name (:container helper)}))))
 
-(defn ^{:stratum 0} not-error?
-  "True when THROWN, what a try+ caught, is not a java.lang.Error."
-  [thrown]
-  (not (instance? Error thrown)))
-
 (defn ^{:stratum 0} version-refusal
   "nil when VERSION-RESULT, the exec result of the helper's
    `git --version`, exited 0 and names a git at or above the :bundle-fsck
-   floor (`git-version/floors`); else an error. Output that names no
-   version is refused too."
+   floor (`git-version/floors`); else an error: :timeout for a check
+   stopped at its deadline (:timed-out?), :git-helper/version-check-failed
+   for an exec that failed, exited other than 0 or printed no version,
+   and :git-helper/git-too-old only for a version read below the floor."
   [version-result]
-  (let [floor (:bundle-fsck git-version/floors)]
-    (when-not (and (result/ok? version-result)
-                   (zero? (get-in version-result [:data :exit-code] -1))
-                   (git-version/at-least? version-result floor))
+  (let [floor (:bundle-fsck git-version/floors)
+        ;; An exec that failed has no exit code.
+        exit  (get-in version-result [:data :exit-code] "none")]
+    (cond
+      (:timed-out? version-result)
+      (result/err :timeout (messages/t :oci/git-helper-version-timeout))
+
+      (or (not= 0 exit) (nil? (git-version/version version-result)))
+      (result/err :git-helper/version-check-failed
+                  (messages/t :oci/git-helper-version-check-failed
+                              {:exit   exit
+                               :detail (str/trim (str/join " " [(git-version/version-text version-result)
+                                                                (get-in version-result [:data :stderr])
+                                                                (get-in version-result [:error :message])]))}))
+
+      (not (git-version/at-least? version-result floor))
       (result/err :git-helper/git-too-old
                   (messages/t :oci/git-helper-git-too-old
                               {:version (git-version/version-text version-result)
@@ -111,6 +128,17 @@
                   (:anomaly/message decision)
                   {:security/findings (:security/findings decision)}))))
 
+(defn ^{:stratum 0} capped
+  "TIMEOUT-MS, or LEFT, the time left before the capsule's deadline, when
+   that is less. LEFT nil (no deadline) leaves TIMEOUT-MS."
+  [timeout-ms left]
+  (cond-> timeout-ms left (min left)))
+
+(defn- ^{:stratum 0} now-ms
+  "The epoch millisecond now. A function so a test can stand one in."
+  []
+  (System/currentTimeMillis))
+
 (defn ^{:stratum 0} removal-problem
   "nil when REMOVAL, the outcome of removing HELPER ({:value result} or
    {:thrown throwable}), is a result with :released? true. Else what did
@@ -128,28 +156,38 @@
 
 (defn ^{:stratum 0} prepare-image!
   "The helper's image, SETTINGS' :image-key, built when missing and never
-   pulled (`image/ensure-image!`), and its digest resolved, within
+   pulled (`image/ensure-image!`), and its digest resolved. The same
+   inspect must find the label its Dockerfile sets,
+   `ai.miniforge.sidecar` naming the image key, or the image is refused
+   (:git-helper/image-unmarked). The label is a marker: it refuses a tag
+   on another image, such as a task image, and an acquire refuses an
+   image that carries it as a task's (`image/sidecar-image-refusal`), but
+   it does not show how a local image was built. All of this runs within
    :prepare-timeout-ms (`acquisition/with-acquisition-timeout`): past it
    the step running is interrupted, which stops its runtime command, and
    the result is a :timeout failure naming the image. An image a build
    finishes after that is left, as one built in time is. An interrupt of
-   this thread while it waits is thrown as InterruptedException with the
-   flag set, and the step then running goes on until it ends. Ok data:
-   {:digest digest}."
+   this thread while it waits interrupts the step then running in the
+   same way and is thrown as InterruptedException with the flag set. Ok
+   data: {:digest digest}."
   [descriptor {:keys [image-key prepare-timeout-ms]}]
   (let [image-ref (images/image image-key)
-        r         (try+
-                    (acquisition/with-acquisition-timeout
-                      prepare-timeout-ms
-                      #(result/and-then
-                        (image/ensure-image! descriptor image-key)
-                        (fn [_]
-                          (if-let [digest (image/resolve-image-digest! descriptor image-ref)]
-                            (result/ok {:digest digest})
+        r         (acquisition/with-acquisition-timeout
+                    prepare-timeout-ms
+                    #(result/and-then
+                      (image/ensure-image! descriptor image-key)
+                      (fn [_]
+                        (let [{:keys [digest sidecar]} (image/resolve-image! descriptor image-ref)]
+                          (cond
+                            (nil? digest)
                             (result/err :git-helper/image-not-local
-                                        (messages/t :oci/git-helper-image-not-local {:image image-ref})))))
-                      (constantly nil))
-                    (catch InterruptedException _ (cleanup/propagate! (:throwable &throw-context))))]
+                                        (messages/t :oci/git-helper-image-not-local {:image image-ref}))
+                            (not= (name image-key) sidecar)
+                            (result/err :git-helper/image-unmarked
+                                        (messages/t :oci/git-helper-image-unmarked
+                                                    {:image image-ref :label (name image-key)}))
+                            :else (result/ok {:digest digest})))))
+                    (constantly nil))]
     (if (= :timeout (get-in r [:error :code]))
       (result/err :timeout
                   (messages/t :oci/git-helper-prepare-timeout {:image image-ref :ms prepare-timeout-ms})
@@ -172,8 +210,8 @@
 
 (defn ^{:stratum 0} run-argv
   "The `run` argv that starts HELPER for runtime KIND from image DIGEST,
-   with the capsule's keep-alive for TIME-LIMIT-MS
-   (`launch/keep-alive-command`). It mounts nothing, joins only the
+   with the capsule's keep-alive for TIME-LIMIT-MS, the time `start!` read
+   as left (`launch/keep-alive-command`). It mounts nothing, joins only the
    helper's network, and names no other container's namespace. It asks
    for a pid namespace of its own where the runtime's config could give
    the host's (registry :private-pid), no ipc namespace or /dev/shm
@@ -213,8 +251,27 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} start!
-  "Creates HELPER's network, starts its container (`run-argv`) and checks
-   its git (`version-refusal`). Ok data: HELPER. Unless all three pass
+  "Reads the time left before DEADLINE-MS, the epoch millisecond the
+   capsule must end by (nil for none): with none left the start is a
+   :timeout failure, nothing is created and nothing is removed. Else it
+   creates HELPER's
+   network within `process/default-release-timeout-ms` or that time left,
+   whichever is less (a create that bound stops is a :timeout failure),
+   then reads the time left again: with none left, a :timeout failure.
+   Else it gates the plan whose
+   keep-alive stops the helper by then (`gate-refusal`), starts the
+   container from that plan (`run-argv`) within :start-timeout-ms or the
+   time left, whichever is less (`capped`), a start that bound stops
+   being a :timeout failure, and no container starts while an interrupt
+   is pending; it reads the time left again, and checks its
+   git (`version-refusal`) within :version-timeout-ms or that time left;
+   with none left then, a :timeout failure, and the same when a check
+   that passed returned after the deadline, as the exec's host grace
+   allows (`env-deadline/host-grace-ms`). The git check names the
+   container by the full id `run -d` printed, and a run that printed
+   none fails as :git-helper/start-failed. The keep-alive is relative,
+   as the capsule's is, so the helper can outlive the deadline by the
+   time its start took. Ok data: HELPER with :id, that full id. Unless all of these pass
    with no interrupt pending, what was made is removed (`remove!`), once
    and out of reach of an interrupt, and then a failure is returned, a
    throw rethrown, and a pending interrupt (a runtime command answers one
@@ -224,46 +281,103 @@
    :git-helper/removal, or on the throw as a suppressed exception, as a
    removal that throws does (`cleanup/after-failure!`). An Error or
    interrupt is thrown first: an Error the removal throws after a failure
-   or a throw that is neither is thrown, with that one suppressed on it."
-  [descriptor settings helper digest time-limit-ms]
+   or a throw that is neither is thrown, with that one suppressed on it,
+   and an interrupt the removal throws or wraps after a failure, from the
+   thread it ran on, is thrown with this thread's flag set
+   (`cleanup/propagate!` of the cause `cleanup/fatal-cause` finds)."
+  [descriptor settings helper digest deadline-ms]
   (let [kind    (descriptor/kind descriptor)
         outcome (try+
-                  (let [created (network/create-network! descriptor (:network helper)
-                                                          (network/bridge-name-for (:attempt helper) network-role)
-                                                          (:attempt helper))
-                        run     (when (result/ok? created)
-                                  (apply process/run-runtime-timed (:start-timeout-ms settings) descriptor
-                                         (run-argv kind settings helper digest time-limit-ms)))]
+                  (let [;; The time left before the network is created, which bounds its create.
+                        before  (some-> deadline-ms (- (now-ms)))
+                        created (if (and before (not (pos? before)))
+                                  (result/err :timeout (messages/t :oci/git-helper-deadline-passed
+                                                                   {:name (:container helper)})
+                                              {:deadline-ms deadline-ms})
+                                  (network/create-network! descriptor (:network helper)
+                                                           (network/bridge-name-for (:attempt helper) network-role)
+                                                           (:attempt helper) network-create
+                                                           (capped process/default-release-timeout-ms before)))
+                        left    (when (result/ok? created) (some-> deadline-ms (- (now-ms))))
+                        passed? (and left (not (pos? left)))
+                        refusal (when (and (result/ok? created) (not passed?))
+                                  (gate-refusal descriptor digest (launch/keep-alive-command left)))
+                        start-ms (capped (:start-timeout-ms settings) left)
+                        run     (when (and (result/ok? created) (not passed?) (nil? refusal))
+                                  ;; An interrupt already pending starts no container.
+                                  (when-let [pending (interrupted helper)] (throw pending))
+                                  (apply process/run-runtime-timed start-ms descriptor
+                                         (run-argv kind settings helper digest left)))
+                        ;; The full container id `run -d` printed.
+                        id      (str/trim (str (:out run)))
+                        ;; The time left once the container runs, which bounds its git check.
+                        after   (when (some-> run :exit zero?) (some-> deadline-ms (- (now-ms))))]
                     {:value (cond
                               (result/err? created) created
+                              passed?
+                              (result/err :timeout (messages/t :oci/git-helper-deadline-passed {:name (:container helper)})
+                                          {:deadline-ms deadline-ms})
+                              refusal refusal
+                              (:timed-out? run)
+                              (result/err :timeout (messages/t :oci/git-helper-start-timeout
+                                                               {:name (:container helper) :ms start-ms})
+                                          {:timeout-ms start-ms})
                               (not (zero? (:exit run)))
                               (result/err :git-helper/start-failed
                                           (messages/t :oci/git-helper-start-failed
                                                       {:name (:container helper) :err (str/trim (str (:err run)))}))
+                              (not (re-matches gateway-sidecar/container-id-pattern id))
+                              (result/err :git-helper/start-failed
+                                          (messages/t :oci/git-helper-run-no-id {:name (:container helper)}))
+                              (and after (not (pos? after)))
+                              (result/err :timeout (messages/t :oci/git-helper-deadline-passed-at-check
+                                                               {:name (:container helper)})
+                                          {:deadline-ms deadline-ms})
                               :else
                               (or (version-refusal
-                                   (container/exec-in-container descriptor (:container helper) ["git" "--version"]
-                                                                {:timeout-ms (:version-timeout-ms settings)}
+                                   (container/exec-in-container descriptor id ["git" "--version"]
+                                                                {:timeout-ms (capped (:version-timeout-ms settings) after)}
                                                                 (System/nanoTime)))
-                                  (result/ok helper)))})
+                                  ;; The exec's host grace can return a passing check
+                                  ;; after the deadline: then the helper is removed.
+                                  (when (some-> deadline-ms (- (now-ms)) pos? not)
+                                    (result/err :timeout (messages/t :oci/git-helper-deadline-passed-after-check
+                                                                     {:name (:container helper)})
+                                                {:deadline-ms deadline-ms}))
+                                  (result/ok (assoc helper :id id))))
+                   ;; No create was attempted, so there is nothing to remove.
+                     :unattempted? (and before (not (pos? before)))})
                   (catch Object _ {:thrown (:throwable &throw-context)}))
         thrown  (or (:thrown outcome) (interrupted helper))
         undo!   #(acquisition/without-interrupt (fn [] (remove! descriptor helper)))
         ;; What a removal outcome did not finish, as a throwable to suppress.
-        failure (fn [removal problem] (or (:thrown removal) (ex-info (:message problem) problem)))]
+        failure (fn [removal problem] (or (:thrown removal) (ex-info (:message problem) problem)))
+        ;; A throw that is neither an Error nor an interrupt, with an
+        ;; interrupt pending after the removal: thrown as that interrupt.
+        masked? (fn [t] (and (nil? (cleanup/fatal-cause t)) (some? (interrupted helper))))]
     (cond
-      (and (nil? thrown) (result/ok? (:value outcome)))
+      (and (nil? thrown) (or (result/ok? (:value outcome)) (:unattempted? outcome)))
       (:value outcome)
 
       thrown
-      (cleanup/after-failure! thrown #(let [removal {:value (undo!)}]
-                                        (when-let [problem (removal-problem helper removal)]
-                                          (throw (failure removal problem)))))
+      (try+
+        (cleanup/after-failure! thrown #(let [removal {:value (undo!)}]
+                                          (when-let [problem (removal-problem helper removal)]
+                                            (throw (failure removal problem)))))
+        ;; The throwable, not slingshot's object: an ex-info anywhere in the
+        ;; chain makes the object its data map.
+        (catch Object _
+          (let [t (:throwable &throw-context)]
+            (if (masked? t)
+              (cleanup/propagate! (doto ^Throwable (interrupted helper) (.addSuppressed t)))
+              (throw+)))))
 
       :else
-      ;; An Error the removal throws is not caught: it ends the launch.
+      ;; An Error or interrupt the removal throws ends the launch.
       (let [removal (try+ {:value (undo!)}
-                          (catch not-error? _ {:thrown (:throwable &throw-context)}))
+                          (catch Object _
+                            (let [t (:throwable &throw-context)]
+                              (if-let [fatal (cleanup/fatal-cause t)] (cleanup/propagate! fatal) {:thrown t}))))
             problem (removal-problem helper removal)]
         (if-let [late (interrupted helper)]
           (cleanup/after-failure! late #(when problem (throw (failure removal problem))))
@@ -274,31 +388,55 @@
 
 (defn ^{:stratum 2} launch!
   "Launches the git helper of capsule CAPSULE-NAME in launch attempt
-   ATTEMPT, stopping by TIME-LIMIT-MS as the capsule does, with PACKAGED
-   settings (`helper-settings/settings`). Before anything is created: the
+   ATTEMPT, stopping by DEADLINE-MS, the epoch millisecond the capsule
+   must end by (nil for none), with PACKAGED settings
+   (`helper-settings/settings`). Before anything is created: the
    settings' uid must not be the capsule's, a runtime that passes options
    to make the helper's network isolated must be qualified for them on
    every fact the registry names (`network/check-isolated` on its
-   `network/runtime-facts`), the image is built when missing, never
-   pulled, and its digest resolved, in bounded time (`prepare-image!`),
-   and the plan gated (`gate-refusal`). An interrupt pending after the
+   `network/read-runtime-facts`, within `process/default-release-timeout-ms`
+   or the time left, whichever is less, a read that bound stops being a
+   :timeout failure), the image is built when missing, never
+   pulled, and its digest resolved, within :prepare-timeout-ms or the
+   time left before DEADLINE-MS, whichever is less (`prepare-image!`).
+   A deadline that has passed before the runtime check, or before the
+   image's preparation, is a :timeout failure, with nothing more run.
+   `start!` then gates the plan with the time left. An interrupt pending after the
    runtime check or the image's preparation, whose runtime commands fail
    when one stops them, is thrown as InterruptedException instead of
-   their failure. Ok data: the helper (`helper-for`)."
-  [descriptor capsule-name attempt time-limit-ms packaged]
+   their failure. Ok data: the helper (`helper-for`), with its container's
+   full :id."
+  [descriptor capsule-name attempt deadline-ms packaged]
   (result/and-then
    (helper-settings/settings packaged)
    (fn [s]
      (let [kind     (descriptor/kind descriptor)
            helper   (helper-for capsule-name attempt)
-           settled  (fn [r] (if-let [late (interrupted helper)] (throw late) r))]
+           settled  (fn [r] (if-let [late (interrupted helper)] (throw late) r))
+           ;; :timeout when no time is LEFT before the capsule's deadline.
+           passed   (fn [left]
+                      (when (and left (not (pos? left)))
+                        (result/err :timeout (messages/t :oci/git-helper-deadline-passed {:name (:container helper)})
+                                    {:deadline-ms deadline-ms})))]
        (or (when (= (registry/default kind :uid) (:uid s))
              (result/err :git-helper/shared-uid (messages/t :oci/git-helper-shared-uid {:uid (:uid s)})))
-           (when (registry/flag kind :isolated-network-create)
-             (let [qualified (settled (network/check-isolated descriptor (network/runtime-facts descriptor)))]
-               (when (result/err? qualified) qualified)))
-           (result/and-then
-            (settled (prepare-image! descriptor s))
-            (fn [{:keys [digest]}]
-              (or (gate-refusal descriptor digest (launch/keep-alive-command time-limit-ms))
-                  (start! descriptor s helper digest time-limit-ms)))))))))
+           ;; One read of the time left serves both the check and the cap,
+           ;; so the runtime check never gets a bound of zero or less, which
+           ;; `process/run-runtime-timed` would run unbounded.
+           (let [left (some-> deadline-ms (- (now-ms)))]
+             (or (passed left)
+                 (when (registry/flag kind :isolated-network-create)
+                   (let [ms        (capped process/default-release-timeout-ms left)
+                         read      (network/read-runtime-facts descriptor ms)
+                         qualified (settled (if (:timed-out? read)
+                                              (result/err :timeout (messages/t :oci/git-helper-facts-timeout
+                                                                               {:name (:container helper) :ms ms})
+                                                          {:timeout-ms ms})
+                                              (network/check-isolated descriptor (:facts read))))]
+                     (when (result/err? qualified) qualified)))))
+           (let [left (some-> deadline-ms (- (now-ms)))]
+             (or (passed left)
+                 (result/and-then
+                  (settled (prepare-image! descriptor (update s :prepare-timeout-ms capped left)))
+                  (fn [{:keys [digest]}]
+                    (start! descriptor s helper digest deadline-ms))))))))))

@@ -41,9 +41,9 @@
   (recover [_ handle submission turn text]
     (let [found (turn/recovered-launch native handle (:submission/config submission) (:submission/binding submission) turn text)]
       (governed/diagnostic native
-        (cond-> found
-          (and (:native/governed-base-url native) (:native/id found) (not (governed/session-id? (:native/id found)))) (assoc :native/id nil))
-        (msg/t :anomalies.agent-worker/hosted-operation-failed))))
+                           (cond-> found
+                             (and (:native/governed-base-url native) (:native/id found) (not (governed/session-id? (:native/id found)))) (assoc :native/id nil))
+                           (msg/t :anomalies.agent-worker/hosted-operation-failed))))
   (inspect [_ handle session]
     (governed/diagnostic native (turn/status handle session) (msg/t :anomalies.agent-worker/hosted-operation-failed)))
   (send-input! [_ handle submission session text]
@@ -53,14 +53,14 @@
           config (when (and native-id (not (anomaly/anomaly? read)))
                    (turn/remaining-budget native handle (:submission/config submission) attempt (:session/turn session)))]
       (governed/diagnostic native
-        (cond
-          (anomaly/anomaly? read) read
-          (or (nil? native-id) (and (:native/governed-base-url native) (not (governed/session-id? native-id))))
-          (anomaly/sub-anomaly :conflict :anomalies.agent-worker/native-session-unknown
-                                               (msg/t :anomalies.agent-worker/native-session-unknown) {})
-          (anomaly/anomaly? config) config
-          :else (turn/launch! native handle config (:submission/binding submission) (inc (:session/turn session)) text native-id))
-        (msg/t :anomalies.agent-worker/hosted-operation-failed))))
+                           (cond
+                             (anomaly/anomaly? read) read
+                             (or (nil? native-id) (and (:native/governed-base-url native) (not (governed/session-id? native-id))))
+                             (anomaly/sub-anomaly :conflict :anomalies.agent-worker/native-session-unknown
+                                                  (msg/t :anomalies.agent-worker/native-session-unknown) {})
+                             (anomaly/anomaly? config) config
+                             :else (turn/launch! native handle config (:submission/binding submission) (inc (:session/turn session)) text native-id))
+                           (msg/t :anomalies.agent-worker/hosted-operation-failed))))
   (request-cancel! [_ handle session] (turn/cancel! handle session))
   (artifact-paths [_ _handle session]
     (if (:native/governed-base-url native)

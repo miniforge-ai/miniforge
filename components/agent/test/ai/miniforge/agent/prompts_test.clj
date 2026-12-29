@@ -151,6 +151,45 @@
   "Reviewer text keeping input from outside the repository out of the check."
   #"Input from outside\s+the repository, such as user config or an external API, has no writer\s+here, so this check does not apply to it")
 
+(def ^{:stratum 0} criterion-does-not-exempt-a-read
+  "Reviewer text keeping the check when a criterion or plan asks for the read."
+  #"An acceptance\s+criterion or plan that asks for the read does not change this: the\s+read meets it only once the writer exists too")
+
+(def ^{:stratum 0} plan-names-the-writer
+  "Planner text naming the writer of a value a criterion reads, or planning
+   one when nothing writes it."
+  #"find the code\s+outside tests that writes it with `context_grep` and name it in the\s+criterion\.[\s\S]+?If nothing writes it, the read never gets a\s+value outside its tests: add a task that writes it, and make the reading\s+task depend on it")
+
+(def ^{:stratum 0} writer-runs-outside-tests
+  "Planner and reviewer text following a writer that runs only on input
+   nothing outside tests produces back to that input's producer."
+  #"A writer counts\s+only when it runs outside tests: if it runs\s+only on an event or key\s+that nothing outside tests produces, search for\s+that producer the\s+same way\.")
+
+(def ^{:stratum 0} default-keeps-the-read
+  "Reviewer text refusing a fallback default as the fix for a read with no
+   writer."
+  #"A default such as `\(or \(:k m\) fallback\)` keeps the read:\s+the fix writes the value or removes the read\.")
+
+(def ^{:stratum 0} second-copy-of-a-decision-blocks
+  "The reviewer item on a second copy of a decision, matched whole: its
+   trigger, the trace past the call, the hardcoded-set example, the
+   blocking rule and the fix. Nothing follows the fix in the item: next
+   comes a sibling item, a blank line and then a line indented less
+   than the item's text, or the end of the prompt."
+  #"\*\*A second copy of a decision\*\*: when the change decides something a\s+function in the repository already decides, such as whether a check\s+passed or which group a violation falls in, find that function with\s+`context_grep` and trace the change's answer back to that function's\s+own answer\. A call to the function is not enough: the code can read\s+another field of its result, or work the answer out again beside it\.\s+A copy, such as a hardcoded set of the actions that block, can\s+disagree with the original\. Name an input on which the two give\s+different answers: that is `:blocking`, because a caller then gets\s+two answers to one question\. The fix uses the function's own answer,\s+or derives both answers from one place\.(?=\n[ ]{0,3}- |\n(?:[ ]*\n)+(?:[ ]{0,4}\S|\z)|\z)")
+
+(def ^{:stratum 0} uncalled-code-blocks
+  "The reviewer item on new code that only tests call, matched whole: its
+   trigger, the search for a caller, registrations as callers, the
+   blocking rule, parameters as reads, and the exemption for a criterion
+   about the new code alone."
+  #"\*\*New code that nothing calls\*\*: when an acceptance criterion says\s+what the system does, such as that every agent invocation records\s+its stop reason, find the code outside tests that calls the new code\s+on that path: search for the new namespace or function with\s+`context_grep`\. A registration the system loads counts as a caller,\s+such as a `defmethod` of a multimethod it calls or an entry in a\s+registry file it reads\. If only tests reach the new code, the\s+criterion is not met, however well those tests pass: that is\s+`:blocking`\. Name the caller in the issue, or say that you found\s+none\. A function's parameters are reads too: if nothing outside tests\s+calls the function, nothing writes them\. A criterion about the new\s+code alone, such as what a function returns for an input, needs no\s+caller\.(?=\n[ ]{0,3}- )")
+
+(def ^{:stratum 0} plan-names-the-caller
+  "Planner text putting a criterion about what the system does in a task
+   that changes the code on that path."
+  #"When a criterion says what the system does, such as\s+that every agent invocation records its stop reason, put it in a task\s+that changes the code on that path, and name that code in the\s+criterion: new code that only tests call does not meet it\.")
+
 (defn- ^{:stratum 0} fault-anomaly
   [f]
   (try+
@@ -253,7 +292,34 @@
   (testing "given the reviewer prompt → a read of repository data that nothing outside tests writes is a blocking issue, and outside input is exempt"
     (let [system (:prompt/system (prompts/load-prompt-data :reviewer))]
       (is (re-find read-with-no-writer-blocks system))
-      (is (re-find outside-input-exempt system)))))
+      (is (re-find outside-input-exempt system))))
+  (testing "given the reviewer prompt → a criterion or plan that asks for the read does not exempt it"
+    (is (re-find criterion-does-not-exempt-a-read
+                 (:prompt/system (prompts/load-prompt-data :reviewer)))))
+  (testing "given the planner prompt → a criterion that reads a value names its writer, or a task adds one"
+    (is (re-find plan-names-the-writer
+                 (:prompt/system (prompts/load-prompt-data :planner)))))
+  (testing "given the planner and reviewer prompts → a writer fed only by input nothing produces is traced back to that input"
+    (is (re-find writer-runs-outside-tests
+                 (:prompt/system (prompts/load-prompt-data :planner))))
+    (is (re-find writer-runs-outside-tests
+                 (:prompt/system (prompts/load-prompt-data :reviewer)))))
+  (testing "given the reviewer prompt → a fallback default does not fix a read with no writer"
+    (is (re-find default-keeps-the-read
+                 (:prompt/system (prompts/load-prompt-data :reviewer))))))
+
+(deftest ^{:stratum 1} test-prompts-trace-new-code-to-its-caller
+  (testing "given the reviewer prompt → a criterion about the system is not met by code only tests call, and the whole item is present"
+    (is (re-find uncalled-code-blocks
+                 (:prompt/system (prompts/load-prompt-data :reviewer)))))
+  (testing "given the planner prompt → a criterion about the system goes to a task that changes the code on that path"
+    (is (re-find plan-names-the-caller
+                 (:prompt/system (prompts/load-prompt-data :planner))))))
+
+(deftest ^{:stratum 1} test-reviewer-prompt-blocks-a-second-copy-of-a-decision
+  (testing "given the reviewer prompt → the whole second-copy item is present: trigger, trace past the call, hardcoded-set example, blocking rule and fix"
+    (is (re-find second-copy-of-a-decision-blocks
+                 (:prompt/system (prompts/load-prompt-data :reviewer))))))
 
 (deftest ^{:stratum 1} test-reviewer-prompt-blocks-on-severity-alone
   (testing "given the reviewer prompt → only :blocking issues block, a :blocking issue blocks an approval, and no rule lets warnings block"

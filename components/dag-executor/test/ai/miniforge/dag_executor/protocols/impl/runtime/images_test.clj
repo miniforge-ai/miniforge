@@ -31,15 +31,6 @@
    The leading registry segment must contain a dot (e.g. `docker.io`)."
   #"^[a-z0-9.-]+\.[a-z0-9.-]+/[^/]+(/[^/]+)*(:[^@:/]+|@sha256:[a-f0-9]{64})$")
 
-(deftest ^{:stratum 0} images-task-runner-images-excludes-default-test
-  (testing "task-runner-images returns only buildable runners (no :default)"
-    (let [keys (set (keys (images/task-runner-images)))]
-      (is (not (contains? keys :default)))
-      (is (contains? keys :minimal))
-      (is (contains? keys :clojure))
-      (is (contains? keys :gateway) "so the gateway image is built here and never pulled, like a task image")
-      (is (not (contains? keys :git-helper)) "a sidecar, which no task runs in"))))
-
 (deftest ^{:stratum 0} test-a-sidecar-image-is-built-here-but-is-no-tasks-image
   (testing "given the git helper, marked :sidecar? → buildable, so built and never pulled, and not a task image"
     (is (true? (:sidecar? (images/entry :git-helper))))
@@ -82,6 +73,17 @@
       (testing (str "image " k)
         (is (re-matches fully-qualified-image-pattern (:image entry))
             (str "Image " k " is not fully qualified: " (:image entry)))))))
+
+(deftest ^{:stratum 1} images-task-runner-images-excludes-default-test
+  (testing "given the image catalog → task-runner-images holds the task images, without :default or :gateway"
+    (let [keys (set (keys (images/task-runner-images)))]
+      (is (not (contains? keys :default)))
+      (is (not (contains? keys :gateway)) "the executor builds the gateway image itself and runs only its id (§8.3)")
+      (is (not (contains? (images/buildable-images) :gateway)) "so the catalog build does not build it either")
+      (is (re-matches fully-qualified-image-pattern (images/image :gateway)))
+      (is (contains? keys :minimal))
+      (is (contains? keys :clojure))
+      (is (not (contains? keys :git-helper)) "a sidecar, which no task runs in"))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

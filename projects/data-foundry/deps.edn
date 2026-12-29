@@ -56,6 +56,7 @@
         ai.miniforge/resource-cleanup          {:local/root "../../components/resource-cleanup"}
         ai.miniforge/knowledge                 {:local/root "../../components/knowledge"}
         ai.miniforge/llm                       {:local/root "../../components/llm"}
+        ai.miniforge/model-gateway             {:local/root "../../components/model-gateway"}
         ai.miniforge/logging                   {:local/root "../../components/logging"}
         ai.miniforge/messages                  {:local/root "../../components/messages"}
         ai.miniforge/phase                     {:local/root "../../components/phase"}
@@ -67,6 +68,7 @@
  :aliases
  {:test {:extra-paths ["../../bases/etl/test"
                        "../../bases/etl/test-resources"
+                       "../../components/publish-effect/test"
                        "../../components/workbench-etl-adapter/test"]
          ;; Test-only: no base requires these, so the uberjar leaves them out.
          :extra-deps {ai.miniforge/dataset         {:local/root "../../components/dataset"}

@@ -97,8 +97,8 @@
     :else
     {:type :exact
      :version (if (str/starts-with? constraint-str "=")
-               (subs constraint-str 1)
-               constraint-str)}))
+                (subs constraint-str 1)
+                constraint-str)}))
 
 ;------------------------------------------------------------------------------ Layer 1
 

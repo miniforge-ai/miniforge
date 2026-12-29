@@ -26,8 +26,8 @@
   (-> context
       (update :execution/errors conj
               (outcome/make-execution-error :dashboard-stop
-                                    (:anomaly/message stop-anomaly)
-                                    {:data (:anomaly/data stop-anomaly)}))
+                                            (:anomaly/message stop-anomaly)
+                                            {:data (:anomaly/data stop-anomaly)}))
       (ctx/transition-to-cancelled)))
 
 (defn- ^{:stratum 0} stop-recorded?
@@ -45,7 +45,7 @@
    the timeout."
   [pipeline context callbacks control-state]
   (llm/call-with-cancel-signal #(or (boolean (:stopped @control-state))
-                                   (time-limit/deadline-passed? context))
+                                    (time-limit/deadline-passed? context))
                                #(phase-step/execute-phase pipeline context callbacks
                                                           control-state)))
 
@@ -57,14 +57,16 @@
    :paused, so :stopped is re-read on every poll: a run paused and then
    cancelled leaves the wait and takes the stop path instead of waiting
    for a resume that may never come. A run whose deadline passes while
-   paused leaves it too, and takes the timeout path."
+   paused leaves it too, and takes the timeout path: each poll's sleep is
+   cut to the time left, so the wait ends at the deadline, not at the
+   next poll."
   [control-state context]
   (when (:paused @control-state)
     (log/debug runner-logger :system :workflow/execution-paused
                {:message (messages/t :status/paused)})
     (while (let [{:keys [paused stopped]} @control-state]
              (and paused (not stopped) (not (time-limit/deadline-passed? context))))
-      (Thread/sleep (defaults/pause-poll-interval-ms)))))
+      (Thread/sleep (long (time-limit/bound-wait-ms context (defaults/pause-poll-interval-ms)))))))
 
 (defn- ^{:stratum 1} check-stopped
   "Return a dashboard-stop anomaly when the control state is stopped."

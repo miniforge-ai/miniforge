@@ -27,6 +27,7 @@
             [clojure.edn :as edn]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
+            [integration-shards :as shards]
             [test-runner :as sut]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -40,6 +41,7 @@
    "../../components/file-durability/test"
    "../../components/dag-executor/test"
    "../../components/gate/test"
+   "../../components/phase-software-factory/test"
    "../../components/subprocess/test"
    "../../components/llm/test"
    "../../components/model-gateway/test"])
@@ -80,12 +82,12 @@
 (deftest ^{:stratum 0} discovers-miniforge-core-project-test-test
   (is (= ["ai.miniforge.cli.core-help-examples-test"
           "ai.miniforge.workflow.kernel-loader-integration-test"]
-         (sut/discovered-project-tests "miniforge-core"))))
+         (shards/discovered-project-tests "miniforge-core"))))
 
 (deftest ^{:stratum 0} discovers-qualification-project-test-test
   (is (= ["ai.miniforge.hosting-target.cluster-contract-integration-test"
           "ai.miniforge.hosting-target.local-target-integration-test"]
-         (sut/discovered-project-tests "qualification"))))
+         (shards/discovered-project-tests "qualification"))))
 
 (deftest ^{:stratum 0} external-tests-are-skipped-by-default-test
   (testing "the skip form drops :test from ^:external vars only"
@@ -170,12 +172,12 @@
   (let [tests (test-files-under "projects/sandbox/test")
         deps (project-deps "sandbox")]
     (is (seq tests))
-    (is (= tests (set (sut/discovered-project-tests "sandbox"))))
+    (is (= tests (set (shards/discovered-project-tests "sandbox"))))
     (is (some #{"test"} (get-in deps [:aliases :integration :extra-paths])))
     (is (not-any? #{"test"} (:paths deps)))))
 
 (deftest ^{:stratum 1} discovers-every-miniforge-project-test-test
-  (let [discovered (set (sut/discovered-project-tests "miniforge"))]
+  (let [discovered (set (shards/discovered-project-tests "miniforge"))]
     (testing "the namespaces the hand-written list missed are discovered"
       (doseq [ns-name previously-unrun]
         (is (contains? discovered ns-name) ns-name)))
@@ -204,7 +206,7 @@
       (is (seq kind))
       (is (= (test-files-under "projects/agent-environments/kind") kind)))
     (testing "bb test:integration, which CI runs, discovers none of them"
-      (is (empty? (filter kind (sut/discovered-project-tests "agent-environments")))))))
+      (is (empty? (filter kind (shards/discovered-project-tests "agent-environments")))))))
 
 (deftest ^{:stratum 1} test-project-tests-stay-off-build-classpaths
   (let [{:keys [paths aliases]} (project-deps "miniforge")]

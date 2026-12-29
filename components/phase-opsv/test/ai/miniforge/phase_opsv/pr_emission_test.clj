@@ -18,7 +18,7 @@
         boundary actuation/at-mutation-boundary!
         admissions (atom 0)
         output (with-redefs [actuation/at-mutation-boundary!
-                            (fn [f op] (swap! admissions inc) (boundary f op))]
+                             (fn [f op] (swap! admissions inc) (boundary f op))]
                  (phase/actuate ctx))
         record (:opsv/actuation-record output)
         transaction (first (:opsv/effect-transactions output))

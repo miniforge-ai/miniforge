@@ -251,12 +251,12 @@
             to-agent     (:message/to-agent routed-msg)
             message-type (:message/type routed-msg)
             sent-event   (emit-inter-agent-event!
-                           stream workflow-id from-agent to-agent message-type
-                           events/inter-agent-message-sent)]
+                          stream workflow-id from-agent to-agent message-type
+                          events/inter-agent-message-sent)]
         ;; Emit :agent/message-received on behalf of the recipient agent.
         (emit-inter-agent-event!
-          stream workflow-id from-agent to-agent message-type
-          events/inter-agent-message-received)
+         stream workflow-id from-agent to-agent message-type
+         events/inter-agent-message-received)
         {:message routed-msg
          :event sent-event}))))
 

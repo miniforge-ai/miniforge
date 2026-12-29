@@ -28,11 +28,13 @@
    [clojure.test :refer [deftest testing is]]
    [clojure.string :as str]
    [ai.miniforge.dag-executor.interface :as dag]
+   [ai.miniforge.gate.interface :as gate]
    [ai.miniforge.pr-lifecycle.fix-head :as fix-head]
    [ai.miniforge.pr-lifecycle.fix-loop :as fix]
    [ai.miniforge.pr-lifecycle.fix-prompt :as fix-prompt]
    [ai.miniforge.pr-lifecycle.github-conversation :as conversation]
    [ai.miniforge.pr-lifecycle.policy-eval.git-dir :as git-dir]
+   [ai.miniforge.redaction.interface :as redaction]
    [ai.miniforge.release-executor.interface :as release]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -143,9 +145,27 @@
                       (dag/ok {:reply-posted true :resolved false}))]
         (let [ctx {:fix/comment-id 789 :fix/parent-pr-number 123}
               result (fix/resolve-comment-thread "/tmp" ctx 456 nil
-                                                  :auto-resolve false)]
+                                                 :auto-resolve false)]
           (is (dag/ok? result))
           (is (= [:auto-resolve false] (take-last 2 @call))))))))
+
+;------------------------------------------------------------------------------ Fix Gates
+(deftest ^{:stratum 0} test-a-refused-fix-names-the-commit-id-and-redacts-what-the-gates-repeat
+  (testing "given the secrets gate's finding named by a full commit id that starts with 12 card-shaped digits, and a syntax error repeating a credential → the refusal names both gates and the whole id, without the credential"
+    (with-redefs [gate/check-gates
+                  (constantly {:passed? false
+                               :failed-gates [{:gate :syntax
+                                               :errors [{:type :syntax-error :message "src/a.clj:1: unexpected AKIAIOSFODNN7EXAMPLE"}]}
+                                              {:gate :no-secrets
+                                               :errors [{:type :secrets-detected
+                                                         :message "Secret-shaped values at settings.txt:1 (123456789015abcdef0123456789abcdef012345)."}]}]})]
+      (let [result (fix/check-fix "/nonexistent" "c0" {} {:code/files []} nil nil)
+            message (get-in result [:error :message])]
+        (is (= :fix-rejected (get-in result [:error :code])))
+        (is (str/includes? message "syntax, no-secrets"))
+        (is (str/includes? message "settings.txt:1 (123456789015abcdef0123456789abcdef012345)"))
+        (is (str/includes? message (str "src/a.clj:1: unexpected " (redaction/marker))))
+        (is (not (str/includes? message "AKIAIOSFODNN7EXAMPLE")))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -192,7 +212,7 @@
     (let [failure {:type :ci-failure :summary "test failures"}
           prev [{:attempt 1 :error "first try failed"}]
           ctx (fix/create-fix-context test-task test-pr-info failure
-                                       :previous-fixes prev)]
+                                      :previous-fixes prev)]
       (is (= prev (:fix/previous-fixes ctx))))))
 
 (deftest ^{:stratum 1} create-fix-context-comment-metadata-test

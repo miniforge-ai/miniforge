@@ -46,8 +46,14 @@
       (when-let [choice (some probe (ordered executor-types preferred))]
         (allowed policy? owner (current-claims host owner) (:executor-type choice))))))
 
+(defn ^{:stratum 2} eligible?
+  "Check an existing selection without choosing or probing another executor."
+  [{:keys [executor-types policy?] :as host} {:keys [owner executor-type] :as selection}]
+  (and (vector? executor-types) (some #{executor-type} executor-types)
+       (= selection (allowed policy? owner (current-claims host owner) executor-type))))
+
 (defn ^{:stratum 2} confirm! [{:keys [policy? observe! retain! executor-types] :as host}
-                             owner selection acquired]
+                              owner selection acquired]
   (boolean
    (when-let [claims (and (map? acquired) (map? selection) (fn? observe!) (fn? retain!)
                           (current-claims host owner))]

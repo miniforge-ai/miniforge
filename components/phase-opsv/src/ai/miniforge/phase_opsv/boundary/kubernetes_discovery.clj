@@ -15,7 +15,7 @@
 (defn- ^{:stratum 0} acquired! [configuration]
   (let [settings (:discovery/kubernetes configuration)]
     (anomaly/let-ok [fingerprint (kubernetes/observe-fingerprint! settings)
-                    drivers (signals/observe! configuration)]
+                     drivers (signals/observe! configuration)]
       {:discovery/kubernetes-fingerprint fingerprint
        :discovery/candidate-drivers drivers})))
 

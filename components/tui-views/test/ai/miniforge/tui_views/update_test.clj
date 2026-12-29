@@ -43,8 +43,8 @@
 
   (testing "Escape exits mode"
     (let [m (util/apply-updates (util/fresh-model)
-              [[:input {:key :key/colon :char \:}]
-               [:input :key/escape]])]
+                                [[:input {:key :key/colon :char \:}]
+                                 [:input :key/escape]])]
       (is (util/mode-is? m :normal))
       (is (= "" (:command-buf m))))))
 
@@ -129,38 +129,38 @@
 (deftest ^{:stratum 0} search-mode-mapped-letters-test
   (testing "Typing /release in search mode captures all letters"
     (let [m (util/apply-updates (util/fresh-model)
-              [[:input {:key :key/slash :char \/}]    ;; enter search mode
-               [:input {:key :key/r :char \r}]        ;; mapped letter
-               [:input {:key :key/e :char \e}]        ;; mapped letter
-               [:input {:key :key/l :char \l}]        ;; mapped letter
-               [:input {:key :key/e :char \e}]        ;; mapped letter
-               [:input {:key :key/a :char \a}]        ;; mapped letter
-               [:input {:key nil :char \s}]            ;; unmapped letter
-               [:input {:key :key/e :char \e}]])]     ;; mapped letter
+                                [[:input {:key :key/slash :char \/}]    ;; enter search mode
+                                 [:input {:key :key/r :char \r}]        ;; mapped letter
+                                 [:input {:key :key/e :char \e}]        ;; mapped letter
+                                 [:input {:key :key/l :char \l}]        ;; mapped letter
+                                 [:input {:key :key/e :char \e}]        ;; mapped letter
+                                 [:input {:key :key/a :char \a}]        ;; mapped letter
+                                 [:input {:key nil :char \s}]            ;; unmapped letter
+                                 [:input {:key :key/e :char \e}]])]     ;; mapped letter
       (is (util/mode-is? m :search))
       (is (= "/release" (:command-buf m)))))
 
   (testing "Typing :theme dark in command mode captures all letters"
     (let [m (util/apply-updates (util/fresh-model)
-              [[:input {:key :key/colon :char \:}]     ;; enter command mode
-               [:input {:key nil :char \t}]             ;; unmapped
-               [:input {:key :key/h :char \h}]          ;; mapped
-               [:input {:key :key/e :char \e}]          ;; mapped
-               [:input {:key nil :char \m}]             ;; unmapped
-               [:input {:key :key/e :char \e}]          ;; mapped
-               [:input {:key :key/space :char \space}]  ;; space
-               [:input {:key nil :char \d}]             ;; unmapped
-               [:input {:key :key/a :char \a}]          ;; mapped
-               [:input {:key :key/r :char \r}]          ;; mapped
-               [:input {:key :key/k :char \k}]])]       ;; mapped
+                                [[:input {:key :key/colon :char \:}]     ;; enter command mode
+                                 [:input {:key nil :char \t}]             ;; unmapped
+                                 [:input {:key :key/h :char \h}]          ;; mapped
+                                 [:input {:key :key/e :char \e}]          ;; mapped
+                                 [:input {:key nil :char \m}]             ;; unmapped
+                                 [:input {:key :key/e :char \e}]          ;; mapped
+                                 [:input {:key :key/space :char \space}]  ;; space
+                                 [:input {:key nil :char \d}]             ;; unmapped
+                                 [:input {:key :key/a :char \a}]          ;; mapped
+                                 [:input {:key :key/r :char \r}]          ;; mapped
+                                 [:input {:key :key/k :char \k}]])]       ;; mapped
       (is (util/mode-is? m :command))
       (is (= ":theme dark" (:command-buf m)))))
 
   (testing "Escape exits search mode and clears buffer"
     (let [m (util/apply-updates (util/fresh-model)
-              [[:input {:key :key/slash :char \/}]
-               [:input {:key :key/r :char \r}]
-               [:input :key/escape]])]
+                                [[:input {:key :key/slash :char \/}]
+                                 [:input {:key :key/r :char \r}]
+                                 [:input :key/escape]])]
       (is (util/mode-is? m :normal))
       (is (= "" (:command-buf m))))))
 
@@ -193,10 +193,10 @@
   "Apply a command string to model: enters command mode, types it, presses Enter."
   [model cmd-str]
   (util/apply-updates model
-    (into [[:input {:key :key/colon :char \:}]]   ;; enter command mode
-          (conj (vec (for [ch cmd-str]
-                       [:input {:key nil :char ch}]))
-                [:input :key/enter]))))  ;; execute
+                      (into [[:input {:key :key/colon :char \:}]]   ;; enter command mode
+                            (conj (vec (for [ch cmd-str]
+                                         [:input {:key nil :char ch}]))
+                                  [:input :key/enter]))))  ;; execute
 
 ;; ---------------------------------------------------------------------------
 ;; PR event handler tests
@@ -206,7 +206,7 @@
     (let [prs [{:pr/repo "r1" :pr/number 1 :pr/title "First"}
                {:pr/repo "r2" :pr/number 2 :pr/title "Second"}]
           m (update/update-model (util/fresh-model)
-              [:msg/prs-synced {:pr-items prs}])]
+                                 [:msg/prs-synced {:pr-items prs}])]
       (is (= 2 (count (:pr-items m))))
       (is (str/includes? (:flash-message m) "Synced"))
       (is (str/includes? (:flash-message m) "2 PRs"))))
@@ -222,8 +222,8 @@
     (let [m (-> (util/fresh-model)
                 (assoc :browse-repos-loading? true)
                 (update/update-model
-                  [:msg/repos-browsed {:success? true
-                                       :repos ["acme/repo1" "acme/repo2"]}]))]
+                 [:msg/repos-browsed {:success? true
+                                      :repos ["acme/repo1" "acme/repo2"]}]))]
       (is (= ["acme/repo1" "acme/repo2"] (:browse-repos m)))
       (is (false? (:browse-repos-loading? m)))
       (is (str/includes? (:flash-message m) "Loaded 2 remote repo(s)"))))
@@ -232,7 +232,7 @@
     (let [m (-> (util/fresh-model)
                 (assoc :browse-repos-loading? true)
                 (update/update-model
-                  [:msg/repos-browsed {:success? false :error "auth failed"}]))]
+                 [:msg/repos-browsed {:success? false :error "auth failed"}]))]
       (is (false? (:browse-repos-loading? m)))
       (is (str/includes? (:flash-message m) "Repo browse failed"))
       (is (str/includes? (:flash-message m) "auth failed"))))
@@ -241,9 +241,9 @@
     (let [m (-> (util/fresh-model)
                 (assoc :browse-repos-loading? true)
                 (update/update-model
-                  [:msg/repos-browsed {:success? false
-                                       :error-source :graphql
-                                       :error nil}]))]
+                 [:msg/repos-browsed {:success? false
+                                      :error-source :graphql
+                                      :error nil}]))]
       (is (false? (:browse-repos-loading? m)))
       (is (str/includes? (:flash-message m) "(graphql)"))
       (is (str/includes? (:flash-message m) "no error details"))))
@@ -258,8 +258,8 @@
                          :completion-idx 0
                          :browse-repos-loading? true)
                   (update/update-model
-                    [:msg/repos-browsed {:success? true
-                                         :repos ["acme/new-repo"]}]))]
+                   [:msg/repos-browsed {:success? true
+                                        :repos ["acme/new-repo"]}]))]
         (is (false? (:browse-repos-loading? m)))
         (is (true? (:completing? m)))
         (is (some #{"acme/new-repo"} (:completions m)))))))
@@ -270,8 +270,8 @@
                 (assoc :pr-items [{:pr/repo "r1" :pr/number 1 :pr/title "Old"
                                    :pr/status :open}])
                 (update/update-model
-                  [:msg/pr-updated {:pr/repo "r1" :pr/number 1
-                                    :pr/status :merge-ready}]))]
+                 [:msg/pr-updated {:pr/repo "r1" :pr/number 1
+                                   :pr/status :merge-ready}]))]
       (is (= :merge-ready (get-in m [:pr-items 0 :pr/status])))
       (is (= "Old" (get-in m [:pr-items 0 :pr/title]))))))
 
@@ -281,14 +281,14 @@
                 (assoc :pr-items [{:pr/repo "r1" :pr/number 1 :pr/title "A"}
                                   {:pr/repo "r2" :pr/number 2 :pr/title "B"}])
                 (update/update-model
-                  [:msg/pr-removed {:pr/repo "r1" :pr/number 1}]))]
+                 [:msg/pr-removed {:pr/repo "r1" :pr/number 1}]))]
       (is (= 1 (count (:pr-items m))))
       (is (= "B" (get-in m [:pr-items 0 :pr/title]))))))
 
 (deftest ^{:stratum 0} side-effect-error-test
   (testing ":msg/side-effect-error sets flash message"
     (let [m (update/update-model (util/fresh-model)
-              [:msg/side-effect-error {:type :sync-prs :error "Network timeout"}])]
+                                 [:msg/side-effect-error {:type :sync-prs :error "Network timeout"}])]
       (is (str/includes? (:flash-message m) "Effect error"))
       (is (str/includes? (:flash-message m) "sync-prs"))
       (is (str/includes? (:flash-message m) "Network timeout"))))
@@ -297,8 +297,8 @@
     (let [m (-> (util/fresh-model)
                 (assoc :browse-repos-loading? true)
                 (update/update-model
-                  [:msg/side-effect-error {:type :browse-repos
-                                           :error "Rate limited"}]))]
+                 [:msg/side-effect-error {:type :browse-repos
+                                          :error "Rate limited"}]))]
       (is (false? (:browse-repos-loading? m)))
       (is (str/includes? (:flash-message m) "browse-repos"))
       (is (str/includes? (:flash-message m) "Rate limited")))))
@@ -336,42 +336,42 @@
 (deftest ^{:stratum 1} workflow-events-test
   (testing "Workflow added appears in list"
     (let [m (update/update-model (util/fresh-model)
-              [:msg/workflow-added {:workflow-id wf-id-1 :name "test-wf"}])]
+                                 [:msg/workflow-added {:workflow-id wf-id-1 :name "test-wf"}])]
       (is (util/workflow-count-is? m 1))
       (is (= "test-wf" (:name (first (:workflows m)))))))
 
   (testing "Phase changed updates workflow"
     (let [m (util/apply-updates (util/fresh-model)
-              [[:msg/workflow-added {:workflow-id wf-id-1 :name "test"}]
-               [:msg/phase-changed {:workflow-id wf-id-1 :phase :implement}]])]
+                                [[:msg/workflow-added {:workflow-id wf-id-1 :name "test"}]
+                                 [:msg/phase-changed {:workflow-id wf-id-1 :phase :implement}]])]
       (is (util/workflow-has-phase? m 0 :implement))))
 
   (testing "Workflow done updates status"
     (let [m (util/apply-updates (util/fresh-model)
-              [[:msg/workflow-added {:workflow-id wf-id-1 :name "test"}]
-               [:msg/workflow-done {:workflow-id wf-id-1 :status :success}]])]
+                                [[:msg/workflow-added {:workflow-id wf-id-1 :name "test"}]
+                                 [:msg/workflow-done {:workflow-id wf-id-1 :status :success}]])]
       (is (util/workflow-has-status? m 0 :success))
       (is (= 100 (get-in m [:workflows 0 :progress]))))))
 
 (deftest ^{:stratum 1} gate-result-event-test
   (testing "Passing gate result is stored on workflow"
     (let [m (util/apply-updates (util/fresh-model)
-              [[:msg/workflow-added {:workflow-id wf-id-1 :name "gated"}]
-               [:msg/gate-result {:workflow-id wf-id-1 :gate :lint :passed? true}]])]
+                                [[:msg/workflow-added {:workflow-id wf-id-1 :name "gated"}]
+                                 [:msg/gate-result {:workflow-id wf-id-1 :gate :lint :passed? true}]])]
       (is (= 1 (count (get-in m [:workflows 0 :gate-results]))))
       (is (nil? (:flash-message m)))))
 
   (testing "Failing gate result sets flash message"
     (let [m (util/apply-updates (util/fresh-model)
-              [[:msg/workflow-added {:workflow-id wf-id-1 :name "gated"}]
-               [:msg/gate-result {:workflow-id wf-id-1 :gate :security :passed? false}]])]
+                                [[:msg/workflow-added {:workflow-id wf-id-1 :name "gated"}]
+                                 [:msg/gate-result {:workflow-id wf-id-1 :gate :security :passed? false}]])]
       (is (= 1 (count (get-in m [:workflows 0 :gate-results]))))
       (is (str/includes? (:flash-message m) "FAILED"))))
 
   (testing "Gate result includes timestamp"
     (let [m (util/apply-updates (util/fresh-model)
-              [[:msg/workflow-added {:workflow-id wf-id-1 :name "gated"}]
-               [:msg/gate-result {:workflow-id wf-id-1 :gate :test :passed? true}]])]
+                                [[:msg/workflow-added {:workflow-id wf-id-1 :name "gated"}]
+                                 [:msg/gate-result {:workflow-id wf-id-1 :gate :test :passed? true}]])]
       (is (some? (:last-updated m))))))
 
 (deftest ^{:stratum 1} pr-navigation-test
@@ -519,8 +519,8 @@
 (deftest ^{:stratum 1} agent-started-routes-through-root-update-test
   (testing "Agent started message is routed through the root update"
     (let [m (util/apply-updates (util/fresh-model)
-              [[:msg/workflow-added {:workflow-id wf-id-1 :name "test"}]
-               [:msg/agent-started {:workflow-id wf-id-1 :agent :planner}]])]
+                                [[:msg/workflow-added {:workflow-id wf-id-1 :name "test"}]
+                                 [:msg/agent-started {:workflow-id wf-id-1 :agent :planner}]])]
       (is (= :started (get-in m [:workflows 0 :agents :planner :status]))))))
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -532,8 +532,8 @@
 
   (testing "k moves up in workflow list"
     (let [m (util/apply-updates (two-workflows)
-              [[:input {:key :key/j :char \j}]
-               [:input {:key :key/k :char \k}]])]
+                                [[:input {:key :key/j :char \j}]
+                                 [:input {:key :key/k :char \k}]])]
       (is (util/selected-idx-is? m 0))))
 
   (testing "k at top stays at 0"
@@ -542,15 +542,15 @@
 
   (testing "j at bottom stays at max"
     (let [m (util/apply-updates (two-workflows)
-              [[:input {:key :key/j :char \j}]
-               [:input {:key :key/j :char \j}]
-               [:input {:key :key/j :char \j}]])]
+                                [[:input {:key :key/j :char \j}]
+                                 [:input {:key :key/j :char \j}]
+                                 [:input {:key :key/j :char \j}]])]
       (is (util/selected-idx-is? m 1))))
 
   (testing "g goes to top"
     (let [m (util/apply-updates (two-workflows)
-              [[:input {:key :key/j :char \j}]
-               [:input {:key :key/g :char \g}]])]
+                                [[:input {:key :key/j :char \j}]
+                                 [:input {:key :key/g :char \g}]])]
       (is (util/selected-idx-is? m 0))))
 
   (testing "G goes to bottom"
@@ -560,8 +560,8 @@
 (deftest ^{:stratum 2} view-navigation-test
   (testing "Enter from workflow-list drills into workflow detail"
     (let [m (util/apply-updates
-              (assoc (two-workflows) :view :workflow-list)
-              [[:input :key/enter]])]
+             (assoc (two-workflows) :view :workflow-list)
+             [[:input :key/enter]])]
       (is (util/view-is? m :workflow-detail))
       (is (= wf-id-1 (get-in m [:detail :workflow-id])))))
 
@@ -579,9 +579,9 @@
 
   (testing "Escape from workflow-detail returns to workflow-list"
     (let [m (util/apply-updates
-              (assoc (two-workflows) :view :workflow-list)
-              [[:input :key/enter]
-               [:input :key/escape]])]
+             (assoc (two-workflows) :view :workflow-list)
+             [[:input :key/enter]
+              [:input :key/escape]])]
       (is (util/view-is? m :workflow-list))))
 
   (testing "Number keys switch top-level views (1-7)"
@@ -636,8 +636,8 @@
 
   (testing "a key selects all items after Space (gated behind first selection)"
     (let [m (util/apply-updates (two-workflows)
-              [[:input {:key :key/space :char \space}]  ;; select first
-               [:input {:key :key/a :char \a}]])]
+                                [[:input {:key :key/space :char \space}]  ;; select first
+                                 [:input {:key :key/a :char \a}]])]
       (is (util/selection-count-is? m 2))))
 
   (testing "? key toggles help overlay on"
@@ -668,33 +668,32 @@
                 (update/update-model [:input {:key :key/d2 :char \2}]))] ;; evidence
       (is (util/view-is? m :evidence))
       (let [m2 (update/update-model m [:input {:key :key/d3 :char \3}])]
-        (is (util/view-is? m2 :artifact-browser)))))
-)
+        (is (util/view-is? m2 :artifact-browser))))))
 
 (deftest ^{:stratum 2} help-overlay-dismissal-test
   (testing "? toggles help on then off"
     (let [m (util/apply-updates (util/fresh-model)
-              [[:input {:key :key/question :char \?}]
-               [:input {:key :key/question :char \?}]])]
+                                [[:input {:key :key/question :char \?}]
+                                 [:input {:key :key/question :char \?}]])]
       (is (false? (:help-visible? m)))))
 
   (testing "Escape dismisses help overlay"
     (let [m (util/apply-updates (util/fresh-model)
-              [[:input {:key :key/question :char \?}]
-               [:input :key/escape]])]
+                                [[:input {:key :key/question :char \?}]
+                                 [:input :key/escape]])]
       (is (false? (:help-visible? m)))))
 
   (testing "Navigation keys blocked while help is visible"
     (let [m (util/apply-updates (two-workflows)
-              [[:input {:key :key/question :char \?}]
-               [:input {:key :key/j :char \j}]])]
+                                [[:input {:key :key/question :char \?}]
+                                 [:input {:key :key/j :char \j}]])]
       (is (util/selected-idx-is? m 0))
       (is (true? (:help-visible? m)))))
 
   (testing "q still quits even with help visible"
     (let [m (util/apply-updates (util/fresh-model)
-              [[:input {:key :key/question :char \?}]
-               [:input {:key :key/q :char \q}]])]
+                                [[:input {:key :key/question :char \?}]
+                                 [:input {:key :key/q :char \q}]])]
       (is (true? (:quit? m))))))
 
 ;; ---------------------------------------------------------------------------

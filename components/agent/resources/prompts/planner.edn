@@ -318,6 +318,17 @@ work is needed, proceed with normal plan generation.
    given has `:task/acceptance-criteria`, the specification requires each of
    them: copy each one, as worded, into the task that meets it. One that asks
    for a new test is met by writing that test, not by a test that exists.
+   When a criterion has new code read a value that other code in the
+   repository produces, such as a map key or a nested path, find the code
+   outside tests that writes it with `context_grep` and name it in the
+   criterion. A writer counts only when it runs outside tests: if it runs
+   only on an event or key that nothing outside tests produces, search for
+   that producer the same way. If nothing writes it, the read never gets a
+   value outside its tests: add a task that writes it, and make the reading
+   task depend on it. When a criterion says what the system does, such as
+   that every agent invocation records its stop reason, put it in a task
+   that changes the code on that path, and name that code in the
+   criterion: new code that only tests call does not meet it.
 
 4. **Task Types**:
    - :implement - Write production code and the tests that pin it
