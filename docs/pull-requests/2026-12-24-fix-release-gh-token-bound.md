@@ -138,7 +138,7 @@ anomaly. This PR handles both first, so neither ever reaches a header.
 | `release_executor/push_auth.clj` (review of 87c2d45c2d) | New `usable-token?`: a string, not blank, with no NUL, CR or LF. New `percent-encoded?`; `url-host` reads no host from such an address. |
 | `release_executor/core.clj` (review of 87c2d45c2d, again) | `prepared-release` carries `:pr-repository`. `step-scope-github-token` fails an origin with a `%` as `:origin-percent-encoded`, a state whose `:pr-repository` origin no longer names as `:pr-repository-differs`, and a kept token that is not `usable-token?` as `:release/invalid-token`. |
 | `release_executor/interface.clj`, `release_publish.clj` (review of 87c2d45c2d) | The interface exposes `usable-token?`; `resolve-github-token` uses it in place of its own check. |
-| `release-executor/messages/en-US.edn` (review of 87c2d45c2d) | `:gh/auth-login-host-hint` names `GH_TOKEN` for a subdomain of ghe.com and `GH_ENTERPRISE_TOKEN` for any other host. New `:scope/origin-percent-encoded`, `:scope/origin-moved`, `:scope/token-unusable`. |
+| `release-executor/messages/en-US.edn` (review of 87c2d45c2d) | `:gh/auth-login-host-hint` names `GH_TOKEN` for a subdomain of ghe.com and `GH_ENTERPRISE_TOKEN` for any other host. New `:scope/origin-percent-encoded`, `:scope/origin-moved`, `:scope/origin-moved-unnamed`, `:scope/token-unusable`. |
 | `gh_repository_pin_test.clj`, `pr_lookup_test.clj`, `github_token_scope_test.clj`, `push_token_check_test.clj`, `core_sandbox_test.clj`, `profile_test.clj`, `git_test.clj`, `sandbox_test.clj` (review of 87c2d45c2d) | A stacked release beside the branch's PR into main; origins with a `%`; an origin moved between preparation and publication; the token rule's rows; gh output with a CR, more lines or past the bound; the new `find-pr!` arity. |
 | `gh_repository_pin_test.clj`, `push_token_check_test.clj`, `shell_test.clj` (again) | An owner with `_`; a branch of digits; a sandbox release with a target; a PR recorded in another repository; an origin repointed to `https://tenant.ghe.com?@github.com/me/r.git`; a `*defaults*` `:extra-env` applied unless ignored. |
 | `git_process_defaults_integration_test.clj` (new, project test) | A `GIT_DIR` bound in `*defaults*` moves neither a config read, the hook check nor a push to another repository. It runs real git, which takes over 100 ms. |
@@ -181,7 +181,8 @@ release stacked on a parent branch opens its own PR there instead of
 taking the branch's PR into main. Main's lookup lists by head alone
 too. An origin URL that holds a `%` fails the release as
 `:origin-percent-encoded`. A publication whose origin no longer names
-the repository its preparation read fails as `:pr-repository-differs`.
+the repository its preparation read fails as `:pr-repository-differs`,
+with its own message when origin names no repository at all.
 
 ### Known limits
 
@@ -479,7 +480,7 @@ catalog's `:target-repository`, the `--hostname` argument and the
 
 ### Size
 
-`bb pr-budget` counts 2268 reportable lines against main 46ffd07f0e,
+`bb pr-budget` counts 2279 reportable lines against main 46ffd07f0e,
 over its 600 line limit. The PR counted 529 before the reviews of
 50d28a1ed9 and e5dee03706, 890 before the review of 3f45be3abd, 1518
 before the merge with main 4cd53933f7, and 1757 before the review of
@@ -497,13 +498,13 @@ commands adds 3, and the two `core.clj` docstrings that name where a
 host `gh pr` command gets GH_REPO add 9. The review of d75d346dad adds
 155, 98 of them tests, and the merge with main 752119ad97 adds 3.
 The review of 320692788a adds 32, and the merges with main 37111f655d
-and 46ffd07f0e add none. The review of 87c2d45c2d adds 321: 137 in
-source, 4 in the configuration docs and 180 in tests, 30 of them in
+and 46ffd07f0e add none. The review of 87c2d45c2d adds 332: 139 in
+source, 4 in the configuration docs and 189 in tests, 30 of them in
 `sandbox_test.clj`, where `bb lint:stratum-files` moves
 `find-pr-bounds-its-read-of-origin-test` to stratum 0 and each moved
 line counts once removed and once added.
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 1497 lines fix review findings in this PR's change; 230 come from merges with main.
+MINIFORGE_PR_BUDGET_OVERRIDE: 1508 lines fix review findings in this PR's change; 230 come from merges with main.
 
 ## Testing Plan
 
@@ -766,7 +767,8 @@ Run with a temporary `MINIFORGE_HOME`:
     `test-a-stacked-release-does-not-take-the-branch-s-pr-into-another-base`
     and
     `test-a-host-publication-whose-origin-moved-since-preparation-fails-before-gh-runs`
-    (new), and `%` rows for `url-host` and `url-repository`. In
+    (new), with a row for an origin that names no repository, and `%`
+    rows for `url-host` and `url-repository`. In
     `core-sandbox-test`,
     `publish-release-refuses-an-origin-moved-since-preparation-test`
     (new). In `github-token-scope-test`,
@@ -780,7 +782,8 @@ Run with a temporary `MINIFORGE_HOME`:
     gh's token; the 4096-character bound dropped; the old login hint;
     the `%` check skipped; `--base` dropped from `lookup-argv`; the
     prepared repository not compared; the token rule skipped in the
-    scope step. Each must be caught.
+    scope step; an origin with no repository given the message that
+    names one. Each must be caught.
 
 Results: the two namespaces ran 19 tests and 39 assertions, with 0
 failures and 0 errors. The new test takes under 1 ms. The source mutant
@@ -990,14 +993,15 @@ a project test, took 748 ms. clj-kondo: 0 errors, 0 warnings, and
 cljfmt reports every changed file formatted.
 
 For the review of 87c2d45c2d (items 33 and 34), the same 42 namespaces
-ran 640 tests and 2884 assertions on 87c2d45c2d with the six
+ran 640 tests and 2888 assertions on 87c2d45c2d with the review's
 fixes, with 0 failures and 0 errors. Counts that changed:
 `core-sandbox-test` 26, `github-token-scope-test` 24, `profile-test`
-19, `gh-repository-pin-test` 10 and `push-token-check-test` 3. All seven
+19, `gh-repository-pin-test` 10 and `push-token-check-test` 3. All eight
 mutants of item 34 were caught and restored: the CR kept, 2 failures;
 the bound dropped, 1; the old hint, 1; the `%` check skipped, 16
 failures and 5 errors; `--base` dropped, 5; the prepared repository not
-compared, 5 failures and 2 errors; the token rule skipped, 30. The new
+compared, 5 failures and 2 errors; the token rule skipped, 30; the
+message for an origin that names no repository, 2. The new
 tests take 1 ms or less. clj-kondo: 0 errors, 0 warnings, and cljfmt
 reports every changed file formatted.
 
@@ -1026,7 +1030,8 @@ None.
       `:gh/auth-login-host-hint`, `:scope/origin-read-timed-out`,
       `:scope/origin-read-interrupted`, `:scope/origin-repository-unknown`,
       `:scope/target-repository-differs`, `:scope/origin-percent-encoded`,
-      `:scope/origin-moved`, `:scope/token-unusable`)
+      `:scope/origin-moved`, `:scope/origin-moved-unnamed`,
+      `:scope/token-unusable`)
 - [x] `bb lint:stratum-files` passes without warn mode
 - [x] clj-kondo clean on changed files
 - [x] New component tests take under 100 ms; the 261 ms release phase
