@@ -80,11 +80,13 @@ or config that can name one. The keys are those of the dag-executor's command-co
 3. `dag-combined-output-integration-test`: its textconv row now defines `diff.upper.textconv` in the repository's
    config after the combine and asserts that the landing fails naming that key and lands nothing, where before the
    landing ran its diff past the text conversion.
-4. From projects/miniforge with `-M:test:integration`: those namespaces with the merge, combine, resolution, exec and
+4. `dag-merge-deadline-integration-test` runs its git steps in a fresh repository it creates, not in the checkout
+   the tests run from, whose own config this check now reads.
+5. From projects/miniforge with `-M:test:integration`: those namespaces with the merge, combine, resolution, exec and
    orchestrator namespaces, `dag-merge-config-hooks-integration-test`, `push-config-integration-test` and
    `config-hooks-limit-test`: 119 tests, 519 assertions, 0 failures, 0 errors, with git 2.54.0 first on `PATH` and
    again with git 2.48.1.
-5. Thirteen mutants, installed in memory. Each is killed, and with each restored the suite of item 4 passes again:
+6. Thirteen mutants, installed in memory. Each is killed, and with each restored the suite of item 5 passes again:
    1. `config-refusal` without the program refusal, the code before this change: killed by items 1.1, 2.1 to 2.3 and
       3.
    2. The exempt list ignored: killed by items 1.1, 1.2 and 2.4.
@@ -98,14 +100,22 @@ or config that can name one. The keys are those of the dag-executor's command-co
    9. The resolution loop's reason or program keys dropped (two mutants): killed by item 2.1.
    10. The registry given an entry no sample key matches: killed by item 1.2.
 
+## Limits
+
+1. A checkout made by `actions/checkout` with its default persisted credentials has an `includeIf.gitdir:…path`
+   entry in its local config. A multi-parent merge or a combine in that checkout is refused, naming the entry, until
+   the checkout uses `persist-credentials: false` or the include moves to the global or system config.
+
 ## Follow-up
 
 1. The rebase also refuses an `extensions.partialclone` value starting with `-` and `promisor.acceptfromserverurl`.
    Neither names a program, and neither is in the registry, so this check does not read them.
+2. An exemption for an `includeIf` whose target file sets only credential keys would let such a checkout merge. It is
+   not built here.
 
 ## Size
 
-535 reportable lines in four commits and a merge of #3678, measured against #3678, under the 600-line budget.
+599 reportable lines in five commits and a merge of #3678, measured against #3678, under the 600-line budget.
 
 ## Related
 
