@@ -110,7 +110,7 @@ Every merge git command also passes `-c maintenance.auto=false -c gc.auto=0`.
 3. From projects/miniforge with `-M:test:integration`: those namespaces with `merge-parent-branches-integration-test`,
    `merge-resolution-test`, `dag-merge-exec-test`, `dag-orchestrator-test`, `push-config-integration-test` and
    `config-hooks-limit-test`,
-   143 tests, 650 assertions, 0 failures, 0 errors, with git 2.54.0 first on `PATH` and again with git 2.48.1.
+   111 tests, 397 assertions, 0 failures, 0 errors, with git 2.54.0 first on `PATH` and again with git 2.48.1.
 4. Sixteen mutants, installed in memory. Each is killed, and with each restored the suite of item 3 passes again:
    1. `add` put on the exempt list: killed by items 1.2, 1.3 and 1.5, and on git 2.54 by item 2.2, whose hook runs at
       the resolution's `add`.
