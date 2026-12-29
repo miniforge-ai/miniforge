@@ -63,8 +63,23 @@
    :metrics {}
    :error error})
 
+(defn ^{:stratum 0} branch-entry
+  "The branch-registry entry of a successful task RESULT that persisted a
+   branch, or nil: :branch is the local worktree branch (a dependent's fork
+   point), :pr-branch the branch its release pushed (nil without a PR), and
+   :commit-sha the commit it last pushed to :branch, which a governed
+   multi-parent dependent merges in its capsule."
+  [result]
+  (when-let [branch (when (dag/ok? result) (get-in result [:data :task-branch]))]
+    {:branch     branch
+     :pr-branch  (get-in result [:data :pr-info :branch])
+     :commit-sha (get-in result [:data :task-commit-sha])}))
+
 (defn ^{:stratum 0} dag-execution-paused
-  [completed-task-ids failed-task-ids artifacts decision]
+  "The result of a DAG paused for a rate limit. :branches holds the
+   completed tasks' branch-registry entries, so a resume from the checkpoint
+   restores them."
+  [completed-task-ids failed-task-ids artifacts branches decision]
   (let [reset-at (:reset-at decision)
         wait-ms (:wait-ms decision)
         auto-resume? (= :checkpoint-and-resume (:action decision))]
@@ -74,6 +89,7 @@
      :tasks-failed (count failed-task-ids)
      :completed-task-ids (vec completed-task-ids)
      :artifacts (vec artifacts)
+     :branches branches
      :pause-reason (:reason decision)
      :reset-at reset-at
      :wait-ms wait-ms

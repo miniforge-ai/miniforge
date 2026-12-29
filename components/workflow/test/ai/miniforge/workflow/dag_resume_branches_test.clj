@@ -1,0 +1,115 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.workflow.dag-resume-branches-test
+  "A resumed DAG run restores the branch-registry entries of the tasks that
+   finished in earlier attempts and seeds its registry with them, so a
+   dependent forks from its parents. A parent with no entry fails the
+   dependent."
+  (:require
+   [ai.miniforge.dag-executor.interface :as dag]
+   [ai.miniforge.logging.interface :as log]
+   [ai.miniforge.workflow.dag-loop :as dag-loop]
+   [ai.miniforge.workflow.dag-merge :as dag-merge]
+   [ai.miniforge.workflow.dag-rate-limit :as dag-rate-limit]
+   [ai.miniforge.workflow.dag-sub-workflow :as sub]
+   [clojure.string :as str]
+   [clojure.test :refer [deftest is testing]]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0 :private true} sha-a (apply str (repeat 40 "a")))
+
+(def ^{:stratum 0 :private true} sha-b (apply str (repeat 40 "b")))
+
+(defn- ^{:stratum 0} task [id deps]
+  {:task/id id :task/description (name id) :task/deps deps})
+
+(defn- ^{:stratum 0} resumed-opts
+  "The sub-workflow opts of each task the resumed DAG of TASKS runs, by id,
+   in a run in MODE whose earlier attempt finished the ids EARLIER with
+   entries BRANCHES. The host merge throws."
+  [mode tasks earlier branches]
+  (let [seen    (atom {})
+        context {:execution/opts {:execution-mode mode :branch "main" :repo-path "."}
+                 :pre-completed-ids earlier
+                 :pre-completed-branches branches}
+        execute (fn [task-def ctx]
+                  (swap! seen assoc (:task/id task-def) (sub/task-sub-opts ctx task-def))
+                  (dag/ok {:task-id (:task/id task-def) :status :implemented}))]
+    (with-redefs [dag-merge/merge-parent-branches! (fn [& _] (throw (ex-info "host merge ran" {})))]
+      (dag-loop/execute-dag-loop (into {} (map (juxt :task/id identity)) tasks)
+                                 context (log/create-logger {:min-level :error}) execute))
+    @seen))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(def ^{:stratum 1 :private true} recorded
+  "The entries of tasks :a and :b, which finished in an earlier attempt."
+  {:a {:branch "task/env-a" :pr-branch nil :commit-sha sha-a}
+   :b {:branch "task/env-b" :pr-branch nil :commit-sha sha-b}})
+
+(deftest ^{:stratum 1} test-a-pause-records-the-completed-tasks-branches
+  (testing "given a rate-limit pause after :z finished in an earlier batch and
+            :a in this one → the paused result holds both entries, and none
+            for the rate-limited :b"
+    (let [registry (atom (dag/register-branch (dag/create-branch-registry) :z {:branch "task/env-z"}))
+          batch    {:a (dag/ok {:task-branch "task/env-a" :task-commit-sha sha-a})
+                    :b (dag/err :rate-limited "429 too many requests")}
+          decision (dag-rate-limit/handle-rate-limit-in-batch
+                    {:execution/opts {:self-healing {:backend-auto-switch false}}
+                     :dag/branch-registry registry}
+                    #{:b} #{:z :a} #{} {} batch nil nil nil)]
+      (is (= :pause (:action decision)))
+      (is (= {:z {:branch "task/env-z"}
+              :a {:branch "task/env-a" :pr-branch nil :commit-sha sha-a}}
+             (get-in decision [:result :branches]))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-a-resumed-chain-child-forks-from-its-parent
+  (testing "given a resumed local run whose task :a finished earlier → its
+            child :b forks from :a's branch"
+    (is (= "task/env-a"
+           (get-in (resumed-opts :local [(task :a []) (task :b [:a])] #{:a} (select-keys recorded [:a]))
+                   [:b :branch])))))
+
+(deftest ^{:stratum 2} test-a-resumed-governed-fan-in-gets-every-parent
+  (testing "given a resumed governed run whose :a and :b finished earlier →
+            :c's capsule gets both parents with their commits"
+    (is (= [{:branch "task/env-a" :commit-sha sha-a} {:branch "task/env-b" :commit-sha sha-b}]
+           (get-in (resumed-opts :governed [(task :a []) (task :b []) (task :c [:a :b])] #{:a :b} recorded)
+                   [:c :workspace/merge-parents])))))
+
+(deftest ^{:stratum 2} test-a-parent-with-no-recorded-branch-fails-its-child
+  (testing "given a parent that finished earlier with no entry, as in a
+            checkpoint that kept none → the child fails with the
+            not-recorded anomaly, for one parent or two, in either mode"
+    (doseq [mode [:local :governed]
+            deps [[:a] [:a :b]]]
+      (let [opts    (get (resumed-opts mode [(task :a []) (task :b []) (task :c deps)] #{:a :b}
+                                       (select-keys recorded [:b]))
+                         :c)
+            anomaly (:dag/merge-anomaly opts)]
+        (is (= :not-recorded (:merge/reason anomaly)) (pr-str mode deps))
+        (is (= {:task/id :a} (:merge/parent anomaly)) (pr-str mode deps))
+        (is (str/includes? (str (:anomaly/message anomaly)) "Rerun the workflow from the start") (pr-str mode deps))
+        (is (not (contains? opts :branch)) (pr-str mode deps)))))
+  (testing "given a parent that finished in this attempt with no branch →
+            the child is not failed for it"
+    (is (not (contains? (:b (resumed-opts :local [(task :a []) (task :b [:a])] #{} {}))
+                        :dag/merge-anomaly)))))

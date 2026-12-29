@@ -106,6 +106,12 @@
             ;; include tasks that finished before the rate limit hit.
             merged-results (merge all-results (select-keys batch-results new-completed))
             {:keys [artifacts]} (dag-finalize/aggregate-results merged-results)
+            ;; The registry holds earlier batches' entries; this batch's are
+            ;; registered only after it, so they come from its results.
+            branches (select-keys (merge (some-> (:dag/branch-registry context) deref)
+                                         (into {} (keep (fn [[id r]] (some->> (dag-plan/branch-entry r) (vector id))))
+                                               merged-results))
+                                  new-completed)
             reset-at (:reset-at decision)
             auto-resume? (= :checkpoint-and-resume (:action decision))]
         ;; :dag/paused itself carries only completed-ids + reason; the
@@ -120,4 +126,4 @@
                              (:wait-ms decision 0) (count new-completed))
         {:action :pause
          :result (dag-plan/dag-execution-paused new-completed failed-ids
-                                                artifacts decision)}))))
+                                                artifacts branches decision)}))))

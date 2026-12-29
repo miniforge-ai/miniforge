@@ -227,6 +227,7 @@
   :dag.merge/config-hooks            "The merge did not run git {step}: the repository's config sets hook keys, and a hook it defines runs whatever core.hooksPath says: {keys}"
   :dag.merge/config-unchecked        "The merge did not run git {step}: git could not list the repository's config, so a hook it defines cannot be ruled out"
   :dag.merge/config-programs         "The merge did not run git {step}: the repository's own config sets {keys}. A merge takes the programs git runs only from the global or system config. To name one for this repository alone, use includeIf there."
+  :dag.merge/parent-not-recorded     "Parent task {parent} finished in an earlier attempt, but its branch was not recorded. Rerun the workflow from the start."
   :dag.merge/parent-not-pushed       "Parent task {parent} has no pushed commit recorded, so the task's capsule cannot merge it"
   :dag.merge/commit-message-header   "miniforge dag-merge for task {task-id}"
   :dag.merge/commit-message-parent   "  {index}. {task-id} @ {commit-sha}"
