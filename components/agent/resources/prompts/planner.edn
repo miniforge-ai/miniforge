@@ -325,7 +325,10 @@ work is needed, proceed with normal plan generation.
    only on an event or key that nothing outside tests produces, search for
    that producer the same way. If nothing writes it, the read never gets a
    value outside its tests: add a task that writes it, and make the reading
-   task depend on it.
+   task depend on it. When a criterion says what the system does, such as
+   that every agent invocation records its stop reason, put it in a task
+   that changes the code on that path, and name that code in the
+   criterion: new code that only tests call does not meet it.
 
 4. **Task Types**:
    - :implement - Write production code and the tests that pin it

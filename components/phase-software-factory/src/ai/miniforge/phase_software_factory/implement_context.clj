@@ -51,20 +51,43 @@
   "HEAD")
 
 (defn ^{:stratum 0} build-context-pack
-  "Build a context pack for the implement phase, falling back gracefully."
-  [worktree-path files-in-scope]
-  (try
-    (when-let [index (repo-index/build-index worktree-path)]
-      (let [search-index (try (repo-index/build-search-index index)
-                              (catch Exception _ nil))
-            pack (context-pack/build-pack :implement index
-                                          {:files-in-scope files-in-scope
-                                           :search-index search-index
-                                           :search-query (when (seq files-in-scope)
-                                                           (first files-in-scope))})]
-        (context-pack/->pack-context index pack)))
-    (catch Exception _e
-      nil)))
+  "The implement phase's context pack, from an index of the repository at
+   WORKTREE-PATH read with INDEX-OPTS (`repo-index/build-index`):
+   `{:source :commit}` for a governed run, so the pack is read from the
+   blobs of HEAD's tree, and nil for a local run, so it is read from the
+   worktree. With no pack, an `:unavailable` anomaly whose data names the
+   cause as :implement/cause: `:scan-failed` when the scan gives no index,
+   `:search-index-failed` when the search index is an anomaly, and
+   `:pack-build-failed` when a step throws. A pack with no search results
+   would check fewer files against the capsule (`pack-paths`). An Error
+   propagates, and so does an interrupt, whether it was thrown or left as
+   the thread's flag."
+  [worktree-path files-in-scope index-opts]
+  (let [built (try+
+                (if-let [index (repo-index/build-index worktree-path index-opts)]
+                  (let [search-index (repo-index/build-search-index index)]
+                    (if (anomaly/anomaly? search-index)
+                      :search-index-failed
+                      (context-pack/->pack-context
+                       index
+                       (context-pack/build-pack :implement index
+                                                {:files-in-scope files-in-scope
+                                                 :search-index search-index
+                                                 :search-query (when (seq files-in-scope)
+                                                                 (first files-in-scope))}))))
+                  :scan-failed)
+                (catch Object _
+                  (when-let [fatal (cleanup/fatal-cause (:throwable &throw-context))]
+                    (cleanup/propagate! fatal))
+                  :pack-build-failed))]
+    ;; read-blobs! returns a cancelled commit scan's interrupt as nil, with the thread's flag set.
+    (when (.isInterrupted (Thread/currentThread))
+      (cleanup/propagate! (InterruptedException.)))
+    (if (keyword? built)
+      (anomaly/sub-anomaly :unavailable :anomalies.phase/context-pack-unbuilt
+                           (messages/t :implement/context-pack-unbuilt {:cause (name built)})
+                           {:implement/cause built})
+      built)))
 
 (defn- ^{:stratum 0} resolve-worktree-path-result
   "Resolve the worktree path from execution context, returning a path or a
@@ -275,12 +298,34 @@
   (let [pack (:context-pack pack-ctx)]
     (into [] (comp (keep :path) (distinct)) (concat (:files pack) (:search-results pack)))))
 
+(def ^{:stratum 0} differing-paths-shown
+  "The most paths a no-pack warning names of those `pack-differences`
+   gives; it gives their count too, so the event stays small."
+  10)
+
+(defn ^{:stratum 0} no-pack-cause
+  "Why a governed implement has no context pack, from ELIGIBLE
+   (`context-source`), BUILT (`build-context-pack`'s result, nil when no
+   pack was built) and DIFFERENCES (`pack-differences`'s): the
+   checkouts are not both clean at one commit, or a probe could not say
+   (`:no-common-commit`); the cause BUILT names; the capsule could not
+   hash the pack's files (`:capsule-hash-failed`); some differ from the
+   blobs the pack was read from (`:files-differ`); or a checkout changed
+   while the pack was built (`:checkout-changed`)."
+  [eligible built differences]
+  (cond
+    (not= :worktree eligible) :no-common-commit
+    (anomaly/anomaly? built)  (get-in built [:anomaly/data :implement/cause])
+    (nil? differences)        :capsule-hash-failed
+    (seq differences)         :files-differ
+    :else                     :checkout-changed))
+
 (defn ^{:stratum 0} resolve-existing-files
   "Load the files in scope from the capsule for a governed run, else from
    the context pack or disk. A governed run reads them from the capsule's
    checkout, confined to it (`capsule-checkout/load-files-in-scope`), and
-   never takes the pack's files: the pack indexes the host worktree, which
-   holds the base, not the checkout the agent edits."
+   never takes the pack's files: the pack is read from the host
+   worktree's commit, the base, not the checkout the agent edits."
   [ctx pack-ctx worktree-path files-in-scope]
   (if-let [capsule (capsule-checkout/capsule-target ctx worktree-path)]
     (capsule-checkout/load-files-in-scope capsule files-in-scope {})
@@ -341,6 +386,22 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} no-pack-warning
+  "The data of the warning that a governed implement has no repository
+   map: its CAUSE (`no-pack-cause`) and text from the catalog. For
+   `:files-differ` it adds the first `differing-paths-shown` of
+   DIFFERENCES and their count."
+  [cause differences]
+  (if (= :files-differ cause)
+    (let [shown (vec (take differing-paths-shown differences))]
+      {:message (messages/t :implement/context-differs {:paths (str/join ", " (map pr-str shown))
+                                                        :count (count differences)})
+       :implement/cause cause
+       :implement/differing-paths shown
+       :implement/differing-count (count differences)})
+    {:message (messages/t :implement/context-from-capsule {:cause (name cause)})
+     :implement/cause cause}))
+
 (defn ^{:stratum 1} capsule-head
   "The commit `capsule`'s checkout is at, or nil when it holds uncommitted
    changes or git fails there. One status gives both, so a commit between
@@ -367,23 +428,28 @@
   (when (false? (some-> (apply host-git worktree-path deadline-ms checkout/index-args) checkout/hides-file?))
     (clean-commit (apply host-git worktree-path deadline-ms host-status-args))))
 
-(defn ^{:stratum 1} pack-matches-capsule?
-  "Whether each file PACK-CTX's context pack holds (`pack-paths`) has the
-   same bytes in the host worktree at `worktree-path`, which it reads again
-   at the time of this check, as in the capsule the governed CTX runs in.
-   Both sides run `git hash-object --no-filters`, so the ids are of the
-   bytes on disk, whatever either side's checkout filters did. A pack with
-   no files matches; a git that fails on either side, for a missing file
-   too, does not. The host is hashed only once the capsule gave its ids, so
-   a capsule that failed adds no host deadline."
+(defn ^{:stratum 1} pack-differences
+  "The files PACK-CTX's context pack holds (`pack-paths`) whose bytes in
+   the capsule the governed CTX runs in are not the blob the pack's index
+   lists for them (`:blob-sha`), in pack order: [] when all match or the
+   pack holds no file. The capsule runs `git hash-object --no-filters`, so
+   its ids are of the bytes on disk, whatever its checkout filters did. A
+   path the index does not list differs. No host git runs and no host
+   file is read: a governed pack is read from those blobs
+   (`build-context-pack`). Nil when the capsule's git fails, for a missing
+   file too, or prints another number of ids than there are paths."
   [ctx worktree-path pack-ctx]
-  (let [paths    (pack-paths pack-ctx)
-        deadline (run-control/run-deadline-ms ctx)]
-    (or (empty? paths)
-        (let [capsule (capsule-git (capsule-checkout/capsule-target ctx worktree-path) deadline
-                                   (git-command (into ["hash-object" "--no-filters" "--"] paths)))]
-          (boolean (and capsule
-                        (= capsule (apply host-git worktree-path deadline "hash-object" "--no-filters" "--" paths))))))))
+  (let [paths (pack-paths pack-ctx)]
+    (if (empty? paths)
+      []
+      (let [blob-of (into {} (map (juxt :path :blob-sha)) (get-in pack-ctx [:repo-index :files]))
+            ids     (some-> (capsule-git (capsule-checkout/capsule-target ctx worktree-path)
+                                         (run-control/run-deadline-ms ctx)
+                                         (git-command (into ["hash-object" "--no-filters" "--"] paths)))
+                            str/split-lines)]
+        (when (= (count paths) (count ids))
+          (into [] (comp (remove (fn [[path id]] (= id (get blob-of path)))) (map first))
+                (map vector paths ids)))))))
 
 (defn ^{:stratum 1} earlier-gate-failures
   "Gate errors from the run's denial history that `current` (the latest
@@ -452,9 +518,9 @@
    map. Its host worktree is a placeholder, cut on the host from a branch
    the host may not have, so the pack is built there only when both are
    clean at the same commit; a commit either side cannot read counts as
-   not equal, and the host is probed only when the capsule gives one. The
-   map counts lines in files the pack does not hold, so a host file that
-   differs from the commit counts too."
+   not equal, and the host is probed only when the capsule gives one. A
+   host file that differs from the commit counts too, though a governed
+   pack is read from the commit's blobs (`build-context-pack`)."
   [ctx worktree-path]
   (if-let [capsule (capsule-checkout/capsule-target ctx worktree-path)]
     (let [deadline       (run-control/run-deadline-ms ctx)
@@ -465,8 +531,8 @@
 (defn ^{:stratum 2} pack-at-capsule-commit?
   "Whether PACK-CTX, built from the host worktree at `worktree-path` once
    `context-source` gave :worktree, is of the commit the governed CTX's
-   capsule is at. The scan resolves HEAD and reads the host's files again,
-   so a host change after that check would leave a map of another tree.
+   capsule is at. The scan resolves HEAD again, so a host commit after
+   that check would leave a map of another tree.
    Both checkouts are probed again: each must still be clean at one
    commit, and the scanned tree (`:tree-sha`) must be that commit's. The
    capsule can still change after this probe, as after any other."

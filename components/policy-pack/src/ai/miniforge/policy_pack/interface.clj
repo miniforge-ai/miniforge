@@ -273,10 +273,11 @@
   "Check one artifact against all applicable rules from a pack (or vector of
    packs). (check-artifact pack artifact context) returns
    {:passed? bool :violations [...] :blocking [...] :require-approval [...]
-   :warnings [...] :audits [...] :read-only? bool} where :passed? is true when
-   there are no hard-halt blocking violations. A rule whose glob does not
-   compile fails the check: one :policy-pack/invalid-glob blocking entry, and
-   no rule runs."
+   :warnings [...] :audits [...] :rules-checked [rule-id] :read-only? bool}
+   where :passed? is true when :blocking and :require-approval are empty, and
+   :rules-checked names each rule that ran. A rule whose glob does not compile
+   fails the check: one :policy-pack/invalid-glob blocking entry, and no rule
+   runs."
   checking/check-artifact)
 
 (def ^{:stratum 0} check-artifacts
