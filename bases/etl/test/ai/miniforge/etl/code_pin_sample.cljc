@@ -25,5 +25,25 @@
   [records _config]
   records)
 
+(defn ^{:stratum 0} left-alone
+  "A top-level function with a dash in its name, which no test defines
+   again."
+  [records _config]
+  records)
+
+(defn ^{:stratum 0} defined-again
+  "A top-level function that a test defines again, as at a REPL."
+  [records _config]
+  records)
+
+(defn ^{:stratum 0} replaced
+  "A top-level function that a test defines again under this file's name,
+   so that the function it was is no longer the one its var holds."
+  [records _config]
+  records)
+
 (comment
-  (kept [1] {}))
+  (kept [1] {})
+  (left-alone [1] {})
+  (defined-again [1] {})
+  (replaced [1] {}))
