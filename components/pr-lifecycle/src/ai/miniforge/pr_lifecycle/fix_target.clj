@@ -28,6 +28,7 @@
    names; or sets an http setting `fix-target-rules` does not allow."
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
+   [ai.miniforge.pr-lifecycle.branch-rebase.checkout-config :as checkout-config]
    [ai.miniforge.pr-lifecycle.fix-target-url :as target-url]
    [ai.miniforge.pr-lifecycle.messages :as messages]
    [clojure.string :as str]))
@@ -121,14 +122,16 @@
    Give the command that address, not `url`. dag/err :git-target-refused
    when `address-problem` refuses the address, or when `listed-refusal`
    refuses listing entries, each named by key, scope and origin, values
-   left out."
+   left out, and a key without the user and password a URL in it can hold
+   (`checkout-config/without-userinfo`)."
   [rules listing url direction]
   (let [address ((if (= :push direction) target-url/push-url target-url/fetch-url) listing url)
         [problem params] (address-problem rules listing url address direction)
         refused (vec (for [entry listing
                            :let [reason (listed-refusal rules address entry)]
                            :when reason]
-                       (assoc (select-keys entry [:key :scope :origin]) :reason reason)))]
+                       (assoc (select-keys entry [:scope :origin])
+                              :key (checkout-config/without-userinfo (:key entry)) :reason reason)))]
     (cond
       problem
       (dag/err :git-target-refused (messages/system-t :fix/target-refused {:reason (messages/system-t problem params)})

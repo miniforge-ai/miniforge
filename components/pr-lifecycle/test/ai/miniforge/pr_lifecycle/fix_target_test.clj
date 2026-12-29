@@ -144,7 +144,12 @@
           message (get-in (sut/check rules/rules listing url :push) [:error :message])]
       (is (= (mapv #(vector % :http-variable) refused) (outcome listing :push)))
       (is (str/includes? message "http.curloptresolve (local config, file:local): the http setting is not on the fix loop's allowlist"))
-      (is (not (str/includes? message "SECRET-VALUE"))))))
+      (is (not (str/includes? message "SECRET-VALUE")))))
+  (testing "given a refused key whose url holds a user and password → named without them in the message and the refused entries"
+    (let [result (sut/check rules/rules [(entry "http.https://u:SECRET-TOKEN@github.com/.sslverify" "false")] url :fetch)]
+      (is (= [["http.https://github.com/.sslverify" :http-variable]] (mapv (juxt :key :reason) (get-in result [:error :data :refused]))))
+      (is (str/includes? (get-in result [:error :message]) "http.https://github.com/.sslverify"))
+      (is (not (str/includes? (pr-str result) "SECRET-TOKEN"))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
