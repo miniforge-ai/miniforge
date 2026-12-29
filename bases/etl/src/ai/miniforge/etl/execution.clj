@@ -60,12 +60,13 @@
           (.interrupt (Thread/currentThread)))))))
 
 (defn- ^{:stratum 0} keep-run!
-  "Write the run's record outcomes, then its cursors. The cursors come
-   second because a record the run left out is not read again once they
-   move past it: until its outcome is on disk, they stay where they were."
-  [context pipeline-path pipeline result]
+  "Write the run's record outcomes, under the key its plan was admitted
+   under, then its cursors. The cursors come second because a record the
+   run left out is not read again once they move past it: until its outcome
+   is on disk, they stay where they were."
+  [context pipeline-path {:keys [plan pipeline]} result]
   (->> result
-       (outcomes/keep-outcomes! pipeline-path (get context :request/key pipeline-path))
+       (outcomes/keep-outcomes! pipeline-path (:plan/request-key plan))
        (cursors/persist-cursors! (:logger context) pipeline-path pipeline)))
 
 (defn ^{:stratum 0} refused
@@ -102,10 +103,10 @@
    which also names the backend, under :execution/backend. When the run is
    over its record outcomes and its cursors are written, as `keep-run!`
    does. Returns the run's result."
-  [pipeline-path {:keys [plan pipeline] :as admission} context]
+  [pipeline-path {:keys [plan] :as admission} context]
   (let [worker (assoc (select-keys admission [:bind :connectors]) :context context)
         result (run-on-backend plan worker context)]
-    (persist-uninterrupted (partial keep-run! context pipeline-path pipeline result))))
+    (persist-uninterrupted (partial keep-run! context pipeline-path admission result))))
 
 (comment
   (execute! "pipeline.edn" {:plan nil} {:execution/backend :local}))
