@@ -103,23 +103,29 @@
    :interrupted when the calling thread is interrupted, with its interrupt
    flag set again. A reader thread takes gh's first output line under the
    same deadline, read only once gh exits 0, so a child that keeps stdout
-   open after gh exits cannot hold the read. However it ends, gh and every
-   process it started (a credential helper, or the real gh behind a
-   wrapper) are killed."
+   open after gh exits cannot hold the read. gh prints the token and one
+   line break; when it printed more than that line, the token held a line
+   break, and nil is returned rather than its first line. However it ends,
+   gh and every process it started (a credential helper, or the real gh
+   behind a wrapper) are killed."
   ([] (gh-cli-token gh-token-argv gh-token-timeout-ms))
   ([cmd timeout-ms]
    (try
      (let [p        (.start (doto (ProcessBuilder. ^java.util.List cmd)
                               (.redirectError java.lang.ProcessBuilder$Redirect/DISCARD)))
            deadline (+ (System/nanoTime) (* timeout-ms 1000000))
-           line     (future (.readLine (io/reader (.getInputStream p))))]
+           reader   (io/reader (.getInputStream p))
+           line     (future (.readLine reader))]
        (try
          (cond
            (not (.waitFor p timeout-ms java.util.concurrent.TimeUnit/MILLISECONDS)) :timeout
            (not (zero? (.exitValue p))) nil
            :else (let [token (deref line (max 0 (quot (- deadline (System/nanoTime)) 1000000))
                                     ::timeout)]
-                   (if (= ::timeout token) :timeout (some-> token str/trim not-empty))))
+                   (cond
+                     (= ::timeout token) :timeout
+                     (.ready reader)     nil
+                     :else               (some-> token str/trim not-empty))))
          (catch InterruptedException _
            (.interrupt (Thread/currentThread))
            :interrupted)

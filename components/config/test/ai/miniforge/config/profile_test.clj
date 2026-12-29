@@ -116,6 +116,14 @@
         (gh-cli-token))
       (is (= ["gh" "auth" "token" "--hostname" "github.com"] @asked)))))
 
+(deftest ^{:stratum 0} test-a-gh-token-with-a-line-break-is-no-token
+  (testing "given gh printing a token, a line break and more → no token, not the first line; given the token
+            and one line break → the token"
+    (let [gh-cli-token #'profile/gh-cli-token]
+      (is (nil? (gh-cli-token ["printf" "ghp_one\\nghp_two\\n"] 5000)))
+      (is (nil? (gh-cli-token ["printf" "ghp_one\\r\\nx"] 5000)))
+      (is (= "ghp_one" (gh-cli-token ["printf" "ghp_one\\n"] 5000))))))
+
 (deftest ^{:stratum 0} gh-cli-token-gives-up-after-its-timeout-test
   (testing "a gh that stalls is killed at the timeout and yields no token,
             rather than blocking the lookup"
