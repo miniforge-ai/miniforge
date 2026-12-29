@@ -77,7 +77,10 @@
              (events/publish! stream (assoc resume :event/version version :checkpoint/reference value)))))
       (is (anomaly/any-anomaly? (events/publish! stream (assoc resume :event/version "2.0.0"))))
       (is (= 0 (:event/sequence-number (events/publish! stream draft))))
-      (is (= 1 (:event/sequence-number (events/publish! stream (assoc resume :event/version "1.1.0"))))))))
+      (is (= 1 (:event/sequence-number (events/publish! stream (assoc resume :event/version "1.1.0")))))
+      (doseq [[n version] [[2 "1.0.0"] [3 "1.1.0"] [4 "1.2.0"]]]
+        (let [event (assoc (recovery/draft id :workflow/resumed) :event/version version :checkpoint/reference nil)]
+          (is (= n (:event/sequence-number (events/publish! stream event)))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
