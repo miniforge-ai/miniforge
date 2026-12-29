@@ -215,7 +215,17 @@
                     (proto/acquire-environment! (rootless-executor) "abcd1234efgh" {:workdir "/workspace"}))]
       (is (= :sidecar-image (get-in r [:error :code])))
       (is (string? (get-in r [:error :data :image])))
-      (is (= [] @created)))))
+      (is (= [] @created))))
+  (testing "given that image, and an ENV inspect that would stall → :sidecar-image at once, with no ENV inspect"
+    (let [inspected (atom [])
+          started   (System/currentTimeMillis)
+          r         (with-redefs [oci-img/image-exists?  (fn [_ _] true)
+                                  oci-img/resolve-image! (fn [_ _] {:digest valid-digest :sidecar "git-helper"})
+                                  oci-img/image-env      (fn [_ _] (swap! inspected conj :env) (Thread/sleep stalled-step-ms) {})]
+                      (proto/acquire-environment! (rootless-executor) "abcd1234efgh" {:workdir "/workspace"}))]
+      (is (= :sidecar-image (get-in r [:error :code])))
+      (is (= [] @inspected))
+      (is (< (- (System/currentTimeMillis) started) prompt-return-ms)))))
 
 (deftest ^{:stratum 1} test-a-task-image-whose-label-holds-a-line-break-is-refused
   (testing "given a task image whose inspect prints a sidecar label with a line break before git-helper, or more

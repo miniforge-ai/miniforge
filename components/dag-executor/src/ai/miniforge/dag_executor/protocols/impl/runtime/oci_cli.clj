@@ -128,14 +128,14 @@
         ;; aborts the acquire without creating a container.
         ;; The image is built, its digest resolved (resolving pulls only a
         ;; digest-pinned image that is not a task image) with its sidecar
-        ;; label, which refuses it however it was named, and its ENV read
-        ;; first, so the time left before a run's deadline is read after all
+        ;; label, which refuses it however it was named, with no ENV read,
+        ;; and the ENV of any other image read first, so the time left before a run's deadline is read after all
         ;; three and the capsule stops by that deadline. With none left, at
         ;; that read or after the gate, nothing launches.
        (let [built (ensure-task-image! descriptor image)
              resolved (when (result/ok? built) (resolve-image! descriptor image))
              digest (:digest resolved)
-             env (when digest (image-env descriptor digest))
+             env (when (and digest (not (:sidecar resolved))) (image-env descriptor digest))
              session-config (session-files/with-session-mount
                               env-config (some-> session-root deref) (container-name-for task-id))
              gate-result (result/and-then
