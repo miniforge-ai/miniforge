@@ -21,7 +21,7 @@
   (:require
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.throwables
-    :refer [suppress-where-rethrown! suppressed-tree]]
+    :refer [suppress-where-rethrown! tree-data]]
    [ai.miniforge.dag-executor.result :as result]
    [ai.miniforge.resource-cleanup.interface :as cleanup]
    [slingshot.slingshot :refer [throw+ try+]]))
@@ -80,6 +80,13 @@
   (when-not (some #(contains? (ex-data %) ::cleanup-throw) (.getSuppressed t))
     (suppress-where-rethrown! t (ex-info "cleanup throw" {::cleanup-throw (.getName (class t))}))))
 
+(defn ^{:stratum 0} attached-outcomes
+  "The outcomes attached to `t` or to what it suppresses (`attach-outcome!`),
+   in the order `suppressed-tree` walks them, which `acquire-failed-result`
+   reads the same way (`tree-data`)."
+  [^Throwable t]
+  (tree-data t ::outcome))
+
 (defn- ^{:stratum 0} acquire-failed-result
   "The :acquire-failed error for `throwable`, with every outcome attached to
    it or to what it suppresses (`attach-outcome!`) under :outcomes, and
@@ -89,9 +96,8 @@
    hold a path. What a failed gateway release left
    (`gateway-acquire/rollback-release!`) is under :gateway-left."
   [throwable]
-  (let [tree     (suppressed-tree throwable)
-        outcomes (into [] (keep #(::outcome (ex-data %))) tree)
-        cleanups (into [] (keep #(::cleanup-throw (ex-data %))) tree)
+  (let [outcomes (tree-data throwable ::outcome)
+        cleanups (tree-data throwable ::cleanup-throw)
         left     (some #(get-in % [:error :data :gateway-left]) outcomes)]
     (result/err :acquire-failed
                 (or (ex-message throwable) (messages/t :oci/acquire-failed))

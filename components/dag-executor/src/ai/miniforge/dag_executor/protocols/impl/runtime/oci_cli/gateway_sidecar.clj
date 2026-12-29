@@ -30,7 +30,7 @@
   (:require
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.acquisition
-    :refer [attaching-on-throw mark-cleanup-throw! without-interrupt]]
+    :refer [attach-outcome! attaching-on-throw mark-cleanup-throw! without-interrupt]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container :refer [attempt-label]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.dir-trust :as dir-trust]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway :as gateway]
@@ -441,8 +441,9 @@
    `:cleanup` and the record under `:release-record`. On a throw, an
    interrupt included, it is removed through `cleanup/after-failure!`, and
    a removal that fails is suppressed with the same data on the throw and on
-   the Error or interrupt in its cause chain (`suppress-where-rethrown!`).
-   On either path a removal that throws carries the record on its own
+   the Error or interrupt in its cause chain (`suppress-where-rethrown!`),
+   its result attached as an outcome too (`attach-outcome!`). On either
+   path a removal that throws carries the record on its own
    throw, which after a throw `after-failure!` rethrows or suppresses;
    after a returned failure that throw carries the failure too
    (`attaching-on-throw`).
@@ -501,7 +502,8 @@
                                       (suppress-where-rethrown!
                                        t (ex-info (str (get-in released [:error :message]))
                                                   {:cleanup        (:error released)
-                                                   :release-record record}))))))))]
+                                                   :release-record record}))
+                                      (attach-outcome! t released)))))))]
             (if (result/ok? started)
               (result/ok record)
               (with-cleanup started (attaching-on-throw started release-keeping-record!) record))))))))
