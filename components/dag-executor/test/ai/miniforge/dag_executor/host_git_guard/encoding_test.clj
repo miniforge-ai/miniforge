@@ -23,6 +23,7 @@
    [ai.miniforge.dag-executor.host-git-guard :as guard]
    [ai.miniforge.dag-executor.host-git-guard.encoding :as sut]
    [ai.miniforge.dag-executor.host-git-guard.encoding-fixtures :as fx]
+   [ai.miniforge.dag-executor.result :as result]
    [clojure.java.shell :as shell]
    [clojure.test :refer [deftest is testing]]))
 
@@ -87,6 +88,18 @@
               k      (first (keys (:redirects before)))]
           (is (= "url.https://h.invalid/\u00e9/.insteadof" (sut/readable k)))
           (is (true? (:clean? (guard/drift before after)))))))))
+
+(deftest ^{:stratum 0} test-remote-refs-differing-in-one-byte-are-two-refs
+  (fx/with-repo
+    (fn [repo _]
+      (let [commit (fx/commit! repo)]
+        (fx/write-packed-refs! repo (str "# pack-refs with: peeled fully-peeled \n"
+                                         commit " refs/remotes/origin/\u00fe\n"
+                                         commit " refs/remotes/origin/\u00ff\n"))
+        (testing "given two remote-tracking refs whose names differ only in byte 0xFE and 0xFF → two refs"
+          (is (= {"refs/remotes/origin/\u00fe" commit "refs/remotes/origin/\u00ff" commit}
+                 (shell/with-sh-env fx/utf-8-environment
+                   (result/unwrap-or (guard/remote-tracking-refs repo) nil)))))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

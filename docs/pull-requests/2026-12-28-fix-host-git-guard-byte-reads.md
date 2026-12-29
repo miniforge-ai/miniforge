@@ -47,7 +47,7 @@ as `\xHH`.
 
 ## Testing Plan
 
-1. `host-git-guard.encoding-test` (new, in the component). Items 1.3 to 1.5 run real git in a repository from
+1. `host-git-guard.encoding-test` (new, in the component). Items 1.3 to 1.6 run real git in a repository from
    `git init` whose own `.git/config` gets the bytes, with `shell/*sh-env*` bound to the JVM's environment with
    `LC_ALL` and `LANG` set to `C.UTF-8`:
    1. `test-read-options-set-the-c-locale-and-one-char-per-byte`: `LC_ALL` is `C`, other variables are kept, and the
@@ -61,24 +61,28 @@ as `\xHH`.
       `core.sshCommand`'s value is drift, both keys in the redirect drift and `core.sshcommand` in the command drift.
    5. `test-a-utf-8-key-reads-the-same-twice`: a rewrite whose key holds `é` in UTF-8 is seen, reads the same in two
       snapshots and shows as `é`.
+   6. `test-remote-refs-differing-in-one-byte-are-two-refs`: two remote-tracking refs whose names differ only in byte
+      0xFE and 0xFF are two refs. They are written to `.git/packed-refs`, since a file system that keeps names in UTF-8
+      cannot hold such a loose ref.
 2. `host-git-guard-encoding-integration-test` (new, in projects/miniforge/test, since its best warm run of three took
-   91 to 102 ms in three measurements): a rewrite named with byte 0xFF added during a run; the guard's warning shows it
+   91 to 102 ms in four measurements): a rewrite named with byte 0xFF added during a run; the guard's warning shows it
    as `\xFF`.
-3. Best warm runs of three for the component tests: under 1 ms for items 1.1 and 1.2, and 53, 82 and 83 ms for items
-   1.3 to 1.5.
+3. Best warm runs of three for the component tests: under 1 ms for items 1.1 and 1.2, and 58, 89, 87 and 63 ms for
+   items 1.3 to 1.6.
 4. On the JVM, from projects/miniforge with `-M:test:integration`: the two new namespaces with `host-git-guard-test`
-   and `host-guarded-test`, 29 tests, 142 assertions, 0 failures, 0 errors.
-5. Under babashka: the component namespaces, 28 tests, 139 assertions, 0 failures, 0 errors.
-6. Five mutants, installed in memory. Each is killed, and with each restored the 29 tests pass again:
+   and `host-guarded-test`, 30 tests, 143 assertions, 0 failures, 0 errors.
+5. Under babashka: the component namespaces, 29 tests, 140 assertions, 0 failures, 0 errors.
+6. Six mutants, installed in memory. Each is killed, and with each restored the 30 tests pass again:
    1. `read-options` without `LC_ALL=C`: killed by item 1.1.
-   2. `read-options` without `:out-enc`, so output is decoded as UTF-8: killed by items 1.1, 1.3, 1.4, 1.5 and 2.
+   2. `read-options` without `:out-enc`, so output is decoded as UTF-8: killed by items 1.1, 1.3 to 1.6 and 2.
    3. `readable` always escaping: killed by items 1.2 and 1.5.
    4. `readable-report` leaving ref names as read: killed by item 1.2.
    5. The warnings without `readable-report`: killed by items 1.2 and 2.
+   6. `remote-tracking-refs` without the read options: killed by item 1.6.
 
 ## Size
 
-246 reportable lines in two commits, under the 600-line budget.
+273 reportable lines in three commits, under the 600-line budget.
 
 ## Deployment Plan
 

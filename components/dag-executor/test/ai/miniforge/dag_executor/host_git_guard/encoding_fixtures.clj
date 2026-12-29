@@ -24,7 +24,8 @@
    [ai.miniforge.dag-executor.host-git-guard :as guard]
    [ai.miniforge.dag-executor.protocols.executor :as proto]
    [ai.miniforge.dag-executor.result :as result]
-   [clojure.java.shell :as shell])
+   [clojure.java.shell :as shell]
+   [clojure.string :as str])
   (:import
    [java.io File FileOutputStream]
    [java.nio.file Files]))
@@ -52,6 +53,22 @@
       (fixtures/git! repo "init" "--quiet")
       (f repo (Files/readAllBytes (.toPath (File. (str repo) ".git/config"))))
       (finally (fixtures/delete-tree! repo)))))
+
+(defn ^{:stratum 0} write-packed-refs!
+  "REPO's `.git/packed-refs` as TEXT, each char of which is one byte
+   (ISO-8859-1). A ref whose name is not valid UTF-8 cannot be a loose
+   ref on a file system that keeps names in UTF-8, such as APFS."
+  [repo text]
+  (with-open [o (FileOutputStream. (File. (str repo) ".git/packed-refs"))]
+    (.write o (.getBytes (str text) "ISO-8859-1"))))
+
+(defn ^{:stratum 0} commit!
+  "The id of a new commit of the empty tree in REPO, unsigned, with an
+   identity of its own."
+  [repo]
+  (let [tree (str/trim (:out (fixtures/git! repo "mktree" :in "")))]
+    (str/trim (:out (fixtures/git! repo "-c" "commit.gpgsign=false" "-c" "user.name=fixture"
+                                   "-c" "user.email=fixture@invalid" "commit-tree" tree "-m" "seed")))))
 
 (def ^{:stratum 0} stub-delegate
   "An executor whose environments need nothing: the guard's acquire and
