@@ -20,6 +20,8 @@
    wall-clock timeout and keeps its bounded cleanup from being interrupted."
   (:require
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.throwables
+    :refer [suppress-where-rethrown! suppressed-tree]]
    [ai.miniforge.dag-executor.result :as result]
    [ai.miniforge.resource-cleanup.interface :as cleanup]
    [slingshot.slingshot :refer [throw+ try+]]))
@@ -61,18 +63,19 @@
 
 (defn ^{:stratum 0} attach-outcome!
   "Adds `outcome`, a result an acquire had in hand when `t` was thrown (a
-   failure, or a cleanup's outcome), to the throwable `t` as a suppressed
-   ex-info, which `acquire-failed-result` reads. nil adds nothing."
+   failure, or a cleanup's outcome), as a suppressed ex-info, which
+   `acquire-failed-result` reads, to `t` and to its fatal cause
+   (`suppress-where-rethrown!`). nil adds nothing."
   [^Throwable t outcome]
   (when (some? outcome)
-    (.addSuppressed t (ex-info "acquire outcome" {::outcome outcome}))))
+    (suppress-where-rethrown! t (ex-info "acquire outcome" {::outcome outcome}))))
 
 (defn- ^{:stratum 0} acquire-failed-result
   "The :acquire-failed error for `throwable`, with every outcome attached to
    it or to what it suppresses (`attach-outcome!`) under :outcomes."
   [throwable]
   (let [outcomes (into [] (keep #(::outcome (ex-data %)))
-                       (tree-seq some? #(seq (.getSuppressed ^Throwable %)) throwable))]
+                       (suppressed-tree throwable))]
     (result/err :acquire-failed
                 (or (ex-message throwable) (messages/t :oci/acquire-failed))
                 (cond-> {:surface :acquire-environment!
@@ -97,11 +100,10 @@
    through `cleanup/after-failure!`: what the cleanup throws is suppressed
    onto the failure, an Error or an interrupt is rethrown in preference,
    and no suppression cycle forms. The cleanup's result is attached
-   (`attach-outcome!`) to what is rethrown: `t`, or its fatal cause
-   (`cleanup/fatal-cause`), which `after-failure!` rethrows in its place."
+   (`attach-outcome!`) to `t` and to its fatal cause, which `after-failure!`
+   rethrows in its place."
   [^Throwable t cleanup!]
-  (let [carrier (or (cleanup/fatal-cause t) t)]
-    (cleanup/after-failure! t #(attach-outcome! carrier (cleanup!)))))
+  (cleanup/after-failure! t #(attach-outcome! t (cleanup!))))
 
 (defn- ^{:stratum 1} call-acquire-body
   [body-fn]

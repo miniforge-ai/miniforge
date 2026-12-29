@@ -37,6 +37,7 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-topology :as topology]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.launch :as launch]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.network :as network]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.throwables :refer [suppressed-tree]]
    [ai.miniforge.dag-executor.result :as result]
    [ai.miniforge.llm.interface :as llm]
    [ai.miniforge.model-gateway.interface :as model-gateway]
@@ -124,8 +125,9 @@
   "Starts `launch`'s sidecar (`sidecar/start!`), the image build bounded by
    `image-wait-ms`, and records it in `gateways` under the capsule's name
    before the capsule exists. A start whose own removal failed, returned
-   or thrown, leaves its `:release-record`, which is recorded the same way
-   unless another record holds the name, so a release can try it again.
+   or thrown, leaves its `:release-record`, a thrown one anywhere in the
+   throw's suppressed tree (`suppressed-tree`), which is recorded the same
+   way unless another record holds the name, so a release can try it again.
    Ok nil without a launch."
   [descriptor gateways launch image-wait-ms]
   (if-not launch
@@ -135,7 +137,7 @@
                   (catch Object _
                     (keep-left-record! gateways capsule-name
                                        (some #(:release-record (ex-data %))
-                                             (.getSuppressed ^Throwable (:throwable &throw-context))))
+                                             (suppressed-tree (:throwable &throw-context))))
                     (throw+)))]
       (if (result/ok? r)
         (swap! gateways assoc capsule-name (:data r))

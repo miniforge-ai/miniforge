@@ -242,7 +242,11 @@
               "disk" []]
              ["a create that throws with an Error as its cause"
               {#'oci-ctr/create-container (fn [& _] (throw (ex-info "wrapped" {} (AssertionError. "fatal"))))}
-              "fatal" []]]]
+              "fatal" []]
+             ["a create that throws, then a directory delete whose throw has an Error as its cause"
+              {#'oci-ctr/create-container (fn [& _] (throw (java.io.IOException. "env file")))
+               #'session-files/delete-tree! (fn [_] (throw (ex-info "wrapped" {} (AssertionError. "disk"))))}
+              "disk" []]]]
       (let [root (session-files/root!)]
         (with-fake-runtime overrides
           (fn [_]

@@ -37,11 +37,12 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process
     :refer [default-release-timeout-ms exit-failure run-runtime-process-timed run-runtime-timed]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.session-files :as session-files]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.throwables :refer [suppress-where-rethrown!]]
    [ai.miniforge.dag-executor.result :as result]
    [ai.miniforge.resource-cleanup.interface :as cleanup]
    [clojure.java.io :as io]
    [clojure.string :as str]
-   [slingshot.slingshot :refer [try+]])
+   [slingshot.slingshot :refer [throw+ try+]])
   (:import
    (java.io File)
    (java.nio.file Files)
@@ -306,10 +307,13 @@
    capsule joins after `run`. On a failure, what this call created is
    removed and the failure returned, with a failed removal under its
    `:cleanup` and the record under `:release-record`. On a throw, an
-   interrupt included, it is removed through `cleanup/after-failure!`, a
-   failed removal is suppressed on the throw with the same data, and the
-   throw propagates. `release!` runs out of reach of an interrupt, so a
-   step the interrupt ended, which leaves the flag set, is still removed."
+   interrupt included, it is removed through `cleanup/after-failure!`, and
+   a removal that fails is suppressed with the same data on the throw and on
+   the Error or interrupt in its cause chain (`suppress-where-rethrown!`); a
+   removal that throws carries the record on its own throw, which
+   `after-failure!` rethrows or suppresses. `release!` runs out of reach
+   of an interrupt, so a step the interrupt ended, which leaves the flag
+   set, is still removed."
   [descriptor {:keys [attempt container-name topology resolved token program-files image-wait-ms] :as launch}]
   (let [sidecar (gateway/sidecar-name-for container-name)
         image   (gateway-image/ensure-image! descriptor image-wait-ms)
@@ -346,12 +350,17 @@
                           (catch Object _
                             (let [t (:throwable &throw-context)]
                               (cleanup/after-failure!
-                               t #(let [released (release! descriptor record)]
+                               t #(let [released (try+ (release! descriptor record)
+                                                       (catch Object _
+                                                         (suppress-where-rethrown!
+                                                          (:throwable &throw-context)
+                                                          (ex-info "release record" {:release-record record}))
+                                                         (throw+)))]
                                     (when-not (result/ok? released)
-                                      (.addSuppressed ^Throwable t
-                                                      (ex-info (str (get-in released [:error :message]))
-                                                               {:cleanup        (:error released)
-                                                                :release-record record}))))))))]
+                                      (suppress-where-rethrown!
+                                       t (ex-info (str (get-in released [:error :message]))
+                                                  {:cleanup        (:error released)
+                                                   :release-record record}))))))))]
             (if (result/ok? started)
               (result/ok record)
               (with-cleanup started (release! descriptor record) record))))))))

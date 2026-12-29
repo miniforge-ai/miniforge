@@ -23,6 +23,7 @@
   (:require
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway :as gateway]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-acquire :as gateway-acquire]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-image :as gateway-image]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-sidecar :as sidecar]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-topology :as topology]
@@ -34,7 +35,8 @@
    [clojure.edn :as edn]
    [clojure.java.io :as io]
    [clojure.string :as str]
-   [clojure.test :refer [deftest is testing]])
+   [clojure.test :refer [deftest is testing]]
+   [slingshot.slingshot :refer [try+]])
   (:import
    (java.nio.file Files LinkOption)
    (java.nio.file.attribute PosixFilePermissions)))
@@ -99,7 +101,8 @@
    it stopped when `exits?`. `interrupt` names where the thread is
    interrupted: :run ends that command as the real helpers do (exit 130,
    the flag left set) and :logs sets the flag during a read of the logs.
-   `throws` names the step that throws an IOException: :deliver. While
+   `throws` names the step that throws: :deliver throws an IOException,
+   :deliver-wrapped an ex-info whose cause is an AssertionError. While
    the flag is set, every command ends at once with exit 130, as a real
    one does. Once stopped, the gateway's stdout ends with its drained
    line, counting `requests` (default 1), unless `undrained?`. `timeouts`
@@ -187,6 +190,8 @@
                  (cond
                    (.isInterrupted (Thread/currentThread)) {:exit 130 :out "" :err "FAKE interrupted"}
                    (and stdin-bytes (= :deliver throws))   (throw (java.io.IOException. "FAKE pipe closed"))
+                   (and stdin-bytes (= :deliver-wrapped throws))
+                   (throw (ex-info "FAKE wrapped" {} (AssertionError. "FAKE fatal")))
                    (and stdin-bytes (fail :deliver))       {:exit 1 :out "" :err "FAKE exec error"}
                    :else (do (when stdin-bytes (reset! delivered true))
                              (merge {:out "" :err ""} (answer (vec args))))))}))
@@ -473,14 +478,36 @@
       (is (empty? @(:networks rt)) (pr-str why))
       (is (not (.exists (io/file (:program-dir record)))) (pr-str why)))))
 
-(deftest ^{:stratum 2} test-a-removal-that-fails-after-a-throw-is-suppressed-on-it
-  (let [rt (fake-runtime {:throws :deliver :fail #{:network-rm}})
-        e  (with-runtime rt #(try (sidecar/start! podman (launch)) nil (catch Throwable t t)))
-        s  (first (.getSuppressed ^Throwable e))]
-    (is (instance? java.io.IOException e))
-    (is (= :egress/network-remove-failed (get-in (ex-data s) [:cleanup :code])))
-    (is (= [(str capsule "-net")] (get-in (ex-data s) [:release-record :networks])))
-    (is (not-any? #(str/includes? (pr-str (ex-data s)) %) [token ((:value resolved))]))))
+(deftest ^{:stratum 2} test-a-removal-that-fails-after-a-throw-is-suppressed-on-what-propagates
+  (doseq [[label throws thrown]
+          [["given a step that throws → the record suppressed on the throw" :deliver java.io.IOException]
+           ["given a step whose throw has an Error cause → the record suppressed on the Error, which propagates"
+            :deliver-wrapped AssertionError]]]
+    (testing label
+      (let [rt (fake-runtime {:throws throws :fail #{:network-rm}})
+            e  (with-runtime rt #(try+ (sidecar/start! podman (launch)) nil
+                                       (catch Object _ (:throwable &throw-context))))
+            s  (first (.getSuppressed ^Throwable e))]
+        (is (instance? thrown e))
+        (is (= :egress/network-remove-failed (get-in (ex-data s) [:cleanup :code])))
+        (is (= [(str capsule "-net")] (get-in (ex-data s) [:release-record :networks])))
+        (is (not-any? #(str/includes? (pr-str (ex-data s)) %) [token ((:value resolved))]))))))
+
+(deftest ^{:stratum 2} test-the-acquire-keeps-the-record-of-a-start-that-throws-with-an-error-cause
+  (let [delete session-files/delete-tree!]
+    (doseq [[label opts delete!]
+            [["given a removal that fails → the record on the Error, kept" {:fail #{:network-rm}} delete]
+             ["given a removal that throws an Error → the record on that throw, suppressed on the Error, kept" {}
+              (fn [_] (throw (AssertionError. "FAKE disk")))]]]
+      (let [rt       (fake-runtime (assoc opts :throws :deliver-wrapped))
+            gateways (atom {})
+            e        (with-redefs [session-files/delete-tree! delete!]
+                       (with-runtime rt #(try+ (gateway-acquire/start! podman gateways (launch) 1000) nil
+                                               (catch Object _ (:throwable &throw-context)))))]
+        (testing label
+          (is (= "FAKE fatal" (ex-message e)))
+          (is (= [(str capsule "-net")] (:networks (get @gateways capsule))) "the record a release can retry"))
+        (some-> (staged-dir rt) delete)))))
 
 (deftest ^{:stratum 2} test-a-directory-that-cannot-be-removed-is-a-release-failure-not-a-throw
   (let [rt     (fake-runtime {})
