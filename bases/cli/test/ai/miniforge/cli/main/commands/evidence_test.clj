@@ -109,6 +109,18 @@
         (is (.contains output "completed"))
         (is (not (.contains output "refused")))))))
 
+(deftest ^{:stratum 0} content-hash-alone-cannot-verify-runtime-evidence
+  (let [bundle (f/bundle {:evidence/execution-mode :governed :evidence/runtime-id "private-provider"})
+        show (with-redefs [shared/call-optional-provider (constantly bundle)]
+               (with-out-str (sut/evidence-show-cmd {:id "canonical-bundle"})))
+        listing (with-redefs [shared/call-optional-provider (constantly [bundle])]
+                  (with-out-str (sut/evidence-list-cmd {})))]
+    (doseq [output [show listing]]
+      (is (.contains output "completed"))
+      (is (.contains output (messages/t :workflow-history/unverified)))
+      (is (not (.contains output "private-provider")))
+      (is (not (.contains output "governed"))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} make-bundle

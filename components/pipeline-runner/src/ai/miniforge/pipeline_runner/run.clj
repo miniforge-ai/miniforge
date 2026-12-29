@@ -60,8 +60,8 @@
 
 (defn- ^{:stratum 0} failure
   "Why the run failed, or nil. The stage that stopped it, `stopped`, comes
-   first. A run that no stage stopped still fails when it leaves open what
-   a publish stage of the run it recovers did not deliver or, under
+   first. A run that no stage stopped still fails when it ends with a
+   delivery of the run it recovers open at a publish stage or, under
    :require-complete, a record no stage of that run finished with, or one
    that a rejection kept from a publish stage of that run that `stages` lack."
   [policy stages outcomes stopped failed?]
@@ -119,8 +119,8 @@
 (defn- ^{:stratum 1} run-preflighted-pipeline
   "Execute a pipeline that passed validation and preflight. A run whose
    stage was cancelled ends :cancelled; a run with any other unfinished
-   stage ends :failed, as does one that leaves open what a publish stage of
-   the run it recovers did not deliver, or, under :require-complete, a
+   stage ends :failed, as does one that ends with a delivery of the run it
+   recovers open at a publish stage, or, under :require-complete, with a
    record no stage of that run finished with; a run that left records out,
    as its publication policy allows, ends :partial."
   [pipeline-def connectors context]

@@ -10,6 +10,7 @@
   :implement/run-stopped           "The run was cancelled while the implementer ran"
   :implement/exhausted-retries     "Implementation failed after exhausting retry budget"
   :implement/warn-no-output        "WARNING: implement phase result has no :output — artifact may be nil"
+  :implement/context-from-capsule  "No context pack from the host worktree matches the capsule's workspace, so implement has no repository map"
   :implement/no-worktree           "No :execution/worktree-path in context — workflow runner must acquire an execution environment before the implement phase"
   :implement/prior-error-default   "No artifact produced — agent exhausted turn budget exploring files instead of writing code"
   :implement/retry-instruction     "This is a RETRY. Do NOT explore or read files. The plan and existing files are already in this prompt. Write the implementation code to the working directory IMMEDIATELY."

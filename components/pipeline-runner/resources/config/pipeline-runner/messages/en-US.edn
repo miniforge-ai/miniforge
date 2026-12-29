@@ -30,7 +30,7 @@
   :run/recovery-without-outcomes    "Run {run} cannot be recovered: it has no record outcomes"
   :run/recovery-outcomes-malformed  "Run {run} cannot be recovered: its record outcomes are damaged, so they do not say which records were delivered"
   :run/deliveries-left-open
-  "The run it recovers left records undelivered at publish stages that this run does not have: {stages}"
+  "Records of the run it recovers are not delivered, or not known to be delivered, at these publish stages: {stages}"
   :run/records-left-unprocessed
   "The run it recovers left {count} record(s) that no stage finished with, and this run did not read them again"
   :run/nothing-left-to-publish

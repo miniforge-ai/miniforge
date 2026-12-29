@@ -74,7 +74,7 @@
   (let [{:keys [tokens cost-usd] :as spent} (usage/total normalized-results)
         joined-content (str/join "\n\n--- split reviewer session ---\n\n"
                                  (map :content normalized-results))
-        ;; A refused split wins, so no enumeration retry runs outside its session.
+        ;; A refused split wins, so the review reports the refusal and gets no retry.
         failed (or (first (filter (comp artifact-session/session-refused? :response)
                                   normalized-results))
                    (first (remove :parsed-content normalized-results)))]

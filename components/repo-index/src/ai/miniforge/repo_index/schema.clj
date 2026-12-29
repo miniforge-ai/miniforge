@@ -60,7 +60,8 @@
    [:languages [:map-of :string :int]]
    [:indexed-at inst?]
    [:files-skipped {:optional true}
-    [:vector [:map [:path :string] [:reason [:enum :symlink :outside-tree]]]]]])
+    [:vector [:map [:path :string] [:reason [:enum :symlink :outside-tree :submodule]]]]]
+   [:source {:optional true} [:enum :commit]]])
 
 ;; RepoMapSlice
 (def ^{:stratum 1} RepoMapSlice
