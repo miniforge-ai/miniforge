@@ -18,9 +18,10 @@
 (ns ai.miniforge.workflow.dag-merge-program-keys
   "Which keys of the repository's own config stop a merge step: every key
    of the command-config registry (`dag/command-config-key-patterns`)
-   except those config/workflow/dag/merge-program-keys.edn lists, checked
-   against `ProgramKeys` when this namespace loads. A key the registry
-   gains is refused until that file lists it."
+   except those config/workflow/dag/merge-program-keys.edn exempts, and
+   those of the registry entries it lists as unexempt whatever else they
+   match, checked when this namespace loads. A key the registry gains is
+   refused until that file exempts it."
   (:require
    [ai.miniforge.config.interface :as config]
    [ai.miniforge.dag-executor.interface :as dag]
@@ -39,15 +40,16 @@
   [patterns]
   (re-pattern (str "(?s)(?:" (str/join "|" patterns) ")")))
 
-(defn ^{:stratum 0} exempt-key-patterns
-  "The exempt regexes of KEYS-CONFIG, a parsed merge-program-keys.edn: a
-   non-empty vector of regexes, each non-empty and without whitespace,
+(defn ^{:stratum 0} key-patterns
+  "KEYS-CONFIG, a parsed merge-program-keys.edn, checked: non-empty
+   vectors of regexes, each non-empty and without whitespace, the exempt
+   ones and the unexempt ones, each of those one of REGISTRY's entries,
    and no other key. Throws for a file that does not fit."
-  [keys-config]
-  (get (m/coerce [:map {:closed true}
-                  [:merge/exempt-program-keys [:vector {:min 1} [:re #"\A\S+\z"]]]]
-                 keys-config)
-       :merge/exempt-program-keys))
+  [keys-config registry]
+  (m/coerce [:map {:closed true}
+             [:merge/exempt-program-keys [:vector {:min 1} [:re #"\A\S+\z"]]]
+             [:merge/unexempt-program-keys [:vector {:min 1} (into [:enum] registry)]]]
+            keys-config))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -55,20 +57,25 @@
   "The registry's keys as one whole-key regex."
   (whole-key-pattern dag/command-config-key-patterns))
 
-(def ^{:stratum 1} exempt-pattern
-  "The exempt keys of `config-path` (`exempt-key-patterns`) as one
-   whole-key regex. A file that does not fit, or an entry Java cannot
-   compile, throws when this namespace loads."
-  (whole-key-pattern (exempt-key-patterns (config/load-config-resource config-path))))
+(def ^{:stratum 1} patterns
+  "`config-path`, checked (`key-patterns`), as whole-key regexes: its
+   exempt keys under :exempt, and the registry entries no exemption
+   outweighs under :unexempt. A file that does not fit, or an entry Java
+   cannot compile, throws when this namespace loads."
+  (let [checked (key-patterns (config/load-config-resource config-path) dag/command-config-key-patterns)]
+    {:exempt   (whole-key-pattern (:merge/exempt-program-keys checked))
+     :unexempt (whole-key-pattern (:merge/unexempt-program-keys checked))}))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} refused-key?
   "Whether config key K, as `git config --list` gives it, set in the
    repository's own config stops a checked merge step: the registry
-   matches it and no exempt regex does."
+   matches it, and an unexempt entry does or no exempt regex does."
   [k]
-  (boolean (and (re-matches registry-pattern k) (not (re-matches exempt-pattern k)))))
+  (let [{:keys [exempt unexempt]} patterns]
+    (boolean (and (re-matches registry-pattern k)
+                  (or (re-matches unexempt k) (not (re-matches exempt k)))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

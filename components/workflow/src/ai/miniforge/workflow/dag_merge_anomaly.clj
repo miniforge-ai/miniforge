@@ -157,7 +157,7 @@
    :git/stderr       (:err git-result)})
 
 (defn ^{:stratum 0} config-refusal-anomaly
-  "Anomaly: a merge step outside `merge-git/hook-free-steps` did not run,
+  "Anomaly: a merge step outside `merge-git/program-free-steps` did not run,
    because the repository's own config sets hook keys, or program keys
    (:merge/reason :config-programs), or git could not list it
    (`merge-git/config-refusal`). Nil when GIT-RESULT is no such refusal."

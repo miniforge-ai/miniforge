@@ -23,6 +23,7 @@
    [clojure.test :refer [deftest is testing]]
    [ai.miniforge.config.interface :as config]
    [ai.miniforge.dag-executor.interface :as dag]
+   [ai.miniforge.event-stream.interface :as es]
    [ai.miniforge.workflow.configurable-dag :as configurable-dag]
    [ai.miniforge.workflow.context :as context]
    [ai.miniforge.workflow.execution-dag :as execution-dag]
@@ -98,6 +99,26 @@
         (is (= :not-pushed (:merge/reason anomaly)))
         (is (str/includes? (:anomaly/message anomaly) (str :b)))
         (is (not-any? #(contains? opts %) [:branch :workspace/merge-parents]))))))
+
+(deftest ^{:stratum 2} test-a-governed-task-of-a-stopped-run-acquires-nothing
+  (testing "given a stopped run → the merge-stopped anomaly, and no :branch or merge parents"
+    (let [opts (with-redefs [dag-merge/merge-parent-branches! (fn [& _] (throw (ex-info "host merge ran" {})))]
+                 (sut/task-sub-opts (assoc (run-context :governed pushed)
+                                           :control-state (doto (es/create-control-state) es/cancel!))
+                                    task-c))]
+      (is (= :anomalies/dag-merge-stopped (get-in opts [:dag/merge-anomaly :anomaly/category])))
+      (is (not-any? #(contains? opts %) [:branch :workspace/merge-parents])))))
+
+(deftest ^{:stratum 2} test-a-governed-task-asking-for-another-strategy-is-refused
+  (doseq [strategy [:sequential-merge :pile-on-merge]]
+    (testing (str "given a governed task asking for " strategy " → strategy-unsupported, naming the capsule's one")
+      (let [opts (with-redefs [dag-merge/merge-parent-branches! (fn [& _] (throw (ex-info "host merge ran" {})))]
+                   (sut/task-sub-opts (run-context :governed pushed) (assoc task-c :task/merge-strategy strategy)))
+            anomaly (:dag/merge-anomaly opts)]
+        (is (= :anomalies/dag-multi-parent-strategy-unsupported (:anomaly/category anomaly)))
+        (is (= strategy (:merge/strategy anomaly)))
+        (is (= #{:git-merge} (:merge/supported anomaly)))
+        (is (not (contains? opts :workspace/merge-parents)))))))
 
 (deftest ^{:stratum 2} test-parents-at-one-commit-collapse-to-one
   (testing "given both parents at the same commit → :branch is the first, and

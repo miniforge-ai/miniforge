@@ -45,6 +45,20 @@
     nil
     (catch Exception e (ex-data e))))
 
+(deftest ^{:stratum 0} test-a-parent-named-like-a-rate-limit-fails-as-no-rate-limit
+  (testing "given a governed task whose unpushed parent's id reads like a
+            rate limit → the task fails with the not-pushed anomaly, as no
+            rate limit, and its sub-workflow does not run"
+    (let [context {:llm-backend {:fake true}
+                   :execution/workflow {:workflow/pipeline []}
+                   :execution/opts {:execution-mode :governed :branch "main"}
+                   :dag/branch-registry (atom (dag/create-branch-registry))
+                   :execution/run-pipeline-fn (fn [& _] (throw (ex-info "sub-workflow ran" {})))}
+          result (execution/execute-single-task
+                  {:task/id :c :task/description "c" :task/deps [:rate-limit-429 :b]} context)]
+      (is (= :not-pushed (get-in result [:error :data :merge/anomaly :merge/reason])))
+      (is (false? (get-in result [:error :data :rate-limited?]))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} category

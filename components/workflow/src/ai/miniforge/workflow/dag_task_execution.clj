@@ -188,7 +188,8 @@
       ;; `:anomaly/category` and access the raw `:merge/conflicts`,
       ;; `:merge/parents`, `:git/stderr` etc. Stage 2 will use this
       ;; structured shape as the resolution sub-workflow's input.
-      (dag-plan/workflow-failure merge-anomaly nil)
+      ;; The run wrote it, not a provider: names in it are no rate limit.
+      (assoc (dag-plan/workflow-failure merge-anomaly nil) :rate-limited? false)
       (let [run-pipeline (:execution/run-pipeline-fn context)
             result       (run-pipeline sub-workflow sub-input sub-opts)
             artifacts    (:execution/artifacts result)
