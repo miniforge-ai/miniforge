@@ -61,15 +61,15 @@
 (defn- ^{:stratum 0} failed-unjudged?
   "Whether the run failed, in its Check stage, as an execution error that
    names `error`, and its file has every record, each failed with no
-   verdict and no delivery, by id and in its totals."
+   verdict, no rule named and no delivery, by id and in its totals."
   [run error]
   (let [outcomes (evidence/outcomes run)
-        states   (juxt :record/processing :record/verdict :record/deliveries)]
+        states   (juxt :record/processing :record/verdict :record/deliveries evidence/rules)]
     (and (= expected/failed-ending (evidence/ending run))
          (= [:failed :execution] (evidence/stage-ending run :check))
          (= #{error} (set (:rule-errors (evidence/stage-run run :check))))
          (= fx/ids (mapv :record/id outcomes))
-         (every? (comp #{[:failed :unchecked {}]} states) outcomes)
+         (every? (comp #{[:failed :unchecked {} {}]} states) outcomes)
          (= expected/unjudged-counts (evidence/counts run)))))
 
 (defn- ^{:stratum 0} separate-states?
@@ -81,8 +81,7 @@
   (and (= :processed processing)
        (contains? #{:accepted :rejected} verdict)
        (= (= :accepted verdict) (some? (evidence/delivery outcome)))
-       (= (if (= :rejected verdict) expected/rejection {})
-          (select-keys outcome (keys expected/rejection)))))
+       (= (if (= :rejected verdict) expected/rejection {}) (evidence/rules outcome))))
 
 (defn- ^{:stratum 0} delivered-as-expected?
   "Whether the file of the run of `fixture-id` has each record under the
@@ -171,7 +170,8 @@
   "A recovery sends only the failed records, and the unknown one only when
    the stage allows it. The service takes no confirmed record twice. The
    delivery totals follow, and the others stay those of the first run. Both
-   recoveries end :partial, for the rejected records are still left out."
+   recoveries end :partial, for the rejected records are still left out.
+   Each names the run it goes on from, and the first run names none."
   [observed]
   (let [{first-run :partial :keys [recovery repeatable-recovery]} observed
         processed (juxt :records/total :records/by-processing :records/by-verdict)
@@ -187,21 +187,22 @@
              (= once (:taken recovery))
              (= (merge once twice) (:taken repeatable-recovery))
              (apply = (map (comp processed evidence/counts) [first-run recovery repeatable-recovery]))
-             (= [(:run-id first-run) (:run-id recovery)]
-                (map (comp :pipeline-run/recovers :file) [recovery repeatable-recovery]))])))
+             (= [nil (:run-id first-run) (:run-id recovery)]
+                (map (comp :pipeline-run/recovers :file) [first-run recovery repeatable-recovery]))])))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} verdict-or-error
-  "A rule that rejected records ran. A validator that gave no verdict
-   rejected none, and nothing was published. Its run's file says each record
-   failed, with no verdict and no delivery; one refused before it read any
-   has no file."
+  "A rule that rejected records ran, and its stage completed with no error.
+   A validator that gave no verdict rejected none, and nothing was
+   published. Its run's file says each record failed, with no verdict and no
+   delivery; one refused before it read any has no file."
   [observed]
-  (let [check    (evidence/stage-run (get observed :partial) :check)
-        fixtures (cons (first fx/deliveries) fx/broken-validators)]
+  (let [first-run (get observed :partial)
+        check     (evidence/stage-run first-run :check)
+        fixtures  (cons (first fx/deliveries) fx/broken-validators)]
     (result :outcomes/verdict-or-error :reason/verdict-or-error fixtures observed
-            (into [(= :completed (:status check))
+            (into [(= [:completed nil] (evidence/stage-ending first-run :check))
                    (= [] (:rule-errors check))
                    (= (count fx/rejected) (:violations check))]
                   (map (partial gave-no-verdict? observed))

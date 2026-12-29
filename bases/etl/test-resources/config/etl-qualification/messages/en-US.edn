@@ -97,10 +97,10 @@
   "A require-complete run that left records out did not fail, failed with another kind of error, published beside a rejection, or left a file that does not say how each delivery ended; or an allow-partial run did not end partial, or its file does not have each rejected record with its rule."
 
   :reason/verdict-or-error
-  "A broken validator rejected records or published, did not end in its expected error, or left a file that does not say each record failed undelivered and without a verdict; or the working rule's stage did not complete with its violations and no rule error."
+  "A broken validator rejected records or published, did not end in its expected error, or left a file that does not say each record failed undelivered, without a verdict and with no rule named; or the working rule's stage did not complete with its violations, no rule error and no kind of error."
 
   :reason/receipts
   "Receipts that do not account for the records were not refused, the refusal did not name the record, or the run did not leave every delivery unknown by id and in the totals; or sound receipts did not name the open records."
 
   :reason/recovery
-  "A recovery sent a record it should not have, left out one it should have sent, had a confirmed record taken again, did not end partial, did not name the run it recovers, or left totals other than the expected ones."}}
+  "A recovery sent a record it should not have, left out one it should have sent, had a confirmed record taken again, did not end partial, did not name the run it recovers, or left totals other than the expected ones; or the first run named a run it recovers."}}

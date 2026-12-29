@@ -117,6 +117,16 @@
   [outcomes]
   (mapv #(assoc % :rule/ids expected/rejecting-rules) outcomes))
 
+(defn- ^{:stratum 0} with-rule-stages
+  "Every outcome in `outcomes` naming the stage of the rule that rejects, as if it had rejected the record."
+  [outcomes]
+  (mapv #(assoc % :rule/stages (:rule/stages expected/rejection)) outcomes))
+
+(defn- ^{:stratum 0} recovering-itself
+  "`file` naming its own run as the one it recovers."
+  [file]
+  (assoc file :pipeline-run/recovers (:pipeline-run/id file)))
+
 (defn- ^{:stratum 0} without-first-rejected
   "`outcomes` without that of the first record the rule rejects."
   [outcomes]
@@ -146,6 +156,8 @@
   (mapv #(assoc % :status status) stage-runs))
 
 (defn- ^{:stratum 0} without-error-kinds [stage-runs] (mapv #(dissoc % :error-kind) stage-runs))
+
+(defn- ^{:stratum 0} as-execution-errors [stage-runs] (mapv #(assoc % :error-kind :execution) stage-runs))
 
 (defn- ^{:stratum 0} with-rule-error [stage-runs] (mapv #(assoc % :rule-errors [:rule/threw]) stage-runs))
 
@@ -262,6 +274,10 @@
    [criteria/verdict-or-error [:validator-parse-error :requests] (constantly [[first-id]]) "parse error published"]
    [criteria/verdict-or-error [:validator-timeout :file] (constantly nil) "no file for a timeout"]
    [criteria/verdict-or-error (cons :validator-parse-error outcomes-path) as-accepted "a verdict from no answer"]
+   [criteria/verdict-or-error (cons :validator-timeout outcomes-path) with-rules "a timeout's records that name a rule"]
+   [criteria/verdict-or-error [:partial :stage-runs] as-execution-errors "completed stages that name a kind of error"]
+   [criteria/verdict-or-error (cons :validator-parse-error outcomes-path) with-rule-stages
+    "a parse error's records that name a rule's stage"]
    [criteria/verdict-or-error (cons :validator-parse-error counts-path) (constantly nil) "no totals"]
    [criteria/verdict-or-error (cons :validator-timeout outcomes-path) as-processed "timeout processed"]
    [criteria/verdict-or-error (cons :validator-parse-error outcomes-path) as-sent "parse error delivered"]
@@ -293,7 +309,8 @@
    [criteria/recovery (cons :recovery delivery-totals-path) (constantly first-run-totals)
     "the first run's delivery totals"]
    [criteria/recovery (cons :repeatable-recovery delivery-totals-path) (constantly nil) "no delivery totals"]
-   [criteria/recovery [:recovery :file :pipeline-run/recovers] (constantly nil) "recovery not recorded"]])
+   [criteria/recovery [:recovery :file :pipeline-run/recovers] (constantly nil) "recovery not recorded"]
+   [criteria/recovery [:partial :file] recovering-itself "a first run that names a run it recovers"]])
 
 ;------------------------------------------------------------------------------ Layer 2
 

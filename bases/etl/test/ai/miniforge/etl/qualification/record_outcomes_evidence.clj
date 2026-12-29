@@ -44,6 +44,12 @@
   [{:record/keys [deliveries]}]
   (get deliveries (:publish fx/stage-names)))
 
+(defn ^{:stratum 0} rules
+  "What the outcome says of rules that rejected its record: the rules and
+   their stages, or nothing."
+  [outcome]
+  (select-keys outcome [:rule/ids :rule/stages]))
+
 (defn ^{:stratum 0} ending
   "How the run ended: what whoever started it was told, its exit status
    included, and what its file says."

@@ -52,7 +52,7 @@ The exit statuses a run has to end with, 1 for a failure and 3 for a partial run
 
 One check, `delivered-as-expected?`, does both for every run that reaches its publish stage.
 
-A review of this PR found three more:
+A review of this PR found four more:
 
 1. A run whose validator timed out or could not read its answer could report itself, its file or its Check stage as
    completed, or exit with 0, and pass. Such a run now has to end as a failure, in its result, its exit status and its
@@ -63,25 +63,35 @@ A review of this PR found three more:
 3. The files of both `:require-complete` runs and of every run with broken receipts could leave out their verdict
    totals, or give ones that contradict their outcomes, and pass. In every file of judged records the verdict totals now
    have to count the verdicts of its outcomes.
+4. In the file of a run whose validator timed out or could not read its answer, a record could name a rule that
+   rejected it, or that rule's stage, and pass. An outcome in such a file may now name no rule.
 
 After the third finding, each piece of the evidence was removed and then changed, one at a time, to list what no
 criterion notices. That showed two more gaps of the same kind. Outside the partial run a rejection could lose the rule
 that rejected it, and in no run did it have to name that rule's stage. Every rejection now has to name its rules and
 their stage, and no other outcome may name a rule.
 
+After the fourth finding the same was done for additions. Each map in the evidence was given, one at a time, each key
+that a map in the same place of another run has. That showed two more gaps. The first run could name a run that it
+recovers. The partial run's Check stage could complete and still name a kind of error. The recovery criterion now
+requires the first run to name none. The verdict-or-error criterion requires that stage to end completed, with no kind
+of error.
+
 ### What the criteria do not judge
 
-The same list shows what is left. None of it is a claim of #2423:
+The two lists show what is left. None of it is a claim of #2423:
 
-1. The ids of a run and of its file, apart from the run a recovery names. The file's times, mode, version, request key
-   and pipeline id were not on the list at all.
+1. The ids of a run and of its file, apart from the run a recovery names. Whether the file of a run other than the
+   partial run and its two recoveries names a run that it recovers. The file's times, mode, version, request key and
+   pipeline id were not on the lists at all.
 2. `:pipeline-run/unfinished-stages` in the file. `outcomes-test` in the etl base covers it.
 3. The preflight problems of a run that ran.
 4. What a run sent and what the service took, where no criterion says what has to be sent. The criteria do say it for a
    run with a rejection under `:require-complete`, for a broken validator, and for both recoveries.
 5. The runs of the stages no criterion names. Of a named stage, the evidence its criterion does not claim: the Check
    stage's violations outside the partial run, its rule errors outside that run and the broken validators', and receipt
-   problems other than the one a broken-receipt fixture expects.
+   problems other than the one a broken-receipt fixture expects. A kind of error on a stage that did not fail, other
+   than the partial run's Check stage.
 6. A delivery that a rejected record's outcome has from a stage other than the publish stage.
 
 ## Testing Plan
@@ -90,7 +100,7 @@ The same list shows what is left. None of it is a claim of #2423:
 
 1. Every criterion passes on what the runs left, and gives no reason.
 2. Each result has its criterion's id, the fixtures it judged, and the runs of those fixtures only.
-3. 80 changes to that evidence each fail the criterion that judges them, with a reason. Among them: a record never sent
+3. 84 changes to that evidence each fail the criterion that judges them, with a reason. Among them: a record never sent
    reported as delivered, totals that confirm a failed delivery, and totals that confirm deliveries after a broken
    receipt.
 4. Two more changes, made alike in the run and its two recoveries, fail the every-record criterion: no processing
