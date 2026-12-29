@@ -380,8 +380,12 @@
         cancel   future-cancel]
     (with-fake-runtime {#'oci-ctr/create-container (fn [& _]
                                                      (deliver started true)
-                                                     ;; Past the deadline, whose interrupt it ignores.
-                                                     (while (not (realized? late)) (Thread/onSpinWait))
+                                                     ;; Past the deadline, whose interrupt it ignores, for
+                                                     ;; at most 10 s, so an acquire that no longer stops at
+                                                     ;; its timeout fails this test instead of hanging it.
+                                                     (let [end (+ (System/nanoTime) 10000000000)]
+                                                       (while (and (not (realized? late)) (< (System/nanoTime) end))
+                                                         (Thread/onSpinWait)))
                                                      (result/ok {:container-id "id"}))
                         #'sidecar/release!         (fn [_ record]
                                                      (deliver released record)
