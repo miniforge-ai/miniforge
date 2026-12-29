@@ -53,9 +53,33 @@
            (json/parse-string (subs data-line (count "data: ")) true)))))
 
 (deftest ^{:stratum 0} test-a-config-without-a-positive-drain-time-does-not-start
-  (is (nil? (main/config-problem {:drain-ms 5000})))
+  (is (nil? (main/config-problem {:drain-ms 5000 :lifetime-ms 725000})))
   (doseq [v [nil 0 -1 1.5 "5000"]]
-    (is (= :drain-ms-invalid (main/config-problem {:drain-ms v})) (pr-str v))))
+    (is (= :drain-ms-invalid (main/config-problem {:drain-ms v :lifetime-ms 725000})) (pr-str v))))
+
+(deftest ^{:stratum 0} test-a-config-without-a-positive-lifetime-does-not-start
+  (testing "given a config without :lifetime-ms → it does not start"
+    (is (= :lifetime-ms-invalid (main/config-problem {:drain-ms 5000}))))
+  (testing "given a :lifetime-ms that is zero, negative or not a whole number → it does not start"
+    (doseq [v [nil 0 -1 1.5 "725000"]]
+      (is (= :lifetime-ms-invalid (main/config-problem {:drain-ms 5000 :lifetime-ms v})) (pr-str v)))))
+
+(deftest ^{:stratum 0} test-the-lifetime-prints-its-line-then-exits-once
+  (let [events   (atom [])
+        stopping (atom false)
+        log!     (fn [entry] (swap! events conj [:line entry (Thread/holdsLock stopping)]))
+        exit!    (fn [code] (swap! events conj [:exit code]))]
+    (testing "given a gateway not stopping → its lifetime line, printed under the stop lock, then exit 0"
+      (main/end-lifetime! stopping log! exit!)
+      (is (= [[:line {:model-gateway/lifetime-ended true} true] [:exit 0]] @events))
+      (is (true? @stopping)))
+    (testing "given a lifetime that ends again → nothing more"
+      (main/end-lifetime! stopping log! exit!)
+      (is (= 2 (count @events)))))
+  (testing "given a stop signal that came first → no line and no exit, so the drained line stays the last"
+    (let [events (atom [])]
+      (main/end-lifetime! (atom true) #(swap! events conj [:line %]) #(swap! events conj [:exit %]))
+      (is (= [] @events)))))
 
 (deftest ^{:stratum 0} test-a-short-value-gives-no-context
   (doseq [v ["" "sk-short"]]
@@ -67,7 +91,7 @@
              (main/context {:declaration fixture/declaration} {:token fixture/token :value v} ::transport))
           (pr-str v))))
   (testing "each reason the gateway does not start has operator text"
-    (doseq [k [:no-secret :value-too-short :value-blank :drain-ms-invalid]]
+    (doseq [k [:no-secret :value-too-short :value-blank :drain-ms-invalid :lifetime-ms-invalid]]
       (is (str/includes? (messages/system k {:min redact/min-value-bytes}) "did not start") (name k)))
     (is (str/includes? (messages/system :value-too-short {:min redact/min-value-bytes}) "16 bytes"))))
 
