@@ -24,7 +24,8 @@ it into them.
    fetches gh, is installed only in the build stage and is not in the
    image. The entry is marked `:sidecar? true`: the build, the
    never-pull lookups and the pin checks read every entry but `:default`
-   (`images/buildable-images`), and the task image list
+   and the model gateway's (`images/buildable-images`), and the task
+   image list
    (`images/task-runner-images`, which the executor's `:image-type`
    must name) leaves the helper out. `ensure-task-image!`, which an OCI
    acquire runs on its task image, refuses the helper's image by any tag
@@ -116,7 +117,7 @@ version, so a helper running an older git is refused.
 | `config/dag-executor/runtime/git-helper.edn` (new) | The packaged settings, `:prepare-timeout-ms` among them. |
 | `executor/docker/Dockerfile.git-helper` (new) | The helper image: Alpine 3.25 by index digest; git, openssh-client-default and ca-certificates at pinned versions; gh 2.107.0 from a build stage that installs curl 8.24.0-r0 and checks the tarball's sha256; the label `ai.miniforge.sidecar=git-helper`. |
 | `runtime/images.edn` | The `:git-helper` entry, marked `:sidecar? true`; the comment says its Dockerfile's label names the entry's key. |
-| `runtime/images.clj` | `buildable-images`, every entry but `:default`; `task-runner-images` leaves out the sidecars. Stratum metadata, and the lookups read the catalog directly. |
+| `runtime/images.clj` | `buildable-images`, every entry but `:default` and `:gateway`; `task-runner-images` leaves out those and the entries marked `:sidecar?`. Stratum metadata, and the lookups read the catalog directly. |
 | `oci_cli/image.clj`, `oci_cli.clj` | The catalog of images built here is `buildable-images`, renamed from `task-runner-images`; the build, the never-pull lookups and `ensure-all-images!` read it. New `sidecar-repository-image`; `ensure-task-image!` refuses a sidecar's image as `:sidecar-image`. `ensure-image!`'s `:unknown-image-key` carries a catalog message, with the key and the catalog's keys as data. New `image-identity`, `identity-inspect-format` (it names the inspect result's Go field `.ID` and reads the label inside `with .Labels`) and `sidecar-image-refusal`; `image-config-digest` is replaced by `image-identity`, and `resolve-image-digest!` is renamed `resolve-image!` and returns `{:digest :sidecar}`; the acquire refuses an image with the sidecar label. `build-image!`'s `:build-failed` and `:dockerfile-not-found` carry catalog messages, their old maps as data. |
 | `oci_cli/container.clj` | New `helper-attempt-label`; `remove-attempt-containers` takes a label, `attempt-label` by default. |
 | `executor.clj` | `task-runner-images` is `images/task-runner-images`. Behavior change: `prepare-docker-executor!` refuses an `:image-type` outside that list as `:unknown-image-key`, also with a custom `:image` or `:ensure-image? false`, where it used to return an executor; the default `:minimal` is in the list. Its message is a catalog message naming the key and the task images. |
@@ -152,29 +153,32 @@ version, so a helper running an older git is refused.
 
 ### Size
 
-The PR has 1716 reportable lines against main cd8382c035, over the 600
+The PR has 1702 reportable lines against main d1bab827c0, over the 600
 budget. It had 963 before the second review, which added 267, 1230
 before the third, which added 353: 105 in source, 245 in tests and 3
 in the Dockerfile, 1583 before the fourth, which added 94: 33 in
 source and 61 in tests, 1677 before the fifth, which added 27: 29
-in tests, less 2 in source, and 1704 before the identity template's
-fix, which added 12: 6 in source and 6 in tests. Of the third review's test lines, 129 are in
+in tests, less 2 in source, 1704 before the identity template's
+fix, which added 12: 6 in source and 6 in tests, and 1716 before the
+merge of main 30189e0da5, which took 14 away: main's own change to
+`images.clj` now matches 15 of this PR's lines there, and
+`images_test.clj` has one more. Of the third review's test lines, 129 are in
 `oci_cli_test.clj` and `oci_cli_test_support.clj`, most of them a move:
 the two `with-acquisition-timeout` tests go up to stratum 0 and
 `cancel-once-started` to the support file, and each moved line counts
 once removed and once added.
 
-1. Source, 667: `git_helper.clj` 306, `image.clj` 135 (the catalog
+1. Source, 652: `git_helper.clj` 306, `image.clj` 135 (the catalog
    rename, the sidecar refusal and label, and the build messages),
    `git_helper_settings.clj` 74, `git_version.clj` 39, `container.clj`
-   37, `images.clj` 33, `oci_cli.clj` 22, `executor.clj` 19 and
+   37, `oci_cli.clj` 22, `executor.clj` 19, `images.clj` 18 and
    `launch.clj` 2.
-2. Tests, 992: `oci_cli_git_helper_test.clj` 479,
+2. Tests, 993: `oci_cli_git_helper_test.clj` 479,
    `git_helper_image_integration_test.clj` 135, `oci_cli_test.clj` 116,
    `oci_cli_image_test.clj` 100, `git_helper_runtime_version_test.clj`
    56, `executor_image_type_test.clj` 36,
    `oci_cli_security_gate_test.clj` 30, `oci_cli_test_support.clj` 20,
-   `images_test.clj` 12, `dockerfile_pins_test.clj` 4,
+   `images_test.clj` 13, `dockerfile_pins_test.clj` 4,
    `dockerfile_home_test.clj` 2 and `session_mount_test.clj` 2.
 3. `Dockerfile.git-helper`, 57.
 
@@ -182,7 +186,7 @@ The helper's launch and its image are one change: the integration test
 launches the built image through `launch!` and removes it through
 `remove!`, so neither is checked without the other.
 
-MINIFORGE_PR_BUDGET_OVERRIDE: the helper and its image are one change; 992 of the 1716 lines are tests.
+MINIFORGE_PR_BUDGET_OVERRIDE: the helper and its image are one change; 993 of the 1702 lines are tests.
 
 ### First review
 
@@ -294,6 +298,24 @@ its label arity and lists by full id with either label;
 The merge of main cd8382c035 had no conflict. It took in #3642, by
 which `with-acquisition-timeout` cancels its body when the calling
 thread is interrupted while it waits.
+
+The merge of main 30189e0da5 took in #3342, the model gateway
+sidecar's image, which the executor builds itself and which
+`task-runner-images` leaves out. `buildable-images`, which the catalog
+build, `ensure-all-images!` and the never-pull lookups read, leaves it
+out too, and `task-runner-images` leaves out `:default`, `:gateway`
+and the entries marked `:sidecar?`. `images-test`'s task-runner test,
+which main moved to stratum 1, keeps main's gateway assertions and
+gains this PR's git-helper assertion and one that `buildable-images`
+leaves out the gateway. The Dockerfile pin check reads the gateway's
+Dockerfile with the catalog's. The commit after the merge, 51a85bb504,
+says "marked `:sidecar?`" where this PR's comments and docstrings said
+"a sidecar's": the gateway's image has no `:sidecar?` mark and no
+`ai.miniforge.sidecar` label, and nothing here requires either of it.
+
+The merge of main d1bab827c0 had no conflict. It took in #3624 and
+the docstring #3657 gives `exec-in-container` in `container.clj`, a
+file this PR also changes.
 
 ## Testing Plan
 
@@ -466,6 +488,17 @@ review's fix; the commit after it changes only this doc:
    `with-acquisition-timeout`, 1 failure.
 4. clj-kondo: 0 errors, 0 warnings on the changed files. stratum-lint
    passes.
+
+On 9fc067ed89, after the merges of main 30189e0da5 and d1bab827c0; the
+commit after it changes only this doc:
+
+1. Items 1 to 5, with `oci-cli.gateway-image-test` (18) and
+   `oci-cli.gateway-test` (16) from main: 297 tests, 1728 assertions, 0
+   failures, 0 errors. The 16 namespaces have the same 263 tests as on
+   8e32967353. Item 5 passed in 12.7 s.
+2. Eleven mutants, each caught and restored: the nine below, with the
+   same counts, and two for the merge: `buildable-images` keeping
+   `:gateway`, 1 failure; `task-runner-images` keeping it, 2 failures.
 
 On 8e32967353, with the identity template's fix:
 
