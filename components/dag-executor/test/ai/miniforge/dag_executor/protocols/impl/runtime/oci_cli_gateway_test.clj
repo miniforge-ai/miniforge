@@ -382,11 +382,11 @@
             [["a create that fails, then a directory delete that throws"
               {#'oci-ctr/create-container (constantly (result/err :container-create-failed "no"))
                #'session-files/delete-tree! busy}
-              "busy" [:container-create-failed] []]
+              "busy" [:container-create-failed] ["java.io.IOException"]]
              ["an attach that fails, then a directory delete that throws"
               {#'network/connect! (constantly (result/err :egress/network-attach-failed "no"))
                #'session-files/delete-tree! busy}
-              "busy" [:egress/network-attach-failed] []]
+              "busy" [:egress/network-attach-failed] ["java.io.IOException"]]
              ["a create that throws, then a directory delete that throws"
               {#'oci-ctr/create-container (fn [& _] (throw (java.io.IOException. "env file")))
                #'session-files/delete-tree! busy}
@@ -397,28 +397,28 @@
              ["a create that throws, then a directory delete that fails with an Error"
               {#'oci-ctr/create-container (fn [& _] (throw (java.io.IOException. "env file")))
                #'session-files/delete-tree! (fn [_] (throw (AssertionError. "disk")))}
-              "disk" [] ["java.io.IOException"]]
+              "disk" [] ["java.lang.AssertionError"]]
              ["a create that throws with an Error as its cause"
               {#'oci-ctr/create-container (fn [& _] (throw (ex-info "wrapped" {} (AssertionError. "fatal"))))}
               "fatal" [] []]
              ["a create that throws, then a directory delete whose throw has an Error as its cause"
               {#'oci-ctr/create-container (fn [& _] (throw (java.io.IOException. "env file")))
                #'session-files/delete-tree! (fn [_] (throw (ex-info "wrapped" {} (AssertionError. "disk"))))}
-              "disk" [] ["java.io.IOException"]]
+              "disk" [] ["clojure.lang.ExceptionInfo"]]
              ["a create that throws, then a capsule listing that throws an Error"
               {#'oci-ctr/create-container (fn [& _] (throw (java.io.IOException. "env file")))
                #'oci-ctr/remove-attempt-containers (fn [& _] (throw (AssertionError. "list")))}
-              "list" [] ["java.io.IOException"]]
+              "list" [] ["java.lang.AssertionError"]]
              ["an attach that fails, then a capsule removal that throws an Error"
               {#'network/connect! (constantly (result/err :egress/network-attach-failed "no"))
                #'oci-ctr/remove-container (fn [& _] (throw (AssertionError. "rm")))}
-              "rm" [:egress/network-attach-failed] []]]]
+              "rm" [:egress/network-attach-failed] ["java.lang.AssertionError"]]]]
       (let [root (session-files/root!)]
         (with-fake-runtime overrides
           (fn [_]
             (let [r (acquire! (assoc (executor) :session-root (delay root)) fx/governed)]
               (testing (str "given " what " → the rethrown failure's message, with the gateway's release and the"
-                            " failure it replaced; a cleanup's own throw named by class alone")
+                            " failure it replaced; each cleanup's own throw, rethrown or suppressed, named by class alone")
                 (is (= :acquire-failed (fx/code r)))
                 (is (= message (get-in r [:error :message])))
                 (is (= [{:requests 0}] (released r)))
