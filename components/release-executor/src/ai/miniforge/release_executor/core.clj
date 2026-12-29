@@ -887,23 +887,28 @@
    With a run id the push is an effect transaction keyed on the run and the
    commit (see effects): a push already done for this commit is skipped,
    and one an earlier attempt left mid-effect is settled by asking origin
-   where the branch points (git ls-remote)."
+   where the branch points (git ls-remote). A push or ls-remote refused
+   before it ran (`push-auth/origin-refusal`: origin has no configured
+   URL, config sets a remote group named origin, or a push URL holds a
+   `%`) fails the release with its :refusal as the type."
   [state]
   (cond
     (failed? state)           state
     (not (:create-pr? state)) state
     :else
     (let [{:keys [branch host-mode? worktree-path executor environment-id commit-sha]} state
+          refused (volatile! nil)
+          noted   (fn [r] (when (:refusal r) (vreset! refused r)) r)
           push (fn []
-                 (if host-mode?
-                   (git/push-branch! worktree-path branch (host-token state))
-                   (sandbox/push-branch! executor environment-id branch
-                                         (assoc (gh-exec-opts state) :git-credentials? true))))
+                 (noted (if host-mode?
+                          (git/push-branch! worktree-path branch (host-token state))
+                          (sandbox/push-branch! executor environment-id branch
+                                                (assoc (gh-exec-opts state) :git-credentials? true)))))
           probe (fn [_]
-                  (let [r (if host-mode?
-                            (git/remote-branch-sha! worktree-path branch (host-token state))
-                            (sandbox/remote-branch-sha! executor environment-id branch
-                                                        (gh-exec-opts state)))]
+                  (let [r (noted (if host-mode?
+                                   (git/remote-branch-sha! worktree-path branch (host-token state))
+                                   (sandbox/remote-branch-sha! executor environment-id branch
+                                                               (gh-exec-opts state))))]
                     (when (result/succeeded? r)
                       {:effect/observed {:branch branch :sha (:sha r)}
                        :effect/matched? (= commit-sha (:sha r))})))]
@@ -915,15 +920,17 @@
                                    {:branch branch :commit-sha commit-sha}
                                    #(effect-report (push) {:branch branch :sha commit-sha})
                                    probe))]
-          (case outcome
-            :done   state
-            :failed (fail state :push-failed failure)
-            (fail state :push-unresolved (msg/t :push/unresolved {:branch branch
-                                                                  :detail (pr-str detail)}))))
+          (if-let [r @refused]
+            (fail state (:refusal r) (:error r))
+            (case outcome
+              :done   state
+              :failed (fail state :push-failed failure)
+              (fail state :push-unresolved (msg/t :push/unresolved {:branch branch
+                                                                    :detail (pr-str detail)})))))
         (let [result (push)]
           (if (result/succeeded? result)
             state
-            (fail state :push-failed (:error result))))))))
+            (fail state (get result :refusal :push-failed) (:error result))))))))
 
 (defn- ^{:stratum 1} render-pr-doc-full
   "Render a comprehensive docs/pull-requests/ markdown file.
@@ -1153,8 +1160,7 @@
                                        (sandbox/exec! executor environment-id
                                                       "git commit --amend --no-edit --no-verify"))]
                         (if (and commit-r (result/succeeded? commit-r))
-                          (sandbox/exec! executor environment-id (str "git push --force-with-lease " push-auth/no-submodules-arg)
-                                         (assoc (gh-exec-opts state) :git-credentials? true))
+                          (sandbox/force-push! executor environment-id branch (gh-exec-opts state))
                           (or commit-r add-r))))]
                 (if (result/succeeded? publish-r)
                   (assoc state :pr-doc-path rel-path :pr-doc-content content)

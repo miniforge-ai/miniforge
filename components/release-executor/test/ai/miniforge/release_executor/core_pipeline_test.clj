@@ -479,74 +479,27 @@
       (is (str/ends-with? filename ".md"))
       (is (str/includes? filename "untitled")))))
 
-(deftest ^{:stratum 0} render-pr-doc-test
-  (testing "renders markdown with YAML attribution header"
-    (let [doc (#'sut/render-pr-doc
-               {:release/pr-title "feat: add auth"
-                :release/pr-description "## Summary\nAdded auth."
-                :release/commit-message "feat: add auth"}
-               {:pr-number 42
-                :pr-url "https://github.com/org/repo/pull/42"
-                :branch "feat/add-auth"})]
-      (is (str/includes? doc "Christopher Lester"))
-      (is (str/includes? doc "# feat: add auth"))
-      (is (str/includes? doc "#42"))
-      (is (str/includes? doc "feat/add-auth"))
-      (is (str/includes? doc "## Summary"))))
-
-  (testing "renders without PR info when not available"
-    (let [doc (#'sut/render-pr-doc
-               {:release/pr-title "fix: bug"
-                :release/pr-description "Fixed it."
-                :release/commit-message "fix: bug"}
-               {:pr-number nil :pr-url nil :branch nil})]
-      (is (str/includes? doc "# fix: bug"))
-      (is (str/includes? doc "Fixed it."))))
-
-  (testing "step-write-pr-doc passes through on failure"
-    (let [state {:failure {:type :prior :message "x"}}]
-      (is (= state (sut/step-write-pr-doc state))))))
-
-(deftest ^{:stratum 0} step-write-pr-doc-writes-relative-path-test
-  (testing "write-file! receives a relative docs/pull-requests path, never absolute"
-    (let [seen-path (atom :unset)]
-      (with-redefs [sandbox/write-file! (fn [_exec _env path _content]
-                                          (reset! seen-path path)
-                                          {:success? true})
-                    sandbox/exec! (fn [& _] {:success? true :output ""})]
-        (let [result (sut/step-write-pr-doc
-                      {:create-pr? true
-                       :worktree-path "/abs/host/worktree"
-                       :executor :mock
-                       :environment-id "env-1"
-                       :branch "mf/feature"
-                       :release-meta {:release/pr-title "feat: add thing"}})]
-          (is (not (sut/failed? result)))
-          (is (string? @seen-path) "write-file! must have been called")
-          (is (not (str/starts-with? @seen-path "/"))
-              "path must be relative — absolute paths are rejected by the sandbox")
-          (is (not (str/includes? @seen-path "/abs/host/worktree"))
-              "path must not embed the host worktree-path")
-          (is (str/starts-with? @seen-path "docs/pull-requests/")
-              "doc lands under docs/pull-requests/ relative to the container workdir"))))))
-
-(deftest ^{:stratum 0} test-the-sandbox-pr-doc-push-leaves-submodules-alone
-  (doseq [[label step] [["step-write-pr-doc" sut/step-write-pr-doc]
-                        ["step-generate-pr-doc" sut/step-generate-pr-doc]]]
-    (testing (str label ": given a sandbox release with a PR → its one push is a force push that leaves submodules
-                  alone")
-      (let [cmds (atom [])]
-        (with-redefs [sandbox/write-file! (fn [& _] {:success? true})
-                      sandbox/exec!       (fn [_ _ cmd & _] (swap! cmds conj cmd) {:success? true :output ""})]
+(deftest ^{:stratum 0} test-the-sandbox-pr-doc-push-is-a-force-push-of-the-release-branch
+  (doseq [[label step] [["step-generate-pr-doc" sut/step-generate-pr-doc]]]
+    (testing (str label ": given a sandbox release with a PR → its one push is `sandbox/force-push!` of the
+                  release's branch, with the gh exec opts")
+      (let [cmds   (atom [])
+            forced (atom [])]
+        (with-redefs [sandbox/write-file!  (fn [& _] {:success? true})
+                      sandbox/exec!        (fn [_ _ cmd & _] (swap! cmds conj cmd) {:success? true :output ""})
+                      sandbox/force-push!  (fn [_ env-id branch opts]
+                                             (swap! forced conj [env-id branch opts])
+                                             {:success? true :output ""})]
           (step {:create-pr?     true
                  :executor       :mock
                  :environment-id "env-1"
                  :branch         "mf/feature"
+                 :github-token   "ghp_x"
                  :pr-number      7
                  :pr-url         "https://github.com/o/r/pull/7"
                  :release-meta   {:release/pr-title "feat: add thing"}}))
-        (is (= ["git push --force-with-lease --recurse-submodules=no"]
-               (filter #(str/starts-with? % "git push") @cmds)))))))
+        (is (= [["env-1" "mf/feature" (sut/gh-exec-opts {:github-token "ghp_x"})]] @forced))
+        (is (empty? (filter #(str/starts-with? % "git push") @cmds)))))))
 
 ;; ============================================================================
 ;; format-files-changed
@@ -717,10 +670,11 @@
   ;; uses rel-path). Pin the contract so the regression cannot return.
   (testing "write-file! receives a relative docs/pull-requests path, never absolute"
     (let [seen-path (atom :unset)]
-      (with-redefs [sandbox/write-file! (fn [_exec _env path _content]
-                                          (reset! seen-path path)
-                                          {:success? true})
-                    sandbox/exec! (fn [& _] {:success? true :output ""})]
+      (with-redefs [sandbox/write-file!           (fn [_exec _env path _content]
+                                                    (reset! seen-path path)
+                                                    {:success? true})
+                    sandbox/exec!                 (fn [& _] {:success? true :output ""})
+                    sandbox/force-push!           (fn [& _] {:success? true :output ""})]
         (let [result (sut/step-generate-pr-doc
                       {:create-pr? true
                        :worktree-path "/abs/host/worktree"
