@@ -23,7 +23,7 @@
    which takes longer than a brick test may."
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
-   [ai.miniforge.git-repo-fixtures :refer [branch git! marker-script! pushed-repo!]]
+   [ai.miniforge.git-repo-fixtures :refer [branch git! marker-script! pushed-repo! repo!]]
    [ai.miniforge.pr-lifecycle.bounded-git :as bounded-git]
    [ai.miniforge.pr-lifecycle.fix-gate :as sut]
    [babashka.fs :as fs]
@@ -47,6 +47,15 @@
   ([triple dir cmd] (run triple dir cmd {}))
   ([{:keys [args env]} dir cmd opts]
    (bounded-git/run dir env (concat args cmd) opts)))
+
+(defn ^{:stratum 0} without-config
+  "`args` without each `-c <kv>` pair whose kv is in `kvs`."
+  [args kvs]
+  (loop [[a b :as xs] args out []]
+    (cond
+      (empty? xs) out
+      (and (= "-c" a) (contains? kvs b)) (recur (drop 2 xs) out)
+      :else (recur (rest xs) (conj out a)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -118,6 +127,29 @@
             (is (= ["-F" "/dev/null" "-o" "BatchMode=yes"] (take 4 (str/split-lines (slurp (at "ssh-args"))))))
             (is (some #{"git@github.com"} (str/split-lines (slurp (at "ssh-args")))))
             (is (not (fs/exists? (at "ran"))))))))))
+
+(deftest ^{:stratum 2} test-a-fetch-under-the-pins-enters-no-submodule
+  (testing "given a populated submodule whose config names a marker script as its remote's upload-pack, and its fetchRecurseSubmodules set true in the repository's config or in .gitmodules → the :fetch triple's fetch of the PR remote succeeds and runs no marker; without the two recursion pins → the fetch enters the submodule and the marker runs"
+    (doseq [where [:config :gitmodules]]
+      (with-repo "fix-gate-submodule-"
+        (fn [{:keys [base worktree remote env]}]
+          (let [at #(str (fs/path base %))
+                sub (repo! (fs/path base "sub") {"s.txt" "s\n"})
+                allow ["-c" "protocol.file.allow=always"]]
+            (apply git! worktree (concat allow ["submodule" "-q" "add" (str sub) "s"]))
+            (git! worktree "commit" "-q" "-m" "add s")
+            (git! worktree "push" "-q" "origin" branch)
+            (marker-script! (at "plant.sh") (at "ran"))
+            (git! (fs/path worktree "s") "config" "remote.origin.uploadpack" (at "plant.sh"))
+            (if (= :config where)
+              (git! worktree "config" "submodule.s.fetchRecurseSubmodules" "true")
+              (git! worktree "config" "-f" ".gitmodules" "submodule.s.fetchRecurseSubmodules" "true"))
+            (let [triple (:data (sut/gate worktree env remote :fetch))
+                  unpinned (update triple :args without-config #{"submodule.recurse=false" "fetch.recurseSubmodules=false"})]
+              (is (= 0 (:exit (run triple worktree ["fetch" "-q" remote branch]))) (name where))
+              (is (not (fs/exists? (at "ran"))) (name where))
+              (run unpinned worktree ["fetch" "-q" remote branch])
+              (is (fs/exists? (at "ran")) (name where)))))))))
 
 (deftest ^{:stratum 2} test-a-config-that-moves-the-command-is-refused
   (testing "given a remote named by the address, an insteadOf or a pushInsteadOf to another repository, or an http proxy → the gate refuses the direction it moves, naming why"
