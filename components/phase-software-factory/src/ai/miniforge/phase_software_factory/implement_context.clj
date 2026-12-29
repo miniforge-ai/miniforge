@@ -204,7 +204,10 @@
    checkout (`capsule-checkout/capsule-target`) within
    :implement/capsule-git-timeout-ms, cut to the run's DEADLINE-MS
    (`probes-config/probe-timeout-ms`). Nil when no time is left, and no git
-   starts, or when it exits non-zero, runs past that deadline or throws."
+   starts, or when it exits non-zero, runs past that deadline or throws.
+   The executor stops the command at that deadline, but waits for the
+   runtime CLI up to its grace, about 12 s, longer, as for every capsule
+   command: a stalled runtime can return here after the run's deadline."
   [{:keys [execute-fn executor env-id workdir]} deadline-ms command]
   (try+
     (let [timeout-ms (probes-config/probe-timeout-ms (:implement/capsule-git-timeout-ms probes-config/probes)
@@ -345,8 +348,9 @@
    (`checkout/status-args`) keep the capsule's config from hiding a change,
    and an index entry marked skip-worktree or assume-unchanged, whose edits
    status does not report, counts as one: status runs only when the
-   capsule counts none (`hidden-count-command`). Each probe ends by
-   DEADLINE-MS, the run's deadline (`capsule-git`)."
+   capsule counts none (`hidden-count-command`). Each probe's deadline is
+   cut to DEADLINE-MS, the run's deadline; a stalled runtime can hold one
+   past it (`capsule-git`)."
   [capsule deadline-ms]
   (when (= "0" (capsule-git capsule deadline-ms (hidden-count-command (git-command checkout/index-args))))
     (clean-commit (capsule-git capsule deadline-ms (git-command checkout/status-args)))))

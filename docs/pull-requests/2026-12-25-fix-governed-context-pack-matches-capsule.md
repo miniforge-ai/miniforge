@@ -17,7 +17,9 @@ checkout are clean at the same commit, and uses it only when the bytes of the fi
 Otherwise it uses no pack. Clean means status lists no entry and the index marks no file skip-worktree or
 assume-unchanged. A governed run decides this on every entry, as #3486 builds the pack on every round. It records
 which source it used, and says so at warn level when it has none. Its git probes, in the capsule and in the host
-worktree, run within deadlines set in `config/phase/implement-probes.edn`, and each ends by the run's deadline.
+worktree, run within deadlines set in `config/phase/implement-probes.edn`, each cut to the time the run has left.
+A host probe ends by the run's deadline. A capsule probe's command is stopped by then, but the executor waits for the
+runtime CLI up to its grace, about 12 s, longer.
 
 ## Motivation
 
@@ -203,11 +205,16 @@ checked against the capsule file by file before it is used.
     1. `hidden-count-command`: when git fails after printing part of a line, the command prints a line feed before
        `! git failed`, so the marker is a line of its own and is counted. Before, it was appended to the partial
        line, where grep's pattern for it does not match, and the count could be 0.
-    2. Each git probe, in the capsule (`capsule-git`) and on the host (`host-git`), now ends by the run's deadline,
-       `:execution/time-limit`'s `:deadline-ms` (N11 §2.2). `probes-config/probe-timeout-ms` (new) cuts the
-       configured deadline to the time left, less `release-executor/drain-grace-ms`, which `run-bounded` can take
-       after its timeout. A run with no deadline keeps the configured one. With no time left the probe does not
-       start and gives nil, so there is no commit and no pack, as for a git that fails. `context-source`,
+    2. Each git probe's deadline, in the capsule (`capsule-git`) and on the host (`host-git`), is now cut to the
+       run's deadline, `:execution/time-limit`'s `:deadline-ms` (N11 §2.2). `probes-config/probe-timeout-ms` (new)
+       cuts the configured deadline to the time left, less `release-executor/drain-grace-ms`, which `run-bounded` can
+       take after its timeout, so a host probe ends by the run's deadline. In the capsule the supervisor stops the
+       command at its deadline, but the executor waits for the runtime CLI 10 s longer (`host-grace-ms`) and then
+       up to 2 s to stop it, as for every capsule command, verify's test run included. So a stalled runtime can hold
+       the step up to 12 s past the probe's deadline, which falls 2 s before the run's: about 10 s past the run's
+       deadline, once per round, since no later probe starts then. Fitting that grace inside the deadline is an
+       executor change for every caller, a follow-up. A run with no deadline keeps the configured one. With no time
+       left the probe does not start and gives nil, so there is no commit and no pack, as for a git that fails. `context-source`,
        `pack-matches-capsule?` and `pack-at-capsule-commit?` read the deadline from the context and pass it to
        `capsule-head`, `host-head` and each probe, and each probe reads the clock when it starts.
     3. `host-head` still reads its index listing as before; the reply on PRRT_kwDOQ8eOgc7JzkDf says why.
@@ -561,7 +568,7 @@ unmarked. On a filesystem without links, any checkout with a tracked link lands 
 
 MINIFORGE_PR_BUDGET_OVERRIDE: the lines past the 600-line budget fix Copilot's review findings on this PR's own change.
 
-The PR is 1232 reportable lines. It was 491 when Copilot reviewed 82fe6269a9. The lines added since fix its findings
+The PR is 1236 reportable lines. It was 491 when Copilot reviewed 82fe6269a9. The lines added since fix its findings
 on that head: the pack checked again before reuse (thread 5058759706), the returned interrupt (5058759720), the probe
 deadline (5058759737), the clean host worktree (5058759748), and the integration test's real capsule hash
 (5058759772). Then its findings on 4a0f7e4fc2: the pack built afresh on every governed entry (5059295048 and
@@ -585,8 +592,9 @@ and its tests (PRRT_kwDOQ8eOgc7JKi1r and PRRT_kwDOQ8eOgc7JMIMW). The merges with
 change no line of this PR. Then its findings on 0f6a278c21, 80 lines with their tests: the capsule's index entries
 counted in the capsule (PRRT_kwDOQ8eOgc7JlnmJ), and what the byte check compares (PRRT_kwDOQ8eOgc7Jlnmo). The
 merges with main 8cf252aefa and 022dde6d3a change no line of this PR. Then its findings on bed2193cb9, 64 lines with
-their tests: the failure marker on its own line (PRRT_kwDOQ8eOgc7JzkDR), and each probe ended by the run's deadline
-(PRRT_kwDOQ8eOgc7JzkCt).
+their tests: the failure marker on its own line (PRRT_kwDOQ8eOgc7JzkDR), and each probe's deadline cut to the run's
+(PRRT_kwDOQ8eOgc7JzkCt). Copilot's review of 4984c76427 asked how a capsule probe's timeout accounts for the
+executor's wait past it; two docstrings and a test name now say what Changes item 11.2 traces.
 
 ## Related Issues/PRs
 
@@ -602,7 +610,7 @@ their tests: the failure marker on its own line (PRRT_kwDOQ8eOgc7JzkDR), and eac
 
 - [x] A governed implement builds a host context pack only when the host worktree and the capsule are clean at the
   same commit, and decides on every entry
-- [x] Its git probes in the capsule and the host worktree run within configured deadlines, each ends by the run's
+- [x] Its git probes in the capsule and the host worktree run within configured deadlines, each cut to the run's
   deadline, and an interrupt propagates
 - [x] Clean means no status entry and no index entry that hides a change, on either side
 - [x] Which source it used is recorded, and a run with no map logs a warning from the catalog

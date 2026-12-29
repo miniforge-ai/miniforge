@@ -371,7 +371,7 @@
       (with-redefs [release-executor/run-bounded (constantly {:exit 128 :out (status-at host-sha "")})]
         (is (nil? (impl-context/host-head "/host/worktree" nil)))))))
 
-(deftest ^{:stratum 2} test-each-probe-ends-by-the-run-s-deadline
+(deftest ^{:stratum 2} test-each-probe-s-deadline-is-cut-to-the-run-s
   (let [grace release-executor/drain-grace-ms
         run   (fn [deadline-ms]
                 (let [timeouts (atom [])
