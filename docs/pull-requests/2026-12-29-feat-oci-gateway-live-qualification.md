@@ -103,7 +103,9 @@ No runtime needs a different form, so `registry.edn` gains no override.
    checked first with `--pull=never --network=none`: every step came from the layer cache and gave the stored
    image's id. The store's images, containers and networks were the same before and after.
 
-   CI skips both live tests, because it does not set `MINIFORGE_LIVE_GATEWAY`. A green CI run is not the live run.
+   The gateway launch runs only with `MINIFORGE_LIVE_GATEWAY=1`, which CI does not set. The name-filter test does not
+   read that variable: it runs wherever the pinned Alpine base is in the local Podman store, and asserts nothing
+   elsewhere. A green CI run is not the live run.
 5. The live launch failed once, on an earlier base of this branch, with `:egress/gateway-start-failed` in place of
    the attach failure. Run again on that commit, the error was the credential delivery's `exec` finding the
    sidecar stopped. That base predates #3330, so the sidecar's `bb -m ai.miniforge.model-gateway.main` found no
