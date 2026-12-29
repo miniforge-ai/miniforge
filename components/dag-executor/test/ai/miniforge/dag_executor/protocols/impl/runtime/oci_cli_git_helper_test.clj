@@ -283,9 +283,9 @@
                     network/runtime-facts             (fn [_] qualified-facts)
                     oci-img/ensure-image!             (fn [& _] (deliver started true)
                                                         (try+ (Thread/sleep 3000) (result/ok {})
-                                                                      (catch InterruptedException _
-                                                                        (deliver stopped true)
-                                                                        (result/err :stopped "stopped"))))
+                                                              (catch InterruptedException _
+                                                                (deliver stopped true)
+                                                                (result/err :stopped "stopped"))))
                     oci-img/resolve-image!            (fn [& _] {:digest digest})
                     network/create-network!           (fn [& _] (swap! calls conj :network) (result/ok {}))
                     oci-run/run-runtime-timed         (fn [& _] (swap! calls conj :run) {:exit 125 :err "no"})

@@ -238,8 +238,8 @@
   (let [kind    (descriptor/kind descriptor)
         outcome (try+
                   (let [created (network/create-network! descriptor (:network helper)
-                                                          (network/bridge-name-for (:attempt helper) network-role)
-                                                          (:attempt helper))
+                                                         (network/bridge-name-for (:attempt helper) network-role)
+                                                         (:attempt helper))
                         left    (when (result/ok? created) (some-> deadline-ms (- (now-ms))))
                         passed? (and left (not (pos? left)))
                         refusal (when (and (result/ok? created) (not passed?))
