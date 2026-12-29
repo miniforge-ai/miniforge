@@ -24,10 +24,12 @@
   (:require
    [ai.miniforge.clock.interface :as clock]
    [ai.miniforge.pr-lifecycle.interface :as pr-lifecycle]
+   [ai.miniforge.release-executor.interface :as release]
    [ai.miniforge.subprocess.interface :as subprocess]
    [ai.miniforge.workflow.messages :as messages]
    [ai.miniforge.workflow.runner-defaults :as runner-defaults]
-   [clojure.java.shell :as shell]))
+   [clojure.java.shell :as shell]
+   [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -49,6 +51,24 @@
    tree's output."
   3)
 
+(def ^{:stratum 0} maintenance-off-args
+  "Global git options that keep a merge step from starting auto
+   maintenance on the host repository: in git 2.29 and later a commit or
+   merge ends by starting `git maintenance run --auto` unless
+   maintenance.auto is false, and older git starts `git gc --auto`, which
+   gc.auto=0 stops."
+  ["-c" "maintenance.auto=false" "-c" "gc.auto=0"])
+
+(def ^{:stratum 0} hook-running-steps
+  "The merge's git steps that can run a hook the config defines
+   (hook.<name>.command, git 2.54 and later), as the arguments they start
+   with: `worktree add` (post-checkout, reference-transaction), `merge`
+   (pre-merge-commit, prepare-commit-msg, commit-msg, post-merge,
+   reference-transaction), `update-ref` (reference-transaction) and
+   `commit` (pre-commit, prepare-commit-msg, commit-msg, post-commit,
+   reference-transaction). core.hooksPath turns none of these off."
+  [["worktree" "add"] ["merge"] ["update-ref"] ["commit"]])
+
 (defn ^{:stratum 0} cleanup-deadline-ms
   "The deadline a merge's cleanup git steps run by, for a merge under
    DEADLINE-MS: that deadline, or GRACE-MS from now when that is later,
@@ -67,6 +87,21 @@
       (System/getProperty "user.dir")))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} config-refusal
+  "Nil when ARGS, a merge step's git arguments, start no step in
+   `hook-running-steps`, or when the config git reads in CWD sets no hook
+   key (`release/config-hooks-failure`, the check `push-commit!` makes).
+   Otherwise the step's result without running it: exit -1, the check's
+   message as :err, and :config-refusal with the step and the hook keys
+   the config sets, each once, none when git could not list that config."
+  [cwd args]
+  (when-let [step (some #(when (= % (take (count %) args)) %) hook-running-steps)]
+    (when-let [failure (release/config-hooks-failure (str cwd) pr-lifecycle/hooks-disabled-git-args)]
+      {:exit           -1
+       :out            ""
+       :err            (:error failure)
+       :config-refusal {:step (str/join " " step) :hook-keys (vec (distinct (get failure :config/hook-keys)))}})))
 
 (defn- ^{:stratum 1} run-git-by
   "Git in `cwd` with `args`, stopped by DEADLINE-MS. Not started once it
@@ -97,16 +132,20 @@
   "Invoke git in `cwd` with `args`, the hooks directory's hooks off
    (`pr-lifecycle/hooks-disabled-git-args`): a merge checks out what
    agents wrote, and when core.hooksPath is a path in the checkout, a hook
-   they wrote would run here. Returns `{:exit :out :err}` matching
-   `clojure.java.shell/sh`. Defensive against shell exceptions so callers
-   can branch on `:exit` rather than wrapping in try/catch. With
-   `*deadline-ms*` bound, git is stopped at that deadline, and ARGS are
-   git's arguments only: no `clojure.java.shell/sh` option such as `:in`."
+   they wrote would run here. A step that can run a hook the config
+   defines does not run while that config sets one (`config-refusal`), and
+   no step starts auto maintenance (`maintenance-off-args`). Returns
+   `{:exit :out :err}` matching `clojure.java.shell/sh`. Defensive against
+   shell exceptions so callers can branch on `:exit` rather than wrapping
+   in try/catch. With `*deadline-ms*` bound, git is stopped at that
+   deadline, and ARGS are git's arguments only: no `clojure.java.shell/sh`
+   option such as `:in`."
   [cwd & args]
-  (let [args (concat pr-lifecycle/hooks-disabled-git-args args)]
-    (try
-      (if-let [deadline-ms *deadline-ms*]
-        (run-git-by deadline-ms cwd args)
-        (apply shell/sh "git" "-C" cwd args))
-      (catch Exception e
-        {:exit -1 :out "" :err (or (ex-message e) (.getName (class e)))}))))
+  (or (config-refusal cwd args)
+      (let [args (concat pr-lifecycle/hooks-disabled-git-args maintenance-off-args args)]
+        (try
+          (if-let [deadline-ms *deadline-ms*]
+            (run-git-by deadline-ms cwd args)
+            (apply shell/sh "git" "-C" cwd args))
+          (catch Exception e
+            {:exit -1 :out "" :err (or (ex-message e) (.getName (class e)))})))))

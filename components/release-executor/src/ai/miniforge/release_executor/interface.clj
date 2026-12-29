@@ -164,7 +164,8 @@
   "Nil when the repository's own config sets no hook key, else a failure
    that names the keys, or says why git could not list that config: the
    check `push-commit!` makes, for a caller that runs git before it.
-   Args: [worktree-path git-args]. Returns {:success? false :error string}."
+   Args: [worktree-path git-args]. Returns {:success? false :error string},
+   with the keys as :config/hook-keys when the config sets any."
   git/config-hooks-failure)
 
 (def ^{:stratum 0} remote-branch-sha!

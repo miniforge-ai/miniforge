@@ -717,8 +717,9 @@
 
 (defn ^{:stratum 1} config-hooks-failure
   "Nil when the repository's own config sets no hook key
-   (`repository-hook-keys`), else a shell-failure naming the keys. A
-   failure too when `git <git-args> config --list` fails, cannot start,
+   (`repository-hook-keys`), else a shell-failure naming the keys, which
+   it also holds as :config/hook-keys. A failure too when
+   `git <git-args> config --list` fails, cannot start,
    runs past `config-list-timeout-ms` (`shell/run-bounded` then kills it)
    or is interrupted, so a hook cannot be ruled out. An interrupt kills
    the listing's git (`shell/run-bounded`), which leaves the thread's
@@ -743,7 +744,8 @@
           (result/shell-failure (msg/t :push/config-unreadable {:error (str/trim (str (:err listed)))}))
 
           (seq found)
-          (result/shell-failure (msg/t :push/config-hooks {:keys (str/join ", " found)}))))
+          (result/shell-failure (msg/t :push/config-hooks {:keys (str/join ", " found)})
+                                {:config/hook-keys found})))
       (catch Exception e
         (result/shell-failure (msg/t :push/config-unreadable {:error (or (.getMessage e) (str e))}))))))
 

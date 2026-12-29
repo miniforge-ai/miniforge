@@ -18,11 +18,18 @@
 (ns ai.miniforge.workflow.dag-merge-git-test
   "A merge's git under the run's deadline: the timeout and grace
    `run-git` gives `subprocess/run-bounded` leave room, before the
-   deadline, for each wait of the stop that follows a timeout (N11 §2.2)."
+   deadline, for each wait of the stop that follows a timeout (N11 §2.2).
+   Its options: no auto maintenance, and no step that can run a hook the
+   config defines while that config sets one."
   (:require
    [ai.miniforge.clock.interface :as clock]
+   [ai.miniforge.pr-lifecycle.interface :as pr-lifecycle]
+   [ai.miniforge.release-executor.interface :as release]
    [ai.miniforge.subprocess.interface :as subprocess]
+   [ai.miniforge.workflow.dag-merge-anomaly :as anomaly]
    [ai.miniforge.workflow.dag-merge-git :as merge-git]
+   [ai.miniforge.workflow.messages :as messages]
+   [clojure.java.shell :as shell]
    [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -42,7 +49,44 @@
    {:left-ms 400   :timeout-ms 100   :grace-ms 100}
    {:left-ms 3     :timeout-ms 3     :grace-ms 0}])
 
+(def ^{:stratum 0} ^:private hook-steps
+  "Merge steps that can run a hook the config defines, with arguments."
+  [["worktree" "add" "--detach" "/tmp/merge" "abc"]
+   ["merge" "-s" "ort" "--no-edit" "abc"]
+   ["update-ref" "refs/miniforge/dag-base/x" "abc"]
+   ["commit" "--no-edit" "-m" "resolved"]])
+
+(def ^{:stratum 0} ^:private other-steps
+  "Merge steps that run no hook."
+  [["worktree" "prune"]
+   ["worktree" "remove" "--force" "/tmp/merge"]
+   ["rev-parse" "HEAD"]
+   ["merge-base" "abc" "def"]
+   ["add" "-A"]
+   ["apply" "--check" "patch"]])
+
+(def ^{:stratum 0} ^:private hooks-found
+  "`release/config-hooks-failure`'s result for a config that sets hook keys."
+  {:success? false :error "hook keys" :config/hook-keys ["hook.x.command" "hook.x.event"]})
+
+(defn- ^{:stratum 0} with-config-check
+  "F's result while the config check returns CHECK, with the checks made
+   and the argv of the last git started, nil when none started."
+  [check f]
+  (let [checked (atom [])
+        started (atom nil)]
+    (with-redefs [release/config-hooks-failure (fn [dir git-args] (swap! checked conj [dir git-args]) check)
+                  shell/sh                     (fn [& argv] (reset! started (vec argv)) {:exit 0 :out "" :err ""})]
+      {:result  (f)
+       :checked @checked
+       :started @started})))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} run-git-with
+  "`with-config-check` of `run-git` of ARGS in /repo."
+  [check args]
+  (with-config-check check #(apply merge-git/run-git "/repo" args)))
 
 (defn- ^{:stratum 1} run-bounded-opts
   "The options `run-git` gives `subprocess/run-bounded` with LEFT-MS
@@ -64,6 +108,50 @@
     (testing (str "given " left-ms " ms left → git runs " timeout-ms " ms with a " grace-ms
                   " ms grace, so its stop's three waits end by the deadline")
       (is (= {:timeout-ms timeout-ms :grace-ms grace-ms} (run-bounded-opts left-ms))))))
+
+(deftest ^{:stratum 2} test-merge-git-starts-no-auto-maintenance
+  (testing "given any step → git runs with the hooks directory off and auto maintenance and gc off"
+    (is (= (concat ["git" "-C" "/repo"] pr-lifecycle/hooks-disabled-git-args
+                   ["-c" "maintenance.auto=false" "-c" "gc.auto=0" "rev-parse" "HEAD"])
+           (:started (run-git-with nil ["rev-parse" "HEAD"]))))))
+
+(deftest ^{:stratum 2} test-a-step-that-can-run-a-hook-waits-for-the-config-check
+  (doseq [args hook-steps
+          :let [step (if (= "worktree" (first args)) "worktree add" (first args))]]
+    (testing (str "given git " step " and a config that sets hook keys → git does not start")
+      (is (= {:result  {:exit -1 :out "" :err "hook keys"
+                        :config-refusal {:step step :hook-keys ["hook.x.command" "hook.x.event"]}}
+              :checked [["/repo" pr-lifecycle/hooks-disabled-git-args]]
+              :started nil}
+             (run-git-with hooks-found args))))
+    (testing (str "given git " step " and a config git cannot list → git does not start, with no keys")
+      (is (= {:step step :hook-keys []}
+             (get-in (run-git-with {:success? false :error "unreadable"} args) [:result :config-refusal]))))
+    (testing (str "given git " step " and a config with no hook key → git starts")
+      (is (some? (:started (run-git-with nil args)))))))
+
+(deftest ^{:stratum 2} test-other-steps-start-without-the-check
+  (doseq [args other-steps]
+    (testing (str "given git " (first args) " → git starts without a config check")
+      (let [{:keys [checked started]} (run-git-with hooks-found args)]
+        (is (= [] checked))
+        (is (some? started))))))
+
+(deftest ^{:stratum 2} test-a-refused-step-gives-the-merge-anomaly
+  (testing "given a refusal naming hook keys → merge-failed, reason :config-hooks, with the keys"
+    (is (= {:anomaly/category :anomalies/dag-multi-parent-merge-failed
+            :anomaly/message  (messages/t :dag.merge/config-hooks {:step "merge" :keys "hook.x.command, hook.x.event"})
+            :task/id          "t"
+            :merge/reason     :config-hooks
+            :merge/hook-keys  ["hook.x.command" "hook.x.event"]
+            :git/stderr       "hook keys"}
+           (anomaly/config-refusal-anomaly "t" (:result (run-git-with hooks-found ["merge" "abc"]))))))
+  (testing "given a refusal for a config git cannot list → the unchecked message"
+    (is (= (messages/t :dag.merge/config-unchecked {:step "commit"})
+           (:anomaly/message (anomaly/config-refusal-anomaly
+                              "t" (:result (run-git-with {:success? false :error "x"} ["commit" "-m" "m"])))))))
+  (testing "given a git failure that is no refusal → nil"
+    (is (nil? (anomaly/config-refusal-anomaly "t" {:exit 1 :out "" :err "fatal"})))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

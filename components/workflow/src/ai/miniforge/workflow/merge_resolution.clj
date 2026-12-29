@@ -329,7 +329,9 @@
                       (resolution-success (get-in commit [:output :commit-sha])
                                           (inc iteration))
                       (terminal-result {:conflict-input conflict-input
-                                        :reason :resolution-commit-failed
+                                        :reason (if (get-in commit [:error :data :git-result :config-refusal])
+                                                  :config-hooks
+                                                  :resolution-commit-failed)
                                         :iterations (inc iteration)
                                         :last-attempt-ref worktree-path})))
                   ;; Verify failed: the agent's edits broke tests.
