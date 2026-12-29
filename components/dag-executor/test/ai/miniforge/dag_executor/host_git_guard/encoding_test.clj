@@ -16,11 +16,13 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.dag-executor.host-git-guard.encoding-test
-  "The guard's reads of config and refs keep git's bytes: the read options
-   and the report text."
+  "The guard's reads of config and refs keep git's bytes: the read options,
+   the report text, and real git reading keys and values that hold bytes
+   outside ASCII, with the JVM's environment set to a UTF-8 locale."
   (:require
    [ai.miniforge.dag-executor.host-git-guard :as guard]
    [ai.miniforge.dag-executor.host-git-guard.encoding :as sut]
+   [ai.miniforge.dag-executor.host-git-guard.encoding-fixtures :as fx]
    [clojure.java.shell :as shell]
    [clojure.test :refer [deftest is testing]]))
 
@@ -49,6 +51,42 @@
               :command-drift [{:config-key "hook.\\xFF.command" :before [] :after ["hmac-sha256:00"]}]
               :ref-rewinds [{:ref "refs/remotes/origin/\\xFF" :reason "r\u00e9"}]}
              (sut/readable-report report))))))
+
+(deftest ^{:stratum 0} test-keys-holding-a-byte-outside-utf-8-are-read-in-a-utf-8-locale
+  (fx/with-repo
+    (fn [repo original]
+      (fx/write-config! repo original (str "[url \"https://h.invalid/\u00ff/\"]\n\tinsteadOf = https://o.invalid/\n"
+                                           "[hook \"\u00ff\"]\n\tcommand = /bin/true\n"))
+      (testing "given a URL rewrite and a command key whose subsection is byte 0xFF → the snapshot holds both keys"
+        (let [snap (fx/snapshot! repo)]
+          (is (= {"url.https://h.invalid/\u00ff/.insteadof" ["https://o.invalid/"]} (:redirects snap)))
+          (is (contains? (:command-config snap) "hook.\u00ff.command")))))))
+
+(deftest ^{:stratum 0} test-one-byte-outside-utf-8-swapped-for-another-is-drift
+  (fx/with-repo
+    (fn [repo original]
+      (let [rewrite #(str "[url \"https://h.invalid/" % "/\"]\n\tinsteadOf = https://o.invalid/\n"
+                          "[core]\n\tsshCommand = /tmp/" % "\n")
+            _       (fx/write-config! repo original (rewrite "\u00ff"))
+            before  (fx/snapshot! repo)
+            _       (fx/write-config! repo original (rewrite "\u00fe"))
+            report  (guard/drift before (fx/snapshot! repo))]
+        (testing "given byte 0xFF changed to 0xFE in a rewrite's key and a command's value → both are drift"
+          (is (false? (:clean? report)))
+          (is (= #{"url.https://h.invalid/\u00ff/.insteadof" "url.https://h.invalid/\u00fe/.insteadof"}
+                 (set (map :config-key (:redirect-drift report)))))
+          (is (= ["core.sshcommand"] (mapv :config-key (:command-drift report)))))))))
+
+(deftest ^{:stratum 0} test-a-utf-8-key-reads-the-same-twice
+  (fx/with-repo
+    (fn [repo original]
+      (fx/write-config! repo original "[url \"https://h.invalid/\u00c3\u00a9/\"]\n\tinsteadOf = https://o.invalid/\n")
+      (testing "given a rewrite whose key holds é in UTF-8 → seen, the same in two reads, and shown as é"
+        (let [before (fx/snapshot! repo)
+              after  (fx/snapshot! repo)
+              k      (first (keys (:redirects before)))]
+          (is (= "url.https://h.invalid/\u00e9/.insteadof" (sut/readable k)))
+          (is (true? (:clean? (guard/drift before after)))))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
