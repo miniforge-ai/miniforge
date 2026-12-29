@@ -144,13 +144,14 @@
         (is (= {"GH_TOKEN" "tok"} (:env command-opts)))))))
 
 (deftest ^{:stratum 2} test-force-push-names-origin-and-the-full-refspec
-  (testing "given reads that allow the push → one force push to origin of refs/heads/<b>:refs/heads/<b>, asking for
-            git credentials, with the caller's env"
+  (testing "given reads that allow the push → one force push to origin of refs/heads/<b>:refs/heads/<b> as an argv,
+            asking for git credentials, with the caller's env"
     (let [calls (atom [])
           r     (sandbox/force-push! (recording-executor :allowed calls) "env-1" "feat/x" {:env {"GH_TOKEN" "tok"}})
           [cmd opts] (last @calls)]
       (is (:success? r))
-      (is (= "git push --force-with-lease --recurse-submodules=no origin refs/heads/feat/x:refs/heads/feat/x" cmd))
+      (is (= ["git" "push" "--force-with-lease" "--recurse-submodules=no" "origin" "refs/heads/feat/x:refs/heads/feat/x"]
+             cmd))
       (is (:git-credentials? opts))
       (is (= {"GH_TOKEN" "tok"} (:env opts)))
       (is (= 1 (count (filter #(str/starts-with? (command-text (first %)) "git push") @calls)))))))
