@@ -180,16 +180,22 @@
                   ;; the gateway, then deletes the directory once the
                   ;; capsule is gone, so a directory that cannot be deleted
                   ;; never keeps the gateway. A removal that throws still
-                  ;; releases the gateway and keeps the directory. It
-                  ;; returns the gateway's outcome, which the failure it
-                  ;; follows keeps; a throw carries that outcome.
+                  ;; releases the gateway and keeps the directory, and so
+                  ;; does a removal that leaves the capsule: the directory
+                  ;; is mounted into it, and its claim keeps the name from
+                  ;; another acquire while the capsule may still be there.
+                  ;; A gateway release that throws still deletes the
+                  ;; directory once the capsule is gone. It returns the
+                  ;; gateway's outcome, which the failure it follows keeps;
+                  ;; a throw carries that outcome.
                  rollback! (fn [remove-capsule!]
                              (let [release-gateway! #(gateway-acquire/release! descriptor gateways
                                                                                container-name attempt)
                                    capsule (cleaning-up-on-throw release-gateway! remove-capsule!)
-                                   gateway (release-gateway!)]
-                               (when (get-in capsule [:data :released?])
-                                 (attaching-on-throw gateway #(some-> session-dir session-files/delete-tree!)))
+                                   delete-dir! #(when (get-in capsule [:data :released?])
+                                                  (some-> session-dir session-files/delete-tree!))
+                                   gateway (cleaning-up-on-throw delete-dir! release-gateway!)]
+                               (attaching-on-throw gateway delete-dir!)
                                gateway))
                   ;; A start that fails, returned or thrown, created no
                   ;; capsule, so its rollback lists none.

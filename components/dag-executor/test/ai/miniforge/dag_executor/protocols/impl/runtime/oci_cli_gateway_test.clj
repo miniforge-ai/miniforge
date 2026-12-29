@@ -203,6 +203,20 @@
               (is (some #{:sidecar-release} (steps calls))))))
         (delete root)))))
 
+(deftest ^{:stratum 2} test-a-gateway-release-that-throws-in-a-rollback-still-deletes-the-directory
+  (let [delete session-files/delete-tree!
+        failed {#'sidecar/start! (fn [_ l]
+                                   (assoc-in (result/err :egress/gateway-start-failed "no")
+                                             [:error :data :release-record] {:attempt (:attempt l) :sidecar "x-gateway"}))}]
+    (doseq [[what overrides] (conj rollbacks ["a start that fails and leaves its record" failed])]
+      (let [root (session-files/root!)]
+        (with-fake-runtime (assoc overrides #'sidecar/release! (fn [& _] (throw (AssertionError. "FAKE sidecar"))))
+          (fn [_]
+            (testing (str "given " what " and a sidecar release that throws → the acquire fails; the directory deleted")
+              (is (= :acquire-failed (fx/code (acquire! (assoc (executor) :session-root (delay root)) fx/governed))))
+              (is (empty-root? root)))))
+        (delete root)))))
+
 (deftest ^{:stratum 2} test-a-failed-start-lists-no-capsule-and-retries-its-gateway-once
   (let [delete session-files/delete-tree!
         left   (fn [l] {:attempt (:attempt l) :sidecar "x-gateway"})]
