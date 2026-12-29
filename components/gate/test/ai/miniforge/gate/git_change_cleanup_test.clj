@@ -7,7 +7,7 @@
    the `failing-closed` watch, so how it ends never changes a gate's
    verdict, and any ending but exit 0 is logged."
   (:require [ai.miniforge.gate.git-change :as git-change]
-            [ai.miniforge.gate.git-fixtures :refer [deadlines ended exited host-ctx]]
+            [ai.miniforge.gate.git-fixtures :refer [at-top deadlines ended exited host-ctx]]
             [ai.miniforge.gate.lint.base :as base]
             [ai.miniforge.gate.messages :as messages]
             [ai.miniforge.gate.timeouts-config :as timeouts-config]
@@ -37,13 +37,14 @@
 (defn- ^{:stratum 0} removing-with
   "A stand-in for `subprocess/run-bounded` that records [argv opts] in SEEN,
    answers the removal with REMOVAL and every other command, the export
-   among them, with an exit 0 printing DIR."
+   among them, with an exit 0 printing DIR. The checkout is its
+   repository's top, and that read is not recorded."
   [seen removal dir]
-  (fn [argv opts]
-    (swap! seen conj [argv opts])
-    (if (= "rm" (first argv))
-      removal
-      (exited 0 dir))))
+  (at-top (fn [argv opts]
+            (swap! seen conj [argv opts])
+            (if (= "rm" (first argv))
+              removal
+              (exited 0 dir)))))
 
 (defn- ^{:stratum 0} exporting-check
   "A gate check that uses the base export, then gives RESULT."

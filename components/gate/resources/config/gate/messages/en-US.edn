@@ -119,6 +119,10 @@
   :git-change/not-started
   "could not start"
 
+  ;; Gate checks run through git-change/checked — a checkout below its repository's top, which no gate reads
+  :git-change/below-top
+  "The checkout at {path} is the subdirectory {prefix} of its repository, not its top, so the gate does not read it."
+
   ;; Lint gate — git could not list the files the change touches, or the check for links failed
   :lint/no-changes
   "The files this change touches could not be listed, or not checked for links, so the repository's declared linters cannot run on them."
@@ -145,11 +149,17 @@
 
   ;; Lint gate — changed paths no linter may be given, since a linter can rewrite what it is given
   :lint/left-out
-  "No linter was given these changed files, so they were not linted: {files}. Each is a symbolic link, passes through one, has more than one hard link, is not a regular file, or has a name that could not be passed on unchanged."
+  "No linter was given these changed files, so they were not linted: {files}. Each is a symbolic link or is not a regular file."
+
+  ;; Lint gate — changed files no linter may be given, which the gate cannot check
+  :lint/hard-linked
+  "No linter was given these changed files, since each has more than one link and a linter that rewrites it would change it under its other names too: {files}. Give each a single link, for example by replacing its other links with copies (find . -samefile FILE lists them)."
+  :lint/misnamed
+  "No linter was given these changed files, since the name git lists for each is not the file's own name on disk (a directory on the way is a link, the case or Unicode form differs, or the name is not UTF-8): {files}. Replace each linked directory with a real one, and give each file the name git lists, for example with git mv."
 
   ;; Lint gate — required lint, and changed paths no linter may be given
   :lint/required-left-out
-  "{path} at the task's base commit sets :lint/required? true, and no linter could be given these changed files: {files}. Each is a symbolic link, passes through one, has more than one hard link, is not a regular file, or has a name that could not be passed on unchanged. Make each a regular file with a single link and an ASCII name, or leave it out of this change."
+  "{path} at the task's base commit sets :lint/required? true, and no linter could be given these changed files: {files}. Each is a symbolic link or is not a regular file. Make each a regular file, or leave it out of this change."
 
   ;; Lint gate — every finding a failing linter reports, the task's base commit reports too
   :lint/base-findings
@@ -365,7 +375,13 @@
 
   ;; Format gate — changed paths no formatter may be given, since a formatter rewrites what it is given
   :format/left-out
-  "No formatter was given these changed files, so they stay as written: {files}. Each is a symbolic link, passes through one, has more than one hard link, is not a regular file, or has a name that could not be passed on unchanged."
+  "No formatter was given these changed files, so they stay as written: {files}. Each is a symbolic link or is not a regular file."
+
+  ;; Format gate — changed files no formatter may be given, which the gate cannot check
+  :format/hard-linked
+  "No formatter was given these changed files, since each has more than one link and a formatter that rewrites it would change it under its other names too: {files}. Give each a single link, for example by replacing its other links with copies (find . -samefile FILE lists them)."
+  :format/misnamed
+  "No formatter was given these changed files, since the name git lists for each is not the file's own name on disk (a directory on the way is a link, the case or Unicode form differs, or the name is not UTF-8): {files}. Replace each linked directory with a real one, and give each file the name git lists, for example with git mv."
 
   ;; Format gate — git could not list the files the change touches
   :format/no-changes

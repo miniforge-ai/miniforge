@@ -15,7 +15,7 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-(ns ai.miniforge.etl.outcomes-test
+(ns ai.miniforge.etl.outcomes-integration-test
   "The file that says what became of each record, through `runner/run-pack`
    on packs that read and write local files."
   (:require
@@ -97,7 +97,7 @@
                         :pipeline-run/record-outcomes (mapv (fn [id] {:record/id id :record/deliveries {"Publish" :delivered}}) ids)}
               pipeline (str (io/file dir "pipeline.edn"))
               result   (binding [*print-length* 1 *print-level* 1 *print-readably* false *print-dup* true]
-                         (outcomes/keep-outcomes! pipeline (schema/success :pipeline-run run)))]
+                         (outcomes/keep-outcomes! pipeline "key" (schema/success :pipeline-run run)))]
           (is (= (:pipeline-run/record-outcomes run)
                  (:pipeline-run/record-outcomes (contents result)))))
         (finally (delete-dir! dir))))))

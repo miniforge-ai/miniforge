@@ -33,8 +33,11 @@
 
    A linter can rewrite the files it is given, so it is given only changed
    paths that name a regular, singly linked file at that very path, as a
-   formatter is (see lint.path-check); the gate names those it leaves out,
-   and denies with them when the lint is required."
+   formatter is (see lint.path-check). A changed file with more than one
+   link, or whose name does not name it as git lists it, cannot be checked,
+   so the gate denies with it. The gate names the links and the paths that
+   are no regular file, which it leaves out, and denies with them when the
+   lint is required."
   (:require [ai.miniforge.gate.git-change :as git-change]
             [ai.miniforge.gate.lint.base :as lint-base]
             [ai.miniforge.gate.lint.command :as command]
@@ -82,29 +85,31 @@
 
 (defn- ^{:stratum 0} left-out-entry
   "The entry naming the changed paths that a linter of the changed files
-   in DECL covers but was not given (CHANGES, see `checked-changes`): an
-   error when DECL requires the lint, else a warning; nil when there are
-   none. A linter of the whole repository checks them either way."
-  [{:keys [linters required?]} {:keys [changed in-place]}]
+   in DECL covers but was not given and the gate does not refuse
+   (CHANGES, see `checked-changes`): an error when DECL requires the lint,
+   else a warning; nil when there are none. A linter of the whole
+   repository checks them either way."
+  [{:keys [linters required?]} {:keys [changed sorted]}]
   (let [file-linters (remove declaration/repository-linter? linters)
         message-key  (if required? :lint/required-left-out :lint/left-out)]
-    (path-check/left-out-entry :lint-left-out message-key file-linters changed in-place)))
+    (path-check/left-out-entry :lint-left-out message-key file-linters changed (path-check/accounted sorted))))
 
 (defn- ^{:stratum 0} checked-changes
   "The paths the checkout changed and deleted against BASE (only NAMED
    among them, when given), and the ones of each a linter may be given:
    {:changed :deleted :in-place :absent}. Only a linter of the whole
    repository among LINTERS is given deleted paths. Nil when git cannot
-   list them or they cannot be checked."
+   list them or they cannot be checked. :sorted is `path-check/in-place`'s
+   answer, :in-place its paths a linter may be given."
   [ctx base linters named]
   (let [only-named #(if (and % named) (filterv #{named} %) %)
         deleted    (only-named (declaration/deleted-paths ctx base))
         changed    (when deleted (only-named (declaration/changed-paths ctx base)))
         givable    (when (some declaration/repository-linter? linters) deleted)
-        in-place   (when changed (path-check/in-place ctx changed))
-        absent     (when in-place (path-check/absent ctx givable))]
+        sorted     (when changed (path-check/in-place ctx changed))
+        absent     (when sorted (path-check/absent ctx givable))]
     (when absent
-      {:changed changed :deleted deleted :in-place in-place :absent absent})))
+      {:changed changed :deleted deleted :sorted sorted :in-place (get sorted :in-place) :absent absent})))
 
 (defn- ^{:stratum 0} linter-entries
   "LINTER run over the paths of CHANGES (`checked-changes`) it is given:
@@ -126,14 +131,27 @@
         [(lint-base/repository-outcome ctx base export linter files run)]
         (lint-base/outcome ctx base export linter files run)))))
 
+(defn- ^{:stratum 0} refused-entries
+  "The errors naming the changed paths that a linter of the changed files
+   in DECL covers and that no linter may be given (CHANGES, see
+   `checked-changes`), whether or not DECL requires the lint, each kind
+   with its error type and message. A linter of the whole repository
+   checks them either way."
+  [{:keys [linters]} {:keys [sorted]}]
+  (path-check/refused-entries {:hard-linked [:lint-hard-linked :lint/hard-linked]
+                               :misnamed    [:lint-misnamed :lint/misnamed]}
+                              (remove declaration/repository-linter? linters) sorted))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} declared-result
   "Every linter DECL declares, run over the files changed against BASE,
    and a linter of the whole repository over the files deleted too (only
    NAMED among them, when given; see `checked-changes`). All of them run,
-   so one denial carries every failing linter's findings, and, when DECL
-   is required, the files no linter covers or could be given. Findings the
+   so one denial carries every failing linter's findings, the changed
+   files that no linter may be given and the gate refuses
+   (`refused-entries`), and, when DECL is required, the files no linter
+   covers or could be given. Findings the
    base already reports are warnings, as are, when DECL is not required,
    the files left out. When git cannot list the changed files, or they
    cannot be checked, the declared check cannot run: denied."
@@ -143,10 +161,11 @@
         lint-errors (into [] (remove lint-base/base-finding?) entries)
         uncovered   (uncovered-error decl (get changes :changed))
         left-out    (left-out-entry decl changes)
+        refused     (refused-entries decl changes)
         warnings    (cond-> (filterv lint-base/base-finding? entries)
                       (and left-out (not required?)) (conj left-out))
         errors      (if changes
-                      (cond-> lint-errors
+                      (cond-> (into lint-errors refused)
                         uncovered                (conj uncovered)
                         (and left-out required?) (conj left-out))
                       [{:type    :lint-unlisted-changes

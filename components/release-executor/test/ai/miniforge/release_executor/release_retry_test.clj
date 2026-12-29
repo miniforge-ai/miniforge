@@ -125,7 +125,7 @@
             run-id (random-uuid)
             branch (metadata/release-branch-name run-id nil "Add the feature")
             fork   {:number 1 :url "https://github.com/o/r/pull/1" :state pr-state :head branch
-                    :head-sha "sha-fork" :fork-owner "forker"}
+                    :head-sha "sha-fork" :fork-owner "forker" :base "main"}
             _      (swap! state update :prs conj fork)
             once   (release! state run-id)
             again  (release! state run-id)]
@@ -143,7 +143,8 @@
           run-id (random-uuid)
           branch (metadata/release-branch-name run-id nil "Add the feature")
           _      (swap! state update :prs conj {:number 1 :url "https://github.com/o/r/pull/1" :state "MERGED"
-                                                :head branch :head-sha "sha-0" :fork-owner "forker"})
+                                                :head branch :head-sha "sha-0" :fork-owner "forker"
+                                                :base "main"})
           r      (release! state run-id)]
       (is (not (:success? r)))
       (is (= :no-files-to-stage (-> r :errors first :type))))))

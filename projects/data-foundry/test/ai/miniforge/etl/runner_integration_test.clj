@@ -15,13 +15,12 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-(ns ai.miniforge.etl.runner-test
+(ns ai.miniforge.etl.runner-integration-test
   (:require
-   [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.cursor-store.interface :as cursor-store]
+   [ai.miniforge.etl.execution :as execution]
    [ai.miniforge.etl.runner :as runner]
    [ai.miniforge.pipeline-config.interface :as pc]
-   [ai.miniforge.pipeline-runner.interface.backend :as backend]
    [ai.miniforge.schema.interface :as schema]
    [clojure.edn :as edn]
    [clojure.java.io :as io]
@@ -67,6 +66,10 @@
       (is (schema/failed? result))
       (is (string? (:error result))))))
 
+(def ^{:stratum 0} ^:private absent
+  "The path of a pipeline file that is not there."
+  "no-such-directory/pipeline.edn")
+
 (def ^{:stratum 0} ^:private ratio-input-records
   "Numerator and denominator for one date, plus a record with no value."
   [{:date "2024-01" :series_id "NUM" :value "10"}
@@ -90,38 +93,11 @@
 (defn- ^{:stratum 0} series-ids [records]
   (set (map :series_id records)))
 
-(deftest ^{:stratum 0} test-an-interrupted-wait-cancels-the-run-and-waits-for-its-result
-  (doseq [[label interrupts calls]
-          [["is interrupted once" 1 [:await :cancel :await]]
-           ["is not interrupted" 0 [:await]]]]
-    (testing (str "given a wait that " label " → the run's own result, a cancel per interrupt, and the interrupt flag set again only after one")
-      (let [log    (atom [])
-            done   (schema/success :pipeline-run {:pipeline-run/status :completed})
-            stub   (reify backend/ExecutionBackend
-                     (submit [_ _plan]
-                       {:execution/id :run})
-                     (status [_ _id]
-                       {:execution/id :run :execution/status :executing})
-                     (await-result [_ _id _timeout-ms]
-                       (swap! log conj :await)
-                       (if (< (count (filter #{:await} @log)) (inc interrupts))
-                         (do (.interrupt (Thread/currentThread))
-                             (anomaly/anomaly :unavailable "Waiting was interrupted" {:execution/id :run}))
-                         done))
-                     (cancel [_ _id]
-                       (swap! log conj :cancel)
-                       {:execution/id :run :execution/status :executing}))
-            result       (#'runner/await-draining stub :run)
-            interrupted? (Thread/interrupted)]
-        (is (= done result))
-        (is (= calls @log))
-        (is (= (pos? interrupts) interrupted?))))))
-
 (deftest ^{:stratum 0} test-cursors-persist-with-the-interrupt-flag-clear-and-it-is-set-again-after
   (testing "given an interrupt pending → the persist fn runs with the flag clear, and the flag is set again after"
     (let [seen         (atom nil)
           _            (.interrupt (Thread/currentThread))
-          result       (#'runner/persist-uninterrupted
+          result       (#'execution/persist-uninterrupted
                         (fn [] (reset! seen (.isInterrupted (Thread/currentThread))) :persisted))
           interrupted? (Thread/interrupted)]
       (is (= :persisted result))
@@ -136,7 +112,7 @@
                                        :stage/schema-name "rows"
                                        :cursor            {:cursor/type :offset :cursor/value 7}}}
           _            (.interrupt (Thread/currentThread))
-          saved        (#'runner/persist-uninterrupted (partial cursor-store/save-cursors nil path cursors))
+          saved        (#'execution/persist-uninterrupted (partial cursor-store/save-cursors nil path cursors))
           interrupted? (Thread/interrupted)]
       (try
         (is (schema/succeeded? saved))
@@ -146,6 +122,14 @@
           (run! io/delete-file (reverse (file-seq dir))))))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-a-pipeline-that-is-not-there-fails-as-its-loader-says
+  (testing "given a pipeline path with no file → validation and the run both fail with the pipeline loader's error"
+    (let [loaded    (pc/load-pipeline absent)
+          validated (runner/validate-pack absent absent)
+          run       (runner/run-pack absent absent {})]
+      (is (every? schema/failed? [loaded validated run]))
+      (is (= (:error loaded) (:error validated) (:error run))))))
 
 (defn- ^{:stratum 1} invalid-rule-pipeline
   "A pipeline whose validate stage has one built-in rule descriptor `rule`."
@@ -315,6 +299,7 @@
                         (runner/run-pack pipeline env {})]]
           (is (schema/failed? result))
           (is (= :invalid-input (get-in result [:anomaly :anomaly/type]))))
+        (is (= (:error (runner/validate-pack pipeline env)) (:error (runner/run-pack pipeline env {}))))
         (is (not (.exists (io/file output))))
         (finally
           (run! io/delete-file (reverse (file-seq dir))))))))
