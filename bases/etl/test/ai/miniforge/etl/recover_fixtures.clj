@@ -48,6 +48,10 @@
     {:stage/name "Archive" :stage/family :publish :stage/connector-ref :conn/archive
      :stage/dependencies ["Ingest" "Main"] :stage/input-datasets [:ds/rows] :stage/output-datasets []}]})
 
+(def ^{:stratum 0} unknown-type
+  "A connector type that the runner's registry does not have."
+  :no-such-type)
+
 (def ^{:stratum 0} ^:dynamic *dir*
   "The directory of the test that runs, see `in-temp-dir`."
   nil)

@@ -30,6 +30,7 @@
   {:miniforge/runtime :jvm-only}
   (:require
    [ai.miniforge.coerce.interface :as coerce]
+   [ai.miniforge.etl.inputs :as inputs]
    [ai.miniforge.etl.messages :as msg]
    [ai.miniforge.etl.registry :as registry]
    [ai.miniforge.etl.report :as report]
@@ -100,7 +101,7 @@
           (exit! report/failed-exit-code))
       :else
       (let [config-result (when workbench-out
-                            (runner/load-run-configuration pipeline env))
+                            (inputs/load-run-configuration pipeline env))
             result        (if (and config-result (schema/failed? config-result))
                             config-result
                             (runner/run-pack pipeline env {:outcomes/recover recover}))
