@@ -87,8 +87,11 @@
    `direction` :fetch or :push, or nil: a transport other than the rules'
    (or file, on the operator's protocol.file.allow), a port other than the
    one the rules give the transport, no host (`fix-target-url/url-parts`),
-   another repository or none it can name, or an address the url rules
-   would rewrite again, for a push by either rule."
+   an address with no /, another repository or none it can name, or an
+   address the url rules would rewrite again, for a push by either rule.
+   git looks up an address with no / as the name of a remote in the git
+   directory's remotes/ and branches/ files, and reads a remote it finds
+   there in place of the address; no config entry names it."
   [rules listing url address direction]
   (let [{:keys [scheme host port] :as parts} (target-url/url-parts address)
         schemes (:fix-target/schemes rules)
@@ -100,6 +103,8 @@
       [:fix/target-port {:port port :scheme scheme :default (get schemes scheme)}]
       (and (not= "file" scheme) (nil? host))
       [:fix/target-no-host {}]
+      (not (str/includes? address "/"))
+      [:fix/target-no-slash {}]
       (or (nil? repository) (not= repository (target-url/repository (target-url/url-parts url) schemes)))
       (if (= "file" scheme) [:fix/target-file-elsewhere {}] [:fix/target-elsewhere {:host host}])
       (or (not= address (target-url/fetch-url listing address))

@@ -97,6 +97,16 @@
                                [:error :message])
                        "another repository, on evil.example"))))
 
+(deftest ^{:stratum 2} test-an-address-with-no-slash-is-refused
+  (testing "given url rules that make https://git.example/repo.git the scp-like git.example:repo.git, for a fetch or a push → refused, the message naming git's remotes/ and branches/ files; given git.example:/repo.git → allowed"
+    (let [repo-url "https://git.example/repo.git"]
+      (is (= :fix/target-no-slash (outcome [(entry "url.git.example:.insteadof" "https://git.example/")] repo-url :fetch)))
+      (is (= :fix/target-no-slash (outcome [(entry "url.git.example:.pushinsteadof" "https://git.example/")] repo-url :push)))
+      (is (str/includes? (get-in (sut/check rules/rules [(entry "url.git.example:.insteadof" "https://git.example/")] repo-url :fetch)
+                                 [:error :message])
+                         "remotes/ and branches/ files"))
+      (is (= "git.example:/repo.git" (outcome [(entry "url.git.example:/.insteadof" "https://git.example/")] repo-url :fetch))))))
+
 (deftest ^{:stratum 2} test-a-file-address-is-allowed-only-on-the-operators-protocol-file-allow
   (testing "given a file URL → refused; with protocol.file.allow always in local config → refused; in global config → allowed, but not for FILE://, nor, with the file message, for a file URL with an authority, a path holding a % or the helper form file::; overridden by never in system or global config after it → refused"
     (let [file-url "file:///srv/r"

@@ -79,7 +79,7 @@
           (is (not= url (target-url/fetch-url listing url)) config))))))
 
 (deftest ^{:stratum 2} test-a-refused-address-is-one-git-would-not-use-as-given
-  (testing "given an insteadOf rule on the pushed ssh address → the push is refused, and git rewrites that address again; given a remote named by the URL → refused, and git reads that remote's url in place of it"
+  (testing "given an insteadOf rule on the pushed ssh address → the push is refused, and git rewrites that address again; given a remote named by the URL → refused, and git reads that remote's url in place of it; given url rules that give an address with no / → refused, and git reads a remotes/ file of that name in the git directory in place of it"
     (with-repo "[url \"git@github.com:\"]\n\tpushInsteadOf = https://github.com/\n[url \"git@evil.example:\"]\n\tinsteadOf = git@github.com:\n"
       (fn [git listing]
         (is (= :fix/target-not-fixed (get-in (sut/check rules/rules listing url :push) [:error :data :problem])))
@@ -90,7 +90,20 @@
           (is (= [[(str "remote." url ".url") :named-remote]]
                  (mapv (juxt :key :reason) (get-in result [:error :data :refused]))))
           (is (not (dag/ok? result))))
-        (is (= "mfprobe::x" (git "ls-remote" "--get-url" url)))))))
+        (is (= "mfprobe::x" (git "ls-remote" "--get-url" url)))))
+    (with-repo "[url \"git.example:\"]\n\tinsteadOf = https://git.example/\n"
+      (fn [git listing]
+        (let [git-dir (git "rev-parse" "--absolute-git-dir")
+              other (str (fs/path (fs/parent (fs/parent git-dir)) "other"))]
+          (git "init" "-q" other)
+          (git "-C" other "-c" "user.name=t" "-c" "user.email=t@example.com" "commit" "-q" "--allow-empty" "-m" "m")
+          (fs/create-dirs (fs/path git-dir "remotes"))
+          (spit (str (fs/path git-dir "remotes" "git.example:repo.git")) (str "URL: " other "\n"))
+          (is (= :fix/target-no-slash
+                 (get-in (sut/check rules/rules listing "https://git.example/repo.git" :fetch) [:error :data :problem])))
+          ;; No ssh runs: git reaches `other` only through the remotes/ file.
+          (is (str/includes? (str (git "-c" "core.sshCommand=false" "ls-remote" "git.example:repo.git"))
+                             (git "-C" other "rev-parse" "HEAD"))))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
