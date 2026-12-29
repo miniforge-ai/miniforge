@@ -65,6 +65,12 @@
    [:version-timeout-ms pos-int?]
    [:prepare-timeout-ms pos-int?]])
 
+(def ^{:stratum 0} Packaged
+  "What git-helper.edn may hold: nothing, which gives `default-settings`,
+   or a map, which `Settings` checks over them. A two-element vector
+   would merge as one key and value, so it is refused here."
+  [:maybe map?])
+
 (defn ^{:stratum 0} tmpfs-options
   "The options of the helper's /tmp tmpfs for runtime KIND. noexec:
    nothing in the helper runs from /tmp. As for the capsule's mounts
@@ -81,11 +87,15 @@
 (defn ^{:stratum 1} settings
   "PACKAGED, the settings git-helper.edn gives, over `default-settings`:
    ok when they match `Settings`, else an error naming the first key that
-   does not."
+   does not. A PACKAGED that is not `Packaged` is refused before the
+   merge."
   [packaged]
-  (let [merged (merge default-settings packaged)]
-    (if-let [explained (m/explain Settings merged)]
-      (result/err :git-helper/invalid-settings
-                  (messages/t :oci/git-helper-settings-invalid
-                              {:key (-> explained :errors first :in first)}))
-      (result/ok merged))))
+  (if-not (m/validate Packaged packaged)
+    (result/err :git-helper/invalid-settings
+                (messages/t :oci/git-helper-settings-not-map {:type (pr-str (type packaged))}))
+    (let [merged (merge default-settings packaged)]
+      (if-let [explained (m/explain Settings merged)]
+        (result/err :git-helper/invalid-settings
+                    (messages/t :oci/git-helper-settings-invalid
+                                {:key (-> explained :errors first :in first)}))
+        (result/ok merged)))))

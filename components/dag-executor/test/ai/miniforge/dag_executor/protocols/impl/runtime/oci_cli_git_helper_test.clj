@@ -102,6 +102,13 @@
         (is (= :git-helper/invalid-settings (get-in r [:error :code])))
         (is (str/includes? (get-in r [:error :message]) k))))))
 
+(deftest ^{:stratum 0} test-settings-that-are-not-a-map-are-refused
+  (doseq [packaged [[:uid 10001] "uid" 7 '(:uid 10001)]]
+    (testing (str "given " (pr-str packaged) " → refused as invalid settings, naming its type")
+      (let [r (helper-settings/settings packaged)]
+        (is (= :git-helper/invalid-settings (get-in r [:error :code])))
+        (is (str/includes? (get-in r [:error :message]) (pr-str (type packaged))))))))
+
 (def ^{:stratum 0} ^:private clock-ms
   "The epoch millisecond a stubbed clock reads."
   1767225600000)

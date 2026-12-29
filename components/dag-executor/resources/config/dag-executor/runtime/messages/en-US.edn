@@ -62,6 +62,7 @@
   :oci/merge-git-too-old     "The task image's git ({version}) is older than {floor}, which merging the task's parent branches needs"
   :oci/merge-parent-check-failed "A check before merging the task's parent branches failed: {command} exited {exit}"
   :oci/git-helper-settings-invalid "The git helper's settings are not valid at {key}"
+  :oci/git-helper-settings-not-map "The git helper's settings must be a map, not a {type}"
   :oci/git-helper-deadline-passed "The capsule's deadline passed before git helper {name} started, so it was not started"
   :oci/git-helper-shared-uid "The git helper's uid {uid} is the capsule's, and the helper needs a user of its own"
   :oci/git-helper-image-not-local "The git helper image {image} has no local digest"
