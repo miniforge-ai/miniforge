@@ -18,8 +18,10 @@
 (ns ai.miniforge.gate.checkout-below-top-integration-test
   "The gates that read a checkout, as registered, over a real repository
    whose checkout is one of its subdirectories, on the host and in a
-   capsule: each is refused, naming the prefix, and none passes."
-  (:require [ai.miniforge.gate.git-fixtures :refer [capsule-ctx head-of temp-git-repo]]
+   capsule: each is refused, naming the prefix, and none passes. The
+   persist step's scan, `gate/outgoing-secrets`, stages the whole tree, so
+   from such a checkout it finds a secret anywhere in the repository."
+  (:require [ai.miniforge.gate.git-fixtures :refer [capsule-ctx head-of persist-attempt! temp-git-repo]]
             [ai.miniforge.gate.interface :as gate]
             [babashka.fs :as fs]
             [clojure.string :as str]
@@ -30,6 +32,26 @@
 (def ^{:stratum 0} gates
   "The gates whose checks read the checkout through `git-change/checked`."
   [:lint :format :stale-references :syntax :no-secrets])
+
+(deftest ^{:stratum 0} test-the-persist-scan-from-a-checkout-below-the-top-reads-the-whole-tree
+  (testing "given a checkout at src/ on the host or in a capsule, and a secret committed in src/, committed at the top, or in an untracked file at the top → secrets detected in the files to be staged, the file named from the top"
+    (doseq [[label files untracked expected] [["committed in src/" {"src/creds.env" "DB_PASSWORD=opaqueVALUE123\n"} nil "src/creds.env"]
+                                              ["committed at the top" {"deploy.env" "DB_PASSWORD=opaqueVALUE123\n"} nil "deploy.env"]
+                                              ["untracked at the top" {} ["notes.env" "DB_PASSWORD=opaqueVALUE123\n"] "notes.env"]]
+            place ["host" "capsule"]]
+      (let [dir (temp-git-repo {"src/a.clj" "(ns a)\n" "README.md" "x\n"})
+            base (head-of dir)
+            sub (str dir "/src")
+            ctx (assoc (if (= "capsule" place) (capsule-ctx sub) {:execution/worktree-path sub})
+                       :execution/task-base-refs [base])]
+        (try
+          (when (seq files) (persist-attempt! dir files))
+          (when-let [[path text] untracked] (spit (str dir "/" path) text))
+          (let [{:keys [errors]} (gate/outgoing-secrets ctx)]
+            (is (= [:secrets-detected] (mapv :type errors)) (str place ", " label))
+            (is (= #{[expected 1]} (set (map (juxt :file :line) (:locations (first errors))))) (str place ", " label))
+            (is (some (comp nil? :commit) (:locations (first errors))) (str place ", " label)))
+          (finally (fs/delete-tree dir)))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
