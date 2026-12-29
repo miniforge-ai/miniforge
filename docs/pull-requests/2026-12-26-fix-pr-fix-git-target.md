@@ -196,7 +196,7 @@ again.
 
 ## Size
 
-633 reportable lines, 33 over the 600-line budget: 280 source, 353 test, counted from main (57711a6c98, with #3626
+633 reportable lines, 33 over the 600-line budget: 280 source, 353 test, counted from main (67efd83b76, with #3626
 merged). Nineteen commits change code, of 166 lines (the rules file, its schema and `fix-target-url`), 190
 (`fix-target`, its messages and its address tests), 86 (the listing-entry tests and the project test), 22 (the rules'
 named defaults), 77 (an authority that names no host, and the port in what two addresses share), 50 (an authority
