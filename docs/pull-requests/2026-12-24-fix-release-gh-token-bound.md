@@ -148,8 +148,13 @@ anomaly. This PR handles both first, so neither ever reaches a header.
 | `recorded_pr_base_test.clj` (new), `fake_remote.clj`, `gh_repository_pin_test.clj`, `pr_lookup_test.clj`, `profile_test.clj`, `git_test.clj`, `sandbox_test.clj`, `core_sandbox_test.clj`, `core_pipeline_test.clj`, `push_token_check_test.clj` (review of 5fa4d0505d) | A recorded PR's base on the host and in the sandbox; the fake remote records each PR's base and answers the read; `%` push URLs; the submodule flag at each push site. |
 | `release_executor/pipeline.clj` (review of 53ee4d4228) | `step-create-pr`'s `elsewhere` check runs in the sandbox as on the host, and fails a release with no `:pr-repository` as `:pr-repository-unknown`. |
 | `release-executor/messages/en-US.edn` (review of 53ee4d4228) | New `:pr/recorded-repository-unknown`; `:pr/recorded-elsewhere` names the repository as origin's. |
+| `pr_lookup.clj`, `git.clj` (review of 67b7a64dcb) | `pinned-argv` and `create-argv` move to `pr_lookup.clj`; `git.clj` calls them there. |
+| `sandbox.clj`, `sandbox/commands.clj` (review of 67b7a64dcb) | `find-pr!`, `pr-base!`, `create-pr!` and `edit-pr-body!` run gh with `-R` and the repository they are given; new `reuse-open-pr!`; `commands/reuse-existing-pr!` removed. |
+| `pipeline.clj`, `core.clj` (review of 67b7a64dcb) | Each sandbox gh call gets `:pr-repository`; a listed PR goes through `elsewhere`; `step-scope-github-token` refuses an origin naming no repository in the sandbox too. |
+| `sandbox_gh_repository_test.clj` (new), `sandbox_test.clj`, `pr_body_test.clj`, `pr_redaction_test.clj`, `github_token_scope_test.clj`, `core_sandbox_test.clj`, `step_update_pr_body_test.clj`, `fake_remote.clj` (review of 67b7a64dcb) | The argv each sandbox gh command receives; a listed PR in another repository; the reuse after "already exists"; the sandbox refusal of each origin form that names no repository; the mocks read argv commands and an origin that names one. |
+| `config/profile.clj`, `gh_token_open_pipe_test.clj` (review of 67b7a64dcb) | The `gh-cli-token` and `read-first-line` docstrings say what the read guarantees; the row for a child printing after gh exits is removed. |
 | `gh_repository_pin_test.clj`, `recorded_pr_base_test.clj` (review of 53ee4d4228) | Sandbox records in another github.com repository, on another host and with no repository, each with no gh call; the sandbox rows of the base check carry origin's repository. |
-| `push_submodules_integration_test.clj`, `gh_token_open_pipe_test.clj` (new, project tests) | Real pushes with `push.recurseSubmodules` set to `only` and `on-demand`; a gh that leaves a child printing after the token, or holding its stdout. Both run processes for longer than a brick test may take. |
+| `push_submodules_integration_test.clj`, `gh_token_open_pipe_test.clj` (new, project tests) | Real pushes with `push.recurseSubmodules` set to `only` and `on-demand`; a gh that leaves a child holding its stdout. Both run processes for longer than a brick test may take. |
 | `git_test.clj` (third) | The push tests' `run-bounded` stubs answer the check's reads: `force-push-injects-token-test` with a github.com origin, the retry and retry-scope tests by origin, and the interrupt test counts the pushes and the create among its calls. The retry test checks that the first push carries the token. |
 
 ### Behaviour change
@@ -186,6 +191,22 @@ as `:pr-repository-differs`, where it reused that PR before, and one
 with no origin repository to check the record against fails as
 `:pr-repository-unknown`. gh is not asked about such a PR.
 
+In the sandbox too, every gh PR command now runs against origin's
+repository with `-R`: the lookup, the creation, the lookup that follows
+an "already exists", the read of a recorded PR's base and the body
+edit. A PR the lookup lists outside origin's repository fails the
+release as `:pr-repository-differs`, on the host and in the sandbox. A
+sandbox release that opens a PR now fails before gh runs, as
+`:pr-repository-unknown`, when origin names no repository, as on the
+host: a sandbox release through an SSH host alias, over SSH to a GitHub
+Enterprise Server host, or from a local-path origin no longer opens a
+PR. Its message says to give origin an https URL. A sandbox release
+that opens no PR is unaffected. When `gh pr create` in the sandbox
+reports that a PR already exists, the release looks up the open PR from
+its branch, in the head's repository, into its base; an open PR into
+another base is no longer taken, and the release fails as
+`:pr-create-failed` where it used to reuse that PR.
+
 A release looks its PR up among the PRs into its base only, so a
 release stacked on a parent branch opens its own PR there instead of
 taking the branch's PR into main. Main's lookup lists by head alone
@@ -201,9 +222,10 @@ PR GitHub retargeted after its parent merged stops with
 read. The PR lookup and creation stop before gh runs when one of
 origin's push URLs holds a `%`. Every push passes
 `--recurse-submodules=no`, so `push.recurseSubmodules` does not change
-what it sends. The gh token lookup reads gh's output to its end: more
-output after the token gives no token, and a child that holds gh's
-stdout open after the token gives `:timeout` at the deadline.
+what it sends. The gh token lookup takes gh's first line as the token:
+further output gh writes before it exits gives no token, and a child
+that holds gh's stdout open after the token gives `:timeout` at the
+deadline.
 
 ### Known limits
 
@@ -233,6 +255,10 @@ map holds `:pr-repository`. A sandbox preparation whose origin names no
 repository `url-repository` reads carries none, and
 `publish-committed-release`, which has no prepared map, compares
 nothing.
+
+The gh token lookup may not read output that a child of gh writes
+after gh exits, so that output does not always refuse the token. The
+read is bounded by the deadline in every case.
 
 `gh api` takes its host from gh's default host (`GH_HOST`, else its
 saved logins), not from the repository. The release runs no `gh api`;
@@ -494,6 +520,30 @@ Copilot's review of 53ee4d4228:
    fails the release as `:pr-repository-differs`, and a release with no
    `:pr-repository` fails as `:pr-repository-unknown`.
 
+Copilot's review of 67b7a64dcb:
+
+1. Thread 5083588479: `sandbox/find-pr!` lists PRs with `-R` and
+   origin's repository, and `step-create-pr` checks a listed PR's URL
+   against `:pr-repository`, as it does a recorded one, before reusing
+   it or settling a pending creation.
+2. Thread 5083588514: `sandbox/edit-pr-body!` edits the PR with `-R`
+   and origin's repository, as the host does.
+3. Thread 5083588557: after an "already exists", `sandbox/create-pr!`
+   looks up the open PR from its branch into its base
+   (`reuse-open-pr!`, `pr-lookup/open-argv`) with `-R`, instead of a
+   bare `gh pr view`.
+
+The CI Test job failed on 53ee4d4228 and 67b7a64dcb in
+`gh-token-open-pipe-test`'s row for a child that prints after gh
+exits: that output is not read on every platform. The row is removed,
+and the `gh-cli-token` docstring and Known limits now say what the read
+guarantees.
+
+`pinned-argv` and the create argv move from `git.clj` to `pr_lookup.clj`
+(`pr-lookup/pinned-argv`, `pr-lookup/create-argv`), so the host and the
+sandbox build `-R` the same way; `commands/reuse-existing-pr!` is
+removed.
+
 ### Merge with main
 
 The merge of main 4cd53933f7 took in #3449 and #3519, which look a PR
@@ -520,9 +570,14 @@ The merge of main 37111f655d took in #3591's cljfmt formatting. In
 catalog's `:target-repository`, the `--hostname` argument and the
 `elsewhere` check. The merge of main 46ffd07f0e had no conflicts.
 
+The merge of main aa66e49aef had no conflicts. Main's #3671 and this
+branch both add keys to the phase message catalog
+(`phase/messages/en-US.edn`); the merged catalog reads and holds each
+of the five keys once.
+
 ### Size
 
-`bb pr-budget` counts 2573 reportable lines against main 46ffd07f0e,
+`bb pr-budget` counts 2988 reportable lines against main aa66e49aef,
 over its 600 line limit. The PR counted 529 before the reviews of
 50d28a1ed9 and e5dee03706, 890 before the review of 3f45be3abd, 1518
 before the merge with main 4cd53933f7, and 1757 before the review of
@@ -546,9 +601,10 @@ source, 4 in the configuration docs and 189 in tests, 30 of them in
 `find-pr-bounds-its-read-of-origin-test` to stratum 0 and each moved
 line counts once removed and once added. The review of 5fa4d0505d adds
 262: 112 in source and 150 in tests. The review of 53ee4d4228 adds 32,
-most of them tests.
+most of them tests. The review of 67b7a64dcb adds 415, 305 of them in
+tests, and the merge with main aa66e49aef adds none.
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 1802 lines fix review findings in this PR's change; 230 come from merges with main.
+MINIFORGE_PR_BUDGET_OVERRIDE: 2217 lines fix review findings in this PR's change; 230 come from merges with main.
 
 ## Testing Plan
 
@@ -858,6 +914,24 @@ Run with a temporary `MINIFORGE_HOME`:
 38. Source mutants for item 37, each run and restored: a release with
     no repository not refused; the repository checked on the host only;
     the repository checked after gh reads the base. Each must be caught.
+39. For Copilot's review of 67b7a64dcb: `sandbox-gh-repository-test`
+    (new) asserts the argv of each sandbox gh PR command: the lookup,
+    the creation, the base read and the body edit carry `-R` and
+    origin's repository; a lookup listing a PR in another repository
+    fails as `:pr-repository-differs` with no further gh call; after an
+    "already exists", the open PR is read back from the branch into the
+    base, and a PR only into another base, only from another fork, or
+    a failing list gives a failure. `github-token-scope-test` refuses
+    each origin form that names no repository in the sandbox, with no
+    gh call, and gives a release that opens no PR no token. The
+    `pr-body-test`, `pr-redaction-test` and `sandbox-test` rows assert
+    the argv gh receives. `gh-token-open-pipe-test` keeps its timeout
+    row.
+40. Source mutants for item 39, each run and restored: the lookup, the
+    creation, the body edit, the base read or the reuse lookup without
+    the repository; the reuse into any base; a listed PR not checked;
+    the creation not given the repository; a sandbox origin with no
+    repository allowed. Each must be caught.
 
 Results: the two namespaces ran 19 tests and 39 assertions, with 0
 failures and 0 errors. The new test takes under 1 ms. The source mutant
@@ -1110,6 +1184,22 @@ not refused, 1 failure; the host only, 5 failures and 2 errors; the
 check after the base read, 4 failures. The changed tests take under
 1 ms. clj-kondo: 0 errors, 0 warnings; cljfmt reports every changed
 file formatted; `bb lint:stratum-files` passes on the changed files.
+
+For the review of 67b7a64dcb (items 39 and 40), on e558940c3e, after
+the merge with main aa66e49aef: the release-executor and config test
+namespaces and their project tests, 42 namespaces, ran 470 tests and
+2170 assertions, with 0 failures and 0 errors. `sandbox-gh-repository-test`
+has 3 tests, `github-token-scope-test` 24, `sandbox-test` 46,
+`core-sandbox-test` 26, `pr-body-test` 5, `pr-redaction-test` 2 and
+`gh-token-open-pipe-test` 1. All ten mutants of item 40 were caught
+and restored: the lookup unpinned, 4 failures; the creation unpinned,
+3; the body edit unpinned, 5; the base read unpinned, 1; the reuse
+unpinned, 3; the reuse into any base, 1; a listed PR not checked, 3
+failures and 1 error; the creation not given the repository, 1; a
+sandbox origin with no repository allowed, 37. The new and changed
+tests take 1 ms or less, warm best of three. clj-kondo: 0 errors, 0
+warnings; cljfmt reports every changed file formatted; `bb
+lint:stratum-files` passes on the changed files.
 
 ## Deployment Plan
 
