@@ -72,16 +72,24 @@
 
 (defn- ^{:stratum 0} acquire-failed-result
   "The :acquire-failed error for `throwable`, with every outcome attached to
-   it or to what it suppresses (`attach-outcome!`) under :outcomes."
+   it or to what it suppresses (`attach-outcome!`) under :outcomes, and
+   the class name of every other throwable it suppresses, a cleanup's own
+   throw, under :cleanup-throws. Only class names: a message can hold a
+   path. The ex-infos that carry an outcome or a release record are data,
+   not throws, and are left out."
   [throwable]
-  (let [outcomes (into [] (keep #(::outcome (ex-data %)))
-                       (suppressed-tree throwable))]
+  (let [tree     (suppressed-tree throwable)
+        outcomes (into [] (keep #(::outcome (ex-data %))) tree)
+        carrier? #(or (contains? (ex-data %) ::outcome) (contains? (ex-data %) :release-record))
+        cleanups (into [] (comp (remove #(identical? % throwable)) (remove carrier?) (map #(.getName (class %))))
+                       tree)]
     (result/err :acquire-failed
                 (or (ex-message throwable) (messages/t :oci/acquire-failed))
                 (cond-> {:surface :acquire-environment!
                          :exception-class (.getName (class throwable))}
                   (ex-data throwable) (assoc :exception-data (ex-data throwable))
-                  (seq outcomes)      (assoc :outcomes outcomes)))))
+                  (seq outcomes)      (assoc :outcomes outcomes)
+                  (seq cleanups)      (assoc :cleanup-throws cleanups)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

@@ -253,51 +253,52 @@
         busy     (fn [_] (throw (java.io.IOException. "busy")))
         released #(keep (fn [o] (get-in o [:data :evidence/model-gateway])) (get-in % [:error :data :outcomes]))
         replaced #(keep (fn [o] (get-in o [:error :code])) (get-in % [:error :data :outcomes]))]
-    (doseq [[what overrides message failures]
+    (doseq [[what overrides message failures cleanups]
             [["a create that fails, then a directory delete that throws"
               {#'oci-ctr/create-container (constantly (result/err :container-create-failed "no"))
                #'session-files/delete-tree! busy}
-              "busy" [:container-create-failed]]
+              "busy" [:container-create-failed] []]
              ["an attach that fails, then a directory delete that throws"
               {#'network/connect! (constantly (result/err :egress/network-attach-failed "no"))
                #'session-files/delete-tree! busy}
-              "busy" [:egress/network-attach-failed]]
+              "busy" [:egress/network-attach-failed] []]
              ["a create that throws, then a directory delete that throws"
               {#'oci-ctr/create-container (fn [& _] (throw (java.io.IOException. "env file")))
                #'session-files/delete-tree! busy}
-              "env file" []]
+              "env file" [] ["java.io.IOException"]]
              ["an attach that throws"
               {#'network/connect! (fn [& _] (throw (java.io.IOException. "attach")))}
-              "attach" []]
+              "attach" [] []]
              ["a create that throws, then a directory delete that fails with an Error"
               {#'oci-ctr/create-container (fn [& _] (throw (java.io.IOException. "env file")))
                #'session-files/delete-tree! (fn [_] (throw (AssertionError. "disk")))}
-              "disk" []]
+              "disk" [] ["java.io.IOException"]]
              ["a create that throws with an Error as its cause"
               {#'oci-ctr/create-container (fn [& _] (throw (ex-info "wrapped" {} (AssertionError. "fatal"))))}
-              "fatal" []]
+              "fatal" [] []]
              ["a create that throws, then a directory delete whose throw has an Error as its cause"
               {#'oci-ctr/create-container (fn [& _] (throw (java.io.IOException. "env file")))
                #'session-files/delete-tree! (fn [_] (throw (ex-info "wrapped" {} (AssertionError. "disk"))))}
-              "disk" []]
+              "disk" [] ["java.io.IOException"]]
              ["a create that throws, then a capsule listing that throws an Error"
               {#'oci-ctr/create-container (fn [& _] (throw (java.io.IOException. "env file")))
                #'oci-ctr/remove-attempt-containers (fn [& _] (throw (AssertionError. "list")))}
-              "list" []]
+              "list" [] ["java.io.IOException"]]
              ["an attach that fails, then a capsule removal that throws an Error"
               {#'network/connect! (constantly (result/err :egress/network-attach-failed "no"))
                #'oci-ctr/remove-container (fn [& _] (throw (AssertionError. "rm")))}
-              "rm" [:egress/network-attach-failed]]]]
+              "rm" [:egress/network-attach-failed] []]]]
       (let [root (session-files/root!)]
         (with-fake-runtime overrides
           (fn [_]
             (let [r (acquire! (assoc (executor) :session-root (delay root)) fx/governed)]
               (testing (str "given " what " → the rethrown failure's message, with the gateway's release and the"
-                            " failure it replaced")
+                            " failure it replaced; a cleanup's own throw named by class alone")
                 (is (= :acquire-failed (fx/code r)))
                 (is (= message (get-in r [:error :message])))
                 (is (= [{:requests 0}] (released r)))
-                (is (= failures (replaced r)))))))
+                (is (= failures (replaced r)))
+                (is (= cleanups (get-in r [:error :data :cleanup-throws] [])))))))
         (delete root)))))
 
 (deftest ^{:stratum 2} test-a-launch-without-the-key-never-joins-a-record-left-under-its-name
