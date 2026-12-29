@@ -154,7 +154,8 @@
                                        :parents    parents
                                        :collapsed  collapsed}
                                       extras))
-      (anomaly/ref-write-failed-anomaly task-id ref-name commit-sha upd))))
+      (or (anomaly/config-refusal-anomaly task-id upd)
+          (anomaly/ref-write-failed-anomaly task-id ref-name commit-sha upd)))))
 
 (defn- ^{:stratum 0} conflict?
   "True for the one merge failure the resolution sub-workflow can fix."
@@ -299,7 +300,8 @@
                                              (:commit-sha (first parents)))]
         (if-not (zero? (:exit setup))
           (do (cleanup-worktree! host-repo worktree)
-              (anomaly/worktree-setup-failed-anomaly task-id setup))
+              (or (anomaly/config-refusal-anomaly task-id setup)
+                  (anomaly/worktree-setup-failed-anomaly task-id setup)))
           (let [outcome (run-merge! worktree task-id strategy parents input-key)]
             (cond
               ;; Merge succeeded — outcome is response/success carrying

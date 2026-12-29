@@ -46,6 +46,7 @@
    [ai.miniforge.agent.interface :as agent]
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.response.interface :as response]
+   [ai.miniforge.workflow.dag-merge-anomaly :as merge-anomaly]
    [ai.miniforge.workflow.dag-merge-git :as merge-git]
    [ai.miniforge.workflow.merge-resolution.config :as config]
    [ai.miniforge.workflow.merge-resolution.prompt :as prompt]
@@ -324,14 +325,17 @@
               (let [verify-result (verify-fn worktree-path)]
                 (if (response/success? verify-result)
                   (let [commit (commit-resolution! worktree-path task-id
-                                                   parents (inc iteration))]
+                                                   parents (inc iteration))
+                        ;; A refused add or commit keeps the refusal's message, keys and stderr.
+                        refusal (merge-anomaly/config-refusal-anomaly task-id (get-in commit [:error :data :git-result]))]
                     (if (response/success? commit)
                       (resolution-success (get-in commit [:output :commit-sha])
                                           (inc iteration))
-                      (terminal-result {:conflict-input conflict-input
-                                        :reason :resolution-commit-failed
-                                        :iterations (inc iteration)
-                                        :last-attempt-ref worktree-path})))
+                      (cond-> (terminal-result {:conflict-input conflict-input
+                                                :reason (if refusal :config-hooks :resolution-commit-failed)
+                                                :iterations (inc iteration)
+                                                :last-attempt-ref worktree-path})
+                        refusal (merge (select-keys refusal [:anomaly/message :merge/hook-keys :git/stderr])))))
                   ;; Verify failed: the agent's edits broke tests.
                   ;; Loop again; markers are gone (path set is empty)
                   ;; so recurrence can't fire — let budget-exhausted
