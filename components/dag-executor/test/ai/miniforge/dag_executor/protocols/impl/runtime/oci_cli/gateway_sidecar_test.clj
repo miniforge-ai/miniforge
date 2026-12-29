@@ -799,6 +799,8 @@
       (is (= attempt (:attempt kept)))
       (is (str/includes? (str (:program-dir kept)) (sidecar/program-dir-prefix attempt)) "the record a release can retry")
       (is (some-> (:program-dir kept) io/file .isDirectory)))
+    (testing "given the same → the delete's throw marked as a cleanup's, for the acquire's :cleanup-throws"
+      (is (= ["java.io.IOException"] (keep #(::acq/cleanup-throw (ex-data %)) (throwables/suppressed-tree e)))))
     (testing "given that record → its release lists no container and deletes the directory"
       (let [rt       (fake-runtime {})
             released (with-runtime rt #(sidecar/release! podman kept))]
@@ -832,6 +834,8 @@
             kept     (get @gateways capsule)]
         (is (= "FAKE gate" (ex-message e)))
         (is (kept? kept) "the record a release can retry")
+        (is (= ["java.io.IOException"] (keep #(::acq/cleanup-throw (ex-data %)) (throwables/suppressed-tree e)))
+            "the delete's throw marked as a cleanup's")
         (some-> (:program-dir kept) delete)))
     (testing "given a gate refusal whose delete fails, not throws → the directory's record alone, no sidecar or network"
       (let [gateways (atom {})
