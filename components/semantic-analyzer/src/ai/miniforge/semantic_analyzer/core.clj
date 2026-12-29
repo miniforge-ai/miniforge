@@ -81,6 +81,6 @@
          (mapcat (fn [batch]
                    (let [futures (mapv #(future (analyze-rule-with-timeout
                                                  llm-client complete-fn repo-path % timeout-ms))
-                                      batch)]
+                                       batch)]
                      (mapv deref futures))))
          vec)))

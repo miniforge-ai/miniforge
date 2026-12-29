@@ -125,7 +125,7 @@
             (let [from                     (.length pending)
                   {:keys [end over?] left :size}
                   (sse/split-events (doto pending (.append (redact/bytes->latin1 (Arrays/copyOf buf (int n)))))
-                                from size max-event)]
+                                    from size max-event)]
               (cond
                 (and (pos? end) (not (send-text! (.substring pending 0 (int end)) false)))
                 :client-closed

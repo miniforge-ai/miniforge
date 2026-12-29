@@ -55,9 +55,9 @@
               tail (take-last tail-n lines)
               skipped (- n head-n tail-n)]
           (str/join "\n"
-            (concat head
-                    [(str "\n... [" skipped " lines omitted] ...\n")]
-                    tail)))))))
+                    (concat head
+                            [(str "\n... [" skipped " lines omitted] ...\n")]
+                            tail)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

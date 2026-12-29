@@ -67,8 +67,8 @@
           base-ref      (or base-sha branch)]
       (paths/ensure-directory base-path)
       (let [result (worktree/run-git "-C" repo-path
-                            "worktree" "add" "-b" worktree-name
-                            worktree-path base-ref)]
+                                     "worktree" "add" "-b" worktree-name
+                                     worktree-path base-ref)]
         (if (zero? (:exit result))
           (result/ok {:worktree-path worktree-path
                       :base-sha base-sha
@@ -79,16 +79,16 @@
             (worktree/run-git "-C" repo-path "worktree" "prune")
             (worktree/run-git "-C" repo-path "branch" "-D" worktree-name)
             (let [result2 (worktree/run-git "-C" repo-path
-                                   "worktree" "add" "-b" worktree-name
-                                   worktree-path base-ref)]
+                                            "worktree" "add" "-b" worktree-name
+                                            worktree-path base-ref)]
               (if (zero? (:exit result2))
                 (result/ok {:worktree-path worktree-path
                             :base-sha base-sha
                             :base-ref branch})
                 ;; Still failing — detached HEAD as last resort
                 (let [result3 (worktree/run-git "-C" repo-path
-                                       "worktree" "add" "--detach"
-                                       worktree-path)]
+                                                "worktree" "add" "--detach"
+                                                worktree-path)]
                   (if (zero? (:exit result3))
                     (result/ok {:worktree-path worktree-path
                                 :base-sha base-sha

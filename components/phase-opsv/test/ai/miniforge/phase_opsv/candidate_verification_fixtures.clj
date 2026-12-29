@@ -39,8 +39,8 @@
       (let [ctx (reduce storage/step ctx (take 5 support/handlers))
             output (synthesized ctx)
             declaration (environment/declaration
-                          {:candidate/hash (hash/content-hash (:opsv/operational-policy output))
-                           :experiment-pack/hash (hash/content-hash (:opsv/experiment-pack output))})]
+                         {:candidate/hash (hash/content-hash (:opsv/operational-policy output))
+                          :experiment-pack/hash (hash/content-hash (:opsv/experiment-pack output))})]
         (f (assoc-in ctx [:execution/opts :opsv/verification-environment] declaration)
            directory (:opsv/environment-fingerprint output))))))
 

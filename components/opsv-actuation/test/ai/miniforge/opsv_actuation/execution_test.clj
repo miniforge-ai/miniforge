@@ -79,7 +79,7 @@
         {:keys [decision] :as context} (setup candidate)
         prepared (actuation/prepare-governed-pr candidate decision)
         altered (actuation/prepare-governed-pr
-                  (assoc candidate :opsv/policy-hash (apply str (repeat 64 "b"))) decision)
+                 (assoc candidate :opsv/policy-hash (apply str (repeat 64 "b"))) decision)
         proposed (propose! context)
         committed (commit! context)]
     (is (= hash (:opsv/policy-hash prepared)))

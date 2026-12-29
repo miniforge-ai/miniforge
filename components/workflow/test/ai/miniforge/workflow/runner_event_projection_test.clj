@@ -66,7 +66,7 @@
     (is (= [1 2] (mapv :pr/number projected)))
     (is (= "first" (:pr/title (first projected))))
     (is (= "org/two" (:pr/repo (first (prs/completion-prs
-                                      {:workflow/pr-info (dissoc second-pr :pr/repo)})))))
+                                       {:workflow/pr-info (dissoc second-pr :pr/repo)})))))
     (is (empty? (prs/completion-prs {:workflow/pr-info {:pr/id 1 :pr/url "pull/1"}})))))
 
 (deftest ^{:stratum 1} legacy-dispatch-preserves-best-effort-and-fatal-error-boundaries

@@ -158,6 +158,15 @@
   (anomaly/let-ok [ledger (ledger-store/pin-store (:controller/ledger c) expected)]
     (assoc c :controller/ledger ledger)))
 
+(defn ^{:stratum 0} initial-acquisition
+  "Confirm the first live lease for an untagged shared-kernel request.
+   Supply the original provision grant ID and exact request from protected
+   admission records. Returns the lease and, when recorded, the workload
+   UID for separate verification. A miss never allocates. Recheck before use."
+  [c acting grant-id request]
+  (or (v/check v/Controller c v/Acting acting :uuid grant-id schema/Request request)
+      (active-lease/initial-acquisition c acting grant-id request)))
+
 (defn ^{:stratum 0} placement-lease
   "Recover the exact recorded lease for a trusted placement request, even when expired.
    Requires the original tenant, principal and placement-tagged request."
@@ -198,7 +207,7 @@
                (= (:acting/tenant-id acting) (:environment/tenant-id request))
                (= (:acting/principal-id acting) (:environment/principal-id request)))
       (anomaly/let-ok [changed (controller/change-entry! c (lease/request-key request)
-                                                        (partial lease/abandon-expired request ((:controller/clock c))))]
+                                                         (partial lease/abandon-expired request ((:controller/clock c))))]
         (= (lease/request-digest request)
            (get-in changed [:ledger/after :entry/abandoned-placements (:environment/placement-id request)]))))))
 

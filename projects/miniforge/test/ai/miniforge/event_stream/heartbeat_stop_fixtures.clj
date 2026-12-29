@@ -15,7 +15,7 @@
 (defn ^{:stratum 0} block! [{:keys [entered release interrupted]} _event]
   (.countDown ^CountDownLatch entered)
   (try+ (.await ^CountDownLatch release)
-    (catch InterruptedException _ (.countDown ^CountDownLatch interrupted))))
+        (catch InterruptedException _ (.countDown ^CountDownLatch interrupted))))
 
 (defn ^{:stratum 0} release! [signals]
   (.countDown ^CountDownLatch (:release signals)))

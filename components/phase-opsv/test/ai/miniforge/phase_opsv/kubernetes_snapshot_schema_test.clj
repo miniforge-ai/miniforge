@@ -4,7 +4,7 @@
 (ns ai.miniforge.phase-opsv.kubernetes-snapshot-schema-test
   (:require [ai.miniforge.phase-opsv.kubernetes-snapshot-schema :as schema]
             [ai.miniforge.phase-opsv.kubernetes-test-support :as fixture]
-   [ai.miniforge.phase-opsv.interface :as phase]
+            [ai.miniforge.phase-opsv.interface :as phase]
             [clojure.test :refer [deftest is]]
             [malli.core :as m]))
 
@@ -39,7 +39,7 @@
     (doseq [resource [:kubernetes/pods :kubernetes/nodes]]
       (is (not (m/validate schema/Snapshot (update native resource dissoc "kind")))))
     (is (not (m/validate schema/Snapshot
-                        (assoc-in native [:kubernetes/pods "items" 0 "spec"] {}))))))
+                         (assoc-in native [:kubernetes/pods "items" 0 "spec"] {}))))))
 
 (deftest ^{:stratum 0} test-incomplete-or-mutable-image-observations-are-refused
   (let [snapshot (fixture/snapshot)]

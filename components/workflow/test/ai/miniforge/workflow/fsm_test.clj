@@ -507,7 +507,7 @@
   (testing "guarded-array transitions contribute every branch's :target
             to the state graph"
     (let [states {:s1 {:on {:event-a [{:target :s2 :guard :always}
-                                       {:target :s3}]}}
+                                      {:target :s3}]}}
                   :s2 {:type :final}
                   :s3 {:type :final}}
           graph  (edges/build-state-graph states)]

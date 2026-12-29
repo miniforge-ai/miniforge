@@ -107,4 +107,4 @@
     (identity-conflict expected replacement)
     (let [id (:effect/id expected)]
       (persistence/with-record-lock
-       dir id (partial transition-under-lock dir expected replacement)))))
+        dir id (partial transition-under-lock dir expected replacement)))))

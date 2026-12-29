@@ -40,10 +40,10 @@
 
 (deftest ^{:stratum 1} non-workflow-families-require-their-own-key
   (doseq [[type scope key id] [[:pack/installed :pack :pack/id "pack/example"]
-                              [:repo-index/canary-failed :repo :repo/id "owner/repo"]
-                              [:supervisory/workflow-upserted :supervisory-entity :supervisory/entity-key (random-uuid)]
-                              [:reliability/sli-computed :deployment :deployment/id "deployment-test"]
-                              [:supervisory/pr-upserted :supervisory-entity :supervisory/entity-key ["owner/repo" 42]]]]
+                               [:repo-index/canary-failed :repo :repo/id "owner/repo"]
+                               [:supervisory/workflow-upserted :supervisory-entity :supervisory/entity-key (random-uuid)]
+                               [:reliability/sli-computed :deployment :deployment/id "deployment-test"]
+                               [:supervisory/pr-upserted :supervisory-entity :supervisory/entity-key ["owner/repo" 42]]]]
     (let [draft (event type {key id :workflow/id (random-uuid)})]
       (is (= [scope id] (policy/scope draft)))
       (is (anomaly/anomaly? (policy/scope (dissoc draft key)))))))
@@ -62,7 +62,7 @@
 
 (deftest ^{:stratum 1} unregistered-members-cannot-fall-back-to-workflow
   (doseq [type [:supervisory/unknown :supervisory/intervention-unknown
-               :chain/unknown :chain.edge/unknown]
+                :chain/unknown :chain.edge/unknown]
           fields [{} {:workflow/id (random-uuid)}]]
     (is (anomaly/anomaly?
          (policy/scope (event type (assoc fields :supervisory/entity-key (random-uuid))))))))
@@ -124,7 +124,7 @@
                 :workflow/id (random-uuid)
                 :scope/type :supervisory-entity}]
     (doseq [type [:supervisory/spec-upserted :supervisory/intervention-requested
-                 :supervisory/intervention-state-changed]]
+                  :supervisory/intervention-state-changed]]
       (let [draft (event type fields)]
         (is (= [:supervisory-entity entity-id] (policy/scope draft)))
         (is (= [:supervisory-entity entity-id] (policy/scope (dissoc draft :workflow/id))))
@@ -138,8 +138,8 @@
 
 (deftest ^{:stratum 1} fixed-families-reject-conflicting-discriminators
   (doseq [[type scope key id] [[:workflow/started :workflow :workflow/id (random-uuid)]
-                              [:pack/installed :pack :pack/id "example-pack"]
-                              [:supervisory/spec-upserted :supervisory-entity :supervisory/entity-key (random-uuid)]]]
+                               [:pack/installed :pack :pack/id "example-pack"]
+                               [:supervisory/spec-upserted :supervisory-entity :supervisory/entity-key (random-uuid)]]]
     (let [draft (event type {key id})
           resolved [scope id]]
       (is (= resolved (policy/scope draft)))

@@ -61,7 +61,7 @@
    base/`exec`."
   [base path exec]
   (helper-paths/context (str base "/repo") [(str base "/repo/.git")] {"PATH" (str base "/" path)}
-                        (str base "/" exec) 40))
+    (str base "/" exec) 40))
 
 (deftest ^{:stratum 0} test-exempt-and-unregistered-keys-are-not-judged
   (testing "given registry keys that are pinned, expanded or never read, and keys outside the registry → not judged; given registry keys with no exemption → judged"

@@ -91,18 +91,18 @@
 
   (testing "missing required fields fails"
     (is (not (:valid? (artifact/validate-review-artifact
-                        {:review/decision :approved})))))
+                       {:review/decision :approved})))))
 
   (testing "mismatched gate counts fail"
     (is (not (:valid? (artifact/validate-review-artifact
-                        (canonical-review :gates-passed 2 :gates-total 5))))
+                       (canonical-review :gates-passed 2 :gates-total 5))))
         "passed+failed must equal total")))
 
 (deftest repair-review-artifact-test
   (testing "missing :review/id is filled with a fresh uuid"
     (let [repaired (:output (artifact/repair-review-artifact
-                              {:review/decision :approved}
-                              nil nil))]
+                             {:review/decision :approved}
+                             nil nil))]
       (is (uuid? (:review/id repaired)))))
 
   (testing "missing :review/decision defaults to :rejected (fail-safe)"
@@ -111,10 +111,10 @@
 
   (testing "gate counts are recalculated from :review/gate-results"
     (let [repaired (:output (artifact/repair-review-artifact
-                              {:review/gate-results [{:passed? true}
-                                                     {:passed? false}
-                                                     {:passed? true}]}
-                              nil nil))]
+                             {:review/gate-results [{:passed? true}
+                                                    {:passed? false}
+                                                    {:passed? true}]}
+                             nil nil))]
       (is (= 2 (:review/gates-passed repaired)))
       (is (= 1 (:review/gates-failed repaired)))
       (is (= 3 (:review/gates-total repaired))))))
@@ -124,13 +124,13 @@
 (deftest build-review-artifact-test
   (testing "shape includes all canonical keys"
     (let [r (artifact/build-review-artifact
-              []   ; gate-feedbacks
-              :approved
-              []   ; blocking-issues
-              []   ; warnings
-              (random-uuid)
-              {:passed 1 :failed 0 :total 1}
-              :summary "ok")]
+             []   ; gate-feedbacks
+             :approved
+             []   ; blocking-issues
+             []   ; warnings
+             (random-uuid)
+             {:passed 1 :failed 0 :total 1}
+             :summary "ok")]
       (is (= :approved (:review/decision r)))
       (is (string? (:review/summary r)))
       (is (inst? (:review/created-at r)))))
@@ -286,9 +286,9 @@
         normalized {:llm-error {:message msg :data {:context-overflow true}}}]
     (testing "reports an INFRA failure, never a synthesized code-review rejection"
       (let [result (artifact/context-overflow-error-result
-                     logger normalized
-                     {:decision :approved :blocking-issues [] :warnings []}
-                     {:passed 4 :failed 0 :total 4} 1234 msg)]
+                    logger normalized
+                    {:decision :approved :blocking-issues [] :warnings []}
+                    {:passed 4 :failed 0 :total 4} 1234 msg)]
         (is (= :error (:status result)))
         (is (= :reviewer/context-overflow (get-in result [:error :data :code])))
         (is (re-find #"deterministic gates still applied" (get-in result [:error :message])))
@@ -300,8 +300,8 @@
 
     (testing "a gate-blocking verdict survives the overflow exit — overflow never auto-approves a policy violation"
       (let [blocked (artifact/context-overflow-error-result
-                      logger normalized
-                      {:decision :rejected :blocking-issues ["secret committed"] :warnings []}
-                      {:passed 3 :failed 1 :total 4} 99 msg)]
+                     logger normalized
+                     {:decision :rejected :blocking-issues ["secret committed"] :warnings []}
+                     {:passed 3 :failed 1 :total 4} 99 msg)]
         (is (= :rejected (get-in blocked [:metrics :decision])))
         (is (= 1 (get-in blocked [:metrics :gates-failed])))))))

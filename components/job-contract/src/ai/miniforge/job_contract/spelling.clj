@@ -52,5 +52,5 @@
    date included, comes back unchanged, so validation refuses it."
   [s]
   (try+
-   (if (string? s) (Instant/parse s) s)
-   (catch DateTimeParseException _ s)))
+    (if (string? s) (Instant/parse s) s)
+    (catch DateTimeParseException _ s)))

@@ -91,7 +91,7 @@
   (if (and (run? handle) (fn? operation))
     (let [run (state/record handle)]
       (actuation/at-mutation-boundary! (:fence @(:parent run))
-        #(actuation/at-mutation-boundary! (:fence run) operation)))
+                                       #(actuation/at-mutation-boundary! (:fence run) operation)))
     (boundary/failure :invalid-input :invalid-run)))
 
 (defn ^{:stratum 1} track-grant! [handle issued now]
@@ -124,4 +124,4 @@
 
 (defn ^{:stratum 2} at-registration-boundary! [handle operation]
   (at-boundary! handle
-    #(actuation/at-mutation-boundary! (:registration-fence (state/record handle)) operation)))
+                #(actuation/at-mutation-boundary! (:registration-fence (state/record handle)) operation)))

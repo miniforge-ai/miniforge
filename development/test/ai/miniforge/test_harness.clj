@@ -121,8 +121,8 @@
         _ (register-store! k-store a-store)
         op (when with-operator? (operator/create-operator k-store))
         orchestrator (orch/create-orchestrator llm-client k-store a-store
-                                                (cond-> {}
-                                                  op (assoc :operator op)))]
+                                               (cond-> {}
+                                                 op (assoc :operator op)))]
     {:orchestrator orchestrator
      :llm-client llm-client
      :knowledge-store k-store
@@ -275,8 +275,8 @@
    - :max-retries - Maximum self-healing attempts (default 3)
    - :auto-approve? - Auto-approve operator improvements (default true for tests)"
   [{:keys [_orchestrator operator] :as env} spec {:keys [max-retries auto-approve?]
-                                                   :or {max-retries 3
-                                                        auto-approve? true}}]
+                                                  :or {max-retries 3
+                                                       auto-approve? true}}]
   (loop [attempt 1
          results []]
     (let [result (execute-workflow env spec)]
@@ -299,9 +299,9 @@
         ;; Try self-healing via operator
         operator
         (let [_signal (operator/observe-signal operator
-                                                {:type :workflow-failed
-                                                 :data {:result result
-                                                        :attempt attempt}})
+                                               {:type :workflow-failed
+                                                :data {:result result
+                                                       :attempt attempt}})
               _improvements (operator/analyze-patterns operator 0)
               proposals (operator/get-proposals operator {:status :proposed})]
           ;; Auto-approve improvements in test mode
@@ -329,7 +329,7 @@
 
   ;; Create real orchestrator for integration tests
   (def real-env (create-real-orchestrator {:backend :claude
-                                            :budget :integration}))
+                                           :budget :integration}))
 
   ;; Check CLI availability
   (cli-available? :claude)  ;; => true

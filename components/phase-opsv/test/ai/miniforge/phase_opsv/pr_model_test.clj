@@ -46,18 +46,18 @@
 
 (deftest ^{:stratum 1} policy-mismatch-is-refused-before-candidate-preparation-test
   (doseq [[verified prepared] [[policy-hash (hash/content-hash {:policy :other})]
-                              [nil nil] ["" ""] [" " " "] [42 42]
-                              ["same" "same"]
-                              [(apply str (repeat 64 "G")) (apply str (repeat 64 "G"))]]]
+                               [nil nil] ["" ""] [" " " "] [42 42]
+                               ["same" "same"]
+                               [(apply str (repeat 64 "G")) (apply str (repeat 64 "G"))]]]
     (is (= :conflict (:anomaly/type (model/candidate {} {:opsv/policy-hash verified}
-                                                    {:opsv/policy-hash prepared}))))))
+                                                     {:opsv/policy-hash prepared}))))))
 
 (deftest ^{:stratum 1} runtime-workflow-id-aliases-preserve-effect-identity-test
   (let [id (random-uuid)
         verified {:opsv/policy-hash policy-hash}
         target {:pr/repo "example/opsv" :opsv/policy-hash policy-hash}
         candidates (mapv #(model/candidate {% id} verified target)
-                          [:execution/id :workflow/id :workflow-id])]
+                         [:execution/id :workflow/id :workflow-id])]
     (is (every? #(= id (:workflow-run/id %)) candidates))
     (is (apply = (map :effect/id candidates)))))
 
@@ -74,15 +74,15 @@
 
 (deftest ^{:stratum 1} confirmed-outcome-preserves-governance-and-provider-identity-test
   (doseq [state [:succeeded :reconciled]]
-   (let [transaction (assoc (confirmed-transaction) :effect/state state :effect/matched? true)
-        output (model/outcome {:requested-actuation-mode :pr-only} transaction)
-        record (:opsv/actuation-record output)
-        joined (first (:governed-effects record))]
-    (is (= :pr-only (:effective-actuation-mode record)))
-    (is (= [transaction] (:opsv/effect-transactions output)))
-    (is (= [(get-in transaction [:effect/observed :pr/url])] (:pr-refs record)))
-    (is (= (mapv transaction [:effect/id :effect/grant-id :effect/envelope-id])
-           (mapv joined [:evidence/effect-id :evidence/grant-id :evidence/envelope-id]))))))
+    (let [transaction (assoc (confirmed-transaction) :effect/state state :effect/matched? true)
+          output (model/outcome {:requested-actuation-mode :pr-only} transaction)
+          record (:opsv/actuation-record output)
+          joined (first (:governed-effects record))]
+      (is (= :pr-only (:effective-actuation-mode record)))
+      (is (= [transaction] (:opsv/effect-transactions output)))
+      (is (= [(get-in transaction [:effect/observed :pr/url])] (:pr-refs record)))
+      (is (= (mapv transaction [:effect/id :effect/grant-id :effect/envelope-id])
+             (mapv joined [:evidence/effect-id :evidence/grant-id :evidence/envelope-id]))))))
 
 (deftest ^{:stratum 1} incomplete-success-or-unmatched-reconciliation-does-not-project-a-pr-test
   (let [transaction (confirmed-transaction)

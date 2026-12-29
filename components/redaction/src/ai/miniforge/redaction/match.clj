@@ -101,16 +101,16 @@
   ;; it once they are combined.
   (let [marker (policy/marker)]
     (payment-card/redact
-      (reduce (fn [acc ^java.util.regex.Pattern pattern]
-                (if (str/includes? (.pattern pattern) "(?<secret>")
-                  (let [m (re-matcher pattern acc)]
-                    (loop [from 0 parts []]
-                      (if (.find m)
-                        (recur (.end m "secret")
-                               (conj parts (subs acc from (.start m "secret")) marker))
-                        (apply str (conj parts (subs acc from))))))
-                  (str/replace acc pattern marker)))
-              s (:redaction/secret-value-patterns @policy/policy)) marker)))
+     (reduce (fn [acc ^java.util.regex.Pattern pattern]
+               (if (str/includes? (.pattern pattern) "(?<secret>")
+                 (let [m (re-matcher pattern acc)]
+                   (loop [from 0 parts []]
+                     (if (.find m)
+                       (recur (.end m "secret")
+                              (conj parts (subs acc from (.start m "secret")) marker))
+                       (apply str (conj parts (subs acc from))))))
+                 (str/replace acc pattern marker)))
+             s (:redaction/secret-value-patterns @policy/policy)) marker)))
 
 (defn ^{:stratum 0} redact-number [value]
   (if (payment-card/present? value) (policy/marker) value))

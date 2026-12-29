@@ -26,8 +26,8 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} pins {:pins/pack-revision "test@1"
-           :pins/rule-ids [:r/a]
-           :pins/event-watermark nil})
+                         :pins/rule-ids [:r/a]
+                         :pins/event-watermark nil})
 
 (defn- ^{:stratum 0} v [action & [severity]]
   (cond-> {:rule {:rule/id :r/a :rule/enforcement {:action action}}

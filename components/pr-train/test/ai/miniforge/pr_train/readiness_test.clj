@@ -33,19 +33,19 @@
 
   (testing "all deps merged scores 1.0"
     (let [train {:train/prs [{:pr/number 1 :pr/status :merged}
-                              {:pr/number 2 :pr/status :merged}]}
+                             {:pr/number 2 :pr/status :merged}]}
           pr {:pr/depends-on [1 2]}]
       (is (= 1.0 (readiness/score-deps-factor train pr readiness/default-config)))))
 
   (testing "no deps merged scores 0.0"
     (let [train {:train/prs [{:pr/number 1 :pr/status :open}
-                              {:pr/number 2 :pr/status :open}]}
+                             {:pr/number 2 :pr/status :open}]}
           pr {:pr/depends-on [1 2]}]
       (is (= 0.0 (readiness/score-deps-factor train pr readiness/default-config)))))
 
   (testing "half deps merged scores 0.5"
     (let [train {:train/prs [{:pr/number 1 :pr/status :merged}
-                              {:pr/number 2 :pr/status :open}]}
+                             {:pr/number 2 :pr/status :open}]}
           pr {:pr/depends-on [1 2]}]
       (is (= 0.5 (readiness/score-deps-factor train pr readiness/default-config))))))
 
@@ -75,13 +75,13 @@
 
   (testing "all gates passed scores 1.0"
     (is (= 1.0 (readiness/score-gates-factor nil
-                 {:pr/gate-results [{:gate/passed? true} {:gate/passed? true}]}
-                 readiness/default-config))))
+                                             {:pr/gate-results [{:gate/passed? true} {:gate/passed? true}]}
+                                             readiness/default-config))))
 
   (testing "half gates passed scores 0.5"
     (is (= 0.5 (readiness/score-gates-factor nil
-                 {:pr/gate-results [{:gate/passed? true} {:gate/passed? false}]}
-                 readiness/default-config)))))
+                                             {:pr/gate-results [{:gate/passed? true} {:gate/passed? false}]}
+                                             readiness/default-config)))))
 
 (deftest ^{:stratum 0} score-behind-main-factor-test
   (testing "not behind main scores 1.0"

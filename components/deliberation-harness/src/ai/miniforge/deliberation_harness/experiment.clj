@@ -105,7 +105,7 @@
         workspace (board-for state task condition board-id final?)
         request (turn/turn-request task condition state participant final? workspace)
         turn-id {:task (:id task) :condition condition :tier (:id tier)
-                  :replicate replicate :turn (:turn state) :participant participant}
+                 :replicate replicate :turn (:turn state) :participant participant}
         started (record! (assoc turn-id :kind :activation-started
                                 :request-hash (codec/digest request)))]
     (if (anomaly/anomaly? started)

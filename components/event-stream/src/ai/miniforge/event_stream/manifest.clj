@@ -370,13 +370,13 @@
       ;; the conversions on read.
       (with-open [w (io/writer tmp)]
         (json/generate-stream
-          (-> manifest
-              (update :workflow_id str)
-              (update :status name)
-              (update :archive_status name)
-              (update :snapshot_status name))
-          w
-          {:pretty true}))
+         (-> manifest
+             (update :workflow_id str)
+             (update :status name)
+             (update :archive_status name)
+             (update :snapshot_status name))
+         w
+         {:pretty true}))
       ;; fsync the tmp file before moving so a crash mid-rename doesn't
       ;; leave an empty manifest on disk.
       (with-open [raf (java.io.RandomAccessFile. tmp "rw")]
@@ -429,10 +429,10 @@
                           #(default-heartbeat-error-log! % workflow-dir))
          ^ScheduledExecutorService ex
          (Executors/newSingleThreadScheduledExecutor
-           (reify java.util.concurrent.ThreadFactory
-             (newThread [_ r]
-               (doto (Thread. r "miniforge-manifest-heartbeat")
-                 (.setDaemon true)))))]
+          (reify java.util.concurrent.ThreadFactory
+            (newThread [_ r]
+              (doto (Thread. r "miniforge-manifest-heartbeat")
+                (.setDaemon true)))))]
      (.scheduleAtFixedRate ex
                            ^Runnable
                            (fn []

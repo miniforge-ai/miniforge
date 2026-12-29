@@ -53,7 +53,7 @@
 (defn ^{:stratum 1} pod []
   (let [meta (metadata "service-a" "staging" "pod-uid")
         spec {"nodeName" "worker-a"
-               "containers" [(containers/container "service")]}
+              "containers" [(containers/container "service")]}
         status {"containerStatuses" [(containers/status "service" image-id)]}]
     (kube-resource "Pod" meta {"spec" spec
                                "status" status})))

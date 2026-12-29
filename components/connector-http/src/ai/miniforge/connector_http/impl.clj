@@ -181,7 +181,7 @@
 (defn ^{:stratum 2} do-discover [handle]
   (if-let [{:keys [config]} (get-handle handle)]
     (connector/discover-result [{:schema/name    (:http/endpoint config)
-                              :schema/base-url (:http/base-url config)}])
+                                 :schema/base-url (:http/base-url config)}])
     (response/make-anomaly :anomalies/not-found
                            (msg/t :http/handle-not-found {:handle handle})
                            {:handle handle})))

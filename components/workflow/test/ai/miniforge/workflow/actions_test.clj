@@ -125,7 +125,7 @@
 (deftest validate-returns-nil-when-no-actions-test
   (testing "no actions anywhere → validator returns nil"
     (is (nil? (actions/validate-action-references
-                {:s {:on {:e :other}}})))))
+               {:s {:on {:e :other}}})))))
 
 (deftest validate-flags-single-dangling-reference-test
   (testing "one unresolved :actions keyword → error with the offending ref"
@@ -141,7 +141,7 @@
 (deftest validate-flags-multiple-dangling-references-test
   (testing "two unresolved refs → both surfaced"
     (let [states {:s {:on {:e [{:target :a
-                                 :actions [:redirect/inc-count :review/log]}]}}}
+                                :actions [:redirect/inc-count :review/log]}]}}}
           result (actions/validate-action-references states)]
       (is (= :dangling-action-references (:error result)))
       (is (= #{:redirect/inc-count :review/log}
@@ -151,7 +151,7 @@
   (testing "one ref registered + one dangling → only the dangling is flagged"
     (actions/register-action! :redirect/inc-count bump-counter)
     (let [states {:s {:on {:e [{:target :a
-                                 :actions [:redirect/inc-count :review/log]}]}}}
+                                :actions [:redirect/inc-count :review/log]}]}}}
           result (actions/validate-action-references states)]
       (is (= 1 (count (:references result))))
       (is (= :review/log (:action (first (:references result))))))))

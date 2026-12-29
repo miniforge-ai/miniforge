@@ -81,8 +81,8 @@
         unbound (discovery/observation request (assoc discovery/labels "service" "other"))
         failure (anomaly/anomaly :unavailable "fixture refusal" {})]
     (doseq [[kind value expected] [[:cpu unbound [:cpu]]
-                                  [:cpu failure [:cpu]]
-                                  [:backlog failure [:cpu :backlog]]]]
+                                   [:cpu failure [:cpu]]
+                                   [:backlog failure [:cpu :backlog]]]]
       (let [[result calls] (fixtures/observe! (:configuration input) (:routes input) (assoc (:measurements input) kind value))]
         (is (anomaly/anomaly? result))
         (is (= {} (:anomaly/data result)))

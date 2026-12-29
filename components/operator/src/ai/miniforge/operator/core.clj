@@ -242,8 +242,8 @@
 
 ;; Main Operator implementation
 (defrecord ^{:stratum 1} SimpleOperator [config signals proposals pattern-detector
-                           improvement-generator governance
-                           knowledge-store logger]
+                                         improvement-generator governance
+                                         knowledge-store logger]
   proto/Operator
 
   (observe-signal [_this signal]

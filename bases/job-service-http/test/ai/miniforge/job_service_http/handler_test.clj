@@ -44,7 +44,7 @@
 (deftest ^{:stratum 1} test-refused-resource-limits-name-the-unsupported-capability
   (let [handler (http/handler {} {:max-body-bytes 256})
         refused (anomaly/sub-anomaly :unsupported :anomalies.job-service/unsupported-resource-limits
-                                    "private fixture" {:job-service/error :unsupported})]
+                                     "private fixture" {:job-service/error :unsupported})]
     (with-redefs [service/submit! (constantly refused)]
       (let [response (handler (request :post "/v1/jobs" {:body (stream "{}")}))
             error (contract/read-value contract/ErrorBody (:body response))]
@@ -59,8 +59,8 @@
           payload "{\"inputs\":{\"city\":\"Zürich\"}}"
           headers {"idempotency-key" "same-key" "content-type" "application/json"}]
       (with-redefs [service/submit! (fn [_ material key body]
-                                     (reset! captured [material key body])
-                                     {:job-service/run-id run-id :job-service/created? false})]
+                                      (reset! captured [material key body])
+                                      {:job-service/run-id run-id :job-service/created? false})]
         (let [response (handler (request :post "/v1/jobs" {:headers headers :body (stream payload)}))
               [material key body] @captured]
           (is (= 200 (:status response)))
@@ -76,8 +76,8 @@
   (testing "given a conflicting idempotency key → submit returns the sanitized conflict"
     (let [handler (http/handler {} {:max-body-bytes 256})]
       (with-redefs [service/submit! (constantly
-                                    (anomaly/anomaly :conflict "private diagnostic"
-                                                     {:job-service/error :key-conflict}))]
+                                     (anomaly/anomaly :conflict "private diagnostic"
+                                                      {:job-service/error :key-conflict}))]
         (let [response (handler (request :post "/v1/jobs" {:body (stream "{}")}))]
           (is (= 409 (:status response)))
           (is (= :key-conflict (error-code response)))
@@ -101,8 +101,8 @@
           query "cursor=2.ab"
           captured (atom [])]
       (with-redefs [service/events (fn [_ material id cursor]
-                                    (reset! captured [(get-in material [:material/request :request/target]) id cursor])
-                                    (anomaly/anomaly :unauthorized "private diagnostic" {:job-service/error :not-found}))]
+                                     (reset! captured [(get-in material [:material/request :request/target]) id cursor])
+                                     (anomaly/anomaly :unauthorized "private diagnostic" {:job-service/error :not-found}))]
         (let [response (handler (request :get uri {:query-string query}))]
           (is (= [(str uri "?" query) run-id "2.ab"] @captured))
           (is (= 404 (:status response)))
@@ -114,8 +114,8 @@
         oversized (stream "1234567890")
         submitted (atom [])]
     (with-redefs [service/submit! (fn [_ _ _ body]
-                                   (swap! submitted conj body)
-                                   {:job-service/run-id run-id})]
+                                    (swap! submitted conj body)
+                                    {:job-service/run-id run-id})]
       (doseq [bytes [[195 40] [226 130]]]
         (let [response (handler (request :post "/v1/jobs"
                                          {:body (ByteArrayInputStream. (byte-array (map unchecked-byte bytes)))}))]
@@ -161,8 +161,8 @@
                 :requested-at (Instant/parse "2026-12-13T08:00:00Z")}
         seen (atom [])]
     (with-redefs [service/queue-control! (fn [_ material id body]
-                                         (swap! seen conj [(get-in material [:material/request :request/target]) id body])
-                                         queued)
+                                           (swap! seen conj [(get-in material [:material/request :request/target]) id body])
+                                           queued)
                   service/inspect-control (fn [_ material id control]
                                             (swap! seen conj [(get-in material [:material/request :request/target]) id control])
                                             queued)]
@@ -175,7 +175,7 @@
         (is (= 400 (:status (handler (request :get (str path "/wrong-id"))))))
         (is (= 2 (count @seen))))
       (with-redefs [service/queue-control! (constantly (anomaly/anomaly :conflict "old revision"
-                                                                     {:job-service/error :stale}))]
+                                                                        {:job-service/error :stale}))]
         (let [stale (handler (request :post path {:body (stream "{}")}))]
           (is (= 409 (:status stale)))
           (is (= :stale (error-code stale))))))))
@@ -192,7 +192,7 @@
                                      (reset! asked [id artifact-id])
                                      artifact)
                   service/receipts (constantly (anomaly/anomaly :not-found "private provider detail"
-                                                               {:job-service/error :not-found}))]
+                                                                {:job-service/error :not-found}))]
       (let [listing (handler (request :get (str path "/artifacts")))
             entry (handler (request :get (str path "/artifacts/" artifact-id)))
             refused (handler (request :get (str path "/receipts")))]
@@ -232,7 +232,7 @@
         path (str "/v1/jobs/" run-id "/artifacts/" run-id "/content")]
     (with-redefs [service/artifact-content
                   (constantly (anomaly/sub-anomaly :unsupported :anomalies.job-service/artifact-content-unavailable
-                                                  "Fixture provider detail" {:job-service/error :unsupported}))]
+                                                   "Fixture provider detail" {:job-service/error :unsupported}))]
       (let [{:keys [status headers body]} (handler (request :get path))]
         (is (= 422 status))
         (is (= {"Content-Type" "application/json" "Cache-Control" "no-store"} headers))

@@ -153,8 +153,8 @@
   (testing "asking again after GitHub finishes settles it with the real SHA"
     (let [{:keys [context authority transaction]} (merge-case!)
           pending (mt/commit! context transaction (:grant-breach-dir context)
-                            (get-in authority [:authority/grant :grant/id])
-                            42 (ok-enable) (gh-returning open-json))]
+                              (get-in authority [:authority/grant :grant/id])
+                              42 (ok-enable) (gh-returning open-json))]
       (is (nil? (mt/substantiated-sha pending)))
       (let [settled (mt/reconcile! context pending 42 later (gh-returning merged-json))]
         (is (= :reconciled (:effect/state settled)))
@@ -162,8 +162,8 @@
   (testing "a PR that closed unmerged reconciles as a mismatch, not a merge"
     (let [{:keys [context authority transaction]} (merge-case!)
           pending (mt/commit! context transaction (:grant-breach-dir context)
-                            (get-in authority [:authority/grant :grant/id])
-                            42 (ok-enable) (gh-returning open-json))
+                              (get-in authority [:authority/grant :grant/id])
+                              42 (ok-enable) (gh-returning open-json))
           settled (mt/reconcile! context pending 42 later
                                  (gh-returning "{\"state\":\"CLOSED\",\"mergeCommit\":null}"))]
       (is (= :reconciled (:effect/state settled)))

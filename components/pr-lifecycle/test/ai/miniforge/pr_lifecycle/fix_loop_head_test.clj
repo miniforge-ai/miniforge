@@ -397,10 +397,10 @@
           pushed (atom false)]
       (try
         (let [[result gates message] (gate-refusal! dir #(do (git! dir "checkout" "-q" "-b" "side")
-                                                            (let [side (commit! dir {"settings.txt" fake-credential})]
-                                                              (git! dir "checkout" "-q" "-")
-                                                              (assoc (fix-files! dir {"settings.txt" fake-credential})
-                                                                     :code/base-refs [side])))
+                                                             (let [side (commit! dir {"settings.txt" fake-credential})]
+                                                               (git! dir "checkout" "-q" "-")
+                                                               (assoc (fix-files! dir {"settings.txt" fake-credential})
+                                                                      :code/base-refs [side])))
                                                     pushed)]
           (is (false? (:success? result)))
           (is (= #{:no-secrets} gates))
@@ -420,8 +420,8 @@
         (with-redefs [fix-head/state (constantly recorded)]
           (let [added (atom nil)
                 [result gates message] (gate-refusal! dir #(do (reset! added (commit! dir {"settings.txt" fake-credential}))
-                                                              (reset! removal (commit! dir {"settings.txt" nil}))
-                                                              (fix-files! dir {"fix.txt" "fixed\n"}))
+                                                               (reset! removal (commit! dir {"settings.txt" nil}))
+                                                               (fix-files! dir {"fix.txt" "fixed\n"}))
                                                       pushed)]
             (is (false? (:success? result)))
             (is (= #{:no-secrets} gates))

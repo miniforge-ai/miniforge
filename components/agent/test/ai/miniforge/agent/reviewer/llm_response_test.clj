@@ -133,32 +133,32 @@
 
     (testing "non-rejection decision → not timeout-only"
       (is (not (llm-response/timeout-only-review?
-                 (assoc timeout-llm-review :review/decision :approved)
-                 approved-gate-result))))
+                (assoc timeout-llm-review :review/decision :approved)
+                approved-gate-result))))
 
     (testing "deterministic gate already rejecting → not timeout-only"
       (is (not (llm-response/timeout-only-review?
-                 timeout-llm-review
-                 {:decision :rejected :blocking-issues ["real"]}))))
+                timeout-llm-review
+                {:decision :rejected :blocking-issues ["real"]}))))
 
     (testing "non-timeout blockers present → not timeout-only"
       (is (not (llm-response/timeout-only-review?
-                 {:review/decision :rejected
-                  :review/blocking-issues ["real code issue"]
-                  :review/recommendations []
-                  :review/issues []}
-                 approved-gate-result))))
+                {:review/decision :rejected
+                 :review/blocking-issues ["real code issue"]
+                 :review/recommendations []
+                 :review/issues []}
+                approved-gate-result))))
 
     (testing "presence of :review/issues → not timeout-only"
       (is (not (llm-response/timeout-only-review?
-                 (assoc timeout-llm-review
-                        :review/issues [{:severity :blocking :description "x"}])
-                 approved-gate-result))))
+                (assoc timeout-llm-review
+                       :review/issues [{:severity :blocking :description "x"}])
+                approved-gate-result))))
 
     (testing "presence of :review/recommendations → not timeout-only"
       (is (not (llm-response/timeout-only-review?
-                 (assoc timeout-llm-review :review/recommendations ["something"])
-                 approved-gate-result))))))
+                (assoc timeout-llm-review :review/recommendations ["something"])
+                approved-gate-result))))))
 
 ;------------------------------------------------------------------------------ Enumeration-retry validator
 (deftest ^{:stratum 0} enumeration-retry?-test
@@ -166,20 +166,20 @@
     (is (true? (boolean (llm-response/enumeration-retry? :rejected           [] []))))
     (is (true? (boolean (llm-response/enumeration-retry? :changes-requested  [] []))))
     (is (true? (boolean (llm-response/enumeration-retry?
-                          :rejected
-                          [{:severity :warning :description "nit"}]
-                          [])))))
+                         :rejected
+                         [{:severity :warning :description "nit"}]
+                         [])))))
 
   (testing "rejection with inline :blocking finding → does NOT fire"
     (is (false? (boolean (llm-response/enumeration-retry?
-                           :rejected
-                           [{:severity :blocking :description "real issue"}]
-                           [])))
+                          :rejected
+                          [{:severity :blocking :description "real issue"}]
+                          [])))
         "the implementer has a concrete blocker to fix"))
 
   (testing "rejection backed by deterministic gate blocker → does NOT fire"
     (is (false? (boolean (llm-response/enumeration-retry?
-                           :rejected [] ["gate-blocking-issue"])))))
+                          :rejected [] ["gate-blocking-issue"])))))
 
   (testing ":approved / :conditionally-approved never fire the validator"
     (is (false? (boolean (llm-response/enumeration-retry? :approved [] []))))
@@ -190,20 +190,20 @@
   (testing ":approved / :conditionally-approved from the retry are well-formed
             (the retry template explicitly permits self-correction)"
     (is (true? (llm-response/well-formed-recovery?
-                 {:review/decision :approved
-                  :review/issues []})))
+                {:review/decision :approved
+                 :review/issues []})))
     (is (true? (llm-response/well-formed-recovery?
-                 {:review/decision :conditionally-approved
-                  :review/issues [{:severity :nit :description "trivial"}]}))))
+                {:review/decision :conditionally-approved
+                 :review/issues [{:severity :nit :description "trivial"}]}))))
 
   (testing "rejection with enumerated :blocking findings is well-formed"
     (is (true? (llm-response/well-formed-recovery?
-                 {:review/decision :rejected
-                  :review/issues   [{:severity :blocking :description "real issue"}]}))))
+                {:review/decision :rejected
+                 :review/issues   [{:severity :blocking :description "real issue"}]}))))
 
   (testing "rejection without blockers is NOT well-formed"
     (is (false? (llm-response/well-formed-recovery?
-                  {:review/decision :rejected :review/issues []}))))
+                 {:review/decision :rejected :review/issues []}))))
 
   (testing "unknown :review/decision (typo / nil / unrecognized) is NOT well-formed"
     ;; parse-review-response doesn't validate the enum, so the validator
@@ -314,7 +314,7 @@
 
   (testing "valid bare EDN (no fence) also parses"
     (let [parsed (llm-response/parse-review-response
-                   "{:review/decision :approved :review/summary \"ok\"}")]
+                  "{:review/decision :approved :review/summary \"ok\"}")]
       (is (= :approved (:review/decision parsed)))))
 
   (testing "valid EDN with malformed issue maps is treated as unparseable"

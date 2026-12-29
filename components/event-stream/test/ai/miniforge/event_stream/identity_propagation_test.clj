@@ -177,13 +177,13 @@
           workflow-id (UUID/randomUUID)
           n           500
           futures     (doall
-                        (for [_ (range n)]
-                          (future
-                            (:event/sequence-number
-                              (core/create-envelope stream
-                                                    :workflow/started
-                                                    workflow-id
-                                                    "concurrency probe")))))
+                       (for [_ (range n)]
+                         (future
+                           (:event/sequence-number
+                            (core/create-envelope stream
+                                                  :workflow/started
+                                                  workflow-id
+                                                  "concurrency probe")))))
           seqs        (mapv deref futures)]
       (is (= n (count (distinct seqs)))
           (str "expected " n " distinct seq numbers, got "

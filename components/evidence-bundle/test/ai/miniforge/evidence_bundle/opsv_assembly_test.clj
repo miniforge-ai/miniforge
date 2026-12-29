@@ -31,7 +31,7 @@
 (defn- ^{:stratum 0} prepare-with-concurrent-event [prepare store event-id record base opsv available]
   (let [prepared (prepare record base opsv available)]
     (evidence/accumulate-opsv-evidence!
-      store (:evidence-bundle/id record) {:opsv/event-refs event-id})
+     store (:evidence-bundle/id record) {:opsv/event-refs event-id})
     prepared))
 
 (defn- ^{:stratum 0} seal-at-fixed-time [seal bundle _]
@@ -154,7 +154,7 @@
         prepare (partial prepare-with-concurrent-event candidate/prepare store event-id)
         result (with-redefs [candidate/prepare prepare]
                  (evidence/finalize-opsv-evidence!
-                   store bundle-id f/base-bundle f/opsv-evidence (set f/artifact-ids)))
+                  store bundle-id f/base-bundle f/opsv-evidence (set f/artifact-ids)))
         assembly (evidence/get-opsv-assembly store bundle-id)]
     (is (response/anomaly-map? result))
     (is (contains? (error-codes result) :event-reference-mismatch))
@@ -174,12 +174,12 @@
     (is (= (:evidence/sealed-at result) (:compliance/created-at result)))
     (is (:valid? (evidence/validate-canonical-bundle result)))
     (is (evidence/valid-finalized-opsv-bundle?
-          (evidence/get-opsv-assembly store bundle-id) result (set f/artifact-ids)))
+         (evidence/get-opsv-assembly store bundle-id) result (set f/artifact-ids)))
     (is (not (evidence/valid-finalized-opsv-bundle?
-               (evidence/get-opsv-assembly store bundle-id) result #{})))
+              (evidence/get-opsv-assembly store bundle-id) result #{})))
     (is (not (evidence/valid-finalized-opsv-bundle?
-               (assoc (evidence/get-opsv-assembly store bundle-id) :opsv/event-refs #{})
-               result (set f/artifact-ids))))
+              (assoc (evidence/get-opsv-assembly store bundle-id) :opsv/event-refs #{})
+              result (set f/artifact-ids))))
     (is (m/validate evidence/OpsvEvidence (:evidence/opsv result)))
     (is (= :finalized
            (:opsv.assembly/status (evidence/get-opsv-assembly store bundle-id))))
@@ -228,7 +228,7 @@
       (let [restored (atom snapshot)]
         (is (:valid? (evidence/validate-canonical-bundle candidate)))
         (is (response/anomaly-map?
-              (evidence/restore-finalized-opsv-bundle! restored candidate (set f/artifact-ids))))
+             (evidence/restore-finalized-opsv-bundle! restored candidate (set f/artifact-ids))))
         (is (identical? snapshot @restored))))))
 
 (deftest ^{:stratum 1} idempotent-restoration-validates-the-stored-value
@@ -239,7 +239,7 @@
     (let [before @store]
       (is (= bundle retained))
       (is (response/anomaly-map?
-            (evidence/restore-finalized-opsv-bundle! store bundle (set f/artifact-ids))))
+           (evidence/restore-finalized-opsv-bundle! store bundle (set f/artifact-ids))))
       (is (identical? before @store)))))
 
 (deftest ^{:stratum 1} restoration-rejects-false-sensitivity-declarations
@@ -255,7 +255,7 @@
               restored (atom snapshot)]
           (is (:valid? (evidence/validate-canonical-bundle candidate)))
           (is (response/anomaly-map?
-                (evidence/restore-finalized-opsv-bundle! restored candidate (set f/artifact-ids))))
+               (evidence/restore-finalized-opsv-bundle! restored candidate (set f/artifact-ids))))
           (is (identical? snapshot @restored)))))))
 
 (deftest ^{:stratum 1} restoration-rejects-understated-treatment-without-changing-state
@@ -268,7 +268,7 @@
     (is (= :redacted (:compliance/pii-handling bundle)))
     (is (:valid? (evidence/validate-canonical-bundle candidate)))
     (is (response/anomaly-map?
-          (evidence/restore-finalized-opsv-bundle! restored candidate (set f/artifact-ids))))
+         (evidence/restore-finalized-opsv-bundle! restored candidate (set f/artifact-ids))))
     (is (identical? snapshot @restored))))
 
 (deftest ^{:stratum 1} finalize-rejects-invalid-base-bundle

@@ -482,13 +482,13 @@
     (.mkdirs dir)
     (spit (io/file dir "codex-gap-ledger.edn")
           (str ;; implement leave, two failure signals -> identical copies
-               (pr-str {:miss/id (random-uuid) :miss/phase :implement
-                        :miss/pegs [answered]}) "\n"
-               (pr-str {:miss/id (random-uuid) :miss/phase :implement
-                        :miss/pegs [answered]}) "\n"
+           (pr-str {:miss/id (random-uuid) :miss/phase :implement
+                    :miss/pegs [answered]}) "\n"
+           (pr-str {:miss/id (random-uuid) :miss/phase :implement
+                    :miss/pegs [answered]}) "\n"
                ;; review leave: a separate consultation, same answer
-               (pr-str {:miss/id (random-uuid) :miss/phase :review
-                        :miss/pegs [answered]}) "\n"))
+           (pr-str {:miss/id (random-uuid) :miss/phase :review
+                    :miss/pegs [answered]}) "\n"))
     (let [u (get-in (sut/peg-telemetry root nodes gate-map) [:pegs "unmapped"])]
       (is (= {"x" 2} (:answers u))
           "two consultations count twice; duplicate signal copies do not")
@@ -507,16 +507,16 @@
     (.mkdirs dir)
     (spit (io/file dir "codex-gap-ledger.edn")
           (str ;; attempt 1, two signals (same identity)
-               (pr-str {:miss/id (random-uuid) :miss/phase :implement
-                        :miss/consultation {:consultation-id cid1}
-                        :miss/pegs [answered]}) "\n"
-               (pr-str {:miss/id (random-uuid) :miss/phase :implement
-                        :miss/consultation {:consultation-id cid1}
-                        :miss/pegs [answered]}) "\n"
+           (pr-str {:miss/id (random-uuid) :miss/phase :implement
+                    :miss/consultation {:consultation-id cid1}
+                    :miss/pegs [answered]}) "\n"
+           (pr-str {:miss/id (random-uuid) :miss/phase :implement
+                    :miss/consultation {:consultation-id cid1}
+                    :miss/pegs [answered]}) "\n"
                ;; attempt 2: same phase, same rows, NEW identity
-               (pr-str {:miss/id (random-uuid) :miss/phase :implement
-                        :miss/consultation {:consultation-id cid2}
-                        :miss/pegs [answered]}) "\n"))
+           (pr-str {:miss/id (random-uuid) :miss/phase :implement
+                    :miss/consultation {:consultation-id cid2}
+                    :miss/pegs [answered]}) "\n"))
     (let [u (get-in (sut/peg-telemetry root nodes gate-map) [:pegs "unmapped"])]
       (is (= {"x" 2} (:answers u))
           "two identities count twice; one identity's copies collapse"))))
@@ -537,13 +537,13 @@
                "\n"))
     (spit (io/file dir "codex-gap-ledger.edn")
           (str ;; the survived consultation's miss copy: contributes nothing
-               (pr-str {:miss/id (random-uuid) :miss/phase :implement
-                        :miss/consultation {:consultation-id survived-id}
-                        :miss/pegs [(assoc unmapped-peg :answer "x")]}) "\n"
+           (pr-str {:miss/id (random-uuid) :miss/phase :implement
+                    :miss/consultation {:consultation-id survived-id}
+                    :miss/pegs [(assoc unmapped-peg :answer "x")]}) "\n"
                ;; the LOST consultation's miss copy: recovers
-               (pr-str {:miss/id (random-uuid) :miss/phase :review
-                        :miss/consultation {:consultation-id lost-id}
-                        :miss/pegs [(assoc unmapped-peg :answer "y")]}) "\n"))
+           (pr-str {:miss/id (random-uuid) :miss/phase :review
+                    :miss/consultation {:consultation-id lost-id}
+                    :miss/pegs [(assoc unmapped-peg :answer "y")]}) "\n"))
     (let [u (get-in (sut/peg-telemetry root nodes gate-map) [:pegs "unmapped"])]
       (is (= {"x" 1 "y" 1} (:answers u))
           "the file's answer and the lost identity's recovery both count, once each"))))
@@ -591,13 +591,13 @@
     (.mkdirs dir)
     (spit (io/file dir "codex-consultations.edn")
           (str ;; one consultation, two snapshots carrying the one answer
-               (pr-str {:consultation/id (random-uuid)
-                        :consultation/phase :implement
-                        :consultation/pegs [snap-a snap-b]}) "\n"
+           (pr-str {:consultation/id (random-uuid)
+                    :consultation/phase :implement
+                    :consultation/pegs [snap-a snap-b]}) "\n"
                ;; a separate consultation: counts separately
-               (pr-str {:consultation/id (random-uuid)
-                        :consultation/phase :review
-                        :consultation/pegs [snap-a]}) "\n"))
+           (pr-str {:consultation/id (random-uuid)
+                    :consultation/phase :review
+                    :consultation/pegs [snap-a]}) "\n"))
     (let [s (get-in (sut/peg-telemetry root nodes gate-map) [:pegs "shifting"])]
       (is (= {"x" 2} (:answers s))
           "two consultations, two observations — not three")
@@ -646,13 +646,13 @@
           (str (pr-str deny) "\n"))
     (spit (io/file dir "codex-gap-ledger.edn")
           (str ;; stale copy of the SURVIVING identity: adds nothing
-               (pr-str {:miss/id (random-uuid) :miss/phase :implement
-                        :miss/consultation {:consultation-id survived-id}
-                        :miss/pegs [stale-copy]}) "\n"
+           (pr-str {:miss/id (random-uuid) :miss/phase :implement
+                    :miss/consultation {:consultation-id survived-id}
+                    :miss/pegs [stale-copy]}) "\n"
                ;; the LOST identity: metadata and answer both recover
-               (pr-str {:miss/id (random-uuid) :miss/phase :review
-                        :miss/consultation {:consultation-id lost-id}
-                        :miss/pegs [lost-collapsed]}) "\n"))
+           (pr-str {:miss/id (random-uuid) :miss/phase :review
+                    :miss/consultation {:consultation-id lost-id}
+                    :miss/pegs [lost-collapsed]}) "\n"))
     (let [s (get-in (sut/peg-telemetry root nodes gate-map) [:pegs "shifting"])]
       (is (= "miniforge/gate/stale-references" (:mechanism s))
           "the lost consultation's mapped landing picks the mechanism")

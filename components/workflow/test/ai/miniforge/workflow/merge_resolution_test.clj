@@ -141,8 +141,8 @@
             (response/success nil nil))
           result (sut/resolve-conflict!
                   {:conflict-input (with-extra-conflicts
-                                    (conflict-input)
-                                    (map churn-path (range max-iterations)))
+                                     (conflict-input)
+                                     (map churn-path (range max-iterations)))
                    :worktree-path *worktree*
                    :task-id "task-c"
                    :agent-edit-fn churn-fn
@@ -178,7 +178,7 @@
                          (response/success nil nil)))
           result (sut/resolve-conflict!
                   {:conflict-input (with-extra-conflicts (conflict-input)
-                                                         ["src/new.txt"])
+                                     ["src/new.txt"])
                    :worktree-path *worktree*
                    :task-id "task-c"
                    :agent-edit-fn partial-fn})]
