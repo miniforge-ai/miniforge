@@ -35,7 +35,7 @@
         _         (progress/start-task! run-atom stage-id)
         inputs    (progress/inputs progress context stage-def)
         result    (execute-stage stage-def connectors (progress/naming-stages progress context) inputs)
-        recorded  (journal/record! (:pipeline-run/owned context) attempt result)
+        recorded  (journal/record! context attempt result)
         advanced  (progress/advance! run-atom progress stage-id (:result recorded))]
     (cond-> advanced
       (:anomaly recorded) (assoc :halted (:anomaly recorded)))))

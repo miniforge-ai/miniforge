@@ -79,7 +79,26 @@
       (is (= (:run/execution-id stored) (:pipeline-run/id run)))
       (is (= (:run/created-at stored) (:pipeline-run/created-at run) (:pipeline-run/started-at run))))))
 
+(defn- ^{:stratum 0} processing-after
+  "{record-id its processing} after a run whose calls answer as `during`
+   has it."
+  [during]
+  (let [owned    (run-store/start-run! (store) wanted)
+        result   (run-on owned (atom []) during)
+        outcomes (get-in result [:pipeline-run :pipeline-run/record-outcomes])]
+    (into {} (map (juxt :record/id :record/processing)) outcomes)))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(def ^{:stratum 1} ^:private unstorable-extract
+  "What a source gives when the one record it reads is `unstorable-record`."
+  {:records        [unstorable-record]
+   :extract/cursor {:cursor/type :offset :cursor/value 1}})
+
+(def ^{:stratum 1} ^:private unstorable-made
+  "A record like `unstorable-record` that a transform made: no stage before
+   it had a record with its id."
+  (assoc unstorable-record :id "made"))
 
 (defn- ^{:stratum 1} repeatable-after
   "{stage-name whether its attempt may repeat} after a run whose publish
@@ -131,6 +150,7 @@
       (is (nil? (:journal/anomaly result)))
       (is (= [:failed :not-storable :permanent-failure] [(:status split) (:error-kind split) kind]))
       (is (not (contains? split :records)))
+      (is (= ["a"] (:stage/read-ids split)))
       (is (= {"Ingest" :completed "Split" :failed "Publish" :skipped} (stage-facts :stage/status))))))
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -142,6 +162,12 @@
     (testing (str "given a publish stage that " label " → its attempt may repeat: " expected ", and the others' may")
       (let [others (zipmap (keys completed-stages) (repeat true))]
         (is (= (assoc others "Publish" expected) (in-own-directory #(repeatable-after config))))))))
+
+(deftest ^{:stratum 2} test-a-result-that-cannot-be-stored-still-names-its-records
+  (doseq [[label during ids] [["an ingest reads" {:extract (constantly unstorable-extract)} ["a"]]
+                              ["a transform makes" {:split (constantly [unstorable-made])} ["a" "b" "made"]]]]
+    (testing (str "given a record that " label " holds an object → the run says that each record so far failed")
+      (is (= (zipmap ids (repeat :failed)) (in-own-directory #(processing-after during)))))))
 
 (deftest ^{:stratum 2} test-nothing-goes-on-from-what-is-not-on-disk
   (doseq [[lost-during expected-calls expected-deliveries] [[nil [] {}]

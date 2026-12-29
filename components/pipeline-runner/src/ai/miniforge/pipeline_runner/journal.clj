@@ -21,9 +21,11 @@
    before anything goes on from that. It writes to an owned run of
    `pipeline-run-store`. A run given none keeps no journal."
   (:require [ai.miniforge.anomaly.interface :as anomaly]
+            [ai.miniforge.connector.interface :as conn]
             [ai.miniforge.pipeline-run-store.interface :as run-store]
             [ai.miniforge.pipeline-runner.messages :as msg]
-            [ai.miniforge.pipeline-runner.recovery :refer [rewrites?]]
+            [ai.miniforge.pipeline-runner.publication :as publication]
+            [ai.miniforge.pipeline-runner.record-identity :refer [record-ids]]
             [ai.miniforge.pipeline-runner.stage-exec :refer [with-outcome]])
   (:import [java.time Instant]))
 
@@ -36,15 +38,16 @@
    :error-message :error-type :error-kind :anomaly/category
    :publish/deliveries :quality/rejections :stage/read-ids])
 
-(defn- ^{:stratum 0} repeatable?
-  "Whether `stage` may run again when nobody knows how its last attempt
-   ended. Only a publish stage changes anything outside the run. It may when
-   its config says that a repeat does no harm, or when it writes its whole
-   target each time."
-  [connectors {:stage/keys [family connector-ref config] :as stage}]
-  (or (not= :publish family)
-      (true? (:publish/repeatable? config))
-      (rewrites? (get connectors connector-ref) stage)))
+(defn- ^{:stratum 0} replaces?
+  "Whether a repeat of a publish stage with `config` replaces what its last
+   attempt wrote. It does when the stage hands its sink, `connector`,
+   another mode than the one that adds: the runner takes such a mode to
+   write the sink's whole target, as `recovery/rewrites?` does. A sink whose
+   every publish writes an output of its own is left out, whatever the mode:
+   a repeat may leave two outputs."
+  [connector config]
+  (and (not= publication/adding-mode (publication/sink-mode config))
+       (not (conn/whole-output? connector))))
 
 (defn- ^{:stratum 0} end!
   [owned attempt result]
@@ -71,16 +74,31 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} repeatable?
+  "Whether `stage` may run again when nobody knows how its last attempt
+   ended. Only a publish stage changes anything outside the run. It may when
+   its config says that a repeat does no harm, or when a repeat replaces
+   what the attempt wrote; see `replaces?`."
+  [connectors {:stage/keys [family connector-ref config]}]
+  (or (not= :publish family)
+      (true? (:publish/repeatable? config))
+      (replaces? (get connectors connector-ref) config)))
+
 (defn- ^{:stratum 1} not-storable
   "What is left of `result` when the store cannot hold it. A stage that had
-   completed fails, since a later process could not go on from its records."
-  [{:keys [status] :as result}]
+   completed fails, since a later process could not go on from its records.
+   Their ids stay, under :stage/read-ids, when the pipeline declares a
+   `record-id`: the run still says what became of each record."
+  [record-id {:keys [status records] :as result}]
   (let [kept    (select-keys result always-storable)
         message (msg/t :run/result-not-storable {:name (:stage/name result)})
-        failed  (assoc kept :status :failed :error-kind :not-storable :error-message message)]
-    (with-outcome (if (= :completed status) failed kept))))
+        failed  (assoc kept :status :failed :error-kind :not-storable :error-message message)
+        named   (cond-> failed (and record-id records) (assoc :stage/read-ids (record-ids record-id records)))]
+    (with-outcome (if (= :completed status) named kept))))
 
-(defn ^{:stratum 1} start!
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} start!
   "Record that an attempt at `stage` starts. Returns what names the attempt,
    nil for a run without a journal, or an anomaly when that is not on disk;
    the stage must not start then."
@@ -93,19 +111,17 @@
       (anomaly/let-ok [state (run-store/update-run! owned begin)]
         (run-store/running-attempt state id)))))
 
-;------------------------------------------------------------------------------ Layer 2
-
 (defn ^{:stratum 2} record!
-  "Record that `attempt` ended with `result`. Returns {:result r}, the
-   result to go on with: `result`, or what is left of it when the store
-   cannot hold it. With :anomaly the end is not on disk, and nothing may go
-   on from it."
-  [owned attempt result]
+  "Record that `attempt` ended with `result`, in the journal of the run with
+   `context`. Returns {:result r}, the result to go on with: `result`, or
+   what is left of it when the store cannot hold it. With :anomaly the end
+   is not on disk, and nothing may go on from it."
+  [{:pipeline-run/keys [owned] :pipeline/keys [record-id]} attempt result]
   (let [ended (when owned (end! owned attempt result))
-        kept  (when (= :invalid-input (:anomaly/type ended)) (not-storable result))]
+        kept  (when (= :invalid-input (:anomaly/type ended)) (not-storable record-id result))]
     (if kept
       (recorded kept (end! owned attempt kept))
       (recorded result ended))))
 
 (comment
-  (record! nil nil {:status :completed}))
+  (record! {} nil {:status :completed}))
