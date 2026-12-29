@@ -87,9 +87,8 @@
         all-violations (mapcat :violations results)
         severity-counts (merge {:critical 0 :high 0 :medium 0 :low 0 :info 0}
                                (frequencies (map :severity all-violations)))
-        total (count all-violations)
-        has-blocking? (some (comp seq :blocking) results)]
-    {:evaluation/passed? (not has-blocking?)
+        total (count all-violations)]
+    {:evaluation/passed? (every? :passed? results)
      :evaluation/violations (vec all-violations)
      :evaluation/summary (assoc severity-counts :total total)
      :evaluation/artifacts-checked (count artifacts)
