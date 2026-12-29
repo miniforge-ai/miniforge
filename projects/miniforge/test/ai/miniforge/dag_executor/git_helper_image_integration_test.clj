@@ -22,9 +22,11 @@
    and that its git refuses a crafted bundle. The mount check is exact outside /proc, /sys and /dev
    and only requires each other mount point to sit under one of them,
    since the points the runtime mounts and masks there vary by host
-   (`kernel-mount-roots`). It runs only where Podman answers and the
-   image is local, never builds or pulls it, and removes the helper it
-   launches."
+   (`kernel-mount-roots`). It runs only where Podman answers, the image
+   is local and the runtime is qualified for the helper's network
+   (`network/check-isolated`), as `launch!` requires; a host that is not
+   is `git-helper-runtime-version-test`'s. It never builds or pulls the
+   image, and removes the helper it launches."
   (:require
    [ai.miniforge.config.interface :as config]
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
@@ -32,6 +34,7 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.git-helper :as git-helper]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.git-helper-settings :as helper-settings]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.image :as oci-img]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.network :as network]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process :as oci-run]
    [ai.miniforge.dag-executor.result :as result]
    [clojure.string :as str]
@@ -121,7 +124,8 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2 :integration true} test-the-built-helper-runs-confined-and-its-git-refuses-crafted-bundles
-  (when (zero? (:exit (runtime "image" "exists" (images/image :git-helper))))
+  (when (and (zero? (:exit (runtime "image" "exists" (images/image :git-helper))))
+             (result/ok? (network/check-isolated podman (network/runtime-facts podman))))
     (let [attempt  (str (random-uuid))
           launched (git-helper/launch! podman (str "mf-helper-it-" (subs attempt 0 8)) attempt
                                        (+ (System/currentTimeMillis) 600000)
