@@ -25,7 +25,7 @@
    git-change-interrupt-integration-test runs gates over real
    repositories."
   (:require [ai.miniforge.gate.git-change :as git-change]
-            [ai.miniforge.gate.git-fixtures :refer [deadlines ended exited git-failed host-ctx on-thread]]
+            [ai.miniforge.gate.git-fixtures :refer [at-top deadlines ended exited git-failed host-ctx on-thread]]
             [ai.miniforge.gate.messages :as messages]
             [ai.miniforge.gate.stale-references.repo :as repo]
             [ai.miniforge.gate.timeouts-config :as timeouts-config]
@@ -162,9 +162,9 @@
 (deftest ^{:stratum 1} test-a-check-whose-call-did-not-exit-is-denied
   (let [closed (git-change/failing-closed reading :test-unfinished :lint/git-unfinished)]
     (testing "given every call exited 0, or exited 1 where its caller reads 1 as an answer → the check's own result"
-      (with-redefs [subprocess/run-bounded (constantly printed-host)]
+      (with-redefs [subprocess/run-bounded (at-top (constantly printed-host))]
         (is (= {:passed? true} (closed {} host-ctx))))
-      (with-redefs [subprocess/run-bounded (constantly (exited 1 ""))]
+      (with-redefs [subprocess/run-bounded (at-top (constantly (exited 1 "")))]
         (is (= {:passed? true} ((git-change/failing-closed grepping :test-unfinished :lint/git-unfinished) {} host-ctx)))))
     (testing "given a call that exited outside its caller's answers, or could not start → denied, marked unfinished, the reason named"
       (doseq [[result reason] [[git-failed (messages/t :git-change/exited {:exit (:exit git-failed)})]

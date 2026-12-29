@@ -447,7 +447,7 @@ gateway program and the executor contain no backend-specific code.
 | `:routes` | see below | The requests the gateway accepts |
 | `:stream-interrupted` | `{:event "error" :data {:type "error" :error {:type "api_error"}}}` | The event that ends a stream the upstream cut (§5.8.7) |
 | `:provider-env` | see below | The capsule variables that take the CLI off the gateway |
-| `:drain-ms` | `5000` | How long a stopped gateway waits for requests in flight to write their lines (§5.8.10); `5000` when absent |
+| `:drain-ms` | `5000` | How long a stopped gateway waits for requests in flight to write their lines (§5.8.10); `5000` when absent; at most 2147483647 |
 | `:secret-wait-ms` | `30000` | How long a started gateway waits for its secret (§5.8.4); `30000` when absent |
 | `:build-timeout-ms` | `900000` | The longest the gateway image build may run (§8.3); `900000` when absent. One image serves every backend, so a build already running keeps the ceiling it started with |
 
@@ -479,6 +479,10 @@ The acquisition fails with `:egress/credential-not-substitutable`, before it cre
 4. `:model-gateway/backend` is not a keyword, a refusal that names the value's type and never the value;
 5. the launch's agent backend, its `:agent-backend` or else the configured `[:llm :backend]`, is not the gateway's
    backend, since the agent's CLI would read a credential the gateway does not serve.
+
+A declared `:drain-ms` that is not a whole number from 1 to 2147483647 (`Integer/MAX_VALUE`, the gateway's
+`max-drain-ms`) fails it with `:egress/gateway-drain-invalid`, before the credential checks. Under that bound the
+stop grace in whole seconds stays a 32-bit count and the drain's deadline in nanoseconds stays a 64-bit integer.
 
 A value outside §5.4's character set fails it with `:egress/credential-charset`, and a value shorter than 16
 bytes with `:egress/credential-too-short`. A blank value has no §5.8.8 forms, and a redaction pattern of none
@@ -626,7 +630,7 @@ the container's configuration, which `inspect` prints, so §2.2 item 2's env fil
 4. The sidecar's env is the image's `ENV` only. It inherits nothing from the miniforge process (§2.2 item 1).
    Its non-secret configuration (upstream, routes, headers, port, `:drain-ms`) reaches it as a read-only mounted
    EDN file. The executor takes `:drain-ms` from the declaration; the gateway has no value of its own and does not
-   start without a positive one.
+   start without one from 1 to 2147483647.
 5. The gateway program is the `model-gateway` component's source files, mounted read-only (§8.3). The executor
    stages them in a new directory it makes owner-only under java.io.tmpdir. Before it makes that directory, it
    checks java.io.tmpdir's real path and each directory above it, the file system's root included: each must be
@@ -827,10 +831,13 @@ sidecar: release still stops and removes it, since a sidecar kept beside a capsu
 that capsule's path to the credential, and release returns the capsule's failure.
 
 An acquire that fails after step 3 undoes steps 2 and 3. A sidecar release that fails there is tried once more,
-keeping the first release's evidence entry when it had one. One that fails again leaves the acquire's failure
-naming what is left, under `:gateway-left`: the attempt, the sidecar's name and the networks' names, and nothing
-else. An acquire that finishes after its deadline, which no caller holds, is released, and a release of it that
-fails or throws is logged with its code or class and `:gateway-left`.
+keeping the first release's evidence entry when it had one, unless the retry read complete evidence, which is
+kept. One that fails again leaves the acquire's failure naming what is left, under `:gateway-left`: the attempt,
+the sidecar's name and the networks' names, and nothing else. A release there that throws is rethrown unchanged,
+carrying the first release's failure, when there was one, and `:gateway-left` when a record is left. An acquire
+that finishes after its deadline, which no caller holds, is released, and a release of it that fails or throws is
+logged with its code or class and `:gateway-left`, as is one whose capsule was not removed. An acquire that fails
+after its deadline is logged with its code when it carries `:gateway-left`, and no release runs.
 
 Each acquisition's names hold its ownership id: the capsule's name carries all 128 bits of the attempt UUID, as
 25 base-36 characters, zero-padded, and the sidecar's and networks' names derive from the capsule's. The
@@ -1777,12 +1784,17 @@ PR. Paths are under `components/dag-executor/src/ai/miniforge/dag_executor/` unl
   session directory. A throw in an acquire or its rollback keeps the gateway's release and any failure it
   replaced under the `:acquire-failed` error's `:outcomes`, and the class name of each cleanup's own throw under
   `:cleanup-throws` (`oci_cli/acquisition.clj`). A rollback releases the gateway with
-  `gateway-acquire/rollback-release!`, which tries a failed release once more and names what a second failure left
-  (`left`) under `:gateway-left`. `gateway-acquire/late-release!` releases an acquire that finished after its
-  deadline and logs a release that fails or throws (`:oci/late-release-failed`). A sidecar release whose program
+  `gateway-acquire/rollback-release!`, which tries a failed release once more, keeps complete evidence the retry
+  read (`with-evidence-of`), names what a second failure left (`left`) under `:gateway-left`, and attaches the
+  first failure and what is left to a release's throw (`attaching-left-on-throw`).
+  `gateway-acquire/late-release!` releases an acquire that finished after its deadline and logs a release that
+  fails, throws or leaves its capsule (`:released? false`) (`:oci/late-release-failed`).
+  `gateway-acquire/late-failure!` logs an acquire that failed after its deadline with `:gateway-left`
+  (`:oci/late-acquire-left`). A sidecar release whose program
   directory delete throws carries the result of the steps before it, its evidence entry included. `oci_cli/gateway.clj`
   holds the sidecar's plan as data, and only the gateway's own namespaces (`oci_cli/gateway_*.clj`) and tests require
-  it: `resolve-gateway` gives §5.8.1's refusals,
+  it: `resolve-gateway` gives §5.8.1's refusals, a declared `:drain-ms` past `model-gateway`'s `max-drain-ms`
+  (`limits.clj`, which the gateway's `config-problem` checks too) first,
   or the gateway a launch of a backend gets, from a map of the `:gateway` shape; `new-token` makes a token from 32
   CSPRNG bytes as base64url (§5.8.3); `capsule-env` and `sidecar-run-args` build the capsule's gateway env and the
   sidecar's `run` arguments; `secret-bytes` and `deliver-args` deliver the secret on the sidecar's stdin;

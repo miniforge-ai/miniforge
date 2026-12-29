@@ -136,6 +136,47 @@
           (is (= :egress/gateway-release-failed (fx/code r)))
           (is (not (contains? (get-in r [:error :data]) :gateway-left))))))))
 
+(deftest ^{:stratum 1} test-a-rollback-retry-that-reads-complete-evidence-keeps-it
+  (let [unavailable (result/err :egress/gateway-release-failed "busy"
+                                {:evidence/model-gateway-unavailable {:reason :no-sidecar}})]
+    (doseq [[what again] [["succeeds" (result/ok {:released? true :evidence/model-gateway {:requests 5}})]
+                          ["fails" (result/err :egress/network-in-use "busy" {:evidence/model-gateway {:requests 5}})]]]
+      (testing (str "given a first release with no evidence, then one that " what " with every request line → those lines")
+        (let [n (atom 0)
+              r (with-redefs [gateway-acquire/release! (releases n [unavailable again])]
+                  (gateway-acquire/rollback-release! nil (atom {}) "cap" "a1"))
+              d (if (result/ok? r) (:data r) (get-in r [:error :data]))]
+          (is (= {:requests 5} (:evidence/model-gateway d)))
+          (is (not (contains? d :evidence/model-gateway-unavailable))))))))
+
+(deftest ^{:stratum 1} test-a-rollback-release-that-throws-keeps-the-first-failure-and-what-is-left
+  (let [record   {:attempt "a1" :sidecar "cap-gateway" :networks ["n1"] :token fake-token}
+        first    (result/err :egress/network-in-use "busy" {:evidence/model-gateway {:requests 3}})
+        thrown   (fn [n results]
+                   (try+ (with-redefs [gateway-acquire/release!
+                                       (fn [& _]
+                                         (let [r (nth results (dec (swap! n inc)))]
+                                           (if (instance? Throwable r) (throw r) r)))]
+                           (gateway-acquire/rollback-release! nil (atom {"cap" record}) "cap" "a1"))
+                         (catch Object _ (:throwable &throw-context))))
+        failure  #(#'acq/acquire-failed-result %)]
+    (testing "given a release that fails, then a retry that throws → the throw, carrying the first failure and the record"
+      (let [n (atom 0)
+            e (thrown n [first (AssertionError. "FAKE rm")])
+            r (failure e)]
+        (is (= 2 @n))
+        (is (= "FAKE rm" (ex-message e)))
+        (is (= {:requests 3} (get-in r [:error :data :outcomes 0 :error :data :evidence/model-gateway])))
+        (is (= {:attempt "a1" :sidecar "cap-gateway" :networks ["n1"]} (get-in r [:error :data :gateway-left])))
+        (is (not (str/includes? (pr-str r) fake-token)))))
+    (testing "given a first release that throws with its record left → the throw, carrying what is left, not retried"
+      (let [n (atom 0)
+            e (thrown n [(AssertionError. "FAKE rm")])
+            r (failure e)]
+        (is (= 1 @n))
+        (is (= :egress/gateway-release-failed (get-in r [:error :data :outcomes 0 :error :code])))
+        (is (= {:attempt "a1" :sidecar "cap-gateway" :networks ["n1"]} (get-in r [:error :data :gateway-left])))))))
+
 (deftest ^{:stratum 1} test-a-late-acquires-failed-release-is-logged-with-what-it-left
   (let [gateways (atom {"cap" {:attempt "a1" :sidecar "cap-gateway" :networks ["n1"] :token fake-token}})
         run      (fn [release!]
@@ -154,6 +195,10 @@
       (let [[e entries] (run (fn [] (throw (AssertionError. "FAKE rm"))))]
         (is (= "FAKE rm" (ex-message e)))
         (is (= ["java.lang.AssertionError"] (map #(get-in % [:data :exception-class]) entries)))))
+    (testing "given a late release that is ok but whose capsule was not removed → logged once with :released? false"
+      (let [[r entries] (run (constantly (result/ok {:released? false})))]
+        (is (= {:released? false} (:data r)))
+        (is (= [false] (map #(get-in % [:data :released?]) entries)))))
     (testing "given a late release that succeeds → nothing logged"
       (is (empty? (second (run (constantly (result/ok {:released? true})))))))))
 
@@ -505,6 +550,34 @@
             (deliver late true)
             (is (= "x-gateway" (:sidecar (deref released 5000 nil))) "the late ok acquire is released")
             (is (= [:stop :remove] (take-last 2 (steps calls))) "its capsule first")))))))
+
+(deftest ^{:stratum 2} test-an-acquire-that-fails-after-its-deadline-logs-what-its-gateway-left
+  (let [late    (promise)
+        started (promise)
+        cancel  future-cancel
+        busy    (result/err :egress/gateway-release-failed "busy")
+        [logger entries] (log/collecting-logger)]
+    (with-fake-runtime {#'sidecar/start!           start-with-secrets
+                        #'oci-ctr/create-container (fn [& _]
+                                                     (deliver started true)
+                                                     ;; Past the deadline, at most 10 s, as in the test above.
+                                                     (let [end (+ (System/nanoTime) 10000000000)]
+                                                       (while (and (not (realized? late)) (< (System/nanoTime) end))
+                                                         (Thread/onSpinWait)))
+                                                     (result/err :container-create-failed "no"))
+                        #'sidecar/release!         (constantly busy)
+                        #'future-cancel            (fn [f] (deref started 2000 nil) (cancel f))}
+      (fn [_]
+        (let [ex (assoc (executor) :logger logger)]
+          (testing "given a create that fails after the deadline and a gateway release that fails twice → logged once"
+            (is (= :timeout (fx/code (acquire! ex (assoc fx/governed :acquisition-timeout-ms 20)))))
+            (deliver late true)
+            (let [end (+ (System/nanoTime) 5000000000)]
+              (while (and (empty? @entries) (< (System/nanoTime) end))
+                (Thread/onSpinWait)))
+            (is (= [:container-create-failed] (map #(get-in % [:data :code]) @entries)))
+            (is (some? (get-in (first @entries) [:data :gateway-left :sidecar])))
+            (is (not (str/includes? (pr-str @entries) fake-token)))))))))
 
 (deftest ^{:stratum 2} test-a-late-release-of-an-earlier-acquisition-leaves-a-later-one
   ;; The two attempts share their first 8 hex characters and differ in their last bit.

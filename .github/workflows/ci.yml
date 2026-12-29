@@ -59,6 +59,11 @@ jobs:
       - name: Cache Clojure dependencies
         uses: ./.github/actions/cache-clojure-deps
 
+      # Verify coverage outside the matrix: even dropping the suite that
+      # runs development tests must fail before any matrix member starts.
+      - name: Check project test coverage
+        run: bb test:integration:plan
+
       - name: Run Polylith workspace check
         run: |
           set -o pipefail
@@ -177,10 +182,14 @@ jobs:
             markdownlint.log
           retention-days: 7
 
-  test:
-    name: Test
+  suites:
+    name: Test suite (${{ matrix.suite }})
     runs-on: ubuntu-latest
     needs: [structure]
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [polylith, opsv, authority, remaining]
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -213,23 +222,18 @@ jobs:
 
       - name: Cache Clojure dependencies
         uses: ./.github/actions/cache-clojure-deps
+        with:
+          suffix: "-${{ matrix.suite }}"
 
       # mcp-context-server's context_grep searches with ripgrep, and its
       # tests search through it. The runner image does not ship rg.
       - name: Install ripgrep
         run: bb install:ripgrep:apt
 
-      # Pull requests use stable-derived changed-and-affected scope, without
-      # the development tests that `bb test` can add: they have their own
-      # step below. Main
-      # pushes keep the full suite as the stable-tag authority (`bb test:all`
-      # is `bb test:poly`, `bb test:integration` and `bb test:dev`, split
-      # here into three steps); the `stable-tag` job tags each main commit
-      # that passes every job. GitHub Actions' default Linux shell is
-      # `bash -e {0}` — no pipefail; without `set -o pipefail`,
-      # `bb ... | tee` reports the exit code of `tee` instead of the test
-      # command.
+      # Only the Polylith leg uses the stable baseline. Main still runs
+      # every brick before it can earn a new stable tag.
       - name: Run tests
+        if: matrix.suite == 'polylith'
         run: |
           set -o pipefail
           echo "::group::Running Tests"
@@ -250,31 +254,31 @@ jobs:
       # tests run here. The cases that need the :clojure image or the
       # Kubernetes default image still skip.
       - name: Build the minimal task image
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.suite != 'polylith' }}
         run: |
           set -o pipefail
           bb image:build-minimal 2>&1 | tee task-image-build.log
 
       # Every *_test.clj under the project test roots in
-      # tasks/test_runner.clj (`project-test-roots`), on pull requests and
+      # tasks/integration_shards.clj (`project-test-roots`), on pull requests and
       # main alike.
       # Polylith never runs these (they are not on the projects' :test
       # paths), so this step is their only CI coverage. It replaces the
       # per-namespace OPSV, gate-journal and failure-publication steps that
       # used to sit here; their namespaces are all in this set.
       - name: Project integration tests
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.suite != 'polylith' }}
         run: |
           set -o pipefail
           echo "::group::Project integration tests"
-          bb test:integration 2>&1 | tee integration-output.log
+          bb test:integration "${{ matrix.suite }}" 2>&1 | tee integration-output.log
           echo "::endgroup::"
 
       # Every *_test.clj under development/test: tests for tasks/*.clj,
       # build.clj and the dev harness. `poly test :all` skips the
       # development project, so this step is their only CI coverage.
       - name: Development tests
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.suite == 'remaining' }}
         run: |
           set -o pipefail
           echo "::group::Development tests"
@@ -286,7 +290,7 @@ jobs:
       # Only the pre-commit hook ran this, and bootstrap skips that hook for
       # outside contributors; #2212 fixed a break that showed only under bb.
       - name: Babashka compatibility
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.suite == 'remaining' }}
         run: |
           set -o pipefail
           echo "::group::Babashka compatibility"
@@ -295,11 +299,13 @@ jobs:
 
       # Keep provider boundary and durable reconciliation coverage explicit.
       - name: OPSV provider contracts and durable reconciliation
+        if: matrix.suite == 'remaining'
         run: |
           clojure -M:poly test brick:opsv-provider-github :dev
           clojure -M:test:dev -e "(require 'ai.miniforge.opsv-provider-test) (let [r (clojure.test/run-tests 'ai.miniforge.opsv-provider-test)] (System/exit (+ (:fail r) (:error r))))"
 
       - name: Restored workflow failure and DAG terminal checkpoints
+        if: matrix.suite == 'remaining'
         working-directory: projects/miniforge
         run: >-
           clojure -M:test -e "(require 'ai.miniforge.workflow.restored-failure-test
@@ -312,7 +318,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: test-logs-${{ github.sha }}
+          name: test-logs-${{ matrix.suite }}-${{ github.sha }}
           path: |
             test-output.log
             task-image-build.log
@@ -320,6 +326,19 @@ jobs:
             dev-test-output.log
             graalvm-output.log
           retention-days: 7
+
+  # Preserve the required Test check and all downstream dependencies.
+  # A skipped or cancelled matrix must not turn into a green check.
+  test:
+    name: Test
+    needs: [suites]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every test suite to pass
+        env:
+          RESULT: ${{ needs.suites.result }}
+        run: test "$RESULT" = success
 
   # The CLI runs on whatever Babashka the operator has. bb.edn declares the
   # oldest one it supports (:min-bb-version), and every other job runs the

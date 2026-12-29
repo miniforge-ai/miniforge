@@ -79,7 +79,7 @@
         :let [[k v] (str/split setting #"\n" 2)]]
     {:scope scope :k k :v v}))
 
-(defn- ^{:stratum 0} without-userinfo
+(defn ^{:stratum 0} without-userinfo
   "Config key `k` without the user and password that the address in one
    like credential.<url>.helper can hold."
   [k]
