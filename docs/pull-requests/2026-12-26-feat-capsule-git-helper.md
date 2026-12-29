@@ -188,7 +188,7 @@ version, so a helper running an older git is refused.
 
 ### Size
 
-The PR has 2138 reportable lines against main 67efd83b76, over the 600
+The PR has 2174 reportable lines against main 67efd83b76, over the 600
 budget. It had 963 before the second review, which added 267, 1230
 before the third, which added 353: 105 in source, 245 in tests and 3
 in the Dockerfile, 1583 before the fourth, which added 94: 33 in
@@ -203,13 +203,14 @@ helper names its network's options, added 5: 4 in source and 1 in
 tests. The seventh review added 186 to the 1756: 51 in source and 135
 in tests. The eighth review added 196 to the 1942: 86 in source, 63 of
 them in `network.clj`, which the PR had not changed before, and 110 in
+tests. The ninth review added 36 to the 2138: 9 in source and 27 in
 tests. Of the third review's test lines, 129 are in
 `oci_cli_test.clj` and `oci_cli_test_support.clj`, most of them a move:
 the two `with-acquisition-timeout` tests go up to stratum 0 and
 `cancel-once-started` to the support file, and each moved line counts
 once removed and once added.
 
-1. Source, 806: `git_helper.clj` 371, `image.clj` 145 (the catalog
+1. Source, 815: `git_helper.clj` 380, `image.clj` 145 (the catalog
    rename, the sidecar refusal and label, the build messages, and the
    build not started after an interrupt), `git_helper_settings.clj` 75,
    `network.clj` 63 (the create's and the facts read's timeouts; the
@@ -217,7 +218,7 @@ once removed and once added.
    `git_version.clj` 39, `container.clj` 37, `oci_cli.clj` 24,
    `executor.clj` 19, `images.clj` 18, `process.clj` 13 and
    `launch.clj` 2.
-2. Tests, 1275: `oci_cli_git_helper_test.clj` 664,
+2. Tests, 1302: `oci_cli_git_helper_test.clj` 691,
    `git_helper_image_integration_test.clj` 147, `oci_cli_test.clj` 124,
    `oci_cli_image_test.clj` 117, `git_helper_runtime_version_test.clj`
    55, `oci_cli_security_gate_test.clj` 53, `network_test.clj` 23, `gateway_sidecar_test.clj` 15,
@@ -230,7 +231,7 @@ The helper's launch and its image are one change: the integration test
 launches the built image through `launch!` and removes it through
 `remove!`, so neither is checked without the other.
 
-MINIFORGE_PR_BUDGET_OVERRIDE: the helper and its image are one change; 1275 of the 2138 lines are tests.
+MINIFORGE_PR_BUDGET_OVERRIDE: the helper and its image are one change; 1302 of the 2174 lines are tests.
 
 ### First review
 
