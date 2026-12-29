@@ -25,14 +25,22 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0 :private true} todo-marker
-  "The text the verdict tests' rule scans for. Their PR adds one line holding
-   it, so the rule finds one violation."
+  "The text the TODO rule scans for. `todo-pr-diff` adds one line holding it."
   "TODO")
 
 (def ^{:stratum 0 :private true} todo-rule-category
-  "The verdict tests' rule's Dewey category. The verdict does not read a
-   rule's category, so any category gives the same verdict."
+  "The TODO rule's Dewey category. The verdict does not read a rule's
+   category, so any category gives the same verdict."
   "800")
+
+(def ^{:stratum 0 :private true} todo-message
+  "The message of the TODO rule's warn and hard-halt enforcements."
+  "Found TODO")
+
+(def ^{:stratum 0 :private true} todo-pr-diff
+  "A PR that adds one line holding `todo-marker`, so the TODO rule finds one
+   violation."
+  "diff --git a/test.py b/test.py\n--- a/test.py\n+++ b/test.py\n@@ -1 +1,2 @@\n+# TODO: fix this\n")
 
 ;; ============================================================================
 ;; Diff parsing tests
@@ -69,44 +77,6 @@
     (is (nil? (diff/parse-pr-diff nil)))))
 
 ;; ============================================================================
-;; Read-only mode tests
-;; ============================================================================
-(deftest ^{:stratum 0} evaluate-external-pr-read-only-test
-  (testing "evaluation runs in read-only mode"
-    (let [pack (builders/create-pack "test" "Test" "desc" "author"
-                                     :rules [(builders/create-rule :no-todo "No TODOs" "desc"
-                                                                   :low "800"
-                                                                   (builders/content-scan-detection "TODO")
-                                                                   (builders/warn-enforcement "Found TODO"))])
-          result (external/evaluate-external-pr
-                  pack
-                  {:diff "diff --git a/test.py b/test.py\n--- a/test.py\n+++ b/test.py\n@@ -1 +1,2 @@\n+# TODO: fix this\n"})]
-      (is (map? result))
-      (is (contains? result :evaluation/passed?))
-      (is (contains? result :evaluation/violations))
-      (is (contains? result :evaluation/summary)))))
-
-;; ============================================================================
-;; Severity grouping tests
-;; ============================================================================
-(deftest ^{:stratum 0} evaluation-summary-test
-  (testing "summary groups by severity"
-    (let [pack (builders/create-pack "test" "Test" "desc" "author"
-                                     :rules [(builders/create-rule :no-todo "No TODOs" "desc"
-                                                                   :low "800"
-                                                                   (builders/content-scan-detection "TODO")
-                                                                   (builders/warn-enforcement "Found TODO"))])
-          result (external/evaluate-external-pr
-                  pack
-                  {:diff "diff --git a/test.py b/test.py\n--- a/test.py\n+++ b/test.py\n@@ -1 +1,2 @@\n+# TODO: fix\n"})]
-      (is (contains? (:evaluation/summary result) :critical))
-      (is (contains? (:evaluation/summary result) :high))
-      (is (contains? (:evaluation/summary result) :medium))
-      (is (contains? (:evaluation/summary result) :low))
-      (is (contains? (:evaluation/summary result) :info))
-      (is (contains? (:evaluation/summary result) :total)))))
-
-;; ============================================================================
 ;; Report structure tests
 ;; ============================================================================
 (deftest ^{:stratum 0} report-structure-test
@@ -128,25 +98,46 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} todo-pr-verdict
+(defn- ^{:stratum 1} todo-pr-evaluation
   [enforcement]
-  (let [rule (builders/create-rule :no-todo "No TODOs" "desc" :low todo-rule-category
-                                   (builders/content-scan-detection todo-marker)
-                                   enforcement)
-        pack (builders/create-pack "test" "Test" "desc" "author" :rules [rule])
-        pr-diff (str "diff --git a/test.py b/test.py\n--- a/test.py\n+++ b/test.py\n@@ -1 +1,2 @@\n+# "
-                     todo-marker ": fix this\n")]
-    (:evaluation/passed? (external/evaluate-external-pr pack {:diff pr-diff}))))
+  (let [detection (builders/content-scan-detection todo-marker)
+        rule (builders/create-rule :no-todo "No TODOs" "desc" :low todo-rule-category detection enforcement)
+        pack (builders/create-pack "test" "Test" "desc" "author" :rules [rule])]
+    (external/evaluate-external-pr pack {:diff todo-pr-diff})))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+;; ============================================================================
+;; Read-only mode tests
+;; ============================================================================
+(deftest ^{:stratum 2} evaluate-external-pr-read-only-test
+  (testing "evaluation runs in read-only mode"
+    (let [result (todo-pr-evaluation (builders/warn-enforcement todo-message))]
+      (is (map? result))
+      (is (contains? result :evaluation/passed?))
+      (is (contains? result :evaluation/violations))
+      (is (contains? result :evaluation/summary)))))
+
+;; ============================================================================
+;; Severity grouping tests
+;; ============================================================================
+(deftest ^{:stratum 2} evaluation-summary-test
+  (testing "summary groups by severity"
+    (let [summary (:evaluation/summary (todo-pr-evaluation (builders/warn-enforcement todo-message)))]
+      (is (contains? summary :critical))
+      (is (contains? summary :high))
+      (is (contains? summary :medium))
+      (is (contains? summary :low))
+      (is (contains? summary :info))
+      (is (contains? summary :total)))))
 
 ;; ============================================================================
 ;; Verdict tests
 ;; ============================================================================
 (deftest ^{:stratum 2} test-evaluation-verdict-follows-enforcement
   (testing "given a PR that breaks a require-approval rule → the evaluation fails"
-    (is (false? (todo-pr-verdict (builders/approval-enforcement "Needs approval" [:human])))))
+    (is (false? (:evaluation/passed? (todo-pr-evaluation (builders/approval-enforcement "Needs approval" [:human]))))))
   (testing "given a PR that breaks a hard-halt rule → the evaluation fails"
-    (is (false? (todo-pr-verdict (builders/halt-enforcement "Found TODO")))))
+    (is (false? (:evaluation/passed? (todo-pr-evaluation (builders/halt-enforcement todo-message))))))
   (testing "given a PR that breaks only a warn rule → the evaluation passes"
-    (is (true? (todo-pr-verdict (builders/warn-enforcement "Found TODO"))))))
+    (is (true? (:evaluation/passed? (todo-pr-evaluation (builders/warn-enforcement todo-message)))))))

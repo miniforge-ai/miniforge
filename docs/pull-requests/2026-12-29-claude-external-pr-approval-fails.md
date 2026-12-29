@@ -29,7 +29,7 @@ approval obligation instead of passing as a warning". The external PR evaluation
 |------|--------|
 | `components/policy-pack/src/ai/miniforge/policy_pack/external.clj` | `:evaluation/passed?` is `(every? :passed? results)` over the `check-artifact` results. |
 | `components/policy-pack/src/ai/miniforge/policy_pack/interface.clj` | The docstring callers read for `evaluate-external-pr` says what fails the evaluation. |
-| `components/policy-pack/test/ai/miniforge/policy_pack/external_test.clj` | New test: a PR that adds a TODO fails against a require-approval rule and a hard-halt rule, and passes against a warn rule. |
+| `components/policy-pack/test/ai/miniforge/policy_pack/external_test.clj` | New test: a PR that adds a TODO fails against a require-approval rule and a hard-halt rule, and passes against a warn rule. The read-only and summary tests built the same pack and diff; all three now share one helper and its constants. |
 
 - A PR with no artifacts still passes, as before.
 - Unknown-action violations and a scope that does not compile were already in `:blocking`, so their verdict is
