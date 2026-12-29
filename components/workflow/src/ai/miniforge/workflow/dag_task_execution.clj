@@ -27,6 +27,7 @@
    [ai.miniforge.phase.interface :as phase]
    [ai.miniforge.response.interface :as response]
    [ai.miniforge.workflow.dag-merge-anomaly :as merge-anomaly]
+   [ai.miniforge.workflow.dag-merge-capsule-anomaly :as capsule-anomaly]
    [ai.miniforge.workflow.dag-plan :as dag-plan]
    [ai.miniforge.workflow.dag-sub-workflow :as dag-sub-workflow]
    [ai.miniforge.workflow.messages :as messages]
@@ -236,7 +237,13 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} execute-single-task [task-def context]
+(defn ^{:stratum 2} execute-single-task
+  "The DAG result of TASK-DEF's run in CONTEXT. A governed task whose
+   capsule could not merge its parents fails with the multi-parent anomaly
+   under :merge/anomaly (`capsule-anomaly/acquisition-anomaly`), as a host
+   merge's failure does. There is no resolution loop: the task fails with
+   the conflicted paths."
+  [task-def context]
   (let [task-id (:task/id task-def)
         description (:task/description task-def "Implement task")]
     (try
@@ -251,6 +258,10 @@
                  (str "Task cancelled: " (or (ex-message ie) (.getName (class ie))))
                  {:task-id task-id}))
       (catch Exception e
-        (dag/err :task-execution-failed
-                 (str "Task failed: " (or (ex-message e) (.getName (class e))))
-                 {:task-id task-id})))))
+        (if-let [anomaly (capsule-anomaly/acquisition-anomaly task-id (ex-data e))]
+          (dag/err :task-execution-failed (:anomaly/message anomaly)
+                   ;; The merge's message names branches and paths, no rate limit.
+                   {:task-id task-id :merge/anomaly anomaly :rate-limited? false})
+          (dag/err :task-execution-failed
+                   (str "Task failed: " (or (ex-message e) (.getName (class e))))
+                   {:task-id task-id}))))))
