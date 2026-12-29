@@ -35,6 +35,10 @@ DAG's multi-parent anomaly for that error. A local run's task merges on the host
    3. A dependency with no branch or commit recorded gives `:dag/merge-anomaly`, so the task fails before anything is
       acquired: `:anomalies/dag-multi-parent-branch-unresolvable` with `:merge/reason :not-pushed` and the new
       message `:dag.merge/parent-not-pushed`.
+   4. A stopped run gives `:anomalies/dag-merge-stopped` before anything is acquired, as the host merge's stop check
+      does.
+   5. A `:task/merge-strategy` other than `:git-merge` gives `:anomalies/dag-multi-parent-strategy-unsupported`, with
+      `:merge/supported #{:git-merge}`, before anything is acquired.
 3. `runner-preparation/acquire-environment` and `runner-environment/acquire-execution-environment!` pass
    `:workspace/merge-parents` into the capsule's environment config.
 4. New `dag-merge-capsule-anomaly` namespace: `acquisition-anomaly` maps the error code of an acquisition failure to
@@ -43,12 +47,15 @@ DAG's multi-parent anomaly for that error. A local run's task merges on the host
    `:merge/reason :stale` or `:unresolvable`. Kubernetes' `:merge-parents-unsupported` maps to strategy-unsupported.
 5. `dag-task-execution/execute-single-task` fails a task whose acquisition failed with such an error with that anomaly
    under `:merge/anomaly`, as a host merge failure does, and marks it as no rate limit. Other failures are unchanged.
+   `run-mini-workflow` marks a task failed by `:dag/merge-anomaly` before its sub-workflow as no rate limit too.
 6. `I-DAG-MULTI-PARENT-MERGE` gains §7.2.1 on governed runs.
 
 ## Behaviour difference from a local run
 
-A governed task whose parents conflict fails with the conflicted paths. No resolution loop runs: the host loop edits a
-host worktree, which a governed run does not use for the task's work.
+1. A governed task whose parents conflict fails with the conflicted paths. No resolution loop runs: the host loop edits
+   a host worktree, which a governed run does not use for the task's work.
+2. The capsule merges with ort or octopus only, so a governed task that asks for `:sequential-merge` is refused as
+   strategy-unsupported; a local run's task still gets the sequential merge.
 
 ## Limits
 
@@ -56,6 +63,10 @@ host worktree, which a governed run does not use for the task's work.
    finished in an earlier attempt fails with `:merge/reason :not-pushed` and names that parent.
 2. Kubernetes capsules refuse merge parents, so a governed multi-parent task there fails as strategy-unsupported.
 3. The DAG's combined output after its last tasks still uses the host merge. A later PR handles it for governed runs.
+
+## Follow-up
+
+1. A sequential merge in the capsule, for governed tasks that ask for `:sequential-merge`.
 
 ## Testing
 
@@ -73,17 +84,21 @@ host worktree, which a governed run does not use for the task's work.
    8. A capsule conflict thrown by `environment-records/build` fails the task with the conflict anomaly, its message
       and its paths.
    9. The registry records the commit a task last pushed.
+   10. A stopped run's governed task gets the merge-stopped anomaly and no parents.
+   11. A governed task asking for `:sequential-merge`, or an unknown strategy, is refused naming `:git-merge`.
+   12. A governed task whose unpushed parent's id reads like a rate limit fails with the not-pushed anomaly, as no rate
+       limit, and its sub-workflow does not run.
 2. Project row `dag-governed-parents-integration-test`, with real git: governed tasks `:a` and `:b` push their branches
    to a remote; task `:c` gets both parents at the commits on the remote, and the host repository has no merge ref.
 3. The four namespaces above plus `dag-orchestrator-test`, `dag-task-environment-test` and
-   `merge-parent-branches-integration-test`: 81 tests, 302 assertions, 0 failures.
-4. 19 mutants, one per changed behaviour, each killed by a new row.
+   `merge-parent-branches-integration-test`: 84 tests, 314 assertions, 0 failures.
+4. 23 mutants, one per changed behaviour, each killed by a new row.
 5. Warm timings, best of three: each component row under 3 ms; the project row 962 ms, so it is under
    `projects/miniforge/test`.
 
 ## Size
 
-417 reportable lines in four commits, measured against #3687, under the 600-line budget.
+461 reportable lines in five commits and a merge of #3687, measured against #3687, under the 600-line budget.
 
 ## Related Issues/PRs
 

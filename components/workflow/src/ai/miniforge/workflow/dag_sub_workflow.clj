@@ -86,17 +86,30 @@
    with `:branch`, the first parent's, and, when more than one parent is
    left once parents at the same commit are collapsed, `:merge-parents`,
    each parent's branch and the commit its task pushed, in dep order.
-   `parent-not-pushed-anomaly` for the first dep the run's branch registry
-   holds no branch and commit for, so nothing is acquired."
+   Nothing is acquired when the run is stopped (`merge-stopped-anomaly`),
+   when the task asks for a merge strategy other than the capsule's
+   `:git-merge` (`strategy-unsupported-anomaly`), or when the run's branch
+   registry holds no branch and commit for a dep
+   (`parent-not-pushed-anomaly`, for the first such dep)."
   [context task-def]
   (let [registry (or (some-> (get context :dag/branch-registry) deref) (dag/create-branch-registry))
         deps (vec (:task/deps task-def))
+        strategy (get task-def :task/merge-strategy :git-merge)
         unpushed (some (fn [dep]
                          (let [{:keys [branch commit-sha]} (dag/lookup-branch registry dep)]
                            (when-not (and branch commit-sha) dep)))
                        deps)]
-    (if unpushed
+    (cond
+      (stop-signal/stopped? (:control-state context))
+      (merge-anomaly/merge-stopped-anomaly (:task/id task-def))
+
+      (not= :git-merge strategy)
+      (assoc (merge-anomaly/strategy-unsupported-anomaly (:task/id task-def) strategy) :merge/supported #{:git-merge})
+
+      unpushed
       (capsule-anomaly/parent-not-pushed-anomaly (:task/id task-def) unpushed)
+
+      :else
       (let [parents (->> (dag/resolve-multi-parent-base registry deps)
                          :merge/parents
                          dag/collapse-duplicate-tips
