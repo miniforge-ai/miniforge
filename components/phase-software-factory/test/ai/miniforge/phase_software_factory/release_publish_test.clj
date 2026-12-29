@@ -101,6 +101,22 @@
     (testing "no PR asked for: the push alone completes"
       (is (= :completed (get-in (publish false no-pr) [:output :release/status]))))))
 
+(deftest ^{:stratum 0} test-a-failed-publish-keeps-the-pr-it-opened
+  (testing "given a publish that fails after the PR opened, its metrics naming the PR → the phase failure's data
+            carries the PR's number and URL"
+    (let [failed {:success? false :artifacts []
+                  :errors   [{:type :origin-group :message "refused"}]
+                  :metrics  {:pr-number 7 :pr-url "https://github.com/o/r/pull/7"}}
+          result (with-redefs [release-executor/publish-release (constantly failed)]
+                   (get-in (release-publish/publish-when-allowed
+                            {:phase {:result {:status :success :output {:release/prepared {}}}}
+                             :execution/id "run"
+                             :execution/opts {:github-token "t" :create-pr? true}
+                             :worktree-path "/wt"})
+                           [:phase :result]))]
+      (is (= [7 "https://github.com/o/r/pull/7"]
+             [(get-in result [:error :data :metrics :pr-number]) (get-in result [:error :data :metrics :pr-url])])))))
+
 (deftest ^{:stratum 0} test-a-release-hands-the-executor-a-string-token-or-its-refusal
   (let [published (atom [])
         with-pr   {:success? true :artifacts [{:artifact/content {:pr-url "https://example.com/pr/1"}}]

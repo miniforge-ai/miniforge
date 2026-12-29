@@ -26,8 +26,8 @@ as argv vectors, not through `sh -c`.
 
 The PR doc step's force push (`step-generate-pr-doc`) goes through `sandbox/force-push!`. A release whose push,
 ls-remote or PR doc force push is refused fails with the refusal as its failure type; a failure after the PR opened
-carries the PR's number and URL. The reads of origin's push target run without the token's env and without the
-executor's git credentials.
+carries the PR's number and URL in its metrics. The reads of origin's push target run without the token's env and
+without the executor's git credentials.
 
 ## Changes
 
@@ -39,8 +39,9 @@ executor's git credentials.
    `sandbox/remote-branch-sha!`: the check before the URL comparison, with the reader the comparison uses.
 3. `core/step-push`: a refused push or ls-remote fails the release with its `:refusal` as the type.
    `core/step-generate-pr-doc`: the force push calls `sandbox/force-push!` with the release's branch, and a refused
-   force push, on the host or in the sandbox, fails the release with its type; other doc push failures stay
-   best-effort. `core/pipeline->result`: a failure carries `:pr-number` and `:pr-url` when the PR opened.
+   force push, on the host or in the sandbox, fails the release with its type; other doc push failures stay best-effort.
+   `core/pipeline->result`: a failure carries `:pr-number` and `:pr-url` in `:metrics` when the PR opened, as a success
+   does.
 4. `core`: `step-write-pr-doc` and `render-pr-doc`, which no step calls, are removed with their tests.
 5. `push-auth`'s namespace docstring covers the sandbox.
 
@@ -57,10 +58,12 @@ executor's git credentials.
    pushes move origin's branch, and nothing else, while `remote.pushDefault`, `branch.<b>.pushRemote` and
    `remote.origin.push` name another remote or ref.
 4. `core-pipeline-test`: a refused PR doc force push, on the host and in the sandbox, fails the release with the
-   refusal's type and the PR's number and URL; a doc push that fails otherwise leaves the release going.
+   refusal's type and the PR's number and URL in its metrics; a doc push that fails otherwise leaves the release going.
    `sandbox-test`, `core-sandbox-test`, `core-pipeline-test` and `fake-remote`: the push's full refspec and argv form,
    the PR doc's force push through `sandbox/force-push!`, and stubs that answer the reads.
-5. Mutants, each caught: each of the three sandbox checks removed; the retry not checked again; the push or the force
+5. `release-publish-test`: a publish that fails after the PR opened keeps the PR's number and URL in the phase failure's
+   data.
+6. Mutants, each caught: each of the three sandbox checks removed; the retry not checked again; the push or the force
    push without the full refspec; the PR doc's force push not going through `sandbox/force-push!`; a reader not shared
    within one check; the reads keeping the token's env; the reads keeping `:git-credentials?`; a refusal reported as
    `:push-failed`; a refused PR doc push left best-effort; a failure dropping the PR's number and URL.

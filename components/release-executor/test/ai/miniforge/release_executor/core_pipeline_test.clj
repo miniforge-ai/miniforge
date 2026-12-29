@@ -524,7 +524,7 @@
         (is (nil? (:pr-doc-path state)))
         (when expected
           (is (not (:success? result)))
-          (is (= [7 "https://github.com/o/r/pull/7"] [(:pr-number result) (:pr-url result)])))))))
+          (is (= [7 "https://github.com/o/r/pull/7"] [(get-in result [:metrics :pr-number]) (get-in result [:metrics :pr-url])])))))))
 
 ;; ============================================================================
 ;; format-files-changed

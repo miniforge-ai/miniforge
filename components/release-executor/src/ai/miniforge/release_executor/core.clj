@@ -304,7 +304,7 @@
    step-generate-metadata) ride the result on success AND failure — a
    failed release whose releaser answered pegs still made observations
    the consultation record needs. A failure after the PR opened carries
-   its :pr-number and :pr-url."
+   its :pr-number and :pr-url in :metrics, as a success does."
   [state]
   (let [{:keys [logger failure release-artifact write-metrics
                 branch commit-sha pr-number pr-url
@@ -315,11 +315,11 @@
             (some? codex-answers) (assoc :codex-answers codex-answers)
             (some? codex-answer-log) (assoc :codex-answer-log codex-answer-log)))]
     (if failure
-      (cond-> (attach-answer-channel
-               (result/phase-failure (:type failure) (:message failure)
-                                     {:hint    (:hint failure)
-                                      :metrics (or write-metrics {})}))
-        pr-url (assoc :pr-number pr-number :pr-url pr-url))
+      (attach-answer-channel
+       (result/phase-failure (:type failure) (:message failure)
+                             {:hint    (:hint failure)
+                              :metrics (cond-> (or write-metrics {})
+                                         pr-url (assoc :pr-number pr-number :pr-url pr-url))}))
       (do
         (when logger
           (log/info logger :release-executor :phase-completed
