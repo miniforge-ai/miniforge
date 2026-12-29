@@ -69,8 +69,8 @@ Test-only. Nothing needs setting.
 
 ## Related Issues/PRs
 
-1. Stacked on #3647, which fixes `idf` and adds `corpus`, and which targets main now that #3645 has merged. This PR
-   retargets main when #3647 merges.
+1. #3647, merged as 215b2c97b7, fixes `idf` and adds `corpus`. This PR was stacked on it and now targets main,
+   which is merged into this branch.
 
 ## Checklist
 
