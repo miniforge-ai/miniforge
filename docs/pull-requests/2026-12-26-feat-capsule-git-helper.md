@@ -160,6 +160,7 @@ version, so a helper running an older git is refused.
 | `executor_image_type_test.clj` (new) | A sidecar's image is refused as a task's `:image-type`. |
 | `images_test.clj`, `dockerfile_pins_test.clj`, `dockerfile_home_test.clj`, `oci_cli_image_test.clj`, `oci_cli_security_gate_test.clj` | The `:git-helper` entry, its Dockerfile, and the two catalogs; a sidecar's image refused as a task's; the unknown key's message. |
 | `network_test.clj` | The create's and the facts read's timeouts. |
+| `gateway_sidecar_test.clj` | A gateway network create its bound stops is `:timeout`, and the network is removed. |
 | `oci_cli_test.clj` | `remove-attempt-containers` with a label; `run-runtime-timed`'s timeout marker; `image-identity`'s digest; `cancel-once-started` moves to `oci_cli_test_support.clj`, which the helper's preparation test uses too. |
 | `session_mount_test.clj` | Stubs `resolve-image!`. |
 
@@ -187,7 +188,7 @@ version, so a helper running an older git is refused.
 
 ### Size
 
-The PR has 2123 reportable lines against main 67efd83b76, over the 600
+The PR has 2138 reportable lines against main 67efd83b76, over the 600
 budget. It had 963 before the second review, which added 267, 1230
 before the third, which added 353: 105 in source, 245 in tests and 3
 in the Dockerfile, 1583 before the fourth, which added 94: 33 in
@@ -200,8 +201,8 @@ merge of main 30189e0da5, which took 14 away: main's own change to
 source and 36 in tests. The merge of main d60b2983fd, after which the
 helper names its network's options, added 5: 4 in source and 1 in
 tests. The seventh review added 186 to the 1756: 51 in source and 135
-in tests. The eighth review added 181 to the 1942: 86 in source, 63 of
-them in `network.clj`, which the PR had not changed before, and 95 in
+in tests. The eighth review added 196 to the 1942: 86 in source, 63 of
+them in `network.clj`, which the PR had not changed before, and 110 in
 tests. Of the third review's test lines, 129 are in
 `oci_cli_test.clj` and `oci_cli_test_support.clj`, most of them a move:
 the two `with-acquisition-timeout` tests go up to stratum 0 and
@@ -216,10 +217,10 @@ once removed and once added.
    `git_version.clj` 39, `container.clj` 37, `oci_cli.clj` 24,
    `executor.clj` 19, `images.clj` 18, `process.clj` 13 and
    `launch.clj` 2.
-2. Tests, 1260: `oci_cli_git_helper_test.clj` 664,
+2. Tests, 1275: `oci_cli_git_helper_test.clj` 664,
    `git_helper_image_integration_test.clj` 147, `oci_cli_test.clj` 124,
    `oci_cli_image_test.clj` 117, `git_helper_runtime_version_test.clj`
-   55, `oci_cli_security_gate_test.clj` 53, `network_test.clj` 23,
+   55, `oci_cli_security_gate_test.clj` 53, `network_test.clj` 23, `gateway_sidecar_test.clj` 15,
    `executor_image_type_test.clj` 36, `oci_cli_test_support.clj` 20,
    `images_test.clj` 13, `dockerfile_pins_test.clj` 4,
    `dockerfile_home_test.clj` 2 and `session_mount_test.clj` 2.
@@ -229,7 +230,7 @@ The helper's launch and its image are one change: the integration test
 launches the built image through `launch!` and removes it through
 `remove!`, so neither is checked without the other.
 
-MINIFORGE_PR_BUDGET_OVERRIDE: the helper and its image are one change; 1260 of the 2123 lines are tests.
+MINIFORGE_PR_BUDGET_OVERRIDE: the helper and its image are one change; 1275 of the 2138 lines are tests.
 
 ### First review
 
@@ -430,7 +431,10 @@ the keys the helper passes.
    whichever is less. `network/create-network!` takes the timeout as an
    optional argument; without it, as the model gateway calls it, the
    wait is the release default, as before. A create its bound stops is
-   `:timeout`.
+   `:timeout`. Behavior change for the model gateway: a network create
+   its 120 s bound stops now fails the gateway's start as `:timeout`,
+   not `:egress/network-create-failed`; the start removes what it made
+   either way, and nothing on that path reads the code.
 3. Thread 5084333472: `start!` checks for a pending interrupt after the
    network is created and before the run, and starts no container while
    one is pending.
@@ -569,13 +573,15 @@ Run with a temporary `MINIFORGE_HOME` and a CI-like git config
 
 ### Results
 
-On 2a4eb61686, with the eighth review's fixes; the commit after it
+On ef38252727, with the eighth review's fixes; the commit after it
 changes only this doc:
 
 1. Items 1 to 5, the two gateway namespaces, main's network, sidecar,
    dir-trust, topology and gate namespaces and their two integration
-   tests, and `worktree-test`: 404 tests over 26 namespaces, 2400
-   assertions, 0 failures, 0 errors. `oci-cli-git-helper-test` has 31,
+   tests, and `worktree-test`, on 2a4eb61686: 404 tests over 26
+   namespaces, 2400 assertions, 0 failures, 0 errors. On ef38252727,
+   `oci-cli.gateway-sidecar-test` and `oci-cli.network-test`: 38 tests,
+   340 assertions, 0 failures. `oci-cli-git-helper-test` has 31,
    `oci-cli.network-test` 10, `oci-cli-security-gate-test` 39,
    `oci-cli-test` 81 and `oci-cli-image-test` 25.
 2. Item 5 ran on Podman 5.8.3 against the same image, with the runtime
@@ -583,8 +589,10 @@ changes only this doc:
    git 2.56.1 printed `hasDotgit` and `missingEmail` for the two
    malformed bundles. `git-helper-runtime-version-test` took 1.1 s.
 3. The new and changed unit tests take 0.9 ms or less, warm best of
-   three; the stalled ENV inspect row returns before its stub's 2 s.
-4. Nine mutants, each caught and restored: the ENV read before the
+   three, but the gateway's failed-start test, 88 ms with its new row;
+   the stalled ENV inspect row returns before its stub's 2 s.
+4. Ten mutants, each caught and restored: a timed-out create left
+   unmarked fails the gateway's row, 2 failures; the ENV read before the
    sidecar refusal, 2 failures; no deadline check before the create, 1;
    the create's wait not capped, 3; a create its bound stopped not
    marked :timeout, 2; no interrupt check before the run, 1; the
