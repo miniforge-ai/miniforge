@@ -724,6 +724,29 @@
              (keep #(get-in (::acq/outcome (ex-data %)) [:error :code]) (throwables/suppressed-tree e)))))
     (some-> (staged-dir rt) delete)))
 
+(deftest ^{:stratum 2} test-a-staging-throw-whose-delete-throws-keeps-the-directorys-record
+  (let [delete   session-files/delete-tree!
+        gateways (atom {})
+        e        (with-redefs [sidecar/fill-program!       (fn [& _] (throw (java.io.IOException. "FAKE write")))
+                               session-files/delete-tree! (fn [_] (throw (java.io.IOException. "FAKE disk")))]
+                   (with-runtime (fake-runtime {})
+                     #(try+ (gateway-acquire/start! podman gateways (launch) 1000) nil
+                            (catch Object _ (:throwable &throw-context)))))
+        kept     (get @gateways capsule)]
+    (testing "given a program file's write that throws and a delete that throws → the write's throw, the directory's record kept"
+      (is (= "FAKE write" (ex-message e)))
+      (is (= attempt (:attempt kept)))
+      (is (str/includes? (str (:program-dir kept)) (sidecar/program-dir-prefix attempt)) "the record a release can retry")
+      (is (some-> (:program-dir kept) io/file .isDirectory)))
+    (testing "given that record → its release lists no container and deletes the directory"
+      (let [rt       (fake-runtime {})
+            released (with-runtime rt #(sidecar/release! podman kept))]
+        (is (:ok? released) (pr-str released))
+        (is (= [] @(:calls rt)))
+        (is (not (some-> (:program-dir kept) io/file .exists)))))
+    (when-let [dir (:program-dir kept)]
+      (when (.exists (io/file dir)) (delete dir)))))
+
 (deftest ^{:stratum 2} test-a-directory-that-cannot-be-removed-is-a-release-failure-not-a-throw
   (let [rt     (fake-runtime {})
         failed (fake-runtime {:fail #{:run}})

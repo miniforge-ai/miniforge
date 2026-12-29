@@ -174,6 +174,16 @@
         (assoc-in [:error :data :release-record] record)
         (update-in [:error :message] str " " (get-in released [:error :message])))))
 
+(defn ^{:stratum 0} carrying-record
+  "(f), a removal, whose throw is rethrown carrying `record` (no secret in
+   it) under `:release-record` on a suppressed ex-info
+   (`suppress-where-rethrown!`), so the caller can release it again."
+  [record f]
+  (try+ (f)
+        (catch Object _
+          (suppress-where-rethrown! (:throwable &throw-context) (ex-info "release record" {:release-record record}))
+          (throw+))))
+
 (defn ^{:stratum 0} remove-program-dir!
   "Deletes the program directory `dir`: ok, else
    `:egress/gateway-release-failed` with what failed, returned and not
@@ -244,7 +254,9 @@
    is the same refusal; a delete that fails (`remove-program-dir!`) is
    under its `:cleanup`, and the attempt and directory under its
    `:release-record` (`with-cleanup`). A throw while it is checked or
-   filled removes it and propagates (`cleanup/after-failure!`). The
+   filled removes it and propagates (`cleanup/after-failure!`); a delete
+   that throws carries the attempt and directory under `:release-record`
+   on its own throw (`carrying-record`). The
    directory's name starts with `program-dir-prefix` of `attempt`."
   [files config attempt]
   (if-let [missing (first (remove io/resource files))]
@@ -263,7 +275,8 @@
                   (remove-program-dir! (str made))
                   {:attempt attempt :program-dir (str made)})))
             (catch Object _
-              (cleanup/after-failure! (:throwable &throw-context) remove!))))))))
+              (cleanup/after-failure! (:throwable &throw-context)
+                                      #(carrying-record {:attempt attempt :program-dir (str made)} remove!)))))))))
 
 (defn ^{:stratum 1} run-step
   "Runs runtime `args` for step `message-key` of the sidecar's start: ok,
@@ -331,7 +344,8 @@
    together, stops it, reads the gateway's evidence lines from it and
    removes it, by id (§5.8.9), then removes each network that carries the
    label, then the program directory when its name records the same
-   attempt. Another acquisition's
+   attempt. A record with no sidecar, a program directory's alone, lists
+   no container. Another acquisition's
    resources stay, and its evidence is not read. Every step runs even when
    one before it fails, a failed read of the evidence included. It runs
    out of reach of an interrupt (`without-interrupt`): an interrupted
@@ -347,7 +361,7 @@
   [descriptor {:keys [attempt sidecar networks program-dir drain-ms]}]
   (without-interrupt
    (fn []
-     (let [owned    (owned-sidecars descriptor sidecar attempt)
+     (let [owned    (if sidecar (owned-sidecars descriptor sidecar attempt) {:ids []})
            evidence (read-evidence descriptor (first (:ids owned)) drain-ms)
            removed  (and owned
                          (every? #(zero? (:exit (run-runtime-timed default-release-timeout-ms descriptor "rm" "-f" %)))
@@ -405,11 +419,7 @@
                  :capsule-attach (:capsule-attach topology)}
         ;; A release that throws carries the record, as a failed one does
         ;; (`with-cleanup`), so the caller can release it again.
-        release-keeping-record! #(try+ (release! descriptor record)
-                                       (catch Object _
-                                         (suppress-where-rethrown! (:throwable &throw-context)
-                                                                   (ex-info "release record" {:release-record record}))
-                                         (throw+)))]
+        release-keeping-record! (fn [] (carrying-record record #(release! descriptor record)))]
     (cond
       (not (result/ok? image))  image
       (not (result/ok? staged)) staged
