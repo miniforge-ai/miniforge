@@ -16,12 +16,24 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.repo-index.search-lex-test
-  (:require [clojure.test :refer [deftest is testing]]
+  (:require [clojure.java.io :as io]
+            [clojure.test :refer [deftest is testing]]
             [ai.miniforge.repo-index.interface :as repo-index]
             [ai.miniforge.repo-index.schema :as schema]
             [malli.core :as m]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} corpus
+  "A search index over FILES, {path text}, written to a temporary
+   directory that is deleted once the index holds their text."
+  [files]
+  (let [dir (.toFile (java.nio.file.Files/createTempDirectory
+                      "search-lex-test" (make-array java.nio.file.attribute.FileAttribute 0)))]
+    (try
+      (doseq [[path text] files] (spit (io/file dir path) text))
+      (repo-index/build-search-index {:repo-root (str dir) :files (mapv #(hash-map :path %) (keys files))})
+      (finally (run! io/delete-file (reverse (file-seq dir)))))))
 
 (deftest ^{:stratum 0} build-search-index-test
   (testing "builds a search index from a repo index"
@@ -102,3 +114,11 @@
           results (repo-index/search-lex si "interface namespace")]
       (when (> (count results) 1)
         (is (apply >= (map :score results)))))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-a-term-in-every-file-ranks-the-file-with-more-of-it-first
+  (testing "given x in both files, twice in one → that file first, with the higher score"
+    (let [hits (repo-index/search-lex (corpus {"one.txt" "x y" "two.txt" "x x"}) "x")]
+      (is (= ["two.txt" "one.txt"] (mapv :path hits)))
+      (is (apply > (map :score hits))))))
