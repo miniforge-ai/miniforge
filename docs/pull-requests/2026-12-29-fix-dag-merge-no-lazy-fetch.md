@@ -9,8 +9,8 @@
 ## Overview
 
 Every git step of a multi-parent merge, of the combined output's landing and of the plan's brick probe now runs with
-`GIT_NO_LAZY_FETCH=1`, and so do the one-task probes. In a partial clone, a step that needs an object the clone lacks
-fails instead of fetching it.
+git's global `--no-lazy-fetch` option, and so do the one-task probes. In a partial clone, a step that needs an object
+the clone lacks fails instead of fetching it.
 
 ## Motivation
 
@@ -19,9 +19,17 @@ fails instead of fetching it.
 
 ## Changes in Detail
 
-1. `dag-merge-git/no-lazy-fetch-env` holds `GIT_NO_LAZY_FETCH=1`. `run-git`, which runs every merge, landing and
-   brick-probe step, starts git with it over `release/local-git-env`.
-2. `dag-one-task/git-output` adds it to the probes' `:extra-env`, beside `GIT_OPTIONAL_LOCKS=0`.
+1. `dag-merge-git/no-lazy-fetch-args` holds `--no-lazy-fetch`. `run-git`, which runs every merge, landing and
+   brick-probe step, passes it among git's global options. Git then sets `GIT_NO_LAZY_FETCH` for the git processes it
+   starts too, such as the checkout `worktree add` runs.
+2. `dag-one-task/git-output` passes it in the probes' git argv.
+3. A git older than 2.45 does not know the option and exits 129. `dag-merge-git/git-too-old` turns that into
+   `:dag.merge/git-too-old`, which names the git the steps need. A merge then fails with
+   `:dag.merge/merge-failed-worktree` (git's text under `:git/stderr`), and a landing with
+   `:dag/combined-landing-failed`, whose message carries it. A probe that git refuses answers nil, so the run keeps
+   its own checks on the combined tree.
+4. `mf doctor`'s optional `Git --no-lazy-fetch` check already reports such a git. Its hint now names the DAG merge
+   and landing steps beside the PR fix and rebase pushes, which already need git 2.45 (`release/push-commit!`).
 
 ## What a partial clone's run reports
 
@@ -39,18 +47,27 @@ fails instead of fetching it.
 
 1. Project rows in `dag-merge-partial-clone-integration-test`, with real git: a partial clone of a local repository.
    Each row first shows the object is missing, then runs the step, then shows it is still missing, so nothing was
-   fetched through any transport. A merge worktree whose files are missing (758 ms), a merge that needs the second
-   parent's file (1112 ms), a landing that needs a new file (759 ms), and the brick probe in a clone without trees
-   (534 ms). They start git processes, so they are under `projects/miniforge/test`.
-2. `dag-merge-git-test` and `dag-one-task-test`: the merge step's git and each probe start with the variable.
+   fetched through any transport. A merge worktree whose files are missing (810 ms), a merge that needs the second
+   parent's file (1149 ms), a landing that needs a new file (764 ms), and the brick probe in a clone without trees
+   (582 ms). They start git processes, so they are under `projects/miniforge/test`. On a git older than 2.45 they
+   return without asserting. The first row also shows the option reaching a git process that git starts: `worktree
+   add` runs its checkout as a separate `git reset --hard`, and the blob stays missing.
+2. `dag-merge-git-test` and `dag-one-task-test`: the merge step's git, bounded or not, and each probe carry
+   `--no-lazy-fetch` before the step; a git that refuses the option gives `:dag.merge/git-too-old`, and any other
+   failure keeps git's own text.
 3. Those namespaces with `dag-combined-output-integration-test`, `merge-parent-branches-integration-test`, the config
-   programs and hooks integration tests and `dag-plan-bricks-test`: 85 tests, 362 assertions, 0 failures.
-4. Two mutants, each killed: `run-git` without the variable (by the four project rows and the env row), and the probes
-   without it (by the probe env row).
+   programs and hooks integration tests and `dag-plan-bricks-test`: 87 tests, 367 assertions, 0 failures.
+4. Three mutants, each killed: `run-git` without the option (by the four project rows and the argv rows), the probes
+   without it (by the probe argv row), and `git-too-old` passing git's text through (by its row).
+
+## Limits
+
+1. On a git older than 2.45 every DAG merge and landing step fails with `:dag.merge/git-too-old`, as the PR fix and
+   rebase pushes already do; `mf doctor` reports such a git.
 
 ## Size
 
-132 reportable lines in two commits, under the 600-line budget.
+177 reportable lines in three commits, under the 600-line budget.
 
 ## Checklist
 

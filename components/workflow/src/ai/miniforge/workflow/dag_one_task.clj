@@ -121,15 +121,16 @@
    GIT_WORK_TREE, and a git that inherits them reads the hook's repository
    instead. GIT_OPTIONAL_LOCKS=0 keeps `status` from writing the refreshed
    index, which would run a post-index-change hook, and no probe fetches a
-   missing object (`merge-git/no-lazy-fetch-env`)."
+   missing object (`merge-git/no-lazy-fetch-args`): a git older than 2.45
+   refuses the option, and the probe's answer is nil."
   [worktree args]
   (when-let [timeout-ms (probe-timeout-ms)]
     (try+
       (let [{:keys [exit out]}
             (release-executor/run-bounded (into ["git" "-C" (str worktree)]
-                                                (concat pr-lifecycle/hooks-disabled-git-args args))
+                                                (concat pr-lifecycle/hooks-disabled-git-args merge-git/no-lazy-fetch-args args))
                                           {:env        (release-executor/local-git-env)
-                                           :extra-env  (merge {"GIT_OPTIONAL_LOCKS" "0"} merge-git/no-lazy-fetch-env)
+                                           :extra-env  {"GIT_OPTIONAL_LOCKS" "0"}
                                            :timeout-ms timeout-ms})]
         ;; run-bounded sets the thread's flag for an interrupt, and an
         ;; interrupt during its cleanup after the deadline sets it on the

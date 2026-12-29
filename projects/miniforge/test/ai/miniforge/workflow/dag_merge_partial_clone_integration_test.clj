@@ -20,7 +20,9 @@
    partial clone: no step fetches an object the clone lacks, and a step
    that needs one fails. Each row checks the object is still missing
    afterwards, so nothing was fetched through any transport. Real git in
-   temp repositories."
+   temp repositories. On a git older than 2.45, which knows neither
+   --no-lazy-fetch nor GIT_NO_LAZY_FETCH, every row returns without
+   asserting (`with-partial-clone`)."
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.workflow.dag-combined-output :as combined-output]
@@ -34,6 +36,11 @@
    [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} ^:private lazy-fetch-off?
+  "Whether this host's git knows --no-lazy-fetch (git 2.45 or later), the
+   check `mf doctor` makes."
+  (delay (zero? (:exit (shell/sh "git" "--no-lazy-fetch" "version")))))
 
 (defn ^{:stratum 0} present?
   "Whether the clone at REPO holds the object REV names, without fetching it."
@@ -72,25 +79,28 @@
 
 (defn ^{:stratum 1} with-partial-clone
   "Call F with the path of a clone of `origin!` made with FILTER, no
-   checkout, and local branches task-a and task-b, and delete both after."
+   checkout, and local branches task-a and task-b, and delete both after.
+   On a git older than 2.45 (`lazy-fetch-off?`) nothing runs: `present?`
+   would itself fetch the object it checks."
   [filter f]
-  (let [root   (str (fs/create-temp-dir {:prefix "dag-merge-partial-"}))
-        origin (str (fs/file root "origin"))
-        clone  (str (fs/file root "clone"))]
-    (try
-      (fs/create-dirs origin)
-      (origin! origin)
-      (run-git! root "clone" "-q" "--no-checkout" (str "--filter=" filter) (str "file://" origin) clone)
-      (doseq [[k v] {"user.email" "test@miniforge.ai" "user.name" "miniforge-test" "commit.gpgsign" "false"}]
-        (run-git! clone "config" k v))
-      (run-git! clone "branch" "task-a" "origin/task-a")
-      (run-git! clone "branch" "task-b" "origin/task-b")
-      (f clone)
-      (finally (fs/delete-tree root)))))
+  (when @lazy-fetch-off?
+    (let [root   (str (fs/create-temp-dir {:prefix "dag-merge-partial-"}))
+          origin (str (fs/file root "origin"))
+          clone  (str (fs/file root "clone"))]
+      (try
+        (fs/create-dirs origin)
+        (origin! origin)
+        (run-git! root "clone" "-q" "--no-checkout" (str "--filter=" filter) (str "file://" origin) clone)
+        (doseq [[k v] {"user.email" "test@miniforge.ai" "user.name" "miniforge-test" "commit.gpgsign" "false"}]
+          (run-git! clone "config" k v))
+        (run-git! clone "branch" "task-a" "origin/task-a")
+        (run-git! clone "branch" "task-b" "origin/task-b")
+        (f clone)
+        (finally (fs/delete-tree root))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(deftest ^{:stratum 2} test-a-merge-worktree-whose-files-are-missing-is-not-made
+(deftest ^{:stratum 2 :doc "Asserts nothing on a git older than 2.45 (`with-partial-clone`)."} test-a-merge-worktree-whose-files-are-missing-is-not-made
   (testing "given a blob-less clone holding none of the first parent's files → the merge worktree is not made, and they stay missing"
     (with-partial-clone "blob:none"
       (fn [repo]
@@ -100,7 +110,7 @@
                  [(:anomaly/category result) (:anomaly/message result)]))
           (is (false? (present? repo "task-a:a.txt"))))))))
 
-(deftest ^{:stratum 2} test-a-merge-that-needs-a-missing-file-fails
+(deftest ^{:stratum 2 :doc "Asserts nothing on a git older than 2.45 (`with-partial-clone`)."} test-a-merge-that-needs-a-missing-file-fails
   (testing "given a blob-less clone holding the first parent's files but not the second's → the merge fails, and b.txt stays missing"
     (with-partial-clone "blob:none"
       (fn [repo]
@@ -112,7 +122,7 @@
           (is (= (messages/t :dag.merge/merge-failed-fatal {:git-exit 128}) (:anomaly/message result)))
           (is (false? (present? repo "task-b:b.txt"))))))))
 
-(deftest ^{:stratum 2} test-a-landing-that-needs-a-missing-file-fails
+(deftest ^{:stratum 2 :doc "Asserts nothing on a git older than 2.45 (`with-partial-clone`)."} test-a-landing-that-needs-a-missing-file-fails
   (testing "given a blob-less checkout of main and combined work whose new file is missing → the landing fails, the checkout is unchanged, and the file stays missing"
     (with-partial-clone "blob:none"
       (fn [repo]
@@ -123,7 +133,7 @@
           (is (false? (fs/exists? (fs/file repo "a.txt"))))
           (is (false? (present? repo "task-a:a.txt"))))))))
 
-(deftest ^{:stratum 2} test-a-brick-whose-tree-is-missing-reads-as-absent
+(deftest ^{:stratum 2 :doc "Asserts nothing on a git older than 2.45 (`with-partial-clone`)."} test-a-brick-whose-tree-is-missing-reads-as-absent
   (testing "given a tree-less clone → the plan's probe reads comp/x as absent, and its tree stays missing"
     (with-partial-clone "tree:0"
       (fn [repo]

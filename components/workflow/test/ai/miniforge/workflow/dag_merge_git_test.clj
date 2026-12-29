@@ -123,6 +123,18 @@
        :started @started
        :env     @env})))
 
+(deftest ^{:stratum 0} test-a-git-that-refuses-the-option-names-the-git-it-needs
+  (testing "given git's exit 129 for an unknown --no-lazy-fetch → the step fails with the git it needs"
+    (is (= {:exit 129 :out "" :err (messages/t :dag.merge/git-too-old)}
+           (merge-git/git-too-old {:exit 129 :out "" :err "unknown option: --no-lazy-fetch\nusage: git ..."}))))
+  (testing "given any other failure → git's own result"
+    (is (= {:exit 129 :out "" :err "usage: git merge"} (merge-git/git-too-old {:exit 129 :out "" :err "usage: git merge"})))
+    (is (= {:exit 1 :out "" :err "x"} (merge-git/git-too-old {:exit 1 :out "" :err "x"}))))
+  (testing "given run-git's git exits 129 for the option → run-git's result names the git it needs"
+    (with-redefs [release/repository-config-keys (constantly {:success? true :config/keys []})
+                  shell/sh                       (constantly {:exit 129 :out "" :err "unknown option: --no-lazy-fetch"})]
+      (is (= (messages/t :dag.merge/git-too-old) (:err (merge-git/run-git "/repo" "merge" "abc")))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} run-git-with
@@ -161,6 +173,18 @@
           (is (= {:exit -1 :out "" :err (messages/t :dag.merge/git-deadline-passed)}
                  (merge-git/run-git "/repo" "merge" "abc"))))))))
 
+(deftest ^{:stratum 1} test-a-bounded-step-fetches-no-missing-object
+  (let [seen (atom nil)]
+    (with-redefs [clock/now-ms                   (constantly now-ms)
+                  release/repository-config-keys (constantly {:success? true :config/keys []})
+                  subprocess/run-bounded         (fn [argv _]
+                                                   (reset! seen argv)
+                                                   {:outcome :exited :exit 0 :out "" :err ""})]
+      (binding [merge-git/*deadline-ms* (+ now-ms 60000)]
+        (merge-git/run-git "/repo" "merge" "abc")))
+    (testing "given a step under the run's deadline → git's global options hold --no-lazy-fetch before the step"
+      (is (= ["--no-lazy-fetch" "merge" "abc"] (take-last 3 @seen))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-merge-git-leaves-time-for-each-wait-of-its-stop
@@ -172,10 +196,10 @@
 
 (deftest ^{:stratum 2} test-merge-git-starts-without-the-hook-s-repository
   (with-redefs [release/local-git-env #(release/without-repository-env hook-env)]
-    (testing "given GIT_DIR and GIT_WORK_TREE in this process's environment → the step's git starts without both, and with lazy fetch off"
-      (is (= {"PATH" "/usr/bin" "GIT_NO_LAZY_FETCH" "1"} (:env (run-git-with nil ["merge" "abc"])))))
-    (testing "given the same under the run's deadline → the bounded git starts without both, and with lazy fetch off"
-      (is (= {"PATH" "/usr/bin" "GIT_NO_LAZY_FETCH" "1"} (:env (run-bounded-opts 60000)))))))
+    (testing "given GIT_DIR and GIT_WORK_TREE in this process's environment → the step's git starts without both"
+      (is (= {"PATH" "/usr/bin"} (:env (run-git-with nil ["merge" "abc"])))))
+    (testing "given the same under the run's deadline → the bounded git starts without both"
+      (is (= {"PATH" "/usr/bin"} (:env (run-bounded-opts 60000)))))))
 
 (deftest ^{:stratum 2} test-a-step-after-the-deadline-starts-neither-the-check-nor-git
   (testing "given the run's deadline passed and a config that sets hook keys → no config check, no git, the deadline's result"
@@ -188,9 +212,9 @@
                (run-git-with hooks-found ["merge" "abc"])))))))
 
 (deftest ^{:stratum 2} test-merge-git-starts-no-auto-maintenance
-  (testing "given any step → git runs with the hooks directory off and auto maintenance and gc off"
+  (testing "given any step → git runs with the hooks directory off, auto maintenance and gc off, and no lazy fetch"
     (is (= (concat ["git" "-C" "/repo"] pr-lifecycle/hooks-disabled-git-args
-                   ["-c" "maintenance.auto=false" "-c" "gc.auto=0" "rev-parse" "HEAD"])
+                   ["-c" "maintenance.auto=false" "-c" "gc.auto=0" "--no-lazy-fetch" "rev-parse" "HEAD"])
            (:started (run-git-with nil ["rev-parse" "HEAD"]))))))
 
 (deftest ^{:stratum 2} test-a-step-outside-the-hook-free-list-waits-for-the-config-check

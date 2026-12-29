@@ -60,13 +60,15 @@
    gc.auto=0 stops."
   ["-c" "maintenance.auto=false" "-c" "gc.auto=0"])
 
-(def ^{:stratum 0} no-lazy-fetch-env
-  "The environment that keeps a merge or landing step from fetching an
-   object the repository lacks: in a partial clone git fetches a missing
-   object from the promisor remote, through whatever transport its address
-   names, unless GIT_NO_LAZY_FETCH is 1. The step then fails as git does
-   for an object it cannot read."
-  {"GIT_NO_LAZY_FETCH" "1"})
+(def ^{:stratum 0} no-lazy-fetch-args
+  "The global git option that keeps a merge or landing step from fetching
+   an object the repository lacks: in a partial clone git fetches a
+   missing object from the promisor remote, through whatever transport its
+   address names. With the option git sets GIT_NO_LAZY_FETCH for the git
+   processes it starts too, and the step fails as git does for an object
+   it cannot read. A git older than 2.45 does not know the option and
+   refuses the step (`git-too-old`)."
+  ["--no-lazy-fetch"])
 
 (def ^{:stratum 0} hook-free-steps
   "The git steps the merge runs without the hook check, as `step-of`
@@ -133,6 +135,16 @@
    :config-refusal {:step step :hook-keys hook-keys :program-keys program-keys}})
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} git-too-old
+  "RESULT, git's `{:exit :out :err}`, with :err the
+   :dag.merge/git-too-old text when git refused `no-lazy-fetch-args` as
+   an unknown option (exit 129), so the step's failure names the git it
+   needs; any other RESULT unchanged."
+  [result]
+  (if (and (= 129 (:exit result)) (str/includes? (str (:err result)) (first no-lazy-fetch-args)))
+    (assoc result :err (messages/t :dag.merge/git-too-old))
+    result))
 
 (defn ^{:stratum 1} config-refusal
   "Nil when ARGS, a merge step's git arguments, run a step in
@@ -201,7 +213,7 @@
    no step starts auto maintenance (`maintenance-off-args`). Git starts
    with `release/local-git-env`, the environment the check's git starts
    from, without the variables that bind git to a repository, and fetches
-   no missing object (`no-lazy-fetch-env`). Returns
+   no missing object (`no-lazy-fetch-args`, `git-too-old`). Returns
    `{:exit :out :err}` matching `clojure.java.shell/sh`. Defensive against
    shell exceptions so callers can branch on `:exit` rather than wrapping
    in try/catch. With `*deadline-ms*` bound, git is stopped at that
@@ -211,11 +223,11 @@
   [cwd & args]
   (or (deadline-passed *deadline-ms*)
       (config-refusal cwd args)
-      (let [args (concat pr-lifecycle/hooks-disabled-git-args maintenance-off-args args)]
+      (let [args (concat pr-lifecycle/hooks-disabled-git-args maintenance-off-args no-lazy-fetch-args args)]
         (try
-          (let [env (merge (release/local-git-env) no-lazy-fetch-env)]
-            (if-let [deadline-ms *deadline-ms*]
-              (run-git-by deadline-ms cwd args env)
-              (apply shell/sh "git" "-C" cwd (concat args [:env env]))))
+          (let [env (release/local-git-env)]
+            (git-too-old (if-let [deadline-ms *deadline-ms*]
+                           (run-git-by deadline-ms cwd args env)
+                           (apply shell/sh "git" "-C" cwd (concat args [:env env])))))
           (catch Exception e
             {:exit -1 :out "" :err (or (ex-message e) (.getName (class e)))})))))

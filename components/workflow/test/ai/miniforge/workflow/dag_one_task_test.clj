@@ -74,7 +74,7 @@
 
 (deftest ^{:stratum 2} test-each-probe-runs-bounded-without-the-hook-s-repository
   (let [{:keys [base task-sha]} checkout
-        prefix (into ["git" "-C" "/w"] pr-lifecycle/hooks-disabled-git-args)
+        prefix (-> ["git" "-C" "/w"] (into pr-lifecycle/hooks-disabled-git-args) (conj "--no-lazy-fetch"))
         calls  (atom [])]
     (with-redefs [release-executor/local-git-env (constantly {"PATH" "/usr/bin"})
                   release-executor/run-bounded   (fn [argv opts]
@@ -82,14 +82,14 @@
                                                    ((answering nil nil) argv opts))]
       (testing "given a clean checkout at the base and implement's commit → one task"
         (is (true? (sut/verified-tree? "/w" task-sha base))))
-      (testing "given each probe → git in the worktree, hooks off, then the probe's own arguments"
+      (testing "given each probe → git in the worktree, hooks off, no lazy fetch, then the probe's own arguments"
         (is (= [(into prefix sut/status-args) (into prefix sut/index-args) (into prefix sut/replace-refs-args)
                 (into prefix (sut/phases-args task-sha))]
                (mapv first @calls))))
-      (testing "given each probe → the local git environment, no optional locks, no lazy fetch, the configured deadline"
+      (testing "given each probe → the local git environment, no optional locks, the configured deadline"
         (doseq [[_ opts] @calls]
           (is (= {"PATH" "/usr/bin"} (:env opts)))
-          (is (= {"GIT_OPTIONAL_LOCKS" "0" "GIT_NO_LAZY_FETCH" "1"} (:extra-env opts)))
+          (is (= {"GIT_OPTIONAL_LOCKS" "0"} (:extra-env opts)))
           (is (= (:dag/one-task-git-timeout-ms probes-config/probes) (:timeout-ms opts))))))))
 
 (deftest ^{:stratum 2} test-a-probe-gets-only-the-time-left-before-the-runs-deadline
