@@ -24,6 +24,7 @@
    [ai.miniforge.cli.main.commands.intervention-outcome :as outcome]
    [ai.miniforge.cli.main.commands.shared :as shared]
    [ai.miniforge.cli.main.commands.workflow-commands :as sut]
+   [ai.miniforge.cli.messages :as messages]
    [ai.miniforge.cli.worktree :as worktree]
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.dag-executor.interface :as gc-queue]
@@ -223,11 +224,15 @@
 (deftest ^{:stratum 1} workflow-status-cmd-shows-status-test
   (testing "status command displays workflow status from event file"
     (let [events-dir *tmp-dir*
-          events (make-events :completed)
+          claim {:execution/mode :governed :record/binding {:binding/key-id "private-key-reference"}}
+          events (map #(merge % claim) (make-events :completed))
           event-file (str events-dir "/wf-123.edn")]
       (spit event-file (apply str (map #(str (pr-str %) "\n") events)))
       (with-redefs [app-config/events-dir (constantly events-dir)]
         (let [output (with-out-str (sut/workflow-status-cmd {:id "wf-123"}))]
-          (is (.contains output "completed")))))))
+          (is (.contains output "completed"))
+          (is (.contains output (messages/t :workflow-history/unverified)))
+          (is (not (.contains output "private-key-reference")))
+          (is (not (.contains output "governed"))))))))
 
 (use-fixtures :each tmp-dir-fixture)
