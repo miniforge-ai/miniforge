@@ -32,6 +32,7 @@
    [ai.miniforge.phase-software-factory.capsule-checkout :as capsule-checkout]
    [ai.miniforge.phase-software-factory.implement-probes-config :as probes-config]
    [ai.miniforge.phase-software-factory.messages :as messages]
+   [ai.miniforge.phase-software-factory.run-control :as run-control]
    [ai.miniforge.phase-software-factory.implement-verify-output :as verify-output]
    [ai.miniforge.agent.interface :as agent]
    [ai.miniforge.agent.interface.protocols.messaging :as messaging]
@@ -201,13 +202,15 @@
 (defn ^{:stratum 0} capsule-git
   "The trimmed output of COMMAND, a git command line, run in CAPSULE's
    checkout (`capsule-checkout/capsule-target`) within
-   :implement/capsule-git-timeout-ms, or nil when it exits non-zero, runs
-   past that deadline or throws."
-  [{:keys [execute-fn executor env-id workdir]} command]
+   :implement/capsule-git-timeout-ms, cut to the run's DEADLINE-MS
+   (`probes-config/probe-timeout-ms`). Nil when no time is left, and no git
+   starts, or when it exits non-zero, runs past that deadline or throws."
+  [{:keys [execute-fn executor env-id workdir]} deadline-ms command]
   (try+
-    (let [result (execute-fn executor env-id command
-                             {:workdir    workdir
-                              :timeout-ms (:implement/capsule-git-timeout-ms probes-config/probes)})]
+    (let [timeout-ms (probes-config/probe-timeout-ms (:implement/capsule-git-timeout-ms probes-config/probes)
+                                                     deadline-ms)
+          result     (when timeout-ms
+                       (execute-fn executor env-id command {:workdir workdir :timeout-ms timeout-ms}))]
       ;; The command transport returns a cancelled run's interrupt as a
       ;; result, with the thread's flag set, instead of throwing it.
       (when (.isInterrupted (Thread/currentThread))
@@ -224,8 +227,10 @@
 (defn ^{:stratum 0} host-git
   "The trimmed output of git with ARGS in the host worktree at
    WORKTREE-PATH, run with `release-executor/run-bounded` within
-   :implement/host-git-timeout-ms, or nil when it exits non-zero, runs past
-   that deadline or throws. An interrupt is rethrown. git runs with
+   :implement/host-git-timeout-ms, cut to the run's DEADLINE-MS
+   (`probes-config/probe-timeout-ms`). Nil when no time is left, and no git
+   starts, or when it exits non-zero, runs past that deadline or throws. An
+   interrupt is rethrown. git runs with
    `release-executor/local-git-env`: a git hook exports GIT_DIR and
    GIT_WORK_TREE, and a git that inherits them reads the hook's
    repository instead. fsmonitor is off: the worktree shares the host
@@ -237,21 +242,24 @@
    commits and trees the ids name, not the replacements a refs/replace ref
    gives them, as `repo-index`'s git and the capsule's do, so all three
    read the same tree."
-  [worktree-path & args]
+  [worktree-path deadline-ms & args]
   (try+
-    (let [{:keys [exit out]}
-          (release-executor/run-bounded (into ["git" "-C" (str worktree-path) "-c" "core.fsmonitor=false" "--work-tree=."
-                                               "--no-replace-objects"]
-                                              args)
-                                        {:env        (release-executor/local-git-env)
-                                         :extra-env  {"GIT_OPTIONAL_LOCKS" "0"}
-                                         :timeout-ms (:implement/host-git-timeout-ms probes-config/probes)})]
+    (let [timeout-ms (probes-config/probe-timeout-ms (:implement/host-git-timeout-ms probes-config/probes)
+                                                     deadline-ms)
+          {:keys [exit out]}
+          (when timeout-ms
+            (release-executor/run-bounded (into ["git" "-C" (str worktree-path) "-c" "core.fsmonitor=false"
+                                                 "--work-tree=." "--no-replace-objects"]
+                                                args)
+                                          {:env        (release-executor/local-git-env)
+                                           :extra-env  {"GIT_OPTIONAL_LOCKS" "0"}
+                                           :timeout-ms timeout-ms}))]
       ;; run-bounded sets the thread's flag for an interrupt, and an
       ;; interrupt during its cleanup after the deadline sets it on the
       ;; timed-out result too.
       (when (.isInterrupted (Thread/currentThread))
         (cleanup/propagate! (InterruptedException.)))
-      (when (zero? exit) (str/trim out)))
+      (when (= 0 exit) (str/trim out)))
     (catch Object _
       (when-let [fatal (cleanup/fatal-cause (:throwable &throw-context))]
         (cleanup/propagate! fatal))
@@ -337,10 +345,11 @@
    (`checkout/status-args`) keep the capsule's config from hiding a change,
    and an index entry marked skip-worktree or assume-unchanged, whose edits
    status does not report, counts as one: status runs only when the
-   capsule counts none (`hidden-count-command`)."
-  [capsule]
-  (when (= "0" (capsule-git capsule (hidden-count-command (git-command checkout/index-args))))
-    (clean-commit (capsule-git capsule (git-command checkout/status-args)))))
+   capsule counts none (`hidden-count-command`). Each probe ends by
+   DEADLINE-MS, the run's deadline (`capsule-git`)."
+  [capsule deadline-ms]
+  (when (= "0" (capsule-git capsule deadline-ms (hidden-count-command (git-command checkout/index-args))))
+    (clean-commit (capsule-git capsule deadline-ms (git-command checkout/status-args)))))
 
 (defn ^{:stratum 1} host-head
   "The commit the host worktree at `worktree-path` is checked out at, or
@@ -348,10 +357,11 @@
    pack reads only the commit's tracked files (`repo-index/build-index`
    lists HEAD's tree), so an untracked file does not count
    (`host-status-args`). An index entry marked skip-worktree or
-   assume-unchanged counts as a change, as in `capsule-head`."
-  [worktree-path]
-  (when (false? (some-> (apply host-git worktree-path checkout/index-args) checkout/hides-file?))
-    (clean-commit (apply host-git worktree-path host-status-args))))
+   assume-unchanged counts as a change, as in `capsule-head`. Each probe
+   ends by DEADLINE-MS, the run's deadline (`host-git`)."
+  [worktree-path deadline-ms]
+  (when (false? (some-> (apply host-git worktree-path deadline-ms checkout/index-args) checkout/hides-file?))
+    (clean-commit (apply host-git worktree-path deadline-ms host-status-args))))
 
 (defn ^{:stratum 1} pack-matches-capsule?
   "Whether each file PACK-CTX's context pack holds (`pack-paths`) has the
@@ -363,12 +373,13 @@
    too, does not. The host is hashed only once the capsule gave its ids, so
    a capsule that failed adds no host deadline."
   [ctx worktree-path pack-ctx]
-  (let [paths (pack-paths pack-ctx)]
+  (let [paths    (pack-paths pack-ctx)
+        deadline (run-control/run-deadline-ms ctx)]
     (or (empty? paths)
-        (let [capsule (capsule-git (capsule-checkout/capsule-target ctx worktree-path)
+        (let [capsule (capsule-git (capsule-checkout/capsule-target ctx worktree-path) deadline
                                    (git-command (into ["hash-object" "--no-filters" "--"] paths)))]
           (boolean (and capsule
-                        (= capsule (apply host-git worktree-path "hash-object" "--no-filters" "--" paths))))))))
+                        (= capsule (apply host-git worktree-path deadline "hash-object" "--no-filters" "--" paths))))))))
 
 (defn ^{:stratum 1} earlier-gate-failures
   "Gate errors from the run's denial history that `current` (the latest
@@ -442,8 +453,9 @@
    differs from the commit counts too."
   [ctx worktree-path]
   (if-let [capsule (capsule-checkout/capsule-target ctx worktree-path)]
-    (let [capsule-commit (capsule-head capsule)]
-      (if (and capsule-commit (= capsule-commit (host-head worktree-path))) :worktree :capsule))
+    (let [deadline       (run-control/run-deadline-ms ctx)
+          capsule-commit (capsule-head capsule deadline)]
+      (if (and capsule-commit (= capsule-commit (host-head worktree-path deadline))) :worktree :capsule))
     :worktree))
 
 (defn ^{:stratum 2} pack-at-capsule-commit?
@@ -455,12 +467,13 @@
    commit, and the scanned tree (`:tree-sha`) must be that commit's. The
    capsule can still change after this probe, as after any other."
   [ctx worktree-path pack-ctx]
-  (let [commit (capsule-head (capsule-checkout/capsule-target ctx worktree-path))]
+  (let [deadline (run-control/run-deadline-ms ctx)
+        commit   (capsule-head (capsule-checkout/capsule-target ctx worktree-path) deadline)]
     (boolean
      (and commit
-          (= commit (host-head worktree-path))
+          (= commit (host-head worktree-path deadline))
           (= (get-in pack-ctx [:repo-index :tree-sha])
-             (host-git worktree-path "rev-parse" "--verify" (str commit "^{tree}")))))))
+             (host-git worktree-path deadline "rev-parse" "--verify" (str commit "^{tree}")))))))
 
 (defn ^{:stratum 2} task-base-refs
   "The task base refs to carry: the ones a previous implement attempt

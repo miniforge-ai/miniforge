@@ -19,9 +19,12 @@
   "The deadlines for implement's git probes in a governed run's capsule
    and host worktree, read from config/phase/implement-probes.edn and
    checked against `Probes` when this namespace loads. Every key is
-   required: the file is the only place the deadlines are set."
+   required: the file is the only place the deadlines are set.
+   `probe-timeout-ms` cuts one to the time the run has left."
   (:require
+   [ai.miniforge.clock.interface :as clock]
    [ai.miniforge.config.interface :as config]
+   [ai.miniforge.release-executor.interface :as release-executor]
    [malli.core :as m]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -37,6 +40,17 @@
   [:map
    [:implement/capsule-git-timeout-ms [:int {:min 1 :max Integer/MAX_VALUE}]]
    [:implement/host-git-timeout-ms [:int {:min 1 :max Integer/MAX_VALUE}]]])
+
+(defn ^{:stratum 0} probe-timeout-ms
+  "TIMEOUT-MS, a probe's deadline from `probes`, cut to the time left before
+   DEADLINE-MS, the run's deadline (N11 §2.2), less
+   `release-executor/drain-grace-ms`, which `run-bounded` can take after its
+   timeout. TIMEOUT-MS when the run has no deadline; nil when no time is
+   left, and the probe does not start."
+  [timeout-ms deadline-ms]
+  (if-let [left (some-> deadline-ms (- (clock/now-ms) release-executor/drain-grace-ms))]
+    (when (pos? left) (min timeout-ms left))
+    timeout-ms))
 
 ;------------------------------------------------------------------------------ Layer 1
 

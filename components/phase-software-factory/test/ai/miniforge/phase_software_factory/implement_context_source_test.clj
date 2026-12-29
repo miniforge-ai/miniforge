@@ -77,7 +77,7 @@
    fails."
   [head blobs & {:keys [entries index tree]
                  :or {entries "" index "H src/a.clj" tree tree-sha}}]
-  (fn [_worktree-path & args]
+  (fn [_worktree-path _deadline-ms & args]
     (cond
       (some #{"ls-files"} args)      index
       (some #{"rev-parse"} args)     tree
@@ -135,7 +135,7 @@
 
 (deftest ^{:stratum 0} test-a-local-run-uses-its-worktree
   (testing "given no capsule → the worktree, which is the workspace, and no git runs"
-    (with-redefs [impl-context/host-head (fn [_] (throw (ex-info "no host git expected" {})))]
+    (with-redefs [impl-context/host-head (fn [_ _] (throw (ex-info "no host git expected" {})))]
       (is (= :worktree (impl-context/context-source {:execution/worktree-path "/w"} "/w"))))))
 
 (deftest ^{:stratum 0} test-the-pack-s-files-include-its-search-results
@@ -237,7 +237,7 @@
                   release-executor/run-bounded (fn [args opts]
                                                  (reset! seen [args opts])
                                                  {:exit 0 :out (str (status-at host-sha "") "\n")})]
-      (is (= host-sha (impl-context/host-head "/host/worktree")))
+      (is (= host-sha (impl-context/host-head "/host/worktree" nil)))
       (testing "given a git hook's GIT_DIR in the environment → host git runs with
                 `release-executor/local-git-env`, which drops it"
         (is (= {"PATH" "/usr/bin"} (:env (second @seen)))))
@@ -366,10 +366,10 @@
       (is (every? #(= (:implement/capsule-git-timeout-ms probes-config/probes) (:timeout-ms %)) @opts)))
     (testing "given a host git stopped at its deadline, as a stalled checkout filter is → no match"
       (with-redefs [release-executor/run-bounded (constantly {:exit 124 :out "" :timed-out? true})]
-        (is (nil? (impl-context/host-head "/host/worktree")))))
+        (is (nil? (impl-context/host-head "/host/worktree" nil)))))
     (testing "given a host git that exits non-zero, whatever it printed → no commit"
       (with-redefs [release-executor/run-bounded (constantly {:exit 128 :out (status-at host-sha "")})]
-        (is (nil? (impl-context/host-head "/host/worktree")))))))
+        (is (nil? (impl-context/host-head "/host/worktree" nil)))))))
 
 (deftest ^{:stratum 2} test-a-recorded-source-is-decided-again-on-every-entry
   (let [recorded #(assoc (governed-ctx "/host/worktree" %1) :execution/context-source %2)]
@@ -432,9 +432,9 @@
     (testing "given a capsule whose hash-object fails → the host is not hashed"
       (let [hashed (atom 0)
             host   (host-git-at host-sha blob-a)]
-        (with-redefs [impl-context/host-git (fn [path & args]
+        (with-redefs [impl-context/host-git (fn [path deadline & args]
                                               (when (= "hash-object" (first args)) (swap! hashed inc))
-                                              (apply host path args))]
+                                              (apply host path deadline args))]
           (is (false? (impl-context/pack-matches-capsule?
                        (governed-ctx "/host/worktree" (capsule (atom []) host-sha "" :blobs nil))
                        "/host/worktree" host-pack)))
@@ -476,7 +476,7 @@
     (testing "given a host git that throws an ex-info caused by an interrupt → the same"
       (is (= [:interrupted true]
              (outcome #(with-redefs [release-executor/run-bounded (fn [& _] (interrupt))]
-                         (impl-context/host-head "/host/worktree"))))))
+                         (impl-context/host-head "/host/worktree" nil))))))
     (testing "given a host git that `run-bounded` ended at an interrupt, the
               thread's flag set → the interrupt propagates, not a failed probe"
       (is (= [:interrupted true]
@@ -484,7 +484,7 @@
                                      (fn [& _]
                                        (.interrupt (Thread/currentThread))
                                        {:exit release-executor/interrupted-exit-code :out "" :interrupted? true})]
-                         (impl-context/host-head "/host/worktree"))))))
+                         (impl-context/host-head "/host/worktree" nil))))))
     (testing "given a host git `run-bounded` stopped at its deadline, the thread's
               flag set by an interrupt during its cleanup → the interrupt propagates"
       (is (= [:interrupted true]
@@ -492,7 +492,7 @@
                                      (fn [& _]
                                        (.interrupt (Thread/currentThread))
                                        {:exit 124 :out "" :timed-out? true})]
-                         (impl-context/host-head "/host/worktree"))))))
+                         (impl-context/host-head "/host/worktree" nil))))))
     (testing "given a capsule exec that returns a result with the thread's interrupt
               flag set, as the command transport does → the interrupt propagates"
       (is (= [:interrupted true]
@@ -503,10 +503,10 @@
       (is (thrown? StackOverflowError (source host-sha (fn [& _] (throw (StackOverflowError.))))))
       (is (thrown? StackOverflowError (with-redefs [release-executor/run-bounded
                                                     (fn [& _] (throw (StackOverflowError.)))]
-                                        (impl-context/host-head "/host/worktree")))))
+                                        (impl-context/host-head "/host/worktree" nil)))))
     (testing "given a host git that throws an ordinary exception → none"
       (is (nil? (with-redefs [release-executor/run-bounded (fn [& _] (throw (ex-info "no git" {})))]
-                  (impl-context/host-head "/host/worktree")))))))
+                  (impl-context/host-head "/host/worktree" nil)))))))
 
 (use-fixtures :each
   (fn [f]

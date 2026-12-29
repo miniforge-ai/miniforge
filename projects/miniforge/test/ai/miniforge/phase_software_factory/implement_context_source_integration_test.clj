@@ -109,7 +109,7 @@
 (defn- ^{:stratum 0} hidden-count
   "What the capsule's index probe prints in `target`'s checkout."
   [target]
-  (impl-context/capsule-git target (impl-context/hidden-count-command (impl-context/git-command checkout/index-args))))
+  (impl-context/capsule-git target nil (impl-context/hidden-count-command (impl-context/git-command checkout/index-args))))
 
 (defn- ^{:stratum 0} link?
   "True when PATH is a symbolic link."
@@ -185,17 +185,17 @@
       (git! dir "commit" "-q" "-m" "capsule")
       (let [target {:execute-fn (capsule nil) :executor ::capsule :env-id "capsule-env" :workdir dir}]
         (testing "given a clean capsule checkout → its commit"
-          (is (= (git! dir "rev-parse" "HEAD") (impl-context/capsule-head target))))
+          (is (= (git! dir "rev-parse" "HEAD") (impl-context/capsule-head target nil))))
         (testing "given status.showUntrackedFiles=no and an untracked file → no commit"
           (git! dir "config" "status.showUntrackedFiles" "no")
           (spit (io/file dir "new.clj") "(ns new)")
-          (is (nil? (impl-context/capsule-head target)))
+          (is (nil? (impl-context/capsule-head target nil)))
           (io/delete-file (io/file dir "new.clj")))
         (testing "given a tracked file marked skip-worktree and changed, which status
                   does not list → no commit"
           (git! dir "update-index" "--skip-worktree" "src/a.clj")
           (spit (io/file dir "src" "a.clj") "(ns a) ;; changed")
-          (is (nil? (impl-context/capsule-head target)))))
+          (is (nil? (impl-context/capsule-head target nil)))))
       (finally
         (isolation/delete-tree! dir)))))
 
@@ -217,13 +217,13 @@
       (.setExecutable (io/file broken "grep") true)
       (testing "given a clean checkout → the index probe prints 0, not the listing, and the commit"
         (is (= "0" (hidden-count (capsule-on-path dir path))))
-        (is (= (git! dir "rev-parse" "HEAD") (impl-context/capsule-head (capsule-on-path dir (str plain ":" path))))))
+        (is (= (git! dir "rev-parse" "HEAD") (impl-context/capsule-head (capsule-on-path dir (str plain ":" path)) nil))))
       (testing "given a git that lists part of the index and then fails → no commit"
-        (is (nil? (impl-context/capsule-head (capsule-on-path dir (str failing ":" path))))))
+        (is (nil? (impl-context/capsule-head (capsule-on-path dir (str failing ":" path)) nil))))
       (testing "given a capsule with no grep → no commit"
-        (is (nil? (impl-context/capsule-head (capsule-on-path dir plain)))))
+        (is (nil? (impl-context/capsule-head (capsule-on-path dir plain) nil))))
       (testing "given a grep that prints a count and then fails → no commit"
-        (is (nil? (impl-context/capsule-head (capsule-on-path dir (str broken ":" path))))))
+        (is (nil? (impl-context/capsule-head (capsule-on-path dir (str broken ":" path)) nil))))
       (testing "given one entry marked skip-worktree and one assume-unchanged → the probe prints 2"
         (git! dir "update-index" "--skip-worktree" "src/a.clj")
         (git! dir "update-index" "--assume-unchanged" "src/b.clj")
@@ -246,9 +246,9 @@
       (testing "given core.worktree naming a clean copy of the commit, and a change in the
                 checkout itself → the capsule's probe gives no commit"
         (is (nil? (impl-context/capsule-head {:execute-fn (capsule nil) :executor ::capsule
-                                              :env-id "capsule-env" :workdir dir}))))
+                                              :env-id "capsule-env" :workdir dir} nil))))
       (testing "given the same in a host worktree → no commit"
-        (is (nil? (impl-context/host-head dir))))
+        (is (nil? (impl-context/host-head dir nil))))
       (finally
         (isolation/delete-tree! dir)
         (isolation/delete-tree! clean)))))
@@ -273,7 +273,7 @@
                 post-index-change hook → its commit, and the hook does not run"
         (is (= (git! dir "rev-parse" "HEAD")
                (impl-context/capsule-head {:execute-fn (capsule nil) :executor ::capsule
-                                           :env-id "capsule-env" :workdir dir})))
+                                           :env-id "capsule-env" :workdir dir} nil)))
         (is (not (.exists marker))))
       (finally
         (isolation/delete-tree! dir)
@@ -335,7 +335,7 @@
                   another tree → the host pack, of the commit's own tree"
           (git! path "replace" sha other)
           (is (not= own-tree (read-tree {})) "a git without --no-replace-objects reads the replacement")
-          (is (= sha (impl-context/host-head path)))
+          (is (= sha (impl-context/host-head path nil)))
           (is (= [:worktree true true] (used)))
           (git! path "replace" "-d" sha))
         (testing "given an inherited GIT_REPLACE_REF_BASE naming another namespace that holds
@@ -346,7 +346,7 @@
           (let [env (assoc (into {} (System/getenv)) "GIT_REPLACE_REF_BASE" "refs/other/")]
             (with-redefs [release-shell/parent-env (constantly env)
                           scanner-git/process-env  (constantly env)]
-              (is (= sha (impl-context/host-head path)))
+              (is (= sha (impl-context/host-head path nil)))
               (is (= [:worktree true true] (used))))))))))
 
 (deftest ^{:stratum 2} test-a-link-kept-as-a-plain-file-gives-no-commit
@@ -357,57 +357,57 @@
         (git! path "add" "src/link.clj")
         (git! path "commit" "-q" "-m" "link")
         (testing "given a tracked link on disk → its commit"
-          (is (= (git! path "rev-parse" "HEAD") (impl-context/host-head path))))
+          (is (= (git! path "rev-parse" "HEAD") (impl-context/host-head path nil))))
         (testing "given core.symlinks=false and the link checked out as a plain file
                   holding its target → none"
           (git! path "config" "core.symlinks" "false")
           (Files/delete (.toPath link))
           (spit link "a.clj")
-          (is (nil? (impl-context/host-head path))))))))
+          (is (nil? (impl-context/host-head path nil))))))))
 
 (deftest ^{:stratum 2} test-the-host-worktree-s-commit-is-read-from-git
   (with-host-worktree
     (fn [{:keys [path sha]}]
       (testing "given a repository → its checked-out commit"
-        (is (= sha (impl-context/host-head path))))
+        (is (= sha (impl-context/host-head path nil))))
       (testing "given an untracked file, which the pack never reads → its commit still"
         (spit (io/file path "notes.txt") "scratch")
-        (is (= sha (impl-context/host-head path))))
+        (is (= sha (impl-context/host-head path nil))))
       (testing "given core.fileMode=false and a tracked file's executable bit
                 changed → none, and its commit again once the bit is back"
         (git! path "config" "core.fileMode" "false")
         (.setExecutable (io/file path "src" "b.clj") true)
-        (is (nil? (impl-context/host-head path)))
+        (is (nil? (impl-context/host-head path nil)))
         (.setExecutable (io/file path "src" "b.clj") false)
-        (is (= sha (impl-context/host-head path))))
+        (is (= sha (impl-context/host-head path nil))))
       (testing "given core.trustctime=false or core.checkStat=minimal and an edit that
                 keeps the file's size and modification time → none, and its commit
                 again once undone"
         (doseq [[k v] [["core.trustctime" "false"] ["core.checkStat" "minimal"]]]
           (git! path "config" k v)
           (let [text (edit-keeping-stat! path "src/b.clj")]
-            (is (nil? (impl-context/host-head path)) k)
+            (is (nil? (impl-context/host-head path nil)) k)
             (spit (io/file path "src" "b.clj") text))
           (git! path "config" "--unset" k)
-          (is (= sha (impl-context/host-head path)) k)))
+          (is (= sha (impl-context/host-head path nil)) k)))
       (testing "given a tracked file changed after checkout → none"
         (spit (io/file path "src" "b.clj") "(ns b) ;; changed")
-        (is (nil? (impl-context/host-head path))))
+        (is (nil? (impl-context/host-head path nil))))
       (testing "given a tracked file marked assume-unchanged and changed, which
                 status does not list → none"
         (git! path "checkout" "--" "src/b.clj")
         (git! path "update-index" "--assume-unchanged" "src/a.clj")
         (spit (io/file path "src" "a.clj") "(ns a) ;; changed")
-        (is (nil? (impl-context/host-head path))))
+        (is (nil? (impl-context/host-head path nil))))
       (testing "given a directory that is not a repository → none"
         (let [dir (temp-dir)]
-          (try (is (nil? (impl-context/host-head dir)))
+          (try (is (nil? (impl-context/host-head dir nil)))
                (finally (isolation/delete-tree! dir)))))
       (testing "given a repository with no commit, whose status names the
                 commit `(initial)` → none"
         (let [dir (temp-dir)]
           (try (git! dir "init" "-q" "--template=")
-               (is (nil? (impl-context/host-head dir)))
+               (is (nil? (impl-context/host-head dir nil)))
                (finally (isolation/delete-tree! dir))))))))
 
 (deftest ^{:stratum 2} test-a-governed-chain-gets-the-host-pack-only-at-the-capsule-s-bytes
