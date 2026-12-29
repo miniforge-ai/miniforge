@@ -32,7 +32,7 @@ on, and a result it returned was not handed to `abandon!`.
 | File | Change |
 |------|--------|
 | `runtime/oci_cli/acquisition.clj` | `with-acquisition-timeout` catches InterruptedException around its wait; the docstring says what an interrupt does. |
-| `oci_cli_test.clj` | New `test-an-interrupted-caller-cancels-the-body-and-hands-its-result-to-abandon` and its helpers `interrupted-caller` and `interrupted-as-the-body-returns`. |
+| `acquisition_interrupt_integration_test.clj` (new, project test) | `test-an-interrupted-caller-cancels-the-body-and-hands-its-result-to-abandon` and its helpers `interrupted-caller` and `interrupted-as-the-body-returns`. |
 
 ## Testing Plan
 
@@ -40,7 +40,9 @@ Run with a temporary `MINIFORGE_HOME` and a CI-like git config
 (`GIT_CONFIG_NOSYSTEM=1`, `GIT_CONFIG_GLOBAL=/dev/null`).
 
 1. `test-an-interrupted-caller-cancels-the-body-and-hands-its-result-to-abandon`
-   (new): a caller thread is interrupted while the body runs
+   (new, in the project test `acquisition-interrupt-integration-test`,
+   since it starts a real process and runs 50 thread races): a caller
+   thread is interrupted while the body runs
    `process/run-runtime-timed` on a 10 s `/bin/sleep`. The caller gets an
    InterruptedException with its flag set, the command returns exit 130
    well before 10 s, and that result reaches `abandon!`. A body that
@@ -59,16 +61,25 @@ Run with a temporary `MINIFORGE_HOME` and a CI-like git config
 
 ### Results
 
-`oci-cli-test` 81 and `oci-cli-security-gate-test` 37 ran 118 tests and
-545 assertions, with 0 failures and 0 errors. The new test takes 62 ms,
-warm best of three (274, 203 and 62 ms on a loaded host). In a separate
+`acquisition-interrupt-integration-test` 1, `oci-cli-test` 80 and
+`oci-cli-security-gate-test` 37 ran 118 tests and 545 assertions, with
+0 failures and 0 errors. The new test took 18, 16 and 19 ms in three
+warm runs; on a loaded host, before it moved out of `oci-cli-test`,
+274, 203 and 62 ms. In a separate
 run of 50 races, the body changed the state first 49 times, the branch
 of Overview item 2, and once the caller's wait returned the body's
 result with no InterruptedException. The caller changed the state first
 in none; the first two blocks cover that branch. Each mutant failed the
-new test and was restored: the cancel dropped, 3 failures; the state
-change dropped, 52; the flag not set again, 52; the hand-off dropped,
-48.
+new test in its project namespace and was restored: the cancel
+dropped, 2 failures; the state change dropped, 52; the flag not set
+again, 52; the hand-off dropped, 50.
+
+### Size
+
+The PR has 124 reportable lines. The test moved out of
+`oci-cli-test` in two commits, the project test added first and the
+component copy removed second, since one move counts both and comes to
+205.
 
 ## Deployment Plan
 
@@ -80,7 +91,7 @@ None.
 
 ## Checklist
 
-1. [x] No new Clojure file; the changed ones keep their Apache header.
+1. [x] The new project test has the Apache header; the changed files keep theirs.
 2. [x] No new user-facing text.
 3. [x] stratum-lint passes on the changed files without warn mode.
 4. [x] Results recorded above.
