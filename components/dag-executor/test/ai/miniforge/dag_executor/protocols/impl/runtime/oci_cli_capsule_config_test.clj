@@ -339,13 +339,35 @@
     (is (true? (:timed-out? (cc/workspace-config-failure timed-out-listing nil))))))
 
 (deftest ^{:stratum 2} test-a-stopped-listing-stops-the-credentialed-command
-  (testing "given a listing the deadline or an interrupt stopped → execute! returns that stop, and only the listing ran"
-    (doseq [[label listing exit-code] [["timed out" timed-out-listing runtime-process/timeout-exit-code]
-                                       ["interrupted" interrupted-listing runtime-process/interrupted-exit-code]]]
+  (testing "given a listing the deadline or an interrupt stopped → execute! returns that stop with
+            the listing's text as stderr, and only the version read and the listing ran"
+    (doseq [[label listing exit-code k]
+            [["timed out" timed-out-listing runtime-process/timeout-exit-code
+              :oci/workspace-config-listing-timed-out]
+             ["interrupted" interrupted-listing runtime-process/interrupted-exit-code
+              :oci/workspace-config-listing-interrupted]]]
       (let [[r execs] (execute listing {:git-credentials? true})]
         (is (= exit-code (get-in r [:data :exit-code])) label)
         (is (= (:timed-out? listing) (:timed-out? r)) label)
+        (is (= (messages/t k) (get-in r [:data :stderr])) label)
         (is (= [cc/version-argv cc/listing-argv] (map first execs)) label)))))
+
+(deftest ^{:stratum 2} test-a-stopped-version-read-names-the-version-read-not-the-listing
+  (testing "given a version read the deadline or an interrupt stopped → execute! returns that stop
+            with the version read's text as stderr, never the listing's, none of its output, and
+            only the read ran"
+    (doseq [[label versioned k listing-k]
+            [["timed out" timed-out-listing :oci/git-version-read-timed-out
+              :oci/workspace-config-listing-timed-out]
+             ["interrupted" interrupted-listing :oci/git-version-read-interrupted
+              :oci/workspace-config-listing-interrupted]]]
+      (let [[r execs] (execute (listed cloned) {:git-credentials? true} versioned)]
+        (is (= (get-in versioned [:data :exit-code]) (get-in r [:data :exit-code])) label)
+        (is (= (:timed-out? versioned) (:timed-out? r)) label)
+        (is (= (messages/t k) (get-in r [:data :stderr])) label)
+        (is (not= (messages/t listing-k) (get-in r [:data :stderr])) label)
+        (is (not (str/includes? (pr-str r) planted)) label)
+        (is (= [cc/version-argv] (map first execs)) label)))))
 
 (deftest ^{:stratum 2} test-a-credentialed-command-runs-only-after-a-clean-workspace-config
   (let [hooked (listed (conj cloned ["local" "core.hookspath" planted]))]

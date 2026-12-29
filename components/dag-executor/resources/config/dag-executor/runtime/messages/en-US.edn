@@ -64,6 +64,8 @@
   :oci/merge-parent-check-failed "A check before merging the task's parent branches failed: {command} exited {exit}"
   :oci/git-too-old           "The task image's git ({version}) is older than 2.31, which per-command git credentials need"
   :oci/git-version-unreadable "Reading the task image's git version exited {exit} or named no version, so the command with a credential did not run"
+  :oci/git-version-read-timed-out   "Reading the task image's git version reached the call's deadline, so the command with a credential did not run"
+  :oci/git-version-read-interrupted "Reading the task image's git version was interrupted, so the command with a credential did not run"
   :oci/deadline-passed       "The run's deadline passed before its capsule launched, so no capsule was started"
   :oci/invalid-timeout       "A capsule's :resources/timeout-seconds must be a positive whole number of seconds, so no capsule was started"
   :oci/capsule-path-refused  "A capsule's workdir and mount paths must each be one of {roots} or under one; {path} is not, so no capsule was started"
