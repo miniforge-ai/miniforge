@@ -157,7 +157,7 @@ version, so a helper running an older git is refused.
 
 ### Size
 
-The PR has 1751 reportable lines against main d1bab827c0, over the 600
+The PR has 1756 reportable lines against main d60b2983fd, over the 600
 budget. It had 963 before the second review, which added 267, 1230
 before the third, which added 353: 105 in source, 245 in tests and 3
 in the Dockerfile, 1583 before the fourth, which added 94: 33 in
@@ -167,18 +167,20 @@ fix, which added 12: 6 in source and 6 in tests, and 1716 before the
 merge of main 30189e0da5, which took 14 away: main's own change to
 `images.clj` now matches 15 of this PR's lines there, and
 `images_test.clj` has one more. The sixth review added 49 to the 1702: 13 in
-source and 36 in tests. Of the third review's test lines, 129 are in
+source and 36 in tests. The merge of main d60b2983fd, after which the
+helper names its network's options, added 5: 4 in source and 1 in
+tests. Of the third review's test lines, 129 are in
 `oci_cli_test.clj` and `oci_cli_test_support.clj`, most of them a move:
 the two `with-acquisition-timeout` tests go up to stratum 0 and
 `cancel-once-started` to the support file, and each moved line counts
 once removed and once added.
 
-1. Source, 665: `git_helper.clj` 318, `image.clj` 135 (the catalog
+1. Source, 669: `git_helper.clj` 322, `image.clj` 135 (the catalog
    rename, the sidecar refusal and label, and the build messages),
    `git_helper_settings.clj` 75, `git_version.clj` 39, `container.clj`
    37, `oci_cli.clj` 22, `executor.clj` 19, `images.clj` 18 and
    `launch.clj` 2.
-2. Tests, 1029: `oci_cli_git_helper_test.clj` 516,
+2. Tests, 1030: `oci_cli_git_helper_test.clj` 517,
    `git_helper_image_integration_test.clj` 135, `oci_cli_test.clj` 116,
    `oci_cli_image_test.clj` 100, `git_helper_runtime_version_test.clj`
    55, `executor_image_type_test.clj` 36,
@@ -191,7 +193,7 @@ The helper's launch and its image are one change: the integration test
 launches the built image through `launch!` and removes it through
 `remove!`, so neither is checked without the other.
 
-MINIFORGE_PR_BUDGET_OVERRIDE: the helper and its image are one change; 1029 of the 1751 lines are tests.
+MINIFORGE_PR_BUDGET_OVERRIDE: the helper and its image are one change; 1030 of the 1756 lines are tests.
 
 ### First review
 
@@ -321,6 +323,15 @@ says "marked `:sidecar?`" where this PR's comments and docstrings said
 The merge of main d1bab827c0 had no conflict. It took in #3624 and
 the docstring #3657 gives `exec-in-container` in `container.clj`, a
 file this PR also changes.
+
+The merge of main d60b2983fd had no conflict. It took in #3348, the
+model gateway sidecar's start and release, by which
+`network/create-network!` takes the registry flag keys of the
+network's options. The commit after the merge, 4fef362b78, has the
+helper pass `network-create`, `[:isolated-network-create]`, the one key
+the function used before, so the helper's network is created as it
+was. The test stubs take the new argument, and the launch test checks
+the keys the helper passes.
 
 ### Sixth review
 
@@ -458,6 +469,22 @@ changes only this doc:
    with another error, 2.
 3. clj-kondo: 0 errors, 0 warnings on the changed files. stratum-lint
    passes.
+
+On 4fef362b78, the merge of main d60b2983fd and the fix after it:
+
+1. Items 1 to 5, the two gateway namespaces above, and main's
+   `oci-cli.network-test`, `oci-cli.gateway-sidecar-test`,
+   `oci-cli.dir-trust-test`, `oci-cli.gateway-topology-test`,
+   `oci-cli.gateway-gate-test`, `dir-trust-id-integration-test` and
+   `network-in-use-integration-test`: 354 tests, 2167 assertions, 0
+   failures, 0 errors. Item 5, which creates the helper's network on
+   Podman, passed in 13.3 s. `network-in-use-integration-test` makes no
+   assertion here, since `docker.io/library/alpine:3.19` is not local.
+2. Nineteen mutants, each caught and restored: the eighteen above and
+   the helper's network created with no options, 1 failure.
+3. clj-kondo: 0 errors, 0 warnings on the changed files; before the
+   fix it reported `create-network!` called with 4 arguments where it
+   takes 5. cljfmt and stratum-lint pass.
 
 On 7b0ac7c362, after the merge with main 05087880ab; the commit after
 it changes only this doc:
