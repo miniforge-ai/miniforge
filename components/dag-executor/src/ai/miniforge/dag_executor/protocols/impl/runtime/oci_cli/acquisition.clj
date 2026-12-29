@@ -76,20 +76,23 @@
    the class name of every other throwable it suppresses, a cleanup's own
    throw, under :cleanup-throws. Only class names: a message can hold a
    path. The ex-infos that carry an outcome or a release record are data,
-   not throws, and are left out."
+   not throws, and are left out. What a failed gateway release left
+   (`gateway-acquire/rollback-release!`) is under :gateway-left."
   [throwable]
   (let [tree     (suppressed-tree throwable)
         outcomes (into [] (keep #(::outcome (ex-data %))) tree)
         carrier? #(or (contains? (ex-data %) ::outcome) (contains? (ex-data %) :release-record))
         cleanups (into [] (comp (remove #(identical? % throwable)) (remove carrier?) (map #(.getName (class %))))
-                       tree)]
+                       tree)
+        left     (some #(get-in % [:error :data :gateway-left]) outcomes)]
     (result/err :acquire-failed
                 (or (ex-message throwable) (messages/t :oci/acquire-failed))
                 (cond-> {:surface :acquire-environment!
                          :exception-class (.getName (class throwable))}
                   (ex-data throwable) (assoc :exception-data (ex-data throwable))
                   (seq outcomes)      (assoc :outcomes outcomes)
-                  (seq cleanups)      (assoc :cleanup-throws cleanups)))))
+                  (seq cleanups)      (assoc :cleanup-throws cleanups)
+                  left                (assoc :gateway-left left)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

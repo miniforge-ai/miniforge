@@ -36,6 +36,8 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.session-files :as session-files]
    [ai.miniforge.dag-executor.result :as result]
    [ai.miniforge.llm.interface :as llm]
+   [ai.miniforge.logging.interface :as log]
+   [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
    [slingshot.slingshot :refer [try+]]))
 
@@ -64,7 +66,24 @@
 
 (defn- ^{:stratum 0} empty-root? [root] (empty? (.list (java.io.File. ^String root))))
 
+(def ^{:stratum 0} fake-token
+  "A run token's shape, visibly fake."
+  "FAKE-run-token-notarealtoken0notarealtoken0")
+
+(defn- ^{:stratum 0} releases
+  "A fake `sidecar/release!` that returns `results` in turn, counting its
+   calls in `n`."
+  [n results]
+  (fn [& _] (nth results (dec (swap! n inc)))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(def ^{:stratum 1} start-with-secrets
+  "A fake sidecar start whose record holds a token and an upstream, which
+   what a release leaves must not repeat."
+  (fn [_ l]
+    (result/ok {:attempt (:attempt l) :sidecar "x-gateway" :capsule-attach ["x-net"]
+                :networks ["x-net" "x-out"] :token fake-token :upstream "https://api.anthropic.com"})))
 
 (defn- ^{:stratum 1} with-fake-runtime
   "Calls (f calls) with every runtime step of an acquire and a release
@@ -102,6 +121,27 @@
 
 (defn- ^{:stratum 1} acquire! [ex env-config]
   (proto/acquire-environment! ex task-id (merge {:workdir "/workspace" :acquisition-timeout-ms 0} env-config)))
+
+(deftest ^{:stratum 1} test-a-late-acquires-failed-release-is-logged-with-what-it-left
+  (let [gateways (atom {"cap" {:attempt "a1" :sidecar "cap-gateway" :networks ["n1"] :token fake-token}})
+        run      (fn [release!]
+                   (let [[logger entries] (log/collecting-logger)
+                         r (try+ (gateway-acquire/late-release! logger gateways "cap" release!)
+                                 (catch Object _ (:throwable &throw-context)))]
+                     [r @entries]))]
+    (testing "given a late release that fails → that failure, logged once with its code and what it left, no token"
+      (let [[r entries] (run (constantly (result/err :egress/gateway-release-failed "busy")))]
+        (is (= :egress/gateway-release-failed (fx/code r)))
+        (is (= [{:code :egress/gateway-release-failed :environment-id "cap"
+                 :gateway-left {:attempt "a1" :sidecar "cap-gateway" :networks ["n1"]}}]
+               (map :data entries)))
+        (is (not (str/includes? (pr-str entries) fake-token)))))
+    (testing "given a late release that throws → logged once with the throw's class, then rethrown"
+      (let [[e entries] (run (fn [] (throw (AssertionError. "FAKE rm"))))]
+        (is (= "FAKE rm" (ex-message e)))
+        (is (= ["java.lang.AssertionError"] (map #(get-in % [:data :exception-class]) entries)))))
+    (testing "given a late release that succeeds → nothing logged"
+      (is (empty? (second (run (constantly (result/ok {:released? true})))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -187,12 +227,41 @@
 
 (deftest ^{:stratum 2} test-a-rollback-keeps-the-gateways-failed-release
   (doseq [[what overrides expected] rollbacks]
-    (with-fake-runtime (assoc overrides #'sidecar/release! (constantly (result/err :egress/gateway-release-failed "busy")))
-      (fn [_]
-        (testing (str "given " what " and a sidecar release that fails → that failure, with the gateway's under it")
-          (let [r (acquire! (executor) fx/governed)]
-            (is (= expected (fx/code r)))
-            (is (= :egress/gateway-release-failed (get-in r [:error :data :model-gateway :code])))))))))
+    (let [n (atom 0)
+          busy (result/err :egress/gateway-release-failed "busy")]
+      (with-fake-runtime (assoc overrides #'sidecar/start! start-with-secrets #'sidecar/release! (releases n [busy busy]))
+        (fn [_]
+          (testing (str "given " what " and a sidecar release that fails twice → that failure, the gateway's under"
+                        " it, what it left named without the token or the upstream")
+            (let [r (acquire! (executor) fx/governed)]
+              (is (= expected (fx/code r)))
+              (is (= :egress/gateway-release-failed (get-in r [:error :data :model-gateway :code])))
+              (is (= 2 @n) "the removal is tried twice")
+              (is (= #{:attempt :sidecar :networks} (set (keys (get-in r [:error :data :gateway-left])))))
+              (is (= ["x-gateway" ["x-net" "x-out"]] ((juxt :sidecar :networks) (get-in r [:error :data :gateway-left]))))
+              (is (not (str/includes? (pr-str r) fake-token)))
+              (is (not (str/includes? (pr-str r) "api.anthropic.com"))))))))))
+
+(deftest ^{:stratum 2} test-a-rollbacks-second-release-that-succeeds-leaves-nothing
+  (doseq [[what overrides expected] rollbacks
+          [second-release evidence]
+          [[(result/ok {:released? true :evidence/model-gateway {:requests 0}}) {:requests 0}]
+           [(result/ok {:released? true :evidence/model-gateway-unavailable {:reason :no-sidecar}}) {:requests 3}]]]
+    (let [n     (atom 0)
+          first-release (if (= {:requests 3} evidence)
+                          (result/err :egress/network-in-use "busy" {:evidence/model-gateway {:requests 3}})
+                          (result/err :egress/gateway-release-failed "busy"))]
+      (with-fake-runtime (assoc overrides #'sidecar/release! (releases n [first-release second-release]))
+        (fn [_]
+          (testing (str "given " what " and a sidecar release that fails, then succeeds → the acquire's failure, no"
+                        " record left, the first release's evidence when it had one")
+            (let [ex (executor)
+                  r  (acquire! ex fx/governed)]
+              (is (= expected (fx/code r)))
+              (is (= 2 @n))
+              (is (empty? @(:gateways ex)))
+              (is (nil? (get-in r [:error :data :gateway-left])))
+              (is (= evidence (get-in r [:error :data :model-gateway :evidence/model-gateway]))))))))))
 
 (deftest ^{:stratum 2} test-a-rollback-releases-the-gateway-before-deleting-the-directory
   (let [delete session-files/delete-tree!]

@@ -40,6 +40,7 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.throwables :refer [suppressed-tree]]
    [ai.miniforge.dag-executor.result :as result]
    [ai.miniforge.llm.interface :as llm]
+   [ai.miniforge.logging.interface :as log]
    [ai.miniforge.model-gateway.interface :as model-gateway]
    [slingshot.slingshot :refer [throw+ try+]]))
 
@@ -75,12 +76,16 @@
    capsule's data with the gateway's evidence entry. A failed sidecar release is the result,
    its data holding the entry and the capsule's data, :released? included,
    under :capsule. A failed capsule release stays the result,
-   with the gateway's outcome under `[:error :data :model-gateway]`."
+   with the gateway's outcome under `[:error :data :model-gateway]`, and
+   what a failed gateway release left (`rollback-release!`) under
+   `[:error :data :gateway-left]`."
   [capsule gateway]
   (cond
     (nil? gateway)               capsule
-    (not (result/ok? capsule))   (assoc-in capsule [:error :data :model-gateway]
-                                           (if (result/ok? gateway) (:data gateway) (:error gateway)))
+    (not (result/ok? capsule))   (cond-> (assoc-in capsule [:error :data :model-gateway]
+                                                   (if (result/ok? gateway) (:data gateway) (:error gateway)))
+                                   (get-in gateway [:error :data :gateway-left])
+                                   (assoc-in [:error :data :gateway-left] (get-in gateway [:error :data :gateway-left])))
     (result/ok? gateway)         (result/ok (merge (:data capsule) (dissoc (:data gateway) :released?)))
     :else                        (assoc-in gateway [:error :data :capsule] (:data capsule))))
 
@@ -119,7 +124,53 @@
           (swap! gateways #(if (= record (get % container-name)) (dissoc % container-name) %)))
         r))))
 
+(defn ^{:stratum 0} left
+  "What a failed release left recorded under `container-name`: its
+   attempt, sidecar name and network names, and nothing else, so it holds
+   no secret. nil when none is recorded, or when `attempt`, not nil, is
+   another launch's."
+  [gateways container-name attempt]
+  (when-let [record (some-> gateways deref (get container-name))]
+    (when (or (nil? attempt) (= attempt (:attempt record)))
+      (select-keys record [:attempt :sidecar :networks]))))
+
+(def ^:private ^{:stratum 0} evidence-keys
+  [:evidence/model-gateway :evidence/model-gateway-unavailable])
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} with-evidence-of
+  "`r`, a release's result, with the evidence entry of `first-release`, when
+   it holds one, in place of its own: a release after the sidecar is gone
+   finds none."
+  [r first-release]
+  (let [entry (select-keys (get-in first-release [:error :data]) evidence-keys)
+        swap  #(merge (apply dissoc % evidence-keys) entry)]
+    (cond
+      (empty? entry)    r
+      (result/ok? r)    (update r :data swap)
+      :else             (result/map-err r #(update % :data swap)))))
+
+(defn ^{:stratum 1} late-release!
+  "Releases `environment-id`, an acquire that finished after its deadline,
+   which no caller holds, with `release!` (no arguments). A release that
+   fails, or throws, is logged with its code or class and what it left
+   (`left`), which holds no secret. A throw is then
+   rethrown, which on the deadline path ends with the body's thread."
+  [logger gateways environment-id release!]
+  (let [logged! (fn [data]
+                  (log/warn logger :dag-executor :oci/late-release-failed
+                            {:message (messages/t :oci/late-release-failed {:environment-id environment-id})
+                             :data    (assoc data
+                                             :environment-id environment-id
+                                             :gateway-left (left gateways environment-id nil))}))
+        r       (try+ (release!)
+                      (catch Object _
+                        (logged! {:exception-class (.getName (class (:throwable &throw-context)))})
+                        (throw+)))]
+    (when-not (result/ok? r)
+      (logged! {:code (get-in r [:error :code])}))
+    r))
 
 (defn ^{:stratum 1} start!
   "Starts `launch`'s sidecar (`sidecar/start!`), the image build bounded by
@@ -163,6 +214,23 @@
          :model-gateway/provider-env     (get-in resolved [:declaration :provider-env])))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} rollback-release!
+  "`release!` for a failed acquire's rollback, whose caller has no
+   environment id to release again: a release that fails is tried once
+   more, keeping the first one's evidence, and one that fails again
+   carries what it left (`left`) under `:gateway-left`. A throw is not
+   retried. The caller runs it out of reach of an interrupt."
+  [descriptor gateways container-name attempt]
+  (let [once (release! descriptor gateways container-name attempt)
+        r    (if (or (nil? once) (result/ok? once))
+               once
+               (if-let [again (release! descriptor gateways container-name attempt)]
+                 (with-evidence-of again once)
+                 once))]
+    (if (or (nil? r) (result/ok? r))
+      r
+      (result/map-err r #(assoc-in % [:data :gateway-left] (left gateways container-name attempt))))))
 
 (defn ^{:stratum 2} prepare
   "What the acquisition of capsule `container-name`, launch `attempt`,
