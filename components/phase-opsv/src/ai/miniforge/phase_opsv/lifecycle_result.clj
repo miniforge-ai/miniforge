@@ -48,7 +48,7 @@
     (if (anomaly/any-anomaly? snapshot)
       (assoc-in persisted [:phase :result]
                 (outcome/phase-result (assoc-in snapshot [:anomaly/data :opsv/phase-output]
-                                   retained)))
+                                                retained)))
       persisted)))
 
 (defn- ^{:stratum 0} finalize-result [ctx phase-key result]
@@ -77,9 +77,9 @@
         persisted (persist-evidence completed)
         success? (and success? (= :success (get-in persisted [:phase :result :status])))]
     (cond-> (-> persisted
-              (assoc-in [:phase :status] (if success? :completed :failed))
-              (assoc-in [:phase :result :metrics :duration-ms] duration-ms))
-    success?
+                (assoc-in [:phase :status] (if success? :completed :failed))
+                (assoc-in [:phase :result :metrics :duration-ms] duration-ms))
+      success?
       (update-in [:execution :phases-completed] (fnil conj []) phase-key))))
 
 (defn ^{:stratum 2} after-publication [ctx phase-key result]

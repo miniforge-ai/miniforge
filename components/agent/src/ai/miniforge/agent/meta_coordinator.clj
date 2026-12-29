@@ -26,9 +26,9 @@
             [ai.miniforge.response.interface :as response]))
 
 (defrecord MetaCoordinator
-  [agents           ; Vector of MetaAgent instances
-   last-checks      ; Atom of {agent-id -> last-check-result}
-   check-history])  ; Atom of [{:timestamp :agent-id :result}...]
+           [agents           ; Vector of MetaAgent instances
+            last-checks      ; Atom of {agent-id -> last-check-result}
+            check-history])  ; Atom of [{:timestamp :agent-id :result}...]
 
 (defn create-coordinator
   "Create a meta-agent coordinator.

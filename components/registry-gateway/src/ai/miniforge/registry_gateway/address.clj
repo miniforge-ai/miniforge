@@ -25,11 +25,11 @@
    login belongs in `:registry/authorization`."
   [url]
   (try+
-   (let [uri (URI. url)
-         port (.getPort uri)]
-     (and (contains? #{"http" "https"} (.getScheme uri)) (some? (.getHost uri)) (or (= -1 port) (<= 1 port highest-port))
-          (contains? #{"" "/"} (.getRawPath uri)) (every? nil? [(.getRawQuery uri) (.getRawFragment uri) (.getRawUserInfo uri)])))
-   (catch URISyntaxException _ false)))
+    (let [uri (URI. url)
+          port (.getPort uri)]
+      (and (contains? #{"http" "https"} (.getScheme uri)) (some? (.getHost uri)) (or (= -1 port) (<= 1 port highest-port))
+           (contains? #{"" "/"} (.getRawPath uri)) (every? nil? [(.getRawQuery uri) (.getRawFragment uri) (.getRawUserInfo uri)])))
+    (catch URISyntaxException _ false)))
 
 ;------------------------------------------------------------------------------ Layer 2
 

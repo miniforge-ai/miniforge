@@ -34,8 +34,8 @@
 
 (defn ^{:stratum 2} retain! [ctx input]
   (anomaly/let-ok [admitted (admission/admit! ctx input)
-                  publication (prepared ctx admitted)
-                  confirmed (confirmation/publish-with-exception-handling ctx (:record publication) (:output publication))]
+                   publication (prepared ctx admitted)
+                   confirmed (confirmation/publish-with-exception-handling ctx (:record publication) (:output publication))]
     (attach-reference confirmed)))
 
 (comment ::denied-admissions-can-be-retained-as-failure-evidence-never-as-approved-plans)

@@ -155,7 +155,7 @@
 
   ;; Build a pack for implement phase
   (def pack (build-pack :implement idx
-              {:files-in-scope ["deps.edn" "workspace.edn"]}))
+                        {:files-in-scope ["deps.edn" "workspace.edn"]}))
   (:tokens-used pack)
   (:exhausted? pack)
   (count (:files pack))
@@ -164,7 +164,7 @@
   ;; Extend with search
   (def si (ri/build-search-index idx))
   (def pack2 (extend-pack pack idx
-               {:search-index si :search-query "implement phase"}))
+                          {:search-index si :search-query "implement phase"}))
   (audit pack2)
 
   :leave-this-here)

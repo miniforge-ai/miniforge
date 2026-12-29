@@ -32,9 +32,9 @@
    ["warnings" {:optional true} EmptyAnnotations]
    ["infos" {:optional true} EmptyAnnotations]
    ["data" [:map
-           ["resultType" [:= "matrix"]]
-           ["result" [:vector {:min 1
-                               :max 1}
-                      RangeSeries]]]]])
+            ["resultType" [:= "matrix"]]
+            ["result" [:vector {:min 1
+                                :max 1}
+                       RangeSeries]]]]])
 
 (comment ::prometheus-range-wire-contract)

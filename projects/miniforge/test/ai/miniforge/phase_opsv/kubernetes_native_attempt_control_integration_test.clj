@@ -87,12 +87,12 @@
 
 (deftest ^{:stratum 2 :integration true} test-full-stop-during-issuance-retains-the-root
   (native/call-with-root
-    (fn [root]
-      (trial/with-executable (partial registered! root) stop-during-issuance!))))
+   (fn [root]
+     (trial/with-executable (partial registered! root) stop-during-issuance!))))
 
 (deftest ^{:stratum 2 :integration true} test-full-stop-after-claim-before-durable-grant-publication
   (native/call-with-root
-    (fn [root]
-      (trial/with-executable (partial registered! root) race!))))
+   (fn [root]
+     (trial/with-executable (partial registered! root) race!))))
 
 (comment (clojure.test/run-tests 'ai.miniforge.phase-opsv.kubernetes-native-attempt-control-integration-test))

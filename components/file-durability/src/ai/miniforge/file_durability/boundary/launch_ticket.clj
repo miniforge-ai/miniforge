@@ -25,8 +25,8 @@
 
 (defn ^{:stratum 1} claim! [{:keys [phase stopped?] :as ticket}]
   (dosync
-    (ensure stopped?)
-    (when (pending? ticket) (ref-set phase :claimed))))
+   (ensure stopped?)
+   (when (pending? ticket) (ref-set phase :claimed))))
 
 (defn ^{:stratum 1} await! [{:keys [reply until] :as ticket}]
   (try+

@@ -25,7 +25,7 @@
 
 (defn- ^{:stratum 0} interpose-stop! [operate! competing root request budget]
   (when-let [intervention (and (= :compare-and-write (:record/operation request))
-                              (first (reset-vals! competing nil)))]
+                               (first (reset-vals! competing nil)))]
     (is (= (fixture/stopped intervention) (grant/full-stop-run-authority! root intervention))))
   (operate! root request budget))
 

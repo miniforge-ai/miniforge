@@ -135,14 +135,14 @@
 
 (deftest ^{:stratum 1} test-create-uses-the-registry-options-and-the-ownership-label
   (let [[r [argv]] (run (constantly {}) #(network/create-network! podman "n1" "mfs0123abcd45" "attempt-1"
-                                                                    [:isolated-network-create]))]
+                                                                  [:isolated-network-create]))]
     (is (result/ok? r))
     (is (= ["network" "create" "--opt" "isolate=strict" "--interface-name" "mfs0123abcd45"
             "--label" "ai.miniforge.launch-attempt=attempt-1" "n1"]
            argv)))
   (testing "each option key the topology names, in order"
     (let [[_ [argv]] (run (constantly {}) #(network/create-network! podman "n1-net" "mfg0123abcd45" "attempt-1"
-                                                                     [:isolated-network-create :gateway-route-metric]))]
+                                                                    [:isolated-network-create :gateway-route-metric]))]
       (is (= ["network" "create" "--opt" "isolate=strict" "--opt" "metric=200" "--interface-name" "mfg0123abcd45"
               "--label" "ai.miniforge.launch-attempt=attempt-1" "n1-net"]
              argv)))))
@@ -172,8 +172,8 @@
       (is (= {:released? true :removed nil} (result/unwrap r)))
       (is (= [ls-argv] calls))))
   (doseq [[state members] [["running" {"running-capsule" :running "other-capsule" :running}]
-                            ["created, never started" {"created-capsule" :created}]
-                            ["stopped" {"stopped-capsule" :stopped}]]]
+                           ["created, never started" {"created-capsule" :created}]
+                           ["stopped" {"stopped-capsule" :stopped}]]]
     (testing (str "given a " state " container on the network → release fails naming it; nothing is removed")
       (let [[r calls] (run (with-members members) #(network/remove-network! podman "n1" "attempt-1"))]
         (is (= :egress/network-in-use (get-in r [:error :code])))

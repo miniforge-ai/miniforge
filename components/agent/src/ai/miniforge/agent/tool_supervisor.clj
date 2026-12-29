@@ -19,8 +19,8 @@
   "Uniform tool-use supervision for inner LLM agents.
 
    Evaluates tool-use requests against policy. Today only Claude sessions
-   reach it, through the PreToolUse hook; Codex and Cursor sessions get
-   their own CLI permission configs (artifact-session) and no role policy.
+   reach it, through the PreToolUse hook; a Codex session gets its role's
+   grants on the command line (`codex-grants`).
 
    Default-deny: a role may call only the tools config/agent/tool-policy.edn
    lists for it. Any other tool is refused, every tool is refused when the
@@ -88,10 +88,10 @@
   (try
     (when (and event-stream workflow-id)
       (let [event (events/tool-use-evaluated
-                    event-stream workflow-id tool-name
-                    (:decision result)
-                    (cond-> {}
-                      phase (assoc :phase phase)))]
+                   event-stream workflow-id tool-name
+                   (:decision result)
+                   (cond-> {}
+                     phase (assoc :phase phase)))]
         (events/publish! event-stream event)))
     (catch Exception _e
       ;; Silently ignore — event emission is observability, not critical path
@@ -199,20 +199,20 @@
   ([] (hook-eval-stdin! {}))
   ([opts]
    (try+
-    (let [input (read-hook-request)
-          tool-name (:tool_name input)
-          tool-input (get input :tool_input {})
-          tool-input-kw (into {} (map (fn [[k v]] [(keyword k) v]) tool-input))
-          result (evaluate-tool-use opts tool-name tool-input-kw)
+     (let [input (read-hook-request)
+           tool-name (:tool_name input)
+           tool-input (get input :tool_input {})
+           tool-input-kw (into {} (map (fn [[k v]] [(keyword k) v]) tool-input))
+           result (evaluate-tool-use opts tool-name tool-input-kw)
           ;; Emit event (no-ops if no event stream bound)
-          _ (emit-tool-use-event! tool-name result)]
-      (println (json/generate-string (hook-reply result)))
-      0)
-    (catch Object _
-      (binding [*out* *err*]
-        (println (str "hook-eval refused the tool call: evaluation failed: "
-                      (get &throw-context :message "no message"))))
-      2))))
+           _ (emit-tool-use-event! tool-name result)]
+       (println (json/generate-string (hook-reply result)))
+       0)
+     (catch Object _
+       (binding [*out* *err*]
+         (println (str "hook-eval refused the tool call: evaluation failed: "
+                       (get &throw-context :message "no message"))))
+       2))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

@@ -99,11 +99,11 @@
       (try
         (swap! queue conj e1)
         (set-validator! queue
-          (fn [new-value]
-            (when (and (empty? new-value)
-                       (compare-and-set! injected? false true))
-              (swap! queue conj e2))
-            true))
+                        (fn [new-value]
+                          (when (and (empty? new-value)
+                                     (compare-and-set! injected? false true))
+                            (swap! queue conj e2))
+                          true))
         (let [round-1 (proto/poll-events service sub-id)
               round-2 (proto/poll-events service sub-id)]
           (is (= [e1 e2] (into round-1 round-2))

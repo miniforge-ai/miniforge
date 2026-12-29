@@ -11,13 +11,14 @@
 Adds `oci-cli.gateway-sidecar`, which runs N11-delta-2 §5.8.9 steps 1 to 3 for one acquisition and releases what
 they made: the image id, the program directory, the gate on the sidecar's argv, the gateway network, the sidecar,
 the secret's delivery and the ready line. Release reads the gateway's evidence lines and removes the sidecar, the
-networks and the program directory, each only when it carries the acquisition's ownership label.
+networks and the program directory, each only when it carries the acquisition's ownership label. `oci-cli.dir-trust`
+checks that no user but this one and root can change the program directory or any directory above it.
 `network/create-network!` now takes the registry option keys the topology names. Stacked on #3342. Nothing calls
 `start!` or `release!` yet: the next PR wires them into acquire and release.
 
 ### Size
 
-This PR is 779 reportable lines against #3342, 179 over the 600-line budget. 446 of them are tests. The
+This PR is 1018 reportable lines against #3342, 418 over the 600-line budget. 563 of them are tests. The
 excess comes from review fixes to `start!` and `release!` and from their record:
 
 1. Rollback on a throw or an interrupt, and release out of reach of an interrupt.
@@ -27,6 +28,8 @@ excess comes from review fixes to `start!` and `release!` and from their record:
    integration test now passes to `create-network!`.
 4. A gate refusal whose program directory cannot be deleted, and the ready wait's clock.
 5. The sidecar named by its full id, and the program directory opened last, 43 lines with their tests.
+6. The state read after the ready line, 97 lines, and the program directory's check, 230 lines, each with its
+   tests.
 
 `start!`'s rollback is `release!`, so the two cannot land in separate PRs.
 
@@ -64,7 +67,11 @@ same name from another acquisition stays.
       any directory exists. A throw while the directory is filled removes it and propagates. The directory's name
       records the ownership id. The configuration is printed with fixed printer settings, as `secret-bytes` is.
       The JDK creates the directory owner-only, and each path's mode is set before its directory's, so the
-      directory opens to others last, once nothing in it is writable by them.
+      directory opens to others last, once nothing in it is writable by them. Before any file is written,
+      `dir-trust/check-made-dir` checks the directory and each directory above its real path. When a user other
+      than this one and root could change one of them, or the file system gives no POSIX owner and mode, the
+      directory is deleted and the result is `:egress/gateway-program-dir-unsafe`, naming the directory with its
+      owner uid and mode. `:dir` is the real path.
    3. `release!`: finds the sidecar by its name and the ownership label together, reads the evidence lines from
       its stdout and removes it, both by its full id (`ps --no-trunc`), then removes each network through
       `network/remove-network!`. A runtime resolves an exact name before a short id, so a short id that is also
@@ -85,19 +92,29 @@ same name from another acquisition stays.
       credential. An interrupt pending before it, or arriving during it, is set again afterwards. #3359
       specifies the evidence marker.
    4. A failed `run`, delivery or ready wait is `:egress/gateway-start-failed`, with the runtime's stderr. The
-      argv holds no secret, so neither does the stderr. The ready wait fails at once when `inspect` reports the
-      sidecar stopped; its output is not put in the message, which must hold no part of the credential. Each read
+      argv holds no secret, so neither does the stderr. The ready line counts only when an `inspect` made after
+      that read reports the sidecar running; a failed `inspect` accepts nothing and the wait goes on. The ready
+      wait fails at once when `inspect` reports the sidecar stopped, ready line or not; its output is not put in
+      the message, which must hold no part of the credential. Each read
       of the logs or the state in the wait is bounded by the time left, and a ready line read after the deadline does
       not count. The wait reads the time and pauses through the clock it is given; `start!` gives it `system-clock`,
       the JVM's.
-2. `oci-cli/network.clj`: `create-network!` takes the registry flag keys of its options, as
+2. `oci-cli/dir_trust.clj`, new: `trusted?` is the rule over a directory's `unix:uid` and `unix:mode`: owned
+   by uid 0 or this process's uid, and not writable by its group or others unless its sticky bit is set.
+   `check-made-dir` takes a directory this process has just made, reads this process's uid from it, and applies
+   the rule to its real path and every directory above it, the file system's root included. On a file system
+   without the `unix` attributes it returns `:unchecked`. Callers turn the outcome into their own refusal.
+3. `oci-cli/network.clj`: `create-network!` takes the registry flag keys of its options, as
    `gateway-topology/topology` gives them. That is `[:isolated-network-create :gateway-route-metric]` for the
    gateway network. Main's `network_in_use_integration_test.clj` (#3316) passes `[:isolated-network-create]`, the
    options the four-argument form used.
-3. `runtime/messages/en-US.edn`: the start and release messages.
-4. `specs/normative/N11-delta-2-egress-control.md`, Annex A: the model gateway bullet names `start!` and `release!`,
+4. `runtime/messages/en-US.edn`: the start and release messages, and the program directory's two refusals.
+5. `specs/normative/N11-delta-2-egress-control.md`: §5.8.4 item 5 states the program directory's check, with
+   conformance row N11D2.EG.51 and Test Obligation 52, and §5.8.9 step 3 the state read after the ready line,
+   with Test Obligation 51. Annex A: the model gateway bullet names `start!` and `release!`,
    which call `ensure-image!`, `create-network!` and `remove-network!` and have no caller but tests, says
-   `gateway_sidecar.clj` requires `gateway_gate.clj`, and says release reads the sidecar's output while it runs.
+   `gateway_sidecar.clj` requires `gateway_gate.clj`, says release reads the sidecar's output while it runs, and
+   says no sidecar runs the gateway program outside tests.
    The naming and release bullet no longer says that `create-network!` and `remove-network!` have no caller and
    that no code creates a sidecar.
 
@@ -107,11 +124,17 @@ same name from another acquisition stays.
    1. The program directory holds the files and the configuration, with the modes above, and the configuration
       reads back whole under a caller's `*print-length*` and `*print-level*` of 1. A missing file is refused,
       naming it. The directory stays owner-only until every path in it has its mode, and its own is set last.
+      Under a temp root writable by all without the sticky bit, and on a file system with no owner and mode to
+      check, staging is refused with `:egress/gateway-program-dir-unsafe` before any file is written, and the
+      root holds nothing afterwards.
    2. `start!` creates the network with the route metric and the label, then runs exactly the argv
       `sidecar-run-args` gives, delivers the secret on stdin once, and reads the ready line. No argv holds the
       token or the value. `release!` returns the evidence lines and leaves no sidecar, network or directory.
    3. A failed network create, `run` or delivery, and a gateway that never reports ready, each leave no sidecar
-      and no network. A sidecar that stops fails after one state check.
+      and no network. A sidecar that stops fails after one state check. A sidecar that prints the ready line and
+      then stops fails the start and leaves no sidecar, network or directory. With a state read that fails, a
+      ready line is not accepted and the wait runs out. A start whose every state read fails ends at the
+      deadline, with no state read after it, and leaves no sidecar, network or directory.
    4. An interrupt while `start!` waits for ready, and a step that throws, leave no sidecar, network or
       directory, and the throw propagates, the interrupt flag with it. A `run` an interrupt ended (exit 130, the
       flag left set, as the real helpers do) is still removed, since the fake ends every command while the flag
@@ -138,18 +161,25 @@ same name from another acquisition stays.
       kept with it under `:cleanup`. A delivery that throws, followed by a network that cannot be removed,
       propagates with the failed release suppressed on it, holding the cleanup code and the record and no
       secret.
-2. `network-test`: the options follow the keys, in order. 26 tests, 242 assertions with `gateway-sidecar-test`,
-   on the JVM. These mutants each failed the tests: no rollback on a throw, `release!` within reach of an
-   interrupt, a failed release after a throw dropped, a directory failure thrown or dropped, a failed release
-   without the evidence,
+2. `dir-trust-test`: rows for another user's directory, root's and ours, group- and all-writable ones, with and
+   without the sticky bit, and a process running as root. A directory made under this host's java.io.tmpdir is
+   trusted, with its real path. Under a parent writable by all, the check names that parent, and passes once the
+   parent's sticky bit is set.
+3. `network-test`: the options follow the keys, in order. 33 tests, 276 assertions with `gateway-sidecar-test` and
+   `dir-trust-test`, on the JVM. These mutants each failed the tests: no rollback on a throw, `release!` within
+   reach of an interrupt, a failed release after a throw dropped, a directory failure thrown or dropped, a failed
+   release without the evidence,
    the rollback's failure dropped, no stop check, no removal on a throw while staging, evidence read by name or
    without the owner, the directory deleted without the owner or matched by prefix, the configuration printed
    with the caller's bindings, an unbounded log read, a late ready line accepted, no release record, an empty
    evidence list for unreadable logs or for no sidecar, the runtime's stderr copied into the reason, a gate refusal's
    deletion unguarded, its failed removal dropped or a release in its place, a release dropping a directory failure,
-   the ready wait on the JVM's clock, `ps` without `--no-trunc`, and the program directory's modes set from the
-   root down.
-3. By hand on Podman 5.8.3, with the program files of #3330 and the declaration of #3311, a fake key, and the
+   the ready wait on the JVM's clock, `ps` without `--no-trunc`, the program directory's modes set from the
+   root down, a ready line accepted without the state read after it, one accepted on a failed state read, the
+   program directory filled without its check, a refused directory left on disk, the check run on the made path
+   instead of its real one, a check that ignores the sticky bit, the owner or group write, and a file system
+   without POSIX attributes treated as trusted.
+4. By hand on Podman 5.8.3, with the program files of #3330 and the declaration of #3311, a fake key, and the
    upstream set by the §5.2 override to a local TLS stub. The stub ran in a container on the gateway network,
    from the gateway image's JDK, with a test certificate the sidecar's bb was told to trust. For this run only,
    the script added a truststore to the program directory and three `-D` options to bb's command.
@@ -169,6 +199,10 @@ No runtime change: nothing calls `start!` or `release!` yet.
 
 Known limit: a sidecar log past the runner's 64 MiB capture limit is recorded as unavailable (`:capture-limit`),
 not cut short. The runner stops the `logs` call there and drops its output.
+
+Known limit: on a host whose temp directory has no POSIX attribute view, the gateway does not start. Staging its
+program fails with `:egress/gateway-program-dir-unsafe`, since the directory's owner and mode cannot be checked
+(N11-delta-2 §5.8.11 item 11).
 
 Known limit, closed by #3376: release reads the gateway's lines while the gateway still runs. The gateway writes a
 request's line when its relay finishes, so a request in flight at that read loses its line, and release still

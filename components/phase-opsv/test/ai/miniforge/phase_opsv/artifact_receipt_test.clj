@@ -76,12 +76,12 @@
         failed (boundary/publish-with-exception-handling {} :opsv/plan failure)]
     (is (not (contains? skipped :opsv/phase-produced-artifact-refs)))
     (is (not (contains? (get-in failed [:anomaly/data :opsv/phase-output])
-                       :opsv/phase-produced-artifact-refs)))))
+                        :opsv/phase-produced-artifact-refs)))))
 
 (deftest ^{:stratum 1} legacy-failure-is-not-treated-as-publishable-output
   (let [output (discovery-output {})
         failure (response/make-anomaly :anomalies/unavailable (msg/t :evidence/artifact-publication-failed)
-                                      {:anomaly/data {:opsv/phase-output output}})
+                                       {:anomaly/data {:opsv/phase-output output}})
         ctx {:execution/opts {:opsv/artifact-directory "unused-for-refused-output"}}
         result (boundary/publish-with-exception-handling ctx :opsv/discover failure)]
     (is (= (:anomaly/category failure) (:anomaly/category result)))

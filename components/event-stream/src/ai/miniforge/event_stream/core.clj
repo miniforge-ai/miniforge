@@ -692,10 +692,10 @@
              :llm/model model
              :llm/request-id request-id)
       (cond->
-        (:completion-tokens metrics) (assoc :llm/completion-tokens (:completion-tokens metrics))
-        (:total-tokens metrics) (assoc :llm/total-tokens (:total-tokens metrics))
-        (:duration-ms metrics) (assoc :llm/duration-ms (:duration-ms metrics))
-        (:cost-usd metrics) (assoc :llm/cost-usd (:cost-usd metrics)))))
+       (:completion-tokens metrics) (assoc :llm/completion-tokens (:completion-tokens metrics))
+       (:total-tokens metrics) (assoc :llm/total-tokens (:total-tokens metrics))
+       (:duration-ms metrics) (assoc :llm/duration-ms (:duration-ms metrics))
+       (:cost-usd metrics) (assoc :llm/cost-usd (:cost-usd metrics)))))
 
 ;; Agent lifecycle events
 (defn ^{:stratum 2} agent-started [stream workflow-id agent-id & [context]]
@@ -821,8 +821,8 @@
                        (str "Listener " listener-id " attached"))
       (assoc :listener/id listener-id)
       (cond->
-        listener-type (assoc :listener/type listener-type)
-        capability (assoc :listener/capability capability))))
+       listener-type (assoc :listener/type listener-type)
+       capability (assoc :listener/capability capability))))
 
 (defn ^{:stratum 2} listener-detached [stream workflow-id listener-id & [reason]]
   (-> (create-envelope stream :listener/detached workflow-id
@@ -867,8 +867,8 @@
                        (str "Container " container-id " started"))
       (assoc :oci/container-id container-id)
       (cond->
-        (:image-digest opts) (assoc :oci/image-digest (:image-digest opts))
-        (:trust-level opts)  (assoc :oci/trust-level (:trust-level opts)))))
+       (:image-digest opts) (assoc :oci/image-digest (:image-digest opts))
+       (:trust-level opts)  (assoc :oci/trust-level (:trust-level opts)))))
 
 (defn ^{:stratum 2} container-completed [stream workflow-id container-id exit-code & [duration-ms]]
   (-> (create-envelope stream :oci/container-completed workflow-id
@@ -901,10 +901,10 @@
       (assoc :tool/name tool-name
              :supervision/decision decision)
       (cond->
-        (:reasoning opts)  (assoc :supervision/reasoning (:reasoning opts))
-        (:meta-eval? opts) (assoc :supervision/meta-eval? true)
-        (:confidence opts) (assoc :supervision/confidence (:confidence opts))
-        (:phase opts)      (assoc :workflow/phase (:phase opts)))))
+       (:reasoning opts)  (assoc :supervision/reasoning (:reasoning opts))
+       (:meta-eval? opts) (assoc :supervision/meta-eval? true)
+       (:confidence opts) (assoc :supervision/confidence (:confidence opts))
+       (:phase opts)      (assoc :workflow/phase (:phase opts)))))
 
 (defn ^{:stratum 2} meta-loop-halt-requested
   "Emit when a meta-agent signals the meta-loop must halt the workflow.
@@ -920,8 +920,8 @@
       (assoc :halt/halting-agent halting-agent
              :halt/reason-code reason-code)
       (cond->
-        (:detail opts) (assoc :halt/detail (:detail opts))
-        (:phase opts)  (assoc :workflow/phase (:phase opts)))))
+       (:detail opts) (assoc :halt/detail (:detail opts))
+       (:phase opts)  (assoc :workflow/phase (:phase opts)))))
 
 ;; Control plane events
 (defn ^{:stratum 2} cp-agent-registered
@@ -932,13 +932,13 @@
       (assoc :cp/agent-id agent-id
              :cp/vendor vendor)
       (cond->
-        (:name opts) (assoc :cp/agent-name (:name opts))
-        (:external-id opts) (assoc :cp/external-id (:external-id opts))
-        (:capabilities opts) (assoc :cp/capabilities (vec (:capabilities opts)))
-        (:metadata opts) (assoc :cp/metadata (:metadata opts))
-        (:tags opts) (assoc :cp/tags (vec (:tags opts)))
-        (:heartbeat-interval-ms opts)
-        (assoc :cp/heartbeat-interval-ms (:heartbeat-interval-ms opts)))))
+       (:name opts) (assoc :cp/agent-name (:name opts))
+       (:external-id opts) (assoc :cp/external-id (:external-id opts))
+       (:capabilities opts) (assoc :cp/capabilities (vec (:capabilities opts)))
+       (:metadata opts) (assoc :cp/metadata (:metadata opts))
+       (:tags opts) (assoc :cp/tags (vec (:tags opts)))
+       (:heartbeat-interval-ms opts)
+       (assoc :cp/heartbeat-interval-ms (:heartbeat-interval-ms opts)))))
 
 (defn ^{:stratum 2} cp-agent-heartbeat
   "Emit when the control plane receives a heartbeat from an agent."
@@ -948,8 +948,8 @@
       (assoc :cp/agent-id agent-id
              :cp/status status)
       (cond->
-        (:task opts) (assoc :cp/task (:task opts))
-        (:metrics opts) (assoc :cp/metrics (:metrics opts)))))
+       (:task opts) (assoc :cp/task (:task opts))
+       (:metrics opts) (assoc :cp/metrics (:metrics opts)))))
 
 (defn ^{:stratum 2} cp-agent-state-changed
   "Emit when an agent's normalized state changes."
@@ -1005,7 +1005,7 @@
         (assoc :intervention/id intervention-id
                :intervention/state to-state)
         (cond->
-          (:intervention/from-state opts)
+         (:intervention/from-state opts)
           (assoc :intervention/from-state (:intervention/from-state opts))
 
           (:intervention/type opts)
@@ -1125,9 +1125,9 @@
              :pr/url url
              :pr/branch branch)
       (cond->
-        title       (assoc :pr/title title)
-        author      (assoc :pr/author author)
-        merge-order (assoc :pr/merge-order merge-order))))
+       title       (assoc :pr/title title)
+       author      (assoc :pr/author author)
+       merge-order (assoc :pr/merge-order merge-order))))
 
 (defn ^{:stratum 2} pr-scored
   "Emit when the pr-scoring component has computed readiness, risk, and
@@ -1153,10 +1153,10 @@
       (assoc :pr/repo repo
              :pr/number number)
       (cond->
-        readiness      (assoc :pr/readiness readiness)
-        risk           (assoc :pr/risk risk)
-        policy         (assoc :pr/policy policy)
-        recommendation (assoc :pr/recommendation recommendation))))
+       readiness      (assoc :pr/readiness readiness)
+       risk           (assoc :pr/risk risk)
+       policy         (assoc :pr/policy policy)
+       recommendation (assoc :pr/recommendation recommendation))))
 
 ;; Reliability metric events (N3 §3.17, N1 §5.5)
 (defn ^{:stratum 2} sli-computed
@@ -1171,8 +1171,8 @@
              :sli/value value
              :sli/window window)
       (cond->
-        (:tier opts)       (assoc :sli/tier (:tier opts))
-        (:dimensions opts) (assoc :sli/dimensions (:dimensions opts)))))
+       (:tier opts)       (assoc :sli/tier (:tier opts))
+       (:dimensions opts) (assoc :sli/dimensions (:dimensions opts)))))
 
 (defn ^{:stratum 2} slo-breach
   "Emit when an SLO target is missed for :standard or :critical tiers."

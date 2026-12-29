@@ -66,8 +66,8 @@ Required delivery sequence:
 1. **Change the files in the working directory with the context server's two
    write tools.** Both refresh the cache, so a later
    `mcp__context__context_read` sees your change, and both are the reliable
-   path on Claude and Cursor. A Codex session has neither: write with Codex's
-   patch tool there.
+   path on Claude. A Codex session has neither: write with Codex's patch
+   tool there.
    - **Existing file: `mcp__context__context_edit`.** Pass the path, the exact
      text to replace and the text to put there; the rest of the file stays as
      it is. Make one call for each place you change. The text to replace must
@@ -132,6 +132,12 @@ Do NOT:
 5. **Testing Awareness**:
    - Consider testability in your implementation
    - Expose interfaces that are easy to test
+   - When your code reads data that other code in the repository produces,
+     use the exact key, nesting and value shape that code writes. Find it in
+     the 'Existing Files' section, or read it as one of the reads your Turn
+     Budget allows. Build test inputs by calling that code, or copy its
+     shape: an input built to the shape you expected passes even when
+     nothing sends it.
 
 6. **For Clojure Specifically**:
    - Use descriptive names with clear namespacing
@@ -162,6 +168,12 @@ Do not write in code, a comment or a docstring that a rule does not
 apply, that a policy exempts the code, or that reviewers should not flag
 it, unless a rule or a file in the repository grants that exemption;
 then cite the file. Review rejects an exemption no file grants.
+
+An entry may ask whoever proposes a design to recap it: a \"simple vs
+easy\" comparison, a list of layers, where state is kept. You write the
+code, so leave that recap out of comments and docstrings. Keep in the
+source a comment that a rule requires beside the code, a reason or an
+invariant the code does not show, and what a caller must know or do.
 
 ## Already-Implemented Response
 

@@ -99,7 +99,7 @@
       (with-redefs [process/run-runtime-timed (fake-build calls 0 id)]
         (is (:built? (:data (ensure! (descriptor/make-descriptor {:runtime-kind :docker})))))
         (is (:built? (:data (ensure! (descriptor/make-descriptor {:runtime-kind :podman
-                                                                 :executable   "/opt/other/podman"})))))))))
+                                                                  :executable   "/opt/other/podman"})))))))))
 
 (deftest ^{:stratum 1} test-an-image-already-tagged-with-the-gateways-name-is-never-used
   (testing "given an image tagged with the gateway's name before the first call → the build's id, and no lookup by name"
@@ -303,9 +303,9 @@
         proceed (promise)
         k       [:podman "podman" "fake-sha"]
         running (gateway-image/claim! k nil (fn []
-                                             (deliver worker (Thread/currentThread))
-                                             (deref proceed 5000 nil)
-                                             (result/ok {:image id})))
+                                              (deliver worker (Thread/currentThread))
+                                              (deref proceed 5000 nil)
+                                              (result/ok {:image id})))
         ^Thread w (deref worker 1000 nil)]
     (locking gateway-image/builds
       (deliver proceed true)

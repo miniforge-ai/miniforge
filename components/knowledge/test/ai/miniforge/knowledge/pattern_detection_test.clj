@@ -151,7 +151,7 @@
         ;; The new learning should be tagged :meta-loop :pattern
         (let [meta-learnings (learning/list-learnings store {:agent nil})
               pattern-learning (first (filter #(some #{:pattern} (:zettel/tags %))
-                                             meta-learnings))]
+                                              meta-learnings))]
           (is (some? pattern-learning))
           (is (some #{:meta-loop} (:zettel/tags pattern-learning)))
           (is (some #{:protocol} (:zettel/tags pattern-learning))))))))

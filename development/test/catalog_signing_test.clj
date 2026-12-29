@@ -77,7 +77,7 @@
 (deftest ^{:stratum 2} raw-paths-and-file-modes
   (let [nul (char 0)
         raw (fn [mode path] (str ":000000 " mode " " sign/deleted " " head " A" nul path nul
-                                ":100644 000000 " head " " sign/deleted " D" nul "cache/old" nul))]
+                                 ":100644 000000 " head " " sign/deleted " D" nul "cache/old" nul))]
     (with-redefs [sign/git! (constantly (raw "100644" "site/file name"))]
       (is (= diff (sign/changes! "." base tree true))))
     (doseq [invalid ["" (raw "120000" "site/link") (raw "100755" "site/tool") (raw "100644" "other/file")]]

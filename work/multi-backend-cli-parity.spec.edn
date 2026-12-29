@@ -1,5 +1,5 @@
 ;; =============================================================================
-;; Spec: Multi-backend CLI parity — codex, cursor, copilot, open-codex
+;; Spec: Multi-backend CLI parity — codex, copilot, open-codex
 ;; =============================================================================
 ;;
 ;; Motivation (2026-04-18):
@@ -24,7 +24,7 @@
 ;; couldn't — Codex doesn't know the tool exists.
 ;;
 ;; This isn't just a Codex issue. Miniforge is agent-CLI-agnostic by
-;; design. cursor-agent, 'gh copilot', open-codex, amp, etc. all have
+;; design. 'gh copilot', open-codex, amp, etc. all have
 ;; their own CLI invocation conventions, stream formats, and tool-use
 ;; loops. Each one needs the same treatment claude gets:
 ;;
@@ -54,7 +54,7 @@
 ;;     N11 names no equivalent for other backends, so a backend without
 ;;     one cannot meet governed mode yet.
 
-{:spec/title "Multi-backend CLI parity — make codex / cursor-agent / copilot / open-codex first-class planners and implementers"
+{:spec/title "Multi-backend CLI parity — make codex / copilot / open-codex first-class planners and implementers"
 
  :spec/description
  "Bring non-Claude CLI backends up to the same feature bar Claude has:
@@ -111,20 +111,12 @@
     with :backend :codex → plan phase produces non-empty :output with
     :plan/id
 
-  GROUP 3: Fix / register cursor-agent
-  - cursor-agent is Cursor's CLI (renamed from cursor-cli a while back).
-    Today the backends map has :cursor with :cmd 'cursor-cli' — update
-    to 'cursor-agent' + verify args-fn + stream-parser.
-  - Wire MCP config (cursor-agent supports MCP via their own config
-    mechanism — document path)
-  - Regression test: same fixture, :backend :cursor
-
-  GROUP 4: Add gh-copilot + open-codex + amp backends
+  GROUP 3: Add gh-copilot + open-codex + amp backends
   - Research each CLI's invocation model, stream format, MCP support
   - Write :args-fn + :stream-parser for each
   - Regression test per backend
 
-  GROUP 5: Conformance test suite
+  GROUP 4: Conformance test suite
   A new component `components/backend-conformance` (or test-only code in
   llm/test) that takes a backend id + a small fixture spec and runs:
     - plan-via-backend → assert non-empty plan EDN with :plan/id
@@ -138,7 +130,7 @@
   CI runs this suite on every backend whose CLI is available in the
   environment (optional / skippable when CLIs aren't installed).
 
-  GROUP 6: User config surfaces + documentation
+  GROUP 5: User config surfaces + documentation
   - docs/development-guidelines.md section: 'Choosing a backend',
     listing supported backends + their feature parity status
   - CLI message on startup: warn when the configured :llm :backend has
@@ -150,6 +142,8 @@
     without touching global :backend.
 
   NON-GOALS
+  - Cursor. Miniforge removed that backend because it could not enforce
+    its tool controls on Cursor's CLI; an adapter that can may return.
   - HTTP API backends (Anthropic API, OpenAI API, Gemini API) — those
     are a separate conformance surface; this spec is about CLI
     backends.
@@ -185,7 +179,6 @@
  :spec/acceptance-criteria
  ["Backend conformance contract defined as a schema or protocol with required fields"
   "codex backend: 'bb miniforge run <fixture>.spec.edn' with :backend :codex produces plan phase :output with :plan/id, non-zero content length"
-  "cursor-agent backend: same fixture runs end-to-end with :backend :cursor"
   "gh-copilot backend: same fixture runs end-to-end"
   "open-codex backend: same fixture runs end-to-end"
   "conformance test suite runs one fixture per supported backend in CI (or clearly skips when CLI unavailable)"

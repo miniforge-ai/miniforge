@@ -14,13 +14,13 @@
 
 (defn ^{:stratum 0} prepare [value]
   (anomaly/let-ok [classified (native/classify value)
-                  prepared (evidence/prepare-artifact-content (:reporting/value classified))
-                  confirmed (native/confirm (:artifact/content prepared))]
+                   prepared (evidence/prepare-artifact-content (:reporting/value classified))
+                   confirmed (native/confirm (:artifact/content prepared))]
     (assoc prepared :artifact/content (:reporting/value confirmed))))
 
 (defn ^{:stratum 0} protect [value]
   (anomaly/let-ok [classified (native/classify value)
-                  confirmed (native/confirm (redaction/redact (:reporting/value classified)))]
+                   confirmed (native/confirm (redaction/redact (:reporting/value classified)))]
     (:reporting/value confirmed)))
 
 (comment (admit {:ordinary true}))

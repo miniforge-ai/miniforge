@@ -10,7 +10,7 @@
 (deftest ^{:stratum 0} remove-does-not-carry-a-value-or-change-the-path-test
   (is (= {"op" "remove"
           "path" "/spec/schedulingGates"}
-          (patch/remove-value "/spec/schedulingGates"))))
+         (patch/remove-value "/spec/schedulingGates"))))
 
 (deftest ^{:stratum 0} valued-operations-preserve-false-nil-and-exact-paths-test
   (doseq [value [false nil 0 ["unchanged"]]]
@@ -28,8 +28,8 @@
           {"op" "test"
            "path" "/metadata/resourceVersion"
            "value" "fresh-revision"}]
-          (patch/metadata-tests {"uid" "owned-uid"
-                                 "resourceVersion" "fresh-revision"}))))
+         (patch/metadata-tests {"uid" "owned-uid"
+                                "resourceVersion" "fresh-revision"}))))
 
 (comment
   (patch/remove-value "/spec/schedulingGates"))

@@ -57,7 +57,7 @@
           (.mkdirs (io/file staging2))
           (spit (io/file staging2 "prompt.txt") "hi")
           (is (zero? (:exit (sh/sh "sh" "-c" (str/replace (shell/launch-script root dir2 staging2 ["true"]) "c=0; trap"
-                                                         "c=0; sleep 1; trap")))))
+                                                          "c=0; sleep 1; trap")))))
           (is (.exists (io/file dir2 "launch/pid")))))
       (doseq [[n given harness [from to] printed recorded]
               [[4 "a harness that deletes the record before the call looks for it → the identity is printed"
@@ -266,8 +266,8 @@
   (when (.exists (io/file "/proc/self/stat"))
     (let [dir (str (Files/createTempDirectory "threads" (make-array FileAttribute 0)))
           decoy (.start (ProcessBuilder. ["python3" "-c" (str "import ctypes, os, threading, time; os.setsid(); "
-                                                             "threading.Thread(target=time.sleep, args=(30,)).start(); "
-                                                             "ctypes.CDLL(None).pthread_exit(None)")]))
+                                                              "threading.Thread(target=time.sleep, args=(30,)).start(); "
+                                                              "ctypes.CDLL(None).pthread_exit(None)")]))
           pid (str (.pid decoy))
           status-ref (delay (process-ref decoy))
           status #(str/trim (:out (sh/sh "sh" "-c" (shell/status-script dir @status-ref))))]
@@ -286,8 +286,8 @@
   (when (.exists (io/file "/proc/self/stat"))
     (let [dir (str (Files/createTempDirectory "names" (make-array FileAttribute 0)))
           decoy (.start (ProcessBuilder. ["python3" "-c" (str "import ctypes, os, time; os.setsid(); "
-                                                             "ctypes.CDLL(None).prctl(15, b'worker\\nhidden', 0, 0, 0); "
-                                                             "time.sleep(30)")]))
+                                                              "ctypes.CDLL(None).prctl(15, b'worker\\nhidden', 0, 0, 0); "
+                                                              "time.sleep(30)")]))
           pid (str (.pid decoy))
           status-ref (delay (process-ref decoy))
           status #(str/trim (:out (sh/sh "sh" "-c" (shell/status-script dir @status-ref))))]

@@ -58,7 +58,7 @@
   (let [ledger (:ledger snapshot)
         active (attempt/active-attempt ledger)
         candidate (plan/next-candidate (:policy config) (:catalog snapshot) (:packet snapshot)
-                                      (:decisions snapshot) ledger)]
+                                       (:decisions snapshot) ledger)]
     (cond
       active (observe! effects config ledger active)
       (not (daily-budget-available? config ledger ((:now effects)))) {:status "daily_budget"}

@@ -30,6 +30,7 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.acquisition :refer [without-interrupt]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container :refer [attempt-label]]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.dir-trust :as dir-trust]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway :as gateway]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-gate :as gateway-gate]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-image :as gateway-image]
@@ -44,7 +45,7 @@
    [slingshot.slingshot :refer [try+]])
   (:import
    (java.io File)
-   (java.nio.file Files)
+   (java.nio.file Files Path)
    (java.nio.file.attribute FileAttribute)
    (java.util.regex Pattern)))
 
@@ -74,13 +75,19 @@
   (let [r (run-runtime-timed timeout-ms descriptor "logs" container)]
     (when (zero? (:exit r)) (:out r))))
 
-(defn ^{:stratum 0} stopped?
-  "True when the runtime reports the container named `sidecar` not
-   running, within `timeout-ms`. A failed `inspect`, an interrupted or
-   timed-out one included, is not taken as stopped."
+(defn ^{:stratum 0} sidecar-state
+  "`:running` or `:stopped`, as the runtime reports the container named
+   `sidecar` within `timeout-ms`, else nil: a failed `inspect`, an
+   interrupted or timed-out one included, reports neither."
   [descriptor sidecar timeout-ms]
   (let [r (run-runtime-timed timeout-ms descriptor "inspect" "--format" "{{.State.Running}}" sidecar)]
-    (and (zero? (:exit r)) (= "false" (str/trim (str (:out r)))))))
+    (when (zero? (:exit r))
+      (get {"true" :running "false" :stopped} (str/trim (str (:out r)))))))
+
+(defn ^{:stratum 0} temp-root
+  "The directory program directories are made in: java.io.tmpdir."
+  []
+  (System/getProperty "java.io.tmpdir"))
 
 (defn ^{:stratum 0} program-dir-prefix
   "The name prefix of `attempt`'s program directory, which records its
@@ -178,39 +185,66 @@
             (result/err :egress/gateway-release-failed
                         (messages/t :gateway/program-dir-remove-failed params) params)))))))
 
+(defn ^{:stratum 0} fill-program!
+  "Writes each classpath file of `files` under `dir`'s `src/` and `config`
+   as `gateway/config-name`, printed whatever the caller's printer
+   bindings are, then sets each path's mode before its directory's, so
+   `dir` opens to others last, once nothing in it is writable by them.
+   Ok `{:dir path}`."
+  [^File dir files config]
+  (doseq [f files
+          :let [out (io/file dir "src" f)]]
+    (io/make-parents out)
+    (with-open [in (io/input-stream (io/resource f))] (io/copy in out)))
+  (spit (io/file dir gateway/config-name)
+        (binding [*print-length* nil *print-level* nil *print-dup* false *print-readably* true
+                  *print-meta* false *print-namespace-maps* false]
+          (pr-str config)))
+  (doseq [^File f (reverse (file-seq dir))]
+    (session-files/set-mode! (.toPath f) (if (.isDirectory f) "rwxr-xr-x" "rw-r--r--")))
+  (result/ok {:dir (str dir)}))
+
+(defn ^{:stratum 0} unsafe-program-dir
+  "`:egress/gateway-program-dir-unsafe` for `dir-trust/check-made-dir`'s
+   `status` and `row` on the program directory `dir`."
+  [status row dir]
+  (let [[message-key params] (if (= :unchecked status)
+                               [:gateway/program-dir-unchecked {:dir (str dir)}]
+                               [:gateway/program-dir-unsafe
+                                {:path (:path row) :uid (:uid row) :mode (format "%o" (bit-and (:mode row) 07777))}])]
+    (result/err :egress/gateway-program-dir-unsafe (messages/t message-key params) params)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} stage-program!
-  "A new directory for the sidecar to mount read-only: each classpath file
-   of `files` (`model-gateway.interface/program-files`) under `src/`, and
-   `config` as `gateway/config-name`. Nothing in it is secret, and the
-   sidecar's user reads it, so it is readable by all. Ok `{:dir path}`, or
+  "A new directory for the sidecar to mount read-only, filled by
+   `fill-program!` with the classpath files of `files`
+   (`model-gateway.interface/program-files`) and `config`. Nothing in it
+   is secret, and the sidecar's user reads it, so it is readable by all.
+   Ok `{:dir path}`, the directory's real path, or
    `:egress/gateway-program-missing` naming the first file not on the
-   classpath, before any directory exists. A throw while the directory is
-   filled removes it and propagates (`cleanup/after-failure!`). The
-   directory's name starts with `program-dir-prefix` of `attempt`, and
-   `config` is printed whatever the caller's printer bindings are. The JDK
-   creates the directory owner-only, and each path's mode is set before
-   its directory's, so the directory opens to others last, once nothing in
-   it is writable by them."
+   classpath, before any directory exists. The JDK creates the directory
+   owner-only, in `temp-root`. Before any file is written, `dir-trust/check-made-dir`
+   checks it and each directory above its real path; when a user other
+   than this one and root can change one of them, or the file system
+   gives no owner and mode to check, the directory is deleted and the
+   result is `:egress/gateway-program-dir-unsafe`. A throw while it is
+   checked or filled removes it and propagates (`cleanup/after-failure!`).
+   The directory's name starts with `program-dir-prefix` of `attempt`."
   [files config attempt]
   (if-let [missing (first (remove io/resource files))]
     (failed :egress/gateway-program-missing :gateway/program-missing {:file missing})
-    (let [dir (.toFile (Files/createTempDirectory (program-dir-prefix attempt) (make-array FileAttribute 0)))]
+    (let [made    (Files/createTempDirectory (.toPath (io/file (temp-root))) (program-dir-prefix attempt)
+                                             (make-array FileAttribute 0))
+          remove! (partial session-files/delete-tree! (str made))]
       (try+
-        (doseq [f files
-                :let [out (io/file dir "src" f)]]
-          (io/make-parents out)
-          (with-open [in (io/input-stream (io/resource f))] (io/copy in out)))
-        (spit (io/file dir gateway/config-name)
-              (binding [*print-length* nil *print-level* nil *print-dup* false *print-readably* true
-                        *print-meta* false *print-namespace-maps* false]
-                (pr-str config)))
-        (doseq [^File f (reverse (file-seq dir))]
-          (session-files/set-mode! (.toPath f) (if (.isDirectory f) "rwxr-xr-x" "rw-r--r--")))
-        (result/ok {:dir (str dir)})
+        (let [{:keys [status real row]} (dir-trust/check-made-dir made)]
+          (if (= :trusted status)
+            (fill-program! (.toFile ^Path real) files config)
+            (do (remove!)
+                (unsafe-program-dir status row made))))
         (catch Object _
-          (cleanup/after-failure! (:throwable &throw-context) (partial session-files/delete-tree! dir)))))))
+          (cleanup/after-failure! (:throwable &throw-context) remove!))))))
 
 (defn ^{:stratum 1} run-step
   "Runs runtime `args` for step `message-key` of the sidecar's start: ok,
@@ -228,25 +262,29 @@
    :clock/pause! system-pause!})
 
 (defn ^{:stratum 1} await-ready!
-  "Ok once the sidecar's stdout holds the gateway's ready line, else
-   `:egress/gateway-start-failed` at once when the sidecar has exited, or
-   once `timeout-ms` has passed on `clock` (`system-clock`'s keys). Each
-   read of the logs or the state is bounded by the time left, so the wait
-   ends within `timeout-ms` and counts no ready line read after it."
+  "Ok once the sidecar's stdout holds the gateway's ready line and the
+   runtime, asked after that read, reports the sidecar running, else
+   `:egress/gateway-start-failed` at once when it reports the sidecar
+   stopped, ready line or not, or once `timeout-ms` has passed on `clock`
+   (`system-clock`'s keys). A failed state read accepts nothing and the
+   wait goes on. Each read of the logs or the state is bounded by the time
+   left, so the wait ends within `timeout-ms` and counts no read that
+   ended after it."
   [descriptor sidecar timeout-ms {:clock/keys [now-ns pause!]}]
   (let [deadline (+ (now-ns) (* timeout-ms 1000000))
-        left     #(quot (- deadline (now-ns)) 1000000)]
+        left     #(quot (- deadline (now-ns)) 1000000)
+        within   (fn [read] (let [ms (left)] (when (pos? ms) (read descriptor sidecar ms))))]
     (loop []
-      (let [ms  (left)
-            out (when (pos? ms) (sidecar-out descriptor sidecar ms))]
+      (let [out   (within sidecar-out)
+            state (within sidecar-state)]
         (cond
           (not (pos? (left)))
           (failed :egress/gateway-start-failed :gateway/not-ready {:sidecar sidecar :ms timeout-ms})
 
-          (gateway/ready? out) (result/ok {})
-
-          (stopped? descriptor sidecar (max 1 (left)))
+          (= :stopped state)
           (failed :egress/gateway-start-failed :gateway/exited {:sidecar sidecar})
+
+          (and (= :running state) (gateway/ready? out)) (result/ok {})
 
           :else
           (do (pause! (max 1 (min ready-poll-ms (left)))) (recur)))))))

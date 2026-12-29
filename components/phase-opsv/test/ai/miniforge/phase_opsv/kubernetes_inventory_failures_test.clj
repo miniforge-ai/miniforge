@@ -39,7 +39,7 @@
         [result calls] (fixtures/capture! routes {})]
     (is (not (anomaly/anomaly? result)))
     (is (= [fixtures/namespace-path fixtures/deployment-path fixtures/replica-sets-path fixtures/pods-path
-             fixtures/namespace-path fixtures/deployment-path]
+            fixtures/namespace-path fixtures/deployment-path]
            (mapv wire/path calls)))))
 
 (deftest ^{:stratum 0} unsupported-list-types-and-missing-required-roots-fail-closed-test
@@ -55,13 +55,13 @@
     (doseq [target-path [fixtures/namespace-path fixtures/deployment-path]]
       (let [seen (atom {})
             [result] (with-redefs [wire/reply!
-                                  (fn [routes calls options]
-                                    (let [path (wire/path options)
-                                          count-at-path (get (swap! seen update path (fnil inc 0)) path)
-                                          routes (if (and (= target-path path) (> count-at-path 1))
-                                                   (assoc-in routes [path "metadata" "uid"] "recreated-during-read")
-                                                   routes)]
-                                      (reply routes calls options)))]
+                                   (fn [routes calls options]
+                                     (let [path (wire/path options)
+                                           count-at-path (get (swap! seen update path (fnil inc 0)) path)
+                                           routes (if (and (= target-path path) (> count-at-path 1))
+                                                    (assoc-in routes [path "metadata" "uid"] "recreated-during-read")
+                                                    routes)]
+                                       (reply routes calls options)))]
                        (fixtures/capture! (fixtures/routes) {}))]
         (is (= :conflict (:anomaly/type result)))))))
 

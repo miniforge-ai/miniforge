@@ -27,9 +27,9 @@
 
 (def ^{:stratum 0} Request
   (mu/merge verification/Identity
-    [:map {:closed false}
-     [:comparison/pin comparison/Pin]
-     [:runtime/target target/Target]]))
+            [:map {:closed false}
+             [:comparison/pin comparison/Pin]
+             [:runtime/target target/Target]]))
 
 (def ^{:stratum 0} Content
   [:map {:closed true}

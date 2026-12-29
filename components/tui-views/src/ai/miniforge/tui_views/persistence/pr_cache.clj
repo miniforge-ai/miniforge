@@ -175,9 +175,9 @@
         updated (reduce (fn [cache [k risk]]
                           (if-let [pr (get pr-by-key k)]
                             (let [entry (-> (or (get cache k) {})
-                                           (assoc :fingerprint (pr-fingerprint pr)
-                                                  :cached-at (System/currentTimeMillis)
-                                                  :agent-risk risk))]
+                                            (assoc :fingerprint (pr-fingerprint pr)
+                                                   :cached-at (System/currentTimeMillis)
+                                                   :agent-risk risk))]
                               (assoc cache k entry))
                             cache))
                         existing

@@ -54,10 +54,9 @@
                          extends)
         missing    (keep-indexed (pack-id extends) base-packs)]
 
-    (cond 
-      (seq missing) (schema/failure-with-errors :pack (vec missing))
-      )
-    
+    (cond
+      (seq missing) (schema/failure-with-errors :pack (vec missing)))
+
     (if (seq missing)
       (schema/failure-with-errors :pack (vec missing))
 

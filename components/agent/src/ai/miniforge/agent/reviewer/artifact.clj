@@ -157,7 +157,7 @@
                                :gates-failed (:failed counts)
                                :gates-total (:total counts)
                                :duration-ms duration}
-                              (assoc spent :tokens tokens))})
+              (assoc spent :tokens tokens))})
 
 ;; Phase-lifecycle telemetry
 (defn ^{:stratum 0} enter-review
@@ -282,9 +282,9 @@
                       :gates-failed (:failed counts)
                       :gates-total (:total counts)
                       :duration-ms duration}
-                     (assoc (select-keys normalized [:usage-unavailable? :cost-unavailable?])
-                            :tokens tokens
-                            :cost-usd cost-usd))))
+     (assoc (select-keys normalized [:usage-unavailable? :cost-unavailable?])
+            :tokens tokens
+            :cost-usd cost-usd))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

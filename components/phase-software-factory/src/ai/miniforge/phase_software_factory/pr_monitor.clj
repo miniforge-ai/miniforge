@@ -53,7 +53,7 @@
           (assoc-in [:phase :name] :pr-monitor)
           (assoc-in [:phase :status] :completed)
           (assoc-in [:phase :result] (response/success {:pr-monitor/status :skipped
-                                                         :pr-monitor/reason "No PRs from DAG"})))
+                                                        :pr-monitor/reason "No PRs from DAG"})))
 
       ;; Assemble train and monitor
       (let [plan-tasks (get-in ctx [:execution/phase-results :plan :artifacts 0 :plan/tasks]
@@ -120,7 +120,7 @@
   (-> ctx
       (assoc-in [:phase :status] :failed)
       (assoc-in [:phase :error] {:message (ex-message ex)
-                                  :data (ex-data ex)})))
+                                 :data (ex-data ex)})))
 
 ;------------------------------------------------------------------------------ Layer 1
 

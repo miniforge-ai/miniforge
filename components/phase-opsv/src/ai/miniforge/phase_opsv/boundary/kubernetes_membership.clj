@@ -21,7 +21,7 @@
     (not (m/validate schema/Observation observed))
     (anomaly/anomaly :invalid-input (msg/ts :kubernetes/invalid-membership) {})
     (not (membership/consistent?
-           (update observed :kubernetes/pods (partial lists/typed-list "Pod"))))
+          (update observed :kubernetes/pods (partial lists/typed-list "Pod"))))
     (mismatch)
     :else observed))
 
