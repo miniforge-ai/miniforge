@@ -24,8 +24,8 @@
   (:require
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.capsule-config
-    :refer [git-version-failure listing-argv listing-opts locked-env selector-env-failure version-argv
-            workspace-config-failure]]
+    :refer [git-version-failure listing-argv listing-opts locked-env outside-repository? probe-argv
+            probe-opts selector-env-failure version-argv workspace-config-failure]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.capsule-merge :as capsule-merge]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container
     :refer [chain-container-command container-exec-fn container-git-count exec-in-container]]
@@ -43,18 +43,29 @@
    (fn [cmd opts]) giving an execute! result, once OPTS' env and the
    workspace's git config pass. An env naming another repository or
    system config (`selector-env-failure`) is refused before anything
-   runs. Then `version-argv` and `listing-argv` run with `listing-opts`
-   (OPTS' workdir and deadline, not its env): git older than 2.31 or a
-   version that cannot be read (`git-version-failure`), or a refused
-   config (`workspace-config-failure` for CLONE-URL), is returned in
-   place of the command. The command runs with `locked-env`, after
-   GIT-COUNT (a delay of the container's own entry count) when OPTS' env
-   has no count. execute!'s credentialed commands and persist and
-   restore's network commands (`workspace-exec-fn`) both run through it."
-  [exec! command opts clone-url git-count]
+   runs. Then `version-argv` runs in WORKDIR, the capsule's workspace,
+   with `listing-opts` (OPTS' deadline, not its env): git older than
+   2.31 or a version that cannot be read (`git-version-failure`) is
+   returned in place of the command. Then `listing-argv` runs in
+   WORKDIR, and in OPTS' :workdir when it names a directory that differs
+   (`listing-opts`), and a refusal from either
+   (`workspace-config-failure` for CLONE-URL) is returned in place of the
+   command. The second passes as well when that directory is in no
+   repository (`outside-repository?`, which runs `probe-argv` there with
+   `probe-opts`). A command with no :workdir runs in the capsule's own,
+   the workspace. The command runs with
+   `locked-env`, after GIT-COUNT (a delay of the container's own entry
+   count) when OPTS' env has no count.
+   execute!'s credentialed commands and persist and restore's network
+   commands (`workspace-exec-fn`) both run through it."
+  [exec! command opts workdir clone-url git-count]
   (or (selector-env-failure (:env opts))
-      (git-version-failure (exec! version-argv (listing-opts opts)))
-      (workspace-config-failure (exec! listing-argv (listing-opts opts)) clone-url)
+      (git-version-failure (exec! version-argv (listing-opts opts workdir)))
+      (workspace-config-failure (exec! listing-argv (listing-opts opts workdir)) clone-url)
+      (when (and (:workdir opts) (not= workdir (:workdir opts)))
+        (let [listed (exec! listing-argv (listing-opts opts (:workdir opts)))]
+          (when-not (outside-repository? listed #(exec! probe-argv (probe-opts opts (:workdir opts))))
+            (workspace-config-failure listed clone-url))))
       (exec! command (update opts :env locked-env clone-url git-count))))
 
 (defn ^{:stratum 0} workspace-opts
@@ -143,10 +154,25 @@
       (when (result/err? env) env))))
 
 (defn ^{:stratum 0} recorded-remote
-  "The remote acquire records for persist and restore: `git-remote` of
-   `env-config`, with the :clone-url bootstrap used."
-  [env-config clone-url]
-  (some-> (git-remote env-config) (assoc :clone-url clone-url)))
+  "The remote acquire records for persist, restore and credentialed
+   commands: `git-remote` of `env-config`, with the :clone-url bootstrap
+   used and the capsule's WORKDIR."
+  [env-config clone-url workdir]
+  (some-> (git-remote env-config) (assoc :clone-url clone-url :workdir workdir)))
+
+(defn ^{:stratum 0} remote-repository
+  "`<host>/<owner>/<repo>`, gh's --repo form, for HTTPS-URL, a recorded
+   remote's :https-url, or nil when it is not https://<host>/<owner>/<repo>
+   with an optional .git. The host holds letters, digits, . and -; the
+   owner letters, digits and -, starting with a letter or digit; the
+   repository letters, digits and . _ -, and it is not . or .., which
+   name no repository."
+  [https-url]
+  (when-let [[_ host owner repo]
+             (re-matches #"https://([A-Za-z0-9.-]+)/([A-Za-z0-9][A-Za-z0-9-]*)/([A-Za-z0-9._-]+?)(?:\.git)?/?"
+                         (str https-url))]
+    (when-not (#{"." ".."} repo)
+      (str host "/" owner "/" repo))))
 
 (def ^{:stratum 0} checked-out-branch-command
   "Args, after `git -C <workdir>`, that print the exact name of the
@@ -218,7 +244,7 @@
         (let [env @cred-env
               cmd (network-command-for cmd env remote)]
           (if (seq env)
-            (config-checked-exec exec-opts! cmd {:workdir workdir :env env} (:clone-url remote) git-count)
+            (config-checked-exec exec-opts! cmd {:workdir workdir :env env} workdir (:clone-url remote) git-count)
             (exec! cmd env)))
         (exec! cmd nil)))))
 

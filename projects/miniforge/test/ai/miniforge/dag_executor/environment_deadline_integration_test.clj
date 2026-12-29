@@ -34,6 +34,7 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli-test-support :refer [after-clean-listing]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.capsule-git :as capsule-git]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container :as oci-ctr]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.launch :as launch]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process :as oci-run]
    [ai.miniforge.dag-executor.protocols.impl.runtime.process :as process]
    [ai.miniforge.dag-executor.result :as result]
@@ -173,7 +174,8 @@
   (let [executor (oci-cli/create-oci-cli-executor {:runtime-kind :podman
                                                    :executable (str runtime)})
         clone-url "https://example.test/o/r.git"
-        remote (capsule-git/recorded-remote {:repo-url "https://u:t@example.test/o/r.git"} clone-url)
+        remote (capsule-git/recorded-remote {:repo-url "https://u:t@example.test/o/r.git"} clone-url
+                                            launch/default-workdir)
         _ (reset! (:git-remotes executor) {"c" remote})
         start (System/currentTimeMillis)
         reply (with-redefs [oci-ctr/exec-in-container (after-clean-listing clone-url oci-ctr/exec-in-container)]
