@@ -250,15 +250,21 @@
         thrown  (or (:thrown outcome) (interrupted helper))
         undo!   #(acquisition/without-interrupt (fn [] (remove! descriptor helper)))
         ;; What a removal outcome did not finish, as a throwable to suppress.
-        failure (fn [removal problem] (or (:thrown removal) (ex-info (:message problem) problem)))]
+        failure (fn [removal problem] (or (:thrown removal) (ex-info (:message problem) problem)))
+        ;; A throw that is neither an Error nor an interrupt, with an
+        ;; interrupt pending after the removal: thrown as that interrupt.
+        masked? (fn [t] (and (nil? (cleanup/fatal-cause t)) (some? (interrupted helper))))]
     (cond
       (and (nil? thrown) (result/ok? (:value outcome)))
       (:value outcome)
 
       thrown
-      (cleanup/after-failure! thrown #(let [removal {:value (undo!)}]
-                                        (when-let [problem (removal-problem helper removal)]
-                                          (throw (failure removal problem)))))
+      (try+
+        (cleanup/after-failure! thrown #(let [removal {:value (undo!)}]
+                                          (when-let [problem (removal-problem helper removal)]
+                                            (throw (failure removal problem)))))
+        (catch masked? _
+          (cleanup/propagate! (doto ^Throwable (interrupted helper) (.addSuppressed (:throwable &throw-context))))))
 
       :else
       ;; An Error the removal throws is not caught: it ends the launch.

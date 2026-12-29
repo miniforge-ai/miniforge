@@ -357,6 +357,22 @@
         (is (= suppressed (count (some-> ^Throwable thrown .getSuppressed))) case)
         (is (= 1 removals) case)))))
 
+(deftest ^{:stratum 2} test-a-launch-throw-with-an-interrupt-pending-after-its-removal-is-thrown-as-the-interrupt
+  (testing "given a run that throws, with an interrupt landing during the removal or set before the throw → one
+            removal, then InterruptedException with the interrupt set and the run's exception suppressed on it"
+    (let [caller (Thread/currentThread)]
+      (doseq [[case run remove] [["during the removal" #(throw (IllegalStateException. "run boom"))
+                                  #(do (.interrupt caller) (result/ok {:released? true}))]
+                                 ["before the throw" #(do (.interrupt caller) (throw (IllegalStateException. "run boom")))
+                                  #(result/ok {:released? true})]]]
+        (let [{:keys [result thrown interrupted? removals]}
+              (start-with {:run run :exec (constantly (version-result "" 0)) :remove remove})]
+          (is (instance? InterruptedException thrown) case)
+          (is (= ["run boom"] (map ex-message (some-> ^Throwable thrown .getSuppressed))) case)
+          (is (true? interrupted?) case)
+          (is (nil? result) case)
+          (is (= 1 removals) case))))))
+
 (deftest ^{:stratum 2} test-an-error-the-removal-throws-ends-the-launch
   (testing "given a git older than the floor, and a removal that throws an Error → that Error; one removal"
     (let [{:keys [result thrown removals]}
