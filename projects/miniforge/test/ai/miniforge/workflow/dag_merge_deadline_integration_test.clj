@@ -22,6 +22,7 @@
    worktree. Here, not in the workflow component: it starts git
    processes and waits for a deadline."
   (:require
+   [ai.miniforge.release-executor.interface :as release]
    [ai.miniforge.subprocess.interface :as subprocess]
    [ai.miniforge.workflow.dag-merge :as dag-merge]
    [ai.miniforge.workflow.dag-merge-attempt :as dag-merge-attempt]
@@ -148,6 +149,22 @@
           (dag-merge-attempt/cleanup-worktree! (str repo) worktree))
         (is (not (fs/exists? worktree)))
         (is (empty? (registered-worktrees repo)))
+        (finally (fs/delete-tree repo))))))
+
+(deftest ^{:stratum 1} test-a-merge-past-the-deadline-lists-no-config
+  (testing "given a passed run deadline → preparing the parents starts no
+            config listing, and the first read gives its deadline failure"
+    (let [repo    (fs/create-temp-dir {:prefix "merge-preflight-"})
+          started (atom 0)]
+      (try
+        (git! repo "init" "-q")
+        (let [registry {:a {:branch "task-a"} :b {:branch "task-b"}}
+              result   (with-redefs [release/repository-config-keys (fn [& _] (swap! started inc) {:success? true})]
+                         (binding [merge-git/*deadline-ms* (dec (System/currentTimeMillis))]
+                           (dag-merge-attempt/prepare-effective-parents (str repo) registry [:a :b] "task-c" :git-merge)))]
+          (is (zero? @started))
+          (is (= :anomalies/dag-multi-parent-branch-unresolvable (:anomaly/category result)))
+          (is (= (messages/t :dag.merge/git-deadline-passed) (:git/stderr result))))
         (finally (fs/delete-tree repo))))))
 
 ;------------------------------------------------------------------------------ Layer 2
