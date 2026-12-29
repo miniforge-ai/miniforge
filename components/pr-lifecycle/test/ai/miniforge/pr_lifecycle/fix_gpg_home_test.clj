@@ -30,12 +30,13 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (deftest ^{:stratum 0} test-the-gpg-home-is-found-as-gpg-finds-it
-  (testing "given GNUPGHOME, an empty or unset GNUPGHOME, a ~/ GNUPGHOME, a relative GNUPGHOME and no HOME → GNUPGHOME, HOME/.gnupg, the home directory joined, the relative path, and this user's home's .gnupg"
+  (testing "given GNUPGHOME, an empty or unset GNUPGHOME, a ~/ GNUPGHOME and a relative GNUPGHOME → GNUPGHOME, HOME/.gnupg, HOME joined, the relative path; given no GNUPGHOME and an empty or unset HOME, or a ~/ GNUPGHOME and no HOME → nil, whatever user.home says"
     (is (= "/g" (sut/home {"GNUPGHOME" "/g" "HOME" "/h"})))
     (is (= ["/h/.gnupg" "/h/.gnupg"] (map sut/home [{"GNUPGHOME" "" "HOME" "/h"} {"HOME" "/h"}])))
     (is (= "/h/g" (sut/home {"GNUPGHOME" "~/g" "HOME" "/h"})))
     (is (= "g" (sut/home {"GNUPGHOME" "g" "HOME" "/h"})))
-    (is (= (str (System/getProperty "user.home") "/.gnupg") (sut/home {"HOME" ""})))))
+    (is (= "/g" (sut/home {"GNUPGHOME" "/g"})))
+    (is (= [nil nil nil] (map sut/home [{"HOME" ""} {} {"GNUPGHOME" "~/g"}])))))
 
 (defn ^{:stratum 0} with-dirs
   "Call `f` with {:at :ctx}: `at` joins a name to a new temp dir holding
@@ -64,7 +65,7 @@
                  (map why [{"GNUPGHOME" (at "wt/.gh")} {"GNUPGHOME" (at "wt/missing")} {"HOME" (at "wt")}
                            {"GNUPGHOME" "rel"} {"GNUPGHOME" (at "out/linked")}])))
           (doseq [n ["common.conf" "gpg.conf" "gpgsm.conf" "gpg-agent.conf" "dirmngr.conf" "scdaemon.conf"
-                     "keyboxd.conf" "tpm2daemon.conf" "gpg.conf-2.4" "common.conf-2"]
+                     "keyboxd.conf" "tpm2daemon.conf" "gpg.conf-2.4" "common.conf-2" "GPG.CONF" "Common.Conf-2"]
                   target ["wt/x" "gd"]]
             (fs/create-sym-link (at (str "out/h/" n)) (at target))
             (is (= (str "../out/h/" n) (why {"GNUPGHOME" (at "out/h")})) (pr-str [n target]))
@@ -72,9 +73,23 @@
           (spit (at "out/h/gpg.conf") "keyserver x\n")
           (fs/create-sym-link (at "out/h/pubring.kbx") (at "wt/x"))
           (is (= [:ok :ok] (map why [{"GNUPGHOME" (at "out/h")} {"GNUPGHOME" (at "out/none")}])))
+          (is (= (at "out/h") (:data (sut/check ctx (at "wt") {"GNUPGHOME" (at "out/h")}))))
           (let [msg (get-in (sut/check ctx (at "wt") {"GNUPGHOME" (at "wt/.gh")}) [:error :message])]
             (is (str/includes? msg ".gh"))
             (is (not (str/includes? msg "s3cr3t")))))))))
+
+(deftest ^{:stratum 1} test-a-gpg-home-the-check-cannot-know-or-list-is-refused
+  (testing "given no GNUPGHOME and no HOME → refused as :no-home; given a home outside that this user cannot list (skipped when the process runs as root, which lists it) → refused as :unlisted, naming it"
+    (with-dirs
+      (fn [{:keys [at ctx]}]
+        (let [problem #(get-in (sut/check ctx (at "wt") %) [:error :data (if %2 %2 :problem)])]
+          (is (= :no-home (problem {} nil)))
+          (fs/create-sym-link (at "out/h/gpg.conf-2") (at "wt/x"))
+          (fs/set-posix-file-permissions (at "out/h") "--x------")
+          (try
+            (when-not (= "root" (System/getProperty "user.name"))
+              (is (= [:unlisted "../out/h"] (map #(problem {"GNUPGHOME" (at "out/h")} %) [:problem :path]))))
+            (finally (fs/set-posix-file-permissions (at "out/h") "rwx------"))))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

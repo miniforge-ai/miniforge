@@ -55,7 +55,8 @@
    repository for :local (`url` nil). :url is the address the check
    returned, git's own rewrite of `url`, and nil for :local; :args the
    global options `fix-git-pins/pinned-args`; :env the clean environment
-   with `fix-git-pins/pinned-env` for the address's transport. ssh runs
+   with `fix-git-pins/pinned-env` for the address's transport, and for
+   :local GNUPGHOME set to the gpg home the gpg home check judged. ssh runs
    as `fix-helper-paths/program-path` finds it in the check's context.
    Run the command with these three as given, right after the gate, and
    with `release/run-bounded`'s :ignore-defaults-env?, as the check's own
@@ -68,10 +69,13 @@
   [worktree-path git-env url direction]
   (let [env (git-env/clean-env git-env)]
     (dag/when-let-ok [{{:keys [listing context]} :data} (helpers/check worktree-path env direction)
-                      {address :data} (if (= :local direction)
+                      {checked :data} (if (= :local direction)
                                         (gpg-home/check context worktree-path env)
                                         (target/check target-rules/rules listing url direction))]
-      (let [scheme (some-> address target-url/url-parts :scheme)
+      (let [local? (= :local direction)
+            address (when-not local? checked)
+            env (cond-> env local? (assoc "GNUPGHOME" checked))
+            scheme (some-> address target-url/url-parts :scheme)
             ssh (when (= "ssh" scheme) (:program/path (helper-paths/program-path context "ssh")))]
         (if (and (= "ssh" scheme) (nil? ssh))
           (no-ssh-refusal)

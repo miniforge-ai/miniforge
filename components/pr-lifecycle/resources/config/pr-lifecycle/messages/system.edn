@@ -245,6 +245,10 @@
   :fix/helper-config-unreadable
   "The git config of {path} could not be listed, or its top level, git dirs or git's exec path read, so its helpers cannot be checked"
 
+  :fix/gpg-home-unknown
+  "With neither GNUPGHOME nor HOME set, the gpg home a signing git command reads is not known"
+  :fix/gpg-home-unlisted
+  "The gpg home, {path} from the worktree, cannot be listed, so the gpg configuration files in it cannot be checked"
   :fix/gpg-home-inside
   "The gpg home or a gpg configuration file a signing git command reads, {path} from the worktree, is in the worktree or a git dir, which can change the programs gpg starts"
 

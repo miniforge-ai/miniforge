@@ -247,14 +247,13 @@
           (is (signs? unpinned [])))))))
 
 (deftest ^{:stratum 2
-           :doc "Runs only where gpg 2.4 or later is on PATH; elsewhere it asserts nothing. gpg runs with GNUPGHOME and HOME in the test's temp dir, and its config names a script that records its arguments and exits as keyboxd, gpg-agent and dirmngr, so gpg starts none of them and no process is left to stop. It takes about 9 s: gpg waits that long for the keyboxd socket the script never makes, which is how the row shows a config file in the home starting a program. The signed commit-tree runs under bounded-git's 60 s bound, and a run that reaches it fails the row."}
+           :doc "Runs only where gpg 2.4 or later is on PATH; elsewhere it asserts nothing. The gpg version-checked is linked into base/bin, first on the gate's PATH, so the test runs that gpg. gpg runs with GNUPGHOME and HOME in the test's temp dir, and its config names a script that records its arguments and exits as keyboxd, gpg-agent and dirmngr, so gpg starts none of them and no process is left to stop. It takes about 9 s: gpg waits that long for the keyboxd socket the script never makes, which is how the row shows a config file in the home starting a program. The signed commit-tree runs under bounded-git's 60 s bound, and a run that reaches it fails the row."}
   test-a-signer-reads-the-gpg-home-the-gate-checks
   (testing "given gpg 2.4 or later, and a gpg home outside the worktree whose common.conf names a recording script as keyboxd → the :local gate passes and a signed commit-tree under its triple runs the script with that home as --homedir; given the same home in the worktree → the :local gate refuses, naming it from the worktree"
     (when-let [gpg (gpg-reading-common-conf)]
       (with-repo "fix-gate-gpg-home-"
         (fn [{:keys [base worktree env]}]
           (let [at #(str (fs/path base %))
-                env (update env "PATH" str ":" (fs/parent gpg))
                 home! (fn [dir]
                         (fs/create-dirs dir)
                         (fs/set-posix-file-permissions dir "rwx------")
@@ -262,6 +261,7 @@
                         (spit (str (fs/path dir "gpg.conf")) (str "agent-program " (at "rec.sh") "\ndirmngr-program " (at "rec.sh") "\n"))
                         dir)
                 inside (str (fs/path worktree ".gh"))]
+            (fs/create-sym-link (at "bin/gpg") gpg)
             (spit (at "rec.sh") (str "#!/bin/sh\nprintf '%s\\n' \"$@\" >> '" (at "ran") "'\nexit 1\n"))
             (fs/set-posix-file-permissions (at "rec.sh") "rwx------")
             (let [local (sut/gate worktree (assoc env "GNUPGHOME" (home! (at "gh"))) nil :local)

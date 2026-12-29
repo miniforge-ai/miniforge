@@ -50,7 +50,7 @@
   "`sut/gate` on `host-env` for `url` and `direction`, the helper check
    answering ok with `listing` (or `check`'s answer) and recording the
    environment it was given in `seen`, the gpg home check answering
-   `gpg` (else ok) and recording its environment as :gpg in `seen`'s
+   `gpg` (else ok with the home /gh) and recording its environment as :gpg in `seen`'s
    metadata, and ssh found at `ssh`."
   [seen listing url direction & {:keys [ssh check gpg]}]
   (with-redefs [helpers/check (fn [_ env _direction]
@@ -58,7 +58,7 @@
                                 (or check (dag/ok {:listing listing :context {} :exec-path "/x"})))
                 gpg-home/check (fn [_ctx _worktree env]
                                  (swap! seen vary-meta assoc :gpg env)
-                                 (or gpg (dag/ok nil)))
+                                 (or gpg (dag/ok "/gh")))
                 helper-paths/program-path (constantly (when ssh {:program/path ssh}))]
     (sut/gate "/w" host-env url direction)))
 
@@ -73,9 +73,9 @@
         (is (= pins/pinned-args args))
         (is (= (merge kept (pins/pinned-env "https" nil)) env))
         (is (= kept @seen))))
-    (testing "given :local → no address, no transport allowed, and no address check, so an http setting it refuses passes"
+    (testing "given :local → no address, no transport allowed, GNUPGHOME the gpg home check's home, and no address check, so an http setting it refuses passes"
       (let [{:keys [url env]} (:data (gate seen [(entry "http.proxy" "http://p")] nil :local))]
-        (is (= [nil ""] [url (get env "GIT_ALLOW_PROTOCOL")]))))
+        (is (= [nil "" "/gh"] [url (get env "GIT_ALLOW_PROTOCOL") (get env "GNUPGHOME")]))))
     (testing "given a helper refusal → that refusal; given a rewrite to another host → refused"
       (let [refused (dag/err :fix-helper-refused "refused" {})]
         (is (= refused (gate seen [] "https://github.com/o/r" :push :check refused))))
