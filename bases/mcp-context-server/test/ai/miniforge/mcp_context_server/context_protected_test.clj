@@ -21,75 +21,16 @@
    the files beside them."
   (:require [ai.miniforge.mcp-context-server.context-cache :as cache]
             [ai.miniforge.mcp-context-server.context-cache.protected :as protected]
+            [ai.miniforge.mcp-context-server.context-protected-fixtures
+             :refer [content context-write file git! link! no-attributes refused? serve! with-repository]]
             [clojure.java.io :as io]
             [clojure.java.shell :as shell]
-            [clojure.string :as str]
             [clojure.test :refer [deftest is testing use-fixtures]])
-  (:import (java.nio.file Files)
-           (java.nio.file.attribute FileAttribute)))
+  (:import (java.nio.file Files)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:stratum 0} ^:private ^:dynamic *base*
-  "The running test's directory. Its `repo` is the worktree."
-  nil)
-
-(defn- ^{:stratum 0} no-attributes [] (make-array FileAttribute 0))
-
-(defn- ^{:stratum 0} git! [dir & args]
-  (let [{:keys [exit err]} (apply shell/sh "git" "-c" "user.name=t" "-c" "user.email=t@example.com"
-                                  "-c" "commit.gpgsign=false" (concat args [:dir (str dir)]))]
-    (assert (zero? exit) err)))
-
-(defn- ^{:stratum 0} context-write [path]
-  (cache/handle-context-write {"path" path "content" "planted"}))
-
-(defn- ^{:stratum 0} refused? [response]
-  (and (:isError response)
-       (str/includes? (get-in response [:content 0 :text]) "Refusing to write")))
-
-;------------------------------------------------------------------------------ Layer 1
-
-(defn- ^{:stratum 1} file ^java.io.File [& names]
-  (apply io/file *base* names))
-
-(defn- ^{:stratum 1} serve!
-  "Point the server's reads and writes at the worktree `dir`."
-  [dir]
-  (cache/reset-state!)
-  (cache/set-workdir! (str dir))
-  (swap! cache/cache-state assoc :source-root (str dir)))
-
-(defn- ^{:stratum 1} with-repository [f]
-  (let [base (.toFile (Files/createTempDirectory "context-protected-test-" (no-attributes)))
-        repo (io/file base "repo")]
-    (.mkdirs repo)
-    (git! repo "init" "-q")
-    (serve! repo)
-    (try
-      (binding [*base* base] (f))
-      (finally
-        (cache/reset-state!)
-        (run! #(Files/deleteIfExists (.toPath ^java.io.File %))
-              (reverse (tree-seq #(and (.isDirectory ^java.io.File %)
-                                       (not (Files/isSymbolicLink (.toPath ^java.io.File %))))
-                                 #(.listFiles ^java.io.File %) base)))))))
-
-;------------------------------------------------------------------------------ Layer 2
-
-(defn- ^{:stratum 2} content
-  "The text of `path` in the worktree, or nil when it is not a file."
-  [path]
-  (let [f (file "repo" path)]
-    (when (.isFile f) (slurp f))))
-
-(defn- ^{:stratum 2} link!
-  "Make `link` in the worktree a symbolic link to `target`."
-  [link target]
-  (io/make-parents (file "repo" link))
-  (Files/createSymbolicLink (.toPath (file "repo" link)) (.toPath (io/file target)) (no-attributes)))
-
-(deftest ^{:stratum 2} test-git-metadata-and-managed-config-are-refused
+(deftest ^{:stratum 0} test-git-metadata-and-managed-config-are-refused
   (doseq [path [".git/config" ".git/hooks/pre-commit" ".GIT/hooks/pre-commit" "sub/.git/config" ".git"
                 "src/../.git/hooks/pre-commit"
                 ".cursor/cli.json" ".cursor/mcp.json" ".Cursor/CLI.json" ".claude/settings.json"
@@ -101,7 +42,7 @@
         (is (refused? (context-write (str (file "repo" path)))) "by its absolute path")
         (is (= before (content path)))))))
 
-(deftest ^{:stratum 2} test-context-edit-is-refused-too
+(deftest ^{:stratum 0} test-context-edit-is-refused-too
   (io/make-parents (file "repo" ".cursor" "cli.json"))
   (doseq [path [".git/config" ".cursor/cli.json"]]
     (testing (str "given an edit of " path " → refused, and the file unchanged")
@@ -109,14 +50,14 @@
       (is (refused? (cache/handle-context-edit {"path" path "old_string" "one" "new_string" "a"})))
       (is (= "one place" (slurp (file "repo" path)))))))
 
-(deftest ^{:stratum 2} test-the-files-beside-them-are-still-written
+(deftest ^{:stratum 0} test-the-files-beside-them-are-still-written
   (doseq [path ["src/a.clj" ".gitignore" ".github/workflows/ci.yml" ".cursor/rules/style.mdc"
                 ".claude/skills/x/SKILL.md" ".miniforge/plan.edn" "docs/git/config" "packages/a/.mcp.json"]]
     (testing (str "given " path " → written")
       (is (not (:isError (context-write path))))
       (is (= "planted" (slurp (file "repo" path)))))))
 
-(deftest ^{:stratum 2} test-links-to-them-are-refused
+(deftest ^{:stratum 0} test-links-to-them-are-refused
   (testing "given a link to a git hook that does not exist yet → refused, and no hook made"
     (link! "tools/hook" "../.git/hooks/pre-commit")
     (is (refused? (context-write "tools/hook")))
@@ -184,7 +125,7 @@
     (is (refused? (context-write "out.txt")))
     (is (not (.exists (file "outside.txt"))))))
 
-(deftest ^{:stratum 2} test-metadata-git-keeps-elsewhere-is-refused
+(deftest ^{:stratum 0} test-metadata-git-keeps-elsewhere-is-refused
   (testing "given core.hooksPath in the worktree → a hook there is refused"
     (git! (file "repo") "config" "core.hooksPath" "tools/hooks")
     (is (refused? (context-write "tools/hooks/pre-push"))))
