@@ -101,7 +101,8 @@
    When the first arg is a pack directory, the command looks for a single
    `pipelines/*.edn` file and, if `--env` is a bare name, resolves it as
    `<pack>/envs/<name>.edn`. Otherwise both arguments are used as file
-   paths directly."
+   paths directly. A relative `--runs-dir` is read from the directory the
+   command is called from."
   [opts]
   (let [{:keys [pack env out recover resume replace runs-dir workbench-out experiment-id label source-hash
                 baseline snapshot-id run-id]} opts]
@@ -118,7 +119,7 @@
                      recover        (into ["--recover" (str recover)])
                      resume         (conj "--resume")
                      replace        (conj "--replace")
-                     runs-dir       (into ["--runs-dir" (str runs-dir)])
+                     runs-dir       (into ["--runs-dir" (etl-paths/from-caller runs-dir)])
                      workbench-out  (into ["--workbench-out" workbench-out])
                      experiment-id  (into ["--experiment-id" experiment-id])
                      label          (into ["--label" label])
