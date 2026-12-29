@@ -18,9 +18,8 @@
 (ns ai.miniforge.dag-executor.acquisition-interrupt-integration-test
   "An interrupt of the thread waiting in `with-acquisition-timeout`: the
    body is cancelled, its result reaches exactly one of the caller and
-   `abandon!`, and the caller keeps its interrupt flag. It runs a real
-   `/bin/sleep` and 50 thread races, over 100 ms, so it is a project
-   test."
+   `abandon!`, and the caller keeps its interrupt flag. It starts a real
+   `/bin/sleep` and runs 50 thread races, so it is a project test."
   (:require
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.acquisition :as oci-acq]
