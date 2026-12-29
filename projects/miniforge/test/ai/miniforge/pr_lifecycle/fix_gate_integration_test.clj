@@ -18,15 +18,17 @@
 (ns ai.miniforge.pr-lifecycle.fix-gate-integration-test
   "The gate against real git: the fix loop's git commands run under its
    triple, a program the config plants does not run, a config that would
-   move a command elsewhere is refused, and a partial clone's missing
-   object is not fetched. Project tests: each builds real repositories,
-   which takes longer than a brick test may."
+   move a command elsewhere is refused, a partial clone's missing object
+   is not fetched, and the gate judges the worktree whatever the process
+   defaults bind. Project tests: each builds real repositories, which
+   takes longer than a brick test may."
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.git-repo-fixtures :refer [branch git! marker-script! pushed-repo! repo!]]
    [ai.miniforge.pr-lifecycle.bounded-git :as bounded-git]
    [ai.miniforge.pr-lifecycle.fix-gate :as sut]
    [babashka.fs :as fs]
+   [babashka.process :as process]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]))
 
@@ -184,6 +186,17 @@
           (is (not (has?)))
           (bounded-git/run partial env ["cat-file" "-e" blob])
           (is (has?)))))))
+
+(deftest ^{:stratum 2} test-the-gate-judges-the-worktree-whatever-the-process-defaults-bind
+  (testing "given core.sshCommand set in the worktree's config, and babashka.process *defaults* binding GIT_DIR to another repository's git dir and PATH in :extra-env → the :fetch gate still refuses the worktree's key"
+    (with-repo "fix-gate-defaults-"
+      (fn [{:keys [base worktree remote env]}]
+        (let [other (repo! (fs/path base "other") {"o.txt" "o\n"})]
+          (git! worktree "config" "core.sshCommand" "ssh-x")
+          (binding [process/*defaults* (assoc process/*defaults* :extra-env {"GIT_DIR" (str (fs/path other ".git"))
+                                                                             "PATH" (str base "/bin:" (get env "PATH"))})]
+            (is (= [["core.sshcommand" :not-allowed]]
+                   (map (juxt :key :reason) (get-in (sut/gate worktree env remote :fetch) [:error :data :refused]))))))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

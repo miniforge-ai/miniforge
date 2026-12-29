@@ -61,12 +61,13 @@
 (defn ^{:stratum 0} git-out
   "Stdout of `git args` in `worktree-path` from `git-env` under the fix
    path's deadline (`bounded-git/run`), or nil when git fails, runs past
-   it or throws. An interrupt, as a result, the thread's flag or thrown,
+   it or throws. git starts from `git-env` alone: an :extra-env bound in
+   `babashka.process/*defaults*` adds nothing (:ignore-defaults-env?). An interrupt, as a result, the thread's flag or thrown,
    is rethrown with the flag set, and an Error is rethrown
    (`cleanup/propagate!`): a cancelled fix loop is not an unreadable config."
   [worktree-path git-env args]
   (try+
-    (let [{:keys [exit out interrupted?]} (bounded-git/run worktree-path git-env args)]
+    (let [{:keys [exit out interrupted?]} (bounded-git/run worktree-path git-env args {:ignore-defaults-env? true})]
       (when (or interrupted? (.isInterrupted (Thread/currentThread)))
         (cleanup/propagate! (InterruptedException.)))
       (when (= 0 exit)
