@@ -12,8 +12,8 @@ The helper check behind `fix-gate/gate` now judges a config key only for the dir
 The signer keys (gpg.program, gpg.openpgp.program, gpg.x509.program, gpg.ssh.program and gpg.ssh.defaultKeyCommand)
 are judged for a :local command and not for a :fetch or a :push. The gate's pinned options turn off push signing, so
 a push under the gate starts no signer whatever the config says. For a :local command, which can sign, the gate also
-refuses a gpg home, or a gpg configuration file in it, that the worktree or a git dir can change, and pins the signing
-program git runs by name to the file it found.
+refuses a gpg home, or a gpg configuration file in it, that the worktree or a git dir can change, pins the signing
+program to the one the check judged or found, and pins gpg.ssh.defaultKeyCommand empty.
 
 Part of the stack that replaces PR #2263. Builds on #3701 (`fix/pr-fix-git-pins-2`), now merged; this PR targets main.
 
@@ -61,18 +61,22 @@ files.
 6. `fix-gate/gate` passes its direction to the helper check, and for :local runs `fix-gpg-home/check` on the clean
    environment the command runs with, with the helper check's path context, and sets the command's GNUPGHOME to the
    home the check judged, so gpg reads that directory.
-7. `fix-signer` (new), `pins`: the global options for a :local command. With no program key set for the signing
-   format (gpg.format, last value, default openpgp), git runs gpg, gpgsm or ssh-keygen by name, from its exec path and
-   then PATH. `pins` gives `-c gpg.format=<format>` and, with no key naming the format's program set,
-   `-c gpg.<format>.program=<path>` for the file `fix-helper-paths/program-path` finds, or no program option when no
-   file of that name is on the exec path or PATH. A command-line `-c` is read after every config file, so config
-   written after the check, in an included or a worktree config file too, changes neither; a real-git run confirmed
-   this for gpg.program, gpg.format and each format's program key. With the format's program key set, only the format
-   is pinned: the allowlist judged the program. A gpg.format value git does not take runs no signer and is passed on.
-   `pins` refuses (`dag/err :git-signer-refused`, `:fix/signer-unsafe`) when PATH or the exec path is unsafe
+7. `fix-signer` (new), `pins`: the global options for a :local command: `-c gpg.format=<format>` (gpg.format, last
+   value, default openpgp), `-c gpg.ssh.defaultKeyCommand=` and, for a format git knows, `-c
+   gpg.<format>.program=<program>`. The program is the last value the listing gives one of the format's program keys
+   (gpg.program or gpg.openpgp.program for openpgp: git takes the last of the two it reads), which the allowlist
+   judged: a path as written, a bare name as the file `fix-helper-paths/program-path` finds. With no key set it is
+   the format's default, gpg, gpgsm or ssh-keygen, which git runs by name from its exec path and then PATH, as the
+   file found. When no file of the name is on the exec path or PATH, the program is pinned empty, and git fails to
+   run it. A command-line `-c` is read after every config file, so config written after the check, in an included or
+   a worktree config file too, changes none of these; a real-git run confirmed this for gpg.program, gpg.format, each
+   format's program key and gpg.ssh.defaultKeyCommand, and that an empty program or default-key command runs
+   nothing. The helper check refuses gpg.ssh.defaultKeyCommand for :local, so its empty pin replaces no judged value.
+   A gpg.format value git does not take runs no signer and is passed on. `program-pin` refuses
+   (`dag/err :git-signer-refused`, `:fix/signer-unsafe`) a bare name when PATH or the exec path is unsafe
    (`fix-helper-paths/context`'s :unsafe-path? and :unsafe-exec-path?: an entry that is empty, relative or
    `inside?` the worktree or a git dir, whether it exists or not, a `:` in the exec path, or a worktree or git dir
-   whose real path is not known), or when a file of the program's name is found that the worktree or a git dir can
+   whose real path is not known), or when a file of the name is found that the worktree or a git dir can
    change. The gate's clean environment keeps the operator's PATH as given, so such an entry there, an empty one from
    `::` or a trailing `:` included, refuses every :local command while the program key is unset.
 8. `fix-gate/gate` adds `pins`' options after `fix-git-pins/pinned-args` for :local, and returns its refusal.
@@ -102,11 +106,13 @@ verifier, and the pinned options set `fetch.recurseSubmodules=false`, so no nest
    3. `test-a-gpg-home-the-check-cannot-know-or-list-is-refused` (new): no GNUPGHOME and no HOME is refused as
       `:no-home`; an execute-only home outside is refused as `:unlisted`, naming it. The second row asserts nothing
       when the process runs as root, which can list the directory, as the test's `:doc` says.
-4. `fix-signer-test` (new, no program runs): the last gpg.format wins and none is openpgp; with no program key for
-   openpgp, x509 or ssh, the format and the file found on PATH are pinned; with the format's key set only the format,
-   and with another format's key the program still; an unknown format alone; no file of the name on a safe path gives
-   the format alone. Refused: the name on PATH linked into the worktree; no file of the name with a PATH entry in the
-   worktree, or an empty entry. Not refused with the program key set, whatever PATH holds.
+4. `fix-signer-test` (new, no program runs): the last gpg.format wins and none is openpgp. Every known format's pins
+   carry the format and an empty default-key command. With no program key for openpgp, x509 or ssh, the file found on
+   PATH is pinned; a key's bare name is pinned as the file found and a path as written; of gpg.openpgp.program and
+   gpg.program the last; another format's key leaves the default; an unknown format gets no program pin; no file of
+   the name on a safe path pins the program empty. Refused: the name on PATH linked into the worktree, by default or as
+   the key's bare value; no file of the name with a PATH entry in the worktree, or an empty entry. A key set to a path
+   is pinned whatever PATH holds.
 5. `fix-gate-test`: the stubbed check takes the direction. For :local the gate runs the gpg home check on the clean
    environment, returns its refusal, and on success sets GNUPGHOME to the home it gives; for :fetch and :push it does
    not run it and sets no GNUPGHOME. For :local the args end with the signer's pins, and its refusal is returned;
@@ -132,10 +138,16 @@ verifier, and the pinned options set `fetch.recurseSubmodules=false`, so no nest
    4. `test-a-local-command-signs-with-the-signer-the-gate-found` (new): with no gpg.program and a gpg script first on
       PATH outside the worktree, a signed `commit-tree` under the :local triple runs that script, also once the
       worktree's config names another signer and gpg.format ssh after the gate.
+   5. `test-a-local-command-signs-with-the-program-the-gate-judged` (new): gpg.program in the global config set to a
+      gpg script's path outside the worktree; a signed `commit-tree` under the :local triple runs it, also once the
+      worktree's config names another gpg.program after the gate, which does not run.
+   6. `test-a-default-key-command-written-after-the-gate-does-not-run` (new): gpg.format ssh in the global config, no
+      user.signingKey, and gpg.ssh.defaultKeyCommand set in the worktree's config after the gate; a signed
+      `commit-tree` under the :local triple does not run it, and with the default-key pin removed it does.
 8. Under Babashka, the fix component test namespaces but `fix-loop-head-test`, which needs the JVM, and the three
-   project namespaces: 129 tests, 963 assertions, 0 failures.
-9. Under Babashka, 38 mutants, all killed: 26 from the earlier rounds, with the restored tests passing (20 tests, 151
-   assertions); 11 for the signer pins, with the restored tests passing (16 tests, 83 assertions); and 1 for
+   project namespaces: 131 tests, 966 assertions, 0 failures.
+9. Under Babashka, 39 mutants, all killed: 26 from the earlier rounds, with the restored tests passing (20 tests, 151
+   assertions); 12 for the signer pins, with the restored tests passing (17 tests, 68 assertions); and 1 for
    `options` left out of `conf-file`. The 26:
    the exemption applied to :local; widened to all `gpg.*` keys; an exemption with directions never holding; gpg.program's
    exemption without :fetch; an empty `:directions` accepted; the gate checking every command as :local; the check
@@ -144,23 +156,26 @@ verifier, and the pinned options set `fetch.recurseSubmodules=false`, so no nest
    cleaning; GNUPGHOME ignored (unit and real-gpg test); an empty GNUPGHOME taken; an empty HOME taken; `~/` not
    expanded; the conf files not judged; the `-<version>` forms not judged; scdaemon.conf not judged; the refusal
    naming the absolute path; conf names matched in one case only; no HOME falling back to `user.home` (killed by
-   the home and the check test); an unlisted home taken as empty; GNUPGHOME not set for :local. The 11: the gate
-   dropping the signer's options (killed by the project test) or its refusal; the first gpg.format taken; no format
-   pin; the wrong default for x509 or ssh; any program key taken as the format's; the format's key ignored; an unsafe
-   path ignored; a file the worktree can change taken; no program pin.
+   the home and the check test); an unlisted home taken as empty; GNUPGHOME not set for :local. The 12: the configured
+   program ignored; the first program key taken; a path not pinned as written; a configured program not pinned
+   (killed by the project test); no default-key pin (project test); no empty program pin; an unsafe path ignored; a
+   file the worktree can change taken; no format pin; the found program not pinned (project test); the wrong default
+   for x509 or ssh.
 10. On the JVM, ten component and three project namespaces, `*warn-on-reflection*` on and no warning in the
-    pr-lifecycle namespaces: six passes in one JVM, 450 tests, 4326 assertions, 0 failures, 0 errors, on 1ea0f0fe17.
+    pr-lifecycle namespaces: six passes in one JVM, 462 tests, 4344 assertions, 0 failures, 0 errors, on 0c1e8044dc.
     The new component tests took 0 ms to 15 ms at their best warm pass; the `fix-signer-test` ones 0 ms, 3 ms and
-    4 ms. The new project tests took 418 ms, 693 ms, 646 ms (the signer pin) and 9937 ms; the last waits for gpg's
+    4 ms. The new project tests took 418 ms, 693 ms, 623 ms, 633 ms and 645 ms (the signer pins) and 9937 ms; the
+    last waits for gpg's
     keyboxd connection to time out.
 
 ## Size
 
-552 reportable lines, under the 600-line budget: 210 source, 342 test, counted from main. Eight commits, of
+598 reportable lines, under the 600-line budget: 225 source, 373 test, counted from main. Nine commits, of
 150 lines (the directions, the push signing pin and their tests), 153 (`fix-gpg-home`, the gate's call and their unit
 tests), 40 (the real-gpg project test), 5 (that test's bound) and 110 (the unknown and unlisted home refusals, any-case
 conf names, the GNUPGHOME pin and the test's gpg link), 2 (a test's `:doc`), 166 (`fix-signer`, the gate's call and
-their tests) and 12 (the `options` file), three merges of #3701's branch, a merge of main, and this doc.
+their tests), 12 (the `options` file) and 138 (the judged program and the default-key pin), three
+merges of the branch of #3701, a merge of main, and this doc.
 
 ## Deployment Plan
 
@@ -170,7 +185,8 @@ No migration. Nothing in src calls the gate yet.
 
 The exemption covers only the five signer keys and only for :fetch and :push, and rests on the gate's own
 `push.gpgSign=false` pin. A :local command still judges the signer keys, and its gpg home and conf files, and runs
-the signing program the gate found, through options read after every config file.
+the signing program the gate judged or found, with no default-key command, through options read after every config
+file.
 
 Limits:
 
@@ -181,7 +197,10 @@ Limits:
 4. With neither GNUPGHOME nor HOME in the environment, gpg takes the home from the password database, which this
    process cannot read as gpg does, so the check refuses the command.
 5. A PATH or exec path entry that is empty, relative or in the worktree or a git dir refuses every :local command
-   whose signing program key is unset, whether or not the command signs.
+   whose signing program is a bare name, whether or not the command signs.
+6. Other keys a sign reads are not pinned, since none names a program: user.signingKey, a gpg key id, or for ssh a
+   key file path or a `key::` literal, which chooses the key. gpg.ssh.allowedSignersFile, gpg.ssh.revocationFile and
+   gpg.minTrustLevel are read when verifying, not when signing.
 
 ## Related Issues/PRs
 
