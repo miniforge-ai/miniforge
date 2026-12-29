@@ -44,6 +44,13 @@
   "The only host the token is sent to."
   "github.com")
 
+(def ^{:stratum 0} no-submodules-arg
+  "The push option that leaves submodules alone: with
+   push.recurseSubmodules=only git pushes the submodules and not the
+   branch, yet exits 0, and with on-demand it pushes them to their own
+   remotes. Every push of the release passes it."
+  "--recurse-submodules=no")
+
 (def ^{:stratum 0} cleared-repo-env
   "GH_REPO set empty, which gh reads as unset, so an ambient GH_REPO
    cannot point gh, or a token, at another repository or host."

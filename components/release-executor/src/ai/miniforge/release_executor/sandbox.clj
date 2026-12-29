@@ -35,6 +35,7 @@
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.release-executor.messages :as msg]
    [ai.miniforge.release-executor.pr-lookup :as pr-lookup]
+   [ai.miniforge.release-executor.push-auth :as push-auth]
    [ai.miniforge.release-executor.result :as result]
    [ai.miniforge.release-executor.sandbox.commands :as commands]
    [ai.miniforge.release-executor.timeouts-config :as timeouts-config]
@@ -207,7 +208,8 @@
       (commands/exec! executor env-id cmd))))
 
 (defn ^{:stratum 0} push-branch!
-  "Push branch to origin inside the sandbox container.
+  "Push branch to origin inside the sandbox container, submodules left
+   alone (`push-auth/no-submodules-arg`).
    Optional opts supports :env for credential injection.
    If the push fails and opts carry GH_TOKEN, retries once with the token in
    that push's environment (`token-auth-env`), which also covers an SSH
@@ -215,7 +217,7 @@
   ([executor env-id branch-name] (push-branch! executor env-id branch-name {}))
   ([executor env-id branch-name opts]
    (or (commands/validate-safe-branch-name branch-name)
-       (let [result (commands/exec! executor env-id (str "git push -u origin " branch-name) opts)]
+       (let [result (commands/exec! executor env-id (str "git push -u " push-auth/no-submodules-arg " origin " branch-name) opts)]
          ;; A push stopped mid-way may have reached origin: retrying it over
          ;; HTTPS would hide that unknown outcome behind the retry's.
          (if (or (result/succeeded? result) (:timed-out? result) (:interrupted? result))
@@ -224,7 +226,7 @@
              (let [url-r (commands/exec! executor env-id "git remote get-url origin" opts)
                    remote-url (when (result/succeeded? url-r) (str/trim (get url-r :output "")))]
                (if-let [auth-env (commands/token-auth-env remote-url token)]
-                 (commands/exec! executor env-id (str "git push -u origin " branch-name)
+                 (commands/exec! executor env-id (str "git push -u " push-auth/no-submodules-arg " origin " branch-name)
                                  (update opts :env merge auth-env))
                  result))
              result))))))

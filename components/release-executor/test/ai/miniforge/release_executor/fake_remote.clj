@@ -100,7 +100,7 @@
       (str/starts-with? line "git commit -m")
       (do (swap! state #(-> % (assoc :dirty? false) (update :commits inc))) (ok))
       (str/starts-with? line "git rev-parse HEAD") (ok sha)
-      (str/starts-with? line "git push -u origin ")
+      (str/starts-with? line "git push -u --recurse-submodules=no origin ")
       (do (swap! state assoc-in [:pushed (last-word line)] sha) (ok))
       (str/starts-with? line "git remote get-url --push")
       (ok (get @state :push-url (get @state :origin-url "git@github.com:o/r.git")))

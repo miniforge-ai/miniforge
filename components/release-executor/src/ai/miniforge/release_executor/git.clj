@@ -632,10 +632,10 @@
       (catch Exception _ nil))))
 
 (defn- ^{:stratum 1} raw-push!
-  "One `git <git-args> push <push-args>` (push-branch!: `-u origin
-   <branch-refspec>`) with GH_TOKEN and `auth-env` (nil, the fallback's
-   `push-auth/retry-plan` env, or `push-auth/withheld-token-env`)
-   injected. Returns a shell-result."
+  "One `git <git-args> push <push-args>` (push-branch!: `-u
+   --recurse-submodules=no origin <branch-refspec>`) with GH_TOKEN and
+   `auth-env` (nil, the fallback's `push-auth/retry-plan` env, or
+   `push-auth/withheld-token-env`) injected. Returns a shell-result."
   [worktree-path push-args github-token auth-env git-args]
   (try
     (let [r (shell/run-bounded (into ["git"] (concat git-args ["push"] push-args))
@@ -686,14 +686,15 @@
                  :token-retry-skipped skip))))))
 
 (defn- ^{:stratum 1} raw-force-push!
-  "One `git push --force-with-lease origin <branch-refspec>` with GH_TOKEN
-   and `auth-env` (nil, the fallback's `push-auth/retry-plan` env, or
-   `push-auth/withheld-token-env`) injected. Names origin and the full refspec, as push-branch!'s
+  "One `git push --force-with-lease --recurse-submodules=no origin
+   <branch-refspec>` with GH_TOKEN and `auth-env` (nil, the fallback's
+   `push-auth/retry-plan` env, or `push-auth/withheld-token-env`)
+   injected. Names origin and the full refspec, as push-branch!'s
    raw-push! call does, so pushRemote/pushDefault and remote.origin.push
    cannot send it elsewhere. Returns a shell-result."
   [worktree-path branch-name github-token auth-env]
   (try
-    (let [r (shell/run-bounded ["git" "push" "--force-with-lease" "origin"
+    (let [r (shell/run-bounded ["git" "push" "--force-with-lease" push-auth/no-submodules-arg "origin"
                                 (branch-refspec branch-name)]
                                (gh-shell-opts worktree-path github-token auth-env))]
       (if (zero? (:exit r))
@@ -917,7 +918,7 @@
     (validate-safe-branch-name branch-name)
     (with-https-token-fallback!
       worktree-path github-token
-      #(raw-push! worktree-path ["-u" "origin" (branch-refspec branch-name)]
+      #(raw-push! worktree-path ["-u" push-auth/no-submodules-arg "origin" (branch-refspec branch-name)]
                   github-token % nil)))))
 
 (defn ^{:stratum 2} push-commit!
@@ -967,7 +968,7 @@
      (with-https-token-fallback!
        worktree-path github-token
        #(raw-push! worktree-path ["--no-verify" "--no-signed" "--no-follow-tags"
-                                  "--recurse-submodules=no" (lease-arg branch-name expected)
+                                  push-auth/no-submodules-arg (lease-arg branch-name expected)
                                   "origin" (commit-refspec sha branch-name)]
                    github-token (merge % pinned-object-env (store-env store)) push-git-args)))))
 

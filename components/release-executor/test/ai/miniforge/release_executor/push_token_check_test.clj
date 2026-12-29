@@ -113,6 +113,9 @@
         (is (= 4 (count calls)))
         (is (= (repeat 4 git/config-list-timeout-ms) lists)
             "each command's check reads git config under the config-read deadline")
+        (is (= 3 (count (filter (fn [[argv]] (and (some #{"push"} argv) (some #{"--recurse-submodules=no"} argv)))
+                                calls)))
+            "each push leaves submodules alone")
         (doseq [[argv env] calls]
           (is (= "" (get env "GH_TOKEN")) (str argv))
           (is (= "" (get env "GITHUB_TOKEN")) (str argv)))))

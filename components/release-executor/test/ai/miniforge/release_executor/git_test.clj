@@ -211,6 +211,8 @@
             "both pushes name origin, so pushRemote/pushDefault cannot redirect them")
         (is (every? #(some #{"refs/heads/b:refs/heads/b"} (:args %)) @pushes)
             "both pushes use the full refspec")
+        (is (every? #(some #{"--recurse-submodules=no"} (:args %)) @pushes)
+            "both pushes leave submodules alone")
         (is (not-any? #(str/includes? (str/join " " (:args %)) "tok") @pushes)
             "the token is never in argv")))))
 

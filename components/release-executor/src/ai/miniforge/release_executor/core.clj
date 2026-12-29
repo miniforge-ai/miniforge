@@ -958,7 +958,7 @@
                           {:data {:path rel-path}}))
               (sandbox/exec! executor environment-id (str "git add " rel-path))
               (sandbox/exec! executor environment-id "git commit --amend --no-edit --no-verify")
-              (sandbox/exec! executor environment-id "git push --force-with-lease"
+              (sandbox/exec! executor environment-id (str "git push --force-with-lease " push-auth/no-submodules-arg)
                              (assoc (gh-exec-opts state) :git-credentials? true)))
             (when logger
               (log/warn logger :release-executor :pr-doc-write-failed
@@ -1125,7 +1125,7 @@
                                        (sandbox/exec! executor environment-id
                                                       "git commit --amend --no-edit --no-verify"))]
                         (if (and commit-r (result/succeeded? commit-r))
-                          (sandbox/exec! executor environment-id "git push --force-with-lease"
+                          (sandbox/exec! executor environment-id (str "git push --force-with-lease " push-auth/no-submodules-arg)
                                          (assoc (gh-exec-opts state) :git-credentials? true))
                           (or commit-r add-r))))]
                 (if (result/succeeded? publish-r)

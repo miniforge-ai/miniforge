@@ -424,7 +424,7 @@
       (reset! cmds [])
       (let [published (pipeline/publish-release (:prepared prepared) context)]
         (is (:success? published))
-        (is (some #(clojure.string/includes? % "git push -u origin feature/test-change") @cmds))
+        (is (some #(clojure.string/includes? % "git push -u --recurse-submodules=no origin feature/test-change") @cmds))
         (is (some #(clojure.string/includes? % "gh pr create") @cmds))
         (is (not-any? #(clojure.string/starts-with? % "git commit -m") @cmds)
             "publish makes no new commit (it only amends the PR doc onto the release commit)")

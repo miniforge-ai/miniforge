@@ -195,7 +195,7 @@
           [retry-cmd retry-opts] (last @calls)
           env (:env retry-opts)]
       (is (:success? r))
-      (is (clojure.string/includes? retry-cmd "git push -u origin feat/test"))
+      (is (clojure.string/includes? retry-cmd "git push -u --recurse-submodules=no origin feat/test"))
       (is (not-any? (fn [[cmd _]] (re-find #"set-url|tok123" cmd)) @calls))
       (is (= "/repo" (:workdir retry-opts)))
       (is (= "3" (get env "GIT_CONFIG_COUNT")))
@@ -520,11 +520,11 @@
 ;; push-branch! tests
 ;; ============================================================================
 (deftest ^{:stratum 2} push-branch-command-test
-  (testing "push-branch! issues git push -u origin"
+  (testing "given a branch → push-branch! pushes it to origin, submodules left alone"
     (let [[exec cmds] (create-mock-executor)
           result (sandbox/push-branch! exec "env-1" "feat/branch")]
       (is (:success? result))
-      (is (clojure.string/includes? (first @cmds) "git push -u origin feat/branch")))))
+      (is (= "git push -u --recurse-submodules=no origin feat/branch" (first @cmds))))))
 
 ;; ============================================================================
 ;; create-pr! tests
