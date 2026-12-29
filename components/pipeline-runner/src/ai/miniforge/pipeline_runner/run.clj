@@ -28,6 +28,7 @@
             [ai.miniforge.pipeline-runner.record-identity :refer [record-ids]]
             [ai.miniforge.pipeline-runner.record-outcomes :refer [record-outcomes]]
             [ai.miniforge.pipeline-runner.recovery :as recovery]
+            [ai.miniforge.pipeline-runner.replay :refer [replay!]]
             [ai.miniforge.pipeline-runner.scheduler :refer [step!]]
             [ai.miniforge.dag-executor.interface :as dag]
             [ai.miniforge.schema.interface :as schema]
@@ -96,14 +97,15 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} run-preflighted-pipeline
-  "Execute a pipeline that passed validation and preflight. A run whose
-   journal could not keep up ends :failed, and says why under
-   :journal/anomaly. Otherwise a run whose stage was cancelled ends
-   :cancelled; a run with any other unfinished stage ends :failed, as does
-   one that ends with a delivery of the run it recovers open at a publish
-   stage, or, under :require-complete, with a record no stage of that run
-   finished with; a run that left records out, as its publication policy
-   allows, ends :partial."
+  "Execute a pipeline that passed validation and preflight, from where the
+   journal its context holds left off; see `replay`. A run whose journal
+   could not keep up ends :failed, and says why under :journal/anomaly.
+   Otherwise a run whose stage was cancelled ends :cancelled; a run with
+   any other unfinished stage ends :failed, as does one that ends with a
+   delivery of the run it recovers open at a publish stage, or, under
+   :require-complete, with a record no stage of that run finished with; a
+   run that left records out, as its publication policy allows, ends
+   :partial."
   [pipeline-def connectors context]
   (let [{:pipeline/keys [id version stages mode]} pipeline-def
         run-mode     (or mode :full-refresh)
@@ -119,8 +121,9 @@
         record-id    (:pipeline/record-id pipeline-def)
         policy       (publication/policy pipeline-def)
         dag-context  (assoc context :pipeline/record-id record-id :pipeline/publication policy)
+        replayed     (replay! run-atom (progress/begin stages) connectors dag-context)
         {:keys [stage-runs cursors halted] :as dag-result}
-        (run-pipeline-dag run-atom (progress/begin stages) connectors dag-context)
+        (run-pipeline-dag run-atom replayed connectors dag-context)
         outcomes     (outcomes-by-record record-id (:pipeline-run/recovers context) connectors dag-result)
         records      (:pipeline-run/record-outcomes outcomes)
         stopped      (first (remove #(= :completed (:status %)) stage-runs))
@@ -169,10 +172,13 @@
 
    A run keeps a journal when the context has an owned run of
    `pipeline-run-store` under :pipeline-run/owned, one of the pipeline's own
-   plan, that has started no stage. It records there that each stage starts,
-   before it does, and how it ended, before anything goes on from that; see
-   `journal`. The run then has the id and creation time of that owned run. A
-   run whose journal cannot be written stops, and is a failure that says why
+   plan. It records there that each stage starts, before it does, and how it
+   ended, before anything goes on from that; see `journal`. The run then has
+   the id and creation time of that owned run. When the owned run has ended
+   stages, from a process that died, the run goes on after them and runs
+   none of them again; see `replay`. A publish stage that was running then,
+   and may not repeat, fails with each delivery :unknown. A run whose
+   journal cannot be read or written stops, and is a failure that says why
    under :journal/anomaly.
 
    context may include:
