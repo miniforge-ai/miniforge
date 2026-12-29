@@ -44,6 +44,8 @@ as `\xHH`.
    drift report is built only there. The error that a release returns on drift keeps the report as data, in its
    internal form.
 4. The `host-git-guard` namespace docstring says how the guard reads config and refs.
+5. `host-git-guard-lfs-integration-test` compares the keys of its drift report as `encoding/readable-report` shows
+   them, since the guard keeps a key as git's bytes. Its subsection spelled with `ſ` is two bytes in that form.
 
 ## Testing Plan
 
@@ -79,10 +81,12 @@ as `\xHH`.
    4. `readable-report` leaving ref names as read: killed by item 1.2.
    5. The warnings without `readable-report`: killed by items 1.2 and 2.
    6. `remote-tracking-refs` without the read options: killed by item 1.6.
+7. On the JVM, with `command-config-test` and `host-git-guard-lfs-integration-test` added: 34 tests, 187 assertions, 0
+   failures, 0 errors.
 
 ## Size
 
-273 reportable lines in three commits, under the 600-line budget.
+280 reportable lines in four commits and a merge of main, under the 600-line budget.
 
 ## Deployment Plan
 
