@@ -161,9 +161,14 @@
           (is (= (str made) (get-in r [:row :path])))))
       (testing "given a directory root owns, which `trusted?` passes → not this uid's directory"
         (is (= :not-own-dir (:status (dir-trust/check-made-dir (.getRoot root) uid)))))
-      (testing "given the same directory writable by its group → not this uid's directory"
-        (set-mode! made 0770)
-        (is (= :not-own-dir (:status (dir-trust/check-made-dir made uid)))))
+      (testing "given the same directory writable by its group, or by others → not this uid's directory"
+        (doseq [mode [0770 0707]]
+          (set-mode! made mode)
+          (is (= :not-own-dir (:status (dir-trust/check-made-dir made uid))) (format "mode %o" mode))))
+      (testing "given the same directory with its sticky bit set and writable by its group, or by all → not this uid's directory"
+        (doseq [mode [01770 01777]]
+          (set-mode! made mode)
+          (is (= :not-own-dir (:status (dir-trust/check-made-dir made uid))) (format "mode %o" mode))))
       (testing "given its name holding another directory of this uid → trusted: in a root that passed `check-root`, only this uid and root can change an entry"
         (remake)
         (is (= {:status :trusted} (dir-trust/check-made-dir made uid))))
