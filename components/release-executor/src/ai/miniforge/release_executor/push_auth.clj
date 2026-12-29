@@ -34,8 +34,16 @@
    It also reads the hosts of a checkout's remote URLs, and builds the
    environment every command carrying the token runs with (`token-env`),
    and the one every host-mode gh and git call runs with
-   (`cleared-repo-env`, and `host-token-env` for the token)."
+   (`cleared-repo-env`, and `host-token-env` for the token).
+
+   Before a push to origin, or the ls-remote that stands in for one, it
+   reads where `git push origin` goes (`push-target-refusal`): the
+   release refuses to push when origin has no configured URL, git config
+   sets a remote group named origin, or a URL the push goes to holds a
+   `%`, in host mode and in the sandbox, with or without a token."
   (:require
+   [ai.miniforge.release-executor.messages :as msg]
+   [ai.miniforge.release-executor.result :as result]
    [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -151,7 +159,61 @@
   [github-token]
   (when (string? github-token) github-token))
 
+(def ^{:stratum 0} origin-target-argv
+  "The read of the keys that decide whether `git push origin` goes to
+   origin's URL: `remote.origin.url`, and `remotes.origin`, a remote
+   group named origin, which git 2.56.1 pushes to instead (`git remote
+   get-url` and `git ls-remote` still read the URL). git prints each
+   match as its key, lowercased apart from a subsection, a space and its
+   value, and exits 1 with nothing on stderr when neither key is set."
+  ["git" "config" "--get-regexp" "^(remotes\\.origin|remote\\.origin\\.url)$"])
+
+(def ^{:stratum 0} push-url-argv
+  "git command printing every URL a push to origin goes to, one per line,
+   after any insteadOf or pushInsteadOf rewrite."
+  ["git" "remote" "get-url" "--push" "--all" "origin"])
+
+(defn ^{:stratum 0} origin-target-refusal
+  "Nil when R, the `exec!`-shaped result of `origin-target-argv`, shows
+   a configured URL for origin and no remote group named origin. Else
+   the refusal's message key: :push/origin-group when a line sets
+   `remotes.origin`, whatever its value; :push/origin-unconfigured when
+   neither key is set, or the last `remote.origin.url` is empty, which
+   clears the URLs before it; :push/origin-config-unread when the read
+   failed with an error or was stopped. A value holding a newline prints
+   as a line of its own; only the two keys print and the last line is
+   the last value's, so such a line can only add a refusal."
+  [r]
+  (let [lines      (str/split-lines (str (:output r)))
+        [k v]      (str/split (str (last lines)) #" " 2)
+        key-of     #(first (str/split % #" " 2))]
+    (cond
+      (or (:timed-out? r) (:interrupted? r))           :push/origin-config-unread
+      (not (result/succeeded? r))                      (if (str/blank? (:error r))
+                                                         :push/origin-unconfigured
+                                                         :push/origin-config-unread)
+      (some #(= "remotes.origin" (key-of %)) lines)    :push/origin-group
+      (or (not= "remote.origin.url" k) (str/blank? v)) :push/origin-unconfigured)))
+
+(defn ^{:stratum 0} origin-refusal
+  "The failure of a command refused for message key K of
+   `push-target-refusal`, with :refusal naming the failure type:
+   :origin-group, :origin-unconfigured, :origin-config-unread or
+   :origin-percent-encoded."
+  [k]
+  (result/shell-failure (msg/t k) {:refusal (keyword (name k))}))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} push-url-refusal
+  "Nil when R, the `exec!`-shaped result of `push-url-argv`, lists
+   origin's push URLs and none holds a `%` (`percent-encoded?`). Else
+   the refusal's message key: :push/origin-percent-encoded when one
+   does, :push/origin-config-unread when the read failed or was stopped."
+  [r]
+  (cond
+    (or (:timed-out? r) (:interrupted? r) (not (result/succeeded? r))) :push/origin-config-unread
+    (some percent-encoded? (str/split-lines (str (:output r))))          :push/origin-percent-encoded))
 
 (def ^{:stratum 1} withheld-token-env
   "GH_TOKEN and GITHUB_TOKEN set empty, which gh reads as unset, with
@@ -214,6 +276,16 @@
   (if (= withheld github-token)
     withheld-token-env
     (token-env (carried-token github-token))))
+
+(defn ^{:stratum 2} push-target-refusal
+  "The message key of the first refusal from the reads of where `git push
+   origin` goes, each made with RUN, a fn of an argv returning an
+   `exec!`-shaped result, else nil: `origin-target-argv`, judged by
+   `origin-target-refusal`, then, only when that allows the push,
+   `push-url-argv`, judged by `push-url-refusal`."
+  [run]
+  (or (origin-target-refusal (run origin-target-argv))
+      (push-url-refusal (run push-url-argv))))
 
 (defn ^{:stratum 2} retry-plan
   "Decide whether origin may get the token, for the push retry and, read
