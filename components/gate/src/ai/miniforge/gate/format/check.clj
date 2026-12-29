@@ -13,18 +13,18 @@
    and its commands run as declared linters do (see lint.command). A
    formatter is given only changed paths that name a regular file at that
    very path in the checkout, never a link to another, and never a path
-   text could not carry unchanged (see lint.path-check), so it rewrites
-   only what the change touched; a warning names the changed paths a
-   formatter covers but was not given. A repository that declares no
-   formatter passes, untouched. A formatter that exits nonzero or does
-   not finish denies with its output, as does a declaration that does
-   not read or does not match its schema; one stopped for writing more
-   output than the gate keeps did not finish either. With no worktree or
-   executor to run in, or no base commit to read the declaration from,
-   the check is skipped with a warning. The denials for a declaration
-   that does not read and for changed files git cannot list are marked
-   :check/from-failed-read, so a gate whose read did not finish holds
-   only its unfinished error (`git-change/checked`)."
+   text could not carry unchanged, so it rewrites only what the change
+   touched (see lint.path-check); a warning names the changed paths a
+   formatter covers but was not given. A repository that declares no formatter passes,
+   untouched. A formatter that exits nonzero or does not finish denies
+   with its output, as does a declaration that does not read or does not
+   match its schema; one stopped for writing more output than the gate
+   keeps did not finish either. With
+   no worktree or executor to run in, or no base commit to read the
+   declaration from, the check is skipped with a warning. The denials for
+   a declaration that does not read and for changed files git cannot list
+   are marked :check/from-failed-read, so a gate whose read did not
+   finish holds only its unfinished error (`git-change/checked`)."
   (:require [ai.miniforge.gate.git-change :as git-change]
             [ai.miniforge.gate.lint.command :as command]
             [ai.miniforge.gate.lint.declaration :as declaration]
