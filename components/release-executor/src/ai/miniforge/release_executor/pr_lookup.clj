@@ -23,7 +23,8 @@
   (:require [ai.miniforge.release-executor.messages :as msg]
             [ai.miniforge.release-executor.push-auth :as push-auth]
             [ai.miniforge.release-executor.result :as result]
-            [clojure.string :as str]))
+            [clojure.string :as str])
+  (:import [java.time Instant]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -126,13 +127,27 @@
   (when (result/succeeded? r)
     (not-empty (str/trim (get r :output "")))))
 
+(defn ^{:stratum 0} this-creation?
+  "True when `pr`, from `parse-lookup`, can be the PR a creation into
+   `intended` that was recorded at `recorded-at` (an Instant, this host's
+   clock) opened: it is into `intended`, or GitHub's createdAt is at or
+   after `recorded-at` less `margin-ms`. Two clocks are compared, so the
+   margin covers their skew. A PR into another base with no createdAt, or
+   one gh prints unparsed, is not."
+  [pr intended ^Instant recorded-at margin-ms]
+  (boolean
+   (or (= intended (:pr-base pr))
+       (when-let [created (some-> (:pr-created-at pr) (#(try (Instant/parse %) (catch Exception _ nil))))]
+         (and recorded-at (not (.isBefore ^Instant created (.minusMillis recorded-at (long margin-ms)))))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} lookup-argv
   "gh command listing every PR, in any state, into `base` (main when nil,
    as the PR's creation takes it; every base for `any-base`) whose head is
    a branch named `branch`, in any fork: one tab-separated `number url
-   state head-sha head-owner head-name fork?` line per PR, newest first,
+   state head-sha head-owner head-name fork? base created-at` line per PR,
+   newest first,
    nothing when there is none. A PR from the branch into another base is
    not this release's: a stacked release into a parent branch opens its
    own. No limit: other forks' PRs must not push the branch's own off the
@@ -141,9 +156,10 @@
   (into ["gh" "pr" "list" "--head" branch]
         (concat (when-not (= any-base base) ["--base" (or base default-base)])
                 ["--state" "all" "--limit" every-pr
-                 "--json" "number,url,state,headRefOid,headRepositoryOwner,headRepository,isCrossRepository"
+                 "--json" (str "number,url,state,headRefOid,headRepositoryOwner,headRepository,isCrossRepository,"
+                               "baseRefName,createdAt")
                  "--jq" (str ".[] | [.number, .url, .state, .headRefOid, .headRepositoryOwner.login,"
-                             " .headRepository.name, .isCrossRepository] | @tsv")])))
+                             " .headRepository.name, .isCrossRepository, .baseRefName, .createdAt] | @tsv")])))
 
 (defn ^{:stratum 1} open-url
   "The URL in `open-argv` output of the PR whose head is in `repository`
@@ -188,18 +204,21 @@
 
 (defn ^{:stratum 1} parse-lookup
   "The PR whose head is in `repository`, from `lookup-argv` output, as
-   {:pr-number :pr-url :pr-state :pr-head-sha}: an open PR before a merged
+   {:pr-number :pr-url :pr-state :pr-head-sha :pr-base :pr-created-at},
+   the last two nil when the line has none: an open PR before a merged
    one before a closed one, the newest within a state. A PR from another
    repository's branch of the same name is not it
    (`from-push-repository?`). nil when the output lists none."
   [repository output]
   (->> (str/split-lines (str output))
        (keep (fn [line]
-               (let [[number url state head-sha login repo-name fork?] (str/split (str/trim line) #"\t")
+               (let [[number url state head-sha login repo-name fork? base created-at]
+                     (str/split (str/trim line) #"\t")
                      n (some-> number parse-long)]
                  (when (and n (not (str/blank? url)) (contains? state-order state)
                             (from-push-repository? repository login repo-name fork?))
-                   {:pr-number n :pr-url url :pr-state state :pr-head-sha head-sha}))))
+                   {:pr-number n :pr-url url :pr-state state :pr-head-sha head-sha
+                    :pr-base (not-empty base) :pr-created-at (not-empty created-at)}))))
        ;; sort-by is stable, so gh's newest-first order holds within a state.
        (sort-by (comp state-order :pr-state))
        first))

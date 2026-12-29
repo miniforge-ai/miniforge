@@ -29,8 +29,13 @@
     (is (nil? (pr-lookup/parse-lookup "o/r" nil))))
   (testing "one PR"
     (is (= {:pr-number 7 :pr-url "https://github.com/o/r/pull/7" :pr-state "OPEN"
-            :pr-head-sha "abc"}
+            :pr-head-sha "abc" :pr-base nil :pr-created-at nil}
            (pr-lookup/parse-lookup "o/r" "7\thttps://github.com/o/r/pull/7\tOPEN\tabc\to\tr\tfalse\n"))))
+  (testing "given a line with its base and createdAt → both are read"
+    (is (= {:pr-base "main" :pr-created-at "2026-12-29T11:00:00Z"}
+           (select-keys (pr-lookup/parse-lookup
+                         "o/r" "7\thttps://github.com/o/r/pull/7\tOPEN\tabc\to\tr\tfalse\tmain\t2026-12-29T11:00:00Z\n")
+                        [:pr-base :pr-created-at]))))
   (testing "open before merged before closed, newest first within a state"
     (is (= 9 (:pr-number (pr-lookup/parse-lookup
                           "o/r"
@@ -80,10 +85,30 @@
     (is (= "all" (flag "--state")))
     (testing "other forks' PRs cannot push the branch's own past the limit"
       (is (= (str Integer/MAX_VALUE) (flag "--limit"))))
-    (testing "each line ends with the head's owner, its name and whether it is a fork"
-      (is (re-find #"headRepositoryOwner,headRepository,isCrossRepository$" (flag "--json")))
-      (is (re-find #"\.headRepositoryOwner\.login, \.headRepository\.name, \.isCrossRepository\] \| @tsv$"
+    (testing "each line ends with the head's owner, its name, whether it is a fork, its base and its createdAt"
+      (is (re-find #"headRepositoryOwner,headRepository,isCrossRepository,baseRefName,createdAt$" (flag "--json")))
+      (is (re-find (re-pattern (str "\\.headRepositoryOwner\\.login, \\.headRepository\\.name, \\.isCrossRepository,"
+                                    " \\.baseRefName, \\.createdAt\\] \\| @tsv$"))
                    (flag "--jq"))))))
+
+(deftest ^{:stratum 0} test-a-pr-into-another-base-counts-as-the-creation-only-when-created-after-its-record
+  (let [recorded (java.time.Instant/parse "2026-12-29T12:00:00Z")
+        margin   (* 5 60 1000)
+        pr       (fn [base created] {:pr-base base :pr-created-at created})
+        counts?  (fn [p] (pr-lookup/this-creation? p "feat/parent" recorded margin))]
+    (testing "given a PR into the creation's base → it counts, whenever it was created"
+      (is (counts? (pr "feat/parent" "2026-01-01T00:00:00Z")))
+      (is (counts? (pr "feat/parent" nil))))
+    (testing "given a PR into another base created after the record, or within the margin before it → it counts"
+      (is (counts? (pr "main" "2026-12-29T12:00:01Z")))
+      (is (counts? (pr "main" "2026-12-29T11:56:00Z")))
+      (is (counts? (pr "main" "2026-12-29T11:55:00Z")) "at the margin's edge"))
+    (testing "given a PR into another base created before the margin, with no createdAt, an unparsed one, or no
+              record time → it does not count"
+      (is (not (counts? (pr "main" "2026-12-29T11:54:59Z"))))
+      (is (not (counts? (pr "main" nil))))
+      (is (not (counts? (pr "main" "yesterday"))))
+      (is (false? (pr-lookup/this-creation? (pr "main" "2026-12-29T12:00:01Z") "feat/parent" nil margin))))))
 
 (deftest ^{:stratum 0} open-url-test
   (let [ours    "https://github.com/o/r/pull/7\to\tr\tfalse"
