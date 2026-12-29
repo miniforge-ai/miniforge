@@ -45,20 +45,23 @@
     (catch Exception _ nil)))
 
 (defn ^{:stratum 0} under?
-  "True when real path `p` is one of `roots` or below one."
+  "True when real path `p` is one of `roots` or below one, by whole path
+   components: every absolute path is below the root `/`."
   [roots p]
-  (boolean (and p (some #(or (= p %) (str/starts-with? p (str % "/"))) roots))))
+  (boolean (and p (some #(or (= p %) (str/starts-with? p (cond-> % (not (str/ends-with? % "/")) (str "/"))))
+                        roots))))
 
 (defn ^{:stratum 0} followed-paths
-  "Every path resolving absolute path `p` passes through: each directory and
-   entry on the way as written, and for each symbolic link, followed one hop
-   at a time (`Files/readSymbolicLink`), the paths of its target, a relative
-   one taken from where the link is and `..` from where the walk has got to.
+  "Every path resolving absolute path `p` passes through: its root, each
+   directory and entry on the way as written, and for each symbolic link,
+   followed one hop at a time (`Files/readSymbolicLink`), the paths of its
+   target, a relative one taken from where the link is and `..` from where
+   the walk has got to.
    Nil when the walk follows more than `max-links` links or meets a link
    that cannot be read or leads to no file."
   [max-links p]
   (let [^Path path (.toPath (io/file p))]
-    (loop [^Path at (.getRoot path) parts (map str path) links 0 seen []]
+    (loop [^Path at (.getRoot path) parts (map str path) links 0 seen [(.getRoot path)]]
       (if-let [[part & more] (seq parts)]
         (case part
           "." (recur at more links seen)
