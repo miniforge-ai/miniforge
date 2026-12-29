@@ -441,7 +441,9 @@
                                (assoc :pre-completed-dag-tasks
                                       (:pre-completed-ids resume-ctx))
                                (assoc :pre-completed-artifacts
-                                      (:pre-completed-artifacts resume-ctx)))
+                                      (:pre-completed-artifacts resume-ctx))
+                               (assoc :pre-completed-dag-branches
+                                      (:pre-completed-branches resume-ctx)))
             opts-with-resume (assoc opts :execution-opts execution-opts)]
         (run-workflow-from-spec! spec opts-with-resume))
       (do

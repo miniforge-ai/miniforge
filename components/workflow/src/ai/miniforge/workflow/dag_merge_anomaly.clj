@@ -111,6 +111,18 @@
    :git/exit-code    (:exit git-result)
    :git/stderr       (:err git-result)})
 
+(defn ^{:stratum 0} parent-not-recorded-anomaly
+  "Anomaly: task `task-id`'s parent `parent-id` finished in an earlier
+   attempt of a resumed run, and the run's record holds no branch for it,
+   so the task has no base to fork from. A checkpoint written before
+   resumed runs recorded their tasks' branches gives this."
+  [task-id parent-id]
+  {:anomaly/category :anomalies/dag-multi-parent-branch-unresolvable
+   :anomaly/message  (messages/t :dag.merge/parent-not-recorded {:parent parent-id})
+   :task/id          task-id
+   :merge/parent     {:task/id parent-id}
+   :merge/reason     :not-recorded})
+
 (defn ^{:stratum 0} unrelated-histories-anomaly
   "Anomaly: parents share no common ancestor. v2 refuses to use
    --allow-unrelated-histories per spec §6.5; this is almost always a

@@ -32,7 +32,8 @@
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.logging.interface :as log]
    [ai.miniforge.workflow.dag-merge-git :as merge-git]
-   [ai.miniforge.workflow.dag-plan-component-deps :as component-deps]))
+   [ai.miniforge.workflow.dag-plan-component-deps :as component-deps]
+   [ai.miniforge.workflow.task-id :as task-id]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -63,8 +64,23 @@
    :metrics {}
    :error error})
 
+(defn ^{:stratum 0} branch-entry
+  "The branch-registry entry of a successful task RESULT that persisted a
+   branch, or nil: :branch is the local worktree branch (a dependent's fork
+   point), :pr-branch the branch its release pushed (nil without a PR), and
+   :commit-sha the commit it last pushed to :branch, which a governed
+   multi-parent dependent merges in its capsule."
+  [result]
+  (when-let [branch (when (dag/ok? result) (get-in result [:data :task-branch]))]
+    {:branch     branch
+     :pr-branch  (get-in result [:data :pr-info :branch])
+     :commit-sha (get-in result [:data :task-commit-sha])}))
+
 (defn ^{:stratum 0} dag-execution-paused
-  [completed-task-ids failed-task-ids artifacts decision]
+  "The result of a DAG paused for a rate limit. :branches holds the
+   completed tasks' branch-registry entries, `{}` for one with no branch,
+   so a resume from the checkpoint restores them."
+  [completed-task-ids failed-task-ids artifacts branches decision]
   (let [reset-at (:reset-at decision)
         wait-ms (:wait-ms decision)
         auto-resume? (= :checkpoint-and-resume (:action decision))]
@@ -74,6 +90,7 @@
      :tasks-failed (count failed-task-ids)
      :completed-task-ids (vec completed-task-ids)
      :artifacts (vec artifacts)
+     :branches branches
      :pause-reason (:reason decision)
      :reset-at reset-at
      :wait-ms wait-ms
@@ -81,15 +98,9 @@
      :metrics {}}))
 
 ;; Level Traversal
-(defn ^{:stratum 0} normalize-task-id
-  "Preserve task IDs in their domain-native form.
-   UUID strings are parsed to UUIDs so mixed string/UUID inputs still align."
-  [x]
-  (cond
-    (uuid? x) x
-    (string? x) (or (parse-uuid x) x)
-    (keyword? x) x
-    :else x))
+(def ^{:stratum 0} normalize-task-id
+  "Preserve task IDs in their domain-native form (`task-id/normalize-task-id`)."
+  task-id/normalize-task-id)
 
 (defn ^{:stratum 0} build-deps-map [tasks]
   (->> tasks

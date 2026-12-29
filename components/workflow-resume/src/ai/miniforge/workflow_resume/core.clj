@@ -60,10 +60,13 @@
   (true? (:dag-paused? reconstructed)))
 
 (defn ^{:stratum 0} extract-completed-dag-tasks
+  "The ids of the tasks the `:dag/task-completed` events name, in the form
+   the DAG keys its tasks by (`normalize-task-id`): a file event holds a
+   UUID id as a string."
   [events]
   (->> events
        (filter #(= :dag/task-completed (:event/type %)))
-       (map :dag/task-id)
+       (map (comp workflow-checkpoints/normalize-task-id :dag/task-id))
        set))
 
 (defn ^{:stratum 0} extract-completed-dag-artifacts
@@ -72,6 +75,26 @@
        (filter #(= :dag/task-completed (:event/type %)))
        (mapcat #(get-in % [:dag/result :data :artifacts] []))
        vec))
+
+(defn ^{:stratum 0} extract-completed-dag-branches
+  "Each completed task's branch-registry entry, from its `:dag/task-completed`
+   event: the branch it persisted, the branch its PR pushed, and the commit
+   it last pushed, by task id, in the form the DAG keys its tasks by
+   (`normalize-task-id`): a file event holds a UUID id as a string. A task
+   that persisted no branch has `{}`, which a resume tells from a task with
+   no record."
+  [events]
+  (into {}
+        (keep (fn [event]
+                (let [data (get-in event [:dag/result :data])]
+                  (when (= :dag/task-completed (:event/type event))
+                    [(workflow-checkpoints/normalize-task-id (:dag/task-id event))
+                     (if (:task-branch data)
+                       {:branch     (:task-branch data)
+                        :pr-branch  (get-in data [:pr-info :branch])
+                        :commit-sha (:task-commit-sha data)}
+                       {})]))))
+        events))
 
 (defn ^{:stratum 0} extract-workspace-checkpoints
   "Workspace persistence records emitted at phase boundaries.
@@ -101,11 +124,13 @@
        vec))
 
 (defn ^{:stratum 0} extract-dag-pause-info
+  "The last `:dag/paused` event's completed task ids, in the form the DAG
+   keys its tasks by (`normalize-task-id`), and its reason."
   [events]
   (when-let [pause-event (->> events
                               (filter #(= :dag/paused (:event/type %)))
                               last)]
-    {:completed-task-ids (set (:dag/completed-task-ids pause-event))
+    {:completed-task-ids (set (map workflow-checkpoints/normalize-task-id (:dag/completed-task-ids pause-event)))
      :pause-reason (:dag/pause-reason pause-event)}))
 
 (def ^{:stratum 0} completed-outcomes
@@ -256,6 +281,13 @@
       checkpoint-artifacts
       event-artifacts)))
 
+(defn- ^{:stratum 1} restored-completed-dag-branches
+  "The completed tasks' registry entries: the paused DAG result's
+   (`dag-execution-paused`), over those its events carry."
+  [checkpoint-data events]
+  (merge (extract-completed-dag-branches events)
+         (get (checkpoint-dag-result checkpoint-data) :branches {})))
+
 (defn- ^{:stratum 1} restored-workspace-checkpoint
   [events]
   (last (extract-workspace-checkpoints events)))
@@ -353,6 +385,7 @@
      :event-count          — int (count of events that passed shape validation)
      :completed-dag-tasks  — set of DAG task IDs that succeeded
      :completed-dag-artifacts — recovered artifacts from completed DAG tasks
+     :completed-dag-branches — completed tasks' branch-registry entries, by id
      :dag-paused?          — boolean
      :dag-pause-reason     — keyword or nil
      :resume/requires-controller? — any identity marker forbids host execution
@@ -398,6 +431,7 @@
               dag-pause-info (restored-dag-pause-info checkpoint-data events)
               completed-dag-tasks (restored-completed-dag-tasks checkpoint-data events dag-pause-info)
               completed-dag-artifacts (restored-completed-dag-artifacts checkpoint-data events)
+              completed-dag-branches (restored-completed-dag-branches checkpoint-data events)
               workspace-checkpoint (restored-workspace-checkpoint events)
               manifest (or (:manifest checkpoint-data)
                            (read-at-root workflow-checkpoints/read-checkpoint-manifest workflow-id root))
@@ -414,6 +448,7 @@
            :event-count (count events)
            :completed-dag-tasks completed-dag-tasks
            :completed-dag-artifacts completed-dag-artifacts
+           :completed-dag-branches completed-dag-branches
            :workspace-checkpoint workspace-checkpoint
            :dag-paused? (boolean dag-pause-info)
            :dag-pause-reason (:pause-reason dag-pause-info)
