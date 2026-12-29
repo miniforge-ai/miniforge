@@ -33,7 +33,9 @@
 ;; Mock executor
 ;; ============================================================================
 (defn ^{:stratum 0} create-mock-executor
-  "Create a mock executor that succeeds for all operations."
+  "Create a mock executor that succeeds for all operations. It records each
+   command as one line, an argv joined by spaces, and reads origin as
+   https://github.com/o/r.git unless RESPONSES says otherwise."
   [& {:keys [responses default-response]
       :or {responses {}
            default-response {:exit-code 0 :stdout "" :stderr ""}}}]
@@ -44,11 +46,14 @@
        (available? [_] (dag/ok {:available? true}))
        (acquire-environment! [_ _ _] (dag/ok {:environment-id "mock-env"}))
        (execute! [_ _env-id command _opts]
-         (swap! commands conj command)
-         (let [response (or (some (fn [[substr resp]]
-                                    (when (clojure.string/includes? (str command) substr)
+         (let [line     (if (string? command) command (clojure.string/join " " command))
+               _        (swap! commands conj line)
+               response (or (some (fn [[substr resp]]
+                                    (when (clojure.string/includes? line substr)
                                       resp))
                                   responses)
+                            (when (clojure.string/starts-with? line "git remote get-url")
+                              {:exit-code 0 :stdout "https://github.com/o/r.git\n" :stderr ""})
                             default-response)]
            (dag/ok response)))
        (copy-to! [_ _ _ _] (dag/ok {}))
@@ -381,17 +386,20 @@
                   dag/TaskExecutor
                   (executor-type [_] :mock)
                   (execute! [_ _env-id command opts]
-                    (swap! calls conj [(str command) opts])
-                    (dag/ok {:exit-code 0
-                             :stdout (cond
-                                       (clojure.string/includes? (str command) "symbolic-ref")
-                                       "refs/remotes/origin/main\n"
-                                       (clojure.string/includes? (str command) "gh pr create")
-                                       "https://github.com/o/r/pull/1"
-                                       (clojure.string/includes? (str command) "git diff")
-                                       "M src/a.clj"
-                                       :else "abc123")
-                             :stderr ""})))
+                    (let [line (if (string? command) command (clojure.string/join " " command))]
+                      (swap! calls conj [line opts])
+                      (dag/ok {:exit-code 0
+                               :stdout (cond
+                                         (clojure.string/includes? line "symbolic-ref")
+                                         "refs/remotes/origin/main\n"
+                                         (clojure.string/starts-with? line "git remote get-url")
+                                         "https://github.com/o/r.git\n"
+                                         (clojure.string/includes? line "gh pr create")
+                                         "https://github.com/o/r/pull/1"
+                                         (clojure.string/includes? line "git diff")
+                                         "M src/a.clj"
+                                         :else "abc123")
+                               :stderr ""}))))
           result (pipeline/execute-release-phase
                   (make-workflow-state)
                   {:executor exec :environment-id "mock-env" :worktree-path "/tmp/wt"

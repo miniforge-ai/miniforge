@@ -522,14 +522,13 @@
    gh does not run. A prepared map without one is published as before.
 
    STATE also gets :pr-repository, origin's `<host>/<owner>/<repo>`
-   (`push-auth/url-repository`), the one repository every host-mode gh
-   PR command runs against, whatever other remotes the checkout has. A
-   host-mode release that opens a PR fails here when origin's URL names
-   none, and a release that reads origin fails when its
+   (`push-auth/url-repository`), the one repository every gh PR command
+   runs against, on the host and in the sandbox, whatever other remotes
+   the checkout has. A release that opens a PR fails here when origin's
+   URL names none, and a release that reads origin fails when its
    :target-repository is set and is not that one, ignoring case, so gh
    never starts against another. A sandbox release with a
-   :target-repository fails too: only the host's gh PR commands run
-   against :pr-repository.
+   :target-repository fails too.
 
    A token that is an anomaly, as the release phase gives a refused one,
    fails the release with its text and its :type, else the anomaly's own
@@ -578,7 +577,7 @@
                                              (msg/t :scope/origin-moved {:prepared prepared :origin repository})
                                              (msg/t :scope/origin-moved-unnamed {:prepared prepared})))
 
-        (and (:host-mode? state) (:create-pr? state) (nil? repository))
+        (and (:create-pr? state) (nil? repository))
         (fail state :pr-repository-unknown (msg/t :scope/origin-repository-unknown))
 
         (and target (not (:host-mode? state)))

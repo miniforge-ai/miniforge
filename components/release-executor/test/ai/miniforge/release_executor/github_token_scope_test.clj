@@ -255,20 +255,21 @@
   (testing "given no origin, a local path, a Windows drive path, file://, https
             on another port, a host a DNS name cannot be, an https URL whose
             ?, # or \\ comes before an @github.com, or a remote-helper address
-            → no token, no :pr-host, and in the sandbox gh's login checked unscoped
-            with no token; on the host the release fails, as origin names no
-            repository for gh, before gh runs"
+            → on the host and in the sandbox the release fails, as origin names no
+            repository for gh, before gh runs; with no PR to open, the sandbox
+            gets no token and no :pr-host, and gh's login is not checked"
     (doseq [url [nil "/srv/repo.git" "C:/srv/repo.git" "file:///srv/repo.git"
                  "https://github.com:8443/o/r.git" "git@github.com;x:o/r.git"
                  "https://tenant.ghe.com?x=@github.com/o/r.git" "https://tenant.ghe.com#@github.com/o/r.git"
                  "https://tenant.ghe.com\\@github.com/o/r.git"
                  "github.com::tenant.ghe.com/o/r.git" "github.com::https://tenant.ghe.com/o/r.git"]]
-      (let [[state calls] (sandbox-release url)
-            [command opts] (auth-call calls)]
+      (let [[state calls] (sandbox-release url)]
+        (is (= :pr-repository-unknown (get-in state [:failure :type])) (pr-str url))
+        (is (nil? (auth-call calls)) (pr-str url)))
+      (let [[state calls] (sandbox-release url :create-pr? false)]
         (is (nil? (:github-token state)) (pr-str url))
         (is (nil? (:pr-host state)) (pr-str url))
-        (is (= "gh auth status" command) (pr-str url))
-        (is (nil? (get-in opts [:env "GH_TOKEN"])) (pr-str url)))
+        (is (nil? (auth-call calls)) (pr-str url)))
       (let [[state [argv]] (host-release url)]
         (is (= :pr-repository-unknown (get-in state [:failure :type])) (pr-str url))
         (is (nil? argv) (pr-str url))))))
@@ -282,9 +283,9 @@
     (let [[state [argv]] (host-release "git@github.com:o/r.git" :github-token refused)]
       (is (= {:type :release/invalid-token :message (:anomaly/message refused)} (:failure state)))
       (is (nil? argv))))
-  (testing "given a refused token and any other origin (in the sandbox, none too) → it
+  (testing "given a refused token and any other origin that names a repository → it
             is dropped, and gh's login for that host checked without it"
-    (doseq [url ["https://tenant.ghe.com/o/r.git" "https://ghes.example.com/o/r.git" nil]]
+    (doseq [url ["https://tenant.ghe.com/o/r.git" "https://ghes.example.com/o/r.git"]]
       (let [[state calls] (sandbox-release url :github-token refused)]
         (is (not (core/failed? state)) (pr-str url))
         (is (nil? (:github-token state)) (pr-str url))
@@ -490,14 +491,19 @@
 
 (deftest ^{:stratum 2} test-an-ssh-origin-on-another-host-checks-gh-s-login-for-every-host
   (testing "given an SSH origin on a host other than github.com, which gh reads through
-            ssh config, where it can be a Host alias → no token, no :pr-host, and in
-            the sandbox gh's login checked with no --hostname; on the host the
-            release fails, as origin names no repository for gh, before gh runs"
+            ssh config, where it can be a Host alias → on the host and in the sandbox
+            the release fails, as origin names no repository for gh, with a message
+            saying which URL works, before gh runs; with no PR to open, the sandbox
+            gets no token and no :pr-host"
     (doseq [url ["git@gh-work:o/r.git" "gh-work:o/r.git" "ssh://git@gh-work/o/r.git"
                  "git@tenant.ghe.com:o/r.git" "ssh://git@ghes.example.com:22/o/r.git"]]
-      (let [[state calls] (sandbox-release url)
+      (let [[state calls]    (sandbox-release url)
+            [state-n calls-n] (sandbox-release url :create-pr? false)
             [state-h [argv]] (host-release url)]
-        (is (= [nil nil "gh auth status"] [(:github-token state) (:pr-host state) (first (auth-call calls))]) url)
+        (is (= :pr-repository-unknown (get-in state [:failure :type])) url)
+        (is (= (msg/t :scope/origin-repository-unknown) (get-in state [:failure :message])) url)
+        (is (not-any? #(str/starts-with? (first %) "gh ") calls) url)
+        (is (= [nil nil nil] [(:github-token state-n) (:pr-host state-n) (auth-call calls-n)]) url)
         (is (= :pr-repository-unknown (get-in state-h [:failure :type])) url)
         (is (nil? argv) url)))))
 
