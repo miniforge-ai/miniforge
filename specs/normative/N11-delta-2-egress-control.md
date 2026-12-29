@@ -794,7 +794,9 @@ A `Basic` envelope is never built, because the gateway sends the value in its ow
 2. Create the profile's networks, each labeled with the ownership id.
 3. Create and start the sidecar on them, labeled with the ownership id. Deliver the value (§5.8.4). Wait until
    the gateway reports ready on stdout and the runtime, asked after that read, reports the sidecar running. A
-   sidecar the runtime reports stopped fails the start, ready line or not.
+   sidecar the runtime reports stopped fails the start, ready line or not. The delivery and each read of the
+   sidecar's stdout and state name it by the full container id its `run` printed, not by its name. A `run` that
+   prints no full id fails the start.
 4. Create the capsule on its network, with §5.8.3's env and the ownership label.
 5. Bootstrap the workspace (N11 §4.2).
 
@@ -1674,6 +1676,9 @@ sender's, apart from the controls' own. Source NAT can hide that sender's addres
     `:egress/gateway-program-dir-unsafe`, and the root holds nothing afterwards. So does one on a file system
     that gives no POSIX owner and mode. With the sticky bit set on that root, the check passes. This host's
     default temp root passes.
+53. With another container that takes the sidecar's name once its `run` returns, the value reaches only the
+    container that `run` started, and the delivery, the logs and the state reads name its full id. A `run`
+    whose output is not one full container id fails the start.
 
 ---
 
@@ -1761,7 +1766,8 @@ PR. Paths are under `components/dag-executor/src/ai/miniforge/dag_executor/` unl
   directory once `dir-trust/check-made-dir` (`oci_cli/dir_trust.clj`) passes it and its real path's parents, gates
   the `run` argv, creates the networks, runs
   the sidecar with the acquisition's ownership label, delivers the secret on its stdin and waits for the ready line,
-  then for the runtime to report the sidecar running.
+  then for the runtime to report the sidecar running, naming the sidecar in each by the full id its `run` printed
+  (`run-sidecar!`).
   `release!` reads the sidecar's evidence lines, then removes it, the networks that carry the label and the program
   directory. Nothing but tests calls either. On the stop signal the gateway program stops accepting, waits up to its
   config's `:drain-ms` for requests in flight, and prints its drained line with the request count (`drain!`,

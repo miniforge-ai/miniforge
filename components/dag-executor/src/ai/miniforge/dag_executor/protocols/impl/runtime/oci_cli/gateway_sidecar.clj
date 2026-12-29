@@ -61,6 +61,10 @@
   "How often the sidecar's stdout is read for the ready line."
   100)
 
+(def ^{:stratum 0} container-id-pattern
+  "A full container id, as `run -d` prints it."
+  #"[0-9a-f]{64}")
+
 (defn- ^{:stratum 0} failed
   [code message-key params]
   (result/err code (messages/t message-key params) params))
@@ -77,11 +81,11 @@
     (when (zero? (:exit r)) (:out r))))
 
 (defn ^{:stratum 0} sidecar-state
-  "`:running` or `:stopped`, as the runtime reports the container named
-   `sidecar` within `timeout-ms`, else nil: a failed `inspect`, an
+  "`:running` or `:stopped`, as the runtime reports `container` (a name or
+   an id) within `timeout-ms`, else nil: a failed `inspect`, an
    interrupted or timed-out one included, reports neither."
-  [descriptor sidecar timeout-ms]
-  (let [r (run-runtime-timed timeout-ms descriptor "inspect" "--format" "{{.State.Running}}" sidecar)]
+  [descriptor container timeout-ms]
+  (let [r (run-runtime-timed timeout-ms descriptor "inspect" "--format" "{{.State.Running}}" container)]
     (when (zero? (:exit r))
       (get {"true" :running "false" :stopped} (str/trim (str (:out r)))))))
 
@@ -251,24 +255,41 @@
       (result/ok {})
       (failed :egress/gateway-start-failed message-key (assoc params :err (str/trim (str (:err r))))))))
 
+(defn ^{:stratum 1} run-sidecar!
+  "Runs the sidecar's `run` argv: ok `{:sidecar/id id}`, the full container id the
+   runtime printed, else `:egress/gateway-start-failed`, with the runtime's
+   stderr, or saying it printed no full id. The delivery and the ready wait
+   name the container by this id."
+  [descriptor sidecar argv]
+  (let [r  (run-runtime-process-timed default-release-timeout-ms descriptor argv)
+        id (str/trim (str (:out r)))]
+    (cond
+      (not (zero? (:exit r)))
+      (failed :egress/gateway-start-failed :gateway/run-failed {:sidecar sidecar :err (str/trim (str (:err r)))})
+
+      (re-matches container-id-pattern id) (result/ok {:sidecar/id id})
+
+      :else (failed :egress/gateway-start-failed :gateway/run-no-id {:sidecar sidecar}))))
+
 (def ^{:stratum 1} system-clock
   "The JVM's nanosecond clock and a sleep, the time `await-ready!` reads."
   {:clock/now-ns system-now-ns
    :clock/pause! system-pause!})
 
 (defn ^{:stratum 1} await-ready!
-  "Ok once the sidecar's stdout holds the gateway's ready line and the
-   runtime, asked after that read, reports the sidecar running, else
+  "Ok once the stdout of the sidecar's container `id` holds the gateway's
+   ready line and the runtime, asked after that read, reports that
+   container running, else
    `:egress/gateway-start-failed` at once when it reports the sidecar
    stopped, ready line or not, or once `timeout-ms` has passed on `clock`
    (`system-clock`'s keys). A failed state read accepts nothing and the
    wait goes on. Each read of the logs or the state is bounded by the time
    left, so the wait ends within `timeout-ms` and counts no read that
-   ended after it."
-  [descriptor sidecar timeout-ms {:clock/keys [now-ns pause!]}]
+   ended after it. A failure names the sidecar, `sidecar`."
+  [descriptor sidecar id timeout-ms {:clock/keys [now-ns pause!]}]
   (let [deadline (+ (now-ns) (* timeout-ms 1000000))
         left     #(quot (- deadline (now-ns)) 1000000)
-        within   (fn [read] (let [ms (left)] (when (pos? ms) (read descriptor sidecar ms))))]
+        within   (fn [read] (let [ms (left)] (when (pos? ms) (read descriptor id ms))))]
     (loop []
       (let [out   (within sidecar-out)
             state (within sidecar-state)]
@@ -333,7 +354,8 @@
    build may hold the acquisition (`gateway-image/ensure-image!`); a build
    it starts runs at most the resolved gateway's :build-timeout-ms. The
    image, the program directory and the gate come first, before any
-   network or container exists.
+   network or container exists. The secret's delivery and the ready wait
+   name the sidecar by the id its `run` printed (`run-sidecar!`).
 
    Ok: the record `release!` takes, with the :capsule-attach networks the
    capsule joins after `run`. On a failure, what this call created is
@@ -367,14 +389,18 @@
           (with-cleanup gate (remove-program-dir! dir) record)
           (let [steps   (concat
                          (for [{:keys [name bridge create]} (:networks topology)]
-                           #(network/create-network! descriptor name bridge attempt create))
-                         [#(run-step descriptor :gateway/run-failed {:sidecar sidecar} argv)
-                          #(run-step descriptor :gateway/delivery-failed {:sidecar sidecar}
-                                     (gateway/deliver-args sidecar)
-                                     :stdin-bytes (gateway/secret-bytes resolved token))
-                          #(await-ready! descriptor sidecar ready-timeout-ms system-clock)])
+                           (fn [_] (network/create-network! descriptor name bridge attempt create)))
+                         [(fn [_] (run-sidecar! descriptor sidecar argv))
+                          (fn [container] (run-step descriptor :gateway/delivery-failed {:sidecar sidecar}
+                                                    (gateway/deliver-args container)
+                                                    :stdin-bytes (gateway/secret-bytes resolved token)))
+                          (fn [container] (await-ready! descriptor sidecar container ready-timeout-ms system-clock))])
+                ;; Each step gets the :sidecar/id the run step returned, nil before it.
                 started (try+
-                          (reduce (fn [_ step] (let [r (step)] (if (result/ok? r) r (reduced r)))) nil steps)
+                          (reduce (fn [done step]
+                                    (let [r (step (get-in done [:data :sidecar/id]))]
+                                      (if (result/ok? r) (result/ok (merge (:data r) (:data done))) (reduced r))))
+                                  (result/ok {}) steps)
                           (catch Object _
                             (let [t (:throwable &throw-context)]
                               (cleanup/after-failure!

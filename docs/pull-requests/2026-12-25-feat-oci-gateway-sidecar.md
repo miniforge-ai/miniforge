@@ -54,7 +54,9 @@ same name from another acquisition stays.
          message, with the record under `:release-record`.
       4. Then, and only then, each network with the topology's option keys and the ownership label, the sidecar's
          `run`, the delivery of `gateway/secret-bytes` on the stdin of `gateway/deliver-args`, and a wait of at
-         most 30 s for the ready line on the sidecar's stdout.
+         most 30 s for the ready line on the sidecar's stdout. `run-sidecar!` takes the full container id the
+         `run` printed, and the delivery and the ready wait name the sidecar by that id. A `run` whose output is
+         not one full id is `:egress/gateway-start-failed`; the messages name the sidecar.
 
       It returns the record `release!` takes, with the networks the capsule joins after its `run`. On a failure it
       releases that record and returns the failure; a release that fails too goes under the failure's `:cleanup`
@@ -92,7 +94,8 @@ same name from another acquisition stays.
       the flag set, and every later command would then fail too and leave the sidecar that holds the
       credential. An interrupt pending before it, or arriving during it, is set again afterwards. #3359
       specifies the evidence marker.
-   4. A failed `run`, delivery or ready wait is `:egress/gateway-start-failed`, with the runtime's stderr. The
+   4. A failed `run`, delivery or ready wait is `:egress/gateway-start-failed`, with the runtime's stderr, and so is
+      a `run` that prints no full container id. The
       argv holds no secret, so neither does the stderr. The ready line counts only when an `inspect` made after
       that read reports the sidecar running; a failed `inspect` accepts nothing and the wait goes on. The ready
       wait fails at once when `inspect` reports the sidecar stopped, ready line or not; its output is not put in
@@ -109,10 +112,12 @@ same name from another acquisition stays.
    `gateway-topology/topology` gives them. That is `[:isolated-network-create :gateway-route-metric]` for the
    gateway network. Main's `network_in_use_integration_test.clj` (#3316) passes `[:isolated-network-create]`, the
    options the four-argument form used.
-4. `runtime/messages/en-US.edn`: the start and release messages, and the program directory's two refusals.
+4. `runtime/messages/en-US.edn`: the start and release messages, the `run` that printed no full id, and the
+   program directory's two refusals.
 5. `specs/normative/N11-delta-2-egress-control.md`: §5.8.4 item 5 states the program directory's check, with
    conformance row N11D2.EG.51 and Test Obligation 52, and §5.8.9 step 3 the state read after the ready line,
-   with Test Obligation 51. Annex A: the model gateway bullet names `start!` and `release!`,
+   with Test Obligation 51, and that the delivery and the start's reads name the sidecar by the full id its
+   `run` printed, with Test Obligation 53. Annex A: the model gateway bullet names `start!` and `release!`,
    which call `ensure-image!`, `create-network!` and `remove-network!` and have no caller but tests, says
    `gateway_sidecar.clj` requires `gateway_gate.clj`, says release reads the sidecar's output while it runs, and
    says no sidecar runs the gateway program outside tests.
@@ -130,7 +135,11 @@ same name from another acquisition stays.
       root holds nothing afterwards.
    2. `start!` creates the network with the route metric and the label, then runs exactly the argv
       `sidecar-run-args` gives, delivers the secret on stdin once, and reads the ready line. No argv holds the
-      token or the value. `release!` returns the evidence lines and leaves no sidecar, network or directory.
+      token or the value. `release!` returns the evidence lines and leaves no sidecar, network or directory. The
+      fake runtime prints a new full id for each `run`, and the delivery, the logs and the state read name it.
+      With another container that takes the sidecar's name once its `run` returns, the secret reaches only the
+      container the `run` started. `run-sidecar!` returns a full id followed by a newline, and refuses a short
+      id, a name, a line before the id, no output, and a failed `run`, whose stderr it keeps.
    3. A failed network create, `run` or delivery, and a gateway that never reports ready, each leave no sidecar
       and no network. A sidecar that stops fails after one state check. A sidecar that prints the ready line and
       then stops fails the start and leaves no sidecar, network or directory. With a state read that fails, a

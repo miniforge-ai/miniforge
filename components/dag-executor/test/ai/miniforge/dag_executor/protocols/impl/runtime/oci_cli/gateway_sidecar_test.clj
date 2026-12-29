@@ -46,6 +46,8 @@
 
 (def ^{:stratum 0} image-id (str "sha256:" (apply str (repeat 64 "c"))))
 
+(def ^{:stratum 0} container-id "A full container id, as `run -d` prints one." (apply str (repeat 64 "d")))
+
 (def ^{:stratum 0} token "FAKEtokenFAKEtokenFAKEtokenFAKEtokenFAKEtok")
 
 (def ^{:stratum 0} attempt "0123abcd-4567-89ef-0123-456789abcdef")
@@ -103,14 +105,19 @@
    the flag left set) and :logs sets the flag during a read of the logs.
    `throws` names the step that throws an IOException: :deliver. While
    the flag is set, every command ends at once with exit 130, as a real
-   one does. Returns `{:calls atom :stdin atom :timed f :process f}`."
+   one does. Each `run` prints a new full id, kept in `:ids` by name; the
+   secret's `exec` and `logs` reach the container a name holds now, or the
+   one an id names, and `:delivered` holds the ids the secret reached.
+   Returns `{:calls atom :stdin atom :ids atom :delivered atom :timed f :process f}`."
   [{:keys [fail never-ready? exits? interrupt throws] :or {fail #{}}}]
   (let [calls    (atom [])
         stdin    (atom [])
         networks (atom {})
         sidecars (atom {})
-        delivered (atom false)
+        ids      (atom {})
+        delivered (atom #{})
         logs-read (atom false)
+        target   (fn [container] (get @ids container container))
         answer   (fn [args]
                    (let [[a b] args
                          label (some (fn [[k v]] (when (= "--label" k) v)) (partition 2 1 args))]
@@ -138,13 +145,16 @@
                          (= :run interrupt)   (do (.interrupt (Thread/currentThread))
                                                   {:exit 130 :err "FAKE interrupted"})
                          :else
-                         (do (swap! sidecars assoc (second (drop-while #(not= "--name" %) args)) label)
-                             {:exit 0 :out "sidecar-id\n"}))
+                         (let [n  (second (drop-while #(not= "--name" %) args))
+                               id (format "%064x" (inc (count @calls)))]
+                           (swap! sidecars assoc n label)
+                           (swap! ids assoc n id)
+                           {:exit 0 :out (str id "\n")}))
 
                        (= "logs" a)
                        (do (when (and (= :logs interrupt) (compare-and-set! logs-read false true))
                              (.interrupt (Thread/currentThread)))
-                           {:exit 0 :out (if (and @delivered (not never-ready?))
+                           {:exit 0 :out (if (and (@delivered (target (last args))) (not never-ready?))
                                            (str "{:model-gateway/ready true}\n" (pr-str evidence-line) "\n")
                                            "")})
 
@@ -157,16 +167,18 @@
                        {:exit 0 :out (apply str (for [[n l] @sidecars
                                                       :when (some #{(str "name=^" n "$")} args)
                                                       :when (some #{(str "label=" l)} args)]
-                                                  (str n "-id\n")))}
+                                                  (str (get @ids n) "\n")))}
 
                        (= "rm" a)
-                       (do (swap! sidecars dissoc (str/replace (last args) #"-id$" "")) {:exit 0})
+                       (do (swap! sidecars #(into {} (remove (fn [[n _]] (= (last args) (get @ids n)))) %)) {:exit 0})
 
                        :else {:exit 0})))]
     {:calls    calls
      :stdin    stdin
      :networks networks
      :sidecars sidecars
+     :ids      ids
+     :delivered delivered
      :timed    (fn [_ms _d & args]
                  (swap! calls conj (vec args))
                  (if (.isInterrupted (Thread/currentThread))
@@ -179,7 +191,7 @@
                    (.isInterrupted (Thread/currentThread)) {:exit 130 :out "" :err "FAKE interrupted"}
                    (and stdin-bytes (= :deliver throws))   (throw (java.io.IOException. "FAKE pipe closed"))
                    (and stdin-bytes (fail :deliver))       {:exit 1 :out "" :err "FAKE exec error"}
-                   :else (do (when stdin-bytes (reset! delivered true))
+                   :else (do (when stdin-bytes (swap! delivered conj (target (nth args 2))))
                              (merge {:out "" :err ""} (answer (vec args))))))}))
 
 (defn- ^{:stratum 1} launch
@@ -275,7 +287,7 @@
                                               (swap! now + (* read-ms nanos-per-ms))
                                               {:exit 0 :err ""
                                                :out  (if (= "logs" (first args)) "{:model-gateway/ready true}\n" "true\n")})]
-      (let [r (sidecar/await-ready! podman (gateway/sidecar-name-for capsule) ready-wait-ms clock)]
+      (let [r (sidecar/await-ready! podman (gateway/sidecar-name-for capsule) container-id ready-wait-ms clock)]
         (testing "given a read of the logs that takes longer than the whole wait → its ready line is not counted"
           (is (str/includes? (get-in r [:error :message]) "did not report ready within 20 ms")))
         (testing "given the same wait → each read is bounded by the time left"
@@ -288,13 +300,37 @@
           clock {:clock/now-ns (partial deref now)
                  :clock/pause! (fn [ms] (swap! now + (* ms nanos-per-ms)))}
           r     (with-redefs [process/run-runtime-timed (fn [_ms _d & args]
-                                                          (swap! reads conj (first args))
+                                                          (swap! reads conj [(first args) (last args)])
                                                           (if (= "logs" (first args))
                                                             {:exit 0 :out "{:model-gateway/ready true}\n" :err ""}
                                                             {:exit 1 :out "" :err "FAKE inspect error"}))]
-                  (sidecar/await-ready! podman (gateway/sidecar-name-for capsule) ready-wait-ms clock))]
+                  (sidecar/await-ready! podman (gateway/sidecar-name-for capsule) container-id ready-wait-ms clock))]
       (is (str/includes? (get-in r [:error :message]) "did not report ready within 20 ms"))
-      (is (= ["logs" "inspect"] @reads) "the state is read after the logs, and once the wait is over nothing is read"))))
+      (is (str/includes? (get-in r [:error :message]) (gateway/sidecar-name-for capsule)) "the message names the sidecar")
+      (is (= [["logs" container-id] ["inspect" container-id]] @reads)
+          "the state is read after the logs, both by the id, and once the wait is over nothing is read"))))
+
+(deftest ^{:stratum 1} test-the-run-step-returns-the-full-id-the-runtime-printed
+  (doseq [[label r expected] [["given a full id and a newline → that id"
+                               {:exit 0 :out (str container-id "\n") :err ""} {:sidecar/id container-id}]
+                              ["given a short id → refused" {:exit 0 :out (subs container-id 0 12) :err ""}
+                               "printed no full container id"]
+                              ["given a name → refused" {:exit 0 :out "sidecar-id\n" :err ""}
+                               "printed no full container id"]
+                              ["given a line before the id → refused"
+                               {:exit 0 :out (str "FAKE notice\n" container-id "\n") :err ""}
+                               "printed no full container id"]
+                              ["given nothing → refused" {:exit 0 :out "" :err ""} "printed no full container id"]
+                              ["given a failed run → refused with the runtime's stderr"
+                               {:exit 1 :out "" :err "FAKE run error"} "FAKE run error"]]]
+    (testing label
+      (let [out (with-redefs [process/run-runtime-process-timed (fn [_ms _d _args & _] r)]
+                  (sidecar/run-sidecar! podman "miniforge-task-0123abcd-gw" ["run" "-d"]))]
+        (if (map? expected)
+          (is (= expected (:data out)))
+          (do (is (= :egress/gateway-start-failed (get-in out [:error :code])))
+              (is (str/includes? (get-in out [:error :message]) expected))
+              (is (str/includes? (get-in out [:error :message]) "miniforge-task-0123abcd-gw"))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -303,6 +339,7 @@
         r  (with-runtime rt #(sidecar/start! podman (launch)))
         {:keys [program-dir] :as record} (:data r)
         side (gateway/sidecar-name-for capsule)
+        id   (get @(:ids rt) side)
         net  (str capsule "-net")]
     (try
       (is (result/ok? r))
@@ -312,9 +349,9 @@
         (is (= ["network" "create" "--opt" "isolate=strict" "--opt" "metric=200"] (take 6 create)))
         (is (= ["--label" (str "ai.miniforge.launch-attempt=" attempt) net] (take-last 3 create)))
         (is (= (gateway/sidecar-run-args podman image-id side [net] attempt program-dir) run))
-        (is (= (gateway/deliver-args side) deliver))
-        (is (= ["logs" side] logs))
-        (is (= ["inspect" "--format" "{{.State.Running}}" side] state) "the state is read after the ready line")
+        (is (= (gateway/deliver-args id) deliver) "the secret goes to the id the run printed")
+        (is (= ["logs" id] logs))
+        (is (= ["inspect" "--format" "{{.State.Running}}" id] state) "the state is read after the ready line")
         (is (empty? more) "ready at the first read"))
       (is (= [(String. ^bytes (gateway/secret-bytes resolved token) "UTF-8")] @(:stdin rt))
           "the secret goes to stdin, once")
@@ -324,12 +361,33 @@
         (reset! (:calls rt) [])
         (let [released (with-runtime rt #(sidecar/release! podman record))]
           (is (= {:released? true :evidence/model-gateway [evidence-line]} (:data released)))
-          (is (= [["logs" (str side "-id")]] (filter #(= "logs" (first %)) @(:calls rt)))
+          (is (= [["logs" id]] (filter #(= "logs" (first %)) @(:calls rt)))
               "the evidence is read from the sidecar that carries the label, by its id")
           (is (empty? @(:sidecars rt)))
           (is (empty? @(:networks rt)))
           (is (not (.exists (io/file program-dir))))))
       (finally (some-> program-dir session-files/delete-tree!)))))
+
+(deftest ^{:stratum 2} test-a-container-that-takes-the-sidecars-name-after-its-run-gets-nothing
+  (testing "given another container that takes the sidecar's name once its run returns → the secret, the logs and the state read reach the container the run printed"
+    (let [rt      (fake-runtime {})
+          side    (gateway/sidecar-name-for capsule)
+          printed (atom nil)
+          rt2     (assoc rt :process (let [f (:process rt)]
+                                       (fn [ms d args & opts]
+                                         (let [r (apply f ms d args opts)]
+                                           (when (= "run" (first args))
+                                             (reset! printed (str/trim (:out r)))
+                                             (swap! (:ids rt) assoc side (format "%064x" 999)))
+                                           r))))
+          r       (with-redefs [sidecar/ready-timeout-ms 200]
+                    (with-runtime rt2 #(sidecar/start! podman (launch))))]
+      (try
+        (is (result/ok? r))
+        (is (= #{@printed} @(:delivered rt)) "the secret reached only the container the run started")
+        (is (= [(gateway/deliver-args @printed) ["logs" @printed] ["inspect" "--format" "{{.State.Running}}" @printed]]
+               (filter #(#{"exec" "logs" "inspect"} (first %)) @(:calls rt))))
+        (finally (some-> r :data :program-dir session-files/delete-tree!))))))
 
 (deftest ^{:stratum 2} test-a-failed-start-removes-what-it-made
   (doseq [[fail code text] [[:create :egress/network-create-failed "FAKE create error"]
@@ -490,7 +548,7 @@
     (let [rt     (fake-runtime {})
           record (:data (with-runtime rt #(sidecar/start! podman (launch))))
           short  #(subs % 0 (min 12 (count %)))
-          other  (short (str (:sidecar record) "-id"))
+          other  (short (get @(:ids rt) (:sidecar record)))
           rt2    (assoc rt :timed (let [f (:timed rt)]
                                     (fn [ms d & args]
                                       (let [r (apply f ms d args)]
