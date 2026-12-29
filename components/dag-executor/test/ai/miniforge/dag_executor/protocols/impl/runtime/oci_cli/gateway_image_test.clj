@@ -102,6 +102,31 @@
         (is (:built? (:data (ensure! (descriptor/make-descriptor {:runtime-kind :podman
                                                                   :executable   "/opt/other/podman"})))))))))
 
+(deftest ^{:stratum 1} test-another-image-key-builds-and-keeps-its-own-id
+  (testing "given the gateway's image built, then the git helper's → each built once from its own Dockerfile and
+            tag, each kept under its own key, and the gateway's call reuses its id with the same argv as before"
+    (let [calls     (atom [])
+          helper-id (str "sha256:" (apply str (repeat 64 "e")))
+          ids       (atom [id helper-id])]
+      (with-redefs [process/run-runtime-timed
+                    (let [build (fake-build calls 0 nil)]
+                      (fn [timeout descriptor & args]
+                        (when (= "build" (first args))
+                          (spit (second (drop-while #(not= "--iidfile" %) args)) (first @ids))
+                          (swap! ids rest))
+                        (apply build timeout descriptor args)))]
+        (is (= {:image id :built? true} (:data (ensure! podman))))
+        (is (= {:image helper-id :built? true}
+               (:data (gateway-image/ensure-image! podman :git-helper 5000 gateway/default-build-timeout-ms))))
+        (is (= {:image id :built? false} (:data (ensure! podman))))
+        (is (= {:image helper-id :built? false}
+               (:data (gateway-image/ensure-image! podman :git-helper 5000 gateway/default-build-timeout-ms))))
+        (let [[gw hp & more] @calls]
+          (is (nil? more) "two builds")
+          (is (= ["-t" (images/image :gateway)] (take 2 (drop 3 (:args gw)))))
+          (is (= ["-t" (images/image :git-helper)] (take 2 (drop 3 (:args hp))))))
+        (is (= #{:gateway :git-helper} (set (map first (keys @gateway-image/built-ids)))))))))
+
 (deftest ^{:stratum 1} test-an-image-already-tagged-with-the-gateways-name-is-never-used
   (testing "given an image tagged with the gateway's name before the first call → the build's id, and no lookup by name"
     (let [calls  (atom [])
