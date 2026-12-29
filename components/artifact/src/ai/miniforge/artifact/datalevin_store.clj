@@ -139,14 +139,14 @@
   ;; Save an artifact
   (def art-id (random-uuid))
   (p/save store {:artifact/id art-id
-                    :artifact/type :code
-                    :artifact/version "1.0.0"
-                    :artifact/content {:file "foo.clj" :code "(defn hello [] \"world\")"}
-                    :artifact/origin {:intent-id (random-uuid)
-                                      :agent-id (random-uuid)
-                                      :task-id (random-uuid)}
-                    :artifact/parents []
-                    :artifact/metadata {:language :clojure}})
+                 :artifact/type :code
+                 :artifact/version "1.0.0"
+                 :artifact/content {:file "foo.clj" :code "(defn hello [] \"world\")"}
+                 :artifact/origin {:intent-id (random-uuid)
+                                   :agent-id (random-uuid)
+                                   :task-id (random-uuid)}
+                 :artifact/parents []
+                 :artifact/metadata {:language :clojure}})
 
   ;; Load an artifact
   (p/load-artifact store art-id)

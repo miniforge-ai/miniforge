@@ -40,6 +40,7 @@
   "Authorize and execute a durable proposal, recording an honest outcome."
   commit/commit!)
 
-(def ^{:stratum 0} reconcile!
-  "Ask the external system to settle an unknown effect outcome."
-  reconcile/reconcile!)
+(defn ^{:stratum 0} reconcile!
+  "Ask the external system to settle an unowned effect's unknown outcome."
+  [dir candidate probe! now]
+  (reconcile/reconcile! dir candidate probe! now))

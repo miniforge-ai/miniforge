@@ -23,6 +23,7 @@
   (:require
    [clojure.test :refer [deftest testing is are]]
    [ai.miniforge.dag-executor.interface :as dag]
+   [ai.miniforge.pr-lifecycle.branch-rebase :as branch-rebase]
    [ai.miniforge.pr-lifecycle.conflict-resolution :as conflict-resolution]
    [ai.miniforge.pr-lifecycle.merge :as merge]
    [ai.miniforge.pr-lifecycle.merge-readiness :as readiness]))
@@ -62,7 +63,7 @@
                   merge/check-unresolved-threads
                   (fn [_ _] (dag/ok {:has-unresolved? false}))]
       (let [result (merge/evaluate-merge-readiness
-                     "/tmp" 123 merge/default-merge-policy)]
+                    "/tmp" 123 merge/default-merge-policy)]
         (is (true? (:ready? result)))
         (is (empty? (:blocking result)))))))
 
@@ -77,7 +78,7 @@
                   merge/check-unresolved-threads
                   (fn [_ _] (dag/ok {:has-unresolved? false}))]
       (let [result (merge/evaluate-merge-readiness
-                     "/tmp" 123 merge/default-merge-policy)]
+                    "/tmp" 123 merge/default-merge-policy)]
         (is (false? (:ready? result)))
         (is (some #{:ci-not-green} (:blocking result)))))))
 
@@ -92,7 +93,7 @@
                   merge/check-unresolved-threads
                   (fn [_ _] (dag/ok {:has-unresolved? false}))]
       (let [result (merge/evaluate-merge-readiness
-                     "/tmp" 123 merge/default-merge-policy)]
+                    "/tmp" 123 merge/default-merge-policy)]
         (is (false? (:ready? result)))
         (is (some #{:not-approved} (:blocking result)))))))
 
@@ -107,7 +108,7 @@
                   merge/check-unresolved-threads
                   (fn [_ _] (dag/ok {:has-unresolved? false}))]
       (let [result (merge/evaluate-merge-readiness
-                     "/tmp" 123 merge/default-merge-policy)]
+                    "/tmp" 123 merge/default-merge-policy)]
         (is (false? (:ready? result)))
         (is (some #{:branch-not-up-to-date} (:blocking result)))))))
 
@@ -122,7 +123,7 @@
                   merge/check-unresolved-threads
                   (fn [_ _] (dag/ok {:has-unresolved? true}))]
       (let [result (merge/evaluate-merge-readiness
-                     "/tmp" 123 merge/default-merge-policy)]
+                    "/tmp" 123 merge/default-merge-policy)]
         (is (false? (:ready? result)))
         (is (some #{:unresolved-threads} (:blocking result)))))))
 
@@ -147,7 +148,7 @@
                   merge/check-unresolved-threads
                   (fn [_ _] (dag/ok {:has-unresolved? true}))]
       (let [result (merge/evaluate-merge-readiness
-                     "/tmp" 123 merge/default-merge-policy)]
+                    "/tmp" 123 merge/default-merge-policy)]
         (is (false? (:ready? result)))
         (is (= 4 (count (:blocking result))))))))
 
@@ -160,7 +161,7 @@
                           :require-branch-up-to-date? false}
           ;; With all checks disabled, nothing should block
           result (merge/evaluate-merge-readiness
-                   "/tmp" 123 relaxed-policy)]
+                  "/tmp" 123 relaxed-policy)]
       (is (true? (:ready? result)))
       (is (empty? (:blocking result))))))
 
@@ -168,8 +169,8 @@
   (testing "Merge blocked without auto-rebase yields error"
     (with-redefs [readiness/evaluate
                   (fn [_ _ _ _] {:ready? false
-                                :checks {}
-                                :blocking [:ci-not-green]})
+                                 :checks {}
+                                 :blocking [:ci-not-green]})
                   merge/read-pr-head (constantly (dag/err :head-unavailable "not read"))]
       (let [policy (assoc merge/default-merge-policy :auto-rebase-on-stale? false)
             context {:dag-id (random-uuid) :run-id (random-uuid)
@@ -189,7 +190,7 @@
   (with-redefs [readiness/evaluate (constantly {:ready? true :checks {}})
                 merge/read-pr-head (constantly (dag/err :head-unavailable "not read"))]
     (let [result (merge/attempt-merge "/tmp" 123 merge/default-merge-policy
-                                     {:expected-head-sha "reviewed-head"})]
+                                      {:expected-head-sha "reviewed-head"})]
       (is (= :head-unavailable (get-in result [:error :code]))))))
 
 ;------------------------------------------------------------------------------ Stage 3d: conflict-resolution dispatch
@@ -233,6 +234,23 @@
         (is (= "develop" (:pr/base (:data r))))
         (is (= "sha-head" (:pr/head-sha (:data r))))
         (is (= "sha-base" (:pr/base-sha (:data r))))))))
+
+(deftest ^{:stratum 0} fetch-pr-branch-reads-both-branches-test
+  (testing "given GitHub's answer → the head branch and its base, or an error, not a guess, when it names no base"
+    (are [expected answer] (= expected (with-redefs [merge/run-gh-command (constantly (dag/ok {:output answer}))]
+                                         ((some-fn :data (comp :code :error)) (merge/fetch-pr-branch "/tmp" 42))))
+      {:branch "feat/y" :base "develop"} "{\"headRefName\":\"feat/y\",\"baseRefName\":\"develop\"}"
+      :branch-not-found "{\"headRefName\":\"feat/y\"}")))
+
+(deftest ^{:stratum 0} attempt-merge-rebases-a-stale-branch-onto-its-own-base-test
+  (testing "given a PR behind a base that is not main → its branch is rebased onto that base"
+    (with-redefs [readiness/evaluate (constantly {:ready? false :blocking [:branch-not-up-to-date]
+                                                  :checks {:branch (dag/ok {:up-to-date? false :raw "MERGEABLE BEHIND"})}})
+                  merge/read-pr-head (constantly (dag/err :head-unavailable "not read"))
+                  merge/fetch-pr-branch (constantly (dag/ok {:branch "feat/y" :base "develop"}))
+                  branch-rebase/rebase-pr! (fn [& args] (dag/ok {:rebased? true :new-sha (vec args)}))]
+      (is (= {:merged? false :rebased? true :new-sha ["/tmp" "feat/y" "develop"]}
+             (:data (merge/attempt-merge "/tmp" 42 merge/default-merge-policy {})))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -346,6 +364,7 @@
     (let [resolver-called? (atom false)]
       (with-redefs [readiness/evaluate
                     (fn [_ _ _ _] conflicting-readiness)
+                    merge/read-pr-head (constantly (dag/err :head-unavailable "not read"))
                     conflict-resolution/resolve-pr-conflicts!
                     (fn [_]
                       (reset! resolver-called? true)

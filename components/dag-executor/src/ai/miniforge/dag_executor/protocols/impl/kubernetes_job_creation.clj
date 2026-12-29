@@ -5,6 +5,7 @@
   "Create a Job once, retaining only the matching server-provided identity."
   (:require [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
             [ai.miniforge.dag-executor.protocols.impl.kubernetes-job-submission :as submission]
+            [ai.miniforge.dag-executor.protocols.impl.kubernetes-task-token :as token]
             [ai.miniforge.dag-executor.protocols.impl.runtime.deadline :as deadline]
             [ai.miniforge.dag-executor.result :as result]
             [cheshire.core :as json]
@@ -75,6 +76,7 @@
                (= resource-kind (get response "kind"))
                (= name (get observed "name"))
                (= namespace (get observed "namespace"))
+               (token/mount-disabled? (get-in response ["spec" "template" "spec"]))
                (= (get-in job [:spec :activeDeadlineSeconds])
                   (get-in response ["spec" "activeDeadlineSeconds"]))
                (every? present-text? [name namespace uid version]))
@@ -119,4 +121,5 @@
                         "namespace" "staging"
                         "uid" "job-uid"
                         "resourceVersion" "1"}
-            "spec" {"activeDeadlineSeconds" 1}}))
+            "spec" {"activeDeadlineSeconds" 1
+                    "template" {"spec" {"automountServiceAccountToken" false}}}}))

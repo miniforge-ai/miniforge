@@ -113,14 +113,22 @@
   (settings/client-default [:stream :post-kill-join-timeout-ms]))
 
 (defn- ^{:stratum 0} start-stream-process!
-  [cmd {:keys [workdir stdin]}]
-  (let [builder (ProcessBuilder. ^java.util.List cmd)]
-    (subprocess/apply-process-env! builder (subprocess/agent-env))
+  "Start `cmd` with the agent environment, writing `stdin` to it.
+   `runtime-exec` names the container runtime binary a task executor
+   resolved. Only a `cmd` that runs that binary is its exec process: it
+   keeps this process's environment, as the executor's own calls do, and
+   nothing is written to its stdin, which stays open until it ends. Any
+   other `cmd` gets the agent environment, whatever the option says."
+  [cmd {:keys [workdir stdin runtime-exec]}]
+  (let [runtime-exec? (boolean (and runtime-exec (= runtime-exec (first cmd))))
+        builder (ProcessBuilder. ^java.util.List cmd)]
+    (when-not runtime-exec?
+      (subprocess/apply-process-env! builder (subprocess/agent-env)))
     (when workdir
       (.directory builder (io/file workdir)))
     (let [process (agent-processes/start! builder)
           stderr (atom "")
-          stdin-thread (subprocess/write-process-stdin! process stdin)
+          stdin-thread (when-not runtime-exec? (subprocess/write-process-stdin! process stdin))
           stderr-thread (subprocess/read-process-stderr! process stderr)]
       {:process process
        :stderr stderr
@@ -157,11 +165,11 @@
           (reset! timeout-reason t)
           (let [{:keys [done? timeout anomaly]}
                 (stream-reader/process-stream-signal (stream-reader/stream-poll-signal line-queue)
-                                       out-lines
-                                       dump-writer
-                                       on-line
-                                       last-line-at
-                                       line-timeout-ms)]
+                                                     out-lines
+                                                     dump-writer
+                                                     on-line
+                                                     last-line-at
+                                                     line-timeout-ms)]
             (cond
               anomaly (reset! stream-anomaly anomaly)
               done? nil
@@ -183,7 +191,8 @@
    Options:
    - `:progress-monitor`  — caller-supplied progress monitor; defaults
                             to a fresh `default-progress-monitor`.
-   - `:workdir`, `:stdin` — passed through to `start-stream-process!`.
+   - `:workdir`, `:stdin`, `:runtime-exec` — passed through to
+                            `start-stream-process!`.
    - `:backend-key`       — when set, starts the network-drop monitor
                             against the corresponding provider endpoint
                             (PR-B). Disabled when omitted so legacy
@@ -201,11 +210,12 @@
    is restored before the InterruptedException is rethrown."
   ([cmd on-line]
    (stream-exec-fn cmd on-line {}))
-  ([cmd on-line {:keys [progress-monitor workdir stdin backend-key
+  ([cmd on-line {:keys [progress-monitor workdir stdin runtime-exec backend-key
                         network-monitor-opts]}]
    (let [monitor (or progress-monitor (default-progress-monitor))
          stream-process (start-stream-process! cmd {:workdir workdir
-                                                    :stdin stdin})
+                                                    :stdin stdin
+                                                    :runtime-exec runtime-exec})
          process (:process stream-process)]
      ;; The implement watchdog stops a stalled agent by interrupting this
      ;; thread. Unless the agent CLI dies here it keeps running, MCP
@@ -235,18 +245,18 @@
                ;; knobs (:probe-interval-ms, :failure-threshold, :probe-fn)
                ;; still flow through.
                (nnm/start-network-monitor!
-                 (merge network-monitor-opts
-                        {:backend-key backend-key
-                         :probe-url   (backend-registry/probe-endpoint-for backend-key)
-                         :on-drop     (fn [diag]
-                                        (compare-and-set! network-drop-reason nil
-                                                          (network-drop-timeout diag))
+                (merge network-monitor-opts
+                       {:backend-key backend-key
+                        :probe-url   (backend-registry/probe-endpoint-for backend-key)
+                        :on-drop     (fn [diag]
+                                       (compare-and-set! network-drop-reason nil
+                                                         (network-drop-timeout diag))
                                         ;; Kill the subprocess tree so the
                                         ;; consumer's reader sees EOF (no
                                         ;; child left holding stdout) and
                                         ;; the loop exits. stop-stream-process!
                                         ;; kills again; that is a no-op.
-                                        (subprocess/destroy-process-tree! process))})))
+                                       (subprocess/destroy-process-tree! process))})))
              {:keys [lines timeout anomaly]}
              (try
                (process-stream-lines out-reader monitor on-line)

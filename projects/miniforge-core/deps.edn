@@ -10,6 +10,7 @@
         ai.miniforge/decision-envelope {:local/root "../../components/decision-envelope"}
         ai.miniforge/execution-grant {:local/root "../../components/execution-grant"}
         ai.miniforge/runtime-signing {:local/root "../../components/runtime-signing"}
+        ai.miniforge/workflow-identity {:local/root "../../components/workflow-identity"}
         ai.miniforge/kubernetes-target {:local/root "../../components/kubernetes-target"}
         ai.miniforge/file-durability {:local/root "../../components/file-durability"}
         ai.miniforge/resource-cleanup {:local/root "../../components/resource-cleanup"}
@@ -67,6 +68,7 @@
         ai.miniforge/connector-retry {:local/root "../../components/connector-retry"}
         ai.miniforge/repo-analyzer {:local/root "../../components/repo-analyzer"}
         ai.miniforge/repo-index {:local/root "../../components/repo-index"}
+        ai.miniforge/git-env {:local/root "../../components/git-env"}
         ai.miniforge/semantic-analyzer {:local/root "../../components/semantic-analyzer"}
         ai.miniforge/context-pack {:local/root "../../components/context-pack"}
         ai.miniforge/adapter-claude-code {:local/root "../../components/adapter-claude-code"}

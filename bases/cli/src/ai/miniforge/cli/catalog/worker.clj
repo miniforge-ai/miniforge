@@ -19,6 +19,7 @@
   "Unprivileged implementation: produce a reviewed commit bundle, never publish or write catalog state."
   (:require [babashka.fs :as fs]
             [ai.miniforge.cli.catalog.factory :as factory]
+            [ai.miniforge.cli.catalog.proposal :as proposal]
             [ai.miniforge.cli.catalog.publication :as publication]
             [ai.miniforge.cli.catalog.runtime :as runtime]
             [ai.miniforge.cli.catalog.state :as state]
@@ -46,14 +47,16 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} execute-request! [config source request output]
+(defn ^{:stratum 1} execute-request!
+  [config {:keys [source retry-id proposal-sha]} request output]
   (let [{:keys [candidate record]} request
         spec-path (str (fs/create-temp-file {:prefix "catalog-spec-" :suffix ".edn"}))]
     (try
       (state/verify-source! source config)
       (state/execute! source "git" "fetch" "origin" (:baseline_commit record))
-      (spit spec-path (pr-str (factory/specification config candidate record)))
-      (let [context (factory/execute! config candidate record source spec-path)
+      (let [input (proposal/worker-input! config source candidate record retry-id proposal-sha)
+            _ (spit spec-path (pr-str (factory/specification config input record)))
+            context (factory/execute! config input record source spec-path)
             prepared (get-in context [:execution/phase-results :release :result :output :release/prepared])
             result (if (and prepared (publication/reviewed? context))
                      (publication/with-checkout! config record prepared source (partial export! record output))
@@ -67,11 +70,13 @@
 
 (defn ^{:stratum 2} execute! [{:keys [opts]}]
   (let [config (state/configuration)
-        request (state/checked [:map [:schema_version [:= 1]] [:record :map] [:candidate :map]]
+        request (state/checked [:map [:schema_version [:= 1]]
+                                [:record [:map [:baseline_commit [:re #"^[a-f0-9]{40}\z"]]]]
+                                [:candidate :map]]
                                (state/json-file (:request opts) nil))
         output (str (fs/absolutize (:output opts)))
         _ (fs/create-dirs output)
-        result (assoc (execute-request! config (:source opts) request output)
+        result (assoc (execute-request! config opts request output)
                       :schema_version 1 :id (get-in request [:record :id]))]
     (state/atomic-json! (fs/path output "result.json") result)
     (println (pr-str (select-keys result [:id :status :reason])))))

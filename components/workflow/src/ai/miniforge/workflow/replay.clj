@@ -22,8 +22,7 @@
    
    Layer 0: Pure functions for event filtering and sorting
    Layer 1: State reconstruction from events
-   Layer 2: Replay execution and verification"
-  )
+   Layer 2: Replay execution and verification")
 
 ;------------------------------------------------------------------------------ Layer 0
 ;; Event filtering and sorting
@@ -127,13 +126,13 @@
         filtered-events (cond->> events
                           workflow-id (filter #(= workflow-id (get-in % [:data :workflow-id])))
                           until (filter #(let [ts (:log/timestamp %)]
-                                          (or (nil? until) (not (.after ts until)))))
+                                           (or (nil? until) (not (.after ts until)))))
                           true sort-events-by-timestamp)
-        
+
         ;; Replay
         initial-state {}
         final-state (replay-events initial-state filtered-events)]
-    
+
     {:state final-state
      :events-applied (count filtered-events)
      :final-status (:workflow/status final-state)}))

@@ -47,7 +47,8 @@
   {:readiness        "readiness.edn"
    :risk             "risk.edn"
    :tiers            "tiers.edn"
-   :knowledge-safety "knowledge-safety.edn"})
+   :knowledge-safety "knowledge-safety.edn"
+   :policy-judge     "policy-judge.edn"})
 
 (def ^{:stratum 0} user-config-path
   "Default path to user config file."
@@ -211,7 +212,8 @@
    5. Regex compilation (risk + knowledge-safety)
 
    Arguments:
-   - config-key - Keyword: :readiness, :risk, :tiers, :knowledge-safety
+   - config-key - Keyword: :readiness, :risk, :tiers, :knowledge-safety,
+                  :policy-judge
    - opts       - Optional map:
                    :profile - Override aero profile (default from env var)
                    :pack    - Pack manifest with :pack/config-overrides

@@ -32,28 +32,39 @@
             "agent-environments" {:alias "ae"
                                   :necessary ["effect-transaction" "worker-model" "worker-model-http"
                                               "agent-environment" "agent-environment-kubernetes"
-                                              "agent-environment-readiness" "agent-worker"
+                                              "agent-environment-readiness"
+                                              "sandbox-admin" "sandbox-definition" "relation-checker" "agent-worker"
+                                              "identity-federation"
+                                              "caller-identity" "job-contract" "job-runner" "job-runner-environment"
                                               "anomaly" "audit-sink" "config" "conformance" "content-hash"
+                                              "sandbox-admission"
                                               "execution-grant" "file-durability"
                                               "kubernetes-target" "latency" "ledger-store" "llm" "logging" "messages"
-                                              "redaction" "registry-admission" "registry-scope"
+                                              "sandbox-data"
+                                              "redaction" "registry-admission" "registry-gateway" "registry-scope"
                                               "response" "subprocess" "tenancy"]
                                   ;; llm's own tests need the agent brick, which this project
                                   ;; does not include; they run in the projects that include it.
                                   :test {:exclude ["llm"]}}
+            "sandbox" {:alias "sb" :necessary ["sandbox-client" "sandbox-lifecycle" "anomaly" "messages"]}
             ;; Opt-in hosted job service (#2508), served over HTTP by the
             ;; job-service-http base. No default project may depend on these bricks.
             "job-service" {:alias "js"
-                           :necessary ["anomaly" "caller-identity" "content-hash" "file-durability" "fsm" "job-contract"
+                           :necessary ["anomaly" "caller-identity" "conformance" "content-hash" "file-durability" "fsm" "job-contract"
                                        "job-run" "job-runner" "job-service" "job-service-http" "job-store" "ledger-store"
                                        "messages" "tenancy"]}
             ;; Gate-evidence harness (tracker #2421). No base, so every brick is
             ;; listed.
             "qualification" {:alias "qual"
-                             :necessary ["anomaly" "content-hash" "file-durability" "messages" "qualification" "resource-cleanup"]}
+                             :necessary ["agent-environment" "agent-environment-kubernetes" "agent-environment-readiness"
+                                         "anomaly" "artifact" "audit-sink" "config" "conformance" "content-hash"
+                                         "execution-grant" "file-durability" "hosting-target" "kubernetes-target"
+                                         "latency" "ledger-store" "logging" "messages" "policy-clause"
+                                         "qualification" "redaction" "registry-scope" "resource-cleanup"
+                                         "runtime-signing" "schema" "subprocess" "tenancy"]}
             ;; :necessary holds test-only bricks (the project's :test alias).
             "data-foundry"   {:alias "df"
-                              :necessary ["dataset" "pipeline-pack" "pipeline-plan" "pipeline-run-store" "qualification"]}
+                              :necessary ["dataset" "pipeline-pack" "pipeline-plan" "pipeline-run-store" "publish-effect" "qualification"]}
             "miniforge-core" {:alias "core"
                               ;; Runtime-loaded via phase/namespaces.edn resource discovery
                               ;; (see components/phase/src/ai/miniforge/phase/loader.clj) and
@@ -73,7 +84,7 @@
                                           ;; lands in a later Ariadne 3a change.
                                           "tenancy"
                                           "tool-registry"
-                                          "workflow-compliance-scanner"]
+                                          "workflow-compliance-scanner" "workflow-identity"]
                               ;; cli's tests assume the full product: workflow-runner's
                               ;; context-test requires phase-software-factory, which this
                               ;; project does not contain, and home-agreement-test expects

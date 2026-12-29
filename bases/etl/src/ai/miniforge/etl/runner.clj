@@ -70,10 +70,10 @@
    types, listing what the runner does support for operator guidance."
   [unknown]
   (schema/failure
-    :pipeline-run
-    (str "Env references connector types not supported by this runner: "
-         (pr-str unknown)
-         ". Supported: " (pr-str (registry/supported-types)))))
+   :pipeline-run
+   (str "Env references connector types not supported by this runner: "
+        (pr-str unknown)
+        ". Supported: " (pr-str (registry/supported-types)))))
 
 (defn- ^{:stratum 0} instantiate
   "Instantiate live connectors from the env's connector-type declarations,

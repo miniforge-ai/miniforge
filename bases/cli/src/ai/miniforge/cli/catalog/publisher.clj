@@ -36,16 +36,22 @@
   (state/checked [:= [(:commit-sha prepared) (:baseline_commit record)]]
                  (str/split (state/execute! source "git" "rev-list" "--parents" "-n" "1" (:commit-sha prepared)) #"\s+")))
 
+(defn ^{:stratum 0} signed-preparation! [directory record prepared]
+  ;; Resolve bb.edn in the trusted source checkout. The worker tree is only a data argument.
+  (let [signed (state/execute! "." "bb" "catalog:sign" directory "candidate"
+                               (:baseline_commit record) (:commit-sha prepared) (or (:signed_head record) ""))]
+    (assoc prepared :commit-sha (state/checked [:re #"[a-f0-9]{40}"] signed))))
+
 (defn ^{:stratum 0} remote-publication! [config record directory prepared]
   (state/verify-source! directory config)
   (github/in-repository config
-    #(release/publish-committed-release prepared
-       {:worktree-path directory :create-pr? true :base-branch (:base_branch record)
-        :provenance {:workflow (:id record) :origin (:id record)}})))
+                        #(release/publish-committed-release prepared
+                                                            {:worktree-path directory :create-pr? true :base-branch (:base_branch record)
+                                                             :provenance {:workflow (:id record) :origin (:id record)}})))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} publish! [config source record result bundle]
+(defn ^{:stratum 1} publish! [config source record result bundle checkpoint!]
   (let [uncertain? (volatile! (= "publication_pending_reconciliation" (:reason record)))]
     (try
       (state/verify-source! source config)
@@ -56,15 +62,17 @@
             (if (= "prepared" (:status result))
               (let [_ (state/checked [:= true] (:factory_review_passed result))
                     prepared (select-keys (:prepared result) [:branch :base-branch :commit-sha :release-meta
-                                                             :code-artifacts :write-metrics :workflow-data
-                                                             :codex-answers :codex-answer-log])
+                                                              :code-artifacts :write-metrics :workflow-data
+                                                              :codex-answers :codex-answer-log])
                     _ (import! source record prepared bundle)
                     context {:execution/status :completed
                              :execution/phase-results {:review {:result {:status :success}}}}
                     published (publication/with-checkout! config record prepared source
                                 (fn [directory prepared]
-                                  (vreset! uncertain? true)
-                                  (remote-publication! config record directory prepared)))]
+                                  (let [signed (signed-preparation! directory record prepared)]
+                                    (checkpoint! (:commit-sha signed))
+                                    (vreset! uncertain? true)
+                                    (remote-publication! config record directory signed))))]
                 (factory/outcome record context published (runtime/now)))
               (assoc record :status (if (= "tabled" (:status result)) "tabled" "failed")
                      :reason (if (= "factory_reported_already_satisfied" (:reason result))
@@ -72,7 +80,7 @@
                      :updated_at (runtime/now)))]
         (if (= "pr_open" (:status outcome)) outcome
             (runtime/publication-failed! config source
-              (cond-> outcome @uncertain? (assoc :status "running" :publication_error (:reason outcome)
-                                                :reason "publication_pending_reconciliation")))))
+                                         (cond-> outcome @uncertain? (assoc :status "running" :publication_error (:reason outcome)
+                                                                            :reason "publication_pending_reconciliation")))))
       (catch Exception error
         (runtime/execution-failed! config source record error (if @uncertain? "running" "failed"))))))

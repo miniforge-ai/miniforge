@@ -144,7 +144,7 @@
   (let [dir (io/file events-dir "live" (str workflow-id))]
     (.mkdirs dir)
     (doseq [[i event] (map-indexed vector events)]
-      (spit (io/file dir (format "%03d-event.json" i))
+      (spit (io/file dir (format "20261219T000000%03dZ-event.json" i))
             (es/serialize-event event)
             :encoding "UTF-8"))
     workflow-id))
@@ -443,6 +443,45 @@
         (is (= :failed (:intervention/state result)))
         (is (= :no-resume-launcher (failure-code result)))))))
 
+(deftest ^{:stratum 2} marked-manifest-prevents-event-only-retry
+  (let [events-dir (temp-events-dir)
+        workflow-id (random-uuid)
+        captured (atom nil)]
+    (stage-two-phase-run! events-dir workflow-id)
+    (with-resume-launcher
+      (assoc (recording-launcher captured (random-uuid)) :events-dir events-dir)
+      (fn []
+        (doseq [snapshot [nil (anomaly/anomaly :fault "Unreadable snapshot" {})]
+                manifest [{:record/binding {}} (anomaly/anomaly :unsupported "Newer format" {})]
+                verb [:retry :retry-from-phase]]
+          (with-redefs [checkpoints/load-checkpoint-data (constantly snapshot)
+                        checkpoints/read-checkpoint-manifest (constantly manifest)]
+            (let [intervention (assoc (approved verb (str workflow-id)) :intervention/details {"phase" "plan"})
+                  result (application/apply-intervention! (memory-stream) intervention)]
+              (is (= :failed (:intervention/state result)))
+              (is (= :attested-history (failure-code result)))
+              (is (nil? @captured)))))))))
+
+(deftest ^{:stratum 2} retry-must-check-the-recorded-root-and-original-snapshot
+  (let [events-dir (temp-events-dir)
+        workflow-id (random-uuid)
+        captured (atom nil)
+        root "/recorded/checkpoints"
+        unknown (anomaly/anomaly :unavailable "Unknown root" {})
+        newer (anomaly/anomaly :unsupported "Unsupported snapshot" {})]
+    (stage-two-phase-run! events-dir workflow-id)
+    (with-resume-launcher
+      (assoc (recording-launcher captured (random-uuid)) :events-dir events-dir)
+      (fn []
+        (doseq [[location loaded manifest] [[root nil {:record/binding {}}] [root newer {}] [unknown nil nil]]]
+          (with-redefs [checkpoints/run-checkpoint-root (constantly location)
+                        checkpoints/load-checkpoint-data (fn [_ & [opts]] (when (= root (:checkpoint/root opts)) loaded))
+                        checkpoints/read-checkpoint-manifest (fn [_ & [opts]]
+                                                               (when (= root (:checkpoint/root opts)) manifest))]
+            (let [result (application/apply-intervention! (memory-stream) (approved :retry (str workflow-id)))]
+              (is (= :attested-history (failure-code result)))
+              (is (nil? @captured)))))))))
+
 (deftest ^{:stratum 2} retry-from-phase-rewinds-and-verifies-by-readback
   (let [events-dir (temp-events-dir)
         workflow-id (random-uuid)
@@ -453,22 +492,22 @@
     ;; machinery itself reads — that is what `verified` asserts.
     (stage-two-phase-run! events-dir resumed-id)
     (with-checkpoint workflow-id {:explore {:status :success} :plan {:status :success}}
-     #(with-resume-launcher
-      (assoc (recording-launcher captured resumed-id) :events-dir events-dir)
-      (fn []
-        (let [stream (memory-stream)
-              interv (assoc (approved :retry-from-phase (str workflow-id))
-                            :intervention/details {"phase" "plan"})
-              result (application/apply-intervention! stream interv)]
-          (is (= :verified (:intervention/state result)))
-          (is (= [:dispatched :applied :verified] (state-trail stream)))
-          (is (= :plan (:resume/from-phase @captured))
-              "the wire's string-keyed `phase` detail resolves to a phase keyword")
-          (is (= [:explore] (:resume/completed-phases @captured))
-              "rewinding to :plan re-runs :plan and everything after it")
-          (is (nil? (:resume/machine-snapshot @captured))
-              "a rewind must not restore an FSM snapshot parked past the target")
-          (is (= :canonical-sdlc (:resume/workflow-type @captured)))))))))
+      #(with-resume-launcher
+         (assoc (recording-launcher captured resumed-id) :events-dir events-dir)
+         (fn []
+           (let [stream (memory-stream)
+                 interv (assoc (approved :retry-from-phase (str workflow-id))
+                               :intervention/details {"phase" "plan"})
+                 result (application/apply-intervention! stream interv)]
+             (is (= :verified (:intervention/state result)))
+             (is (= [:dispatched :applied :verified] (state-trail stream)))
+             (is (= :plan (:resume/from-phase @captured))
+                 "the wire's string-keyed `phase` detail resolves to a phase keyword")
+             (is (= [:explore] (:resume/completed-phases @captured))
+                 "rewinding to :plan re-runs :plan and everything after it")
+             (is (nil? (:resume/machine-snapshot @captured))
+                 "a rewind must not restore an FSM snapshot parked past the target")
+             (is (= :canonical-sdlc (:resume/workflow-type @captured)))))))))
 
 (deftest ^{:stratum 2} injected-safe-mode-file-uses-the-process-degradation-manager
   (let [events-dir (temp-events-dir)
@@ -633,17 +672,17 @@
                         {:workflow/phase :implement :phase/outcome :failure})])
       (stage-two-phase-run! events-dir resumed-id)
       (with-checkpoint golden-pause-target-id {:explore {:status :success} :implement {:status :failure}}
-       #(with-resume-launcher
-        (assoc (recording-launcher captured resumed-id) :events-dir events-dir)
-        (fn []
-          (is (= {:routed 1 :skipped 0 :anomalies 0}
-                 (consumer/consume-pass! {:events-dir events-dir
-                                          :stream stream
-                                          :apply! application/apply-intervention!})))
-          (is (= :implement (:resume/from-phase @captured))
-              "the fixture's `phase` detail survives the wire round-trip")
-          (is (= [:approved :dispatched :applied :verified]
-                 (state-trail stream)))))))))
+        #(with-resume-launcher
+           (assoc (recording-launcher captured resumed-id) :events-dir events-dir)
+           (fn []
+             (is (= {:routed 1 :skipped 0 :anomalies 0}
+                    (consumer/consume-pass! {:events-dir events-dir
+                                             :stream stream
+                                             :apply! application/apply-intervention!})))
+             (is (= :implement (:resume/from-phase @captured))
+                 "the fixture's `phase` detail survives the wire round-trip")
+             (is (= [:approved :dispatched :applied :verified]
+                    (state-trail stream)))))))))
 
 (deftest ^{:stratum 2} retry-passes-the-production-ownership-gate
   ;; Regression: the runner wires `:accept? live-intervention-target?`,
@@ -668,18 +707,18 @@
                         {:workflow/phase :implement :phase/outcome :failure})])
       (stage-two-phase-run! events-dir resumed-id)
       (with-checkpoint golden-pause-target-id {:explore {:status :success} :implement {:status :failure}}
-       #(with-resume-launcher
-        (assoc (recording-launcher captured resumed-id) :events-dir events-dir)
-        (fn []
-          (is (= {:routed 1 :skipped 0 :anomalies 0}
-                 (consumer/consume-pass!
-                  {:events-dir events-dir
-                   :stream stream
-                   :apply! application/apply-intervention!
-                   :accept? application/live-intervention-target?}))
-              "the ownership gate must claim the retry, not defer it")
-          (is (= [:approved :dispatched :applied :verified]
-                 (state-trail stream))))))))
+        #(with-resume-launcher
+           (assoc (recording-launcher captured resumed-id) :events-dir events-dir)
+           (fn []
+             (is (= {:routed 1 :skipped 0 :anomalies 0}
+                    (consumer/consume-pass!
+                     {:events-dir events-dir
+                      :stream stream
+                      :apply! application/apply-intervention!
+                      :accept? application/live-intervention-target?}))
+                 "the ownership gate must claim the retry, not defer it")
+             (is (= [:approved :dispatched :applied :verified]
+                    (state-trail stream))))))))
   (testing "with no launcher the retry is still claimed and fails typed, never parks"
     (let [events-dir (temp-events-dir)
           stream (memory-stream)]
@@ -929,7 +968,7 @@
       (reset! (var-get #'core/verification-pool)
               (doto ^java.util.concurrent.ExecutorService (#'core/new-verification-pool) .shutdown))
       (let [stream (awaited-retry! events-dir workflow-id {:launch! (fn [_] {:resume/run-id resumed-id})
-                                               :await-start! identity})]
+                                                           :await-start! identity})]
         (application/stop-verifications!)
         (is (= [:dispatched :applied :verified] (state-trail stream)))))))
 

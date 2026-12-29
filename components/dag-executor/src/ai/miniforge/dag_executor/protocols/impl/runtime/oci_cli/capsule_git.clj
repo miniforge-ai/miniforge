@@ -21,6 +21,7 @@
    bootstrap clone, and the exec-fn persist and restore run git through."
   (:require
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.capsule-merge :as capsule-merge]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container
     :refer [chain-container-command container-exec-fn container-git-count]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.env :refer [normalize-env]]
@@ -43,7 +44,8 @@
 
 (defn ^{:stratum 0} with-git-credentials
   "execute! opts: when they ask for :git-credentials?, `cred-env` (a delay
-   of the recorded remote's credential env) joins :env. Release's
+   of the recorded remote's credential env) joins :env; execute! has
+   returned a refused one first (`refused-credential`). Release's
    in-capsule fetch and push use this; since origin carries no credential,
    they are unauthenticated without it. The two GIT_CONFIG_* blocks are
    combined (`combine-git-env`), the caller's last, so a caller's own git
@@ -53,11 +55,22 @@
    caller's env is first put in the string→string form the command gets
    (`normalize-env`), so a keyword and a string spelling of one variable
    cannot both reach the command, and a numeric GIT_CONFIG_COUNT reads as
-   the text git sees."
-  [opts cred-env]
-  (let [opts (cond-> opts
-               (:env opts)              (update :env normalize-env)
-               (:git-credentials? opts) (update :env #(combine-git-env @cred-env %)))]
+   the text git sees.
+
+   When no credential resolved, or none was asked for, a caller's own
+   GIT_CONFIG_* entries (the push retry's, say) are numbered after the
+   container's count (`container-count`, a delay read only then), as a
+   credential's are, and so is a caller's GIT_CONFIG_COUNT with no entries
+   (a count of 0). The container's entries then stay in effect: the
+   image's, and the workdir's safe.directory (`workspace/safe-workdir-env`)."
+  [opts cred-env container-count]
+  (let [env  (normalize-env (:env opts))
+        own? (contains? env "GIT_CONFIG_COUNT")
+        base (cond-> (if (:git-credentials? opts) @cred-env {})
+               own? (update "GIT_CONFIG_COUNT" #(or % (str @container-count))))
+        opts (cond-> opts
+               (:env opts)                        (assoc :env env)
+               (or own? (:git-credentials? opts)) (assoc :env (combine-git-env base env)))]
     (cond-> opts
       (seq (git-config-entries (:env opts))) (update :env merge git-trace-off-env))))
 
@@ -76,6 +89,15 @@
         (merge (combine-git-env container-config cred) git-trace-off-env))
       cred)))
 
+(defn ^{:stratum 0} clone-command
+  "The `git clone` argv for CLONE-URL into WORKDIR: of BRANCH, or, with no
+   BRANCH, with no --branch, so the clone checks out the remote's default,
+   the branch its HEAD names."
+  [branch clone-url workdir]
+  (-> ["git" "clone"]
+      (cond-> branch (into ["--branch" (str branch)]))
+      (into ["--" clone-url workdir])))
+
 (defn- ^{:stratum 0} network-command-for
   "`cmd` as a remote command runs with credential env `env`: with no HTTP
    credential, the recorded `remote`'s :https-url becomes its :clone-url,
@@ -85,20 +107,75 @@
     cmd
     (replace {https-url clone-url} cmd)))
 
+(defn ^{:stratum 0} refused-credential
+  "The result/err `cred-env` (a delay of `remote-credential-env`) holds when
+   the call needs a credential (`needed?`) and its token was refused; else
+   nil. The delay is forced only when `needed?`. execute!, persist and
+   restore return it before any git command, so none runs without its
+   credential."
+  [needed? cred-env]
+  (when needed?
+    (let [env @cred-env]
+      (when (result/err? env) env))))
+
 (defn ^{:stratum 0} recorded-remote
   "The remote acquire records for persist and restore: `git-remote` of
    `env-config`, with the :clone-url bootstrap used."
   [env-config clone-url]
   (some-> (git-remote env-config) (assoc :clone-url clone-url)))
 
+(def ^{:stratum 0} checked-out-branch-command
+  "Args, after `git -C <workdir>`, that print the exact name of the
+   branch checked out, with no `heads/` a same-named tag would add, or
+   nothing when HEAD is detached or names a branch that does not exist."
+  ["for-each-ref" "--format=%(if)%(HEAD)%(then)%(refname:lstrip=2)%(end)" "refs/heads/"])
+
+(def ^{:stratum 0} decode-replacement
+  "U+FFFD, the character a UTF-8 decode puts in place of bytes that are
+   not UTF-8, as the runtime CLI's output is decoded."
+  "\uFFFD")
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} cloned-base-branch
+  "The base branch of a clone made at BRANCH: BRANCH, or, with none, the
+   branch the clone checked out, read by LISTED, the result of
+   `checked-out-branch-command` in it. A failed lookup is returned as it
+   is. A lookup that prints no branch has no base branch: the clone of a
+   remote whose HEAD is detached at a commit no branch points to, or
+   names a branch the remote does not have, or of an empty remote. That
+   is an error, which names no address: no parse of a URL can know how
+   git's config or a remote helper will read it, so none can tell which
+   part of it a credential is in. Only empty lines of the lookup's output
+   are dropped, not whitespace: git allows a branch name to end in
+   non-ASCII whitespace, such as U+2003.
+
+   A branch name that is not valid UTF-8 reaches here decoded, with
+   `decode-replacement` in place of its bytes: a name the clone does not
+   have. A valid name that holds U+FFFD itself reads the same. A
+   looked-up name holding that character is refused either way, with an
+   error naming no part of the name; its text gives the way out for
+   each. A run that names its branch is not looked up."
+  [branch listed]
+  (let [checked-out (when (result/ok? listed)
+                      (->> (str/split (str (get-in listed [:data :stdout])) #"\n") (remove empty?) first))]
+    (cond
+      branch               (result/ok (str branch))
+      (result/err? listed) listed
+      (some-> checked-out (str/includes? decode-replacement))
+      (result/err :capsule-default-branch-not-utf8 (messages/t :oci/default-branch-not-utf8))
+      checked-out          (result/ok checked-out)
+      :else                (result/err :capsule-default-branch-unresolved
+                                       (messages/t :oci/default-branch-unresolved)))))
 
 (defn ^{:stratum 1} workspace-exec-fn
   "exec-fn for `workspace/git-persist!` and `git-restore!`. `cred-env` is a
-   delay that only ls-remote, push and fetch force, so add, status and
+   delay whose env only ls-remote, push and fetch get, so add, status and
    commit, which run hooks and fsmonitor the untrusted workspace defines,
-   never see the credential, and a call that reaches no remote (a persist
-   with :push? false) resolves no token. The credential env itself turns
+   never see the credential. Persist and restore force it before their
+   first command only when the call reaches a remote
+   (`refused-credential`), so a persist with :push? false resolves no
+   token. The credential env itself turns
    hooks and helpers off (`git-credential-config`). When the delay yields
    no HTTP credential, a network command addressed to the recorded
    `remote`'s :https-url goes to its :clone-url instead, the URL
@@ -115,16 +192,29 @@
 
 (defn ^{:stratum 1} remote-credential-env
   "Credential env (`capsule-credential-env`, ending at `until`) for the git
-   remote recorded when `environment-id` was bootstrapped, or {} when none
-   was recorded."
+   remote recorded when `environment-id` was bootstrapped, {} when none
+   was recorded, or `git-auth`'s result/err when it refuses the token."
   [descriptor git-remotes environment-id until]
   (if-let [remote (some-> git-remotes deref (get environment-id))]
-    (capsule-credential-env descriptor environment-id (:https-url remote) (git-auth remote) until)
+    (let [auth (git-auth remote)]
+      ;; The token is resolved again here, after the clone's check
+      ;; (`bootstrap-workspace!`), and this resolution can be refused too.
+      ;; The refusal is returned, and the caller fails the command with it
+      ;; (`refused-credential`).
+      (if (result/err? auth)
+        auth
+        (capsule-credential-env descriptor environment-id (:https-url remote) auth until)))
     {}))
 
-(defn ^{:stratum 1} bootstrap-workspace!
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} bootstrap-workspace!
   "Clone a git repository into the container workspace after creation.
-   Runs git clone, configures git identity, and checks out the target branch.
+   Runs git clone, at env-config's :branch or, with none, at the remote's
+   default (`clone-command`), and configures git identity. The result's
+   :base-branch is that branch, read from the clone when none was named
+   (`cloned-base-branch`), never a fixed \"main\". An error there names
+   no address.
    Returns a result map with bootstrap metadata. No-op success when
    repo-url is nil (local mode / pre-existing workspace).
    Uses config-based token resolution (profile + env fallback) rather than
@@ -134,31 +224,58 @@
    capsule carries none, and no push URL is set. Clones every branch, so
    release can compare against a base other than the checked-out branch.
    The result carries the :clone-url it cloned, which persist and restore
-   fall back to when no credential resolves later (`workspace-exec-fn`)."
+   fall back to when no token resolves later (`workspace-exec-fn`); a
+   token refused later fails them (`refused-credential`).
+   A token `git-auth` refuses, one that is not a string, fails the
+   bootstrap with its :git-token-invalid error before any command runs.
+   With `:workspace/merge-parents`, every parent of a DAG task, the
+   clone's branch is the first, and `capsule-merge/merge-parents!` merges
+   the others after the git identity is set, so :base-sha is the merge
+   commit and the result carries :merged-parents. The clone's branch is
+   the base branch, looked up first when the run names none, so the first
+   parent must be the remote's default then. Those parents with no
+   repo-url to clone are an error, not a no-op."
   [descriptor container-name workdir env-config]
   (if-let [{:keys [repo-url https-url] :as remote} (git-remote env-config)]
-    (let [branch    (get env-config :branch "main")
+    (let [branch    (get env-config :branch)
           auth      (git-auth remote)
           clone-url (if auth https-url repo-url)
           exec!  (container-exec-fn descriptor container-name "/"
                                     :error-on-failure? true
                                     :error-prefix (messages/t :oci/bootstrap-failed)
                                     :sanitize? true)
-          clone-cmd ["git" "clone" "--branch" (str branch) "--" clone-url workdir]
-          result (-> (if auth (credential-git-check (exec! ["git" "--version"])) (result/ok nil))
+          clone-cmd (clone-command branch clone-url workdir)
+          base   (-> (cond
+                       (result/err? auth) auth
+                       auth (credential-git-check (exec! ["git" "--version"]))
+                       :else (result/ok nil))
                      (chain-container-command
                       #(exec! clone-cmd (capsule-credential-env descriptor container-name https-url auth nil)))
                      ;; Use --local (not --global) since container rootfs is read-only
                      (chain-container-command
                       #(exec! ["git" "-C" workdir "config" "user.email" "miniforge@miniforge.ai"]))
                      (chain-container-command
-                      #(exec! ["git" "-C" workdir "config" "user.name" "miniforge"])))]
-      (if (result/err? result)
-        result
-        (let [sha-r (exec! ["git" "-C" workdir "rev-parse" "HEAD"])]
-          (if (result/ok? sha-r)
-            (let [base-sha (str/trim (get-in sha-r [:data :stdout] ""))]
-              (result/ok (cond-> {:base-branch (str branch) :clone-url clone-url}
-                           (seq base-sha) (assoc :base-sha base-sha))))
-            sha-r))))
-    (result/ok nil)))
+                      #(exec! ["git" "-C" workdir "config" "user.name" "miniforge"]))
+                     (chain-container-command
+                      #(cloned-base-branch branch
+                                           (when-not branch
+                                             (exec! (into ["git" "-C" workdir] checked-out-branch-command))))))
+          merged (chain-container-command
+                  base
+                  ;; The branch the clone checked out, its default included.
+                  #(capsule-merge/merge-parents! descriptor container-name workdir
+                                                 (assoc env-config :branch (:data base))))
+          sha-r  (when (result/ok? merged) (exec! ["git" "-C" workdir "rev-parse" "HEAD"]))]
+      (cond
+        (result/err? merged) merged
+        ;; MERGED is merge-parents!'s result: nil data, or the parents it
+        ;; merged.
+        (result/ok? sha-r) (let [base-sha (str/trim (get-in sha-r [:data :stdout] ""))]
+                             (result/ok (merge (cond-> {:base-branch (:data base) :clone-url clone-url}
+                                                 (seq base-sha) (assoc :base-sha base-sha))
+                                               (:data merged))))
+        :else sha-r))
+    (if (capsule-merge/parents-given? env-config)
+      (result/err :merge-parents-without-repo (messages/t :oci/merge-parents-without-repo)
+                  {:merge/parents (:workspace/merge-parents env-config)})
+      (result/ok nil))))

@@ -65,7 +65,7 @@
         (-> (.createCell r 1) (.setCellValue 38.0)))
 
       (let [records (impl/parse-sheet wb "Filtered" {0 :date 1 :value} 0
-                                       (fn [rec] (>= (:date rec) 2020.0)))]
+                                      (fn [rec] (>= (:date rec) 2020.0)))]
         (is (= 2 (count records)))
         (is (= 2020.01 (:date (first records)))))
       (.close wb))))

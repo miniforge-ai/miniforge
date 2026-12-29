@@ -139,24 +139,27 @@
                 (dissoc m k)
                 (assoc m k child))))))
 
-(defn ^{:stratum 0} problem-message
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} problem-message
   "One line describing a config-schema problem. A keyword key segment is
    shown without its colon (llm.backend); any other key (a string, say,
    from a hand-edited file) is shown as EDN, so `{\"llm\" 5}` reads
-   \"llm\", not lm."
+   \"llm\", not lm. A removed backend is read as a run reads it
+   (`get-llm-backend`), so a string or symbol gets its reason too."
   [{:keys [path problem expected value]}]
-  (let [key-str (str/join "." (map #(if (keyword? %) (subs (str %) 1) (pr-str %)) path))]
+  (let [key-str (str/join "." (map #(if (keyword? %) (subs (str %) 1) (pr-str %)) path))
+        removed (when (= :backend expected)
+                  (get llm/removed-backends (get-llm-backend {} value)))]
     (case problem
       :unknown-key (messages/t :config/unknown-key {:key key-str})
       :wrong-type  (if (= :backend expected)
-                     (messages/t :config/unknown-backend
-                                 {:key key-str :value (pr-str value)
+                     (messages/t (if removed :config/removed-backend :config/unknown-backend)
+                                 {:key key-str :value (pr-str value) :reason removed
                                   :available (str/join ", " (sort (map name (keys llm/backends))))})
                      (messages/t :config/wrong-type
                                  {:key key-str :value (pr-str value)
                                   :expected (messages/t (keyword "config" (str "type-" (name expected))))})))))
-
-;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} default-config
   ;; Static defaults load from EDN; :artifacts :dir is resolved from the
@@ -225,9 +228,9 @@
   ;; Config file location
   (println (messages/t :config/section-config-files))
   (println (str (messages/t :config/user-config {:path config-path})
-               (if (fs/exists? config-path)
-                 (style (messages/t :config/user-config-exists) :green)
-                 (style (messages/t :config/user-config-not-created) :yellow))))
+                (if (fs/exists? config-path)
+                  (style (messages/t :config/user-config-exists) :green)
+                  (style (messages/t :config/user-config-not-created) :yellow))))
   (println (messages/t :config/defaults-embedded))
   (println)
 

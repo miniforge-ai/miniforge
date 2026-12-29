@@ -74,6 +74,28 @@
     (:cursor/type entry) entry
     :else nil))
 
+(defn- ^{:stratum 0} earlier-outcomes
+  "The record outcomes of the run that this one goes on from, or nil: there
+   is none, or the stage writes its whole target each time, so that nothing
+   it delivered before stands."
+  [connector stage-def context]
+  (when-not (recovery/rewrites? connector stage-def)
+    (get-in context [:pipeline-run/recovers :pipeline-run/record-outcomes])))
+
+(defn- ^{:stratum 0} refusal
+  "Why the stage sends nothing, as its failed result has it, or nil."
+  [{:stage/keys [name connector-ref]} connector context {:publish/keys [due kept]}]
+  (cond
+    (nil? connector) {:error-message (msg/t :run/connector-not-found {:ref connector-ref})}
+    (empty? kept)    (publication/nothing-left name (:quality/rejections context) due)))
+
+(defn- ^{:stratum 0} kept-result
+  "The stage's result when the deliveries in `kept` are all it has: its
+   sink is not opened."
+  [{:stage/keys [id name]} context kept]
+  (let [outcome (delivery/accounted name (:pipeline/publication context) kept)]
+    (stage-result id name (:status outcome) (assoc outcome :completed-at (Instant/now)))))
+
 (defn ^{:stratum 0} cursor-entry
   [{:stage/keys [id name connector-ref]} schema-name cursor]
   {:stage/id            id
@@ -98,6 +120,15 @@
         (some-> (get cursor-map [connector-ref schema-name]) cursor-entry->cursor)
         (some-> (get cursor-map connector-ref) cursor-entry->cursor))))
 
+(defn- ^{:stratum 1} without-sink
+  "The stage's result when it does not open its sink, or nil when it has
+   to: it is refused, or the earlier run left it nothing to send."
+  [{:stage/keys [id name] :as stage-def} connector context earlier {:publish/keys [due kept] :as work}]
+  (let [refused (refusal stage-def connector context work)]
+    (cond
+      refused                    (stage-result id name :failed refused)
+      (and earlier (empty? due)) (kept-result stage-def context kept))))
+
 (defn- ^{:stratum 1} publish-due!
   "Hand the sink behind `handle` the records of `input-records` named by
    `due`, and return the stage's outcome with the deliveries in `kept`."
@@ -106,9 +137,9 @@
         only-due  (if (seq kept) (partial recovery/due-records record-id due) identity)
         records   (only-due input-records)
         ids       (record-ids record-id records)
-        opts      {:publish/mode       (get config :publish-mode (:publish/default-mode default-config))
-                   :publish/datasets   (some-> (:publish/datasets context) (update-vals only-due))
-                   :publish/record-ids ids}]
+        mode      (get config :publish-mode (:publish/default-mode default-config))
+        datasets  (some-> (:publish/datasets context) (update-vals only-due))
+        opts      {:publish/mode mode :publish/datasets datasets :publish/record-ids ids}]
     (delivery/publish-outcome name (:pipeline/publication context) ids kept
                               #(conn/publish connector handle name records opts))))
 
@@ -168,21 +199,11 @@
   [{:stage/keys [id name connector-ref config] :as stage-def} connectors context input-records]
   (let [connector (get connectors connector-ref)
         ids       (record-ids (:pipeline/record-id context) input-records)
-        earlier   (when-not (recovery/rewrites? connector stage-def)
-                    (get-in context [:pipeline-run/recovers :pipeline-run/record-outcomes]))
-        {:publish/keys [due kept] :as work} (recovery/due earlier stage-def ids)
-        refused   (cond
-                    (nil? connector) {:error-message (msg/t :run/connector-not-found {:ref connector-ref})}
-                    (empty? kept)    (publication/nothing-left name (:quality/rejections context) due))]
-    (cond
-      refused
-      (stage-result id name :failed refused)
-
-      (and earlier (empty? due))
-      (let [outcome (delivery/accounted name (:pipeline/publication context) kept)]
-        (stage-result id name (:status outcome) (assoc outcome :completed-at (Instant/now))))
-
-      :else
+        earlier   (earlier-outcomes connector stage-def context)
+        work      (recovery/due earlier stage-def ids)
+        settled   (without-sink stage-def connector context earlier work)]
+    (if settled
+      settled
       (let [handle (atom nil)]
         (try
           (let [auth           (or (extract-auth config) (:auth context {}))

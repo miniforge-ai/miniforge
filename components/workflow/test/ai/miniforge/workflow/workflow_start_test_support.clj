@@ -49,7 +49,8 @@
   "Options for the two ways a run is resumed: in place, from its machine
    snapshot, and as a new attempt under a fresh id."
   []
-  [{:resume-machine-snapshot (records/build-machine-snapshot (context/create-context (workflow) {} {}))
+  [{:resume-machine-snapshot (records/build-machine-snapshot
+                              (assoc (context/create-context (workflow) {} {}) :execution/mode :local))
     :resume-phase-results {}}
    {:workflow-id (random-uuid)}])
 
@@ -84,7 +85,7 @@
   (let [calls (atom [])]
     (assert-refused (execute stream {:workflow/intent nil} calls) calls :workflow/started)
     (is (not-any? #{:workflow/started :workflow/phase-started}
-                 (map :event/type (events/get-events stream))))))
+                  (map :event/type (events/get-events stream))))))
 
 (defn ^{:stratum 2} verify-closed [stream _options]
   (events/close-current-event-stream! stream)

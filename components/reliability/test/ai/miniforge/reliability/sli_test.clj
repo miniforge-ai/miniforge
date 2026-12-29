@@ -86,7 +86,8 @@
 (def ^{:stratum 1} fixed-instant (java.util.Date. fixed-instant-ms))
 
 (defn- ^{:stratum 1} workflow-outcome
-  "A workflow entry as meta.loop/record-workflow-outcome! records it."
+  "A workflow entry as the agent's meta.sli-feed/process-event gives it for
+   a :workflow/completed or :workflow/failed event."
   ([status] (workflow-outcome status now))
   ([status timestamp] {:status status :timestamp timestamp}))
 
@@ -104,57 +105,57 @@
 (deftest ^{:stratum 1} workflow-success-rate-test
   (testing "basic success rate"
     (is (= 1.0 (rel/compute-workflow-success-rate
-                 [{:status :completed :timestamp now}
-                  {:status :completed :timestamp now}]
-                 :7d)))
+                [{:status :completed :timestamp now}
+                 {:status :completed :timestamp now}]
+                :7d)))
     (is (= 0.5 (rel/compute-workflow-success-rate
-                 [{:status :completed :timestamp now}
-                  {:status :failed :timestamp now}]
-                 :7d))))
+                [{:status :completed :timestamp now}
+                 {:status :failed :timestamp now}]
+                :7d))))
 
   (testing "escalated counts as success"
     (is (= 1.0 (rel/compute-workflow-success-rate
-                 [{:status :completed :timestamp now}
-                  {:status :escalated :timestamp now}]
-                 :7d))))
+                [{:status :completed :timestamp now}
+                 {:status :escalated :timestamp now}]
+                :7d))))
 
   (testing "empty returns 0.0"
     (is (= 0.0 (rel/compute-workflow-success-rate [] :7d))))
 
   (testing "ignores non-terminal statuses"
     (is (= 1.0 (rel/compute-workflow-success-rate
-                 [{:status :completed :timestamp now}
-                  {:status :running :timestamp now}]
-                 :7d)))))
+                [{:status :completed :timestamp now}
+                 {:status :running :timestamp now}]
+                :7d)))))
 
 ;; ---------------------------------------------------------------------------- SLI-3: Inner Loop Convergence
 (deftest ^{:stratum 1} inner-loop-convergence-test
   (testing "all converge"
     (is (= 1.0 (rel/compute-inner-loop-convergence
-                 [{:iterations 2 :success? true :timestamp now}
-                  {:iterations 3 :success? true :timestamp now}]
-                 :7d))))
+                [{:iterations 2 :success? true :timestamp now}
+                 {:iterations 3 :success? true :timestamp now}]
+                :7d))))
 
   (testing "half converge"
     (is (= 0.5 (rel/compute-inner-loop-convergence
-                 [{:iterations 2 :success? true :timestamp now}
-                  {:iterations 5 :success? false :timestamp now}]
-                 :7d))))
+                [{:iterations 2 :success? true :timestamp now}
+                 {:iterations 5 :success? false :timestamp now}]
+                :7d))))
 
   (testing "skips entries without iterations"
     (is (= 1.0 (rel/compute-inner-loop-convergence
-                 [{:iterations 2 :success? true :timestamp now}
-                  {:success? false :timestamp now}]
-                 :7d)))))
+                [{:iterations 2 :success? true :timestamp now}
+                 {:success? false :timestamp now}]
+                :7d)))))
 
 ;; ---------------------------------------------------------------------------- SLI-4: Gate Pass Rate
 (deftest ^{:stratum 1} gate-pass-rate-test
   (is (= 0.75 (rel/compute-gate-pass-rate
-                [{:passed? true :timestamp now}
-                 {:passed? true :timestamp now}
-                 {:passed? true :timestamp now}
-                 {:passed? false :timestamp now}]
-                :7d))))
+               [{:passed? true :timestamp now}
+                {:passed? true :timestamp now}
+                {:passed? true :timestamp now}
+                {:passed? false :timestamp now}]
+               :7d))))
 
 ;; ---------------------------------------------------------------------------- SLI-6: Failure Distribution
 (deftest ^{:stratum 1} failure-distribution-test
@@ -170,11 +171,11 @@
 
   (testing "unknown rate extraction"
     (is (= 0.25 (rel/compute-unknown-failure-rate
-                  [{:failure/class :failure.class/timeout :timestamp now}
-                   {:failure/class :failure.class/timeout :timestamp now}
-                   {:failure/class :failure.class/unknown :timestamp now}
-                   {:failure/class :failure.class/external :timestamp now}]
-                  :7d)))))
+                 [{:failure/class :failure.class/timeout :timestamp now}
+                  {:failure/class :failure.class/timeout :timestamp now}
+                  {:failure/class :failure.class/unknown :timestamp now}
+                  {:failure/class :failure.class/external :timestamp now}]
+                 :7d)))))
 
 ;; ---------------------------------------------------------------------------- Engine
 (deftest ^{:stratum 1} engine-test

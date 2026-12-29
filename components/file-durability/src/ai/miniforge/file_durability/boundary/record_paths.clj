@@ -20,7 +20,7 @@
 
 (def ^{:stratum 0 :private true} permissions
   (into-array FileAttribute [(PosixFilePermissions/asFileAttribute
-                             (PosixFilePermissions/fromString "rwx------"))]))
+                              (PosixFilePermissions/fromString "rwx------"))]))
 
 (defn- ^{:stratum 0} checked! [^File directory]
   (let [path (.toPath directory)

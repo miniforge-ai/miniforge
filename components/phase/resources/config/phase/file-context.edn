@@ -1,0 +1,10 @@
+;; Limits on the existing files `ai.miniforge.phase.file-context/load-files-in-scope`
+;; reads from a host worktree into an agent's context. At most
+;; :file-context/max-files files are read, in the order given, and each
+;; keeps at most :file-context/max-lines-per-file lines.
+;;
+;; A caller can pass its own limits. The implement phase, on a host
+;; worktree, uses these. The explore phase uses them unless its phase
+;; config sets :max-files or :max-lines-per-file.
+{:file-context/max-files 25
+ :file-context/max-lines-per-file 500}

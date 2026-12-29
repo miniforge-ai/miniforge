@@ -90,9 +90,10 @@ Everything else is optional but recommended.
 |-------|-------------|
 | `:spec/workflow-type` | `:quick-fix` — run a workflow other than the default `:canonical-sdlc` (Markdown frontmatter: `type: quick-fix`) |
 | `:spec/tags` | `[:auth :security]` — for organization |
-| `:spec/repo-url` | Target a different repo |
+| `:spec/repo-url` | Repository a governed or sandboxed run clones; without it, the `origin` of the repository holding the spec file |
 | `:spec/branch` | Target a specific branch |
 | `:spec/plan-tasks` | Pre-decomposed task list (skip planning) |
+| `:spec/test-command` | Command verify runs, such as `"pytest"`; [Verify](phases.md#verify) lists the default and the test runners it reads |
 
 ## Intent Types
 

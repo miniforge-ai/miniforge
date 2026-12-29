@@ -21,25 +21,16 @@
    [babashka.process :as p]
    [clojure.string :as str]
    [commit-budget]
+   [staged]
    [stratum]))
 
 ;------------------------------------------------------------------------------ Layer 0
-
-(defn ^{:stratum 0} staged-files []
-  (-> (p/sh "git" "diff" "--cached" "--name-only" "--diff-filter=ACM")
-      :out
-      str/split-lines
-      (->> (remove str/blank?))))
 
 (defn ^{:stratum 0} unstaged-files
   "Files with working-tree changes beyond what's staged — a partially
    staged file (e.g. after `git add -p`) shows up here too."
   []
-  (-> (p/sh "git" "diff" "--name-only")
-      :out
-      str/split-lines
-      (->> (remove str/blank?))
-      set))
+  (staged/unstaged))
 
 (defn ^{:stratum 0} clj-all []
   (println "🔍 Linting all Clojure files...")
@@ -60,6 +51,18 @@
    a linted file's calls against."
   ["components/*/src" "bases/*/src" "projects/*/src" "development/src" "tasks"])
 
+(defn ^{:stratum 0} path-arg
+  "FILE as an argument clj-kondo reads as a path. clj-kondo takes an
+   argument after `--lint` that starts with `--` for an option and skips
+   it without linting, and `--` does not end its options, so a name that
+   starts with a dash gets `./` before it."
+  [file]
+  (if (str/starts-with? file "-") (str "./" file) file))
+
+(defn ^{:stratum 0} staged-by-ext [ext]
+  (->> (staged/files)
+       (filter (fn [f] (str/ends-with? f ext)))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} kondo-cache-dirs
@@ -71,31 +74,7 @@
        (map str)
        sort))
 
-(defn ^{:stratum 1} staged-by-ext [ext]
-  (->> (staged-files)
-       (filter (fn [f] (str/ends-with? f ext)))))
-
-;------------------------------------------------------------------------------ Layer 2
-
-(defn ^{:stratum 2} kondo-files
-  "clj-kondo over FILES, failing on errors only, against a cache built
-   fresh from the workspace's sources and deleted after: the :lint gate's
-   command in .miniforge/config.edn. A kept cache holds the arities an
-   earlier run saw, so it denies a correct call into a namespace changed
-   since; no cache misses a wrong-arity call into a namespace FILES leave
-   alone. Returns clj-kondo's exit."
-  [files]
-  (if (empty? files)
-    0
-    (let [cache (str (fs/create-temp-dir {:prefix "kondo-cache-"}))]
-      (try
-        (apply p/shell "clj-kondo" "--parallel" "--dependencies" "--cache-dir" cache
-               "--lint" (kondo-cache-dirs))
-        (:exit (apply p/shell {:continue true} "clj-kondo" "--cache-dir" cache
-                      "--fail-level" "error" "--lint" files))
-        (finally (fs/delete-tree cache))))))
-
-(defn ^{:stratum 2} clj-staged []
+(defn ^{:stratum 1} clj-staged []
   (let [clj-files (->> (concat (staged-by-ext ".clj")
                                (staged-by-ext ".cljs")
                                (staged-by-ext ".cljc")
@@ -108,7 +87,7 @@
       (let [_ (println "🔍 Linting" (count clj-files) "Clojure file(s)...")
             _ (println "Files:" (str/join ", " clj-files))
             {:keys [exit out err]} (apply p/sh {:out :string :err :string}
-                                         "clj-kondo" "--cache" "true" "--lint" clj-files)]
+                                          "clj-kondo" "--cache" "true" "--lint" (map path-arg clj-files))]
         (when-not (str/blank? out) (println out))
         (when-not (str/blank? err) (binding [*out* *err*] (println err)))
         ;; Exit 0 = success, 2 = warnings only, 3 = errors
@@ -118,14 +97,15 @@
           (System/exit 3)))
       (println "✓ No Clojure files to lint"))))
 
-(defn ^{:stratum 2} stratum-staged
+(defn ^{:stratum 1} stratum-staged
   "Autofix, the same shape `bb fmt:md` already uses (fmt/md-staged runs
    markdownlint --fix and re-stages): stratum-lint infers each def's real
    stratum from the same-file reference graph and regroups under
    regenerated headings, so a decorative/misordered heading never reaches
-   a commit. Files without Layer headings are ignored by the linter, so
-   unannotated legacy namespaces pass untouched — enforcement tightens
-   file-by-file as headings appear.
+   a commit. Every staged file is fixed, with Layer headings or without:
+   --fix infers strata from the reference graph, not from headings, so a
+   file with none gains them, and the post-fix check then holds it to the
+   layer budget like any other.
 
    A file with unstaged changes beyond what's staged (e.g. after `git add
    -p`) is lint-checked instead of autofixed — --fix operates on the
@@ -157,3 +137,24 @@
           (when (seq unsafe) (stratum/lint-only-and-fail! unsafe))
           (when (seq safe) (stratum/autofix-and-restage! safe)))
         (println "✓ No Clojure files to stratum-lint")))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} kondo-files
+  "clj-kondo over FILES, failing on errors only, against a cache built
+   fresh from the workspace's sources and deleted after: the :lint gate's
+   command in .miniforge/config.edn. A kept cache holds the arities an
+   earlier run saw, so it denies a correct call into a namespace changed
+   since; no cache misses a wrong-arity call into a namespace FILES leave
+   alone. Each file is passed as a path (`path-arg`). Returns clj-kondo's
+   exit."
+  [files]
+  (if (empty? files)
+    0
+    (let [cache (str (fs/create-temp-dir {:prefix "kondo-cache-"}))]
+      (try
+        (apply p/shell "clj-kondo" "--parallel" "--dependencies" "--cache-dir" cache
+               "--lint" (kondo-cache-dirs))
+        (:exit (apply p/shell {:continue true} "clj-kondo" "--cache-dir" cache
+                      "--fail-level" "error" "--lint" (map path-arg files)))
+        (finally (fs/delete-tree cache))))))

@@ -42,7 +42,7 @@
   (testing "keyword server + tool → mcp__<server>__<tool>"
     (is (= "mcp__context__context_read"
            (impl/claude-mcp-allowlist-string
-             [{:mcp/server :context :mcp/tool :context_read}]))))
+            [{:mcp/server :context :mcp/tool :context_read}]))))
 
   (testing "bare keyword → (name kw) — native tools"
     (is (= "Write" (impl/claude-mcp-allowlist-string [:Write])))
@@ -51,15 +51,15 @@
   (testing "multiple mcp entries joined with commas"
     (is (= "mcp__ctx__a,mcp__ctx__b"
            (impl/claude-mcp-allowlist-string
-             [{:mcp/server :ctx :mcp/tool :a}
-              {:mcp/server :ctx :mcp/tool :b}]))))
+            [{:mcp/server :ctx :mcp/tool :a}
+             {:mcp/server :ctx :mcp/tool :b}]))))
 
   (testing "mixed mcp maps + native keywords"
     (is (= "mcp__ctx__read,Write,mcp__ctx__grep"
            (impl/claude-mcp-allowlist-string
-             [{:mcp/server :ctx :mcp/tool :read}
-              :Write
-              {:mcp/server :ctx :mcp/tool :grep}]))))
+            [{:mcp/server :ctx :mcp/tool :read}
+             :Write
+             {:mcp/server :ctx :mcp/tool :grep}]))))
 
   (testing "empty vector produces empty string"
     (is (= "" (impl/claude-mcp-allowlist-string [])))))
@@ -80,7 +80,7 @@
     (is (= "OpenCode" (get-in impl/backends [:opencode :provider])))
     (is (false? (get-in impl/backends [:opencode :streaming?])))
     (is (not (contains? (get impl/backends :opencode) :api-key-env)))
-    (is (= :argv (get-in impl/backends [:opencode :prompt-via])))))
+    (is (= :stdin (get-in impl/backends [:opencode :prompt-via])))))
 
 (deftest ^{:stratum 0} with-client-config-test
   (testing "an isolated client isolates every request"
@@ -127,7 +127,7 @@
 
   (testing "a session call that names its tools gets only those built-ins; an empty list gets none"
     (let [args-for (fn [tools] ((private-fn 'claude-args) {:prompt "p" :tools tools
-                                                            :supervision {:settings-path "/tmp/s.json"}}))
+                                                           :supervision {:settings-path "/tmp/s.json"}}))
           tools-flag (fn [args] (take 2 (drop-while #(not= "--tools" %) args)))]
       (is (= ["--tools" "Read,Write"] (tools-flag (args-for ["Read" "Write"]))))
       (is (= ["--tools" ""] (tools-flag (args-for []))))))
@@ -280,7 +280,7 @@
       ;; Explicit sandbox + approval-policy config replaces the deprecated
       ;; --full-auto alias.
       (is (some #(= "--ignore-user-config" %) args))
-      (is (some #(= "--sandbox=workspace-write" %) args))
+      (is (some #(= "--sandbox=read-only" %) args) "the call was granted nothing")
       (is (some #(re-matches #"approval_policy=\"?never\"?" %) args))
       (is (some #(= "--skip-git-repo-check" %) args))
       (is (= "fix bug" (last args))))))
@@ -332,30 +332,6 @@
     (is (not-any? #(str/starts-with? % "developer_instructions") ((private-fn 'codex-args) {:prompt "p"})))))
 
 ;; ============================================================================
-;; cursor-args
-;; ============================================================================
-(deftest ^{:stratum 1} cursor-args-minimal-test
-  (testing "minimal prompt produces [-p --force <prompt>] (autonomous writes)"
-    (let [args ((private-fn 'cursor-args) {:prompt "fix it"})]
-      (is (= ["-p" "--force" "fix it"] args)))))
-
-(deftest ^{:stratum 1} cursor-args-no-approve-mcps-test
-  (testing "MCP scoping is via the permissions allowlist, not --approve-mcps"
-    (let [args ((private-fn 'cursor-args) {:prompt "p" :mcp-allowed-tools ["t1"]})]
-      (is (not (some #(= "--approve-mcps" %) args)))
-      (is (= "p" (last args))))))
-
-(deftest ^{:stratum 1} cursor-args-model-test
-  (testing "model adds --model <model> before the prompt"
-    (let [args ((private-fn 'cursor-args) {:prompt "p" :model "gpt-5.2"})]
-      (is (= ["-p" "--force" "--model" "gpt-5.2" "p"] args)))))
-
-(deftest ^{:stratum 1} cursor-args-system-test
-  (testing "system is prepended to the prompt (no system-prompt flag on cursor)"
-    (let [args ((private-fn 'cursor-args) {:prompt "do it" :system "be terse"})]
-      (is (= ["-p" "--force" "be terse\n\ndo it"] args)))))
-
-;; ============================================================================
 ;; opencode-args
 ;; ============================================================================
 (deftest ^{:stratum 1} opencode-args-minimal-test
@@ -363,14 +339,16 @@
     (let [args ((private-fn 'opencode-args) {:prompt "explain"})]
       (is (= ["run" "--pure" "--agent"] (take 3 args)))
       (is (re-matches #"miniforge-[0-9a-f]{8}" (nth args 3)))
-      (is (= ["explain"] (drop 4 args))))))
+      (is (empty? (drop 4 args)))))
+  (testing "an explicit argument transport carries the positional prompt"
+    (is (= "explain" (last (cli-args/opencode-args {:prompt "explain" :prompt-via :argv}))))))
 
 (deftest ^{:stratum 1} opencode-args-model-and-files-test
   (testing "the model and attached files pass through; the request's own agent is not used"
     (let [args ((private-fn 'opencode-args)
                 (merge supervised {:prompt "fix it" :model "anthropic/claude-sonnet-4-5"
                                    :agent "build" :files ["README.md" "src/core.clj"]}))]
-      (is (= ["--model" "anthropic/claude-sonnet-4-5" "--file" "README.md" "--file" "src/core.clj" "fix it"]
+      (is (= ["--model" "anthropic/claude-sonnet-4-5" "--file" "README.md" "--file" "src/core.clj"]
              (drop 4 args)))
       (is (not (some #{"build"} args))))))
 

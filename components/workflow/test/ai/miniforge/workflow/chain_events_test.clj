@@ -95,11 +95,11 @@
         (let [result (chain/run-chain chain-def {:task "build"} opts)]
           (is (= :completed (:chain/status result)))
           (is (= [:chain/started
-                   :chain/step-started
-                   :chain/step-completed
-                   :chain/step-started
-                   :chain/step-completed
-                   :chain/completed]
+                  :chain/step-started
+                  :chain/step-completed
+                  :chain/step-started
+                  :chain/step-completed
+                  :chain/completed]
                  (event-types stream)))
           (let [started (first (:events @stream))]
             (is (= :test-chain (:chain/id started)))
@@ -134,9 +134,9 @@
         (let [result (chain/run-chain chain-def {:task "doomed"} opts)]
           (is (= :failed (:chain/status result)))
           (is (= [:chain/started
-                   :chain/step-started
-                   :chain/step-failed
-                   :chain/failed]
+                  :chain/step-started
+                  :chain/step-failed
+                  :chain/failed]
                  (event-types stream)))
           (let [step-failed (nth (:events @stream) 2)]
             (is (= :step-1 (:step/id step-failed)))
@@ -153,10 +153,10 @@
   (testing "chain runs silently when no event-stream in opts"
     (with-chain-mocks mock-pipeline-success
       (let [result (chain/run-chain
-                     {:chain/id :quiet-chain
-                      :chain/steps [{:step/id :s1
-                                     :step/workflow-id :wf-a
-                                     :step/input-bindings {}}]}
-                     {}
-                     {})]
+                    {:chain/id :quiet-chain
+                     :chain/steps [{:step/id :s1
+                                    :step/workflow-id :wf-a
+                                    :step/input-bindings {}}]}
+                    {}
+                    {})]
         (is (= :completed (:chain/status result)))))))

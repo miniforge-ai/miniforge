@@ -10,10 +10,10 @@
  :workflow/description "Deploy and validate (infra already provisioned)"
 
  :workflow/pipeline
- [{:phase :deploy
+ [;; No :on-fail: after a failed deploy, a person decides whether to apply again.
+  {:phase :deploy
    :gates [:deploy-healthy]
-   :budget {:tokens 0 :iterations 3 :time-seconds 300}
-   :on-fail :deploy}
+   :budget {:tokens 0 :iterations 3 :time-seconds 300}}
 
   {:phase :validate
    :gates [:health-check]

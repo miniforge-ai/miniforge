@@ -10,9 +10,11 @@ import json
 import os
 from pathlib import Path
 import shutil
+from typing import Any
 
 from assessment import assess
 from collect import write_json
+from evaluation.interface import evaluate
 from intake import shortlist
 from portal import render
 from portal import project_implementations
@@ -25,17 +27,33 @@ from scout import TEXT
 from scout import obj
 from scout import run
 
+ASSESSMENT_LIMIT = 16
 
-def read(path: Path, default: dict) -> dict:
+
+def assessment_cards(cards: list[dict[str, Any]], decisions: dict[str, Any], focus: str) -> list[dict[str, Any]]:
+    """Reserve inspection capacity only. The model still evaluates every candidate."""
+    available = sorted((card for card in cards if card["key"] not in decisions),
+                       key=lambda card: card["last_seen"], reverse=True)
+    recent = available[:ASSESSMENT_LIMIT]
+    if focus:
+        matches = [card for card in available if card["key"] == focus]
+        if len(matches) != 1:
+            raise ValueError("Inspection focus must identify one undecided catalog card")
+        if matches[0] not in recent:
+            recent[-1] = matches[0]
+    return recent
+
+
+def read(path: Path, default: dict[str, Any]) -> dict[str, Any]:
     return json.loads(path.read_text()) if path.exists() else default
 
 
-def reconcile(previous: dict, incoming: dict, client: Model) -> dict:
+def reconcile(previous: dict[str, Any], incoming: dict[str, Any], client: Model) -> dict[str, str]:
     candidates = unmatched(previous, incoming)
     if not candidates:
         return {}
     repos = {card["repo"].lower() for card in candidates}
-    prior = []
+    prior: list[dict[str, str]] = []
     for repo in sorted(repos):
         watched = sorted((card for card in previous["cards"] if card["repo"].lower() == repo),
                          key=lambda card: card["last_seen"], reverse=True)[:8]
@@ -100,13 +118,16 @@ def refresh(state: Path, model: str, action: str, key: str, decision: str, reaso
     site = batch / "site"
     shutil.rmtree(site, ignore_errors=True)
     (site / "products/miniforge").mkdir(parents=True)
-    artifacts = {name: read(published / name, default) for name, default in (
-        ("sources.json", {"sources": []}), ("intake.json", {}), ("rejections.json", {"rejections": []}))}
+    defaults: dict[str, dict[str, Any]] = {"sources.json": {"sources": []}, "intake.json": {},
+                                          "rejections.json": {"rejections": []}}
+    artifacts = {name: read(published / name, default) for name, default in defaults.items()}
     if action in {"decide", "project"}:
         if action == "decide":
             decisions = decide(catalog["cards"], decisions, key, decision, reason, now)
         packet = prior_packet
     else:
+        if key:
+            assessment_cards(catalog["cards"], decisions, key)
         client = Model(cache, model)
         selection = shortlist(cache, batch)
         run(cache, batch, model, selection, client)
@@ -114,9 +135,10 @@ def refresh(state: Path, model: str, action: str, key: str, decision: str, reaso
         matches = reconcile(catalog, incoming, client)
         catalog = merge_catalog(catalog, incoming, now, matches)
         # Reassess a bounded recent projection. Old cards remain browsable and retrievable.
-        candidates = sorted((card for card in catalog["cards"] if card["key"] not in decisions),
-                            key=lambda card: card["last_seen"], reverse=True)[:16]
-        latest = assess(cache, site, candidates, client, implementations) if candidates else {**prior_packet, "assessments": []}
+        candidates = assessment_cards(catalog["cards"], decisions, key)
+        latest = (assess(cache, site, candidates, client, implementations, focus=key,
+                         target_sha=os.environ.get("OSS_DISCOVERY_TARGET"))
+                  if candidates else {**prior_packet, "assessments": []})
         packet = merge_assessments(prior_packet, latest, catalog["cards"], now)
         sources = {(row["repo"], row["commit"]): row for row in artifacts["sources.json"]["sources"]}
         sources.update({(row["repo"], row["commit"]): row for row in read(batch / "sources.json", {})["sources"]})
@@ -132,6 +154,8 @@ def refresh(state: Path, model: str, action: str, key: str, decision: str, reaso
                    "target_commit": packet.get("commit"), "citation_validation": "passed",
                    "run_url": os.environ.get("OSS_RUN_URL", "https://github.com/miniforge-ai/miniforge/actions"),
                    "scope": "Public OSS catalog and separate public Miniforge adapter; no local/private input"}
+    audits = json.loads(Path(__file__).with_name("capability-audits.json").read_text())
+    artifacts["products/miniforge/evaluation.json"] = evaluate(catalog, packet, implementations, audits)
     artifacts.update({"catalog.json": catalog, "receipt.json": receipt,
                       "products/miniforge/assessment.json": packet})
     for name, value in artifacts.items():
@@ -144,6 +168,7 @@ def refresh(state: Path, model: str, action: str, key: str, decision: str, reaso
         for name in ("catalog.json", "sources.json", "receipt.json", "rejections.json"):
             shutil.copyfile(site / name, archive / name)
         shutil.copyfile(site / "products/miniforge/assessment.json", archive / "miniforge-assessment.json")
+        shutil.copyfile(site / "products/miniforge/evaluation.json", archive / "miniforge-evaluation.json")
         promote(archive, state / "history" / os.environ["OSS_DISCOVERY_RUN"])
     promote(site, published)
     if action == "refresh":

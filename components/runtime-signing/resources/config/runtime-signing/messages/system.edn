@@ -10,4 +10,5 @@
   :key/unsafe-directory "The runtime signing key's directory is a link, owned by another user, or writable by others"
   :key/exposed "The runtime signing key is owned by another user or open to other users; restrict it to its owner"
   :key/malformed "The runtime signing key file does not hold a 32-byte hex key"
-  :custody/payload-not-bytes "The payload to sign or verify is not a byte array"}}
+  :custody/payload-not-bytes "The payload to sign or verify is not a byte array"
+  :value/unencodable "The value cannot be encoded losslessly, so it cannot be signed"}}

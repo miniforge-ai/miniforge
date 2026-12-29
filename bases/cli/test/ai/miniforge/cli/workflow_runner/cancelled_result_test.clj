@@ -54,6 +54,17 @@
     (is (str/starts-with? (line-for "verify") "✓"))
     (is (str/starts-with? (line-for "review") "✗"))))
 
+(deftest ^{:stratum 0} a-cancellation-failure-event-carries-no-failure-class
+  ;; The runner's cancel path passes no class: N3 §3.21 says consumers
+  ;; that count failures must not count a cancellation.
+  (let [stream (es/create-event-stream {:sinks []})]
+    (lifecycle/publish-failure-event! stream (random-uuid) :cancelled
+                                      (messages/t :workflow-runner/cancelled) nil)
+    (let [[event & more] (es/get-events stream)]
+      (is (nil? more))
+      (is (= :workflow/failed (:event/type event)))
+      (is (not (contains? event :failure/class))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} a-cancelled-event-the-stream-refuses-publishes-a-failure-instead

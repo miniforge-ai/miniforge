@@ -134,12 +134,6 @@
                              data
                              e))
 
-(defn- ^{:stratum 0} interrupted-anomaly?
-  "True when `result` is an anomaly the checkpoint lock made of an
-   interrupt: its wait consumed the interrupt flag."
-  [result]
-  (= (.getName InterruptedException) (get-in result [:anomaly/data :anomaly/ex-class])))
-
 (defn- ^{:stratum 0} write-edn-atomically!
   [target-path data]
   (checkpoint-file/write! target-path data))
@@ -249,9 +243,9 @@
    (try+
      (let [checkpoint-root (checkpoint-paths/resolve-checkpoint-root opts)]
        (checkpoint-lock/with-run-lock
-        checkpoint-root workflow-run-id
-        #(write-pin-marker! (checkpoint-paths/workflow-checkpoint-dir checkpoint-root workflow-run-id)
-                            workflow-run-id)))
+         checkpoint-root workflow-run-id
+         #(write-pin-marker! (checkpoint-paths/workflow-checkpoint-dir checkpoint-root workflow-run-id)
+                             workflow-run-id)))
      ;; Root resolution or the lock itself failing: still an anomaly.
      (catch Exception e
        (pin-failure workflow-run-id {:workflow/run-id workflow-run-id} e)))))
@@ -352,15 +346,15 @@
                                (str (directory/existing! requested-root))
                                requested-root)
              recorded (checkpoint-lock/with-run-lock
-                       checkpoint-root workflow-run-id
-                       (fn []
-                         (let [run-dir (checkpoint-paths/workflow-checkpoint-dir checkpoint-root workflow-run-id)
-                               path (str (fs/path (if (fs/exists? run-dir) (directory/existing! run-dir) run-dir)
-                                                  checkpoint-paths/manifest-filename))
-                               manifest (read-checkpoint-file path)]
-                           (when (and (map? manifest) (not (anomaly/anomaly? manifest)))
-                             (write-edn-atomically! path (assoc manifest :workflow/spec-path (str spec-path)))))))]
-         (when (interrupted-anomaly? recorded)
+                        checkpoint-root workflow-run-id
+                        (fn []
+                          (let [run-dir (checkpoint-paths/workflow-checkpoint-dir checkpoint-root workflow-run-id)
+                                path (str (fs/path (if (fs/exists? run-dir) (directory/existing! run-dir) run-dir)
+                                                   checkpoint-paths/manifest-filename))
+                                manifest (read-checkpoint-file path)]
+                            (when (and (map? manifest) (not (anomaly/anomaly? manifest)))
+                              (write-edn-atomically! path (assoc manifest :workflow/spec-path (str spec-path)))))))]
+         (when (checkpoint-lock/interrupted-result? recorded)
            (.interrupt (Thread/currentThread)))
          recorded)
        (catch InterruptedException e
@@ -429,80 +423,80 @@
         (let [checkpoint-root (str (directory/prepare! requested-root))
               written
               (checkpoint-lock/with-run-lock
-               checkpoint-root workflow-run-id
-               (fn []
-                 (let [run-dir (directory/prepare! (checkpoint-paths/workflow-checkpoint-dir
-                                                    checkpoint-root workflow-run-id))
-                       manifest-path (str (fs/path run-dir checkpoint-paths/manifest-filename))
-                       existing-manifest (read-edn-file manifest-path)
-                       existing-paths (or (:workflow/phase-checkpoints existing-manifest) {})
-                       merged-manifest (merge (checkpoint-records/build-manifest ctx checkpoint-root
-                                                                                 existing-manifest)
-                                              (checkpoint-spec/spec-fields ctx existing-manifest))
-                       validation (schemas/validate-checkpoint-data
-                                   (assoc checkpoint-data
-                                          :checkpoint/root checkpoint-root
-                                          :manifest merged-manifest))]
-                   (if (anomaly/anomaly? validation)
-                     (invalid-manifest checkpoint-root workflow-run-id phase-name manifest-path validation)
-                     (let [;; Pruning trusts the manifest on disk: force its
+                checkpoint-root workflow-run-id
+                (fn []
+                  (let [run-dir (directory/prepare! (checkpoint-paths/workflow-checkpoint-dir
+                                                     checkpoint-root workflow-run-id))
+                        manifest-path (str (fs/path run-dir checkpoint-paths/manifest-filename))
+                        existing-manifest (read-edn-file manifest-path)
+                        existing-paths (or (:workflow/phase-checkpoints existing-manifest) {})
+                        merged-manifest (merge (checkpoint-records/build-manifest ctx checkpoint-root
+                                                                                  existing-manifest)
+                                               (checkpoint-spec/spec-fields ctx existing-manifest))
+                        validation (schemas/validate-checkpoint-data
+                                    (assoc checkpoint-data
+                                           :checkpoint/root checkpoint-root
+                                           :manifest merged-manifest))]
+                    (if (anomaly/anomaly? validation)
+                      (invalid-manifest checkpoint-root workflow-run-id phase-name manifest-path validation)
+                      (let [;; Pruning trusts the manifest on disk: force its
                            ;; directory entry first (a failure fails the write).
-                           _ (checkpoint-file/sync-directory! run-dir)
-                           _ (try
+                            _ (checkpoint-file/sync-directory! run-dir)
+                            _ (try
                                ;; Best effort, class-only catch at an absolute
                                ;; boundary (std 211 ex. a): the next write retries.
-                               (generation/prune! run-dir [existing-manifest])
-                               (catch Exception _ nil))
-                           generation (generation/create! run-dir)
+                                (generation/prune! run-dir [existing-manifest])
+                                (catch Exception _ nil))
+                            generation (generation/create! run-dir)
                            ;; The manifest's file for `phase` holds this very
                            ;; result; one gone, unreadable or holding another
                            ;; result is written again.
-                           reusable? (fn [phase result]
-                                       (when-let [path (get existing-paths phase)]
+                            reusable? (fn [phase result]
+                                        (when-let [path (get existing-paths phase)]
                                          ;; Read as the loader reads it: a file it
                                          ;; would reject is not reused.
-                                         (let [stored (read-checkpoint-file path)]
-                                           (and (map? stored)
-                                                (not (anomaly/anomaly? stored))
-                                                (= (coerce/stringify-instants result)
-                                                   (:phase/result stored))))))
-                           to-write (cond-> (into {}
-                                                  (remove (fn [[phase result]]
-                                                            (or (nil? result) (reusable? phase result))))
-                                                  (merge (get-in ctx [:execution/opts :resume-phase-results])
-                                                         (:execution/phase-results ctx)))
-                                      (and phase-name phase-result) (assoc phase-name phase-result))
-                           phase-paths (into {}
-                                             (map (fn [[phase result]]
-                                                    [phase (write-edn-atomically!
-                                                            (generation/phase-path generation phase)
-                                                            (checkpoint-records/build-phase-checkpoint ctx phase result))]))
-                                             to-write)
-                           phase-path (when (and phase-name phase-result) (get phase-paths phase-name))
-                           _ (when phase-path
-                               (append-gate-history! run-dir phase-name phase-result ctx))
-                           snapshot-path (write-edn-atomically! (generation/snapshot-path generation) snapshot)
-                           manifest (assoc merged-manifest
-                                           :workflow/machine-snapshot-path snapshot-path
-                                           :workflow/phase-checkpoints (merge existing-paths phase-paths))
-                           manifest-path (write-edn-atomically! manifest-path manifest)
+                                          (let [stored (read-checkpoint-file path)]
+                                            (and (map? stored)
+                                                 (not (anomaly/anomaly? stored))
+                                                 (= (coerce/stringify-instants result)
+                                                    (:phase/result stored))))))
+                            to-write (cond-> (into {}
+                                                   (remove (fn [[phase result]]
+                                                             (or (nil? result) (reusable? phase result))))
+                                                   (merge (get-in ctx [:execution/opts :resume-phase-results])
+                                                          (:execution/phase-results ctx)))
+                                       (and phase-name phase-result) (assoc phase-name phase-result))
+                            phase-paths (into {}
+                                              (map (fn [[phase result]]
+                                                     [phase (write-edn-atomically!
+                                                             (generation/phase-path generation phase)
+                                                             (checkpoint-records/build-phase-checkpoint ctx phase result))]))
+                                              to-write)
+                            phase-path (when (and phase-name phase-result) (get phase-paths phase-name))
+                            _ (when phase-path
+                                (append-gate-history! run-dir phase-name phase-result ctx))
+                            snapshot-path (write-edn-atomically! (generation/snapshot-path generation) snapshot)
+                            manifest (assoc merged-manifest
+                                            :workflow/machine-snapshot-path snapshot-path
+                                            :workflow/phase-checkpoints (merge existing-paths phase-paths))
+                            manifest-path (write-edn-atomically! manifest-path manifest)
                            ;; A failed initial pin must remain a failed checkpoint.
-                           location (es/checkpoint-location checkpoint-root (str run-dir))
-                           pin (when (and (true? (get-in ctx [:execution/opts :checkpoint/pin?]))
-                                          (not (fs/exists? (fs/path run-dir checkpoint-paths/pin-marker-filename))))
-                                 (write-pin-marker! run-dir workflow-run-id))]
-                       (if (anomaly/anomaly? pin)
-                         pin
-                         (cond-> {:checkpoint/root checkpoint-root
-                                  :checkpoint/location location
-                                  :checkpoint/machine-snapshot-path snapshot-path
-                                  :checkpoint/manifest-path manifest-path}
-                           phase-path
-                           (assoc :checkpoint/phase phase-name
-                                  :checkpoint/phase-path phase-path))))))))]
+                            location (es/checkpoint-location checkpoint-root (str run-dir))
+                            pin (when (and (true? (get-in ctx [:execution/opts :checkpoint/pin?]))
+                                           (not (fs/exists? (fs/path run-dir checkpoint-paths/pin-marker-filename))))
+                                  (write-pin-marker! run-dir workflow-run-id))]
+                        (if (anomaly/anomaly? pin)
+                          pin
+                          (cond-> {:checkpoint/root checkpoint-root
+                                   :checkpoint/location location
+                                   :checkpoint/machine-snapshot-path snapshot-path
+                                   :checkpoint/manifest-path manifest-path}
+                            phase-path
+                            (assoc :checkpoint/phase phase-name
+                                   :checkpoint/phase-path phase-path))))))))]
           ;; The lock wait turns an interrupt into its anomaly, clearing
           ;; the flag: set it again so the cancel is not lost.
-          (when (interrupted-anomaly? written)
+          (when (checkpoint-lock/interrupted-result? written)
             (.interrupt (Thread/currentThread)))
           (if (anomaly/anomaly? written)
             (assoc-in written [:anomaly/data :phase/name] phase-name)

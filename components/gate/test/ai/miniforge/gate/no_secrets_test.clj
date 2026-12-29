@@ -229,6 +229,21 @@
                  :execution/environment-metadata {:base-sha (head-of dir)}}]
         (is (= :secrets-detected (-> (check {} ctx) :errors first :type)))))))
 
+(deftest ^{:stratum 1} a-hook-the-checkout-names-does-not-run-test
+  (testing "the scan's git add runs no post-index-change hook, though the checkout's config names one"
+    (let [dir  (temp-git-repo {"src/app.clj" "(ns app)\n"})
+          ran  (java.io.File. (str dir ".hook-ran"))
+          hook (java.io.File. dir ".githooks/post-index-change")]
+      (try
+        (sh! dir "config" "core.hooksPath" ".githooks")
+        (.mkdirs (.getParentFile hook))
+        (spit hook (str "#!/bin/sh\ntouch '" ran "'\n"))
+        (.setExecutable hook true)
+        (spit (str dir "/src/app.clj") "(ns app)\n(def x 1)\n")
+        (is (:passed? (check {:code/files []} {:execution/worktree-path dir})))
+        (is (not (.exists ran)))
+        (finally (.delete ran))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} an-added-copy-of-an-existing-line-counts-test
@@ -251,12 +266,12 @@
     (spit (str dir "/src/app.py") (str "import os\npassword = \"" opaque "\"\n"))
     (sh! dir "commit" "-qam" "task checkpoint")
     (let [head (str/trim (:out (sh! dir "rev-parse" "HEAD")))]
-    (testing "a credential committed after the task base is still found, in the file and its commit"
-      (is (= #{{:file "src/app.py" :line 2} {:file "src/app.py" :line 2 :commit head}}
-             (locations {:code/files [] :code/base-refs [base]} dir))))
-    (testing "a resumed workspace's A...HEAD range resolves to the merge base"
-      (is (= #{{:file "src/app.py" :line 2} {:file "src/app.py" :line 2 :commit head}}
-             (locations {:code/files [] :code/base-refs [(str base "...HEAD")]} dir)))))
+      (testing "a credential committed after the task base is still found, in the file and its commit"
+        (is (= #{{:file "src/app.py" :line 2} {:file "src/app.py" :line 2 :commit head}}
+               (locations {:code/files [] :code/base-refs [base]} dir))))
+      (testing "a resumed workspace's A...HEAD range resolves to the merge base"
+        (is (= #{{:file "src/app.py" :line 2} {:file "src/app.py" :line 2 :commit head}}
+               (locations {:code/files [] :code/base-refs [(str base "...HEAD")]} dir)))))
     (testing "with no task base the gate falls back to HEAD, which already holds it"
       (is (= #{} (locations {:code/files []} dir))))))
 

@@ -34,7 +34,7 @@
 
 (defn- ^{:stratum 0} refuse! [x]
   (throw (IllegalArgumentException.
-          (str "cannot encode for signing: " (.getName (class x))))))
+          (str "cannot encode for signing: " (if (nil? x) "nil" (.getName (class x)))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

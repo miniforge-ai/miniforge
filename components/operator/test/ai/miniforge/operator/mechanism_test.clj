@@ -26,6 +26,7 @@
    [ai.miniforge.event-stream.interface :as es]
    [ai.miniforge.operator.mechanism :as mechanism]
    [ai.miniforge.supervisory-state.interface :as supervisory]
+   [ai.miniforge.workflow-resume.interface :as wr]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]))
 
@@ -147,6 +148,13 @@
                  {:evaluation/passed? true :evaluation/violations :nope})))
     (is (false? (mechanism/valid-evaluation?
                  {:evaluation/passed? true :evaluation/packs-applied :core})))))
+
+(deftest ^{:stratum 0} refuse-attested-host-plans
+  (let [source {:resume/requires-controller? true :completed-phases [:plan]}
+        intervention {:intervention/target-id (random-uuid) :intervention/details {:phase :plan}}]
+    (with-redefs [wr/reconstruct-context (constantly source)]
+      (doseq [verb [:retry :retry-from-phase]]
+        (is (= {:failure/code :attested-history} (mechanism/prepare-resume "events" intervention verb)))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

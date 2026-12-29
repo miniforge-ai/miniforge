@@ -173,39 +173,39 @@
 
 (deftest ^{:stratum 1} a-lineage-retries-only-its-newest-attempt-test
   (posix/on-posix-host with-temp-home
-    (fn []
-      (let [root (str (random-uuid))
-            finished (assoc (deps {}) :spawn! (fn [& _] (dead-pid)))
-            ran! #(.mkdirs (records/run-dir %))
-            attempt-of #(:resume/run-id (sut/launch! finished (retry-plan %)))]
-        (origin! root)
-        (let [a1 (str (attempt-of root))]
-          (is (= root (records/lineage-root a1)))
-          (is (some? (attempt-of root)) "an attempt that never recorded a run does not supersede its run")
-          (ran! a1)
-          (testing "a retry of the run after an attempt of it ran is refused, naming the attempt"
-            (let [refused (sut/launch! finished (retry-plan root))]
-              (is (= :resume-superseded (failure-code refused)))
-              (is (= a1 (get-in refused [:anomaly/data :resume/latest-attempt])))))
-          (testing "and once that attempt's run is archived"
-            (.renameTo (records/run-dir a1)
-                       (doto (io/file (es/default-events-dir) "archived" a1) io/make-parents))
-            (is (= a1 (get-in (sut/launch! finished (retry-plan root))
-                              [:anomaly/data :resume/latest-attempt]))))
-          (let [a2 (str (attempt-of a1))]
-            (ran! a2)
-            (is (= root (records/lineage-root a2)) "an attempt of an attempt keeps the root")
-            (is (= a2 (get-in (sut/launch! finished (retry-plan a1)) [:anomaly/data :resume/latest-attempt])))
-            (testing "one launch at a time per lineage, whichever member it targets"
-              (let [running (sut/launch! (deps {}) (retry-plan a2))]
-                (is (pos-int? (:resume/pid running)))
-                (is (= :resume-in-flight (failure-code (sut/launch! finished (retry-plan root)))))))
-            (testing "a live runner of any member refuses a retry of the lineage"
-              (with-redefs [records/launch-running? (constantly false)
-                            operator/live-runner? #(= root %)]
-                (is (= :resume-target-live
-                       (failure-code (sut/launch! finished (retry-plan (records/latest-attempt
-                                                                        (records/launch-record root)))))))))))))))
+                       (fn []
+                         (let [root (str (random-uuid))
+                               finished (assoc (deps {}) :spawn! (fn [& _] (dead-pid)))
+                               ran! #(.mkdirs (records/run-dir %))
+                               attempt-of #(:resume/run-id (sut/launch! finished (retry-plan %)))]
+                           (origin! root)
+                           (let [a1 (str (attempt-of root))]
+                             (is (= root (records/lineage-root a1)))
+                             (is (some? (attempt-of root)) "an attempt that never recorded a run does not supersede its run")
+                             (ran! a1)
+                             (testing "a retry of the run after an attempt of it ran is refused, naming the attempt"
+                               (let [refused (sut/launch! finished (retry-plan root))]
+                                 (is (= :resume-superseded (failure-code refused)))
+                                 (is (= a1 (get-in refused [:anomaly/data :resume/latest-attempt])))))
+                             (testing "and once that attempt's run is archived"
+                               (.renameTo (records/run-dir a1)
+                                          (doto (io/file (es/default-events-dir) "archived" a1) io/make-parents))
+                               (is (= a1 (get-in (sut/launch! finished (retry-plan root))
+                                                 [:anomaly/data :resume/latest-attempt]))))
+                             (let [a2 (str (attempt-of a1))]
+                               (ran! a2)
+                               (is (= root (records/lineage-root a2)) "an attempt of an attempt keeps the root")
+                               (is (= a2 (get-in (sut/launch! finished (retry-plan a1)) [:anomaly/data :resume/latest-attempt])))
+                               (testing "one launch at a time per lineage, whichever member it targets"
+                                 (let [running (sut/launch! (deps {}) (retry-plan a2))]
+                                   (is (pos-int? (:resume/pid running)))
+                                   (is (= :resume-in-flight (failure-code (sut/launch! finished (retry-plan root)))))))
+                               (testing "a live runner of any member refuses a retry of the lineage"
+                                 (with-redefs [records/launch-running? (constantly false)
+                                               operator/live-runner? #(= root %)]
+                                   (is (= :resume-target-live
+                                          (failure-code (sut/launch! finished (retry-plan (records/latest-attempt
+                                                                                           (records/launch-record root)))))))))))))))
 
 (deftest ^{:stratum 1} only-this-childs-event-counts-as-started-test
   (with-temp-home
@@ -237,18 +237,18 @@
 
 (deftest ^{:stratum 1} a-child-with-no-start-instant-is-not-killed-at-the-deadline-test
   (posix/on-posix-host with-temp-home
-    (fn []
-      (let [child (.exec (Runtime/getRuntime) (into-array String ["/bin/sleep" "30"]))
-            launch {:resume/run-id (random-uuid)
-                    :resume/intervention-id (str (random-uuid))
-                    :resume/pid (.pid child)
-                    :resume/launched-at-ms (System/currentTimeMillis)}]
-        (try
-          (let [result (sut/await-start! (assoc (deps {}) :kill! records/destroy-process!) launch)]
-            (is (= :timeout (get-in result [:anomaly/data :failure/reason]))
-                "with no start instant, only the deadline decides")
-            (is (.isAlive child) "a pid alone may name any process by then, so none is killed"))
-          (finally (.destroy child)))))))
+                       (fn []
+                         (let [child (.exec (Runtime/getRuntime) (into-array String ["/bin/sleep" "30"]))
+                               launch {:resume/run-id (random-uuid)
+                                       :resume/intervention-id (str (random-uuid))
+                                       :resume/pid (.pid child)
+                                       :resume/launched-at-ms (System/currentTimeMillis)}]
+                           (try
+                             (let [result (sut/await-start! (assoc (deps {}) :kill! records/destroy-process!) launch)]
+                               (is (= :timeout (get-in result [:anomaly/data :failure/reason]))
+                                   "with no start instant, only the deadline decides")
+                               (is (.isAlive child) "a pid alone may name any process by then, so none is killed"))
+                             (finally (.destroy child)))))))
 
 (deftest ^{:stratum 1} an-interrupted-wait-leaves-the-child-running-test
   (with-temp-home
@@ -296,86 +296,86 @@
 
 (deftest ^{:stratum 1} a-child-recorded-only-before-its-spawn-is-found-by-its-pid-file-test
   (posix/on-posix-host with-temp-home
-    (fn []
-      (let [killed (atom [])
-            launched-at-ms (System/currentTimeMillis)
-            child (.exec (Runtime/getRuntime) (into-array String ["/bin/sleep" "30"]))
-            pid-file (doto (io/file (app-config/logs-dir) "resume-r.pid") io/make-parents)
-            launch {:resume/run-id (random-uuid)
-                    :resume/intervention-id (str (random-uuid))
-                    :resume/pid-file (str pid-file)
-                    :resume/launched-at-ms launched-at-ms}]
-        (spit pid-file (str (.pid child) "\n"))
-        (try
-          (let [result (sut/await-start! (deps {:killed killed}) launch)]
-            (is (= :timeout (get-in result [:anomaly/data :failure/reason])))
-            (is (= [(.pid child)] @killed) "silent at the deadline, it is killed by the pid it wrote"))
-          (finally (.destroy child)))))))
+                       (fn []
+                         (let [killed (atom [])
+                               launched-at-ms (System/currentTimeMillis)
+                               child (.exec (Runtime/getRuntime) (into-array String ["/bin/sleep" "30"]))
+                               pid-file (doto (io/file (app-config/logs-dir) "resume-r.pid") io/make-parents)
+                               launch {:resume/run-id (random-uuid)
+                                       :resume/intervention-id (str (random-uuid))
+                                       :resume/pid-file (str pid-file)
+                                       :resume/launched-at-ms launched-at-ms}]
+                           (spit pid-file (str (.pid child) "\n"))
+                           (try
+                             (let [result (sut/await-start! (deps {:killed killed}) launch)]
+                               (is (= :timeout (get-in result [:anomaly/data :failure/reason])))
+                               (is (= [(.pid child)] @killed) "silent at the deadline, it is killed by the pid it wrote"))
+                             (finally (.destroy child)))))))
 
 (deftest ^{:stratum 1} a-child-whose-pid-file-lands-after-the-wait-is-still-killed-test
   (posix/on-posix-host with-temp-home
-    (fn []
-      (let [killed (atom [])
-            launched-at-ms (System/currentTimeMillis)
-            child (.exec (Runtime/getRuntime) (into-array String ["/bin/sleep" "30"]))
-            pid-file (doto (io/file (app-config/logs-dir) "resume-late.pid") io/make-parents)
-            launch {:resume/run-id (random-uuid)
-                    :resume/intervention-id (str (random-uuid))
-                    :resume/pid-file (str pid-file)
-                    :resume/launched-at-ms launched-at-ms}
-            reads (atom 0)
-            with-child-pid records/with-child-pid]
-        (try
+                       (fn []
+                         (let [killed (atom [])
+                               launched-at-ms (System/currentTimeMillis)
+                               child (.exec (Runtime/getRuntime) (into-array String ["/bin/sleep" "30"]))
+                               pid-file (doto (io/file (app-config/logs-dir) "resume-late.pid") io/make-parents)
+                               launch {:resume/run-id (random-uuid)
+                                       :resume/intervention-id (str (random-uuid))
+                                       :resume/pid-file (str pid-file)
+                                       :resume/launched-at-ms launched-at-ms}
+                               reads (atom 0)
+                               with-child-pid records/with-child-pid]
+                           (try
           ;; The first read is before the wait and the second right after
           ;; it; the child renames its pid file in just after that one.
-          (with-redefs [records/with-child-pid (fn [l]
-                                                 (let [found (with-child-pid l)]
-                                                   (when (= 2 (swap! reads inc))
-                                                     (spit pid-file (str (.pid child) "\n")))
-                                                   found))]
-            (let [result (sut/await-start! (deps {:killed killed}) launch)]
-              (is (= :timeout (get-in result [:anomaly/data :failure/reason])))
-              (is (= [(.pid child)] @killed) "read again at the kill, it is killed by the pid it wrote")
-              (is (= (.pid child) (get-in result [:anomaly/data :resume/pid])))))
-          (finally (.destroy child)))))))
+                             (with-redefs [records/with-child-pid (fn [l]
+                                                                    (let [found (with-child-pid l)]
+                                                                      (when (= 2 (swap! reads inc))
+                                                                        (spit pid-file (str (.pid child) "\n")))
+                                                                      found))]
+                               (let [result (sut/await-start! (deps {:killed killed}) launch)]
+                                 (is (= :timeout (get-in result [:anomaly/data :failure/reason])))
+                                 (is (= [(.pid child)] @killed) "read again at the kill, it is killed by the pid it wrote")
+                                 (is (= (.pid child) (get-in result [:anomaly/data :resume/pid])))))
+                             (finally (.destroy child)))))))
 
 (deftest ^{:stratum 1} an-observed-child-found-by-its-pid-file-is-returned-with-its-pid-test
   (posix/on-posix-host with-temp-home
-    (fn []
-      (let [launched-at-ms (System/currentTimeMillis)
-            child (.exec (Runtime/getRuntime) (into-array String ["/bin/sleep" "30"]))
-            pid-file (doto (io/file (app-config/logs-dir) "resume-o.pid") io/make-parents)
-            run-id (random-uuid)
-            intervention-id (random-uuid)
-            launch {:resume/run-id run-id
-                    :resume/intervention-id intervention-id
-                    :resume/pid-file (str pid-file)
-                    :resume/launched-at-ms launched-at-ms}]
-        (spit pid-file (str (.pid child) "\n"))
-        (write-event! run-id intervention-id)
-        (try
-          (let [result (sut/await-start! (deps {}) launch)]
-            (is (= (.pid child) (:resume/pid result))
-                "the pid recovered from the pid file travels with the launch to settlement")
-            (is (some? (:resume/pid-started result))))
-          (finally (.destroy child)))))))
+                       (fn []
+                         (let [launched-at-ms (System/currentTimeMillis)
+                               child (.exec (Runtime/getRuntime) (into-array String ["/bin/sleep" "30"]))
+                               pid-file (doto (io/file (app-config/logs-dir) "resume-o.pid") io/make-parents)
+                               run-id (random-uuid)
+                               intervention-id (random-uuid)
+                               launch {:resume/run-id run-id
+                                       :resume/intervention-id intervention-id
+                                       :resume/pid-file (str pid-file)
+                                       :resume/launched-at-ms launched-at-ms}]
+                           (spit pid-file (str (.pid child) "\n"))
+                           (write-event! run-id intervention-id)
+                           (try
+                             (let [result (sut/await-start! (deps {}) launch)]
+                               (is (= (.pid child) (:resume/pid result))
+                                   "the pid recovered from the pid file travels with the launch to settlement")
+                               (is (some? (:resume/pid-started result))))
+                             (finally (.destroy child)))))))
 
 (deftest ^{:stratum 1} the-child-is-detached-and-gets-its-argv-verbatim-test
   (posix/on-posix-host with-temp-home
-    (fn []
-      (let [log (io/file (app-config/logs-dir) "spawn.log")
-            pid-file (io/file (app-config/logs-dir) "s.pid")
-            echo-pid (#'sut/spawn-detached! ["/bin/echo" "two words" "it's \"quoted\""] log (io/file (app-config/logs-dir) "e.pid") "/")
-            read-log #(do (Thread/sleep 10) (when (.exists log) (slurp log)))
-            sleeper (#'sut/spawn-detached! ["/bin/sleep" "5"] (io/file (app-config/logs-dir) "s.log") pid-file "/")]
-        (is (pos-int? echo-pid))
-        (is (some #{(str sleeper "\n")} (repeatedly 200 #(do (Thread/sleep 10) (when (.exists pid-file) (slurp pid-file)))))
-            "the child writes its own pid before it runs the command")
-        (is (some #{"two words it's \"quoted\"\n"} (repeatedly 200 read-log)))
-        (.waitFor (.exec (Runtime/getRuntime) (into-array String ["kill" "-HUP" (str sleeper)])))
-        (Thread/sleep 200)
-        (is (records/process-running? sleeper (records/start-instant (records/process-handle sleeper)))
-            "a hangup does not stop it")
-        (is (not= (process-group (.pid (java.lang.ProcessHandle/current))) (process-group sleeper))
-            "it is not in this process's group, so a signal to the group misses it")
-        (records/destroy-process! sleeper (records/start-instant (records/process-handle sleeper)))))))
+                       (fn []
+                         (let [log (io/file (app-config/logs-dir) "spawn.log")
+                               pid-file (io/file (app-config/logs-dir) "s.pid")
+                               echo-pid (#'sut/spawn-detached! ["/bin/echo" "two words" "it's \"quoted\""] log (io/file (app-config/logs-dir) "e.pid") "/")
+                               read-log #(do (Thread/sleep 10) (when (.exists log) (slurp log)))
+                               sleeper (#'sut/spawn-detached! ["/bin/sleep" "5"] (io/file (app-config/logs-dir) "s.log") pid-file "/")]
+                           (is (pos-int? echo-pid))
+                           (is (some #{(str sleeper "\n")} (repeatedly 200 #(do (Thread/sleep 10) (when (.exists pid-file) (slurp pid-file)))))
+                               "the child writes its own pid before it runs the command")
+                           (is (some #{"two words it's \"quoted\"\n"} (repeatedly 200 read-log)))
+                           (.waitFor (.exec (Runtime/getRuntime) (into-array String ["kill" "-HUP" (str sleeper)])))
+                           (Thread/sleep 200)
+                           (is (records/process-running? sleeper (records/start-instant (records/process-handle sleeper)))
+                               "a hangup does not stop it")
+                           (is (not= (process-group (.pid (java.lang.ProcessHandle/current))) (process-group sleeper))
+                               "it is not in this process's group, so a signal to the group misses it")
+                           (records/destroy-process! sleeper (records/start-instant (records/process-handle sleeper)))))))

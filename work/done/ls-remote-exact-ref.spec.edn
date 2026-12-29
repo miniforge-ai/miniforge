@@ -1,0 +1,59 @@
+{:spec/title "The sandbox push probe and workspace persist read only the exact refs/heads/<branch> line of git ls-remote"
+
+ :spec/description
+ "`git ls-remote <remote> refs/heads/<branch>` matches its pattern against
+  the tail of each ref, so it also prints a ref such as
+  `refs/heads/a/refs/heads/<branch>`, which sorts before
+  `refs/heads/<branch>`. Two readers take the first sha it prints (issue #3052):
+
+  1. `ai.miniforge.release-executor.sandbox/remote-branch-sha!`, the governed
+     path's probe in `core/step-push`. If a decoy branch points at the pushed
+     commit, a push that crashed is read as done.
+  2. `ai.miniforge.dag-executor.workspace/git-persist!` (its `remote-sha`). A
+     decoy makes the `--force-with-lease=<branch>:<sha>` push reject, so the
+     persist fails; a decoy at HEAD's commit makes a clean worktree report
+     `:no-changes? true` while the real branch was never pushed.
+
+  The host path already reads the exact line:
+  `ai.miniforge.release-executor.git/ls-remote-sha` (private) returns the sha
+  of the line whose ref is exactly `refs/heads/<branch>`, or nil.
+
+  Change: one function parses ls-remote output for exactly
+  `refs/heads/<branch>`, and all three readers use it. release-executor
+  depends on dag-executor, so the function lives in dag-executor and its
+  interface exposes it; `release-executor.git` drops its private copy and
+  calls the interface, as `release-executor.sandbox` does. Output with no
+  exact line gives nil (the branch does not exist), as it does today for
+  empty output."
+
+ :spec/intent
+ {:type :bugfix
+  :scope ["components/dag-executor/src/ai/miniforge/dag_executor/workspace.clj"
+          "components/dag-executor/src/ai/miniforge/dag_executor/interface.clj"
+          "components/dag-executor/test/ai/miniforge/dag_executor/workspace_test.clj"
+          "components/release-executor/src/ai/miniforge/release_executor/git.clj"
+          "components/release-executor/src/ai/miniforge/release_executor/sandbox.clj"
+          "components/release-executor/test/ai/miniforge/release_executor/sandbox_test.clj"]}
+
+ :spec/constraints
+ ["Exactly one ls-remote output parser exists after the change; no reader keeps its own split of the first line"
+  "The parser matches the ref column exactly (tab-separated sha and ref); a ref that only ends in refs/heads/<branch> is ignored"
+  "Tests feed ls-remote output through the existing exec-fn and executor stubs; they start no real remote and run no git network command"
+  "Behaviour for a branch that exists with no decoy, and for an absent branch (empty output), is unchanged"]
+
+ :spec/acceptance-criteria
+ ["remote-branch-sha! returns the exact branch's sha when the output lists refs/heads/a/refs/heads/<branch> first"
+  "remote-branch-sha! returns {:success? true :sha nil} when the output lists only a decoy ref"
+  "git-persist! on a clean worktree whose HEAD equals only a decoy's sha still pushes, and does not report :no-changes? true"
+  "git-persist! uses the exact branch's sha, not the decoy's, in its --force-with-lease argument"
+  "release-executor.git/remote-branch-sha! still returns the exact branch's sha with a decoy present"]
+
+ :spec/priority
+ {:tier :high
+  :axes #{:correctness :security}
+  :theme :dogfood-resilience
+  :rationale "Anyone who can push a branch can make a crashed push read as done, or make a persist fail or skip its push."
+  :blocks []
+  :blocked-by []}
+
+ :spec/workflow-type :canonical-sdlc}

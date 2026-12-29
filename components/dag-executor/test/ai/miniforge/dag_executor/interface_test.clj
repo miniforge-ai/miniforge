@@ -175,12 +175,12 @@
                                      :success-terminal-statuses [:done]
                                      :valid-transitions {:pending [:done] :done []}
                                      :event-mappings {}}
-                              :two {:profile/id :two
-                                    :task-statuses [:pending :done]
-                                    :terminal-statuses [:done]
-                                    :success-terminal-statuses [:done]
-                                    :valid-transitions {:pending [:done] :done []}
-                                    :event-mappings {}}}}]
+                               :two {:profile/id :two
+                                     :task-statuses [:pending :done]
+                                     :terminal-statuses [:done]
+                                     :success-terminal-statuses [:done]
+                                     :valid-transitions {:pending [:done] :done []}
+                                     :event-mappings {}}}}]
       (is (= #{:one :two} (set (sut/available-state-profile-ids provider)))))))
 
 ;------------------------------------------------------------------------------ Layer 1

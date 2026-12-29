@@ -6,8 +6,8 @@
 
 # N4 — Policy Packs & Gates Standard
 
-**Version:** 0.8.1-draft
-**Date:** 2026-11-15
+**Version:** 0.10.0-draft
+**Date:** 2026-12-23
 **Status:** Draft
 **Conformance:** MUST
 
@@ -526,14 +526,41 @@ Check functions MUST:
 
 1. Return map with `:passed?` boolean
 2. Include `:violations` vector (empty if passed)
-3. Be pure functions (no side effects)
-4. Be deterministic (same inputs → same outputs)
+3. Be pure functions (no side effects), except a declared-tool capability as
+   stated below
+4. Be deterministic (same inputs → same outputs); a declared-tool capability's
+   inputs are stated below
 
 Check functions MAY:
 
 - Use scanners to analyze artifacts
 - Access context for intent, constraints, etc.
 - Return metadata for debugging
+
+**Declared-tool exception.** A capability check-fn MAY run a tool that the
+repository declares (today the `:lint` capability's `:lint/linters` in
+`.miniforge/config.edn`), read-only, over the task's current checkout. Such a
+capability is a declared-tool capability, and:
+
+1. It MUST take the declaration naming the tool, and the repository-local code
+   and configuration the tool runs, from the task's base commit, so the task
+   under the gate cannot change what the check runs or how it is configured.
+   Repository-local code is what the declared command loads from the
+   repository, such as a `bb.edn` task and the namespaces that task requires.
+   Configuration is the tool's settings kept in the repository, such as
+   `.clj-kondo/config.edn`. The sources the tool analyzes are the task's
+   current checkout.
+2. It MUST NOT write to the checkout. A temporary file it creates MUST be outside
+   the checkout and removed before it returns. It MUST have no other side
+   effects.
+3. Its determinism means equal results for identical artifacts, checkout, base
+   commit and tool.
+4. A missing tool, or one that errors or times out, is a rule failure under §3.5.1
+   fail-closed.
+
+The exception covers only tools the repository declares. A pack cannot use it to
+run a tool of its own. Every other check function stays pure and reads only
+`artifacts` and `context`.
 
 #### 3.1.2 Example Check Function
 
@@ -800,9 +827,13 @@ SHOULD execute rules from packs below `:trusted` in a restricted context.
 That context denies network access, filesystem writes outside a scratch path,
 and the ability to invoke connectors or tools.
 
-§3.1.1 already requires check functions to be pure and side-effect free, so a
-conformant rule loses nothing under these restrictions. A rule that breaks when
-isolated was not conformant.
+§3.1.1 requires check functions other than a declared-tool capability to be
+pure and side-effect free, so such a rule loses nothing under these
+restrictions, and one that breaks when isolated was not conformant. The
+restricted context still denies a pack's own tool use. A declared-tool
+capability (§3.1.1) is conformant under isolation: running the tool the
+repository declares is the runtime's act on the governed run's behalf, not the
+pack's.
 
 Implementations MUST NOT grant a policy pack capabilities beyond those the
 governed run itself holds (N1 §2.25). A pack is subject to the capability
@@ -1492,6 +1523,18 @@ prevents reproducibility.
 
 ---
 
+### 5.6 Workflow identity and current authorization
+
+The admission authority MUST resolve and retain the effective policy baseline, revision and digest in the
+N1 §2.34 identity. Neither a claimed tenant/principal nor a valid signature on an identity authorizes a request.
+The authority MUST independently authorize each submit, resume, rewind, retry, control action, delegation and governed effect.
+It MUST check the authenticated actor and exact run, attempt and resource against current policy, revocation and fencing.
+The admitting principal remains unchanged on resume. The current actor, decision and evaluated policy revision
+MUST be recorded separately. Re-evaluation MAY impose stronger controls or deny continuation. It MUST NOT
+relax a signed claim, silently change execution mode, or treat retained past approval as current authority.
+If current policy cannot be reconciled with admitted constraints, refuse. A material claim change requires new
+admission, not a waiver of identity. Full-stop and independent recovery approval remain governed by N8 and N10.
+
 ## 6. Remediation UX Contract
 
 ### 6.1 Remediation Message Format
@@ -1864,6 +1907,9 @@ withdrawn, not deleted.
 
 ### 9.5 Test Obligations
 
+Identity-bound authorization tests MUST deny stale policy, wrong tenant/actor, substituted run/attempt and expired
+or revoked authority, including validly signed historical claims. Test tighter current policy and forbidden relaxation.
+
 A conformance suite MUST cover, at minimum:
 
 1. **Severity round-trip** — a rule's `:rule/severity` is the severity its
@@ -2210,6 +2256,15 @@ the meantime.
 ---
 
 **Version History:**
+
+- 0.10.0-draft (2026-12-23): A capability check-fn may run a tool the repository
+  declares, read-only, over the task's checkout. The declaration, and the
+  repository-local code and configuration the tool runs, come from the task's
+  base commit (§3.1.1). §3.5.3 no longer calls such a capability nonconformant
+  under isolation.
+
+- 0.9.0-draft (2026-12-12): Bind policy admission and current authorization to the attested workflow identity
+  (§5.6).
 
 - 0.8.1-draft (2026-11-15): Add an explicit run-scoped full-stop permission
   under N8 §3.5; cancellation or experiment authority does not imply it.

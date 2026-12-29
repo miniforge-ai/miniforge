@@ -25,8 +25,8 @@
 
 (defn- ^{:stratum 0} interruption-preserved? [create]
   (try+ (create) false
-       (catch InterruptedException _ (.isInterrupted (Thread/currentThread)))
-       (finally (Thread/interrupted))))
+        (catch InterruptedException _ (.isInterrupted (Thread/currentThread)))
+        (finally (Thread/interrupted))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

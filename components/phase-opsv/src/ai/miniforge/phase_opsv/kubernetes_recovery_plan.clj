@@ -62,7 +62,7 @@
   (let [native (:load input)
         original (get-in baseline [:environment/raw-observations :kubernetes/verification :kubernetes/source])]
     (anomaly/let-ok [load (load/prepare ctx native baseline)
-                    restoration (replica/prepare (:declaration native) (:request native) baseline original
+                     restoration (replica/prepare (:declaration native) (:request native) baseline original
                                                   {:opsv/operation :restore-baseline})]
       (let [value (plan input load restoration original)
             digest (hash/content-hash value)]

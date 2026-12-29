@@ -5,6 +5,8 @@
   (:require [ai.miniforge.file-durability.interface :as durability]
             [ai.miniforge.file-durability.boundary.record-protocol :as protocol]
             [ai.miniforge.file-durability.boundary.record-file :as file]
+            [ai.miniforge.file-durability.boundary.record-lock :as lock]
+            [ai.miniforge.file-durability.boundary.root-identity :as identity]
             [ai.miniforge.file-durability.record-layout :as layout]
             [ai.miniforge.file-durability.publication-support :as support]
             [ai.miniforge.file-durability.record-fixtures :as fixture]
@@ -31,12 +33,12 @@
 
 (deftest ^{:stratum 0 :integration true} test-lock-refuses-a-named-pipe-without-a-reader
   (support/with-root
-   (fn [root]
-     (durability/prepare-protected-directory! (fs/file root layout/records-directory))
-     (process/shell "mkfifo" (str (storage/lock-file root)))
-     (let [result (client/call! root (fixture/request :reserve))]
-       (is (= protocol/refused-exit (:worker/exit result)))
-       (is (= :refused (get-in result [:worker/reply :record/status])))))))
+    (fn [root]
+      (durability/prepare-protected-directory! (fs/file root layout/records-directory))
+      (process/shell "mkfifo" (str (storage/lock-file root)))
+      (let [result (client/call! root (fixture/request :reserve))]
+        (is (= protocol/refused-exit (:worker/exit result)))
+        (is (= :refused (get-in result [:worker/reply :record/status])))))))
 
 (defn- ^{:stratum 0} refused-read! [root tamper!]
   (is (= 0 (:worker/exit (client/call! root (fixture/request :reserve)))))
@@ -47,19 +49,38 @@
 
 (deftest ^{:stratum 0 :integration true} test-held-file-channel-lock-excludes-the-record-worker
   (support/with-root
-   (fn [root]
-     (durability/prepare-protected-directory! (fs/file root layout/records-directory))
-     (let [target (storage/lock-file root)]
-       (Files/createFile target file/private-file-attributes)
-       (with-open [channel (FileChannel/open target #{StandardOpenOption/WRITE LinkOption/NOFOLLOW_LINKS}
-                                            (make-array FileAttribute 0))
-                   _held ^java.lang.AutoCloseable (.lock channel)]
-         (let [result (client/call! root (fixture/request :reserve))]
-           (is (= 0 (:worker/exit result)))
-           (is (= :busy (get-in result [:worker/reply :record/status])))
-           (is (not (fs/exists? (storage/record-file root))))))))))
+    (fn [root]
+      (durability/prepare-protected-directory! (fs/file root layout/records-directory))
+      (let [target (storage/lock-file root)]
+        (Files/createFile target file/private-file-attributes)
+        (with-open [channel (FileChannel/open target #{StandardOpenOption/WRITE LinkOption/NOFOLLOW_LINKS}
+                                              (make-array FileAttribute 0))
+                    _held ^java.lang.AutoCloseable (.lock channel)]
+          (let [result (client/call! root (fixture/request :reserve))]
+            (is (= 0 (:worker/exit result)))
+            (is (= :busy (get-in result [:worker/reply :record/status])))
+            (is (not (fs/exists? (storage/record-file root))))))))))
+
+(defn- ^{:stratum 0} check-ownership! [root]
+  (is (= :created (get-in (client/call! root (fixture/request :reserve)) [:worker/reply :record/status])))
+  (let [path (storage/lock-file root)
+        retained (fs/path root "original.lock")
+        observed (identity/read-identity path)]
+    (with-open [channel (FileChannel/open path #{StandardOpenOption/WRITE} (make-array FileAttribute 0))]
+      (is (not (lock/owns-file? path observed)))
+      (with-open [_short ^java.lang.AutoCloseable (.tryLock channel 0 1 false)]
+        (is (not (lock/owns-file? path observed))))
+      (with-open [_whole ^java.lang.AutoCloseable (.tryLock channel)]
+        (is (lock/owns-file? path observed))
+        (fs/move path retained)
+        (fs/copy retained path {:copy-attributes true})
+        (is (not (lock/owns-file? path observed)))
+        (is (= :refused (get-in (client/call! root (fixture/request :read)) [:worker/reply :record/status])))))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1 :integration true} test-prove-whole-file-ownership-on-the-original-inode
+  (support/with-root check-ownership!))
 
 (defn- ^{:stratum 1} writable! [target]
   (fs/set-posix-file-permissions target unsafe-mode))

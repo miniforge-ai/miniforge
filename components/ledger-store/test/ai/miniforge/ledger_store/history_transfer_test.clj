@@ -145,8 +145,8 @@
   "Write to `file` a digested export of `chains`, as no journal could."
   [file chains]
   (disk/write-document! (io/file file) {:ledger-history/format history-transfer/history-format
-                                          :ledger-history/chains chains
-                                          :ledger-history/digest (history-transfer/digest-of chains)}))
+                                        :ledger-history/chains chains
+                                        :ledger-history/digest (history-transfer/digest-of chains)}))
 
 ;------------------------------------------------------------------------------ Layer 1
 

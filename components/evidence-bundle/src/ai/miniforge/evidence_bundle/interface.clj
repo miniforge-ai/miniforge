@@ -443,7 +443,6 @@
   [content]
   (content-hash/content-hash content))
 
-;------------------------------------------------------------------------------ Layer 7b
 ;; Chain Evidence
 (defn ^{:stratum 0} create-chain-evidence
   "Project a run-chain result into chain evidence, retaining admitted identity/snapshot and child UUIDs.
@@ -592,10 +591,10 @@
      :workflow/spec {:intent/type :import
                      :description "Import RDS instance"}
      :workflow/phases {:plan {:agent :planner
-                             :artifacts []
-                             :started-at (java.time.Instant/now)
-                             :completed-at (java.time.Instant/now)
-                             :duration-ms 1000}}})
+                              :artifacts []
+                              :started-at (java.time.Instant/now)
+                              :completed-at (java.time.Instant/now)
+                              :duration-ms 1000}}})
 
   (def bundle (create-bundle evidence-mgr
                              (:workflow/id workflow-state)

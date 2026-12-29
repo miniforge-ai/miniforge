@@ -71,21 +71,21 @@
 (defn ^{:stratum 2} check!
   ([directory] (check! directory ancestry/absolute-publication!))
   ([^Path directory confirm-ancestry!]
-  (when-not (= :posix (directory-policy/filesystem-profile directory))
-    (boundary/refuse-directory! directory))
-  (macos-acl/check! directory)
-  (let [work (fs/create-temp-dir {:dir directory
-                                :prefix probe-prefix
-                                :posix-file-permissions directory-policy/private-permissions})
-        candidate (.toFile (fs/path work candidate-name))
-        destination (.toFile (fs/path work destination-name))]
-    (try+
-      (if (create-and-replace! confirm-ancestry! candidate destination)
-        :publication-verified
-        (boundary/unverified-publication directory))
-      (finally
-        (Files/deleteIfExists (.toPath candidate))
-        (Files/deleteIfExists (.toPath destination))
-        (Files/delete work))))))
+   (when-not (= :posix (directory-policy/filesystem-profile directory))
+     (boundary/refuse-directory! directory))
+   (macos-acl/check! directory)
+   (let [work (fs/create-temp-dir {:dir directory
+                                   :prefix probe-prefix
+                                   :posix-file-permissions directory-policy/private-permissions})
+         candidate (.toFile (fs/path work candidate-name))
+         destination (.toFile (fs/path work destination-name))]
+     (try+
+       (if (create-and-replace! confirm-ancestry! candidate destination)
+         :publication-verified
+         (boundary/unverified-publication directory))
+       (finally
+         (Files/deleteIfExists (.toPath candidate))
+         (Files/deleteIfExists (.toPath destination))
+         (Files/delete work))))))
 
 (comment (probe-value))

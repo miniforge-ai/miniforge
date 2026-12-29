@@ -18,7 +18,7 @@
 
 (deftest ^{:stratum 1} test-only-exact-no-virtualization-evidence-is-accepted
   (doseq [[output expected] [["none\n" true] [nil false] ["" false] ["kvm\n" false]
-                              ["docker\n" false] ["none\nunexpected\n" false]]]
+                             ["docker\n" false] ["none\nunexpected\n" false]]]
     (with-redefs [probe/read-output (partial native-reply output)]
       (is (= expected (host/non-virtual?))))))
 

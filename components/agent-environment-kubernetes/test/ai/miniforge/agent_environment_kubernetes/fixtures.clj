@@ -169,6 +169,12 @@
 (defn- ^{:stratum 0} failed-create [uid message]
   {:kind "Event" :reason "FailedCreate" :involvedObject {:uid uid} :message message})
 
+(defn ^{:stratum 0} pod-create?
+  "True for the call creating the workload pod; the namespace create sends
+   the same arguments, so only the manifest body tells them apart."
+  [args stdin]
+  (and (= "create" (first args)) (= "Pod" (:kind (json/parse-string stdin true)))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} namespace-metadata
@@ -452,8 +458,8 @@
            (get-in (sent) [:metadata :labels (keyword enforcement/parameter-label)]) (probe-refusal @read-digest)
            :else (let [labelled? (get-in (sent) [:metadata :labels (keyword manifests/check-label)])
                        {:probe/keys [policy message]} (cond
-                                                       labelled? check-pod
-                                                       (get-in (sent) [:spec :automountServiceAccountToken]) room-pod
-                                                       :else (by-kind (:kind (sent))))]
+                                                        labelled? check-pod
+                                                        (get-in (sent) [:spec :automountServiceAccountToken]) room-pod
+                                                        :else (by-kind (:kind (sent))))]
                    (failed-with (str "The x \"y\" is invalid: : ValidatingAdmissionPolicy '" policy "' with binding '" policy
                                      "' denied request: " message)))))))))

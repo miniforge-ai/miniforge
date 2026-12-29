@@ -164,7 +164,7 @@
 (deftest ^{:stratum 1} pack-info-injected
   (testing "pack-id and pack-version are passed through"
     (let [p (comments/violation->payload auto-fixable-violation
-                                          {:pack/id "custom-pack"
-                                           :pack/version "9.9.9"})]
+                                         {:pack/id "custom-pack"
+                                          :pack/version "9.9.9"})]
       (is (= "custom-pack" (:violation/pack-id p)))
       (is (= "9.9.9" (:violation/pack-version p))))))

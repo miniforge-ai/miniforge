@@ -6,6 +6,7 @@
   (:require [ai.miniforge.workflow.definition :as definition]
             [ai.miniforge.workflow.state-identity :as identity]
             [ai.miniforge.workflow.state-publication :as publication]
+            [ai.miniforge.workflow.state-targets :as targets]
             [ai.miniforge.workflow.state-transitions :as transitions]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -21,14 +22,15 @@
              :cancelled terminal}
       (empty? entries)
       (assoc :running {:on {:complete :completed
-                           :fail :failed
-                           :pause :paused
-                           :cancel :cancelled}}
+                            :fail :failed
+                            :pause :paused
+                            :cancel :cancelled}}
              :paused {:on {:resume :running
-                          :cancel :cancelled}}))))
+                           :cancel :cancelled}}))))
 
 (defn- ^{:stratum 0} phase-states [entries]
-  (into {} (map (partial transitions/phase-state entries)) entries))
+  (let [graph (targets/phase-graph entries)]
+    (into {} (map (partial transitions/phase-state entries graph)) entries)))
 
 (defn- ^{:stratum 0} paused-states [entries]
   (into {} (map transitions/paused-state) entries))

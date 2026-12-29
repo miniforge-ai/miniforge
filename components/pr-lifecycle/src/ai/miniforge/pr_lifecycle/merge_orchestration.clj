@@ -67,15 +67,15 @@
              (not= (:expected-head-sha context) (get-in head [:data :pr/head-sha])))
       (dag/err :head-changed (messages/t :merge/head-changed))
       (dag/when-let-ok
-   [repository-result ((:read-repository operations) worktree-path)
-    transaction-result (governed/transact!
-                        operations worktree-path
-                        {:pr/repo (:pr/repo (:data repository-result))
-                         :pr/number pr-number
-                         :pr/head-sha (:pr/head-sha (:data head))}
-                        readiness policy context (Instant/now))]
-    (outcome/settlement-result operations worktree-path pr-number policy context
-                               (:data transaction-result))))))
+       [repository-result ((:read-repository operations) worktree-path)
+        transaction-result (governed/transact!
+                            operations worktree-path
+                            {:pr/repo (:pr/repo (:data repository-result))
+                             :pr/number pr-number
+                             :pr/head-sha (:pr/head-sha (:data head))}
+                            readiness policy context (Instant/now))]
+        (outcome/settlement-result operations worktree-path pr-number policy context
+                                   (:data transaction-result))))))
 
 (defn- ^{:stratum 0} settled-pr
   "GitHub's answer for a PR that can no longer merge (merged, or closed
@@ -103,9 +103,8 @@
     (log/info logger :pr-lifecycle :merge/rebasing
               {:message (messages/system-t :merge/rebasing)}))
   (dag/when-let-ok
-   [branch-result ((:fetch-branch operations) worktree-path pr-number)
-    result ((:rebase-pr operations)
-            worktree-path (:branch (:data branch-result)))]
+   [{{:keys [branch base]} :data} ((:fetch-branch operations) worktree-path pr-number)
+    result ((:rebase-pr operations) worktree-path branch base)]
     (completed-rebase context (:new-sha (:data result)))))
 
 ;------------------------------------------------------------------------------ Layer 2

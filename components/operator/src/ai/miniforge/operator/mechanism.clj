@@ -310,6 +310,7 @@
    the request cannot be honoured:
 
    - `:missing-phase`            — `:retry-from-phase` with no `phase` detail
+   - `:attested-history`        — a trusted controller must verify the run
    - `:no-resume-context`        — the target has no reconstructable history
    - `:unknown-phase`            — the requested phase never ran
    - `:phase-results-not-checkpointed` — the rewind would keep phases with
@@ -326,6 +327,9 @@
         (cond
           (anomaly/anomaly? context)
           (resume-failure :no-resume-context)
+
+          (:resume/requires-controller? context)
+          (resume-failure :attested-history)
 
           (and from-phase (not (contains? (known-phases context) from-phase)))
           (resume-failure :unknown-phase)

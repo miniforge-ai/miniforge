@@ -27,10 +27,13 @@
    [clojure.string :as str]
    [babashka.fs :as fs]
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.phase-software-factory.capsule-reads-config :as capsule-reads]
    [ai.miniforge.phase-software-factory.release]
    [ai.miniforge.phase-software-factory.release-worktree]
    [ai.miniforge.phase.interface :as phase]
-   [ai.miniforge.release-executor.interface :as release-executor]))
+   [ai.miniforge.release-executor.interface :as release-executor])
+  (:import
+   (java.util Arrays Base64)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -58,13 +61,20 @@
 
 (defn ^{:stratum 0} stub-execute-fn
   "Executor stub: `responses` maps a command prefix (\"git status\", or
-   \"if [\" for the capsule reader's guarded cat) to the result `execute!`
+   \"sh -c\" for the capsule reader's guarded read) to the result `execute!`
    returns for it."
   [responses]
   (fn [_executor _env-id command _opts]
     (some (fn [[prefix result]]
             (when (str/starts-with? command prefix) result))
           responses)))
+
+(defn ^{:stratum 0} head-b64
+  "The first `n` bytes of `content` (a string's UTF-8, or bytes) in base64,
+   as the capsule reader's `head -c n` returns them."
+  [content n]
+  (let [^bytes b (if (string? content) (.getBytes ^String content "UTF-8") content)]
+    (.encodeToString (Base64/getEncoder) (Arrays/copyOf b (int (min (alength b) n))))))
 
 (defn ^{:stratum 0} local-sh-execute-fn
   "Executor stand-in that runs a string command with `sh -c` in the
@@ -105,6 +115,18 @@
   "fatal: Unable to create '/workspace/.git/index.lock': File exists.")
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} capsule-files-exec
+  "Executor stub for a capsule scan: `git status` lists `files` ([[path
+   content]]) as untracked, and each read answers `head-b64` of its file
+   at the read's byte count, recorded in `asked`."
+  [files asked]
+  (fn [_executor _env-id command _opts]
+    (if (str/starts-with? command "git status")
+      {:ok? true :data {:exit-code 0 :stdout (apply str (map #(str "?? " (first %) "\u0000") files))}}
+      (let [[_ path n] (re-find #"'/workspace/([^']*)' (\d+)$" command)]
+        (swap! asked conj (parse-long n))
+        {:ok? true :data {:exit-code 0 :stdout (head-b64 (get (into {} files) path) (parse-long n))}}))))
 
 (defn ^{:stratum 1} enter-error
   "Run the release interceptor's :enter on `ctx` and return the thrown
@@ -162,7 +184,7 @@
     (let [result (scan-capsule (stub-execute-fn {"git status" {:ok? true
                                                                :data {:exit-code 0
                                                                       :stdout "?? src/feature.clj\u0000"}}
-                                                 "if ["       {:ok? true
+                                                 "sh -c"      {:ok? true
                                                                :data {:exit-code 1
                                                                       :stdout ""
                                                                       :stderr "cat: src/feature.clj: Permission denied"}}})
@@ -182,9 +204,9 @@
     (let [result (scan-capsule (stub-execute-fn {"git status" {:ok? true
                                                                :data {:exit-code 0
                                                                       :stdout "?? src/feature.clj\u0000 D src/old.clj\u0000"}}
-                                                 "if ["       {:ok? true
+                                                 "sh -c"      {:ok? true
                                                                :data {:exit-code 0
-                                                                      :stdout "(ns feature)"}}})
+                                                                      :stdout (head-b64 "(ns feature)" 13)}}})
                                "/workspace")]
       (is (= [{:path "src/feature.clj" :content "(ns feature)" :action :create}
               {:path "src/old.clj" :content "" :action :delete}]
@@ -227,6 +249,20 @@
                       (mapcat (comp :code/files :artifact/content))
                       (map :path)
                       set))))))))
+
+(deftest ^{:stratum 1} test-a-capsule-read-or-listing-that-cannot-be-trusted-fails-the-scan
+  (testing "given git status stopped at the capture limit (exit 141, no output) → a failed scan, nothing read"
+    (let [result (scan-capsule (stub-execute-fn {"git status" {:ok? true :output-limit? true
+                                                               :data {:exit-code 141 :stdout ""
+                                                                      :stderr "output past the limit"}}})
+                               "/workspace")]
+      (is (= [:release/git-status-failed 141] ((juxt :type :exit) (:anomaly/data result))))))
+  (testing "given a read whose output is not base64 → a failed scan, not an empty file"
+    (let [result (scan-capsule (stub-execute-fn {"git status" {:ok? true :data {:exit-code 0 :stdout "?? a.clj\u0000"}}
+                                                 "sh -c"      {:ok? true :data {:exit-code 0 :stdout "YQ="}}})
+                               "/workspace")]
+      (is (= :release/git-status-failed (get-in result [:anomaly/data :type])))
+      (is (str/includes? (:anomaly/message result) "did not return base64")))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -290,3 +326,36 @@
       (testing "and the retried attempt, now scanning clean, skips as before"
         (is (= :completed (get-in ((:enter (release-interceptor)) ctx)
                                   [:phase :status])))))))
+
+(deftest ^{:stratum 2} test-a-capsule-scan-reads-within-the-capsule-limits
+  (let [files  [["a.clj" "abcd"] ["b.clj" "abcd"] ["c.clj" "ab"]]
+        limits #(assoc capsule-reads/reads :capsule/max-file-bytes %1 :capsule/max-total-bytes %2 :capsule/max-files %3)
+        scan   (fn [lim files]
+                 (let [asked (atom [])]
+                   (with-redefs [capsule-reads/reads lim]
+                     [(scan-capsule (capsule-files-exec files asked) "/workspace") @asked])))
+        refusal (juxt :anomaly/type :anomaly/data)]
+    (testing "given files within the limits → read whole; each read asks for what is left, and a byte more"
+      (let [[result asked] (scan (limits 4 10 3) files)]
+        (is (= ["abcd" "abcd" "ab"] (mapv :content result)))
+        (is (= [5 5 3] asked))))
+    (testing "given a file past the file cap → refused, naming it and the file cap; the files after it unread"
+      (let [[result asked] (scan (limits 3 100 3) files)]
+        (is (= [:exhausted {:limit :capsule/max-file-bytes :paths ["a.clj"] :max-bytes 3}] (refusal result)))
+        (is (= [4] asked))))
+    (testing "given files past the total → refused at the file that passes it, naming the total"
+      (let [[result asked] (scan (limits 4 6 3) files)]
+        (is (= [:exhausted {:limit :capsule/max-total-bytes :paths ["b.clj"] :max-bytes 6}] (refusal result)))
+        (is (= [5 3] asked))))
+    (testing "given more files than :capsule/max-files → refused before any read"
+      (let [[result asked] (scan (limits 4 100 2) files)]
+        (is (= [:exhausted {:limit :capsule/max-files :max-files 2 :file-count 3}] (refusal result)))
+        (is (empty? asked))))
+    (testing "given bytes that are not UTF-8 → each counted at its length, not its decoded text's"
+      (let [ff (byte-array 3 (byte -1))]
+        (is (= ["\ufffd\ufffd\ufffd" "\ufffd\ufffd\ufffd"]
+               (mapv :content (first (scan (limits 4 6 3) [["x.bin" ff] ["y.bin" ff]])))))))
+    (testing "given a read cut inside a character by what is left of the total → refused past the total"
+      (is (= :capsule/max-total-bytes
+             (get-in (first (scan (limits 6 6 3) [["a.clj" "ab"] ["w.clj" "\u00e9\u00e9\u00e9"]]))
+                     [:anomaly/data :limit]))))))

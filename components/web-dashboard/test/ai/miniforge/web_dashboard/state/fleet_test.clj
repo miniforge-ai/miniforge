@@ -83,7 +83,7 @@
 (deftest ^{:stratum 0} calculate-risk-score-ci-penalties-test
   (testing "CI status penalties"
     (are [ci-status expected]
-        (= expected (sut/calculate-risk-score {:pr/ci-status ci-status}))
+         (= expected (sut/calculate-risk-score {:pr/ci-status ci-status}))
       :failed  30
       :running 5
       :pending 10
@@ -92,7 +92,7 @@
 (deftest ^{:stratum 0} calculate-risk-score-status-penalties-test
   (testing "PR/train status penalties"
     (are [status expected]
-        (= expected (sut/calculate-risk-score {:pr/status status}))
+         (= expected (sut/calculate-risk-score {:pr/status status}))
       :changes-requested 15
       :reviewing         5
       :merging           10
@@ -109,8 +109,8 @@
   (testing "Blocking PRs add 5 points each"
     (is (= 5  (sut/calculate-risk-score {:train/blocking-prs [{:pr/number 1}]})))
     (is (= 15 (sut/calculate-risk-score {:train/blocking-prs [{:pr/number 1}
-                                                               {:pr/number 2}
-                                                               {:pr/number 3}]})))))
+                                                              {:pr/number 2}
+                                                              {:pr/number 3}]})))))
 
 (deftest ^{:stratum 0} calculate-risk-score-combined-factors-test
   (testing "Multiple factors combine additively"

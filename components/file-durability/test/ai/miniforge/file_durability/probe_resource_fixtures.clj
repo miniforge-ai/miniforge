@@ -54,6 +54,6 @@
 
 (defn ^{:stratum 1} translated [parent actual]
   (boundary/call-with-exception-handling :native-probe parent
-                                        (partial raise! (:thrown actual)) identity))
+                                         (partial raise! (:thrown actual)) identity))
 
 (comment (support/with-root #(capture! % 1000 (constantly :complete))))

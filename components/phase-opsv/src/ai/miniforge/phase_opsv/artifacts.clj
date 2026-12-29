@@ -17,12 +17,12 @@
 
 (defn- ^{:stratum 0} directory-failure [ctx]
   (let [result (artifact/read-published (get-in ctx [:execution/opts :opsv/artifact-directory])
-                                       (get-in ctx [:execution/input :opsv/evidence-bundle-id]))]
+                                        (get-in ctx [:execution/input :opsv/evidence-bundle-id]))]
     (when (anomaly/any-anomaly? result) result)))
 
 (defn- ^{:stratum 0} ready? [ctx]
   (let [assembly (evidence/get-opsv-assembly (:opsv/evidence-assembly-store ctx)
-                                           (get-in ctx [:execution/input :opsv/evidence-bundle-id]))]
+                                             (get-in ctx [:execution/input :opsv/evidence-bundle-id]))]
     (and (= :assembling (:opsv.assembly/status assembly))
          (= (context/workflow-id ctx) (:evidence-bundle/workflow-id assembly)))))
 

@@ -46,7 +46,7 @@
 (defn- ^{:stratum 0} host-loss! [verify! parent]
   (let [held (volatile! nil)]
     (fixtures/with-helper! held process/start! (fs/path parent) fixtures/timeout-ms
-                           (partial verify! held))))
+      (partial verify! held))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -54,13 +54,13 @@
   (let [path (fs/create-dir (fs/path parent "root"))
         held (volatile! nil)]
     (fixtures/with-helper! held process/start! path fixtures/timeout-ms
-                           (partial verify-replacement! path held))))
+      (partial verify-replacement! path held))))
 
 (defn- ^{:stratum 1} refused-program! [program parent]
   (let [held (volatile! nil)
         launch! (partial fixtures/launch-program! program)]
     (fixtures/with-helper! held launch! (fs/path parent) fixtures/receipt-timeout-ms
-                           (partial verify-refusal! held))))
+      (partial verify-refusal! held))))
 
 (defn- ^{:stratum 1} refused-target! [parent]
   (let [held (volatile! nil)
@@ -70,7 +70,7 @@
     (fs/create-sym-link link (fs/path parent))
     (doseq [path [file link]]
       (fixtures/with-helper! held process/start! path fixtures/timeout-ms
-                             (partial verify-refusal! held)))))
+        (partial verify-refusal! held)))))
 
 (deftest ^{:stratum 1 :integration true} test-host-pipe-loss-releases-native-descriptor
   (support/with-root (partial host-loss! verify-host-eof!)))

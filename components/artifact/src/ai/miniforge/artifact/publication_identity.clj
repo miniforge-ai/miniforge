@@ -12,8 +12,8 @@
 
 (defn- ^{:stratum 0} identity-value [value]
   (cond
-    (map? value) [:map (vec (sort-by pr-str (map (fn [[key item]] [(identity-value key) (identity-value item)]) value)))]
-    (set? value) [:set (vec (sort-by pr-str (map identity-value value)))]
+    (map? value) [:map (vec (sort-by hash/canonical-edn (map (fn [[key item]] [(identity-value key) (identity-value item)]) value)))]
+    (set? value) [:set (vec (sort-by hash/canonical-edn (map identity-value value)))]
     (vector? value) [:vector (mapv identity-value value)]
     (seq? value) [:list (mapv identity-value value)]
     :else [:scalar (String. ^bytes (codec/encode value) StandardCharsets/UTF_8)]))
@@ -32,7 +32,7 @@
 
 (defn ^{:stratum 2} digest-with-exception-handling [value]
   (boundary/call-with-exception-handling nil :invalid-input :digest/invalid
-                                        (partial content-digest value)))
+                                         (partial content-digest value)))
 
 (comment
   (digest-with-exception-handling {:measurement [1 2 3]}))

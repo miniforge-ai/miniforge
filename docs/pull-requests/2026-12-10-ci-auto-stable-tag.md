@@ -86,7 +86,7 @@ Infrastructure: a CI job and the bb task it runs.
       `docs/RELEASE.md` lists them as steps before `bb release`.
    3. The approval is recorded in `SPEC_INDEX.md`.
 10. `standards/miniforge` moves from ab861d1 to 3227f7a, two commits. One is
-    rule 210's matching amendment. The other is PLATFORM-4273's Python strata
+    rule 210's matching amendment. The other is the Python strata
     rule (miniforge-ai/miniforge-standards#155). `bb standards:pack` regenerated
     the pack. It still holds 63 rules, and only those two rules' text changed.
 

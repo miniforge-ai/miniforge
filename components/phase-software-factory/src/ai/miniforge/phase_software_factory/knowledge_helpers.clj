@@ -41,7 +41,7 @@
   (if knowledge-store
     (try
       (let [{:keys [zettels manifest]} (knowledge/inject-knowledge-with-manifest
-                                         knowledge-store role {:tags tags})
+                                        knowledge-store role {:tags tags})
             formatted (when (seq zettels)
                         (knowledge/format-for-prompt zettels role))]
         {:formatted formatted

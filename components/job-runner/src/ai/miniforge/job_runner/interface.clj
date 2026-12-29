@@ -37,18 +37,32 @@
   [:map {:closed true}
    [:load-workflow fn?]
    [:run-workflow! fn?]
-   [:run-limited-workflow! {:optional true} fn?]])
+   [:run-limited-workflow! {:optional true} fn?]
+   [:write-ready? {:optional true} fn?]
+   [:recover-workflow! {:optional true} fn?]
+   [:run-claimed-workflow! {:optional true} fn?]
+   [:with-run! {:optional true} fn?]])
 
 (defn ^{:stratum 0} resource-limits?
   "True when the runner can enforce explicitly requested resource limits."
   [runner]
   (port/resource-limits? runner))
 
+(defn ^{:stratum 0} write-ready?
+  "True when the runner confirms any required write stores."
+  [runner]
+  (port/write-ready? runner))
+
 (defn ^{:stratum 0} start!
   "Queue `launch` on `runner`: `{:job-runner/run-id id}`, or an anomaly. An
    invalid launch is `invalid-input` and never reaches the adapter."
   [runner launch]
   (port/start! runner launch))
+
+(defn ^{:stratum 0} recover!
+  "Queue recovery of a running job without advancing its attempt."
+  [runner launch]
+  (port/recover! runner launch))
 
 (defn ^{:stratum 0} shutdown!
   "Stop `runner`: `{:job-runner/dropped ids :job-runner/unfinished ids}`,
@@ -78,7 +92,17 @@
    `run-workflow!` receives the loaded workflow, run ID, and inputs, and
    returns :completed, :failed, or :cancelled. The optional
    `:run-limited-workflow!` receives the same arguments plus the requested
-   resources, enforces them for that execution, and returns the same outcome."
+   resources, enforces them for that execution, and returns the same outcome.
+   An optional bounded :write-ready? probe confirms the driver's required stores.
+   :run-claimed-workflow! receives the loaded workflow, run ID, inputs,
+   resources and the expected admitted attempt on an initial launch.
+   :recover-workflow! receives a zero-argument workflow loader, run ID,
+   inputs, resources and exact attempt. Reconciliation can run before
+   loading the workflow. With this port configured both initial and
+   recovery execution can return :pending to leave a running attempt for
+   reconciliation without a terminal outcome.
+   :with-run! receives the run ID, optional recovery attempt and a thunk containing claim, execution
+   and outcome; a driver may refuse ownership without calling the thunk."
   ([driver]
    (in-process-runner driver nil))
   ([driver source]

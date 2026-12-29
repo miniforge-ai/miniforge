@@ -30,6 +30,7 @@
    - etl      : ETL pipeline commands (repo)
    - config   : Configuration management
    - doctor   : System health check
+   - update   : Update to the latest release
    - version  : Version information
 
    Note: This is designed to run in Babashka. Malli is bundled with
@@ -74,6 +75,8 @@
    [ai.miniforge.cli.main.commands.worktree :as cmd-worktree]
    [ai.miniforge.cli.main.commands.runtime :as cmd-runtime]
    [ai.miniforge.cli.main.commands.doctor :as cmd-doctor]
+   [ai.miniforge.cli.main.commands.update :as cmd-update]
+   [ai.miniforge.cli.update.check :as update-check]
    ;; N5 command modules
    [ai.miniforge.cli.main.commands.workflow-commands :as cmd-workflow]
    [ai.miniforge.cli.main.commands.policy :as cmd-policy]
@@ -358,9 +361,9 @@
   "Run the MCP context server (internal — spawned as subprocess by the agent).
 
    Reads JSON-RPC 2.0 from stdin, serves context_read/context_grep/context_glob
-   from a pre-populated cache with filesystem fallback, plus context_write which
-   writes to --workdir (the agent's worktree). Invoked automatically; not
-   intended for direct user use."
+   from a pre-populated cache with filesystem fallback, plus context_write and
+   context_edit, which change files in --workdir (the agent's worktree).
+   Invoked automatically; not intended for direct user use."
   [m]
   (let [{:keys [artifact-dir source-root workdir]} (util/get-opts m)]
     (mcp-context-server/start-server artifact-dir source-root workdir)))
@@ -376,10 +379,12 @@
     (catch Error fatal (throw fatal))
     (catch Object failure
       (display/print-error (messages/t :status/read-failed
-                            {:message (util/caught-message failure (:throwable &throw-context))}))
+                                       {:message (util/caught-message failure (:throwable &throw-context))}))
       (cmd-shared/exit! 1))))
 
 (defn ^{:stratum 0} version-cmd [_m] (version/print!))
+
+(defn ^{:stratum 0} update-cmd [m] (cmd-update/update-cmd (util/get-opts m)))
 
 (def ^{:stratum 0} web-launcher (launchers/optional-web-launcher))
 
@@ -392,6 +397,10 @@
 ;; CLI dispatch
 (def ^{:stratum 1} dispatch-table
   [{:cmds ["version"] :fn version-cmd}
+   {:cmds ["update"]
+    :fn update-cmd
+    :restrict true
+    :spec {:rollback {:coerce :boolean}}}
    {:cmds ["doctor"]
     :fn doctor-cmd
     :restrict true
@@ -455,7 +464,7 @@
    ;; Run command. The spec declares every option run-cmd or its delegates
    ;; read: the spec workflow, the plan executor (--quiet) and, with
    ;; --resume, resume-workflow (--quiet, --run-id, --correlation-id,
-   ;; --from-phase), the same flags `resume` declares.
+   ;; --from-phase, --no-pr), the same flags `resume` declares.
    {:cmds ["run"]
     :fn run-cmd
     :args->opts [:spec]
@@ -465,6 +474,7 @@
            :resume          {:alias :r}
            :backend         {:coerce :keyword :alias :b}
            :execution-mode  {:coerce :keyword :alias :m}
+           :no-pr           {:coerce :boolean}
            :quiet           {:coerce :boolean :alias :q}
            :run-id          {}
            :correlation-id  {}
@@ -479,6 +489,7 @@
     :spec {:workflow-id {:alias :w}
            :resume      {:alias :r}
            :pin         {:coerce :boolean}
+           :no-pr       {:coerce :boolean}
            :quiet       {:coerce :boolean :alias :q}
            :run-id      {}
            :correlation-id {}
@@ -709,10 +720,11 @@
    {:cmds ["artifact" "provenance"] :fn artifact-provenance-cmd :args->opts [:id]}
 
    {:cmds ["catalog" "turn"] :fn catalog/turn! :restrict true
-    :spec {:state {:require true} :source {:require true} :request {:require true} :retry-id {}}}
+    :spec {:state {:require true} :source {:require true} :request {:require true} :retry-id {} :fresh-after-id {}}}
 
    {:cmds ["catalog" "execute"] :fn catalog-worker/execute! :restrict true
-    :spec {:source {:require true} :request {:require true} :output {:require true}}}
+    :spec {:source {:require true} :request {:require true} :output {:require true}
+           :retry-id {:coerce :string} :proposal-sha {:coerce :string}}}
 
    {:cmds ["catalog" "publish"] :fn catalog/publish! :restrict true
     :spec {:state {:require true} :source {:require true} :id {:require true}
@@ -735,8 +747,10 @@
   "CLI entry point. A command-line error exits 2: an unknown command lists
    the available ones, and a bad, unknown or missing option prints that
    command's usage (see `parse-errors`). A command group named without a
-   subcommand lists its subcommands."
+   subcommand lists its subcommands. Once a day, in a terminal, a newer
+   release is named on stderr first (see `update-check`)."
   [& args]
+  (update-check/notify! (:version (version/info)) args)
   (try+
     (cli/dispatch (mapv parse-errors/guard-entry dispatch-table) args)
     #_{:clj-kondo/ignore [:unresolved-symbol]}
@@ -764,7 +778,7 @@
    tui-launcher))
 
 (when-let [start-fleet-tui! (util/optional-composition-var 'ai.miniforge.tui-views.interface
-                                                      'start-fleet-tui!)]
+                                                           'start-fleet-tui!)]
   (cmd-shared/register-optional-fn!
    'ai.miniforge.tui-views.interface/start-fleet-tui!
    start-fleet-tui!))

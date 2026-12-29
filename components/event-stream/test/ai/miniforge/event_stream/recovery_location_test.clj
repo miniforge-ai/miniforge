@@ -63,10 +63,13 @@
       (is (anomaly/any-anomaly?
            (events/publish! stream (assoc (recovery/draft id kind) :checkpoint/location locator)))))
     (doseq [kind [:workflow/checkpoint-write-failed :workflow/machine-snapshot-write-failed
-                  :workflow/resumed :workflow/spec-hash-mismatch]]
+                  :workflow/spec-hash-mismatch]]
       (is (anomaly/any-anomaly?
            (events/publish! stream (assoc (recovery/draft id kind) :event/version "1.1.0")))))
-    (is (= 0 (:event/sequence-number (events/publish! stream draft))))))
+    (let [resume (recovery/draft id :workflow/resumed)]
+      (is (anomaly/any-anomaly? (events/publish! stream (assoc resume :event/version "2.0.0"))))
+      (is (= 0 (:event/sequence-number (events/publish! stream draft))))
+      (is (= 1 (:event/sequence-number (events/publish! stream (assoc resume :event/version "1.1.0"))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

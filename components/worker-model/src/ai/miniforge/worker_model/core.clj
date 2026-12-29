@@ -22,16 +22,11 @@
    [ai.miniforge.effect-transaction.interface :as effect]
    [ai.miniforge.worker-model.authority :as authority]
    [ai.miniforge.worker-model.binding :as binding]
+   [ai.miniforge.worker-model.dispatch :as dispatch]
    [ai.miniforge.worker-model.schema :as schema]
    [malli.core :as m]))
 
 ;------------------------------------------------------------------------------ Layer 0
-
-(defn- ^{:stratum 0} exact?
-  [grant-id proposal record]
-  (and (= :effect/spend (:effect/class record))
-       (= grant-id (:effect/grant-id record))
-       (= proposal (:effect/proposal record))))
 
 (defn- ^{:stratum 0} input-valid? [ports profile request]
   (and (m/validate schema/ports ports)
@@ -40,27 +35,28 @@
        (<= (count (:model/input request)) (:model/max-input-chars profile))
        (schema/utf8-text? (:model/input request))))
 
+(defn- ^{:stratum 0} commit!
+  [{:keys [effect-directory admit! current-grant! clock] :as ports} profile credential auth proposal input record]
+  (let [id (:effect/id record)
+        grant-id (:model/invocation-grant-id auth)
+        principal (get-in auth [:model/acting :acting/principal-id])
+        hosted? (some? (:model/context-sha256 auth))
+        output (volatile! nil)
+        run! (partial dispatch/execute-claimed! ports profile hosted? auth proposal input id output)
+        answer (if hosted?
+                 (if admit!
+                   (let [commit #(effect/commit-guarded! effect-directory record clock % run!)]
+                     (authority/port-call admit! credential auth (assoc proposal :effect/id id) commit))
+                   (binding/refused :unavailable :anomalies.worker-model/authority-unavailable))
+                 (effect/commit-current! effect-directory id grant-id
+                                         (partial authority/resolve-grant current-grant! principal id)
+                                         clock run!))]
+    (if (= :succeeded (:effect/state answer)) (assoc @output :model/effect-id id) answer)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} execute-claimed!
-  [ports profile auth proposal input id output record]
-  (if (and (exact? (:model/invocation-grant-id auth) proposal record)
-           (authority/allowed? ports auth proposal input id))
-    (let [call (assoc (select-keys profile [:model/destination :model/id]) :model/input input)
-          result (authority/port-call (:generate! ports) call)
-          provider-id (:model/provider-id result)
-          confirmed? (m/validate schema/result result)]
-      (when confirmed? (vreset! output result))
-      (cond-> {:effect/outcome (if confirmed? :succeeded :unknown-outcome)}
-        (m/validate schema/provider-id provider-id)
-        (assoc :effect/observed {:model/provider-id provider-id})))
-    {:effect/outcome :failed
-     :effect/failure (binding/t :anomalies.worker-model/model-refused)}))
-
-;------------------------------------------------------------------------------ Layer 2
-
-(defn ^{:stratum 2} invoke!
-  [{:keys [effect-directory authenticate! current-grant! clock] :as ports}
+(defn ^{:stratum 1} invoke!
+  [{:keys [effect-directory authenticate!] :as ports}
    profile credential {:model/keys [effect-id input] :as request}]
   (if-not (input-valid? ports profile request)
     (binding/refused :invalid-input :anomalies.worker-model/invalid-request)
@@ -73,20 +69,13 @@
         :else
         (let [proposal (binding/proposal profile auth input)
               grant-id (:model/invocation-grant-id auth)
-              record (effect/read-record effect-directory effect-id)]
+              record (effect/read-record effect-directory effect-id)
+              pending (when (:model/context-sha256 auth) (binding/retained-effect-conflict record))]
           (cond
             (anomaly/anomaly? record) record
-            (not (exact? grant-id proposal record))
+            (not (dispatch/exact? grant-id proposal record))
             (binding/refused :unauthorized :anomalies.worker-model/model-refused)
-            :else
-            (let [output (volatile! nil)
-                  principal (get-in auth [:model/acting :acting/principal-id])
-                  answer (effect/commit-current! effect-directory effect-id grant-id
-                                                 (partial authority/resolve-grant current-grant! principal effect-id)
-                                                 clock
-                                                 (partial execute-claimed! ports profile auth proposal input effect-id output))]
-              (if (= :succeeded (:effect/state answer))
-                (assoc @output :model/effect-id effect-id)
-                answer))))))))
+            pending pending
+            :else (commit! ports profile credential auth proposal input record)))))))
 
 (comment (invoke! {} {} nil {}))

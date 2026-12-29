@@ -43,16 +43,18 @@
    :model/destination :openai/responses :model/policy-revision "fixture-r1"
    :model/max-input-chars 100000})
 
-(defn- ^{:stratum 0} post [value]
-  {:request-method :post :uri "/v1/responses"
-   :headers {"authorization" "Bearer fixture-token" "content-type" "application/json"}
-   :body (ByteArrayInputStream. (.getBytes ^String (if (string? value) value (json/encode value))
-                                         StandardCharsets/UTF_8))})
+(defn ^{:stratum 0} post
+  ([value] (post "fixture-token" value))
+  ([token value]
+   {:request-method :post :uri "/v1/responses"
+    :headers {"authorization" (str "Bearer " token) "content-type" "application/json"}
+    :body (ByteArrayInputStream. (.getBytes ^String (if (string? value) value (json/encode value))
+                                            StandardCharsets/UTF_8))}))
 
-(defn- ^{:stratum 0} with-store [f]
+(defn ^{:stratum 0} with-store [f]
   (let [dir (.toFile (Files/createTempDirectory "worker-model-http" (make-array FileAttribute 0)))]
     (try
-      (f (str dir))
+      (f (.getCanonicalPath dir))
       (finally (doseq [entry (reverse (file-seq dir))] (io/delete-file entry))))))
 
 (defn ^{:stratum 0} answer [id]
@@ -107,9 +109,9 @@
                                  signed (effect/sign-envelope {:envelope/id (random-uuid) :envelope/decision :allow})]
                              (is (= :proposed
                                     (:effect/state (effect/propose! dir {:effect-id id :effect-class :effect/spend
-                                                                        :grant-id (:grant/id grant)
-                                                                        :envelope-id (:envelope/id signed)
-                                                                        :envelope signed :proposal proposal} time))))
+                                                                         :grant-id (:grant/id grant)
+                                                                         :envelope-id (:envelope/id signed)
+                                                                         :envelope signed :proposal proposal} time))))
                              (swap! records assoc id {:grant grant :auth auth :input input})
                              id)))))
         ports {:effect-directory dir :clock (constantly time)
@@ -189,10 +191,10 @@
     (fn [dir]
       (let [{:keys [handler records calls]} (ledger-fixture dir (fn [_ _]
                                 ;; A partial provider result can know the receipt before metering arrives.
-                                (response/provider-result
-                                 {"id" "resp_known" "status" "completed" "output"
-                                  [{"type" "message" "role" "assistant"
-                                    "content" [{"type" "output_text" "text" "unmetered"}]}]})))]
+                                                                  (response/provider-result
+                                                                   {"id" "resp_known" "status" "completed" "output"
+                                                                    [{"type" "message" "role" "assistant"
+                                                                      "content" [{"type" "output_text" "text" "unmetered"}]}]})))]
         (is (= 502 (:status (handler (post turn)))))
         (let [record (effect/read-record dir (first (keys @records)))]
           (is (= :unknown-outcome (:effect/state record)))

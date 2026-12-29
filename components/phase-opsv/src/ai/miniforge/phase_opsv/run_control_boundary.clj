@@ -28,7 +28,8 @@
 
 (defn- ^{:stratum 1} revoke! [run id now]
   (let [directory (:authority-directory run)
-        result (grant/revoke-stored! directory id :revocation/operator now)
+        reason (if (some-> run :recovery-grants deref (contains? id)) :revocation/superseded :revocation/operator)
+        result (grant/revoke-stored! directory id reason now)
         current (if (:grant/revoked-at result) result (grant/current directory id))]
     (if (and (not (anomaly/any-anomaly? current))
              (or (:grant/revoked-at current) (and (nil? current) (registration-settled? run))))

@@ -32,7 +32,7 @@
     (let [{:keys [temporary target]} (support/files root)]
       (support/make-readonly! target)
       (is (identical? target (durability/publish-bytes! temporary support/candidate-bytes
-                               (partial support/publish-readonly! temporary target))))
+                                                        (partial support/publish-readonly! temporary target))))
       (is (= support/readonly (support/mode target)))
       (is (= support/candidate (slurp target))))))
 
@@ -42,7 +42,7 @@
           called? (atom false)]
       (java.nio.file.Files/delete (.toPath temporary))
       (java.nio.file.Files/createSymbolicLink (.toPath temporary) (.toPath target)
-                                             (make-array java.nio.file.attribute.FileAttribute 0))
+                                              (make-array java.nio.file.attribute.FileAttribute 0))
       (is (anomaly/anomaly? (durability/publish-bytes! temporary support/candidate-bytes #(reset! called? true))))
       (is (false? @called?))
       (is (= support/previous (slurp target))))))
@@ -56,7 +56,7 @@
   (let [{:keys [temporary target]} (support/files root)]
     (spit temporary (str support/candidate support/previous))
     (is (identical? target (durability/publish-bytes! temporary support/candidate-bytes
-                             (partial support/move! temporary target))))
+                                                      (partial support/move! temporary target))))
     (is (= support/candidate (slurp target)))))
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -76,7 +76,7 @@
     (with-redefs [ancestry/absolute-publication! fail-io!
                   channel/open! open!]
       (is (anomaly/anomaly? (durability/publish-bytes! temporary support/candidate-bytes
-                               (partial support/move! temporary target)))))
+                                                       (partial support/move! temporary target)))))
     (is (false? (.isOpen ^java.nio.channels.FileChannel @observed)))
     (is (= support/candidate (slurp target)))))
 
@@ -89,7 +89,7 @@
     (with-redefs [channel/open! open!
                   channel/force! force!]
       (is (identical? target (durability/publish-bytes! temporary support/candidate-bytes
-                               (partial publish-after-force! forced temporary target)))))
+                                                        (partial publish-after-force! forced temporary target)))))
     (is (identical? (first @forced) (second @forced)))
     (is (false? (.isOpen ^java.nio.channels.FileChannel @observed)))
     (is (= support/candidate (slurp target)))))

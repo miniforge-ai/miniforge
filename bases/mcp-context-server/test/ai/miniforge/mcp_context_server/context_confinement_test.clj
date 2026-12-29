@@ -33,6 +33,10 @@
   (.toFile (java.nio.file.Files/createTempDirectory
             "ctx-confinement-test-" (make-array java.nio.file.attribute.FileAttribute 0))))
 
+(defn- ^{:stratum 0} link! [from to]
+  (java.nio.file.Files/createSymbolicLink (.toPath (io/file from)) (.toPath (io/file to))
+                                          (make-array java.nio.file.attribute.FileAttribute 0)))
+
 (defn- ^{:stratum 0} response-text [result]
   (get-in result [:content 0 :text]))
 
@@ -147,5 +151,36 @@
       (is (not (str/includes? (str (response-text (cache/handle-context-grep {"pattern" "needle"
                                                                               "path" secret-path})))
                               "needle in the secret"))))))
+
+(deftest ^{:stratum 2} a-linked-persistent-cache-is-neither-read-nor-written-test
+  (doseq [[linked to] [[".miniforge" "../outside"]
+                       [".miniforge" "src"]
+                       [".miniforge/context-cache.edn" "../../outside/context-cache.edn"]]]
+    (testing (str linked " committed as a link to " to)
+      (let [{:keys [repo outside]} (repo-with-outside)
+            link (io/file repo linked)
+            planted (pr-str {:files {"src/a.clj" "planted"} :mtimes {}})
+            caches (map #(io/file % "context-cache.edn") [outside (io/file repo "src")])
+            contents #(into {} (map (juxt str slurp)) (filter (memfn isFile) (mapcat file-seq [repo outside])))]
+        (run! #(spit % planted) caches)
+        (io/make-parents link)
+        (link! link to)
+        (let [before (contents)]
+          (cache/load-cache! (str (temp-dir)) (str repo))
+          (is (= {} (:files @cache/cache-state)) "what the link leads to is not served")
+          (is (= "(ns a) ;; needle" (response-text (cache/handle-context-read {"path" "src/a.clj"}))))
+          (cache/save-cache!)
+          (is (= before (contents)) "nothing is written through the link, or in its place")
+          (is (java.nio.file.Files/isSymbolicLink (.toPath link))))))))
+
+(deftest ^{:stratum 2} a-linked-source-root-keeps-its-cache-test
+  (testing "a link above .miniforge is the caller's own, not the repository's"
+    (let [{:keys [repo outside]} (repo-with-outside)
+          root (io/file outside "repo")]
+      (link! root repo)
+      (cache/load-cache! (str (temp-dir)) (str root))
+      (cache/handle-context-read {"path" "src/a.clj"})
+      (cache/save-cache!)
+      (is (.isFile (io/file repo ".miniforge" "context-cache.edn"))))))
 
 (use-fixtures :each with-clean-cache)

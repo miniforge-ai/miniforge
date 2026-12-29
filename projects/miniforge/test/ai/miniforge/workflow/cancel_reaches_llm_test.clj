@@ -26,7 +26,6 @@
    [ai.miniforge.llm.protocols.impl.llm-client :as llm-impl]
    [ai.miniforge.workflow.context :as ctx]
    [ai.miniforge.workflow.execution :as exec]
-   [ai.miniforge.workflow.monitoring :as monitoring]
    [ai.miniforge.workflow.runner-checkpoint :as runner-checkpoint]
    [ai.miniforge.workflow.runner-environment :as env]
    [ai.miniforge.workflow.runner-iteration :as runner-iteration]
@@ -70,11 +69,10 @@
                      (deliver llm-call (llm-impl/default-exec-fn cli {:workdir (str dir)}))
                      (ctx/transition-to-failed c))
           run      (future
-                     (with-redefs-fn {#'monitoring/check-workflow-supervision (constantly {:status :continue})
-                                      #'exec/execute-phase-step step
+                     (with-redefs-fn {#'exec/execute-phase-step step
                                       #'env/persist-workspace-at-phase-boundary! (fn [_ _] nil)
                                       #'runner-checkpoint/checkpoint! identity}
-                       #(runner-iteration/execute-single-iteration [] context {} 0 cs)))
+                       #(runner-iteration/execute-single-iteration [] context {} cs)))
           pids     (when (wait-until 10000 #(= 2 (count (recorded-pids pid-file))))
                      (recorded-pids pid-file))]
       (try

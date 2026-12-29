@@ -124,9 +124,9 @@
                 :rule/detection {:type :diff-analysis
                                  :pattern "^-"}}
           result (detection/detect-diff-analysis
-                    rule
-                    {:artifact/path "test.tf"}
-                    {:diff "- removed line\n+ added line"})]
+                  rule
+                  {:artifact/path "test.tf"}
+                  {:diff "- removed line\n+ added line"})]
       (is (some? result))))
 
   (testing "No match in diff"
@@ -267,7 +267,15 @@
       (is (= :high (:severity error)))
       (is (= "Fix it" (:remediation error)))
       (is (= "main.py" (get-in error [:location :path]))
-          "content-scan path still surfaces from :artifact-path")))
+          "content-scan path still surfaces from :artifact-path")
+      (is (not (contains? error :check/unfinished)))))
+
+  (testing "given a check that never finished → the error keeps the reason"
+    (is (= "lint could not start."
+           (:check/unfinished
+            (detection/violation->error
+             {:rule {:rule/id :test-rule}
+              :violation {:message "Error!" :check/unfinished "lint could not start."}})))))
 
   (testing "Semantic violation surfaces the judge's nested file/line/snippet
             (not {:matches nil :path nil}) so the finding is actionable"
