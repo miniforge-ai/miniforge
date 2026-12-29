@@ -228,6 +228,14 @@
   (testing "given origin's repository as the target, in another case → the PR opens in origin's"
     (let [[result calls] (host-publish origin [["origin" origin]] :context {:target-repository "GitHub.com/ME/r"})]
       (is (:success? result))
+      (is (= origin-repository (flag-value (first (gh-call calls "create")) "-R")))))
+  (testing "given origin's repository as the target in capitals, under a tr-TR default locale → the PR opens in
+            origin's"
+    (let [default (java.util.Locale/getDefault)
+          [result calls] (try (java.util.Locale/setDefault (java.util.Locale/forLanguageTag "tr-TR"))
+                              (host-publish origin [["origin" origin]] :context {:target-repository "GITHUB.COM/ME/R"})
+                              (finally (java.util.Locale/setDefault default)))]
+      (is (:success? result))
       (is (= origin-repository (flag-value (first (gh-call calls "create")) "-R"))))))
 
 (deftest ^{:stratum 2} test-a-pr-that-already-exists-is-read-back-from-origin-s-repository

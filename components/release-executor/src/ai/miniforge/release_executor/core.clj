@@ -560,7 +560,8 @@
         (and target (not (:host-mode? state)))
         (fail state :pr-repository-unpinned (msg/t :scope/target-repository-sandbox {:target target}))
 
-        (and target (not= (str/lower-case target) (str/lower-case (str repository))))
+        ;; equalsIgnoreCase folds case char by char, in no locale.
+        (and target (not (.equalsIgnoreCase ^String (str target) (str repository))))
         (fail state :pr-repository-differs (msg/t :scope/target-repository-differs
                                                   {:target target :origin (or repository "")}))
 
