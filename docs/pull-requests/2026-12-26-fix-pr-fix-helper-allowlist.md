@@ -141,7 +141,7 @@ PATH finds it, or when it is installed at a path spelled with the accepted chara
 ## Size
 
 MINIFORGE_PR_BUDGET_OVERRIDE: 694 of 600 reportable lines (270 source, 424 test), counted from #3624's head
-(`fix/pr-fix-helper-paths`, fa7c5eb910). The PR was at 596 when Copilot's review found four defects in code it
+(`fix/pr-fix-helper-paths`, caea93f560). The PR was at 596 when Copilot's review found four defects in code it
 adds: a key whose subsection holds a line terminator not matched, git's exec path trimmed of its whitespace, a
 relative worktree path refusing every bare helper, and a program path inserted into a value the shell would not read
 as written. Each is fixed here, with its tests, so that none reaches main through this PR.
