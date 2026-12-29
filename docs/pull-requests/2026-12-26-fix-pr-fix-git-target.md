@@ -9,10 +9,10 @@
 ## Overview
 
 Adds `fix-target/check`, which takes the PR repository's URL from trusted data and a worktree's parsed git config
-listing, and returns the address a git command that reaches that repository runs against, or refuses it. Part of
-the stack that replaces PR #2263. It is stacked on #3626 (`fix/pr-fix-helper-allowlist`), whose listing it reads,
-which follows #3624 (`fix/pr-fix-helper-paths`, merged); #3626 is not merged yet, and this PR merges after it. It adds
-no caller: a later PR of this stack builds the fix loop's git options and runs `check` before each such command.
+listing, and returns the address a git command that reaches that repository runs against, or refuses it. Part of the
+stack that replaces PR #2263. It reads the listing of #3626 (`fix/pr-fix-helper-allowlist`, merged), which follows #3624
+(`fix/pr-fix-helper-paths`, merged). It adds no caller: a later PR of this stack builds the fix loop's git options and
+runs `check` before each such command.
 
 ## Motivation
 
@@ -196,18 +196,18 @@ again.
 
 ## Size
 
-633 reportable lines, 33 over the 600-line budget: 280 source, 353 test, counted from #3626's head
-(`fix/pr-fix-helper-allowlist`, f74d830fbd). Nineteen commits change code, of 166 lines (the rules file, its schema and
-`fix-target-url`), 190 (`fix-target`, its messages and its address tests), 86 (the listing-entry tests and the project
-test), 22 (the rules' named defaults), 77 (an authority that names no host, and the port in what two addresses share),
-50 (an authority outside printable ASCII, and ASCII lowercasing), 35 (a :// address whose authority holds a `%` names no
-host), 21 (a group of remotes named by the address), 16 (a refused key named without the user and password in its URL),
-37 (a scheme or helper name kept in its case), 34 (a file address names a repository only by a path without `%`), 16 (a
-file address of another repository has its own message), 34 (an address with no `/` is refused), 17 (a scheme or helper
-name from a digit), 15 (the comparison is for a GitHub host), 3 (the file message names `file::`), 11 (a port too large
-for a long is still a port), 40 (a bracketed user part names no host) 26 (a drive path is a path on Windows) and 7 (the
-no-host message names a `%` and a bracketed user). Later commits change lines earlier ones wrote, so the total is less
-than the sum. The merges and the doc-only commits add none.
+633 reportable lines, 33 over the 600-line budget: 280 source, 353 test, counted from main (57711a6c98, with #3626
+merged). Nineteen commits change code, of 166 lines (the rules file, its schema and `fix-target-url`), 190
+(`fix-target`, its messages and its address tests), 86 (the listing-entry tests and the project test), 22 (the rules'
+named defaults), 77 (an authority that names no host, and the port in what two addresses share), 50 (an authority
+outside printable ASCII, and ASCII lowercasing), 35 (a :// address whose authority holds a `%` names no host), 21 (a
+group of remotes named by the address), 16 (a refused key named without the user and password in its URL), 37 (a scheme
+or helper name kept in its case), 34 (a file address names a repository only by a path without `%`), 16 (a file address
+of another repository has its own message), 34 (an address with no `/` is refused), 17 (a scheme or helper name from a
+digit), 15 (the comparison is for a GitHub host), 3 (the file message names `file::`), 11 (a port too large for a long
+is still a port), 40 (a bracketed user part names no host) 26 (a drive path is a path on Windows) and 7 (the no-host
+message names a `%` and a bracketed user). Later commits change lines earlier ones wrote, so the total is less than the
+sum. The merges and the doc-only commits add none.
 
 MINIFORGE_PR_BUDGET_OVERRIDE: the lines past 600 fix confirmed review findings on this PR: an explicit port too large
 for a long that the check read as no port, an authority with a bracketed user read by its host after the `@`, and a
@@ -226,9 +226,9 @@ port, never a URL, so a credential in a value or a URL does not reach a log.
 
 ## Related Issues/PRs
 
-Part of the stack that replaces PR #2263 (`fix/pr-monitor-cli-wiring`), which was over the 600-line PR budget.
-Stacked on #3626 (`fix/pr-fix-helper-allowlist`), which follows #3624 (`fix/pr-fix-helper-paths`) and #3623
-(`fix/pr-fix-command-config-keys`), both merged. This PR merges after #3626.
+Part of the stack that replaces PR #2263 (`fix/pr-monitor-cli-wiring`), which was over the 600-line PR budget. It
+follows #3626 (`fix/pr-fix-helper-allowlist`), #3624 (`fix/pr-fix-helper-paths`) and #3623
+(`fix/pr-fix-command-config-keys`), all merged.
 
 ## Checklist
 
