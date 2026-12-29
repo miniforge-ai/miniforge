@@ -53,10 +53,13 @@
    (`env/warn-pre-acquired-egress!`), since its acquisition did not,
    unless the run has timed out by then and starts no phase.
 
-   A governed run's opts' carry its :run-time-limit, from now
-   (`time-limit/with-run-time-limit`), or the earlier one opts already
-   carry. The capsule it acquires is given the deadline, and its executor
-   the time left at launch, so it stops itself by then (N11 §2.2). With
+   A governed run's opts' carry its :run-time-limit
+   (`time-limit/with-run-time-limit`). That is the deadline opts already
+   carry, a parent run's or the CLI's, when the run sets no limit of its
+   own or its own ends later; else its own limit, from now. The 6-hour
+   default is its own limit only when opts carry no deadline. The capsule
+   it acquires is given the deadline, and its executor the time left at
+   launch, so it stops itself by then (N11 §2.2). With
    none left, or when acquisition fails or returns after the deadline,
    opts' carry the run's timeout as :execution/timed-out-before-start
    (`outcome/call-before-deadline`): the run then fails with it and starts
