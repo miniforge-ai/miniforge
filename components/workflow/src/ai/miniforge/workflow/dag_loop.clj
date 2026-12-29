@@ -141,9 +141,12 @@
           ;; point). :pr-branch is the PUSHED branch this task's release
           ;; published — the base a dependent task's PR should stack on
           ;; (resolve-pr-base-branch). nil when the task opened no PR.
+          ;; :commit-sha is the commit the task last pushed to :branch, which
+          ;; a governed multi-parent dependent merges in its capsule.
           (swap! registry-atom dag/register-branch task-id
-                 {:branch    branch
-                  :pr-branch (get-in result [:data :pr-info :branch])}))))))
+                 {:branch     branch
+                  :pr-branch  (get-in result [:data :pr-info :branch])
+                  :commit-sha (get-in result [:data :task-commit-sha])}))))))
 
 ;; Verify test runs
 (def ^{:stratum 0} ^:private default-max-concurrent-test-runs

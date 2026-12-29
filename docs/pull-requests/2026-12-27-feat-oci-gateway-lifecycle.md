@@ -205,7 +205,9 @@ release and drain (#3348, #3376). Nothing in the acquire path called them. This 
        function, `throwables/tree-data`.
     2. `oci-cli/gateway-image`'s `build!`: when the build returned a failure and deleting its context throws an
        Error or an interrupt, the build's failure is attached to that throw before it propagates, so the acquire's
-       `:outcomes` holds it. An ok build is not attached.
+       `:outcomes` holds it. An ok build is not attached. Since the merge of main cfdd72c0c3, the git helper's image
+       build runs through the same `build!` body under its own image key, so its directory removal is marked and
+       carries a failed build the same way, as is Change 18's mark.
     3. `oci-cli/gateway-sidecar`'s `start!`: when a step throws and the first release fails, that release's result
        is attached to the throw as an outcome as well as kept with the release record, so the acquire's `:outcomes`
        holds it once.

@@ -22,6 +22,7 @@
   (:require
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
    [ai.miniforge.dag-executor.protocols.impl.runtime.images :as images]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.acquisition :as acq]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway :as gateway]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-image :as gateway-image]
@@ -103,6 +104,31 @@
         (is (:built? (:data (ensure! (descriptor/make-descriptor {:runtime-kind :docker})))))
         (is (:built? (:data (ensure! (descriptor/make-descriptor {:runtime-kind :podman
                                                                   :executable   "/opt/other/podman"})))))))))
+
+(deftest ^{:stratum 1} test-another-image-key-builds-and-keeps-its-own-id
+  (testing "given the gateway's image built, then the git helper's → each built once from its own Dockerfile and
+            tag, each kept under its own key, and the gateway's call reuses its id with the same argv as before"
+    (let [calls     (atom [])
+          helper-id (str "sha256:" (apply str (repeat 64 "e")))
+          ids       (atom [id helper-id])]
+      (with-redefs [process/run-runtime-timed
+                    (let [build (fake-build calls 0 nil)]
+                      (fn [timeout descriptor & args]
+                        (when (= "build" (first args))
+                          (spit (second (drop-while #(not= "--iidfile" %) args)) (first @ids))
+                          (swap! ids rest))
+                        (apply build timeout descriptor args)))]
+        (is (= {:image id :built? true} (:data (ensure! podman))))
+        (is (= {:image helper-id :built? true}
+               (:data (gateway-image/ensure-image! podman :git-helper 5000 gateway/default-build-timeout-ms))))
+        (is (= {:image id :built? false} (:data (ensure! podman))))
+        (is (= {:image helper-id :built? false}
+               (:data (gateway-image/ensure-image! podman :git-helper 5000 gateway/default-build-timeout-ms))))
+        (let [[gw hp & more] @calls]
+          (is (nil? more) "two builds")
+          (is (= ["-t" (images/image :gateway)] (take 2 (drop 3 (:args gw)))))
+          (is (= ["-t" (images/image :git-helper)] (take 2 (drop 3 (:args hp))))))
+        (is (= #{:gateway :git-helper} (set (map first (keys @gateway-image/built-ids)))))))))
 
 (deftest ^{:stratum 1} test-an-image-already-tagged-with-the-gateways-name-is-never-used
   (testing "given an image tagged with the gateway's name before the first call → the build's id, and no lookup by name"
@@ -267,8 +293,16 @@
       (let [joined (future (ensure! podman))]
         (deref second-claimed 5000 nil)
         (deliver gate true)
-        (testing "given a build that ran in store a, joined from store b → refused, since b lacks its id"
-          (is (= :egress/gateway-image-failed (get-in (deref joined 5000 nil) [:error :code]))))
+        (testing "given a build that ran in store a, joined from store b → refused, since b lacks its id, with the
+                  same code, message and :reason as before, and :reason-code naming it apart from its text"
+          (let [r      (deref joined 5000 nil)
+                reason (messages/t :gateway/image-not-in-store)]
+            (is (= :egress/gateway-image-failed (get-in r [:error :code])))
+            (is (= (messages/t :gateway/image-failed {:reason reason}) (get-in r [:error :message])))
+            (is (= {:reason reason :reason-code gateway-image/not-in-store-code} (get-in r [:error :data])))
+            (is (gateway-image/not-in-store? r))
+            (is (not (gateway-image/not-in-store? (assoc-in r [:error :data :reason-code] nil)))
+                "the text alone does not make it one")))
         (testing "given the next acquisition in store b → it builds there and gets the id"
           (is (= {:image id :built? true} (:data (ensure! podman))))
           (is (= 2 @builds-run)))))))
