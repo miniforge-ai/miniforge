@@ -39,7 +39,8 @@ the capsule with those blobs' ids, so the pack and the check use the same bytes.
    1. With no pack it returns an `:unavailable` anomaly, subtype
       `:anomalies.phase/context-pack-unbuilt`, with catalog text and the cause as `:implement/cause`:
       `:scan-failed` when the scan gives no index, `:search-index-failed` when the search index is an
-      anomaly, and `:pack-build-failed` when a step throws. Before, each of these gave nil.
+      anomaly, and `:pack-build-failed` when a step throws. Before, a failed scan or a step that
+      threw gave nil, and a search-index anomaly was passed on to `build-pack`.
    2. Its catch is the repo's `try+` pattern: an Error or an interrupt propagates. Before, `catch
       Exception` also took an interrupt as no pack.
    3. The inner catch around `build-search-index` is gone. A search index that throws now gives no
@@ -67,7 +68,8 @@ the capsule with those blobs' ids, so the pack and the check use the same bytes.
    2. `:implement/context-differs` (new) names the differing files and their count.
    3. `:implement/context-pack-unbuilt` (new) is the anomaly's text.
 6. Docstrings that said the pack reads the host's files now say what it reads: `context-source`,
-   `pack-at-capsule-commit?` and `resolve-existing-files`.
+   `pack-at-capsule-commit?` and `resolve-existing-files`. The comment in `implement-probes.edn`
+   no longer lists `hash-object` among the host's probes.
 7. `context-source`, `host-head` and `pack-at-capsule-commit?` are otherwise unchanged. No existing
    stratum label moved. The stratum autofix placed two new forms, `no-pack-warning` and the test
    `test-a-pack-that-cannot-be-built-is-an-anomaly-naming-its-cause`, at Layer 1, where their calls
