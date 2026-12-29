@@ -109,8 +109,8 @@ options the command has.
 
 ## Related Issues/PRs
 
-Part of #2424 (tracker #2421). Base: `feat/etl-run-ownership` (#3707), which sits on #3713; this branch also
-holds #3719, the request key. All three merge before this one. The options `--resume`, `--replace` and
+Part of #2424 (tracker #2421). Base: `feat/etl-run-ownership` (#3707), which merges before this one; `main`
+after that. #3713, the code pin, and #3719, the request key, are merged. The options `--resume`, `--replace` and
 `--runs-dir` of `etl run`, and the report's lines for a resumed or unfinished run, are the next PR.
 
 ## Checklist

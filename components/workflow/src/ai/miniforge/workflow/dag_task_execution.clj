@@ -27,12 +27,14 @@
    [ai.miniforge.phase.interface :as phase]
    [ai.miniforge.response.interface :as response]
    [ai.miniforge.workflow.dag-merge-anomaly :as merge-anomaly]
+   [ai.miniforge.workflow.dag-merge-capsule-anomaly :as capsule-anomaly]
    [ai.miniforge.workflow.dag-plan :as dag-plan]
    [ai.miniforge.workflow.dag-sub-workflow :as dag-sub-workflow]
    [ai.miniforge.workflow.messages :as messages]
    [ai.miniforge.workflow.runner-failure-event :as failure-event]
    [ai.miniforge.workflow.runner-failure-source :as failure-source]
-   [clojure.string :as str]))
+   [clojure.string :as str]
+   [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -187,7 +189,8 @@
       ;; `:anomaly/category` and access the raw `:merge/conflicts`,
       ;; `:merge/parents`, `:git/stderr` etc. Stage 2 will use this
       ;; structured shape as the resolution sub-workflow's input.
-      (dag-plan/workflow-failure merge-anomaly nil)
+      ;; The run wrote it, not a provider: names in it are no rate limit.
+      (assoc (dag-plan/workflow-failure merge-anomaly nil) :rate-limited? false)
       (let [run-pipeline (:execution/run-pipeline-fn context)
             result       (run-pipeline sub-workflow sub-input sub-opts)
             artifacts    (:execution/artifacts result)
@@ -236,13 +239,29 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} execute-single-task [task-def context]
+(defn ^{:stratum 2} execute-single-task
+  "The DAG result of TASK-DEF's run in CONTEXT. A governed task whose
+   capsule could not merge its parents fails with the multi-parent anomaly
+   under :merge/anomaly (`capsule-anomaly/acquisition-anomaly`), as a host
+   merge's failure does. There is no resolution loop: the task fails with
+   the conflicted paths. Any other failure fails the task with its message."
+  [task-def context]
   (let [task-id (:task/id task-def)
-        description (:task/description task-def "Implement task")]
-    (try
+        description (:task/description task-def "Implement task")
+        failed (fn [e]
+                 (dag/err :task-execution-failed
+                          (str "Task failed: " (or (ex-message e) (.getName (class e))))
+                          {:task-id task-id}))]
+    (try+
       (if (runs-sub-workflow? context)
         (workflow-result->dag-result task-id description (run-mini-workflow task-def context))
         (placeholder-result task-id description))
+      (catch [:anomaly/category :anomalies.executor/acquisition-failed] thrown
+        (if-let [anomaly (capsule-anomaly/acquisition-anomaly task-id thrown)]
+          (dag/err :task-execution-failed (:anomaly/message anomaly)
+                   ;; The merge's message names branches and paths, no rate limit.
+                   {:task-id task-id :merge/anomaly anomaly :rate-limited? false})
+          (failed (:throwable &throw-context))))
       (catch InterruptedException ie
         ;; Restore interrupt flag so the cancelled future terminates cleanly
         ;; and the DAG batch cleanup can proceed.
@@ -250,7 +269,8 @@
         (dag/err :task-cancelled
                  (str "Task cancelled: " (or (ex-message ie) (.getName (class ie))))
                  {:task-id task-id}))
+      ;; An ex-info's thrown object is its data, which `Exception` misses.
+      (catch map? _
+        (failed (:throwable &throw-context)))
       (catch Exception e
-        (dag/err :task-execution-failed
-                 (str "Task failed: " (or (ex-message e) (.getName (class e))))
-                 {:task-id task-id})))))
+        (failed e)))))
