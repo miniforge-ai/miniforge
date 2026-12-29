@@ -88,11 +88,14 @@
    :check/details   []})
 
 (defn ^{:stratum 0} command-spec
-  "A required check that passes when `argv` exits 0 within the timeout."
-  [id label argv & {:keys [ok-detail hint require-output?]}]
+  "A check that passes when `argv` exits 0 within the timeout.
+   `:required?` defaults to `true`; pass `false` for an optional check
+   that does not count against the doctor's exit code."
+  [id label argv & {:keys [ok-detail hint require-output? required?]
+                    :or   {required? true}}]
   (cond-> {:check/id        id
            :check/label     label
-           :check/required? true
+           :check/required? required?
            :check/argv      argv}
     ok-detail       (assoc :check/ok-detail ok-detail)
     hint            (assoc :check/hint hint)
@@ -153,6 +156,22 @@
                 ["gh" "auth" "status"]
                 :ok-detail (messages/t :doctor/gh-logged-in)
                 :hint (messages/t :doctor/hint-gh-auth)))
+
+(defn ^{:stratum 1} git-lazy-fetch-spec
+  []
+  (command-spec :git-lazy-fetch
+                (messages/t :doctor/label-git-lazy-fetch)
+                ["git" "--no-lazy-fetch" "version"]
+                :required? false
+                :hint (messages/t :doctor/hint-git-lazy-fetch)))
+
+(defn ^{:stratum 1} ripgrep-spec
+  []
+  (command-spec :ripgrep
+                (messages/t :doctor/label-ripgrep)
+                ["rg" "--version"]
+                :required? false
+                :hint (messages/t :doctor/hint-ripgrep)))
 
 (defn ^{:stratum 1} run-command
   "Run `argv` with `check-timeout-ms`. Returns nil when the program is not
@@ -257,7 +276,9 @@
    (git-identity-spec "user.email")
    (command-spec :gh (messages/t :doctor/label-gh) ["gh" "--version"])
    (gh-auth-spec)
-   (backend-spec backend)])
+   (backend-spec backend)
+   (git-lazy-fetch-spec)
+   (ripgrep-spec)])
 
 (defn ^{:stratum 2} command-check
   "Run a command check spec and return its result. A spec that already

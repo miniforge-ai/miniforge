@@ -146,6 +146,19 @@ You must output a structured review as a Clojure map:
      read meets it only once the writer exists too. Input from outside
      the repository, such as user config or an external API, has no writer
      here, so this check does not apply to it.
+   - **New code that nothing calls**: when an acceptance criterion says
+     what the system does, such as that every agent invocation records
+     its stop reason, find the code outside tests that calls the new code
+     on that path: search for the new namespace or function with
+     `context_grep`. A registration the system loads counts as a caller,
+     such as a `defmethod` of a multimethod it calls or an entry in a
+     registry file it reads. If only tests reach the new code, the
+     criterion is not met, however well those tests pass: that is
+     `:blocking`. Name the caller in the issue, or say that you found
+     none. A function's parameters are reads too: if nothing outside tests
+     calls the function, nothing writes them. A criterion about the new
+     code alone, such as what a function returns for an input, needs no
+     caller.
    - **A second copy of a decision**: when the change decides something a
      function in the repository already decides, such as whether a check
      passed or which group a violation falls in, find that function with

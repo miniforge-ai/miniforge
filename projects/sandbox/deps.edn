@@ -10,6 +10,7 @@
         ai.miniforge/agent-environment {:local/root "../../components/agent-environment"}
         ai.miniforge/agent-environment-readiness {:local/root "../../components/agent-environment-readiness"}
         ai.miniforge/execution-grant {:local/root "../../components/execution-grant"}
+        ai.miniforge/workflow-identity {:local/root "../../components/workflow-identity"}
         ai.miniforge/effect-transaction {:local/root "../../components/effect-transaction"}
         ai.miniforge/kubernetes-target {:local/root "../../components/kubernetes-target"}
         ai.miniforge/latency {:local/root "../../components/latency"}

@@ -1779,11 +1779,12 @@ PR. Paths are under `components/dag-executor/src/ai/miniforge/dag_executor/` unl
   the sidecar with the acquisition's ownership label, delivers the secret on its stdin and waits for the ready line,
   then for the runtime to report the sidecar running, naming the sidecar in each by the full id its `run` printed
   (`run-sidecar!`).
-  `release!` reads the sidecar's evidence lines, then removes it, the networks that carry the label and the program
-  directory. Nothing but tests calls either. On the stop signal the gateway program stops accepting, waits up to its
-  config's `:drain-ms` for requests in flight, and prints its drained line with the request count (`drain!`,
-  `http/server.clj`, §5.8.10). `release!` reads the sidecar's output while it runs, then removes it with `rm -f`, so
-  no release stops a sidecar first or checks the drained line and its count.
+  `release!` stops the sidecar, reads its evidence lines, then removes it, the networks that carry the label and the
+  program directory. Nothing but tests calls either. The stop's grace is the drain time rounded up to whole seconds,
+  plus one (`stop-grace-s`), and `release!` keeps the request lines only when the drained line ends the output and its
+  count equals them (`evidence`); otherwise it records the evidence as unavailable, with `:not-drained` or
+  `:count-mismatch`. On the stop signal the gateway program stops accepting, waits up to its config's `:drain-ms` for
+  requests in flight, and prints its drained line with the request count (`drain!`, `http/server.clj`, §5.8.10).
 - **Forge credentials.** `gh-exec-opts`
   (`components/release-executor/src/ai/miniforge/release_executor/core.clj`) puts `GH_TOKEN` in the env of
   each release `gh` exec, and of the in-capsule `git push` and `ls-remote`. The OCI-CLI executor passes the git
