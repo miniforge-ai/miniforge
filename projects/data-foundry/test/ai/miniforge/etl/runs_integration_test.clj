@@ -189,12 +189,29 @@
       (is (not (contains? replaced :run/resumed-stages))))
     (run-store/release-run! (:owned replaced))))
 
-(deftest ^{:stratum 2} test-resume-begins-a-run-when-none-is-unfinished
-  (testing "given :resume and no run of the plan → a new run, not a resumed one"
-    (let [owning (own (admitted archive) {:runs/unfinished :resume})]
-      (is (schema/succeeded? owning) (pr-str (:error owning)))
-      (is (not (contains? owning :run/resumed-stages)))
-      (run-store/release-run! (:owned owning)))))
+(deftest ^{:stratum 2} test-resume-is-refused-when-no-run-is-unfinished
+  (let [plan    (admitted archive)
+        unknown (own plan {:runs/unfinished :resume})
+        begun   (status-in-store plan)
+        owned   (owned-after plan {} 3)
+        _       (runs/end! owned completed)
+        _       (run-store/release-run! owned)
+        ended   (own plan {:runs/unfinished :resume})]
+    (testing "given :resume and no run of the plan → refused, with nothing to go on with, and no run is begun"
+      (is (= [:store/run-unknown (msg/t :run/nothing-unfinished)] [(reason unknown) (:error unknown)]))
+      (is (nil? begun)))
+    (testing "given :resume and a run that has ended → refused in the same words, and the run stays ended"
+      (is (= [:state/run-ended (msg/t :run/nothing-unfinished)] [(reason ended) (:error ended)]))
+      (is (= :completed (status-in-store plan))))))
+
+(deftest ^{:stratum 2} test-resume-goes-on-with-a-run-that-started-no-stage
+  (let [plan    (admitted archive)
+        died    (died-after plan {} 0)
+        resumed (own plan {:runs/unfinished :resume})]
+    (testing "given :resume and a run whose process died before any stage → the same execution, with no stage ended"
+      (is (schema/succeeded? resumed) (pr-str (:error resumed)))
+      (is (= [died 0] [(execution-id resumed) (:run/resumed-stages resumed)])))
+    (run-store/release-run! (:owned resumed))))
 
 (deftest ^{:stratum 2} test-only-what-began-a-run-resumes-it
   (let [plan     (admitted archive)

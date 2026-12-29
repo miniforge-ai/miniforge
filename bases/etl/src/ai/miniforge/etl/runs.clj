@@ -40,6 +40,8 @@
   "The message that tells a person why the store refused a run, by the
    store's reason."
   {:store/run-unfinished         :run/unfinished
+   :store/run-unknown            :run/nothing-unfinished
+   :state/run-ended              :run/nothing-unfinished
    :store/run-owned              :run/owned
    :store/plan-changed           :run/plan-changed
    :store/implementation-changed :run/code-changed})
@@ -61,9 +63,6 @@
         implementation (cond-> named recovers (assoc :run/recovers recovers))]
     {:plan           plan
      :implementation implementation}))
-
-(defn- ^{:stratum 0} left-unfinished? [begun]
-  (= :store/run-unfinished (get-in begun [:anomaly/data :refusal/reason])))
 
 (defn- ^{:stratum 0} taken-over
   "{:run/resumed-stages n} when this process took `owned` over from one that
@@ -95,8 +94,13 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} store [pipeline-path {:runs/keys [directory]}]
-  (let [beside (io/file (.getParentFile (.getAbsoluteFile (io/file pipeline-path))) runs-directory)]
+(defn- ^{:stratum 1} store
+  "The store of the runs of the pipeline at `pipeline-path`: the directory
+   `context` names, or the one beside the pipeline's file. The file is the
+   one a link leads to, as in the pack's request key: a pack reached
+   through a link must find the runs it has under its own path."
+  [pipeline-path {:runs/keys [directory]}]
+  (let [beside (io/file (.getParentFile (.getCanonicalFile (io/file pipeline-path))) runs-directory)]
     (run-store/open-store (or directory beside))))
 
 (defn- ^{:stratum 1} refusal-failure
@@ -113,11 +117,14 @@
 
 (defn- ^{:stratum 1} resumed
   "Own the unfinished run of `plan` in `runs`, to go on with it. It keeps
-   the earlier run it goes on from, unless `named` names one."
+   the earlier run it goes on from, unless `named` names one. Nil, with the
+   run left as it is, when the process has no `code` to compare with the
+   code that began the run."
   [runs plan code functions named]
-  (let [found    (run-store/run-state runs (:plan/run-id plan))
-        recovers (or named (get-in found [:run/implementation :run/recovers]))]
-    (run-store/resume-run! runs (pinned plan code functions recovers))))
+  (when code
+    (let [found    (run-store/run-state runs (:plan/run-id plan))
+          recovers (or named (get-in found [:run/implementation :run/recovers]))]
+      (run-store/resume-run! runs (pinned plan code functions recovers)))))
 
 (defn ^{:stratum 1} end!
   "Record in the store that the run of `owned` ended as `result` says, and
@@ -141,27 +148,29 @@
    stages that had ended by then. `context` may have:
 
      :runs/unfinished   what to do when a process died during this run:
-                        :resume goes on with it, and begins a run when none
+                        :resume goes on with it, and is refused when no run
                         is unfinished; :replace gives it up and begins
                         another. With neither the run is refused.
-     :runs/directory    where runs are kept; beside the pipeline when nil.
+     :runs/directory    where runs are kept; beside the pipeline's file,
+                        the one a link leads to, when nil.
      :outcomes/recover  the id of the earlier run that a new run goes on
                         from. A resumed run keeps the one it has.
 
    Only the code that began a run may resume it, with the functions that
    the run registered under :transforms and :spawn-fns, so that what it
    stored is not read another way; see `code-pin`. A process that cannot
-   hash its code resumes none. The caller releases the run when it is done
-   with it."
+   hash its code resumes none. The plan is compared with its environment
+   as written: what a `${VAR}` placeholder stands for is the resuming
+   process's to supply, and is not compared. The caller releases the run
+   when it is done with it."
   [pipeline-path plan {:runs/keys [unfinished] :outcomes/keys [recover] :as context}]
   (let [runs      (store pipeline-path context)
         code      @code-pin/loaded
         functions (code-pin/registered context)
         named     (run-name recover)
-        pin       (pinned plan code functions named)
-        begun     (run-store/start-run! runs (assoc pin :replace? (= :replace unfinished)))
-        resume?   (and (= :resume unfinished) (left-unfinished? begun))
-        owned     (if (and resume? code) (resumed runs plan code functions named) begun)]
+        begin     (assoc (pinned plan code functions named) :replace? (= :replace unfinished))
+        resume?   (= :resume unfinished)
+        owned     (if resume? (resumed runs plan code functions named) (run-store/start-run! runs begin))]
     (cond
       (and resume? (nil? code)) (schema/failure :pipeline-run (msg/t :run/code-unpinned))
       (anomaly/anomaly? owned)  (refusal-failure owned)
