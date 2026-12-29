@@ -17,8 +17,9 @@
 ;; limitations under the License.
 (ns ai.miniforge.pipeline-runner.journal-integration-test
   (:require [ai.miniforge.anomaly.interface :as anomaly]
+            [ai.miniforge.etl.qualification.jvm :as jvm]
             [ai.miniforge.pipeline-run-store.interface :as run-store]
-            [ai.miniforge.pipeline-runner.journal-fixtures :refer [admitted in-own-directory run-on store wanted]]
+            [ai.miniforge.pipeline-runner.journal-fixtures :refer [*dir* admitted in-own-directory run-on store wanted]]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing use-fixtures]]))
 
@@ -33,6 +34,10 @@
    "Part a"  :completed
    "Part b"  :completed
    "Publish" :completed})
+
+(def ^{:stratum 0} ^:private worker
+  "The namespace whose -main is the process that is killed."
+  'ai.miniforge.pipeline-runner.journal-worker)
 
 (def ^{:stratum 0} ^:private unstorable-record
   "A record that does not read back from EDN as it was."
@@ -163,6 +168,16 @@
         resumed (resume configs)]
     (assoc resumed :died died :statuses (stage-facts :stage/status))))
 
+(defn- ^{:stratum 1} resumed-after-kill
+  "Have a JVM of its own be killed during `call`, so that nothing of it
+   unwinds, and this process go on with its run. Returns the code the first
+   exited with under :exit, the :result and :calls of the second, and the
+   :statuses that the stored stages are left in."
+  [call]
+  (let [ended   (jvm/run-main! worker [(str *dir*) (name call)])
+        resumed (resume {})]
+    (assoc resumed :exit (:exit ended) :statuses (stage-facts :stage/status))))
+
 (defn- ^{:stratum 1} ended-then-resumed
   "Run the pipeline to its end with `during`, then go on with it in another
    process. Returns the :first result and what `resume` does."
@@ -258,6 +273,15 @@
       (is (= [:failed :interrupted :permanent-failure] [(:status publish) (:error-kind publish) kind]))
       (is (= {:unknown 4} (deliveries result)))
       (is (= :unknown (get statuses "Publish"))))))
+
+(deftest ^{:stratum 2} test-a-killed-process-leaves-a-run-that-another-goes-on-with
+  (testing "given a JVM that was killed while publishing → this process runs no stage again and calls no sink; each delivery is unknown"
+    (let [{:keys [exit calls result statuses]} (resumed-after-kill :publish)]
+      (is (= jvm/died-exit-code exit))
+      (is (= [] calls))
+      (is (= :failed (run-status result)))
+      (is (= {:unknown 4} (deliveries result)))
+      (is (= (assoc completed-stages "Publish" :unknown) statuses)))))
 
 (deftest ^{:stratum 2} test-an-interrupted-publish-that-may-repeat-runs-again
   (doseq [[label config] [["says a repeat does no harm" {:publish/repeatable? true}]

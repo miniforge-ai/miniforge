@@ -9,7 +9,8 @@
 ## Layer
 
 Component `pipeline-runner`: a new internal namespace, one new function in `connector-stage`, and the run's start.
-No interface function changes.
+No interface function changes. Test support: `etl.qualification.jvm` in `bases/etl/test`, and `journal-worker` in the
+project's tests.
 
 ## Overview
 
@@ -55,8 +56,8 @@ Two things to know:
 
 ## Testing Plan
 
-1. `journal-integration-test` gains five tests, in `projects/data-foundry/test` with the others. They take 90 to
-   549 ms each on the JVM.
+1. `journal-integration-test` gains six tests, in `projects/data-foundry/test` with the others. The first five take
+   90 to 549 ms each on the JVM; the sixth starts a JVM and took 37 to 41 s here.
    1. A process dies during the extract or the transform. The next one runs that stage again and none before it,
       every stage ends completed, and the outcomes are those of a run without a journal.
    2. A process dies while it publishes. The next one does not call the sink; the stage fails as interrupted, each
@@ -67,11 +68,19 @@ Two things to know:
       are the same.
    5. The store cannot read a result: no stage runs, and the run fails with the store's anomaly. The test puts the
       anomaly in the place of `ended-results`, at the store's interface.
+   6. A JVM of its own begins the run and halts while it publishes (`Runtime.halt`): no handler runs and nothing
+      is closed, as when the process is killed. The test's process then goes on with the run. It runs no stage
+      again and calls no sink, each delivery is unknown, and the store has the four earlier stages completed and
+      the publish `:unknown`. In tests 1 to 3 the process dies by an `Error` thrown in the test's own JVM, which
+      unwinds and releases the run; this test shows that the result does not need the unwinding.
+      `journal-worker` is that JVM's `-main`. `etl.qualification.jvm` starts it with this JVM's classpath; the
+      durable-runs gate, later in #2424, will use it for its processes too. One case only, because the worker
+      loads the runner from source.
 2. New `connector-stage-test` in the component, two tests of `interrupted-publish`: its status, error kind and
    message, and which deliveries are unknown with no earlier run, with one that delivered a record, and at a stage
    that writes its whole target.
-3. The component's tests and the integration tests pass on the JVM: 164 tests, 864 assertions. The two component
-   tests took 0 ms each.
+3. The component's tests and the integration tests pass on the JVM: 165 tests, 869 assertions. The two component
+   tests took 0 ms each. The worker's closing comment block was evaluated there, and the helper's under babashka.
 4. I broke the new code in 19 places, one at a time, and ran both sets of tests on each. Two went unnoticed at
    first. The status written in `interrupted-publish` had no effect, because the outcome carries its own; the
    function takes the status from the outcome now. And the component test read the deliveries into a map, which
