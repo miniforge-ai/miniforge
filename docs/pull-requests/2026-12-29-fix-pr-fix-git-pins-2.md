@@ -98,11 +98,15 @@ command that reaches the repository may use only the transport of the address th
    5. `test-a-partial-clone-fetches-no-missing-object-under-the-pins`: a blob:none clone is refused by the `:fetch`
       gate; under the `:local` triple a read of a missing blob fails and leaves it missing, also with
       GIT_ALLOW_PROTOCOL set to `file`; without the pins git fetches it.
+   6. `test-a-fetch-under-the-pins-enters-no-submodule`: a populated submodule whose config names a marker script as
+      its remote's upload-pack, with `fetchRecurseSubmodules` set true in the repository's config, and in another run
+      in `.gitmodules`. The `:fetch` triple's fetch of the PR remote succeeds and runs no marker; the same fetch
+      without `submodule.recurse=false` and `fetch.recurseSubmodules=false` enters the submodule and runs it.
 5. Under bb: the eight unit namespaces (`fix-git-pins`, `fix-gate`, `fix-helper-rules`, `fix-helpers`,
    `fix-helper-match`, `fix-helper-paths`, `fix-target`, `fix-target-url`), 49 tests and 445 assertions; the three
-   project namespaces (`fix-gate-integration`, `fix-helpers-integration`, `fix-target-integration`), 10 tests and 128
+   project namespaces (`fix-gate-integration`, `fix-helpers-integration`, `fix-target-integration`), 11 tests and 134
    assertions; 0 failures, 0 errors. clj-kondo reports 0 errors; cljfmt and stratum lint pass.
-6. Mutants, 25 of 25 killed:
+6. Mutants, 26 of 26 killed:
    1. The clean environment keeping GIT_SSL_NO_VERIFY, the trace variables, GIT_CONFIG_KEY_<n> or the repository
       variables (4).
    2. `pinned-args` without `--no-pager`; `pinned-env` without GIT_NO_LAZY_FETCH, GIT_ASKPASS, GIT_PAGER or
@@ -113,18 +117,20 @@ command that reaches the repository may use only the transport of the address th
       the address for `:local`, giving no ssh refusal, or giving the https pins to an ssh address (6).
    4. The helper check returning no listing on success (1); a `:by` schema open to other keys, for each kind (3);
       core.askpass not pinned, and an editor or the pager pinned by another variable or option (3).
+   5. `pinned-args` without both submodule recursion options, killed by the project submodule test (1).
 7. On the JVM, the eight component and three project namespaces, `*warn-on-reflection*` on and no warning in the
-   fix-loop namespaces: six passes in one JVM, each even pass in reverse order, 354 tests, 3438 assertions, 0
-   failures, 0 errors. The slowest component test's best warm pass was 16 ms
-   (`test-a-path-the-shell-would-not-read-as-written-is-refused`); the new component tests took 0 ms. The five
-   `fix-gate-integration-test` tests took 528 ms to 695 ms at their best warm pass, over the 100 ms a brick test may
+   fix-loop namespaces: six passes in one JVM, each even pass in reverse order, 360 tests, 3474 assertions, 0
+   failures, 0 errors. The slowest component test's best warm pass was 15 ms
+   (`test-a-path-the-shell-would-not-read-as-written-is-refused`); the new component tests took 0 ms. The six
+   `fix-gate-integration-test` tests took 525 ms to 2214 ms at their best warm pass, over the 100 ms a brick test may
    take, so they are project tests.
 
 ## Size
 
-484 reportable lines, under the 600-line budget: 160 source, 324 test, counted from main. Five commits, of 122 lines
+514 reportable lines, under the 600-line budget: 160 source, 354 test, counted from main. Six commits, of 122 lines
 (`fix-git-env`, `fix-git-pins` and their test), 195 (the check's result, `fix-gate`, its message and tests), 40 (the
-`:by` pins, the helper config and their tests), 126 (the project gate test) and 1 (a schema test row), and this doc.
+`:by` pins, the helper config and their tests), 126 (the project gate test), 1 (a schema test row) and 32 (the
+submodule test), a merge of main, and this doc.
 
 ## Deployment Plan
 
