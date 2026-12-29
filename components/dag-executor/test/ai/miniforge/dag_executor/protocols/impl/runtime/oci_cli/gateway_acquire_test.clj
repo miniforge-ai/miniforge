@@ -150,10 +150,13 @@
            (fx/code (prepare (atom {}) (assoc fx/governed :model-gateway/backend :codex :agent-backend :codex) {}))))
     (is (= :egress/credential-not-substitutable
            (fx/code (prepare (atom {}) (dissoc fx/governed :env) {"CLAUDE_CODE_OAUTH_TOKEN" "FAKE-oauth"})))))
-  (testing "given :model-gateway/backend set to nil or false → refused first, not a launch without a gateway"
+  (testing "given :model-gateway/backend set to nil or false → refused, not a launch without a gateway"
     (doseq [v [nil false]]
       (is (= :egress/credential-not-substitutable
-             (fx/code (prepare nil (assoc fx/governed :model-gateway/backend v) {}))))))
+             (fx/code (prepare (atom {}) (assoc fx/governed :model-gateway/backend v) {}))))))
+  (testing "given a nil backend and the :none profile → the profile's refusal, before the backend's (§5.8.9 step 1)"
+    (is (= :egress/gateway-needs-network
+           (fx/code (prepare (atom {}) (assoc fx/governed :model-gateway/backend nil :network-profile :none) {})))))
   (testing "given :restricted, :none or :full → each profile's own refusal"
     (is (= :egress/capability-missing (fx/code (prepare (atom {}) (assoc fx/governed :network-profile :restricted) {}))))
     (is (= :egress/gateway-needs-network (fx/code (prepare (atom {}) (assoc fx/governed :network-profile :none) {}))))
@@ -196,7 +199,16 @@
       (is (= :egress/credential-not-substitutable (fx/code r)))
       (is (= {:backend-type "java.lang.String"} (get-in r [:error :data])))
       (is (str/includes? (get-in r [:error :message]) "java.lang.String"))
-      (is (not (str/includes? (pr-str r) given))))))
+      (is (not (str/includes? (pr-str r) given)))))
+  (let [given "sk-ant-api03-FAKE-BACKEND-VALUE-notarealkey0notarealkey0"
+        with  #(assoc fx/governed :model-gateway/backend given :network-profile %)]
+    (doseq [[label gateways profile code] [["the :none profile" (atom {}) :none :egress/gateway-needs-network]
+                                           ["the :full profile" (atom {}) :full :egress/profile-forbidden]
+                                           ["an executor with no gateway records" nil :standard :egress/gateway-unrecorded]]]
+      (testing (str "given a credential-like string as the backend and " label " → that refusal, the value nowhere in it")
+        (let [r (prepare gateways (with profile) {})]
+          (is (= code (fx/code r)))
+          (is (not (str/includes? (pr-str r) given))))))))
 
 (deftest ^{:stratum 2} test-the-gate-sees-the-token-and-the-gateway-not-the-value
   (testing "given a governed launch → the plan names the gateway and the token, and no value"

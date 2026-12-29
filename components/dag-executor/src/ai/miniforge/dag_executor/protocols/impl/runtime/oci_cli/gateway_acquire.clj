@@ -303,12 +303,15 @@
    checks (`gateway-env-config`), which names the agent backend prepare
    checked under :agent-backend, and `l` what `start!` takes, with a new
    token; or the first refusal, each check run only once those before it
-   pass, in §5.8.9 step 1's order: a value that is not a backend's
-   keyword, an agent backend (`launch/agent-backend`) other than it, whose
-   CLI would read a credential the gateway does not serve, an executor that
-   keeps no gateway records, the profile's capabilities, its topology
-   (`:none` and `:full` refused), then `resolve-gateway`'s. `process-env`
-   is miniforge's own env."
+   pass: an executor that keeps no gateway records, then in §5.8.9 step
+   1's order a profile with no gateway (`:none`, `:full` and any profile
+   outside `topology/profile-capabilities`), the profile's capabilities, a
+   value that is not a backend's keyword, an agent backend
+   (`launch/agent-backend`) other than it, whose CLI would read a
+   credential the gateway does not serve, then `resolve-gateway`'s. A
+   refusal before the backend checks names the backend by
+   `backend-label`, so a value given by mistake is never copied.
+   `process-env` is miniforge's own env."
   [descriptor gateways container-name attempt env-config process-env]
   (if (contains? env-config :model-gateway/backend)
     (let [backend  (:model-gateway/backend env-config)
@@ -328,13 +331,14 @@
           store    (delay (if gateways
                             (result/ok nil)
                             (result/err :egress/gateway-unrecorded
-                                        (messages/t :gateway/unrecorded {:backend backend})
-                                        {:backend backend})))
+                                        (messages/t :gateway/unrecorded {:backend (backend-label backend)})
+                                        {:backend (backend-label backend)})))
           caps     (delay (topology/check-capabilities descriptor profile))
-          topo     (delay (topology/topology profile container-name attempt backend))
+          topo     (delay (topology/topology profile container-name attempt (backend-label backend)))
+          profiled (delay (if (contains? topology/profile-capabilities profile) (result/ok nil) @topo))
           resolved (delay (gateway/resolve-gateway backend (get-in llm/backends [backend :gateway])
                                                    (llm/backend-credential-env backend) env-config process-env))]
-      (or (some #(let [r @%] (when-not (result/ok? r) r)) [named matched store caps topo resolved])
+      (or (some #(let [r @%] (when-not (result/ok? r) r)) [store profiled caps named matched topo resolved])
           (let [token   (gateway/new-token)
                 sidecar (gateway/sidecar-name-for container-name)]
             (result/ok {:env-config (gateway-env-config (assoc env-config :agent-backend @agent)
