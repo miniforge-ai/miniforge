@@ -19,6 +19,7 @@
   "Going on from an earlier run's outcomes file, through `runner/run-pack`
    on packs that read and write local files."
   (:require
+   [ai.miniforge.etl.messages :as msg]
    [ai.miniforge.etl.runner :as runner]
    [ai.miniforge.schema.interface :as schema]
    [clojure.edn :as edn]
@@ -133,6 +134,17 @@
           _       (write-edn! file damaged)
           result  (run-pack! *dir* "archive.edn" {:outcomes/recover run-id})]
       (is (schema/failed? result))
+      (is (nil? (:pipeline-run result)))
+      (is (nil? (read-edn *dir* "archive.edn"))))))
+
+(deftest ^{:stratum 2} test-a-file-that-holds-another-run-is-refused
+  (testing "the file named for the run holds another run's outcomes → refused, or that run's deliveries would count"
+    (let [found  (run-id-of (run-pack! *dir* nil {}))
+          asked  (random-uuid)
+          file   (outcomes-file *dir* asked)
+          _      (io/copy (outcomes-file *dir* found) file)
+          result (run-pack! *dir* "archive.edn" {:outcomes/recover asked})]
+      (is (= (msg/t :run/recover-another-run {:path (str file) :run asked :found found}) (:error result)))
       (is (nil? (:pipeline-run result)))
       (is (nil? (read-edn *dir* "archive.edn"))))))
 

@@ -40,6 +40,7 @@
   :run/recover-id-invalid "etl run: --recover takes the id of a run, not {value}"
   :run/recover-not-found  "etl run: run {run} left no record outcomes at {path}"
   :run/recover-not-a-run  "etl run: {path} does not hold a run's record outcomes"
+  :run/recover-another-run "etl run: {path} holds the record outcomes of run {found}, not of run {run}"
   :run/recover-unreadable "etl run: {path} could not be read — {error}"
 
   ;; Result emission (--out)

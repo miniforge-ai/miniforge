@@ -299,4 +299,5 @@ records whose delivery is unknown.
 
 The command refuses to recover a run of another pipeline or of another
 `:pipeline/version`, and one without a file. It also refuses a file whose
-outcomes are damaged, and a pipeline that no longer declares a record id.
+outcomes are damaged, a file that holds the outcomes of another run than
+the one you name, and a pipeline that no longer declares a record id.

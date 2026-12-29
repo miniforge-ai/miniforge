@@ -87,13 +87,17 @@
            (dissoc result :success? :error))))
 
 (defn- ^{:stratum 0} read-run
-  "The run that `file` holds, or a failure when the file has none."
-  [^java.io.File file]
+  "The run `id` that `file` holds, or a failure when the file has no run or
+   another one's: that run's deliveries would be taken for those of `id`."
+  [^java.io.File file id]
   (try
-    (let [run (edn/read-string (slurp file))]
-      (if (uuid? (:pipeline-run/id run))
-        (schema/success :earlier run)
-        (schema/failure :earlier (msg/t :run/recover-not-a-run {:path (str file)}))))
+    (let [run    (edn/read-string (slurp file))
+          found  (:pipeline-run/id run)
+          params {:path (str file) :run id :found found}]
+      (cond
+        (= id found)  (schema/success :earlier run)
+        (uuid? found) (schema/failure :earlier (msg/t :run/recover-another-run params))
+        :else         (schema/failure :earlier (msg/t :run/recover-not-a-run params))))
     (catch Exception e
       (schema/failure :earlier (msg/t :run/recover-unreadable {:path (str file) :error (ex-message e)})))))
 
@@ -102,15 +106,15 @@
 (defn ^{:stratum 1} earlier-run
   "The run `run-id`, a UUID or its text, as the file its run of the
    pipeline at `pipeline-path` left tells it. Returns schema/success with
-   :earlier, or a failure when `run-id` is no UUID or there is no such
-   file."
+   :earlier, or a failure when `run-id` is no UUID, there is no such file,
+   or the file does not hold that run."
   [pipeline-path run-id]
   (let [id   (parse-uuid (str run-id))
         file (when id (outcomes-file pipeline-path id))]
     (cond
       (nil? id)            (schema/failure :earlier (msg/t :run/recover-id-invalid {:value run-id}))
       (not (.exists file)) (schema/failure :earlier (msg/t :run/recover-not-found {:run id :path (str file)}))
-      :else                (read-run file))))
+      :else                (read-run file id))))
 
 (defn ^{:stratum 1} keep-outcomes!
   "Write what became of each record of `result`'s run, admitted under

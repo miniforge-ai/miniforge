@@ -24,7 +24,8 @@ Seventh part of #2423. The runner can go on from an earlier run; this lets a per
 
 1. `etl.outcomes`:
    1. `earlier-run` finds the file from the run's id, which must be a UUID, so it cannot name a file elsewhere. A file
-      that is missing, unreadable or holds no run is refused.
+      that is missing, unreadable or holds no run is refused. So is one that holds another run than the one named:
+      that run's deliveries would be taken for this one's.
    2. The file now holds the request key the run was admitted under.
 2. `etl.runner` takes the id under `:outcomes/recover` in its context. It admits the pipeline under the earlier run's
    request key. The default key is the pipeline's path as typed, and another spelling would give the pipeline another
@@ -40,8 +41,8 @@ Seventh part of #2423. The runner can go on from an earlier run; this lets a per
    1. One sink takes the records and the second cannot be opened. After a recovery, the first file has each record
       once and the second has them all. The cursor moves only then.
    2. An earlier run with its own request key is found again.
-   3. Text that is no id and a run without a file are refused. So is a file that is cut short, holds no run or has
-      damaged outcomes. Nothing is published.
+   3. Text that is no id and a run without a file are refused. So is a file that is cut short, holds no run, holds
+      another run or has damaged outcomes. Nothing is published.
 2. `report-test`: the hint appears when a record can be sent again, and not when the only open delivery is unknown.
 3. `etl-run-test`: the CLI passes the option and returns the JVM command's exit status. It passes `false` and `nil` on
    as text.
