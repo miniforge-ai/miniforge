@@ -191,6 +191,9 @@ release and drain (#3348, #3376). Nothing in the acquire path called them. This 
        covers the interrupt path.
     4. The registry `:flags` vectors for network create, attach and remove (§8.2) are a separate PR after this
        stack.
+18. For the review of 174b7f452a: `oci-cli/gateway-sidecar`'s `carrying-record` marks its removal's throw as a
+    cleanup's (`mark-cleanup-throw!`). A staging or gate throw whose directory delete also throws, and a start throw
+    whose release throws, now name that throw under `:cleanup-throws`.
 
 ### Known limits
 
@@ -275,6 +278,8 @@ release and drain (#3348, #3376). Nothing in the acquire path called them. This 
    rethrown or suppressed (an IOException create with an AssertionError delete gives the AssertionError); a late
    release that throws while its log throws gives the release's throw with the log's suppressed; and a late release
    whose gateway and capsule both fail is logged once with both.
+   For the review of 174b7f452a: a staging throw and a gate throw, each with a directory delete that throws, carry
+   that delete's throw marked as a cleanup's.
 5. On this head, the 29 dag-executor namespaces this branch touches or relies on pass: 428 tests, 2515 assertions. The
    project tests that drive an OCI acquire against a fake runtime (`environment_deadline_integration_test`,
    `oci_output_integration_test`), `dir_trust_id_integration_test`, #3642's `acquisition_interrupt_integration_test`
@@ -319,6 +324,7 @@ release and drain (#3348, #3376). Nothing in the acquire path called them. This 
    ok late release with `:released? false` not logged; and a failed late acquire not logged.
    For the review of f41d88068e, three more are each caught: cleanup throws inferred from the tree again; the
    log run before the rethrow; and the capsule's flag dropped from the log.
+   For the review of 174b7f452a, one more is caught: `carrying-record` without the mark.
 6. A probe against this machine's rootful Podman 5.8.3 ran on an earlier version of this work, which carried #3330's
    gateway program and predates the task image build in the acquire. It used a local stub upstream and a visibly fake
    key, and removed everything it created:
@@ -340,7 +346,7 @@ No caller sets `:model-gateway/backend` until #3265's wiring, so no run changes 
 
 MINIFORGE_PR_BUDGET_OVERRIDE: the lines past 595 fix confirmed review findings in this PR and its gateway paths.
 
-The PR is at 1796 reportable lines. It was at 595 before Copilot's review of 4fd7381ce1, whose threads found faults
+The PR is at 1803 reportable lines. It was at 595 before Copilot's review of 4fd7381ce1, whose threads found faults
 in this PR's own acquire and release:
 
 1. The rollback removed the sidecar by its label (5068349562).
@@ -415,6 +421,9 @@ It was at 1642 before the fixes for Copilot's review of 5537788cee, which found 
 It was at 1763 before the fixes for Copilot's review of f41d88068e, which found four more in this PR's code
 (5085364136, 5085364249, 5085364305 and 5085364359). Change 17 fixes them, and Testing Plan 4 and 5 cover them.
 A fifth (5085364209) is the §8.2 registry vectors, a separate PR.
+
+It was at 1796 before the fix for Copilot's review of 174b7f452a, which found one more in this PR's code
+(5086347728). Change 18 fixes it, and Testing Plan 4 and 5 cover it.
 
 ## Related Issues/PRs
 
