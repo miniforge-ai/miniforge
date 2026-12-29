@@ -118,6 +118,14 @@
   [ms]
   (+ (System/currentTimeMillis) ms))
 
+(defn- ^{:stratum 0} stepped-clock
+  "A clock that reads each of TIMES in turn, then the last one again."
+  [times]
+  (let [left (atom times)]
+    #(let [[t & more] @left]
+       (when more (reset! left more))
+       t)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} start-with
@@ -317,6 +325,30 @@
             (is (= :git-helper/image-unmarked (get-in r [:error :code])) (pr-str label))
             (is (str/includes? (get-in r [:error :message]) (images/image :git-helper)) (pr-str label))
             (is (= [] @calls) (pr-str label))))))))
+
+(deftest ^{:stratum 1} test-the-helpers-start-and-git-check-are-bounded-by-the-time-left
+  (testing "given 20 s left once the network exists and 15 s once the container runs → the run's timeout is 20 s
+            and the git check's 15 s, under their settings' 120 s and 30 s"
+    (let [seen (atom {})]
+      (with-redefs [network/create-network!   (fn [_ net _ _] (result/ok {:network net}))
+                    git-helper/now-ms         (stepped-clock [clock-ms (+ clock-ms 5000)])
+                    oci-run/run-runtime-timed (fn [timeout-ms & _] (swap! seen assoc :run timeout-ms) {:exit 0 :out "" :err ""})
+                    oci-ctr/exec-in-container (fn [_ _ _ opts _] (swap! seen assoc :exec (:timeout-ms opts))
+                                                (version-result "git version 2.56.1\n" 0))]
+        (is (result/ok? (git-helper/start! descriptor helper-settings/default-settings helper digest (+ clock-ms 20000))))
+        (is (= {:run 20000 :exec 15000} @seen)))))
+  (testing "given the deadline passing while the container starts → :timeout naming the helper, no git check, and
+            the helper removed once"
+    (let [calls (atom [])]
+      (with-redefs [network/create-network!   (fn [_ net _ _] (result/ok {:network net}))
+                    git-helper/now-ms         (stepped-clock [clock-ms (+ clock-ms 20000)])
+                    oci-run/run-runtime-timed (fn [& _] {:exit 0 :out "" :err ""})
+                    oci-ctr/exec-in-container (fn [& _] (swap! calls conj :exec) (version-result "git version 2.56.1\n" 0))
+                    git-helper/remove!        (fn [_ _] (swap! calls conj :remove) (result/ok {:released? true}))]
+        (let [r (git-helper/start! descriptor helper-settings/default-settings helper digest (+ clock-ms 20000))]
+          (is (= :timeout (get-in r [:error :code])))
+          (is (str/includes? (get-in r [:error :message]) "c1-git"))
+          (is (= [:remove] @calls)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

@@ -64,6 +64,7 @@
   :oci/git-helper-settings-invalid "The git helper's settings are not valid at {key}"
   :oci/git-helper-settings-not-map "The git helper's settings must be a map, not a {type}"
   :oci/git-helper-deadline-passed "The capsule's deadline passed before git helper {name} started, so it was not started"
+  :oci/git-helper-deadline-passed-at-check "The capsule's deadline passed while git helper {name} started, before its git was checked, so it was removed"
   :oci/git-helper-shared-uid "The git helper's uid {uid} is the capsule's, and the helper needs a user of its own"
   :oci/git-helper-image-not-local "The git helper image {image} has no local digest"
   :oci/git-helper-image-unmarked "The local image {image} does not carry the label ai.miniforge.sidecar={label} that the git helper's Dockerfile sets; remove that image so the next launch builds it"

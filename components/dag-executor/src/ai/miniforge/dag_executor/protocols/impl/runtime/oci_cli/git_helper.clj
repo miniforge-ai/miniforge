@@ -106,6 +106,12 @@
                   (:anomaly/message decision)
                   {:security/findings (:security/findings decision)}))))
 
+(defn ^{:stratum 0} capped
+  "TIMEOUT-MS, or LEFT, the time left before the capsule's deadline, when
+   that is less. LEFT nil (no deadline) leaves TIMEOUT-MS."
+  [timeout-ms left]
+  (cond-> timeout-ms left (min left)))
+
 (defn- ^{:stratum 0} now-ms
   "The epoch millisecond now. A function so a test can stand one in."
   []
@@ -227,8 +233,12 @@
    the epoch millisecond the capsule must end by (nil for none): with none
    left the start is a :timeout failure. Else it gates the plan whose
    keep-alive stops the helper by then (`gate-refusal`), starts the
-   container from that plan (`run-argv`) and checks its git
-   (`version-refusal`). Ok data: HELPER. Unless all of these pass
+   container from that plan (`run-argv`) within :start-timeout-ms or the
+   time left, whichever is less (`capped`), reads the time left again,
+   and checks its git (`version-refusal`) within :version-timeout-ms or
+   that time left; with none left then, a :timeout failure. The
+   keep-alive is relative, as the capsule's is, so the helper can outlive
+   the deadline by the time its start took. Ok data: HELPER. Unless all of these pass
    with no interrupt pending, what was made is removed (`remove!`), once
    and out of reach of an interrupt, and then a failure is returned, a
    throw rethrown, and a pending interrupt (a runtime command answers one
@@ -252,8 +262,10 @@
                         refusal (when (and (result/ok? created) (not passed?))
                                   (gate-refusal descriptor digest (launch/keep-alive-command left)))
                         run     (when (and (result/ok? created) (not passed?) (nil? refusal))
-                                  (apply process/run-runtime-timed (:start-timeout-ms settings) descriptor
-                                         (run-argv kind settings helper digest left)))]
+                                  (apply process/run-runtime-timed (capped (:start-timeout-ms settings) left) descriptor
+                                         (run-argv kind settings helper digest left)))
+                        ;; The time left once the container runs, which bounds its git check.
+                        after   (when (some-> run :exit zero?) (some-> deadline-ms (- (now-ms))))]
                     {:value (cond
                               (result/err? created) created
                               passed?
@@ -264,10 +276,14 @@
                               (result/err :git-helper/start-failed
                                           (messages/t :oci/git-helper-start-failed
                                                       {:name (:container helper) :err (str/trim (str (:err run)))}))
+                              (and after (not (pos? after)))
+                              (result/err :timeout (messages/t :oci/git-helper-deadline-passed-at-check
+                                                               {:name (:container helper)})
+                                          {:deadline-ms deadline-ms})
                               :else
                               (or (version-refusal
                                    (container/exec-in-container descriptor (:container helper) ["git" "--version"]
-                                                                {:timeout-ms (:version-timeout-ms settings)}
+                                                                {:timeout-ms (capped (:version-timeout-ms settings) after)}
                                                                 (System/nanoTime)))
                                   (result/ok helper)))})
                   (catch Object _ {:thrown (:throwable &throw-context)}))
