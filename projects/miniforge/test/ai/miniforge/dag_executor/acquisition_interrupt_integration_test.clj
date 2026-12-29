@@ -89,6 +89,45 @@
         (when (= :interrupted (first outcome)) (deref abandoned body-start-wait-ms nil))
         {:got outcome :abandoned @given :cancelled? (pos? @cancels)}))))
 
+(defn- ^{:stratum 1} held-after-finishing
+  "Run `with-acquisition-timeout` with TIMEOUT-MS on a thread of its own,
+   with a body that returns RESULT and a future that is held from
+   completing once the body has returned and its result is recorded. Once
+   it is held, (act caller) runs. Returns {:got [:returned value] or
+   [:thrown throwable flag-set?], [:no-result] when the caller has not
+   ended within `body-start-wait-ms`, and :abandoned, every value
+   abandon! was given}. The future is released after, and is held three
+   times that long at most, so a caller that waits for it does not end in
+   time."
+  [timeout-ms result abandon! act]
+  (let [held    (promise)
+        release (promise)
+        got     (promise)
+        given   (atom [])
+        calls   (atom 0)
+        start   future-call
+        caller  (Thread. (fn []
+                           (try+ (deliver got [:returned (oci-acq/with-acquisition-timeout
+                                                           timeout-ms (constantly result)
+                                                           #(do (swap! given conj %) (abandon! %)))])
+                                 (catch Object _
+                                   (deliver got [:thrown (:throwable &throw-context)
+                                                 (.isInterrupted (Thread/currentThread))])))))]
+    ;; Only the first future, the body's, is held; `without-interrupt`'s run free.
+    (with-redefs [future-call (fn [f]
+                                (if (= 1 (swap! calls inc))
+                                  (start (fn [] (let [v (f)]
+                                                  (deliver held true)
+                                                  (deref release (* 3 body-start-wait-ms) nil)
+                                                  v)))
+                                  (start f)))]
+      (.start caller)
+      (deref held body-start-wait-ms nil)
+      (act caller)
+      (let [outcome (deref got body-start-wait-ms [:no-result])]
+        (deliver release true)
+        {:got outcome :abandoned @given}))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-an-interrupted-caller-cancels-the-body-and-hands-its-result-to-abandon
@@ -135,6 +174,21 @@
                 :interrupted (and (true? (second got)) (= [late] abandoned))
                 false)
               (pr-str run)))))))
+
+(deftest ^{:stratum 2} test-a-body-that-has-finished-is-not-waited-for-again
+  (let [done {:ok? true :data {:environment-id "done"}}]
+    (testing "given the deadline passing after the body has finished but before its future completes → the
+              caller gets the body's result at once, and abandon! is not called"
+      (is (= {:got [:returned done] :abandoned []}
+             (held-after-finishing 20 done (constantly nil) (constantly nil)))))
+    (testing "given the caller interrupted after the body has finished but before its future completes →
+              InterruptedException with the flag set, and the result handed to abandon! at once"
+      (let [{[kind thrown flag] :got abandoned :abandoned}
+            (held-after-finishing 60000 done (constantly nil) #(.interrupt ^Thread %))]
+        (is (= :thrown kind))
+        (is (instance? InterruptedException thrown))
+        (is (true? flag))
+        (is (= [done] abandoned))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
