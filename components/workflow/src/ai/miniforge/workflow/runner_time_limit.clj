@@ -34,29 +34,47 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} longest-limit-seconds
+  "The longest limit, in seconds, of a run started at NOW-MS: one whose
+   deadline in epoch milliseconds still fits in a long."
+  [now-ms]
+  (quot (- Long/MAX_VALUE now-ms) ms-per-second))
+
 (defn ^{:stratum 1} with-run-time-limit
   "OPTS with :run-time-limit {:time-limit-ms limit :deadline-ms deadline}
    for a run started at NOW-MS. A governed run's own deadline is NOW-MS
-   plus WORKFLOW's [:workflow/config :max-total-time-seconds], else the
-   runner default (`defaults/governed-time-limit-seconds`). A
+   plus OPTS' :max-time-seconds (`mf run --max-time`), else WORKFLOW's
+   [:workflow/config :max-total-time-seconds], else the runner default,
+   6 hours (`defaults/governed-time-limit-seconds`). A
    :run-time-limit already in OPTS, a parent run's or the one the CLI set
    before it acquired the capsule, is kept when its deadline is earlier,
-   so a run never outlives the run that started it. The limit is the time
-   from NOW-MS to the deadline; it is 0 or less for a run started after
-   its parent's deadline. OPTS with neither are returned unchanged: a
+   so a run never outlives the run that started it. The limit, which the
+   timeout message reports, is the time from the run's start to the
+   deadline. The start is NOW-MS, or the :run-started-ms an earlier call
+   for the same run put in OPTS, such as the CLI's before the capsule's
+   setup. A run that another run started has its own opts, so its start
+   is its own, and its limit is 0 or less when it starts after its
+   parent's deadline. OPTS with neither are returned unchanged: a
    local run has no limit of its own. A capsule is given the deadline
    (`runner-outcome/capsule-deadline-ms`), and its executor the time left
    when it launches."
   [workflow opts now-ms]
   (let [own       (when (= :governed (get opts :execution-mode))
-                    (+ now-ms (* ms-per-second
-                                 (get-in workflow [:workflow/config :max-total-time-seconds]
-                                         (defaults/governed-time-limit-seconds)))))
+                    (let [limit-ms (* ms-per-second
+                                      (get opts :max-time-seconds
+                                           (get-in workflow [:workflow/config :max-total-time-seconds]
+                                                   (defaults/governed-time-limit-seconds))))]
+                      ;; The longest --max-time, checked a moment earlier
+                      ;; (`longest-limit-seconds`), ends at the latest deadline a long holds.
+                      (+ now-ms (min limit-ms (- Long/MAX_VALUE now-ms)))))
         deadlines (keep identity [own (get-in opts [:run-time-limit :deadline-ms])])]
     (if (seq deadlines)
-      (let [deadline (apply min deadlines)]
-        (assoc opts :run-time-limit {:time-limit-ms (- deadline now-ms)
-                                     :deadline-ms   deadline}))
+      (let [deadline (apply min deadlines)
+            started  (get opts :run-started-ms now-ms)]
+        (assoc opts
+               :run-started-ms started
+               :run-time-limit {:time-limit-ms (- deadline started)
+                                :deadline-ms   deadline}))
       opts)))
 
 (defn ^{:stratum 1} deadline-passed?

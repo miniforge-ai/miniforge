@@ -42,6 +42,11 @@
 ;;                                  and :min-version, the least version. A
 ;;                                  version with a prerelease or build
 ;;                                  suffix is never qualified
+;;                   :no-host-proxy-env, :no-runtime-tmpfs  `run` flags
+;;                                  that stop the runtime adding its own
+;;                                  proxy env and writable tmpfs mounts
+;;                   :private-tmpfs-options  The options of an owner-only
+;;                                  tmpfs for a secret
 {:docker  {:executable   "docker"
            :supported?   true
            :capabilities #{:oci-images
@@ -103,6 +108,15 @@
                           :no-pull                 "--pull=never"
                           :isolated-network-create ["--opt" "isolate=strict"]
                           :network-bridge-name     ["--interface-name"]
+                          ;; The gateway sidecar (N11-delta-2 §5.8.4): no
+                          ;; proxy env from Podman's own environment, none of
+                          ;; the writable /tmp, /var/tmp and /dev/shm that
+                          ;; --read-only otherwise adds, and an owner-only
+                          ;; 1 MiB tmpfs for the secret (U: owned by the
+                          ;; container user). Measured on Podman 5.8.3.
+                          :no-host-proxy-env       ["--http-proxy=false"]
+                          :no-runtime-tmpfs        ["--read-only-tmpfs=false"]
+                          :private-tmpfs-options   "mode=0700,U,noexec,nosuid,nodev,size=1m"
                           ;; Measured (Test Obligation 31) on one setup: the
                           ;; podman machine, rootful Podman 5.8.3, netavark
                           ;; 1.17.2 with its nftables driver, Fedora CoreOS
