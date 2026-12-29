@@ -41,8 +41,12 @@ pack's run until now.
       ended. A process that dies anywhere before that leaves a run that can be resumed.
    5. A result with `:journal/anomaly`, which the runner gives when the store could not follow the run, leaves no
       outcomes, no cursors and no end. The run may be another process's by then.
-   6. The result has `:run/unfinished? true` when the run is not over, and `:run/resumed-stages`, the number of
-      stages that had ended before, when it was resumed.
+   6. The result has `:run/unfinished? true` when the run is not over and the next plain run would wait for it,
+      and `:run/resumed-stages`, the number of stages that had ended before, when it was resumed. A result
+      without a run gets the mark too, when some stage of the run had started: a resumed run whose watermark or
+      earlier run cannot be read, or a backend that gave no result. `runs/end!` reads that from the owned run's
+      state, by the store's own test for an unfinished run. A run that started no stage gets no mark, since the
+      next plain run replaces it.
    7. `as-owned` reads the pipeline's watermark once the run is owned. `run-pack` read it before ownership, so
       another run could save a newer watermark and end in between, and this run would then read again what that
       run had delivered.
@@ -99,7 +103,7 @@ pack's run until now.
 ## Testing Plan
 
 1. `durable-run-integration-test`, new, ten tests. Each runs the three-stage pack of `recover-fixtures` more
-   than once through `runner/run-pack`, on local files in a directory of its own. They took 334 to 1564 ms, so
+   than once through `runner/run-pack`, on local files in a directory of its own. They took 255 to 970 ms, so
    they are in `projects/data-foundry/test`. A process that dies is one that throws an `Error` where it would
    write the cursors, once every stage has ended.
    1. A run whose process died is refused with the run's id and runs no stage. Resumed, it ends, leaves its
@@ -123,8 +127,10 @@ pack's run until now.
 2. Two existing tests gain an assertion: outcomes that cannot be written, and a watermark that cannot be written,
    mark the result as not over. In `runs-integration-test`, the test of `:resume` without an unfinished run now
    expects the refusal, for a plan that has no run and for one whose run has ended. A new test there resumes a
-   run whose process died before any stage.
-3. On the JVM, 122 tests and 920 assertions in 32 namespaces pass, each test run twice: every test namespace of
+   run whose process died before any stage. Another ends a result without a run: for a run that started no
+   stage it gets no mark and the next run begins; for one with a started stage it is marked and the store
+   refuses the next run. The test of a resumed recovery whose earlier run is gone now expects the mark.
+3. On the JVM, 123 tests and 922 assertions in 32 namespaces pass, each test run twice: every test namespace of
    the etl base and of `projects/data-foundry/test/ai/miniforge/etl`, the qualification gates among them. Those
    gates end a run as partial and recover from it, so that status passes through `runs/end!` too. This PR
    changes no test of the base; the base's tests of the changed namespaces take 1 ms at most.
@@ -133,7 +139,8 @@ pack's run until now.
    `own!` refuses a resume that names another one. A control change of one docstring word fails none. For the
    changes of items 1.7 and 7, I broke the code in 12 more places and ran four namespaces on each: all 12 fail
    a test. I reshaped `own!` after that run; five breaks of the new shape, run on two namespaces, each fail a
-   test. A control change fails none in any run.
+   test. For the mark of item 1.6, three more breaks, run on two namespaces, each fail a test. A control change
+   fails none in any run.
 5. The changed comment forms of `execution` and `runner` were evaluated on the JVM. Each returns a failure and
    leaves no directory.
 6. Not tested here: two processes at once. #3707 tests the refusal of a second owner at the store, and the gate
