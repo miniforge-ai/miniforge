@@ -25,6 +25,16 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(defn ^{:stratum 0} resume-records
+  "The records of earlier attempts' tasks a resumed DAG uses: CONTEXT's
+   :pre-completed-branches of the tasks in its :pre-completed-ids. A task
+   the resume runs again, as after a rewind to the plan, has none, so its
+   new run decides its branch. Every reader of a resume's records reads
+   them here: the registry's seeding, the missing-record check and the
+   pause's record."
+  [context]
+  (select-keys (get context :pre-completed-branches {}) (get context :pre-completed-ids #{})))
+
 (defn ^{:stratum 0} checkpoint-branches
   "The completed tasks' registry entries the paused DAG result in
    WORKFLOW-ID's checkpoint holds (`dag-execution-paused`), by task id, or

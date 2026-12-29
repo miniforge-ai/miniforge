@@ -44,6 +44,9 @@ at all fails its dependent with a message to rerun the workflow from the start.
       which holds the entries too, so ids and entries come from one record. A run stopped by its time limit or a
       crash leaves no completed ids there, so a spec resume runs every task again and refuses none. `mf resume` takes
       both ids and entries from the run's events as well, under the paused result's.
+   5. A resume uses only the records of the tasks it keeps completed (`dag-resume-branches/resume-records`), so a task
+      it runs again, as after `mf resume --from-phase plan`, decides its branch in its new run. The registry's
+      seeding, the missing-record check and a pause's record all read the records through it.
 3. A missing record: `task-sub-opts` fails a task whose dependency finished in an earlier attempt and has no record
    and no registry entry. The anomaly is `:anomalies/dag-multi-parent-branch-unresolvable`, reason `:not-recorded`,
    with the catalog message `:dag.merge/parent-not-recorded`: "Parent task {parent} finished in an earlier attempt,
@@ -71,6 +74,8 @@ at all fails its dependent with a message to rerun the workflow from the start.
    8. Through each run kind's real builder (`execution-dag/dag-context` over `create-context`, and
       `execute-dag-for-plan` with the run's flat options), a resumed governed run's records reach its tasks: a child
       of a recorded parent gets its branch, and a child of a parent with no record fails as not recorded.
+   9. A resume rewound to the plan, through each run kind's real builder: the tasks run again with no branch, and their
+      dependent gets the base a fresh run gives it, local and governed.
 2. `workflow-resume.core-test`: entries from completed-task events only, `{}` for one with no branch, and from a
    paused checkpoint's result in `reconstruct-context`; the interface export.
 3. Project row `dag-task-completed-branches-integration-test`: task results built by
@@ -78,14 +83,15 @@ at all fails its dependent with a message to rerun the workflow from the start.
    back with `read-workflow-events-by-id`, give each task's branch, PR branch and commit, and `{}` for a task with no
    branch. Best warm run of three: 29 ms; it writes files, so it is under `projects/miniforge/test`.
 4. `resume-test` (`mf resume`) and the new `resume-from-spec-test` (spec resume): the rerun's options carry the entries.
-5. Twenty-four mutants, installed in memory, each killed by one of those rows: no missing-record check, the check on
+5. Twenty-five mutants, installed in memory, each killed by one of those rows: no missing-record check, the check on
    every dependency, the record ignored, a `{}` record registered, the pause without entries, with only the
    registry's or only the batch's, without `{}` for a task with no branch, or with `{}` for an earlier task with no
-   record, the checkpoint read dropped or reading another key, the interface on the old function, each DAG context
-   and CLI path dropping the entries or the earlier task ids, the anomaly's reason, the event filter, `{}` dropped from
-   the events, the PR branch, and `reconstruct-context` ignoring the checkpoint. With each restored, the 151 tests of
-   those namespaces and the rate-limit, resilience, configurable-DAG, governed-parents, task-execution, orchestrator and
-   runner-context tests pass: 629 assertions. Each new component row runs in under 2 ms.
+   record, the records a resume uses not limited to its completed tasks, the checkpoint read dropped or reading another
+   key, the interface on the old function, each DAG context and CLI path dropping the entries or the earlier task ids,
+   the anomaly's reason, the event filter, `{}` dropped from the events, the PR branch, and `reconstruct-context`
+   ignoring the checkpoint. With each restored, the 152 tests of those namespaces and the rate-limit, resilience,
+   configurable-DAG, governed-parents, task-execution, orchestrator and runner-context tests pass: 637 assertions.
+   Each new component row runs in under 10 ms.
 6. The workflow component and project test namespaces fail on the same tests as on main, and on no others.
 
 ## Size

@@ -27,6 +27,7 @@
    [ai.miniforge.workflow.dag-finalize :as dag-finalize]
    [ai.miniforge.workflow.dag-plan :as dag-plan]
    [ai.miniforge.workflow.dag-resilience :as resilience]
+   [ai.miniforge.workflow.dag-resume-branches :as resume-branches]
    [ai.miniforge.workflow.runner-time-limit :as time-limit]
    [ai.miniforge.workflow.stop-signal :as stop-signal]))
 
@@ -47,12 +48,12 @@
   "The record a pause keeps of each task in NEW-COMPLETED, by id: its
    branch-registry entry from ENTRIES; `{}`, for a task this attempt
    finished with no branch; or, for one an earlier attempt finished
-   (CONTEXT's :pre-completed-ids), its record in CONTEXT's
-   :pre-completed-branches, and none when that holds none, so a resume
+   (CONTEXT's :pre-completed-ids), the record the resume used
+   (`resume-branches/resume-records`), and none when it had none, so a resume
    still tells it from a task recorded with no branch."
   [context entries new-completed]
   (let [earlier (get context :pre-completed-ids #{})
-        prior   (get context :pre-completed-branches {})]
+        prior   (resume-branches/resume-records context)]
     (into {}
           (keep (fn [id]
                   (cond

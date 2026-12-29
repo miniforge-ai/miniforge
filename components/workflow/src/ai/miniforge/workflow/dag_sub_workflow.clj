@@ -38,6 +38,7 @@
    [ai.miniforge.workflow.dag-merge-capsule-anomaly :as capsule-anomaly]
    [ai.miniforge.workflow.dag-merge-git :as merge-git]
    [ai.miniforge.workflow.dag-plan :as dag-plan]
+   [ai.miniforge.workflow.dag-resume-branches :as resume-branches]
    [ai.miniforge.workflow.stop-signal :as stop-signal]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -75,13 +76,13 @@
 (defn- ^{:stratum 0} unrecorded-parent
   "`parent-not-recorded-anomaly` for the first of task-def's deps that
    finished in an earlier attempt (CONTEXT's :pre-completed-ids) with no
-   record in CONTEXT's :pre-completed-branches and no entry in the run's
+   record the resume uses (`resume-branches/resume-records`) and no entry in the run's
    branch registry, or nil. A dep recorded with no branch (`{}`) is
    handled as a fresh run handles a parent with no branch."
   [context task-def]
   (let [registry (or (some-> (get context :dag/branch-registry) deref) (dag/create-branch-registry))
         earlier (get context :pre-completed-ids #{})
-        recorded (get context :pre-completed-branches {})]
+        recorded (resume-branches/resume-records context)]
     (when-let [dep (some #(when (and (contains? earlier %)
                                      (not (contains? recorded %))
                                      (nil? (dag/lookup-branch registry %)))

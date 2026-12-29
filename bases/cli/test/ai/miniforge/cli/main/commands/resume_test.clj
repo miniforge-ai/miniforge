@@ -491,9 +491,11 @@
                                        :phase-results {:plan {} :implement {}}
                                        :machine-snapshot {:execution/mode :local}
                                        :completed-dag-tasks #{:task-a}
-                                       :completed-dag-artifacts [{:artifact/id "a"}]}
+                                       :completed-dag-artifacts [{:artifact/id "a"}]
+                                       :completed-dag-branches {:task-a {:branch "task/a"}}}
                                       {:from-phase :plan})]
-      (is (= #{} (:pre-completed-dag-tasks opts)))
+      (is (= #{} (:pre-completed-dag-tasks opts))
+          "no task stays completed, so the DAG uses none of the records it is passed")
       (is (= [] (:pre-completed-artifacts opts)))))
   (testing "a rewind restores only a workspace checkpoint from a phase before it"
     (let [plan-checkpoint {:branch "after-plan" :commit-sha "p" :phase :plan}

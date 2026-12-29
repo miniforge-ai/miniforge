@@ -29,6 +29,7 @@
    [ai.miniforge.workflow.dag-plan :as dag-plan]
    [ai.miniforge.workflow.dag-rate-limit :as dag-rate-limit]
    [ai.miniforge.workflow.dag-resilience :as resilience]
+   [ai.miniforge.workflow.dag-resume-branches :as resume-branches]
    [ai.miniforge.workflow.messages :as messages]
    [ai.miniforge.workflow.runner-defaults :as runner-defaults]
    [ai.miniforge.workflow.runner-time-limit :as time-limit]
@@ -282,7 +283,7 @@
                                          (cond-> registry
                                            (:branch entry) (dag/register-branch id entry)))
                                        (dag/create-branch-registry)
-                                       (get context :pre-completed-branches {})))
+                                       (resume-branches/resume-records context)))
         ;; Installed on context under one key so every task's sub-workflow
         ;; shares it (`task-sub-opts`) and honors pause/cancel at its own
         ;; phase boundaries.

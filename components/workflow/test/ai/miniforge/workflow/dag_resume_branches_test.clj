@@ -184,6 +184,21 @@
         (is (= "task/env-b" (get-in opts [:d :branch])) (name kind))
         (is (= :not-recorded (get-in opts [:c :dag/merge-anomaly :merge/reason])) (name kind))))))
 
+(deftest ^{:stratum 2} test-a-rewound-resume-uses-no-record-of-a-task-it-runs-again
+  (doseq [[mode deps] [[:local [:a]] [:governed [:a :b]]]
+          :let [opts  {:execution-mode mode :branch "main" :repo-path "."}
+                fresh (built-dag-contexts opts)]
+          [kind dag-context] (built-dag-contexts (assoc opts :pre-completed-dag-tasks #{}
+                                                        :pre-completed-dag-branches recorded))]
+    (testing (str "given a " (name mode) " " (name kind) " resume rewound to the plan, so no task
+                  stays completed, with the earlier attempt's records → :a and :b run again and
+                  finish with no branch, and :c gets the base a fresh run gives it")
+      (let [tasks   [(task :a []) (task :b []) (task :c deps)]
+            base    #(select-keys (:c %) [:branch :workspace/merge-parents :dag/merge-anomaly])
+            resumed (task-opts-in dag-context tasks)]
+        (is (= (base (task-opts-in (get fresh kind) tasks)) (base resumed)) (name kind))
+        (is (nil? (dag/lookup-branch (get-in resumed [:c ::registry]) :a)) (name kind))))))
+
 (deftest ^{:stratum 2} test-every-dag-context-carries-the-restored-branches
   (testing "given a resumed run's opts with entries → the run's DAG context
             and a configurable workflow's both hold them"
