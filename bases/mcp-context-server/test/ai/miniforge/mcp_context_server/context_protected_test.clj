@@ -20,7 +20,7 @@
    the tool policy protects, by any name that reaches them, and still write
    the files beside them."
   (:require [ai.miniforge.mcp-context-server.context-cache :as cache]
-            [ai.miniforge.mcp-context-server.context-cache.protected :as protected]
+            [ai.miniforge.mcp-context-server.context-cache.git-dirs :as git-dirs]
             [ai.miniforge.mcp-context-server.context-protected-fixtures
              :refer [content context-write file git! link! no-attributes refused? serve! with-repository]]
             [clojure.java.io :as io]
@@ -151,7 +151,7 @@
     (shell/sh "mkfifo" (str (file "stuck" ".git" "fifo")))
     (git! (file "stuck") "config" "include.path" "fifo")
     (serve! (file "stuck"))
-    (with-redefs-fn {#'protected/git-deadline-ms 300}
+    (with-redefs-fn {#'git-dirs/git-deadline-ms 300}
       #(is (refused? (context-write "src/a.clj")))))
   (testing "given a .git that is a link to nothing → every write is refused"
     (.mkdirs (file "dangling"))
