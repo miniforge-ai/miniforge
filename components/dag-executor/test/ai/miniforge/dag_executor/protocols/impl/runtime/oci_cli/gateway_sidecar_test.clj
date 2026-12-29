@@ -270,32 +270,76 @@
         (is (every? #(= "rwx------" (second %)) @calls) "no path's mode is set after the directory opens")
         (finally (some-> dir session-files/delete-tree!))))))
 
-(deftest ^{:stratum 1} test-a-program-directory-others-could-change-is-refused-before-any-file
-  (let [root (Files/createTempDirectory "gateway-root-" (make-array FileAttribute 0))
+(deftest ^{:stratum 1} test-a-temp-root-others-could-change-is-refused-before-any-directory
+  (let [root  (Files/createTempDirectory "gateway-root-" (make-array FileAttribute 0))
         stage #(with-redefs [sidecar/temp-root (constantly (str root))]
                  (sidecar/stage-program! program-files {} attempt))]
     (try
       (Files/setAttribute root "unix:mode" (int 0777) dir-trust/no-follow)
-      (testing "given a temp root writable by all without the sticky bit → refused, naming it, and nothing is left in it"
+      (testing "given a temp root writable by all without the sticky bit → refused, naming it, and nothing is made in it"
         (let [r (stage)]
           (is (= :egress/gateway-program-dir-unsafe (get-in r [:error :code])))
           (is (str/includes? (get-in r [:error :message])
-                             (str (.toRealPath root (make-array LinkOption 0)) ", at or above")))
+                             (str (.toRealPath root (make-array LinkOption 0)) ", the model gateway's temp root")))
           (is (str/includes? (get-in r [:error :message]) "mode 777"))
           (is (empty? (.list (.toFile root))))))
-      (testing "given a file system with no owner and mode to check → refused, and nothing is left"
+      (testing "given a file system with no owner and mode to check → refused, and nothing is made"
         (let [r (with-redefs [dir-trust/unix-view? (constantly false)] (stage))]
           (is (= :egress/gateway-program-dir-unsafe (get-in r [:error :code])))
           (is (str/includes? (get-in r [:error :message]) "gives no POSIX owner and mode"))
           (is (empty? (.list (.toFile root))))))
+      (testing "given no process uid to read → refused, naming the id program, and nothing is made"
+        (let [r (with-redefs [dir-trust/process-uid (constantly nil)] (stage))]
+          (is (= :egress/gateway-program-dir-unsafe (get-in r [:error :code])))
+          (is (str/includes? (get-in r [:error :message]) (str "could not be read from " dir-trust/id-program " -u")))
+          (is (empty? (.list (.toFile root))))))
       (finally (Files/deleteIfExists root)))))
+
+(deftest ^{:stratum 1} test-the-program-directory-is-made-in-the-temp-roots-real-path
+  (let [base (Files/createTempDirectory "gateway-base-" (make-array FileAttribute 0))
+        root (Files/createTempDirectory base "gateway-root-" (make-array FileAttribute 0))
+        link (Files/createSymbolicLink (.resolve base "link") root (make-array FileAttribute 0))]
+    (try
+      (let [r (with-redefs [sidecar/temp-root (constantly (str link))]
+                (sidecar/stage-program! program-files {} attempt))]
+        (testing "given a temp root reached through a link → the directory is made in the root's real path"
+          (is (result/ok? r))
+          (is (= (str (.toRealPath root (make-array LinkOption 0)))
+                 (.getParent (io/file (get-in r [:data :dir])))))))
+      (finally (session-files/delete-tree! (str base))))))
+
+(deftest ^{:stratum 1} test-a-program-directory-that-is-not-this-users-directory-is-refused-and-nothing-is-written-through-it
+  (let [root   (Files/createTempDirectory "gateway-root-" (make-array FileAttribute 0))
+        target (Files/createTempDirectory root "gateway-target-" (make-array FileAttribute 0))
+        kept   (io/file (.toFile target) "kept")
+        check  dir-trust/check-made-dir]
+    (try
+      (spit kept "FAKE kept")
+      (session-files/set-mode! (.toPath kept) "rw-------")
+      (let [r (with-redefs [sidecar/temp-root        (constantly (str root))
+                            dir-trust/check-made-dir (fn [made own]
+                                                       (Files/delete made)
+                                                       (Files/createSymbolicLink made target (make-array FileAttribute 0))
+                                                       (check made own))]
+                (sidecar/stage-program! program-files {} attempt))]
+        (testing "given the program directory's name holding a link to a directory of this user → refused, naming it"
+          (is (= :egress/gateway-program-dir-unsafe (get-in r [:error :code])))
+          (is (str/includes? (get-in r [:error :message]) "is not a directory that this process's user owns")))
+        (testing "given the same → nothing in the link's target is written or has its mode changed, and the link is removed"
+          (is (= ["kept"] (vec (.list (.toFile target)))))
+          (is (= "FAKE kept" (slurp kept)))
+          (is (= "rw-------" (mode kept)))
+          (is (= "rwx------" (mode (str target))))
+          (is (= [(str (.getFileName target))] (vec (.list (.toFile root)))))))
+      (finally (session-files/delete-tree! (str root))))))
 
 (deftest ^{:stratum 1} test-a-refused-program-directory-that-cannot-be-deleted-keeps-the-refusal
   (let [root   (Files/createTempDirectory "gateway-root-" (make-array FileAttribute 0))
         delete session-files/delete-tree!]
     (try
       (let [r   (with-redefs [sidecar/temp-root          (constantly (str root))
-                              dir-trust/unix-view?       (constantly false)
+                              dir-trust/check-made-dir   (constantly {:status :not-own-dir
+                                                                      :row    {:path "FAKE" :uid 4242 :mode 040755 :dir? true}})
                               session-files/delete-tree! (fn [_] (throw (java.io.IOException. "FAKE cannot delete")))]
                   (sidecar/stage-program! program-files {} attempt))
             dir (get-in r [:error :data :release-record :program-dir])]

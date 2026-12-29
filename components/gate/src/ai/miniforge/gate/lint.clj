@@ -21,7 +21,8 @@
    touches, and denies with their output. Miniforge names no linter of its
    own. Hook-free task commits skip the repo's pre-commit lint, so this
    gate runs it in implement. The check lives in `lint.check`; a git read
-   it makes that ends without exiting denies (`git-change/failing-closed`)."
+   it makes that ends without exiting, cannot start or fails denies
+   (`git-change/failing-closed`)."
   (:require
    [ai.miniforge.gate.git-change :as git-change]
    [ai.miniforge.gate.lint.check :as check]
