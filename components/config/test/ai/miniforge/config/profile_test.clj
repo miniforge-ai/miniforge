@@ -18,6 +18,7 @@
 (ns ai.miniforge.config.profile-test
   "Tests for user profile loading and token resolution."
   (:require
+   [clojure.java.io :as io]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
    [ai.miniforge.config.profile :as profile]))
@@ -123,6 +124,24 @@
       (is (nil? (gh-cli-token ["printf" "ghp_one\\nghp_two\\n"] 5000)))
       (is (nil? (gh-cli-token ["printf" "ghp_one\\r\\nx"] 5000)))
       (is (= "ghp_one" (gh-cli-token ["printf" "ghp_one\\n"] 5000))))))
+
+(deftest ^{:stratum 0} test-gh-s-output-is-a-token-only-without-another-line-break-or-nul
+  (let [max-chars @#'profile/gh-token-max-chars
+        longest   (apply str (repeat (dec max-chars) "x"))
+        token-of  (fn [out]
+                    (let [reader (io/reader (java.io.ByteArrayInputStream. (.getBytes ^String out "UTF-8")))]
+                      (#'profile/output-token (#'profile/read-first-line reader max-chars) reader)))]
+    (doseq [[given out expected] [["tok and an LF" "tok\n" "tok"]
+                                  ["tok alone" "tok" "tok"]
+                                  ["tok, CR, LF" "tok\r\n" nil]
+                                  ["tok and a CR" "tok\r" nil]
+                                  ["tok and two LFs" "tok\n\n" nil]
+                                  ["two lines" "a\nb\n" nil]
+                                  ["a NUL inside" "t\u0000k\n" nil]
+                                  ["the bound's chars, LF included" (str longest "\n") longest]
+                                  ["one char past the bound" (str longest "x\n") nil]]]
+      (testing (str "given gh printing " given " → " (if expected "the token" "no token"))
+        (is (= expected (token-of out)))))))
 
 (deftest ^{:stratum 0} gh-cli-token-gives-up-after-its-timeout-test
   (testing "a gh that stalls is killed at the timeout and yields no token,

@@ -84,6 +84,34 @@
    credential store) must not block every token lookup behind it."
   10000)
 
+(def ^{:stratum 0} ^:private gh-token-max-chars
+  "Most characters `gh auth token` may print, its line break included.
+   GitHub's tokens are far shorter; more is not a token."
+  4096)
+
+(defn- ^{:stratum 0} read-first-line
+  "What READER gives up to and with its first LF, or up to its end. nil
+   once more than MAX-CHARS come before either."
+  [^java.io.Reader reader max-chars]
+  (let [sb (StringBuilder.)]
+    (loop []
+      (let [c (.read reader)]
+        (cond
+          (neg? c)                     (str sb)
+          (>= (.length sb) max-chars) nil
+          (= 10 c)                     (str (.append sb (char c)))
+          :else                        (do (.append sb (char c)) (recur)))))))
+
+(defn- ^{:stratum 0} output-token
+  "The token in LINE, `read-first-line`'s result, when READER has nothing
+   after it: LINE without one final LF, trimmed, when no CR, LF or NUL is
+   left in it. nil otherwise, and for a nil LINE: a token ending in CR
+   would otherwise read as a CRLF line, shortened."
+  [line ^java.io.Reader reader]
+  (let [token (some-> line (str/replace #"\n\z" ""))]
+    (when-not (or (nil? token) (.ready reader) (re-find #"[\r\n\x00]" token))
+      (not-empty (str/trim token)))))
+
 (defn- ^{:stratum 0} destroy-process-tree!
   "Kill `p` and every process it started, leaf first, as the llm and
    dag-executor `destroy-process-tree!` helpers do; config sits below both
@@ -101,11 +129,12 @@
    `gh-token-argv`). Returns the token; nil when gh fails or gives none;
    :timeout when gh has not exited and printed it within `timeout-ms`; or
    :interrupted when the calling thread is interrupted, with its interrupt
-   flag set again. A reader thread takes gh's first output line under the
-   same deadline, read only once gh exits 0, so a child that keeps stdout
-   open after gh exits cannot hold the read. gh prints the token and one
-   line break; when it printed more than that line, the token held a line
-   break, and nil is returned rather than its first line. However it ends,
+   flag set again. A reader thread takes gh's output up to its first LF,
+   at most `gh-token-max-chars`, under the same deadline, read only once
+   gh exits 0, so a child that keeps stdout open after gh exits cannot
+   hold the read. gh prints the token and one LF; when it printed more,
+   or a CR, LF or NUL is left in the token, nil is returned
+   (`output-token`). However it ends,
    gh and every process it started (a credential helper, or the real gh
    behind a wrapper) are killed."
   ([] (gh-cli-token gh-token-argv gh-token-timeout-ms))
@@ -115,17 +144,14 @@
                               (.redirectError java.lang.ProcessBuilder$Redirect/DISCARD)))
            deadline (+ (System/nanoTime) (* timeout-ms 1000000))
            reader   (io/reader (.getInputStream p))
-           line     (future (.readLine reader))]
+           line     (future (read-first-line reader gh-token-max-chars))]
        (try
          (cond
            (not (.waitFor p timeout-ms java.util.concurrent.TimeUnit/MILLISECONDS)) :timeout
            (not (zero? (.exitValue p))) nil
-           :else (let [token (deref line (max 0 (quot (- deadline (System/nanoTime)) 1000000))
-                                    ::timeout)]
-                   (cond
-                     (= ::timeout token) :timeout
-                     (.ready reader)     nil
-                     :else               (some-> token str/trim not-empty))))
+           :else (let [out (deref line (max 0 (quot (- deadline (System/nanoTime)) 1000000))
+                                  ::timeout)]
+                   (if (= ::timeout out) :timeout (output-token out reader))))
          (catch InterruptedException _
            (.interrupt (Thread/currentThread))
            :interrupted)
