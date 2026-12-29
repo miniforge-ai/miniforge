@@ -89,7 +89,8 @@ No runtime needs a different form, so `registry.edn` gains no override.
    this machine's Podman 5.8.3 with `MINIFORGE_LIVE_GATEWAY=1`: 2 tests, 12 assertions, 0 failures, 13.3 s.
    1. `test-the-rollbacks-listing-removes-the-capsule-and-leaves-its-sidecar`: a capsule and a sidecar under one
       attempt label. The rollback's listing removes the capsule and leaves the sidecar. It uses the pinned Alpine
-      3.19 base already in the store and never pulls.
+      3.19 base already in the store and never pulls, and returns without asserting when that base is absent. Its
+      docstring says so.
    2. `test-a-gateway-launch-whose-attach-fails-leaves-nothing`: it first checks this host's facts. It returns
       without asserting when `MINIFORGE_LIVE_GATEWAY` is not 1, and on a host whose facts do not qualify, where the
       launch is refused before it creates anything. Its docstring names both cases. On a qualified host a

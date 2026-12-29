@@ -18,7 +18,8 @@
 (ns ai.miniforge.dag-executor.gateway-rollback-integration-test
   "On a real Podman, an OCI acquisition's rollback removes the capsule and
    its gateway (N11-delta-2 §5.8.9). The first test needs the pinned
-   Alpine 3.19 base (`image`) local and never pulls. The second runs a
+   Alpine 3.19 base (`image`) local and never pulls: it returns without
+   asserting when the base is absent. The second runs a
    gateway launch end to end in the minimal task image, so it builds that
    image and the gateway image when they are absent: it runs only with
    MINIFORGE_LIVE_GATEWAY=1, and returns without asserting when this
@@ -74,9 +75,14 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(deftest ^{:stratum 2 :integration true} test-the-rollbacks-listing-removes-the-capsule-and-leaves-its-sidecar
-  (if-not (exists? "image" image)
-    (println "SKIP test-the-rollbacks-listing-removes-the-capsule-and-leaves-its-sidecar:" image "is not local")
+(deftest ^{:stratum 2
+           :integration true
+           :doc "The rollback's name filter removes the capsule and leaves its
+                 sidecar. It returns without asserting when the pinned Alpine
+                 base (`image`) is not in the local store, because it never
+                 pulls."}
+  test-the-rollbacks-listing-removes-the-capsule-and-leaves-its-sidecar
+  (when (exists? "image" image)
     (let [attempt (str (random-uuid))
           capsule (oci-ctr/container-name-for (str (random-uuid)) attempt)
           sidecar (gateway/sidecar-name-for capsule)
