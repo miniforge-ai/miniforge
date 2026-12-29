@@ -90,26 +90,29 @@
   4096)
 
 (defn- ^{:stratum 0} read-first-line
-  "What READER gives up to and with its first LF, or up to its end. nil
-   once more than MAX-CHARS come before either."
+  "[LINE MORE?]: LINE is what READER gives up to and with its first LF, or
+   up to its end, and nil once more than MAX-CHARS come before either.
+   MORE? is true when READER gives anything after that LF. Past the LF it
+   reads on to READER's end, which comes only once every process holding
+   READER's source has closed it."
   [^java.io.Reader reader max-chars]
   (let [sb (StringBuilder.)]
     (loop []
       (let [c (.read reader)]
         (cond
-          (neg? c)                     (str sb)
-          (>= (.length sb) max-chars) nil
-          (= 10 c)                     (str (.append sb (char c)))
+          (neg? c)                     [(str sb) false]
+          (>= (.length sb) max-chars) [nil false]
+          (= 10 c)                     [(str (.append sb (char c))) (not (neg? (.read reader)))]
           :else                        (do (.append sb (char c)) (recur)))))))
 
 (defn- ^{:stratum 0} output-token
-  "The token in LINE, `read-first-line`'s result, when READER has nothing
-   after it: LINE without one final LF, trimmed, when no CR, LF or NUL is
+  "The token in `read-first-line`'s [LINE MORE?] when nothing came after
+   LINE: LINE without one final LF, trimmed, when no CR, LF or NUL is
    left in it. nil otherwise, and for a nil LINE: a token ending in CR
    would otherwise read as a CRLF line, shortened."
-  [line ^java.io.Reader reader]
+  [[line more?]]
   (let [token (some-> line (str/replace #"\n\z" ""))]
-    (when-not (or (nil? token) (.ready reader) (re-find #"[\r\n\x00]" token))
+    (when-not (or (nil? token) more? (re-find #"[\r\n\x00]" token))
       (not-empty (str/trim token)))))
 
 (defn- ^{:stratum 0} destroy-process-tree!
@@ -130,10 +133,11 @@
    :timeout when gh has not exited and printed it within `timeout-ms`; or
    :interrupted when the calling thread is interrupted, with its interrupt
    flag set again. A reader thread takes gh's output up to its first LF,
-   at most `gh-token-max-chars`, under the same deadline, read only once
-   gh exits 0, so a child that keeps stdout open after gh exits cannot
-   hold the read. gh prints the token and one LF; when it printed more,
-   or a CR, LF or NUL is left in the token, nil is returned
+   at most `gh-token-max-chars`, then reads on to the output's end, all
+   under the same deadline, read only once gh exits 0, so a child that
+   keeps stdout open after gh exits cannot hold the read past it: that
+   is :timeout. gh prints the token and one LF; when the output holds
+   more, or a CR, LF or NUL is left in the token, nil is returned
    (`output-token`). However it ends,
    gh and every process it started (a credential helper, or the real gh
    behind a wrapper) are killed."
@@ -151,7 +155,7 @@
            (not (zero? (.exitValue p))) nil
            :else (let [out (deref line (max 0 (quot (- deadline (System/nanoTime)) 1000000))
                                   ::timeout)]
-                   (if (= ::timeout out) :timeout (output-token out reader))))
+                   (if (= ::timeout out) :timeout (output-token out))))
          (catch InterruptedException _
            (.interrupt (Thread/currentThread))
            :interrupted)

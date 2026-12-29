@@ -130,7 +130,7 @@
         longest   (apply str (repeat (dec max-chars) "x"))
         token-of  (fn [out]
                     (let [reader (io/reader (java.io.ByteArrayInputStream. (.getBytes ^String out "UTF-8")))]
-                      (#'profile/output-token (#'profile/read-first-line reader max-chars) reader)))]
+                      (#'profile/output-token (#'profile/read-first-line reader max-chars))))]
     (doseq [[given out expected] [["tok and an LF" "tok\n" "tok"]
                                   ["tok alone" "tok" "tok"]
                                   ["tok, CR, LF" "tok\r\n" nil]
