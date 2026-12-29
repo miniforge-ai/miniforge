@@ -189,9 +189,10 @@
   "Reduce each blob of IDS in REPO-ROOT with RF (`repo-index.blob-content`)
    through one `start-batch` process: the results in IDS's order, or nil
    when an id names no blob, its bytes do not match its size, git does not
-   start, the pipe fails, or the thread is interrupted (the flag stays
-   set). On every exit, a throw from RF too, the process is destroyed and
-   reaped and its `watch!` thread ends; the reap throws nothing (`reap!`)."
+   start, the thread is interrupted (the flag stays set), or an
+   IOException is thrown, by the pipe or by RF. Any other throw from RF
+   propagates. On every exit the process is destroyed and reaped and its
+   `watch!` thread ends; the reap throws nothing (`reap!`)."
   [repo-root ids rf]
   (when-let [^Process proc (try (start-batch repo-root) (catch IOException _ nil))]
     (let [done    (atom false)

@@ -127,14 +127,16 @@ scanner's git commands a deadline, for both sources.
       reads the commit's bytes, including the deleted file. After every working-tree file is
       deleted, the index and `get-file` are the same.
    3. A 1 MB blob, larger than a pipe buffer, reads whole on one thread. Two requests for it give
-      the same count twice.
+      the same count twice. Capped at its first line, which reduces after the first line feed, it is
+      read to its end before the next blob, whose read is right too.
    4. A missing id between two present ones gives nil, and the process and its watcher are gone.
       A tree with a blob the repository lacks gives no index.
    5. Early exits, each checking that the process and its watcher are gone:
       1. A fake batch whose bytes are not followed by a line feed gives nil.
       2. A fake batch that prints a header for more bytes than it writes, then exits, gives nil.
       3. A git that does not start gives nil.
-      4. A reducing function that throws: the throw reaches the caller.
+      4. A reducing function that throws: the throw reaches the caller. One that throws an
+         IOException gives nil, as a pipe that fails does.
       5. A fake batch that answers nothing, and an interrupt: nil within 5 s, flag still set.
       6. A reducing function whose completion sets the interrupt flag: nil, flag still set. With no
          interrupt, the same id gives its count.
@@ -171,6 +173,8 @@ scanner's git commands a deadline, for both sources.
        The runner gives each mutant 60 s and counts one still running then as killed by timeout.
    16. The end of the ids checked before the interrupt flag.
    17. `holding-interrupt` around the two waits in place of `reap!`, so an interrupt during a wait throws.
+   18. `read-blob!` gives its result at the first `reduced`, without reading the rest of the blob.
+   19. No `catch IOException` in `read-blobs!`, so an IOException from the reducing function propagates.
 5. The existing repo-index and context-pack tests and the project's repo-index tests run
    unchanged.
 
@@ -208,6 +212,11 @@ On main 7d81a24c64 with this PR's changes, in one JVM, with git 2.48.1:
    the cljfmt check find nothing. With `*warn-on-reflection*` on, the five changed source files compile with no
    reflection warning; before the `long` around `reap!`'s join timeout and the `Process` hint on `read-blobs!`'s
    process, `scanner_git.clj` had four.
+9. A fourth run, after the third review, on the same base: the two new namespaces, 14 tests, 336 assertions, no
+   failure. The drain test takes 259–268 ms and the early-exit test 843–911 ms; both spawn git, in
+   `projects/miniforge`. Mutants 18 and 19 each fail one test, and each passes the tests before this review. With
+   the source restored, 0 failures. On the changed source and test files, clj-kondo, stratum-lint and the cljfmt
+   check find nothing.
 
 ## Deployment Plan
 
@@ -216,12 +225,13 @@ index are unchanged for it.
 
 ## Size
 
-MINIFORGE_PR_BUDGET_OVERRIDE: two reviews asked for tests, a reap helper and docstring lines; the PR is 665 lines.
+MINIFORGE_PR_BUDGET_OVERRIDE: three reviews asked for tests, a reap helper and docstring lines; the PR is 684 lines.
 
 The PR was 597 reportable lines before the reviews. The first review's changes add 8: the new test row and the
 `try+` require, and docstring lines for the API class, `no-fetch-env` and `blob-entries`. The second review's
 changes add 60: `reap!` and `reap-ms`, the loop's new order, the test rows for an interrupt during the last read
-and during the reap, and the reap test's two helpers.
+and during the reap, and the reap test's two helpers. The third review's changes add 19: the drain test, the
+IOException row, and `read-blobs!`'s docstring, which now says an IOException from the reducing function gives nil.
 
 ## Related Issues/PRs
 

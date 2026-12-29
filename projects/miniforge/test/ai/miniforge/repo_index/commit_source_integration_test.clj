@@ -195,6 +195,17 @@
                  (scanner-git/read-blobs! repo [id] (blob-content/first-lines 20000))))
           (is (= [20000 20000] (scanner-git/read-blobs! repo [id id] blob-content/line-count))))))))
 
+(deftest ^{:stratum 2} test-a-blob-reduced-early-is-read-to-its-end-before-the-next
+  (with-repo
+    (fn [{:keys [repo]}]
+      (let [line "0123456789012345678901234567890123456789012345678"]
+        (spit (str (fs/path repo "big.txt")) (apply str (repeat 20000 (str line "\n"))))
+        (spit (str (fs/path repo "small.txt")) "x\ny\n")
+        (testing "given a 1 MB blob capped at its first line, then another blob → both reads are right"
+          (is (= [{:content line :lines 1 :truncated? true} {:content "x" :lines 1 :truncated? true}]
+                 (scanner-git/read-blobs! repo (mapv #(git! repo {} "hash-object" "-w" %) ["big.txt" "small.txt"])
+                                          (blob-content/first-lines 1)))))))))
+
 (deftest ^{:stratum 2} test-a-blob-git-cannot-give-gives-nothing-and-leaves-no-process
   (with-repo
     (fn [{:keys [repo blob-a]}]
@@ -230,6 +241,14 @@
         (let [boom (fn ([] 0) ([acc] acc) ([_ _ _] (throw (ex-info "boom" {}))))
               [result procs] (with-batches scanner-git/start-batch #(scanner-git/read-blobs! repo [blob-a] boom))]
           (is (= "boom" (ex-message (:thrown result))))
+          (is (not-any? #(.isAlive ^Process %) procs))
+          (is (not-any? watcher-alive? procs))))
+      (testing "given a reducing function that throws an IOException → nil, as for a pipe that fails, and the process
+                is gone"
+        (let [broken (fn ([] 0) ([acc] acc) ([_ _ _] (throw (java.io.IOException. "broken"))))
+              [result procs] (with-batches scanner-git/start-batch #(scanner-git/read-blobs! repo [blob-a] broken))]
+          (is (nil? result))
+          (is (= 1 (count procs)))
           (is (not-any? #(.isAlive ^Process %) procs))
           (is (not-any? watcher-alive? procs))))
       (testing "given a reducing function whose completion sets the interrupt flag → nil, the flag still set, and
