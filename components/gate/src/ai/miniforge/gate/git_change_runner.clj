@@ -42,9 +42,9 @@
   (boolean (get r :timed-out?)))
 
 (defn- ^{:stratum 0} capsule-exit
-  "R's exit code, or 0 or 1 from :ok? when the executor gives none."
+  "R's exit code, or nil when the executor gives none."
   [r]
-  (get-in r [:data :exit-code] (if (:ok? r) 0 1)))
+  (get-in r [:data :exit-code]))
 
 (defn- ^{:stratum 0} capsule-out
   "R's stdout, or empty when the executor gives none."
@@ -72,7 +72,8 @@
    error). The OCI and Kubernetes executors mark their output limit
    (`:output-limit?`). The worktree executor cuts its output short and
    keeps the exit instead, and governed runs, the only ones with an
-   executor here, refuse it."
+   executor here, refuse it. A result with no exit code, an executor's
+   error, did not start."
   [ctx argv timeout-ms]
   (let [execute! (get ctx :execution/execute-fn)
         r        (execute! (get ctx :execution/executor) (get ctx :execution/environment-id)
@@ -83,6 +84,7 @@
       (timed-out? r)                          {:outcome :timed-out}
       (.isInterrupted (Thread/currentThread)) {:outcome :interrupted}
       (get r :output-limit?)                  {:outcome :overflowed}
+      (nil? exit)                             {:outcome :not-started}
       :else                                   {:outcome :exited :exit exit :out out})))
 
 (defn- ^{:stratum 1} on-host
