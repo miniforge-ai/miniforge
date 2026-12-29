@@ -40,6 +40,7 @@
                    (with-entry {:args ["a b"]}) (with-entry {:paths ["bin/gh"]})
                    (with-exempt {:key "core\\.pager" :reason :pinned})
                    (with-exempt {:key "core\\.pager" :reason :pinned :by {:arg "--no-pager" :env "GIT_PAGER"}})
+                   (with-exempt {:key "core\\.hookspath" :reason :pinned :by {:config "core.hooksPath" :env "GIT_X"}})
                    (with-exempt {:key "core\\.pager" :reason :pinned :by {:other "x"}})
                    (with-exempt {:key "alias\\..*" :reason :never-read :by {:config "alias.x"}})
                    (with-exempt {:key "core\\.pager" :reason :other})
