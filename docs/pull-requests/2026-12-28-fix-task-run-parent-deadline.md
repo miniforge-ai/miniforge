@@ -63,7 +63,9 @@ limits of PR #3339 name that case as item 2, and this PR removes it.
       parent's deadline, since its workflow sets no limit and `--max-time`
       is not passed.
    2. The `runner-time-limit` namespace and `with-run-time-limit`
-      docstrings.
+      docstrings, and `runner-preparation/acquire-environment`'s, which
+      now says a run carries the deadline it was given when it sets no
+      limit of its own.
    3. The `:governed-time-limit-seconds` comment in defaults.edn and the
       `runner-defaults/governed-time-limit-seconds` docstring: the default
       is for a governed run that no deadline of a run that started it
@@ -133,7 +135,7 @@ None. #3339 is merged.
 
 ## Checklist
 
-- [x] The default stays in defaults.edn; no new code default
-- [x] clj-kondo clean on changed files
-- [x] The new tests take under 100 ms and stay in the component
-- [x] Each new row kills a mutant
+1. The default stays in defaults.edn; no new code default.
+2. clj-kondo is clean on the changed files.
+3. The new tests take under 100 ms and stay in the component.
+4. Each new row kills a mutant.
