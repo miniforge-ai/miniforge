@@ -50,6 +50,8 @@ children, cursors and the order of stage runs. One function that both use cannot
    `into-dataset`, `with-spawned!`, `stage-run` and `ended`.
 5. The order of effects on the run atom is the same: mark the task running, run the stage, add its spawned children,
    end the task.
+6. The namespace docstrings of `connector-stage` and `spawn` said the scheduler keeps the cursor entries and wires
+   spawned children into the DAG. They name the run's progress now.
 
 ## Testing Plan
 
