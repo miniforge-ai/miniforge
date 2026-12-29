@@ -89,13 +89,13 @@
 
 (def ^{:stratum 0} command-config-pattern
   "One anchored regex of `command-config/key-patterns`, the config keys
-   that make git run a program (hooks, fsmonitor, gc and
+   that make git or git-lfs run a program (hooks, fsmonitor, gc and
    pack-objects hooks, ssh, pager, editor, credential helper, filter, diff
    and merge drivers, archive filters, signing, remote helpers, man and web
    viewers, gui tools, trailer commands, send-email and imap-send helpers,
-   configured hooks, aliases), or load config that can (`include.path`,
-   `includeIf.*.path`). Lowercase for the same reason as
-   `redirect-config-pattern`.
+   configured hooks, aliases, git-lfs extensions and custom transfer
+   agents), or load config that can (`include.path`, `includeIf.*.path`).
+   Lowercase for the same reason as `redirect-config-pattern`.
 
    `submodule.<name>.update` is left out although its `!command` form runs
    a shell command: `git submodule init` copies it from `.gitmodules`, so

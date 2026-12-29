@@ -31,6 +31,7 @@
    [ai.miniforge.effect-transaction.reconcile :as reconcile]
    [ai.miniforge.effect-transaction.schema :as schema]
    [ai.miniforge.effect-transaction.store :as store]
+   [ai.miniforge.effect-transaction.workflow-commit :as workflow]
    [ai.miniforge.execution-grant.interface :as grant]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -117,7 +118,7 @@
    the stable invocation identity and verifies it before replacing authority."
   record/save-signed-proposal!)
 
-(def ^{:stratum 0} commit-guarded!
+(defn ^{:stratum 0} commit-guarded!
   "Claim the exact expected proposal in a trusted, synchronous admission.
    Admission calls claim! with the locked current grant and a final
    permit! check. permit! returns true or a live :admission/expires-at
@@ -126,7 +127,22 @@
    unsent if it is still owned. An unconfirmed settlement returns an
    unknown outcome with the effect ID. The provider runs after the
    host releases the grant locks."
-  guarded/commit!)
+  [dir expected clock admit! effect-fn]
+  (guarded/commit! dir expected clock admit! effect-fn nil))
+
+(def ^{:stratum 0} commit-workflow!
+  "Class 1. Trusted host, effect directory and independently retained signed proposal.
+   Bind :controller with protected storage and a qualified :runtime-custody pinned
+   to the adapter used by the runtime for grants and effects. The host also supplies
+   :pin with root and subject, :owner, :issued-id, shared :stopped? ref and :clock.
+   The proposal must contain the four owner fields, keyword :effect/action and nonblank
+   text :effect/target and :effect/payload. The nondelegable grant scopes that exact
+   proposal and effect ID. Supply :grant-directory as the canonical protected grant store.
+   Confirm issuance under its revocation lock. :authorize? checks claims, current grant
+   and durable record under live policy and revocation exclusion through submission.
+   :submit! takes the committing record and returns an immediate effect report.
+   Never wait for completion in this turn. Reconcile uncertain outcomes separately."
+  workflow/commit!)
 
 (def ^{:stratum 0} attempt-id
   "The deterministic effect id of attempt n at an effect basis:
