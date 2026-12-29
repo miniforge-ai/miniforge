@@ -137,10 +137,16 @@
    the `:real` path of a root that `check-root` passed. It reads the entry
    itself, never following a link, and never resolves its path, so `made`
    is its real path: `{:status :trusted}` when it is a directory that
-   `own` owns and that passes `trusted?`, else
-   `{:status :not-own-dir :row row}`. An I/O failure throws."
+   `own` owns and that neither its group nor other users may write,
+   else `{:status :not-own-dir :row row}`. An I/O failure throws.
+   `trusted?`'s sticky exception does not apply here. In the root and the
+   directories above it, the sticky bit keeps other users from renaming
+   or deleting this process's entry, and this check reads that entry
+   afterwards. In the directory made, a user who may write it could add
+   entries while the program files are written, and the sticky bit does
+   not stop that."
   [^Path made own]
   (let [row (dir-row made)]
-    (if (and (:dir? row) (= own (:uid row)) (trusted? own row))
+    (if (and (:dir? row) (= own (:uid row)) (zero? (bit-and (:mode row) group-or-other-write)))
       {:status :trusted}
       {:status :not-own-dir :row row})))
