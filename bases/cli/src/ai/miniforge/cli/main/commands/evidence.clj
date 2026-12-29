@@ -68,6 +68,7 @@
   [_opts]
   (println)
   (println (display/style (messages/t :evidence/header) :foreground :cyan :bold true))
+  (println (messages/t :workflow-history/unverified))
   (println)
   (let [component-result (shared/call-optional-provider
                           'ai.miniforge.evidence-bundle.interface/list-bundles)]
@@ -89,6 +90,7 @@
 (defn- ^{:stratum 1} display-bundle-detail
   "Render the detail view for a single evidence bundle."
   [id bundle]
+  (println (messages/t :workflow-history/unverified))
   (display/render-detail (assoc (bundles/bundle-detail-spec) :header-params {:id id})
                          (normalize-bundle-detail bundle)))
 

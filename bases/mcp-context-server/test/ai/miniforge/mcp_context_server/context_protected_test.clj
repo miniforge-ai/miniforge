@@ -19,7 +19,8 @@
   "context_write and context_edit refuse git metadata and the config files
    the tool policy protects, by any name that reaches them, and still write
    the files beside them."
-  (:require [ai.miniforge.mcp-context-server.context-cache :as cache]
+  (:require [ai.miniforge.git-env.interface :as git-env]
+            [ai.miniforge.mcp-context-server.context-cache :as cache]
             [ai.miniforge.mcp-context-server.context-cache.git-dirs :as git-dirs]
             [ai.miniforge.mcp-context-server.context-protected-fixtures
              :refer [content context-write file git! link! no-attributes refused? serve! with-repository]]
@@ -208,6 +209,21 @@
     (serve! (file "linked"))
     (is (not (:isError (context-write "src/a.clj"))))
     (is (refused? (context-write ".git")))))
+
+(deftest ^{:stratum 0} test-git-env-s-list-is-dropped-from-git-s-environment
+  (testing "given a builder environment that sets every name in git-env's list → only the other variables remain"
+    (let [others {"PATH" "/usr/bin" "GIT_CONFIG_GLOBAL" "/dev/null" "GIT_SSH_COMMAND" "ssh"}
+          listed (zipmap git-env/repository-env-vars (repeat "/elsewhere"))
+          env    (java.util.HashMap. ^java.util.Map (merge listed others))]
+      (is (= others (into {} (#'git-dirs/drop-repository-env! env)))))))
+
+(deftest ^{:stratum 0} test-each-write-check-s-git-drops-git-env-s-list
+  (testing "given a write the server checks with git → git's environment goes through drop-repository-env!"
+    (let [calls (atom 0)
+          drop! @#'git-dirs/drop-repository-env!]
+      (with-redefs-fn {#'git-dirs/drop-repository-env! (fn [env] (swap! calls inc) (drop! env))}
+        #(is (not (:isError (context-write "src/a.clj")))))
+      (is (pos? @calls)))))
 
 (use-fixtures :each with-repository)
 

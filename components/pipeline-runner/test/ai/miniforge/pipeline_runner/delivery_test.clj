@@ -71,6 +71,16 @@
     conn/SinkConnector
     (publish [_ _handle _schema-name _records opts] (answer (:publish/record-ids opts)))))
 
+(defrecord ^{:stratum 0} ModeSink [connection handed]
+  conn/Connector
+  (connect [_ _config _auth] connection)
+  (close [_ _handle] {:connector/status :closed})
+
+  conn/SinkConnector
+  (publish [_ _handle _schema-name _records opts]
+    (reset! handed (:publish/mode opts))
+    (conn/acknowledge-all (:publish/record-ids opts))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} publish-with
@@ -95,6 +105,14 @@
      {:conn/sink (sink connected records answer)}
      {})))
 
+(defn- ^{:stratum 1} mode-handed
+  "The :publish/mode that a publish stage with `config` hands its sink."
+  [config]
+  (let [handed (atom :nothing)
+        stage  (assoc (stage :publish []) :stage/config config)]
+    (runner/execute-stage stage {:conn/sink (->ModeSink connected handed)} {} {:datasets {} :records records})
+    @handed))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-a-sink-that-refuses-an-empty-batch-fails-the-stage
@@ -102,6 +120,7 @@
     (testing (str "no records, and the sink answers " (pr-str (keys answer)) " → the stage does not complete")
       (let [result (publish-with (stage :publish []) [] connected (constantly answer) {})]
         (is (= :failed (:status result)))
+        (is (nil? (:publish/accounted? result)))
         (is (= "the sink is down" (:error-message result)))))))
 
 (deftest ^{:stratum 2} test-a-failed-spawn-keeps-the-deliveries
@@ -112,9 +131,21 @@
       (is (= :failed (:status result)))
       (is (= "timed out" (:error-message result)))
       (is (= [:delivered :delivered :delivered] (map :record/delivery (:publish/deliveries result))))
+      (is (true? (:publish/accounted? result)))
       (is (= :permanent-failure (get-in result [:stage/outcome :stage.outcome/kind]))))))
 
 (deftest ^{:stratum 2} test-each-receipt-becomes-a-delivery
+  (testing "no records, and the sink answers with an empty list of receipts → the stage completes, accounted for"
+    (let [result (publish-with (stage :publish []) [] connected conn/acknowledge-all {})]
+      (is (= [:completed [] true] ((juxt :status :publish/deliveries :publish/accounted?) result)))))
+  (doseq [answer [nil {} {:publish/receipts nil}]]
+    (testing (str "no records, and the sink answers " (pr-str answer) " → the stage completes, with no account")
+      (let [result (publish-with (stage :publish []) [] connected (constantly answer) {})]
+        (is (= [:completed [] nil] ((juxt :status :publish/deliveries :publish/accounted?) result))))))
+  (testing "no records, and the sink answers with something that is no map → no account, whatever it holds"
+    (let [answer (java.util.HashMap. {:publish/receipts []})
+          result (publish-with (stage :publish []) [] connected (constantly answer) {})]
+      (is (= [:completed [] nil] ((juxt :status :publish/deliveries :publish/accounted?) result)))))
   (testing "every record acknowledged → the stage completes, with each record delivered"
     (let [result (publish-with connected conn/acknowledge-all)]
       (is (= :completed (:status result)))
@@ -123,6 +154,7 @@
     (let [result (publish-with connected one-of-each)]
       (is (= :failed (:status result)))
       (is (= :delivery (:error-kind result)))
+      (is (true? (:publish/accounted? result)))
       (is (= [{:record/id "0" :record/delivery :delivered}
               {:record/id "1" :record/delivery :failed :delivery/error "quota exceeded"}
               {:record/id "2" :record/delivery :unknown}]
@@ -140,6 +172,7 @@
       (let [result (publish-with connected answer)]
         (is (= :failed (:status result)))
         (is (= expected (get result error-key)))
+        (is (nil? (:publish/accounted? result)))
         (is (= [:unknown :unknown :unknown] (map :record/delivery (:publish/deliveries result))))
         (is (= :permanent-failure (get-in result [:stage/outcome :stage.outcome/kind])))))))
 
@@ -164,3 +197,7 @@
              (map :record/delivery (:publish/deliveries (last (:pipeline-run/stage-runs run))))))))
   (testing "a sink that acknowledged every record → the run completes"
     (is (= :completed (get-in (run-with conn/acknowledge-all) [:pipeline-run :pipeline-run/status])))))
+
+(deftest ^{:stratum 2} test-the-sink-is-handed-the-mode-as-the-stage-has-it
+  (testing "no mode, :overwrite and one written as nil → :append, :overwrite and nil, which the recovery rules read too"
+    (is (= [:append :overwrite nil] (map mode-handed [{} {:publish-mode :overwrite} {:publish-mode nil}])))))
