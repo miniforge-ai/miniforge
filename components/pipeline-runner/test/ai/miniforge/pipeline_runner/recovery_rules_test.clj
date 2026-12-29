@@ -20,10 +20,10 @@
    earlier run's record outcomes."
   (:require
    [ai.miniforge.connector.interface :as conn]
+   [ai.miniforge.pipeline-runner.messages :as msg]
    [ai.miniforge.pipeline-runner.publication :as publication]
    [ai.miniforge.pipeline-runner.recovery :as recovery]
-   [clojure.string :as str]
-   [clojure.test :refer [deftest is]]))
+   [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -65,42 +65,54 @@
   (let [open   (assoc (outcome "p" {}) :record/processing :pending)
         mixed  [(outcome "a" {"Publish" :delivered "Mirror" :failed})]
         mirror [(outcome "a" {"Mirror" :delivered}) (outcome "b" {"Mirror" :failed})]]
-    (is (= #{"Mirror"} (publication/left-open :require-complete mixed)))
-    (is (empty? (publication/left-open :allow-partial mirror)))
-    (is (= 1 (publication/unprocessed :require-complete [open (outcome "a" {})])))
-    (is (nil? (publication/unprocessed :allow-partial [open])))
-    (is (= :partial (publication/run-status :allow-partial [open])))))
+    (testing "a stage failed a delivery → it is left open when every record is asked for, not when some will do"
+      (is (= #{"Mirror"} (publication/left-open :require-complete mixed)))
+      (is (empty? (publication/left-open :allow-partial mirror))))
+    (testing "no stage finished with a record → counted when every record is asked for, else the run is partial"
+      (is (= 1 (publication/unprocessed :require-complete [open (outcome "a" {})])))
+      (is (nil? (publication/unprocessed :allow-partial [open])))
+      (is (= :partial (publication/run-status :allow-partial [open]))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-a-sink-that-writes-everything-is-given-everything
-  (is (true? (recovery/rewrites? nil {:stage/config {:publish-mode :overwrite}})))
-  (is (true? (recovery/rewrites? whole-output-sink publish)))
-  (is (false? (recovery/rewrites? (reify conn/SinkConnector) publish))))
+  (testing "the stage's mode is :overwrite, or its sink always writes its whole output → it rewrites"
+    (is (true? (recovery/rewrites? nil {:stage/config {:publish-mode :overwrite}})))
+    (is (true? (recovery/rewrites? whole-output-sink publish))))
+  (testing "another sink, and no :overwrite → it does not"
+    (is (false? (recovery/rewrites? (reify conn/SinkConnector) publish)))))
 
 (deftest ^{:stratum 2} test-only-open-deliveries-are-due
-  (let [kept-a {:record/id "a" :record/delivery :delivered}
-        kept-c {:record/id "c" :record/delivery :unknown :delivery/error "timeout"}]
-    (is (= {:publish/due #{"b" "d"} :publish/kept [kept-a kept-c]}
-           (recovery/due earlier publish ["a" "b" "c" "d"]))
-        "a failed delivery and a new record are due")
-    (is (= {:publish/due #{"b" "c"} :publish/kept [kept-a]}
-           (recovery/due earlier (assoc publish :stage/config {:publish/repeatable? true}) ["b" "c"]))
-        "an unknown delivery is due when a repeat does no harm, and a record not read now keeps its delivery")
-    (is (= {:publish/due #{"a"} :publish/kept []} (recovery/due nil publish ["a"])) "no earlier run")
-    (is (= [{:id "b"}] (recovery/due-records :id #{"b"} [{:id "a"} {:id "b"}])))))
+  (let [kept-a     {:record/id "a" :record/delivery :delivered}
+        kept-c     {:record/id "c" :record/delivery :unknown :delivery/error "timeout"}
+        repeatable (assoc publish :stage/config {:publish/repeatable? true})]
+    (testing "a delivered, a failed, an unknown and a new record → the failed and the new one are due"
+      (is (= {:publish/due #{"b" "d"} :publish/kept [kept-a kept-c]}
+             (recovery/due earlier publish ["a" "b" "c" "d"]))))
+    (testing "a repeat does no harm → the unknown one is due too, and a record not read now keeps its delivery"
+      (is (= {:publish/due #{"b" "c"} :publish/kept [kept-a]} (recovery/due earlier repeatable ["b" "c"]))))
+    (testing "no earlier run → every record is due"
+      (is (= {:publish/due #{"a"} :publish/kept []} (recovery/due nil publish ["a"]))))
+    (testing "the ids that are due → their records, in the order read"
+      (is (= [{:id "b"}] (recovery/due-records :id #{"b"} [{:id "a"} {:id "b"}]))))))
 
 (deftest ^{:stratum 2} test-a-run-that-cannot-be-recovered-says-why
   (let [pipeline {:pipeline/id :handbook :pipeline/version "1" :pipeline/record-id :id}
-        twice    #(update % :pipeline-run/record-outcomes conj (first earlier))
         run      {:pipeline-run/id (random-uuid) :pipeline-run/pipeline-id :handbook :pipeline-run/version "1"
-                  :pipeline-run/record-outcomes earlier}]
-    (is (nil? (recovery/problem pipeline run)))
-    (doseq [[phrase pipeline run] [["declares no :pipeline/record-id" (dissoc pipeline :pipeline/record-id) run]
-                                   ["another version" (assoc pipeline :pipeline/version "2") run]
-                                   ["no record outcomes" pipeline (assoc run :pipeline-run/record-outcomes [])]
-                                   ["are damaged" pipeline (twice run)]]]
-      (is (str/includes? (recovery/problem pipeline run) phrase)))))
+                  :pipeline-run/record-outcomes earlier}
+        no-id    (dissoc pipeline :pipeline/record-id)
+        newer    (assoc pipeline :pipeline/version "2")
+        none     (assoc run :pipeline-run/record-outcomes [])
+        twice    (update run :pipeline-run/record-outcomes conj (first earlier))]
+    (testing "the same pipeline and version, and outcomes that read → nothing stands in the way"
+      (is (nil? (recovery/problem pipeline run))))
+    (doseq [[given reason pipeline run]
+            [["a pipeline without a record id" :run/recovery-needs-record-id no-id run]
+             ["another version of the pipeline" :run/recovery-of-another-pipeline newer run]
+             ["a run without record outcomes" :run/recovery-without-outcomes pipeline none]
+             ["an outcome listed twice" :run/recovery-outcomes-malformed pipeline twice]]]
+      (testing (str given " → " reason)
+        (is (= (msg/t reason {:run (:pipeline-run/id run)}) (recovery/problem pipeline run)))))))
 
 (deftest ^{:stratum 2} test-a-rejection-holds-until-its-stage-judges-the-record-again
   (let [stage-map {:ingest  {:stage/id :ingest :stage/name "Ingest" :stage/family :ingest :stage/dependencies []}
@@ -119,14 +131,15 @@
         judged    [{:stage/id :check :quality-report {}}]
         rejection (fn [id rule] {:record/id id :rule/ids [rule]})
         unknown   [(rejection "z" :Spawned) (rejection "m" :Spawned)]]
-    (is (= (into [(rejection "b" :Check)] unknown) (held publish [{:id "a"}] judged))
-        "b was read again, but a stage before Check used it up; and a stage that this run does not have")
-    (is (= (into [(rejection "b" :Check)] unknown) (held publish both [{:stage/id :check}]))
-        "Check was given b and did not get to judge it")
-    (is (= unknown (held publish both judged))
-        "Check judged b again; and the validate stage Side is not before Publish, though a transform of that name is")
-    (is (nil? (held (:check stage-map) both judged)) "only a publish stage is held back")
-    (is (nil? (recovery/rejections-not-lifted (dissoc context :pipeline-run/recovers) stage-map publish {} [])))))
+    (testing "b is read again, but a stage before Check uses it up → Check's rejection holds, as do a missing stage's"
+      (is (= (into [(rejection "b" :Check)] unknown) (held publish [{:id "a"}] judged))))
+    (testing "Check is given b and does not get to judge it → its rejection holds"
+      (is (= (into [(rejection "b" :Check)] unknown) (held publish both [{:stage/id :check}]))))
+    (testing "Check judges b again → lifted; Side is not before Publish, though a transform of that name is"
+      (is (= unknown (held publish both judged))))
+    (testing "a stage that does not publish, or a run that recovers none → nothing is held"
+      (is (nil? (held (:check stage-map) both judged)))
+      (is (nil? (recovery/rejections-not-lifted (dissoc context :pipeline-run/recovers) stage-map publish {} []))))))
 
 (deftest ^{:stratum 2} test-earlier-outcomes-stand-where-this-run-made-none
   (let [failed (assoc (outcome "lost" {"Publish" :delivered}) :record/processing :failed)
@@ -138,42 +151,47 @@
         stages [{:stage/id :check :stage/name "Check" :stage/dependencies [:ingest]}
                 {:stage/id :side :stage/name "Side" :stage/dependencies [:ingest]}
                 publish]
-        runs   [{:stage/id :check :quality-report {}} {:stage/id :side} {:stage/id :publish :publish/deliveries []}]
-        after  #(recovery/outcomes-after before {:sink %} {:stages stages :stage-runs runs}
-                                         {:ingest ["a" "b" "r" "q" "w"]} now)
+        wrote  {:stage/id :publish :status :completed :publish/deliveries []}
+        ran    {:stages stages :stage-runs [{:stage/id :check :quality-report {}} {:stage/id :side} wrote]}
+        ids    {:ingest ["a" "b" "r" "q" "w"]}
+        after  #(recovery/outcomes-after before {:sink %} ran ids now)
         judged [(outcome "r" {}) (rejected "q" "Side") (rejected "w" "Side" "Check")]]
-    (is (= (concat [(outcome "a" {"Publish" :delivered}) (outcome "b" {"Publish" :delivered})]
-                   judged
-                   [(outcome "gone" {"Publish" :delivered}) failed])
-           (after (reify conn/SinkConnector)))
-        "an earlier delivery; a rejection until its stage judges the record again; and a record that was not read")
-    (is (= (concat [(outcome "a" {"Publish" :not-attempted}) (outcome "b" {"Publish" :delivered})]
-                   judged
-                   [(assoc failed :record/deliveries {})])
-           (after whole-output-sink))
-        "a stage that wrote its whole target again replaces its earlier deliveries, but not what no stage finished")))
+    (testing "a sink that adds to its target → earlier deliveries and open rejections stand; unread records stay"
+      (is (= (concat [(outcome "a" {"Publish" :delivered}) (outcome "b" {"Publish" :delivered})]
+                     judged
+                     [(outcome "gone" {"Publish" :delivered}) failed])
+             (after (reify conn/SinkConnector)))))
+    (testing "a stage writes its whole target again → its earlier deliveries go, but not what no stage finished"
+      (is (= (concat [(outcome "a" {"Publish" :not-attempted}) (outcome "b" {"Publish" :delivered})]
+                     judged
+                     [(assoc failed :record/deliveries {})])
+             (after whole-output-sink))))))
 
 (deftest ^{:stratum 2} test-what-stands-when-a-stage-writes-its-whole-target-again
   (let [unsure (assoc (outcome "c" {"Publish" :unknown "Mirror" :delivered}) :delivery/errors {"Publish" "timeout"})
         side   (assoc (rejected "x" "Side") :record/deliveries {"Publish" :delivered})
         before [unsure side (outcome "idle" {}) (outcome "gone" {"Publish" :delivered})]
-        ran    {:stage/id :publish :publish/deliveries []}
+        ran    {:stage/id :publish :status :completed :publish/deliveries []}
         idle   [(outcome "c" {"Publish" :not-attempted "Mirror" :not-attempted})]
-        threw  (assoc ran :publish/deliveries [{:record/id "new" :record/delivery :unknown}])
+        broke  (assoc ran :status :failed)
+        threw  (assoc broke :publish/deliveries [{:record/id "new" :record/delivery :unknown}])
         partly (update threw :publish/deliveries conj {:record/id "newer" :record/delivery :delivered})
         doubt  #(assoc % :record/deliveries {"Publish" :unknown})
+        doubts [unsure (doubt side) (outcome "idle" {}) (doubt (outcome "gone" {}))]
         gone   [(outcome "c" {"Mirror" :delivered}) (assoc side :record/deliveries {}) (outcome "idle" {})]
         after  (fn [sink run now]
                  (recovery/outcomes-after before {:sink sink} {:stages [publish] :stage-runs [run]} {} now))]
-    (is (= gone (after whole-output-sink ran []))
-        "its deliveries and their errors go; another stage's delivery, a rejection and a record nobody sent stay")
-    (is (= gone (after whole-output-sink partly []))
-        "its sink accounted for one record of two, so the target was written again")
-    (is (= before (after whole-output-sink {:stage/id :publish} []))
-        "a stage that did not get to its sink replaced nothing")
-    (is (= [unsure (doubt side) (outcome "idle" {}) (doubt (outcome "gone" {}))] (after whole-output-sink threw []))
-        "its sink gave no account of what it wrote, so what it delivered before is unknown, and nothing goes")
-    (is (= before (after (reify conn/SinkConnector) threw []))
-        "a sink that does not write its whole output leaves the earlier deliveries as they were")
-    (is (= [unsure] (take 1 (after (reify conn/SinkConnector) ran idle)))
-        "a delivery this run did not attempt keeps what the earlier run said of it, with the sink's error")))
+    (testing "the target is written again → the stage's deliveries and their errors go, and all else stays"
+      (is (= gone (after whole-output-sink ran []))))
+    (testing "its sink accounts for one record of two → the target was written again"
+      (is (= gone (after whole-output-sink partly []))))
+    (testing "the stage does not get to its sink → it replaces nothing"
+      (is (= before (after whole-output-sink {:stage/id :publish} []))))
+    (testing "its sink gives no account of what it wrote → what it delivered before is unknown, and nothing goes"
+      (is (= doubts (after whole-output-sink threw []))))
+    (testing "it has no record to send and its sink fails → what it delivered before is unknown, and nothing goes"
+      (is (= doubts (after whole-output-sink broke []))))
+    (testing "a sink that does not write its whole output → the earlier deliveries stay as they were"
+      (is (= before (after (reify conn/SinkConnector) threw []))))
+    (testing "a delivery this run does not attempt → it keeps what the earlier run said, with the sink's error"
+      (is (= [unsure] (take 1 (after (reify conn/SinkConnector) ran idle)))))))
