@@ -20,7 +20,7 @@
    `(rf)` starts, `(rf acc buf n)` takes N more bytes of BUF and may return
    `reduced` to take no more, `(rf acc)` gives the result. Each gives what
    a disk read gives for the same bytes: `line-count` the scanner's count,
-   `first-lines` `get-file`'s capped read."
+   `first-lines` `get-file`'s capped read, `text` the search index's read."
   (:require [clojure.string :as str])
   (:import (java.io ByteArrayOutputStream)
            (java.nio.charset StandardCharsets)))
@@ -41,6 +41,14 @@
          13 (recur (inc i) (inc n) true false)
          (recur (inc i) n false true))
        [n cr? tail?]))))
+
+(defn ^{:stratum 0} text
+  "A blob's whole text as the search index reads a file on disk: `slurp`'s
+   UTF-8, a malformed byte read as U+FFFD. It keeps every byte and decodes
+   them once at the end, so a character split across reads decodes whole."
+  ([] (ByteArrayOutputStream.))
+  ([^ByteArrayOutputStream kept] (.toString kept StandardCharsets/UTF_8))
+  ([^ByteArrayOutputStream kept ^bytes buf n-bytes] (.write kept buf 0 (int n-bytes)) kept))
 
 (defn- ^{:stratum 0} lines-result
   "`get-file`'s fields for LINES, the lines it keeps."
