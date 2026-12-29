@@ -17,6 +17,7 @@
 ;; limitations under the License.
 (ns ai.miniforge.release-executor.pr-lookup-test
   (:require
+   [ai.miniforge.release-executor.messages :as msg]
    [ai.miniforge.release-executor.pr-lookup :as pr-lookup]
    [clojure.test :refer [deftest is testing]]))
 
@@ -28,8 +29,13 @@
     (is (nil? (pr-lookup/parse-lookup "o/r" nil))))
   (testing "one PR"
     (is (= {:pr-number 7 :pr-url "https://github.com/o/r/pull/7" :pr-state "OPEN"
-            :pr-head-sha "abc"}
+            :pr-head-sha "abc" :pr-base nil :pr-created-at nil}
            (pr-lookup/parse-lookup "o/r" "7\thttps://github.com/o/r/pull/7\tOPEN\tabc\to\tr\tfalse\n"))))
+  (testing "given a line with its base and createdAt → both are read"
+    (is (= {:pr-base "main" :pr-created-at "2026-12-29T11:00:00Z"}
+           (select-keys (pr-lookup/parse-lookup
+                         "o/r" "7\thttps://github.com/o/r/pull/7\tOPEN\tabc\to\tr\tfalse\tmain\t2026-12-29T11:00:00Z\n")
+                        [:pr-base :pr-created-at]))))
   (testing "open before merged before closed, newest first within a state"
     (is (= 9 (:pr-number (pr-lookup/parse-lookup
                           "o/r"
@@ -68,16 +74,48 @@
         (is (nil? (found repository "7\thttps://github.com/o/r/pull/7\tOPEN\tabc\n")) (pr-str repository))))))
 
 (deftest ^{:stratum 0} lookup-argv-reads-every-prs-repository-test
-  (let [argv (pr-lookup/lookup-argv "mf/x")
+  (let [argv (pr-lookup/lookup-argv "mf/x" "feat/parent")
         flag (fn [f] (second (drop-while #(not= f %) argv)))]
     (is (= "mf/x" (flag "--head")))
+    (testing "given a base → only PRs into it; given none → main's, the base a PR is created into then"
+      (is (= "feat/parent" (flag "--base")))
+      (is (= "main" (second (drop-while #(not= "--base" %) (pr-lookup/lookup-argv "mf/x" nil))))))
+    (testing "given any-base → no --base, so PRs into every base"
+      (is (not-any? #{"--base"} (pr-lookup/lookup-argv "mf/x" pr-lookup/any-base))))
     (is (= "all" (flag "--state")))
     (testing "other forks' PRs cannot push the branch's own past the limit"
       (is (= (str Integer/MAX_VALUE) (flag "--limit"))))
-    (testing "each line ends with the head's owner, its name and whether it is a fork"
-      (is (re-find #"headRepositoryOwner,headRepository,isCrossRepository$" (flag "--json")))
-      (is (re-find #"\.headRepositoryOwner\.login, \.headRepository\.name, \.isCrossRepository\] \| @tsv$"
+    (testing "each line ends with the head's owner, its name, whether it is a fork, its base and its createdAt"
+      (is (re-find #"headRepositoryOwner,headRepository,isCrossRepository,baseRefName,createdAt$" (flag "--json")))
+      (is (re-find (re-pattern (str "\\.headRepositoryOwner\\.login, \\.headRepository\\.name, \\.isCrossRepository,"
+                                    " \\.baseRefName, \\.createdAt\\] \\| @tsv$"))
                    (flag "--jq"))))))
+
+(deftest ^{:stratum 0} test-a-pr-into-another-base-counts-as-the-creation-only-when-created-after-its-record
+  (let [recorded (java.time.Instant/parse "2026-12-29T12:00:00Z")
+        margin   (* 5 60 1000)
+        pr       (fn [base created] {:pr-base base :pr-created-at created})
+        counts?  (fn [p] (pr-lookup/this-creation? p "feat/parent" recorded margin))]
+    (testing "given a PR into the creation's base → it counts, whenever it was created"
+      (is (counts? (pr "feat/parent" "2026-01-01T00:00:00Z")))
+      (is (counts? (pr "feat/parent" nil))))
+    (testing "given a PR into another base created after the record, or within the margin before it → it counts"
+      (is (counts? (pr "main" "2026-12-29T12:00:01Z")))
+      (is (counts? (pr "main" "2026-12-29T12:00:00.5Z")) "with a fraction of a second")
+      (is (pr-lookup/this-creation? (pr "main" "2026-12-29T11:55:00.7Z") "feat/parent"
+                                    (java.time.Instant/parse "2026-12-29T12:00:00.5Z") margin)
+          "the fraction counts at the margin's edge")
+      (is (counts? (pr "main" "2026-12-29T11:56:00Z")))
+      (is (counts? (pr "main" "2026-12-29T11:55:00Z")) "at the margin's edge"))
+    (testing "given a PR into another base created before the margin, with no createdAt, an unparsed one, or no
+              record time → it does not count"
+      (is (not (counts? (pr "main" "2026-12-29T11:54:59Z"))))
+      (is (not (counts? (pr "main" nil))))
+      (is (not (counts? (pr "main" "yesterday"))))
+      (is (not (counts? (pr "main" ""))) "an empty createdAt")
+      (is (not (counts? (pr "main" "2026-13-40T12:00:01Z"))) "a date with no such month or day")
+      (is (not (counts? (pr "main" "2026-12-29T12:00:01Z and more"))) "text after the time")
+      (is (false? (pr-lookup/this-creation? (pr "main" "2026-12-29T12:00:01Z") "feat/parent" nil margin))))))
 
 (deftest ^{:stratum 0} open-url-test
   (let [ours    "https://github.com/o/r/pull/7\to\tr\tfalse"
@@ -144,6 +182,14 @@
     (testing "given push URLs that name several repositories, or none → no repository"
       (doseq [urls ["git@github.com:o/r.git\ngit@github.com:o/r-mirror.git\n" "/srv/git/r.git" ""]]
         (is (nil? (:repository (pr-lookup/head-from-lookups branch-r (read-ok urls)))) (pr-str urls))))
+    (testing "given a push URL that holds a %, alone or beside one that names a repository → {:stopped <a
+              failure saying so>}: gh does not start"
+      (doseq [urls ["https://github.com/o/my%2Dr.git" "ssh://git@github.com/o/my%2Dr.git" "git@github.com:o/my%2Dr.git"
+                    "git@github.com:o/r.git\nhttps://github.com/o/my%2Dr.git\n" "https://u%40x@github.com/o/r.git"]]
+        (let [{:keys [stopped] :as head} (pr-lookup/head-from-lookups branch-r (read-ok urls))]
+          (is (= [:stopped] (keys head)) urls)
+          (is (false? (:success? stopped)) urls)
+          (is (= (msg/t :pr/push-url-encoded) (:error stopped)) urls))))
     (testing "given an interrupted or timed-out lookup → {:stopped <that result>}"
       (let [interrupted {:success? false :output "" :error "cancelled" :interrupted? true}
             timed-out   {:success? false :output "" :error "deadline" :timed-out? true}]

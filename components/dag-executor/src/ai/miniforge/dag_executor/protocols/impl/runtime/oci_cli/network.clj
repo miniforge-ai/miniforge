@@ -87,18 +87,21 @@
                                        :value value :expected expected})
               {:fact fact :value value}))
 
-(defn ^{:stratum 0} runtime-facts
+(defn ^{:stratum 0} read-runtime-facts
   "The live facts the registry's `:isolated-network-qualified` entry
-   names, read with one `info` call, as a map of field to string; nil when
-   the runtime declares none or its output does not parse. A caller reads
-   them once per run and passes them to `check-isolated`."
-  [descriptor]
-  (when-let [{:keys [info-format fields]} (registry/flag (descriptor/kind descriptor)
-                                                         :isolated-network-qualified)]
-    (let [r      (run-runtime-timed default-release-timeout-ms descriptor "info" "--format" info-format)
+   names, read with one `info` call within TIMEOUT-MS, as {:facts map}, a
+   map of field to string, or nil when the runtime declares none or its
+   output does not parse; with :timed-out? true as well when that bound
+   stopped the call."
+  [descriptor timeout-ms]
+  (if-let [{:keys [info-format fields]} (registry/flag (descriptor/kind descriptor)
+                                                       :isolated-network-qualified)]
+    (let [r      (run-runtime-timed timeout-ms descriptor "info" "--format" info-format)
           values (str/split (str/trim (get r :out "")) #"\|" -1)]
-      (when (and (zero? (:exit r)) (= (count fields) (count values)))
-        (zipmap fields values)))))
+      (cond-> {:facts (when (and (zero? (:exit r)) (= (count fields) (count values)))
+                        (zipmap fields values))}
+        (:timed-out? r) (assoc :timed-out? true)))
+    {:facts nil}))
 
 (defn- ^{:stratum 0} owned-networks
   "The networks labeled with `attempt`, as a map of name to immutable id,
@@ -137,19 +140,30 @@
   "Creates `network` with bridge name `bridge`, labeled with `attempt`, and
    the options of the registry flag keys `create` (as
    `gateway-topology/topology` names them, `:isolated-network-create`
-   among them)."
-  [descriptor network bridge attempt create]
-  (let [kind    (descriptor/kind descriptor)
-        options (concat (mapcat #(registry/flag kind %) create)
-                        (some-> (registry/flag kind :network-bridge-name) (concat [bridge])))
-        r       (apply run-runtime-timed default-release-timeout-ms descriptor
-                       (concat ["network" "create"] options
-                               ["--label" (str attempt-label "=" attempt) network]))]
-    (if (zero? (:exit r))
-      (result/ok {:network network})
-      (result/err :egress/network-create-failed
-                  (messages/t :network/create-failed {:network network :err (str/trim (get r :err ""))})
-                  {:network network}))))
+   among them), within TIMEOUT-MS (`default-release-timeout-ms` when not
+   given). A create that bound stops is a :timeout failure; the runtime
+   may still have made the network, which carries the attempt's label."
+  ([descriptor network bridge attempt create]
+   (create-network! descriptor network bridge attempt create default-release-timeout-ms))
+  ([descriptor network bridge attempt create timeout-ms]
+   (let [kind    (descriptor/kind descriptor)
+         options (concat (mapcat #(registry/flag kind %) create)
+                         (some-> (registry/flag kind :network-bridge-name) (concat [bridge])))
+         r       (apply run-runtime-timed timeout-ms descriptor
+                        (concat ["network" "create"] options
+                                ["--label" (str attempt-label "=" attempt) network]))]
+     (cond
+       (zero? (:exit r))
+       (result/ok {:network network})
+
+       (:timed-out? r)
+       (result/err :timeout (messages/t :network/create-timeout {:network network :ms timeout-ms})
+                   {:network network :timeout-ms timeout-ms})
+
+       :else
+       (result/err :egress/network-create-failed
+                   (messages/t :network/create-failed {:network network :err (str/trim (get r :err ""))})
+                   {:network network})))))
 
 (defn- ^{:stratum 0} attached-containers
   "The names of the containers on the network with `id`, created, running
@@ -178,6 +192,12 @@
                   {:network network :container container}))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} runtime-facts
+  "The facts `read-runtime-facts` reads within `default-release-timeout-ms`.
+   A caller reads them once per run and passes them to `check-isolated`."
+  [descriptor]
+  (:facts (read-runtime-facts descriptor default-release-timeout-ms)))
 
 (defn ^{:stratum 1} at-least?
   "True when release version `v` is `floor` or later. False when either is

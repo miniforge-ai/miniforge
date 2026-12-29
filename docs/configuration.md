@@ -43,7 +43,23 @@ mf config init | edit | reset | validate
 - `MINIFORGE_AGENT_THINKING_MODEL` - Model for the planner and architect roles.
 - `MINIFORGE_AGENT_EXECUTION_MODEL` - Model for every other role.
 - `MINIFORGE_GIT_TOKEN`, `GH_TOKEN` - Token the release phase uses to open the
-  PR, checked in that order before `gh auth token`.
+  PR. The order is `MINIFORGE_GIT_TOKEN`, the profile's `:tokens :github`
+  (`$MINIFORGE_HOME/profile.edn`), `GH_TOKEN`, then
+  `gh auth token --hostname github.com`, so a profile token wins over
+  `GH_TOKEN`. The release uses the token only when
+  origin's host and every URL `git remote -v` lists are on github.com.
+  On the host, release ignores `GH_TOKEN` and `GITHUB_TOKEN` unless
+  origin and every remote are on github.com, with a token or without
+  one: it runs gh and git with both blank, so gh uses its stored login
+  for that host, from `gh auth login --hostname <host>`. gh
+  reads `GH_ENTERPRISE_TOKEN` for a GitHub Enterprise Server host, and
+  release leaves it as it is. A release, on the host and in the sandbox, runs
+  each `gh pr` command against origin's repository: through `-R`, and
+  on the host also `GH_REPO` and `GH_HOST`. A release that opens a PR
+  fails before gh runs, as `:pr-repository-unknown`, when origin names
+  no repository: a local path, a `file://` URL, or an SSH address on a
+  host other than github.com, such as a GitHub Enterprise Server SSH
+  origin or an SSH host alias. Give such an origin an https URL.
 - `MINIFORGE_RUNTIME` - Container runtime; see [Container runtime](#container-runtime).
 - `MINIFORGE_NETWORK_MONITOR` - Set to `off` (or `false`, `0`, `no`) to turn
   off the network-drop monitor. During a streaming CLI call (`:claude`,

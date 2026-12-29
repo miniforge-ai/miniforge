@@ -17,8 +17,9 @@
 ;; limitations under the License.
 (ns ai.miniforge.etl.qualification.admitted-plan-probes-test
   "The admitted-plan gate's probes observe what the product code does:
-   admission and decoding, single stages, spawning again, refusals, the ETL
-   entry point's backends, and files that name the Temporal SDK."
+   admission and decoding, single stages, spawning again, refusals, and
+   files that name the Temporal SDK. The probe of the ETL entry point's
+   backends runs a whole pack, so it is tested in projects/data-foundry."
   (:require
    [ai.miniforge.etl.qualification.admitted-plan-faults :as faults]
    [ai.miniforge.etl.qualification.admitted-plan-probes :as probes]
@@ -58,16 +59,6 @@
       (is (= {:admitted? true :success? false :scheduled? false :calls [] :published? false}
              (select-keys run [:admitted? :success? :scheduled? :calls :published?])))
       (is (string? (:error run))))))
-
-(deftest ^{:stratum 0} test-a-pack-runs-only-on-a-backend-there-is
-  (files/with-temp-dir
-    (fn [dir]
-      (testing "the local backend → the pack runs and publishes"
-        (is (= {:success? true :anomaly nil :scheduled? true :published? true}
-               (workspace/run-pack-on dir :local))))
-      (testing "a backend that does not exist → refused as unsupported, nothing run or published"
-        (is (= {:success? false :anomaly :unsupported :scheduled? false :published? false}
-               (workspace/run-pack-on dir :remote)))))))
 
 (deftest ^{:stratum 0} test-temporal-scan-finds-a-mention
   (testing "given a path with one file that requires the SDK, one that does not, and a path that is gone → the first is named, and the missing path has no files"

@@ -238,19 +238,26 @@
    `process/shell` on such a thread starts the process and then stops
    waiting for it. An interrupt during the wait still throws
    InterruptedException, as `process/shell` does, and leaves the process
-   running."
+   running. Unless `opts` give an :extra-env, it is empty, so one bound in
+   `babashka.process/*defaults*` adds nothing to the child's :env, as for
+   `run-bounded`'s :ignore-defaults-env?."
   [opts & args]
   (if (.isInterrupted (Thread/currentThread))
     (interrupted-result :shell/interrupted-before-start (command-label args))
-    (apply process/shell opts args)))
+    (apply process/shell (merge {:extra-env {}} opts) args)))
 
 (defn ^{:stratum 2} run-bounded
   "Run argv `args` with `non-interactive-env`, a deadline, and empty stdin
    unless :in gives it.
 
    opts: :dir, :env (the environment the child starts from; default
-   `parent-env` without `git-env/repository-env-vars`), :extra-env (merged over
-   `non-interactive-env`), :in (stdin text, bytes or file; default empty), :out
+   `parent-env` without `git-env/repository-env-vars`), :extra-env (merged
+   over `non-interactive-env`), :ignore-defaults-env? (pass an empty
+   :extra-env with the child's whole :env, so an :extra-env bound in
+   `babashka.process/*defaults*` adds nothing; release's own git and gh
+   calls set it. Without it that binding is merged over :env, as a caller
+   that binds GH_REPO and GH_HOST there expects), :in (stdin text, bytes
+   or file; default empty), :out
    (:string, the default, or :bytes for stdout as bytes; at the deadline
    :out is \"\" either way), :timeout-ms (default `default-timeout-ms`),
    :no-trace? (drop `trace-env-var?` variables from the child's
@@ -270,7 +277,7 @@
    flag set, so the caller's next bounded call starts nothing either. A
    process that cannot be started throws, as `process/shell` does;
    callers already catch that."
-  [args {:keys [dir env extra-env in out timeout-ms no-trace?]}]
+  [args {:keys [dir env extra-env in out timeout-ms no-trace? ignore-defaults-env?]}]
   (let [timeout-ms (or timeout-ms default-timeout-ms)
         label      (command-label args)
         stdin      (or in "")
@@ -284,6 +291,7 @@
                                      :out stdout
                                      :err :string
                                      :env (merge base-env non-interactive-env extra-env)}
+                              ignore-defaults-env? (assoc :extra-env {})
                               dir (assoc :dir (str dir)))
                             args)
             ;; bb's process record has no timed deref, so wait on a future.

@@ -60,31 +60,6 @@
   (when flag? (.interrupt (Thread/currentThread)))
   {:exit (if (= :interrupted? outcome) release/interrupted-exit-code 124) :out "" :err "" outcome true})
 
-(deftest ^{:stratum 0} test-the-check-reads-git-and-judges-with-its-roots
-  (testing "given git's answers, as git-out returns them: a PATH entry in a git dir the worktree's git names → refused; given no exec path, roots not three, or no listing → unreadable"
-    (let [base (str (fs/create-temp-dir {:prefix "fix-helpers-check-"}))
-          at #(str base "/" %)
-          answers (fn [exec roots listing]
-                    (fn [_ _ args] (case (first args) "--exec-path" exec "rev-parse" roots "config" listing)))
-          listing "local\u0000file:.git/config\u0000filter.lfs.process\ngit-lfs filter-process\u0000"
-          env {"PATH" (at "gitdir/bin")}]
-      (try
-        (io/make-parents (io/file base "gitdir/bin/git-lfs"))
-        (spit (at "gitdir/bin/git-lfs") "")
-        (.setExecutable (io/file (at "gitdir/bin/git-lfs")) true)
-        (fs/create-dirs (at "repo"))
-        (fs/create-dirs (at "exec"))
-        (with-redefs [sut/git-out (answers (str (at "exec") "\n") (str (at "repo") "\n" (at "gitdir") "\n" (at "gitdir") "\n") listing)]
-          (is (= [:program-unresolved] (mapv :reason (get-in (sut/check (at "repo") env) [:error :data :refused])))))
-        (with-redefs [sut/git-out (answers (str (at "exec") "\n") (str (at "repo") "\n" (at "repo") "\n" (at "repo") "\n") listing)]
-          (is (nil? (sut/check (at "repo") env))))
-        (doseq [[exec roots out] [[nil (str (at "repo") "\n" (at "repo") "\n" (at "repo") "\n") listing]
-                                  [(at "exec") (str (at "repo") "\n" (at "repo") "\n") listing]
-                                  [(at "exec") (str (at "repo") "\n" (at "repo") "\n" (at "repo") "\n") nil]]]
-          (with-redefs [sut/git-out (answers exec roots out)]
-            (is (= :fix-helper-unreadable (get-in (sut/check (at "repo") env) [:error :code])) (pr-str [exec roots out]))))
-        (finally (fs/delete-tree base))))))
-
 (deftest ^{:stratum 0} test-the-exec-path-keeps-each-character-but-the-newline
   (testing "given an exec path ending in a space that links into the worktree, beside the same path without the space outside it → refused; given the path without the space → accepted"
     (let [base (str (fs/create-temp-dir {:prefix "fix-helpers-exec-"}))
@@ -103,7 +78,7 @@
         (with-redefs [sut/git-out (answers (str (at "opt/exec ") "\n"))]
           (is (= [:program-unresolved] (mapv :reason (get-in (sut/check (at "repo") env) [:error :data :refused])))))
         (with-redefs [sut/git-out (answers (str (at "opt/exec") "\n"))]
-          (is (nil? (sut/check (at "repo") env))))
+          (is (dag/ok? (sut/check (at "repo") env))))
         (finally (fs/delete-tree base))))))
 
 (deftest ^{:stratum 0} test-a-root-keeps-a-carriage-return-git-prints
@@ -138,10 +113,37 @@
         (fs/create-dirs (at "exec"))
         (with-redefs [sut/git-out (fn [_ _ args]
                                     (case (first args) "--exec-path" (str (at "exec") "\n") "rev-parse" roots "config" listing))]
-          (is (nil? (sut/check "." {"PATH" (at "bin")}))))
+          (is (dag/ok? (sut/check "." {"PATH" (at "bin")}))))
         (finally (fs/delete-tree base))))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-the-check-reads-git-and-judges-with-its-roots
+  (testing "given git's answers, as git-out returns them: a PATH entry in a git dir the worktree's git names → refused; given it outside them → ok with the listing, its context and the exec path; given no exec path, roots not three, or no listing → unreadable"
+    (let [base (str (fs/create-temp-dir {:prefix "fix-helpers-check-"}))
+          at #(str base "/" %)
+          answers (fn [exec roots listing]
+                    (fn [_ _ args] (case (first args) "--exec-path" exec "rev-parse" roots "config" listing)))
+          listing "local\u0000file:.git/config\u0000filter.lfs.process\ngit-lfs filter-process\u0000"
+          env {"PATH" (at "gitdir/bin")}]
+      (try
+        (io/make-parents (io/file base "gitdir/bin/git-lfs"))
+        (spit (at "gitdir/bin/git-lfs") "")
+        (.setExecutable (io/file (at "gitdir/bin/git-lfs")) true)
+        (fs/create-dirs (at "repo"))
+        (fs/create-dirs (at "exec"))
+        (with-redefs [sut/git-out (answers (str (at "exec") "\n") (str (at "repo") "\n" (at "gitdir") "\n" (at "gitdir") "\n") listing)]
+          (is (= [:program-unresolved] (mapv :reason (get-in (sut/check (at "repo") env) [:error :data :refused])))))
+        (with-redefs [sut/git-out (answers (str (at "exec") "\n") (str (at "repo") "\n" (at "repo") "\n" (at "repo") "\n") listing)]
+          (let [{parsed :listing :keys [context exec-path]} (:data (sut/check (at "repo") env))]
+            (is (= [(entry "local" "file:.git/config" "filter.lfs.process" "git-lfs filter-process")] parsed))
+            (is (= [[(at "gitdir/bin")] (at "exec")] [(:path context) exec-path]))))
+        (doseq [[exec roots out] [[nil (str (at "repo") "\n" (at "repo") "\n" (at "repo") "\n") listing]
+                                  [(at "exec") (str (at "repo") "\n" (at "repo") "\n") listing]
+                                  [(at "exec") (str (at "repo") "\n" (at "repo") "\n" (at "repo") "\n") nil]]]
+          (with-redefs [sut/git-out (answers exec roots out)]
+            (is (= :fix-helper-unreadable (get-in (sut/check (at "repo") env) [:error :code])) (pr-str [exec roots out]))))
+        (finally (fs/delete-tree base))))))
 
 (deftest ^{:stratum 1} test-an-interrupt-of-a-git-read-is-rethrown-with-the-flag-set
   (testing "given git's run interrupted, with the flag set or not, past the deadline with the flag set, or an InterruptedException thrown as an ex-info's cause → check throws InterruptedException with the flag set; given an Error → rethrown"
@@ -170,21 +172,21 @@
 (deftest ^{:stratum 1} test-a-listing-refuses-each-judged-value-the-allowlist-does-not-approve
   (testing "given judged keys with values the allowlist lacks, an exempt key and a key outside the registry → a refusal for each judged one, by key, scope, origin and reason, without its value, and a message naming them"
     (let [c (helper-paths/context "/nonexistent-worktree" [] {"PATH" "/nonexistent-bin"} "/nonexistent-exec" 40)
-          listing [(entry "global" "file:/h/.gitconfig" "core.pager" "less")
+          listing [(entry "global" "file:/h/.gitconfig" "core.sshcommand" "ssh-x")
                    (entry "local" "file:.git/config" "filter.lfs.process" "git-lfs filter-process")
                    (entry "local" "file:.git/config" "alias.st" "status")
                    (entry "local" "file:.git/config" "user.name" "x")]
           refused (sut/refusals c rules/rules dag/command-config-keys listing)
           err (sut/refused-error "/w" "/x/git-core" refused)
           text (get-in err [:error :message])]
-      (is (= [(refusal "core.pager" "global" "file:/h/.gitconfig" :not-allowed)
+      (is (= [(refusal "core.sshcommand" "global" "file:/h/.gitconfig" :not-allowed)
               (refusal "filter.lfs.process" "local" "file:.git/config" :program-unresolved)]
              refused))
       (is (= [:fix-helper-refused refused] [(get-in err [:error :code]) (get-in err [:error :data :refused])]))
-      (doseq [s ["/w" "core.pager (global config, file:/h/.gitconfig)" "not on the helper allowlist"
+      (doseq [s ["/w" "core.sshcommand (global config, file:/h/.gitconfig)" "not on the helper allowlist"
                  "filter.lfs.process (local config, file:.git/config)" "its program is not found"]]
         (is (str/includes? text s) s))
-      (is (not (str/includes? text "less")))))
+      (is (not (str/includes? text "ssh-x")))))
   (testing "given a refused credential helper key whose URL holds a user and a token → named without them in the refusals and the message"
     (let [c (helper-paths/context "/nonexistent-worktree" [] {"PATH" "/nonexistent-bin"} "/nonexistent-exec" 40)
           refused (sut/refusals c rules/rules dag/command-config-keys

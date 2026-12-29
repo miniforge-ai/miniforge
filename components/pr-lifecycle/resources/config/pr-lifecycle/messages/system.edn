@@ -162,6 +162,8 @@
   "Git was stopped: the repository's own config in {path} sets {keys}. A rebase takes the programs git runs only from the global or system config. To name one for this repository alone, use includeIf there."
   :rebase/repository-transport
   "Git was stopped: a remote's address in {path} needs the transport helper git-remote-{transport}. A rebase runs one only when the global or system config sets protocol.{transport}.allow to always or user, and the repository's own does not set it. Git's other limits on transports still apply."
+  :rebase/remote-unresolved
+  "Git was stopped: git finds no address for the remote {remote} of {path}, and would use its name as the address. Give the remote a url. A remote other than origin can instead be removed, with any extensions.partialClone setting that names it."
   :rebase/local-destination
   "Not pushed: origin of {path} is a repository on this machine, whose hooks a push runs here. A rebase pushes to one only when the global or system config sets protocol.{transport}.allow to always or user, and the repository's own does not set it."
   :rebase/origin-group
@@ -242,6 +244,38 @@
   "the value is a credential helper's short name, which git runs as `git credential-<name>` through the shell, and the git the shell finds is not the one in git's exec path {exec-path}; name the helper by its absolute path"
   :fix/helper-config-unreadable
   "The git config of {path} could not be listed, or its top level, git dirs or git's exec path read, so its helpers cannot be checked"
+
+  ;; fix-target — the address a fix loop git command reaches the PR repository at
+  :fix/target-refused
+  "The address git would use for the PR repository is refused: {reason}"
+  :fix/target-option
+  "the config's url rules give an address that starts with -, or whose user or host starts with -"
+  :fix/target-userinfo
+  "the config's url rules give an address that names a user in an https URL or a password in any URL; the fix loop takes https credentials from a credential helper on its allowlist"
+  :fix/target-scheme
+  "the address uses the {scheme} transport; the fix loop uses https or ssh, or file when the operator's global or system config sets protocol.file.allow"
+  :fix/target-elsewhere
+  "the config's url rules give an address of another repository, on {host}"
+  :fix/target-file-elsewhere
+  "the config's url rules give a file address of another repository, or one the fix loop does not compare: a file:// URL with an authority, a file:: helper address, an address whose path holds a %, or one with no path"
+  :fix/target-no-host
+  "the config's url rules give an address whose authority names no host the fix loop reads: it is empty, holds two @, holds a ?, #, backslash or a character outside printable ASCII, holds a % in an https:// or ssh:// URL, or holds a [ or ] before an @"
+  :fix/target-no-slash
+  "the config's url rules give an address with no /, which git looks up as the name of a remote in the git directory's remotes/ and branches/ files, and would read a remote found there in place of the address"
+  :fix/target-port
+  "the address names port {port}, and the fix loop uses only {scheme}'s default port, {default}"
+  :fix/target-not-fixed
+  "the config's url rules would rewrite the address again, so git would not use the address checked"
+  :fix/target-named-remote
+  "a remote is configured under the address's name, and git would read that remote in place of the address"
+  :fix/target-remote-group
+  "a group of remotes is configured under the address's name, which git can fetch, and newer git push to, in place of the address"
+  :fix/target-partial-clone
+  "the repository is a partial clone, and git fetches its missing objects from a remote the config names"
+  :fix/target-http-variable
+  "the http setting is not on the fix loop's allowlist of http settings (config/pr-lifecycle/fix-target.edn)"
+  :fix/target-no-ssh
+  "the address uses ssh, and no ssh program was found on git's exec path or PATH that the worktree and its git dirs cannot replace"
 
   ;; checked-push — a commit refused, or not pushed
   :checked-push/unexpected-parents

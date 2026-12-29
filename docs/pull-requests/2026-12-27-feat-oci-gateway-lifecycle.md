@@ -351,7 +351,7 @@ No caller sets `:model-gateway/backend` until #3265's wiring, so no run changes 
 
 MINIFORGE_PR_BUDGET_OVERRIDE: the lines past 595 fix confirmed review findings in this PR and its gateway paths.
 
-The PR is at 1867 reportable lines. It was at 595 before Copilot's review of 4fd7381ce1, whose threads found faults
+The PR is at 1880 reportable lines. It was at 595 before Copilot's review of 4fd7381ce1, whose threads found faults
 in this PR's own acquire and release:
 
 1. The rollback removed the sidecar by its label (5068349562).
@@ -430,6 +430,9 @@ A fifth (5085364209) is the §8.2 registry vectors, a separate PR.
 It was at 1796 before the fix for Copilot's review of 174b7f452a, which found one more in this PR's code
 (5086347728), and the sweep that followed found one more of the same kind. Change 18 fixes both, and Testing Plan 4
 and 5 cover them. Most of its lines re-indent `build!`'s body under `cleaning-up-on-throw`.
+
+It was at 1867 before the merge of main f54ef51e32, whose `remove-attempt-containers` takes a label: the gateway's
+name filter became that function's fourth argument.
 
 ## Related Issues/PRs
 
