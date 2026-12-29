@@ -65,8 +65,8 @@ the start.
    check on every dependency, the pause without entries, with only the registry's or only the batch's, the checkpoint
    read dropped or reading another key, the interface on the old function, each DAG context and CLI path dropping
    the entries, the anomaly's reason, the event filter, the PR branch, and `reconstruct-context` ignoring the
-   checkpoint. With each restored, the 146 tests of those namespaces and the rate-limit, resilience, configurable-DAG,
-   governed-parents, task-execution, orchestrator and runner-context tests pass: 604 assertions. Each new row runs in
+   checkpoint. With each restored, the 148 tests of those namespaces and the rate-limit, resilience, configurable-DAG,
+   governed-parents, task-execution, orchestrator and runner-context tests pass: 614 assertions. Each new row runs in
    under 2 ms.
 5. The workflow component and project test namespaces fail on the same tests as on main, and on no others.
 
