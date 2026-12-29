@@ -1758,7 +1758,7 @@ PR. Paths are under `components/dag-executor/src/ai/miniforge/dag_executor/` unl
   under `[:error :data :model-gateway]`; a release whose sidecar release fails keeps the capsule's own release under
   `:capsule`, and one whose sidecar release throws carries the capsule's release on the throw. A start whose own
   removal fails or throws keeps the record it left, the program directory's alone when staging threw or the
-  sidecar's gate failed and its delete threw too, a thrown start's from anywhere in the throw's suppressed tree
+  sidecar's gate failed and its delete failed or threw, a thrown start's from anywhere in the throw's suppressed tree
   (`throwables/suppressed-tree`, which visits each throwable once), under the capsule's name, unless another record
   holds that name, so a release can try again. A start that fails,
   returned or thrown, lists no capsule: it releases its own gateway once, a kept record included, and deletes its

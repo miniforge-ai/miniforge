@@ -426,8 +426,9 @@
       (not (result/ok? image))  image
       (not (result/ok? staged)) staged
       :else
-      (let [;; A delete after the gate that throws carries the directory's
-            ;; record, and the gate's refusal when it returned one.
+      (let [;; A delete after the gate that fails keeps the directory's
+            ;; record, and one that throws carries it, with the gate's
+            ;; refusal when it returned one: no network or sidecar exists.
             dir-record {:attempt attempt :program-dir dir}
             gate (try+ (gated-argv descriptor launch sidecar id dir)
                        (catch Object _
@@ -436,7 +437,7 @@
             argv (get-in gate [:data :argv])]
         (if-not (result/ok? gate)
           (with-cleanup gate (attaching-on-throw gate #(carrying-record dir-record (partial remove-program-dir! dir)))
-            record)
+            dir-record)
           (let [steps   (concat
                          (for [{:keys [name bridge create]} (:networks topology)]
                            (fn [_] (network/create-network! descriptor name bridge attempt create)))

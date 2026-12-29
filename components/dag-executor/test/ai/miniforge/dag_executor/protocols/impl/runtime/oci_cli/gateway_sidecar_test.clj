@@ -791,6 +791,16 @@
             kept     (get @gateways capsule)]
         (is (= "FAKE gate" (ex-message e)))
         (is (kept? kept) "the record a release can retry")
+        (some-> (:program-dir kept) delete)))
+    (testing "given a gate refusal whose delete fails, not throws → the directory's record alone, no sidecar or network"
+      (let [gateways (atom {})
+            r        (with-redefs [session-files/delete-tree! (fn [_] (throw (java.io.IOException. "FAKE disk")))]
+                       (with-runtime (fake-runtime {})
+                         #(gateway-acquire/start! podman gateways (assoc (launch) :token (subs image-id 7 50)) 1000)))
+            kept     (get @gateways capsule)]
+        (is (= :security-policy-violation (get-in r [:error :code])))
+        (is (= #{:attempt :program-dir} (set (keys kept))))
+        (is (kept? kept) "the record a release can retry")
         (some-> (:program-dir kept) delete)))))
 
 (deftest ^{:stratum 2} test-a-directory-that-cannot-be-removed-is-a-release-failure-not-a-throw
