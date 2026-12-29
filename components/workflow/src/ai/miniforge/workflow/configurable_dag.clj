@@ -100,6 +100,8 @@
            :workflow-id (:execution/id ctx)
            :execution/workflow (:execution/workflow ctx)
            :pre-completed-ids pre-completed-ids
+           :pre-completed-branches (get-in ctx [:execution/opts :pre-completed-dag-branches]
+                                           (get execution-context :pre-completed-dag-branches {}))
            :on-task-start
            (fn [task-id]
              (notify-dag-task-start on-phase-start ctx task-id))

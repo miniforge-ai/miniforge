@@ -132,6 +132,18 @@
       (is (= [{:artifact/id "a"} {:artifact/id "b"} {:artifact/id "c"}]
              (core/extract-completed-dag-artifacts events))))))
 
+(deftest ^{:stratum 0} test-completed-tasks-events-give-their-branch-entries
+  (testing "given completed tasks' events → each that persisted a branch
+            gives its entry, and a task with none or a failed task gives none"
+    (let [events [{:event/type :dag/task-completed :dag/task-id :a
+                   :dag/result {:data {:task-branch "task/env-a" :task-commit-sha "c0ffee"
+                                       :pr-info {:branch "mf/a"}}}}
+                  {:event/type :dag/task-completed :dag/task-id :b :dag/result {:data {}}}
+                  {:event/type :dag/task-failed :dag/task-id :c
+                   :dag/result {:data {:task-branch "task/env-c"}}}]]
+      (is (= {:a {:branch "task/env-a" :pr-branch "mf/a" :commit-sha "c0ffee"}}
+             (core/extract-completed-dag-branches events))))))
+
 (deftest ^{:stratum 0} extract-workspace-checkpoints-test
   (testing "collects persisted workspace provenance for failed-task resume"
     (let [events [{:event/type :workspace/persisted
@@ -377,6 +389,7 @@
                                               :execution/dag-result {:paused? true
                                                                      :completed-task-ids ["task-1" "task-2"]
                                                                      :artifacts [{:artifact/id "art-1"}]
+                                                                     :branches {"task-1" {:branch "task/env-1"}}
                                                                      :pause-reason :rate-limit}}
                            :manifest {:workflow/phases-completed [:plan]}
                            :phase-results {:plan {:status :completed}}}]
@@ -390,6 +403,7 @@
                  (get-in ctx [:phase-results :plan])))
           (is (= #{"task-1" "task-2"} (:completed-dag-tasks ctx)))
           (is (= [{:artifact/id "art-1"}] (:completed-dag-artifacts ctx)))
+          (is (= {"task-1" {:branch "task/env-1"}} (:completed-dag-branches ctx)))
           (is (true? (:dag-paused? ctx)))
           (is (= :rate-limit (:dag-pause-reason ctx)))
           (is (= 0 (:event-count ctx))))))))
@@ -418,6 +432,7 @@
     (is (= core/paused? wr/paused?))
     (is (= core/extract-completed-dag-tasks wr/extract-completed-dag-tasks))
     (is (= core/extract-completed-dag-artifacts wr/extract-completed-dag-artifacts))
+    (is (= core/extract-completed-dag-branches wr/extract-completed-dag-branches))
     (is (= core/extract-workspace-checkpoints wr/extract-workspace-checkpoints))
     (is (= core/extract-completed-phases wr/extract-completed-phases))
     (is (= core/reconstruct-context wr/reconstruct-context))

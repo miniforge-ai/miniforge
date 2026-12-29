@@ -23,10 +23,14 @@
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.logging.interface :as log]
+   [ai.miniforge.workflow.checkpoint-store :as checkpoint-store]
+   [ai.miniforge.workflow.configurable-dag :as configurable-dag]
    [ai.miniforge.workflow.dag-loop :as dag-loop]
    [ai.miniforge.workflow.dag-merge :as dag-merge]
    [ai.miniforge.workflow.dag-rate-limit :as dag-rate-limit]
    [ai.miniforge.workflow.dag-sub-workflow :as sub]
+   [ai.miniforge.workflow.execution-dag :as execution-dag]
+   [ai.miniforge.workflow.interface.resume :as workflow-resume]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]))
 
@@ -113,3 +117,21 @@
             the child is not failed for it"
     (is (not (contains? (:b (resumed-opts :local [(task :a []) (task :b [:a])] #{} {}))
                         :dag/merge-anomaly)))))
+
+(deftest ^{:stratum 2} test-a-checkpoint-resume-restores-the-branches
+  (testing "given a checkpoint of a paused DAG with entries → the workflow's
+            resume context holds them; given no checkpoint → an empty map"
+    (with-redefs [checkpoint-store/load-checkpoint-data
+                  (fn [_ _] {:machine-snapshot {:execution/dag-result {:completed-task-ids [:a :b]
+                                                                       :branches recorded}}})]
+      (is (= recorded (:pre-completed-branches (workflow-resume/resume-context (str (random-uuid)))))))
+    (with-redefs [checkpoint-store/load-checkpoint-data (fn [_ _] nil)]
+      (is (= {} (:pre-completed-branches (workflow-resume/resume-context (str (random-uuid)))))))))
+
+(deftest ^{:stratum 2} test-every-dag-context-carries-the-restored-branches
+  (testing "given a resumed run's opts with entries → the run's DAG context
+            and a configurable workflow's both hold them"
+    (let [ctx {:execution/id (random-uuid)
+               :execution/opts {:pre-completed-dag-tasks #{:a} :pre-completed-dag-branches recorded}}]
+      (is (= recorded (:pre-completed-branches (#'execution-dag/dag-context ctx))))
+      (is (= recorded (:pre-completed-branches (#'configurable-dag/build-dag-context ctx {} {})))))))

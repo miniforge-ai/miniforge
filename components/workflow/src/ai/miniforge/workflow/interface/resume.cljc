@@ -23,7 +23,7 @@
       [clojure.string :as str])
      :clj
      (:require
-      [ai.miniforge.workflow.dag-resilience :as dag-resilience])))
+      [ai.miniforge.workflow.dag-resume-branches :as dag-resume-branches])))
 
 #?(:bb
    (defn resume-context
@@ -37,5 +37,6 @@
                        :runtime :bb}))))
    :clj
    (def resume-context
-     "Load resume context for workflow-id from checkpointed DAG state."
-     dag-resilience/resume-context))
+     "Load resume context for workflow-id from checkpointed DAG state,
+      with the completed tasks' branch-registry entries."
+     dag-resume-branches/resume-context))

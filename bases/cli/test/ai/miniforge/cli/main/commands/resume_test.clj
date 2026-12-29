@@ -115,6 +115,7 @@
                        :event-count 0
                        :completed-dag-tasks #{:task-a}
                        :completed-dag-artifacts [{:artifact/id "art-1"}]
+                       :completed-dag-branches {:task-a {:branch "task-a" :pr-branch nil :commit-sha "c0ffee"}}
                        :workspace-checkpoint {:branch "task-a"
                                               :bundle-path "/tmp/task-a.bundle"}
                        :phase-results {:plan {:status :completed}}
@@ -152,6 +153,8 @@
                (:pre-completed-dag-tasks @run-pipeline-opts)))
         (is (= [{:artifact/id "art-1"}]
                (:pre-completed-artifacts @run-pipeline-opts)))
+        (is (= {:task-a {:branch "task-a" :pr-branch nil :commit-sha "c0ffee"}}
+               (:pre-completed-dag-branches @run-pipeline-opts)))
         (is (= {:branch "task-a"
                 :bundle-path "/tmp/task-a.bundle"}
                (:resume-workspace @run-pipeline-opts)))))))

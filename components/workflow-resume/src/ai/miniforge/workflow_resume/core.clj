@@ -73,6 +73,21 @@
        (mapcat #(get-in % [:dag/result :data :artifacts] []))
        vec))
 
+(defn ^{:stratum 0} extract-completed-dag-branches
+  "Each completed task's branch-registry entry, from its `:dag/task-completed`
+   event: the branch it persisted, the branch its PR pushed, and the commit
+   it last pushed, by task id. A task that persisted no branch has none."
+  [events]
+  (into {}
+        (keep (fn [event]
+                (let [data (get-in event [:dag/result :data])]
+                  (when (and (= :dag/task-completed (:event/type event)) (:task-branch data))
+                    [(:dag/task-id event)
+                     {:branch     (:task-branch data)
+                      :pr-branch  (get-in data [:pr-info :branch])
+                      :commit-sha (:task-commit-sha data)}]))))
+        events))
+
 (defn ^{:stratum 0} extract-workspace-checkpoints
   "Workspace persistence records emitted at phase boundaries.
 
@@ -256,6 +271,13 @@
       checkpoint-artifacts
       event-artifacts)))
 
+(defn- ^{:stratum 1} restored-completed-dag-branches
+  "The completed tasks' registry entries: the paused DAG result's
+   (`dag-execution-paused`), over those its events carry."
+  [checkpoint-data events]
+  (merge (extract-completed-dag-branches events)
+         (get (checkpoint-dag-result checkpoint-data) :branches {})))
+
 (defn- ^{:stratum 1} restored-workspace-checkpoint
   [events]
   (last (extract-workspace-checkpoints events)))
@@ -353,6 +375,7 @@
      :event-count          — int (count of events that passed shape validation)
      :completed-dag-tasks  — set of DAG task IDs that succeeded
      :completed-dag-artifacts — recovered artifacts from completed DAG tasks
+     :completed-dag-branches — completed tasks' branch-registry entries, by id
      :dag-paused?          — boolean
      :dag-pause-reason     — keyword or nil
      :resume/requires-controller? — any identity marker forbids host execution
@@ -398,6 +421,7 @@
               dag-pause-info (restored-dag-pause-info checkpoint-data events)
               completed-dag-tasks (restored-completed-dag-tasks checkpoint-data events dag-pause-info)
               completed-dag-artifacts (restored-completed-dag-artifacts checkpoint-data events)
+              completed-dag-branches (restored-completed-dag-branches checkpoint-data events)
               workspace-checkpoint (restored-workspace-checkpoint events)
               manifest (or (:manifest checkpoint-data)
                            (read-at-root workflow-checkpoints/read-checkpoint-manifest workflow-id root))
@@ -414,6 +438,7 @@
            :event-count (count events)
            :completed-dag-tasks completed-dag-tasks
            :completed-dag-artifacts completed-dag-artifacts
+           :completed-dag-branches completed-dag-branches
            :workspace-checkpoint workspace-checkpoint
            :dag-paused? (boolean dag-pause-info)
            :dag-pause-reason (:pause-reason dag-pause-info)
