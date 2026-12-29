@@ -95,7 +95,7 @@ None. No caller passes `:pipeline-run/owned`.
 
 ## Related Issues/PRs
 
-Part of #2424 (tracker #2421). Builds on #3694 and #3692.
+Part of #2424 (tracker #2421). Base: `main`; it depends on no open PR. It builds on #3694 and #3692, both merged.
 
 ## Checklist
 
