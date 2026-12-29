@@ -44,15 +44,20 @@ files.
    docstring says so, and a project test shows both cases.
 5. `fix-gpg-home` (new):
    1. `home`: the gpg home for an environment, as gpg finds it: GNUPGHOME when set and not empty, else `.gnupg` in
-      HOME, or in this user's home when HOME is unset or empty. A leading `~/` is the home directory; a relative
-      home stays relative, as gpg takes it from the directory it runs in.
+      HOME. A leading `~/` is HOME; a relative home stays relative, as gpg takes it from the directory it runs in.
+      Nil when neither GNUPGHOME nor HOME is set and not empty, or a `~/` home has no HOME: gpg then takes the home
+      from the password database, which the JVM's `user.home` need not match.
    2. `conf-paths`: the entries of the home named `common.conf`, or the `.conf` file of gpg, gpgsm, gpg-agent,
-      dirmngr, scdaemon, keyboxd or tpm2daemon, each also in a `-<version>` form.
-   3. `check`: `dag/err :fix-gpg-home-refused` when the home or one of those files is `fix-helper-paths/inside?` the
-      worktree or a git dir, links followed. A missing home outside them passes. The refusal names the path from the
-      worktree and none of its content (message `:fix/gpg-home-inside`).
+      dirmngr, scdaemon, keyboxd or tpm2daemon, each also in a `-<version>` form, matched in any case, since on a
+      case-insensitive file system gpg's open of `gpg.conf` reads a `GPG.CONF`. `:unlisted` for a directory that
+      cannot be listed, such as an execute-only one, whose files gpg can still open by name.
+   3. `check`: dag/ok of the home when neither it nor one of those files is `fix-helper-paths/inside?` the worktree
+      or a git dir, links followed; a missing home outside them passes. Else `dag/err :fix-gpg-home-refused`, its
+      `:problem` `:inside` naming the path from the worktree and none of its content (`:fix/gpg-home-inside`),
+      `:no-home` (`:fix/gpg-home-unknown`) or `:unlisted` (`:fix/gpg-home-unlisted`).
 6. `fix-gate/gate` passes its direction to the helper check, and for :local runs `fix-gpg-home/check` on the clean
-   environment the command runs with, with the helper check's path context.
+   environment the command runs with, with the helper check's path context, and sets the command's GNUPGHOME to the
+   home the check judged, so gpg reads that directory.
 
 The commands that run under :fetch are `git ls-remote` and `git fetch`. Neither starts a signer or a signature
 verifier, and the pinned options set `fetch.recurseSubmodules=false`, so no nested fetch runs.
@@ -69,14 +74,19 @@ verifier, and the pinned options set `fetch.recurseSubmodules=false`, so no nest
    `push.gpgSign=false`; each key the shipped file exempts for :push is a gpg key, and the pin is present.
 3. `fix-gpg-home-test` (new, no gpg runs):
    1. `test-the-gpg-home-is-found-as-gpg-finds-it`: GNUPGHOME, an empty or unset GNUPGHOME, `~/`, a relative
-      GNUPGHOME and an empty HOME.
+      GNUPGHOME, GNUPGHOME without HOME; nil for no GNUPGHOME with an empty or unset HOME, and for `~/` without HOME.
    2. `test-a-gpg-home-or-conf-file-the-worktree-can-change-is-refused`: a home in the worktree, existing or not, HOME
       in the worktree, a relative home and a home linked into the worktree are refused; each of the ten conf names
-      tested, linked from a home outside into the worktree or the git dir, is refused; plain conf files outside, a
-      missing home outside and a linked `pubring.kbx` pass. The refusal names the path from the worktree and not the
-      file's content.
+      tested and two case variants (`GPG.CONF`, `Common.Conf-2`), linked from a home outside into the worktree or the
+      git dir, is refused; plain conf files outside, a
+      missing home outside and a linked `pubring.kbx` pass, the first giving its home. The refusal names the path from
+      the worktree and not the file's content.
+   3. `test-a-gpg-home-the-check-cannot-know-or-list-is-refused` (new): no GNUPGHOME and no HOME is refused as
+      `:no-home`; an execute-only home outside is refused as `:unlisted`, naming it. The second row is skipped when
+      the process runs as root, which can list the directory.
 4. `fix-gate-test`: the stubbed check takes the direction. For :local the gate runs the gpg home check on the clean
-   environment and returns its refusal; for :fetch and :push it does not run it.
+   environment, returns its refusal, and on success sets GNUPGHOME to the home it gives; for :fetch and :push it does
+   not run it and sets no GNUPGHOME.
 5. `fix-helpers-test`, `fix-helpers-integration-test`: the existing check calls pass `:local`, which judges what the
    check judged before.
 6. `fix-gate-integration-test` (miniforge project, real git):
@@ -86,7 +96,8 @@ verifier, and the pinned options set `fetch.recurseSubmodules=false`, so no nest
    2. `test-a-push-under-the-pins-starts-no-signer` (new): push.gpgSign true and gpg.program a marker script, with a
       remote that takes signed pushes. A push under the :push triple succeeds and leaves no marker; with `--signed`
       on the command line, or without the pin, the marker runs.
-   3. `test-a-signer-reads-the-gpg-home-the-gate-checks` (new): runs only where gpg 2.4 or later is on PATH, and
+   3. `test-a-signer-reads-the-gpg-home-the-gate-checks` (new): runs only where gpg 2.4 or later is on PATH, links
+      that gpg into the first directory of the gate's PATH so it runs the gpg it checked, and
       asserts nothing elsewhere, as its `:doc` says. With a gpg home outside the worktree whose `common.conf` names a
       recording script as keyboxd, the :local gate passes and a signed `commit-tree` under its triple runs the script
       with that home as `--homedir`. With the same home in the worktree the :local gate refuses it, naming `.gh`. gpg
@@ -94,26 +105,28 @@ verifier, and the pinned options set `fetch.recurseSubmodules=false`, so no nest
       dirmngr, so gpg starts none of them and no process is left. It takes about 9 s, which gpg spends waiting for the
       keyboxd socket the script never makes, and its signed `commit-tree` runs under `bounded-git`'s 60 s bound, which
       fails the test if reached. No mutant ran for the bound, since one would hang for 60 s.
-7. Under Babashka, the fix component test namespaces but `fix-loop-head-test`, which needs the JVM: 106 tests, 735
+7. Under Babashka, the fix component test namespaces but `fix-loop-head-test`, which needs the JVM: 107 tests, 743
    assertions, 0 failures.
-8. Under Babashka, 21 mutants, all killed, with the restored tests passing (17 tests, 139 assertions): the exemption
+8. Under Babashka, 26 mutants, all killed, with the restored tests passing (20 tests, 151 assertions): the exemption
    applied to :local; widened to all `gpg.*` keys; an exemption with directions never holding; gpg.program's
    exemption without :fetch; an empty `:directions` accepted; the gate checking every command as :local; the check
    ignoring the direction; the push signing pin removed (killed by the unit and the project test); the gate skipping
    the gpg home check (killed by the unit and the real-gpg test); the gpg home check on the environment before
    cleaning; GNUPGHOME ignored (unit and real-gpg test); an empty GNUPGHOME taken; an empty HOME taken; `~/` not
    expanded; the conf files not judged; the `-<version>` forms not judged; scdaemon.conf not judged; the refusal
-   naming the absolute path.
+   naming the absolute path; conf names matched in one case only; no HOME falling back to `user.home` (killed by
+   the home and the check test); an unlisted home taken as empty; GNUPGHOME not set for :local.
 9. On the JVM, nine component and three project namespaces, `*warn-on-reflection*` on and no warning in the
-   pr-lifecycle namespaces: six passes in one JVM, 396 tests, 3840 assertions, 0 failures, 0 errors. The new
-   component tests took 0 ms and 12 ms at their best warm pass. The three new project tests took 418 ms, 693 ms and
-   9856 ms; the last waits for gpg's keyboxd connection to time out.
+   pr-lifecycle namespaces: six passes in one JVM, 414 tests, 3912 assertions, 0 failures, 0 errors. The new
+   component tests took 0 ms, 1 ms and 15 ms at their best warm pass. The three new project tests took 418 ms, 693 ms
+   and 9937 ms; the last waits for gpg's keyboxd connection to time out.
 
 ## Size
 
-342 reportable lines, under the 600-line budget: 115 source, 227 test, counted from #3701's head. Four commits, of
+392 reportable lines, under the 600-line budget: 147 source, 245 test, counted from #3701's head. Five commits, of
 150 lines (the directions, the push signing pin and their tests), 153 (`fix-gpg-home`, the gate's call and their unit
-tests), 40 (the real-gpg project test) and 5 (that test's bound), a merge of #3701's branch, and this doc.
+tests), 40 (the real-gpg project test), 5 (that test's bound) and 110 (the unknown and unlisted home refusals, any-case
+conf names, the GNUPGHOME pin and the test's gpg link), two merges of #3701's branch, and this doc.
 
 ## Deployment Plan
 
@@ -130,10 +143,8 @@ Limits:
 2. It judges where the files are, not what they say; a home outside the worktree and git dirs is the operator's.
 3. It judges dirmngr.conf and scdaemon.conf with the rest. Whether dirmngr or scdaemon start during a sign was not
    traced.
-4. With no HOME in the environment, gpg takes the home directory from the password database and `home` takes the
-   JVM's `user.home`. They agreed on this machine and in a container run as root. They can differ when the JVM runs
-   with `-Duser.home` set, and did in a container run under a uid the image does not name: gpg used `//.gnupg`, and
-   `user.home` was `?`, which makes the home relative, so the check refuses it.
+4. With neither GNUPGHOME nor HOME in the environment, gpg takes the home from the password database, which this
+   process cannot read as gpg does, so the check refuses the command.
 
 ## Related Issues/PRs
 
