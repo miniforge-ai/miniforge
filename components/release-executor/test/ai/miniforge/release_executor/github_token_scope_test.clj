@@ -68,9 +68,10 @@
    (coreutils timeout(1)'s) and as an interrupted one."
   [124 130])
 
-(def ^{:stratum 0} ^:private cleared-repo
-  "The env a host-mode gh call with no token runs with: GH_REPO cleared."
-  {"GH_REPO" ""})
+(def ^{:stratum 0} ^:private withheld-env
+  "The env a host-mode gh call runs with once the release withheld its
+   token: GH_TOKEN and GITHUB_TOKEN blank, GH_REPO cleared."
+  {"GH_REPO" "" "GH_TOKEN" "" "GITHUB_TOKEN" ""})
 
 (def ^{:stratum 0} ^:private no-login-exit
   "gh auth status's exit code when the host has no login."
@@ -236,16 +237,16 @@
     (let [[state [argv opts]] (host-release tenant-url)]
       (is (nil? (:github-token state)))
       (is (= ["gh" "auth" "status" "--hostname" "tenant.ghe.com"] argv))
-      (is (= cleared-repo (:extra-env opts))))))
+      (is (= withheld-env (:extra-env opts))))))
 
 (deftest ^{:stratum 2} test-a-ghes-origin-gets-no-token-and-its-enterprise-token-is-untouched
   (testing "given a GitHub Enterprise Server origin → no token, gh checked for that
-            host, and no env set but GH_REPO cleared, so the GH_ENTERPRISE_TOKEN
-            gh reads there is neither set nor removed"
+            host, with GH_TOKEN and GITHUB_TOKEN blank and GH_REPO cleared, so the
+            GH_ENTERPRISE_TOKEN gh reads there is neither set nor removed"
     (let [[state [argv opts]] (host-release ghes-origin)]
       (is (nil? (:github-token state)))
       (is (= ["gh" "auth" "status" "--hostname" "ghes.example.com"] argv))
-      (is (= cleared-repo (:extra-env opts))))
+      (is (= withheld-env (:extra-env opts))))
     (let [[_ calls] (sandbox-release ghes-origin)
           [command opts] (auth-call calls)]
       (is (= "gh auth status --hostname ghes.example.com" command))
@@ -295,7 +296,7 @@
         (is (not (core/failed? state)) (pr-str url))
         (is (nil? (:github-token state)) (pr-str url))
         (is (some? argv) (pr-str url))
-        (is (= cleared-repo (:extra-env opts)) (pr-str url))))))
+        (is (= withheld-env (:extra-env opts)) (pr-str url))))))
 
 (deftest ^{:stratum 2} test-an-origin-that-holds-a-percent-sign-fails-the-release
   (testing "given an origin with %2D in its path (https, ssh:// or scp-style), or a % in its host or userinfo →
@@ -420,7 +421,7 @@
         (is (nil? (get-in opts [:env "GH_TOKEN"])) other)
         (is (nil? (:github-token state-h)) other)
         (is (= ["gh" "auth" "status" "--hostname" "github.com"] argv) other)
-        (is (= cleared-repo (:extra-env opts-h)) other)))))
+        (is (= withheld-env (:extra-env opts-h)) other)))))
 
 (deftest ^{:stratum 2} test-a-listing-row-with-whitespace-drops-the-token
   (testing "given a listing whose URL or remote name holds a space or a tab, which gh
@@ -487,7 +488,7 @@
       (is (nil? (get-in opts [:env "GH_TOKEN"])))
       (is (nil? (:github-token state-h)))
       (is (= ["gh" "auth" "status" "--hostname" "github.com"] argv))
-      (is (= cleared-repo (:extra-env opts-h))))))
+      (is (= withheld-env (:extra-env opts-h))))))
 
 (deftest ^{:stratum 2} test-an-ssh-origin-on-another-host-checks-gh-s-login-for-every-host
   (testing "given an SSH origin on a host other than github.com, which gh reads through

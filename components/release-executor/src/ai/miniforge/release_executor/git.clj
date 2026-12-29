@@ -89,7 +89,8 @@
 
 (defn- ^{:stratum 0} gh-shell-opts
   "shell/run-bounded option map for a remote git or gh call, injecting the
-   caller's `github-token` as GH_TOKEN (`push-auth/token-env`), so
+   caller's `github-token` as GH_TOKEN, or GH_TOKEN and GITHUB_TOKEN
+   blank for `push-auth/withheld` (`push-auth/host-token-env`), so
    host-mode uses the same credential the pipeline resolved — parity with
    sandbox's gh-exec-opts :env injection. GH_REPO is cleared with or
    without a token (`push-auth/cleared-repo-env`), so an ambient GH_REPO
@@ -104,10 +105,18 @@
    (:ignore-defaults-env?)."
   ([worktree-path github-token] (gh-shell-opts worktree-path github-token nil))
   ([worktree-path github-token extra-env]
-   (cond-> {:extra-env (merge push-auth/cleared-repo-env (push-auth/token-env github-token) extra-env)
+   (cond-> {:extra-env (merge push-auth/cleared-repo-env (push-auth/host-token-env github-token) extra-env)
             :ignore-defaults-env? true}
-     worktree-path (assoc :dir (str worktree-path))
-     github-token  (assoc :no-trace? true))))
+     worktree-path                           (assoc :dir (str worktree-path))
+     (push-auth/carried-token github-token) (assoc :no-trace? true))))
+
+(defn- ^{:stratum 0} fetch-token
+  "The token argument a fetch of origin passes to `gh-shell-opts` for the
+   release's GITHUB-TOKEN: `push-auth/withheld` when the release withheld
+   its token, so the fetch runs with GH_TOKEN and GITHUB_TOKEN blank, else
+   nil: a fetch carries no token of the release's own."
+  [github-token]
+  (when (= push-auth/withheld github-token) github-token))
 
 (defn- ^{:stratum 0} repo-env
   "The env a gh command on REPOSITORY, `<host>/<owner>/<repo>`, adds to
@@ -508,9 +517,10 @@
    Arguments:
    - worktree-path - Path to git worktree root
    - branch-name   - Name for the new branch
+   - github-token  - optional: the release's token argument (`fetch-token`)
 
    Returns {:success? bool :branch string :base-branch string :error string}"
-  [worktree-path branch-name]
+  [worktree-path branch-name & [github-token]]
   (or
    (validate-safe-branch-name branch-name)
    (try
@@ -529,7 +539,7 @@
           ;; Best-effort: a fetch failure (offline worktree) degrades to a
           ;; possibly-stale base rather than aborting the release.
            fetch-r (shell/run-bounded ["git" "fetch" "origin" default-branch]
-                                      (gh-shell-opts worktree-path nil))
+                                      (gh-shell-opts worktree-path (fetch-token github-token)))
           ;; An interrupt does not degrade: a checkout started on the
           ;; interrupted thread would run on unwatched.
            checkout-r (when-not (:interrupted? fetch-r)
@@ -546,13 +556,14 @@
 
    Used when a stacked-PR base is a parent task's branch: pulls it so later
    `origin/<base>` range diffs and commits-ahead resolve on the host.
+   `github-token`, optional, is the release's token argument (`fetch-token`).
    Returns a shell-result."
-  [worktree-path branch]
+  [worktree-path branch & [github-token]]
   (or
    (validate-safe-branch-name branch)
    (try
      (let [r (shell/run-bounded ["git" "fetch" "origin" (str branch)]
-                                (gh-shell-opts worktree-path nil))]
+                                (gh-shell-opts worktree-path (fetch-token github-token)))]
        (if (zero? (:exit r))
          (result/shell-success {:output (get r :out "")})
          (result/shell-failure (get r :err "") (shell/stop-data r))))
@@ -654,13 +665,14 @@
    runs and the push runs once with the ambient environment.
    Shared by push-branch!, push-commit! and force-push!."
   [worktree-path github-token push!]
-  (let [plan!  #(origin-token-plan (fn [args] (bounded-exec! worktree-path args config-list-timeout-ms))
-                                   github-token)
-        result (push! (when (and github-token (not (:env (plan!))))
+  (let [token  (push-auth/carried-token github-token)
+        plan!  #(origin-token-plan (fn [args] (bounded-exec! worktree-path args config-list-timeout-ms))
+                                   token)
+        result (push! (when (and token (not (:env (plan!))))
                         push-auth/withheld-token-env))]
     ;; A push stopped at its deadline or interrupted may have reached
     ;; origin: retrying it would hide that unknown outcome behind the retry's.
-    (if (or (result/succeeded? result) (not github-token)
+    (if (or (result/succeeded? result) (not token)
             (:timed-out? result) (:interrupted? result))
       result
       (let [{:keys [env skip]} (plan!)]
@@ -823,13 +835,14 @@
    `push-auth/withheld-token-env`."
   [worktree-path branch github-token git-args]
   (try
-    (let [carry? (and github-token
+    (let [token  (push-auth/carried-token github-token)
+          carry? (and token
                       (:env (origin-token-plan
                              (fn [args] (bounded-exec! worktree-path args config-list-timeout-ms))
-                             github-token)))
+                             token)))
           argv   (into ["git"] (concat git-args ["ls-remote" "origin" (str "refs/heads/" branch)]))
           r      (shell/run-bounded argv (gh-shell-opts worktree-path github-token
-                                                        (when (and github-token (not carry?))
+                                                        (when (and token (not carry?))
                                                           push-auth/withheld-token-env)))]
       (if (zero? (:exit r))
         (result/shell-success {:sha (dag/ls-remote-sha (get r :out "") branch)})

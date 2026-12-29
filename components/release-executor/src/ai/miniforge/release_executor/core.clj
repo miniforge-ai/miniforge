@@ -95,6 +95,21 @@
     {:env env}
     {}))
 
+(defn ^{:stratum 0} withhold
+  "STATE without its :github-token, marked :github-token-withheld?, so
+   each host gh and git call after the scope step runs with GH_TOKEN and
+   GITHUB_TOKEN blank (`host-token`)."
+  [state]
+  (assoc (dissoc state :github-token) :github-token-withheld? true))
+
+(defn ^{:stratum 0} host-token
+  "The token argument of every host gh and git call the release makes
+   for STATE: `push-auth/withheld` once the scope step withheld the token
+   (`withhold`), so the call runs with GH_TOKEN and GITHUB_TOKEN blank
+   (`push-auth/host-token-env`), else its :github-token."
+  [state]
+  (if (:github-token-withheld? state) push-auth/withheld (:github-token state)))
+
 (defn- ^{:stratum 0} read-origin
   "Run ARGV, a git read of origin's config, in STATE's worktree (host) or
    sandbox, bounded by `git/config-list-timeout-ms`. Returns its result."
@@ -589,7 +604,7 @@
                                                   {:target target :origin (or repository "")}))
 
         (not= push-auth/trusted-host host)
-        (dissoc (assoc pinned :pr-host (push-auth/login-host url host)) :github-token)
+        (withhold (assoc pinned :pr-host (push-auth/login-host url host)))
 
         (nil? token)
         (assoc pinned :pr-host host)
@@ -598,7 +613,7 @@
         (fail state :origin-read-stopped (stop-message remotes-r list-argv))
 
         (not (trusted-remotes? remotes-r))
-        (dissoc (assoc pinned :pr-host host) :github-token)
+        (withhold (assoc pinned :pr-host host))
 
         (anomaly/anomaly? token)
         (fail state (or (get-in token [:anomaly/data :type]) (:anomaly/type token)) (:anomaly/message token))
@@ -621,7 +636,7 @@
     (not (:create-pr? state)) state
     :else
     (let [gh-auth (if (:host-mode? state)
-                    (git/check-gh-auth! (:github-token state) (:pr-host state))
+                    (git/check-gh-auth! (host-token state) (:pr-host state))
                     (sandbox/check-gh-auth! (:executor state) (:environment-id state)
                                             (gh-exec-opts state) (:pr-host state)))]
       (if (:authenticated? gh-auth)
@@ -669,7 +684,7 @@
                         (metadata/release-branch-name run-id (:task provenance) task-description)
                         (:release/branch-name release-meta))
           result (if host-mode?
-                   (git/create-branch! worktree-path branch-name)
+                   (git/create-branch! worktree-path branch-name (host-token state))
                    (sandbox/create-branch! executor environment-id branch-name))]
       (if-not (result/succeeded? result)
         (fail state :branch-create-failed (:error result))
@@ -680,7 +695,7 @@
               override? (and base-branch-override (not= base-branch-override detected))
               fetch-r   (when override?
                           (if host-mode?
-                            (git/fetch-branch! worktree-path base-branch-override)
+                            (git/fetch-branch! worktree-path base-branch-override (host-token state))
                             (sandbox/fetch-branch! executor environment-id base-branch-override)))
               ;; Degrade gracefully: if the parent branch can't be fetched
               ;; (e.g. not yet on the remote), fall back to detected default.
@@ -730,7 +745,7 @@
                                (git/exec! worktree-path ["git" "rev-parse" "HEAD"])
                                (sandbox/exec! executor environment-id "git rev-parse HEAD"))
                       :found (if host-mode?
-                               (git/find-pr! worktree-path branch base-branch (:github-token state)
+                               (git/find-pr! worktree-path branch base-branch (host-token state)
                                              (:pr-repository state))
                                (sandbox/find-pr! executor environment-id branch base-branch
                                                  (:pr-repository state) (gh-exec-opts state)))}))]
@@ -867,12 +882,12 @@
     (let [{:keys [branch host-mode? worktree-path executor environment-id commit-sha]} state
           push (fn []
                  (if host-mode?
-                   (git/push-branch! worktree-path branch (:github-token state))
+                   (git/push-branch! worktree-path branch (host-token state))
                    (sandbox/push-branch! executor environment-id branch
                                          (assoc (gh-exec-opts state) :git-credentials? true))))
           probe (fn [_]
                   (let [r (if host-mode?
-                            (git/remote-branch-sha! worktree-path branch (:github-token state))
+                            (git/remote-branch-sha! worktree-path branch (host-token state))
                             (sandbox/remote-branch-sha! executor environment-id branch
                                                         (gh-exec-opts state)))]
                     (when (result/succeeded? r)
@@ -1117,7 +1132,7 @@
                                        (git/exec! worktree-path
                                                   ["git" "commit" "--amend" "--no-edit" "--no-verify"]))]
                         (if (and commit-r (result/succeeded? commit-r))
-                          (git/force-push! worktree-path branch (:github-token state))
+                          (git/force-push! worktree-path branch (host-token state))
                           (or commit-r add-r)))
                       (let [add-r    (sandbox/exec! executor environment-id (str "git add " rel-path))
                             commit-r (when (result/succeeded? add-r)
