@@ -162,7 +162,11 @@
         (is (= outside-text (slurp outside)))
         (is (= old-text (contents dir "src/old.clj")))))))
 
-(deftest ^{:stratum 2} test-a-formatter-is-given-no-path-text-cannot-name
+(deftest ^{:stratum 2
+           :doc "The rows of a changed src/<0xff>.clj run only where the file system takes a name that is not
+                 UTF-8 (`undecodable-names?`); elsewhere the test asserts only that the unchanged
+                 src/<U+FFFD>.clj is not rewritten."}
+  test-a-formatter-is-given-no-path-text-cannot-name
   (doseq [[where ctx-of] [["on the host" worktree-ctx] ["in the capsule" git-fixture/capsule-ctx]]]
     (let [[dir base] (undecodable-attempt (config-edn rewrite))
           result     (check dir base (ctx-of dir))]
@@ -173,9 +177,7 @@
                       " → the changed one is not rewritten, and denies as misnamed")
           (is (= [false [[:format-misnamed ["src/\uFFFD.clj"]]]]
                  ((juxt :passed? #(mapv (juxt :type :files) (:errors %))) result)))
-          (is (= "(ns odd)\n" (:out (shell/sh "sh" "-c" "cat \"src/$(printf '\\377').clj\"" :dir (str dir)))))))))
-  (when-not undecodable-names?
-    (println "SKIP test-a-formatter-is-given-no-path-text-cannot-name: the file system refuses a name that is not UTF-8")))
+          (is (= "(ns odd)\n" (:out (shell/sh "sh" "-c" "cat \"src/$(printf '\\377').clj\"" :dir (str dir))))))))))
 
 (deftest ^{:stratum 2} test-a-link-check-that-fails-denies
   (let [[dir base] (attempt (config-edn rewrite))
