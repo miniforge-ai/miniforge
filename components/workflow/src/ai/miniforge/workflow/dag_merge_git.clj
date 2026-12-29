@@ -67,8 +67,11 @@
    `merge-base` and `cat-file` read objects and refs, `ls-files` reads the
    index, and `worktree prune` and `worktree remove` delete a worktree's
    files. The last two also let a refused merge remove its temp worktree.
-   Every other step is checked, so a step added later is checked until it
-   is put here."
+   `worktree remove` stays hook-free only because the merge passes
+   `--force`: without it git first runs a status in the worktree to check
+   it is clean, and that status writes the index and runs
+   post-index-change. Every other step is checked, so a step added later is
+   checked until it is put here."
   #{["rev-parse"] ["merge-base"] ["cat-file"] ["ls-files"]
     ["worktree" "prune"] ["worktree" "remove"]})
 

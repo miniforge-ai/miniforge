@@ -190,7 +190,9 @@ git merge --no-edit \
   lists that config, in the directory the step runs in, except for six
   steps that write neither a ref nor the index: `rev-parse`,
   `merge-base`, `cat-file`, `ls-files`, `worktree prune` and
-  `worktree remove`. While its local or worktree scope sets a hook
+  `worktree remove`, which the merge runs with `--force` (without it
+  git runs a status in the worktree, which writes the index). While
+  its local or worktree scope sets a hook
   key, or git cannot list it, no other step runs, and the merge fails
   with `:anomalies/dag-multi-parent-merge-failed` and
   `:merge/reason :config-hooks`.

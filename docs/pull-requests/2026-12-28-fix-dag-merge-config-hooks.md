@@ -37,7 +37,8 @@ Every merge git command also passes `-c maintenance.auto=false -c gc.auto=0`.
 
 1. `dag-merge-git`:
    1. `hook-free-steps`: the six exempt steps, as `step-of` gives them, the subcommand and for `worktree` the one
-      after it. Its docstring says why each writes no ref or index.
+      after it. Its docstring says why each writes no ref or index, and that `worktree remove` is among them only
+      because the merge passes `--force`: without it git runs a status in the worktree, which writes the index.
    2. `config-refusal`: nil for an exempt step, or when `release/config-hooks-failure`, run in the step's directory,
       finds nothing. Otherwise the step's result without starting git: exit -1, the check's message as `:err`, and
       `:config-refusal` with the step and each hook key once.
