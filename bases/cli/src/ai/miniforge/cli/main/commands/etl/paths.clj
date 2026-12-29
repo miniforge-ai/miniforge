@@ -28,6 +28,13 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(defn ^{:stratum 0} from-caller
+  "`path` as an absolute path. A relative one is read from the directory
+   the command was called from: the JVM command runs from the checkout's
+   root, and would read it from there."
+  [path]
+  (str (fs/absolutize (str path))))
+
 (defn- ^{:stratum 0} single-file-under
   "If exactly one .edn file lives under `dir/subdir`, return its abs path;
    otherwise nil (caller decides whether to error)."

@@ -18,18 +18,21 @@
 (ns ai.miniforge.etl.durable-run-integration-test
   "A pack whose run is not over when its process ends, and the process that
    goes on with the run or gives it up: each test runs the pack of
-   `recover-fixtures` more than once, through `runner/run-pack` on local
-   files."
+   `recover-fixtures` more than once, through `runner/run-pack` or the `run`
+   command, on local files."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.etl.cursors :as cursors]
+   [ai.miniforge.etl.main :as main]
    [ai.miniforge.etl.messages :as msg]
    [ai.miniforge.etl.recover-fixtures :as fx]
+   [ai.miniforge.etl.report :as report]
    [ai.miniforge.etl.runner :as runner]
    [ai.miniforge.etl.runs :as runs]
    [ai.miniforge.pipeline-run-store.interface :as run-store]
    [ai.miniforge.schema.interface :as schema]
    [clojure.java.io :as io]
+   [clojure.string :as str]
    [clojure.test :refer [deftest is testing use-fixtures]])
   (:import
    [java.nio.file Files]
@@ -80,6 +83,10 @@
 (def ^{:stratum 0} ^:private replace-run
   "The context of a run that gives an unfinished one up."
   {:runs/unfinished :replace})
+
+(def ^{:stratum 0} ^:private named-runs-directory
+  "A directory for the pack's runs that is not the one beside its pipeline."
+  "kept-runs")
 
 (def ^{:stratum 0} ^:private cancelled
   "The context of a run that is cancelled before its first stage."
@@ -143,6 +150,20 @@
   [context]
   (with-redefs [cursors/persist-cursors! dies]
     (is (thrown? Error (fx/run-pack! fx/*dir* archive context)))))
+
+(defn- ^{:stratum 1} run-command
+  "The lines that the `run` command prints for the pack in `fx/*dir*` with
+   `options`, and the status it exits with."
+  [& options]
+  (let [code           (atom nil)
+        [pipeline env] (map (comp str in-dir) [pipeline-file env-file])
+        run            (partial apply main/-main "run" pipeline "--env" env options)
+        printed        (with-redefs [main/exit! (partial reset! code)] (with-out-str (run)))]
+    [(str/split-lines printed) @code]))
+
+(def ^{:stratum 1} ^:private resumed-line
+  "The summary's line of a run that found every stage of the pack ended."
+  (msg/t :run/resumed {:value stage-count}))
 
 (deftest ^{:stratum 1} test-a-run-that-ended-does-not-stop-the-next
   (doseq [[label archive-file context ending] [["completed" archive {} :completed]
@@ -273,5 +294,38 @@
     (testing "given the same pipeline with another environment file → another run, which the unfinished one does not stop"
       (is (not= :store/run-unfinished (reason elsewhere)))
       (is (some? (status elsewhere))))))
+
+(deftest ^{:stratum 2} test-the-command-goes-on-with-a-run-whose-process-died
+  (let [_                (die-while-keeping! {})
+        _                (unpublish!)
+        [refused failed] (run-command)
+        unwritten        (written)
+        [resumed ended]  (run-command "--resume")]
+    (testing "given a run whose process died, and no option → the command fails and runs no stage"
+      (is (= report/failed-exit-code failed))
+      (is (some #{(msg/t :run/failed)} refused))
+      (is (= [nil nil] unwritten)))
+    (testing "given --resume → the run ends, no stage runs again, and the summary counts the stages found ended"
+      (is (= report/successful-exit-code ended) (pr-str resumed))
+      (is (some #{resumed-line} resumed))
+      (is (= [nil nil] (written))))))
+
+(deftest ^{:stratum 2} test-the-command-gives-up-a-run-whose-process-died
+  (testing "given a run whose process died, and --replace → another run, which runs every stage and is not said to be resumed"
+    (let [_             (die-while-keeping! {})
+          _             (unpublish!)
+          [lines ended] (run-command "--replace")]
+      (is (= report/successful-exit-code ended) (pr-str lines))
+      (is (not-any? #{resumed-line} lines))
+      (is (every? some? (written))))))
+
+(deftest ^{:stratum 2} test-the-command-keeps-runs-where-it-is-told
+  (testing "given --runs-dir → the run is kept in that directory, which was not there before"
+    (let [elsewhere     (in-dir named-runs-directory)
+          _             (run-with {})
+          before        (.exists elsewhere)
+          [lines ended] (run-command "--runs-dir" (str elsewhere))]
+      (is (= [false report/successful-exit-code] [before ended]) (pr-str lines))
+      (is (seq (.list elsewhere))))))
 
 (use-fixtures :each fx/in-temp-dir)

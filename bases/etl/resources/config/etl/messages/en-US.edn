@@ -45,6 +45,10 @@
   :run/store-refused      "etl run: the run store refused this run ({reason})."
   :run/end-not-recorded   "etl run: the run is over, but the run store could not record that."
   :run/failed-end-not-recorded "{error} — and the run store could not record that the run is over."
+  :run/resumed            "  resumed: {value} stage(s) had ended already"
+  :run/resume-hint        "  the run is not over: go on with it with --resume"
+  :run/resume-recovering-hint "  the run is not over: go on with it with --resume --recover {run}"
+  :run/unfinished-options "etl run: --resume and --replace exclude each other"
 
   ;; Going on from an earlier run (--recover)
   :run/recover-hint       "  to send only what is still undelivered, run again with --recover {run}"
@@ -65,7 +69,7 @@
   :run/cursor-save-failed "etl run: pipeline completed but its cursors could not be saved, so the next run would re-ingest from scratch — {error}"
 
   ;; -------- Argument validation --------
-  :run/usage              "usage: etl run <pipeline.edn> --env <env.edn> [--out <result.edn|.json>] [--recover <run-id>] [--workbench-out <snapshot.json> --experiment-id <id> --label <label> --source-hash <sha256:...> [--baseline <snapshot.json>]]"
+  :run/usage              "usage: etl run <pipeline.edn> --env <env.edn> [--out <result.edn|.json>] [--recover <run-id>] [--resume | --replace] [--runs-dir <dir>] [--workbench-out <snapshot.json> --experiment-id <id> --label <label> --source-hash <sha256:...> [--baseline <snapshot.json>]]"
   :run/missing-env        "etl run: missing --env <env.edn>"
 
   ;; Workbench adapter emission
@@ -97,7 +101,7 @@
 
   ;; -------- `help` subcommand --------
   :help/usage             "usage: etl {run|list|validate|registry} ..."
-  :help/run               "  run      <pipeline.edn> --env <env.edn> [--out <path>] [--recover <run-id>] [--workbench-out <snapshot.json> ...]"
+  :help/run               "  run      <pipeline.edn> --env <env.edn> [--out <path>] [--recover <run-id>] [--resume | --replace] [--runs-dir <dir>] [--workbench-out <snapshot.json> ...]"
   :help/list              "  list     [<search-path>]"
   :help/validate          "  validate <pipeline.edn> --env <env.edn>"
   :help/registry          "  registry --out <registry.edn|.json>"
