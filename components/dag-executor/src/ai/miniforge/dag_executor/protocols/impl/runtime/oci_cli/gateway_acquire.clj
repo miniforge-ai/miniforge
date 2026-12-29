@@ -135,6 +135,17 @@
     (when (or (nil? attempt) (= attempt (:attempt record)))
       (select-keys record [:attempt :sidecar :networks]))))
 
+(defn ^{:stratum 0} late-failure!
+  "Logs `r`, an acquire that failed after its deadline, which no caller
+   holds, when it carries what its gateway's rollback release left
+   (`:gateway-left`): its code and that record, which holds no secret.
+   It runs no release: the rollback already tried twice. nil otherwise."
+  [logger r]
+  (when-let [what (get-in r [:error :data :gateway-left])]
+    (log/warn logger :dag-executor :oci/late-acquire-left
+              {:message (messages/t :oci/late-acquire-left {:attempt (:attempt what)})
+               :data    {:code (get-in r [:error :code]) :gateway-left what}})))
+
 (def ^:private ^{:stratum 0} evidence-keys
   [:evidence/model-gateway :evidence/model-gateway-unavailable])
 

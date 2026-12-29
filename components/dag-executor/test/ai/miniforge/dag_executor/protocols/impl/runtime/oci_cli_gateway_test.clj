@@ -528,6 +528,34 @@
             (is (= "x-gateway" (:sidecar (deref released 5000 nil))) "the late ok acquire is released")
             (is (= [:stop :remove] (take-last 2 (steps calls))) "its capsule first")))))))
 
+(deftest ^{:stratum 2} test-an-acquire-that-fails-after-its-deadline-logs-what-its-gateway-left
+  (let [late    (promise)
+        started (promise)
+        cancel  future-cancel
+        busy    (result/err :egress/gateway-release-failed "busy")
+        [logger entries] (log/collecting-logger)]
+    (with-fake-runtime {#'sidecar/start!           start-with-secrets
+                        #'oci-ctr/create-container (fn [& _]
+                                                     (deliver started true)
+                                                     ;; Past the deadline, at most 10 s, as in the test above.
+                                                     (let [end (+ (System/nanoTime) 10000000000)]
+                                                       (while (and (not (realized? late)) (< (System/nanoTime) end))
+                                                         (Thread/onSpinWait)))
+                                                     (result/err :container-create-failed "no"))
+                        #'sidecar/release!         (constantly busy)
+                        #'future-cancel            (fn [f] (deref started 2000 nil) (cancel f))}
+      (fn [_]
+        (let [ex (assoc (executor) :logger logger)]
+          (testing "given a create that fails after the deadline and a gateway release that fails twice → logged once"
+            (is (= :timeout (fx/code (acquire! ex (assoc fx/governed :acquisition-timeout-ms 20)))))
+            (deliver late true)
+            (let [end (+ (System/nanoTime) 5000000000)]
+              (while (and (empty? @entries) (< (System/nanoTime) end))
+                (Thread/onSpinWait)))
+            (is (= [:container-create-failed] (map #(get-in % [:data :code]) @entries)))
+            (is (some? (get-in (first @entries) [:data :gateway-left :sidecar])))
+            (is (not (str/includes? (pr-str @entries) fake-token)))))))))
+
 (deftest ^{:stratum 2} test-the-capsule-gets-the-time-left-after-its-gateway-started
   ;; The gate's clock is an atom the fake sidecar start advances, so the
   ;; time the start takes is set by the test, not slept.

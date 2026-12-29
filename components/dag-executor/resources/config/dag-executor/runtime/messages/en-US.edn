@@ -39,6 +39,7 @@
   :oci/acquire-failed        "OCI runtime acquire failed"
   :oci/acquire-deadline      "[oci-cli] acquire-environment! deadline {ms}ms exceeded; cancelling runtime subprocess."
   :oci/late-release-failed   "The acquire of {environment-id} finished after its deadline, and its release failed."
+  :oci/late-acquire-left     "An acquire of attempt {attempt} failed after its deadline, and its model gateway's release failed."
   :oci/acquire-timeout       "OCI runtime acquire-environment! exceeded {ms}ms — likely a stuck daemon or image pull"
   :oci/command-interrupted   "Runtime command interrupted"
   :oci/command-timeout       "Runtime command exceeded {ms}ms deadline — process destroyed"
