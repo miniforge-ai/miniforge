@@ -26,6 +26,7 @@
    lives here."
   (:require
    [ai.miniforge.dag-executor.host-git-guard :as guard]
+   [ai.miniforge.dag-executor.host-git-guard.encoding :as encoding]
    [ai.miniforge.dag-executor.host-git-guard.messages :as msg]
    [ai.miniforge.dag-executor.protocols.executor :as proto]
    [ai.miniforge.dag-executor.result :as result]))
@@ -112,7 +113,7 @@
         checkout  (canonical-checkout repo-path)]
     (when-let [verdict (get @drift-verdicts checkout)]
       (*warn-fn* (str (msg/t :guard/host-drifted-before-acquire) " "
-                      (pr-str verdict))))
+                      (pr-str (encoding/readable-report verdict)))))
     (-> (guard/snapshot repo-path)
         (result/and-then
          (fn [before]
@@ -146,7 +147,7 @@
   [delegate environment-id]
   (letfn [(condemn [checkout report message]
             (swap! drift-verdicts assoc checkout report)
-            (*warn-fn* (str message " " (pr-str report)))
+            (*warn-fn* (str message " " (pr-str (encoding/readable-report report))))
             (result/err :host-git-drift message report))]
     (let [before   (get @acquired-environments environment-id)
           released (proto/release-environment! delegate environment-id)]

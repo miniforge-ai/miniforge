@@ -17,8 +17,8 @@
 ;; limitations under the License.
 (ns ai.miniforge.pipeline-runner.connector-stage
   "Ingest and publish stage executors: open the stage's connector, extract or
-   publish through it, and close it. Also builds the cursor entries the
-   scheduler records for ingest stages."
+   publish through it, and close it. Also builds the cursor entries a
+   run's progress keeps for ingest stages."
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.connector.interface :as conn]
             [ai.miniforge.pipeline-runner.delivery :as delivery]

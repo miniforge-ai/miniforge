@@ -18,7 +18,7 @@
 (ns ai.miniforge.pipeline-runner.spawn
   "Dynamic spawns as result data: a completed stage's spawn fn decides its
    children, each a stage def whose id derives from the parent's id and the
-   child's name, and the scheduler wires those children into the running
+   child's name, and the run's progress wires those children into the running
    DAG. A spawn fn that returns the same requests again gives the same
    child stage defs, ids included."
   (:require [ai.miniforge.dag-executor.interface :as dag]
