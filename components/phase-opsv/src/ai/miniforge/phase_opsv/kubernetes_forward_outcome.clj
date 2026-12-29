@@ -26,7 +26,6 @@
 (defn ^{:stratum 0} with-record [failure id record result audited]
   (let [key (if (effect/valid? record) :effect/transaction :effect/read-failure)]
     (cond-> (update failure :anomaly/data assoc :effect/id id key record)
-      (anomaly/anomaly? audited) (assoc-in [:anomaly/data :opsv/audit-unconfirmed?] true)
       (and (anomaly/anomaly? result) (anomaly/anomaly? audited))
       (assoc-in [:anomaly/data :opsv/audit-failure] audited))))
 

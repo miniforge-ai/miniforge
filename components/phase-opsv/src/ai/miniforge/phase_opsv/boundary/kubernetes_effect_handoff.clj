@@ -24,19 +24,24 @@
             (reset! stage error))
           (throw+ error))))
 
-(defn- ^{:stratum 0} with-permit! [stage prepared permit!]
-  (let [owned (volatile! nil)]
-    (letfn [(submit! [] (when (compare-and-set! stage ::admitting ::starting)
-                          (let [handle (http/start! prepared)]
-                            (reset! stage (if handle ::submitted ::not-submitted))
-                            (vreset! owned handle))))]
-      (try+
-        (permit! submit!)
-        @owned
-        (catch Object _
-          (if-let [pending (::http/pending @owned)]
-            (cleanup/after-failure! (:throwable &throw-context) (partial transport/release! pending))
-            (throw+)))))))
+(defn- ^{:stratum 0} start-once! [stage prepared owned]
+  (when (compare-and-set! stage ::admitting ::starting)
+    (let [handle (http/start! prepared)]
+      (reset! stage (if handle ::submitted ::not-submitted))
+      (vreset! owned handle))))
+
+(defn- ^{:stratum 0} with-permit! [stage start! permit!]
+  (let [owned (volatile! nil)
+        submit! #(start! owned)]
+    (try+
+      (permit! submit!)
+      @owned
+      (catch Object _
+        (if-let [pending (::http/pending @owned)]
+          (cleanup/after-failure! (:throwable &throw-context) (partial transport/release! pending))
+          (throw+)))
+      ;; A permit that exited without calling submit! cannot launch a late request.
+      (finally (compare-and-set! stage ::admitting ::not-submitted)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -48,9 +53,9 @@
   ;; Authority can lapse during preparation. Only a normal nil return proves no submission after entering start!.
   (try+
     (when-let [prepared (http/prepare settings record)]
-      (with-permit! stage prepared permit!))
+      (with-permit! stage (partial start-once! stage prepared) permit!))
     (catch Error error
-      ;; A nil start is conclusive. Settle and audit that refusal before propagating the release failure.
+      ;; No start or a nil start proves refusal. An exception inside start! does not.
       (if (= ::not-submitted @stage) (do (defer! error) nil) (throw+)))
     (catch InterruptedException e
       (.interrupt (Thread/currentThread))

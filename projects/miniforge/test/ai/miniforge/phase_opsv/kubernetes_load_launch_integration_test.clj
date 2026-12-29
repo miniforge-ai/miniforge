@@ -7,7 +7,6 @@
             [ai.miniforge.effect-transaction.interface :as effect]
             [ai.miniforge.execution-grant.interface :as grant]
             [ai.miniforge.phase-opsv.boundary.kubernetes-forward-dispatch :as dispatch]
-            [ai.miniforge.phase-opsv.boundary.kubernetes-load-provider-admission :as admission]
             [ai.miniforge.phase-opsv.boundary.kubernetes-effect-http :as http]
             [ai.miniforge.phase-opsv.boundary.kubernetes-load-provider :as provider]
             [ai.miniforge.phase-opsv.interface :as phase]
@@ -73,20 +72,15 @@
     (is (= record (effect/read-record (:effects-directory runtime) (:effect/id record))))
     (is (= [:proposed :failed] (mapv :opsv/effect-state (forward/dispositions fixture))))))
 
-(defn- ^{:stratum 0} not-submitted! [{:keys [host/runtime] :as fixture}]
-  (let [fatal (AssertionError.)
-        starts (atom 0)
-        launch! (partial permit/release-fault! phase/execute-kubernetes-load-creation! fixture nil fatal nil)
-        [[error interrupted?] calls] (with-redefs [http/start! (fn [_] (swap! starts inc) nil)] (launch!))
-        id (get-in fixture [:input :load :limits :effect/id])
-        record (effect/read-record (:effects-directory runtime) id)]
-    (is (identical? fatal error))
-    (is (false? interrupted?))
-    (is (= 1 @starts))
-    (is (empty? (creation/posts calls)))
-    (is (= :failed (:effect/state record)))
-    (is (= (msg/ts :load/submission-refused) (:effect/failure record)))
-    (is (= [:proposed :committing :failed] (mapv :opsv/effect-state (forward/dispositions fixture))))
+(defn- ^{:stratum 0} check-settlement! [submitted? refused? {:keys [host/runtime] :as fixture}]
+  (let [id (get-in fixture [:input :load :limits :effect/id])
+        record (effect/read-record (:effects-directory runtime) id)
+        outcome (if submitted? :unknown-outcome :failed)
+        states (cond-> [:proposed :committing] (not refused?) (conj outcome))]
+    (is (= (peek states) (:effect/state record)))
+    (when (= :failed (peek states))
+      (is (= (msg/ts :load/submission-refused) (:effect/failure record))))
+    (is (= states (mapv :opsv/effect-state (forward/dispositions fixture))))
     (is (some? (:grant/revoked-at (grant/current (:authority-directory runtime) (:effect/grant-id record)))))))
 
 (defn- ^{:stratum 0} confirmed! [execute! mutations path interruption fixture]
@@ -105,13 +99,37 @@
 
 (defn- ^{:stratum 0} capture-stage! [stage fixture]
   (letfn [(interrupt! [& _] (throw (InterruptedException.)))]
-    (with-redefs [admission/admit (if (= :admission stage) interrupt! admission/admit)
+    (with-redefs [provider/prepare-handoff (if (= :admission stage) interrupt! provider/prepare-handoff)
                   http/prepare (if (= :prepare stage) interrupt! http/prepare)
                   http/start! (if (= :start stage) interrupt! http/start!)
                   http/observe! (if (= :observe stage) interrupt! http/observe!)]
       (faults/capture-interruption! (partial creation/execute fixture)))))
 
+(defn- ^{:stratum 0} launch-fault! [stage refusal fixture pending fatal starts]
+  (let [commit! effect/commit-current!]
+    (with-redefs [dispatch/launch-if-current! (if (= :before stage) (fn [& _] (throw fatal)) dispatch/launch-if-current!)
+                  http/start! (partial permit/start-at! stage starts http/start!)
+                  effect/commit-current! (if refusal (partial permit/refuse-settlement! refusal commit!) commit!)]
+      (permit/release-fault! phase/execute-kubernetes-load-creation! fixture pending fatal nil))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} settlement! [stage refusal fixture]
+  (let [fatal (AssertionError.)
+        starts (atom 0)
+        pending (java.util.concurrent.CompletableFuture.)
+        [[error interrupted?] calls] (launch-fault! stage refusal fixture pending fatal starts)
+        submitted? (= :submitted stage)
+        errors (.getSuppressed fatal)]
+    (is (identical? fatal error))
+    (is (false? interrupted?))
+    (is (= (if (= :before stage) 0 1) @starts))
+    (is (= (if submitted? 1 0) (count (creation/posts calls))))
+    (is (= submitted? (.isCancelled pending)))
+    (check-settlement! submitted? refusal fixture)
+    (is (= (if refusal [{:effect/settlement-failure :unconfirmed}] []) (mapv ex-data errors)))
+    (is (every? (comp nil? ex-cause) errors))
+    (when refusal (is (= (msg/ts :effect/settlement-unconfirmed) (ex-message (first errors)))))))
 
 (def ^{:stratum 1} ^:private check-creation!
   (partial confirmed! phase/execute-kubernetes-load-creation! creation/posts [:input :load :limits :effect/id]))
@@ -167,14 +185,11 @@
   (creation/with-creatable pending-post!))
 
 (deftest ^{:stratum 1} test-rejected-provider-never-enters-dispatch
-  (let [reject (constantly (admission/admit nil nil nil))
+  (let [reject (constantly (provider/prepare-handoff nil nil nil))
         unavailable (partial unreadable provider/prepare-handoff provider/submit!)]
     (doseq [[prepare reason] [[reject :load/provider-rejected] [unavailable :load/preflight-unavailable]]]
       (with-redefs [provider/prepare-handoff prepare]
         (creation/with-creatable (partial check-rejection! creation/execute creation/posts reason))))))
-
-(deftest ^{:stratum 1} test-fatal-release-after-known-non-submission-escapes
-  (creation/with-creatable not-submitted!))
 
 (deftest ^{:stratum 1} test-fatal-release-after-replica-patch
   (trial/with-executable (partial confirmed! phase/execute-kubernetes-replica-trial! trial/mutations [:request :effect/id] nil)))
@@ -192,6 +207,10 @@
     (is (some? (:grant/revoked-at (grant/current (:authority-directory runtime) (:effect/grant-id record)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-permit-errors-preserve-only-confirmed-settlement
+  (doseq [stage [:before :nil-start :submitted] refusal [nil :return :throw]]
+    (creation/with-creatable (partial settlement! stage refusal))))
 
 (deftest ^{:stratum 2} test-fatal-release-escapes-after-disposal-audit-and-revocation
   (creation/with-creatable (partial check-creation! nil)))

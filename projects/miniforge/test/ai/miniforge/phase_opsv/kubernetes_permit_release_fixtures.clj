@@ -2,7 +2,8 @@
 ;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.phase-opsv.kubernetes-permit-release-fixtures
-  (:require [ai.miniforge.effect-transaction.interface :as effect]
+  (:require [ai.miniforge.anomaly.interface :as anomaly]
+            [ai.miniforge.effect-transaction.interface :as effect]
             [ai.miniforge.execution-grant.interface :as grant]
             [ai.miniforge.phase-opsv.boundary.kubernetes-effect-audit :as audit]
             [ai.miniforge.phase-opsv.boundary.kubernetes-forward-dispatch :as dispatch]
@@ -13,6 +14,17 @@
             [slingshot.slingshot :refer [throw+ try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(defn ^{:stratum 0} refuse-settlement! [mode commit! dir id issued lookup clock invoke!]
+  ;; A JVM object cannot round-trip through EDN. Refuse the real transition after the provider reports.
+  (let [unwritable #(assoc (invoke! %) :effect/observed (Object.))
+        result (commit! dir id issued lookup clock unwritable)]
+    (is (anomaly/anomaly? result))
+    (if (= :throw mode) (throw (java.io.IOException.)) result)))
+
+(defn ^{:stratum 0} start-at! [stage starts submit! prepared]
+  (swap! starts inc)
+  (when (= :submitted stage) (submit! prepared)))
 
 (defn ^{:stratum 0} fail-after! [permit! failure & args]
   (apply permit! args)

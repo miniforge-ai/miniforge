@@ -7,7 +7,8 @@
             [ai.miniforge.execution-grant.interface :as grant]
             [ai.miniforge.phase-opsv.boundary.kubernetes-effect-audit :as audit]
             [ai.miniforge.phase-opsv.boundary.kubernetes-forward-dispatch :as dispatch]
-            [ai.miniforge.phase-opsv.kubernetes-forward-outcome :as outcome]))
+            [ai.miniforge.phase-opsv.kubernetes-forward-outcome :as outcome]
+            [slingshot.slingshot :refer [throw+ try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -26,6 +27,13 @@
       (effect/valid? result) result
       :else (effect/read-record (:effects-directory runtime) id))))
 
+(defn- ^{:stratum 0} settle! [commit unconfirmed!]
+  ;; Preserve a refused write even if auditing the retained state is interrupted.
+  (let [result (try+ (commit)
+                     (catch Object _ (unconfirmed! :effect/settlement-failure) (throw+)))]
+    (when (or (nil? result) (anomaly/anomaly? result)) (unconfirmed! :effect/settlement-failure))
+    result))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} commit! [kind runtime prepared input issued id]
@@ -36,16 +44,18 @@
       (track runtime commit)
       (commit))))
 
-(defn- ^{:stratum 1} record-result! [runtime prepared id result]
-  (let [audited (audit! runtime prepared id)
+(defn- ^{:stratum 1} record-result! [runtime prepared id commit unconfirmed!]
+  (let [result (settle! commit unconfirmed!)
+        audited (audit! runtime prepared id)
         failure (outcome/failure result audited)]
+    (when (anomaly/anomaly? audited) (unconfirmed! :opsv/audit-failure))
     (if failure
       (outcome/with-record failure id (available-record! runtime id result audited) result audited)
       audited)))
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} execute! [kind runtime prepared input issued now]
+(defn ^{:stratum 2} execute! [kind runtime prepared input issued now unconfirmed!]
   (let [proposal (:proposal prepared)
         id (:effect/id proposal)
         options {:effect-id id
@@ -56,7 +66,7 @@
                  :envelope (:decision prepared)}]
     (anomaly/let-ok [_proposed (effect/propose! (:effects-directory runtime) options now)
                      _audited (audit! runtime prepared id)]
-      (record-result! runtime prepared id (commit! kind runtime prepared input issued id)))))
+      (record-result! runtime prepared id (partial commit! kind runtime prepared input issued id) unconfirmed!))))
 
 (comment
   (get-in {:decision {:envelope/id (random-uuid)}} [:decision :envelope/id]))

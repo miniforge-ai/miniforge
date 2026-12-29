@@ -37,11 +37,9 @@
 
 (defn ^{:stratum 2} complete! [runtime input issued now operation unconfirmed!]
   (try+
-    (let [result (operation)]
-      (when (get-in result [:anomaly/data :opsv/audit-unconfirmed?]) (unconfirmed! :opsv/audit-failure))
-      (let [finished (finish! runtime input issued now result)]
-        (when (get-in finished [:anomaly/data :grant/revocation-failure]) (unconfirmed! :grant/revocation-failure))
-        finished))
+    (let [finished (finish! runtime input issued now (operation))]
+      (when (get-in finished [:anomaly/data :grant/revocation-failure]) (unconfirmed! :grant/revocation-failure))
+      finished)
     (catch Object _
       (fence! runtime input)
       (cleanup/after-failure! (:throwable &throw-context) (partial revoke! runtime issued now unconfirmed!)))

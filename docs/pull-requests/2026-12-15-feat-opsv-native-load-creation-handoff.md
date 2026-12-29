@@ -33,6 +33,10 @@ Use mock transports on Babashka and Java 21. Check admission release
 before observation, accounting across stop, exact creation, refusals,
 and ambiguous results. A valid Pod with HTTP 200 or a 201 receipt without
 the gate must leave a durable unknown outcome after exactly one POST.
+Inject fatal permit failures before start, after a nil start and after
+submission. Refuse each final write in turn. Keep the durable claim for
+reconciliation and report the unconfirmed write without provider data.
+Verify the audit history, grant revocation and original error.
 
 ## Deployment plan
 

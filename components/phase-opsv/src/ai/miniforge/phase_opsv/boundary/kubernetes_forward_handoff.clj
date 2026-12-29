@@ -1,7 +1,7 @@
 ;; Title: Miniforge.ai
 ;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
 (ns ai.miniforge.phase-opsv.boundary.kubernetes-forward-handoff
-  "Delay a fatal permit release until the transaction has accounted for the submission."
+  "Delay a fatal permit failure until the transaction has accounted for the launch attempt."
   (:require [ai.miniforge.phase-opsv.boundary.kubernetes-forward-dispatch :as dispatch]
             [ai.miniforge.phase-opsv.boundary.kubernetes-forward-execution :as execution]
             [ai.miniforge.phase-opsv.messages :as msg]
@@ -15,6 +15,7 @@
   [fatal reason]
   (when-let [error @fatal]
     (let [message (case reason
+                    :effect/settlement-failure :effect/settlement-unconfirmed
                     :opsv/audit-failure :effect/audit-unconfirmed
                     :grant/revocation-failure :effect/revocation-unconfirmed)]
       (.addSuppressed ^Throwable error (ex-info (msg/ts message) {reason :unconfirmed}))
