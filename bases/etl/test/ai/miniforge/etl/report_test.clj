@@ -37,6 +37,14 @@
   "The id of the run whose summary is read."
   #uuid "00000000-0000-4000-8000-000000000001")
 
+(def ^{:stratum 0} ^:private earlier-run
+  "The id of an earlier run that a run goes on from."
+  #uuid "5f0c1c3e-8a52-4a64-9f3a-0d6f1b7e2c11")
+
+(def ^{:stratum 0} ^:private ended-stages
+  "How many stages a resumed run found ended."
+  2)
+
 (def ^{:stratum 0} ^:private outcomes-path
   "Where the run's outcomes file is said to be."
   "/pack/.outcomes/run.edn")
@@ -96,6 +104,25 @@
       (is (not-any? #{(msg/t :run/recover-hint {:run run-id})} (report/run-lines result)))))
   (testing "a run without outcomes → no line about records"
     (is (not-any? #(str/includes? % "records:") (report/run-lines (finished :completed))))))
+
+(deftest ^{:stratum 2} test-the-summary-of-a-run-that-is-not-over-says-how-to-go-on
+  (let [unfinished (assoc (with-outcomes (finished :failed) record-outcomes) :run/unfinished? true)
+        recovering (assoc-in unfinished [:pipeline-run :pipeline-run/recovers] earlier-run)]
+    (testing "given a run that is not over → the last line says to resume it, and none says to recover it"
+      (is (= (msg/t :run/resume-hint) (last (report/run-lines unfinished))))
+      (is (not-any? #{(msg/t :run/recover-hint {:run run-id})} (report/run-lines unfinished))))
+    (testing "given one that goes on from an earlier run → the last line names that run"
+      (is (= (msg/t :run/resume-recovering-hint {:run earlier-run}) (last (report/run-lines recovering)))))
+    (testing "given the same run, over → no word about resuming it"
+      (is (not-any? #{(msg/t :run/resume-hint)} (report/run-lines (dissoc unfinished :run/unfinished?)))))))
+
+(deftest ^{:stratum 2} test-the-summary-of-a-resumed-run-counts-the-stages-it-found-ended
+  (testing "given a run that found stages ended → one more line, which says how many"
+    (let [plain   (report/run-lines (finished :completed))
+          resumed (report/run-lines (assoc (finished :completed) :run/resumed-stages ended-stages))
+          line    (msg/t :run/resumed {:value ended-stages})]
+      (is (some #{line} resumed))
+      (is (= plain (remove #{line} resumed))))))
 
 (comment
   (report/run-lines (finished :partial)))

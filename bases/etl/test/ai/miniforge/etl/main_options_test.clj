@@ -30,11 +30,25 @@
   "A run id, as it is typed after --recover."
   "0b5a1c1e-0000-4000-8000-000000000001")
 
-(defn- ^{:stratum 0} note-recover!
-  "Stands in for `run-pack`: put the run that `context` names to recover in
-   `given`, and run nothing."
-  [given _pipeline _env context]
-  (reset! given (:outcomes/recover context))
+(def ^{:stratum 0} ^:private pipeline
+  "The path of a pipeline's file."
+  "pipeline.edn")
+
+(def ^{:stratum 0} ^:private runs-directory
+  "A directory, as it is typed after --runs-dir."
+  "kept-runs")
+
+(def ^{:stratum 0} ^:private new-run
+  "The context of a run that no option describes."
+  {:outcomes/recover nil
+   :runs/unfinished  nil
+   :runs/directory   nil})
+
+(defn- ^{:stratum 0} note-run!
+  "Stands in for `run-pack`: put the pipeline's path and the run's `context`
+   in `given`, and run nothing."
+  [given pipeline _env context]
+  (reset! given [pipeline context])
   (schema/failure :pipeline-run "not run"))
 
 (defn- ^{:stratum 0} note-exit!
@@ -45,30 +59,54 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} run-with
-  "What `run` with `options` hands the runner as the run to recover, or :none
+(def ^{:stratum 1} ^:private pack
+  "The arguments of `run` that name a pack: its pipeline and environment."
+  [pipeline "--env" "env.edn"])
+
+(defn- ^{:stratum 1} run-args
+  "What `run` with `args` hands the runner, as [pipeline context], or :none
    when it does not get that far, and its exit code."
-  [& options]
+  [& args]
   (let [given (atom :none)
         code  (atom nil)]
-    (with-redefs [runner/run-pack (partial note-recover! given)
+    (with-redefs [runner/run-pack (partial note-run! given)
                   main/exit!      (partial note-exit! code)]
       (with-out-str
         (try
-          (apply main/-main "run" "pipeline.edn" "--env" "env.edn" options)
+          (apply main/-main "run" args)
           (catch clojure.lang.ExceptionInfo _))))
     [@given @code]))
 
 ;------------------------------------------------------------------------------ Layer 2
 
+(deftest ^{:stratum 2} test-a-flag-does-not-take-the-pipelines-path
+  (doseq [[flag unfinished] [["--resume" :resume] ["--replace" :replace]]]
+    (testing (str "given " flag " before the pipeline's path → the path is still the pipeline")
+      (is (= [[pipeline (assoc new-run :runs/unfinished unfinished)] report/failed-exit-code]
+             (apply run-args flag pack))))))
+
 (deftest ^{:stratum 2} test-recover-is-read-as-typed
   (testing "text that reads as data → handed on as text, so the runner refuses it and no new run starts"
     (doseq [typed ["false" "nil" "12" run-id]]
-      (is (= [typed report/failed-exit-code] (run-with "--recover" typed)))))
+      (is (= [[pipeline (assoc new-run :outcomes/recover typed)] report/failed-exit-code]
+             (apply run-args (concat pack ["--recover" typed]))))))
   (testing "no id after --recover → refused before the runner is called"
-    (is (= [:none report/failed-exit-code] (run-with "--recover"))))
-  (testing "no --recover → a new run"
-    (is (= [nil report/failed-exit-code] (run-with)))))
+    (is (= [:none report/failed-exit-code] (apply run-args (concat pack ["--recover"])))))
+  (testing "no option → a new run, kept beside the pipeline"
+    (is (= [[pipeline new-run] report/failed-exit-code] (apply run-args pack)))))
+
+(deftest ^{:stratum 2} test-the-options-of-an-unfinished-run-are-handed-on
+  (doseq [[options described] [[["--resume"] {:runs/unfinished :resume}]
+                               [["--replace"] {:runs/unfinished :replace}]
+                               [["--runs-dir" runs-directory] {:runs/directory runs-directory}]
+                               [["--runs-dir" "false"] {:runs/directory "false"}]
+                               [["--resume" "--recover" run-id] {:runs/unfinished :resume :outcomes/recover run-id}]]]
+    (testing (str "given " options " → the run's context says so")
+      (is (= [[pipeline (merge new-run described)] report/failed-exit-code]
+             (apply run-args (concat pack options))))))
+  (doseq [options [["--resume" "--replace"] ["--runs-dir"]]]
+    (testing (str "given " options " → refused before the runner is called")
+      (is (= [:none report/failed-exit-code] (apply run-args (concat pack options)))))))
 
 (comment
-  (run-with "--recover" "false"))
+  (apply run-args (concat pack ["--recover" "false"])))

@@ -735,9 +735,12 @@
     :spec {:state {:require true} :source {:require true} :id {:require true} :receipts {:require true}}}
    ;; ETL commands (N5)
    {:cmds ["etl" "repo"]      :fn etl-repo-cmd     :args->opts [:url]}
-   ;; The run id stays as typed: false or nil, read as data, would start a new run.
+   ;; A run id or a directory stays as typed: false or nil, read as data, would not be passed on.
    {:cmds ["etl" "run"]       :fn etl-run-cmd      :args->opts [:pack]
-    :spec {:recover {:coerce :string}}}
+    :spec {:recover  {:coerce :string}
+           :runs-dir {:coerce :string}
+           :resume   {:coerce :boolean}
+           :replace  {:coerce :boolean}}}
    {:cmds ["etl" "list"]      :fn etl-list-cmd     :args->opts [:paths]}
    {:cmds ["etl" "validate"]  :fn etl-validate-cmd :args->opts [:pack]}
    {:cmds ["etl" "registry"]  :fn etl-registry-cmd}])

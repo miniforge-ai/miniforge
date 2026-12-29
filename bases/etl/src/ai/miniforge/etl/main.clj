@@ -44,6 +44,14 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(def ^{:stratum 0} ^:private run-coercions
+  "How the options of `run` are read: a name or a path as text, a flag as
+   true or false."
+  {:recover  :string
+   :runs-dir :string
+   :resume   :boolean
+   :replace  :boolean})
+
 ;; No in-namespace dependencies.
 (defn- ^{:stratum 0} get-opts [m] (if (contains? m :opts) (:opts m) m))
 
@@ -72,6 +80,14 @@
 
 (defn- ^{:stratum 0} exit! [code] (System/exit code))
 
+(defn- ^{:stratum 0} run-context
+  "The context of the run that the options of `etl run` describe."
+  [{:keys [recover resume replace runs-dir]}]
+  (let [unfinished (cond resume :resume replace :replace)]
+    {:outcomes/recover recover
+     :runs/unfinished  unfinished
+     :runs/directory   runs-dir}))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} refuse-options!
@@ -85,13 +101,14 @@
 ;; Subcommand handlers — compose Layer 0.
 (defn- ^{:stratum 1} run-cmd
   [m]
-  (let [{:keys [pipeline env out recover workbench-out source-hash]
+  (let [{:keys [pipeline env out resume replace workbench-out source-hash]
          :as opts} (get-opts m)
         workbench-option (when workbench-out
                            (workbench/missing-option opts))]
     (cond
       (nil? pipeline) (do (println (msg/t :run/usage)) (exit! report/failed-exit-code))
       (nil? env)      (do (println (msg/t :run/missing-env)) (exit! report/failed-exit-code))
+      (and resume replace) (do (println (msg/t :run/unfinished-options)) (exit! report/failed-exit-code))
       workbench-option
       (do (println (msg/t :workbench/missing-option {:option workbench-option}))
           (println (msg/t :workbench/usage))
@@ -104,7 +121,7 @@
                             (inputs/load-run-configuration pipeline env))
             result        (if (and config-result (schema/failed? config-result))
                             config-result
-                            (runner/run-pack pipeline env {:outcomes/recover recover}))
+                            (runner/run-pack pipeline env (run-context opts)))
             snapshot-result
             (when workbench-out
               (cond
@@ -196,12 +213,14 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} -main
-  "Run the subcommand that `args` name. The id after --recover stays as
-   typed: false or nil, read as data, would start a new run."
+  "Run the subcommand that `args` name. What follows --recover or --runs-dir
+   stays as typed: false or nil, read as data, would start a new run, or
+   keep it beside the pipeline. --resume and --replace take no value, so
+   neither takes the pipeline's path for one."
   [& args]
   (cli/dispatch
    [{:cmds ["run"]      :fn run-cmd      :args->opts [:pipeline]
-     :coerce {:recover :string} :error-fn refuse-options!}
+     :coerce run-coercions :error-fn refuse-options!}
     {:cmds ["list"]     :fn list-cmd     :args->opts [:path]}
     {:cmds ["validate"] :fn validate-cmd :args->opts [:pipeline]}
     {:cmds ["registry"] :fn registry-cmd}

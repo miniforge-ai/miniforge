@@ -94,6 +94,7 @@
    Usage:
      miniforge etl run <pack-dir-or-pipeline.edn> --env <env.edn|name>
        [--out <result.edn|.json>] [--recover <run-id>]
+       [--resume | --replace] [--runs-dir <dir>]
        [--workbench-out <snapshot.json> --experiment-id <id> --label <label>
         --source-hash <sha256:...> [--baseline <snapshot.json>]]
 
@@ -102,11 +103,12 @@
    `<pack>/envs/<name>.edn`. Otherwise both arguments are used as file
    paths directly."
   [opts]
-  (let [{:keys [pack env out recover workbench-out experiment-id label source-hash
+  (let [{:keys [pack env out recover resume replace runs-dir workbench-out experiment-id label source-hash
                 baseline snapshot-id run-id]} opts]
     (if-not pack
       (shared/usage-error! :etl/run-usage
                            (str "etl run <pack-dir-or-pipeline.edn> --env <env.edn|name> [--out <path>] [--recover <run-id>]"
+                                " [--resume | --replace] [--runs-dir <dir>]"
                                 " [--workbench-out <snapshot.json> --experiment-id <id> --label <label>"
                                 " --source-hash <sha256:...> [--baseline <snapshot.json>]]"))
       (try
@@ -114,6 +116,9 @@
               args (cond-> ["run" pipeline-path "--env" env-path]
                      out            (into ["--out" out])
                      recover        (into ["--recover" (str recover)])
+                     resume         (conj "--resume")
+                     replace        (conj "--replace")
+                     runs-dir       (into ["--runs-dir" (str runs-dir)])
                      workbench-out  (into ["--workbench-out" workbench-out])
                      experiment-id  (into ["--experiment-id" experiment-id])
                      label          (into ["--label" label])

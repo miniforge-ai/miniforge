@@ -51,6 +51,15 @@
   [outcomes]
   (boolean (some #{:failed :not-attempted} (mapcat (comp vals :record/deliveries) outcomes))))
 
+(defn- ^{:stratum 0} resume-hint
+  "The line that says how to go on with a run that is not over. A run that
+   goes on from the earlier run `recovers` is told to name it again: its
+   plan was admitted under that run's key, and is found under it."
+  [recovers]
+  (if recovers
+    (msg/t :run/resume-recovering-hint {:run recovers})
+    (msg/t :run/resume-hint)))
+
 (defn- ^{:stratum 0} delivery-line [[stage-name deliveries]]
   (msg/t :run/deliveries
          (merge {:stage stage-name :delivered 0 :failed 0 :unknown 0 :not-attempted 0}
@@ -78,11 +87,13 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} run-lines
-  "The lines that tell a person how the run of `result` ended."
-  [{:keys [pipeline-run error] :as result}]
-  (let [{:pipeline-run/keys [id status stage-runs record-outcomes]} pipeline-run
+  "The lines that tell a person how the run of `result` ended: also how
+   many stages a resumed run found ended, and, for a run that is not over,
+   how to go on with it in the place of how to recover it."
+  [{:keys [pipeline-run error] :run/keys [resumed-stages unfinished?] :as result}]
+  (let [{:pipeline-run/keys [id status stage-runs record-outcomes recovers]} pipeline-run
         path    (:outcomes/path result)
-        recover (and path (sendable? record-outcomes))
+        recover (and path (not unfinished?) (sendable? record-outcomes))
         heading (if (partial-run? result) :run/partial :run/complete)]
     (cond-> (if (schema/succeeded? result)
               [(msg/t heading)
@@ -90,10 +101,12 @@
                (msg/t :run/status {:value status})
                (msg/t :run/stages {:value (count stage-runs)})]
               [(msg/t :run/failed)])
+      resumed-stages        (conj (msg/t :run/resumed {:value resumed-stages}))
       error                 (conj (msg/t :run/error {:value error}))
       (seq record-outcomes) (into (record-lines record-outcomes))
       path                  (conj (msg/t :run/outcomes {:path path}))
-      recover               (conj (msg/t :run/recover-hint {:run id})))))
+      recover               (conj (msg/t :run/recover-hint {:run id}))
+      unfinished?           (conj (resume-hint recovers)))))
 
 (comment
   (run-lines (schema/failure :pipeline-run "no such file")))
