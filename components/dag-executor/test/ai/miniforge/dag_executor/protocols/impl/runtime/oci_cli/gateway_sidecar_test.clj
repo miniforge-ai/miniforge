@@ -765,9 +765,10 @@
     (testing "given a delivery that fails and a release that throws an Error → that throw, the record kept"
       (is (= "FAKE disk" (ex-message e)))
       (is (= [(str capsule "-net")] (:networks (get @gateways capsule))) "the record a release can retry"))
-    (testing "given the same → the delivery's failure on the throw, for the acquire's :outcomes"
-      (is (= [:egress/gateway-start-failed]
-             (keep #(get-in (::acq/outcome (ex-data %)) [:error :code]) (throwables/suppressed-tree e)))))
+    (testing "given the same → the delivery's failure and the directory's release failure on the throw, for the acquire's :outcomes"
+      (is (= #{:egress/gateway-start-failed :egress/gateway-release-failed}
+             (set (map #(get-in % [:error :code]) (acq/attached-outcomes e)))))
+      (is (= 2 (count (acq/attached-outcomes e)))))
     (some-> (staged-dir rt) delete)))
 
 (deftest ^{:stratum 2} test-a-staging-throw-whose-delete-throws-keeps-the-directorys-record
@@ -854,21 +855,27 @@
         (some-> (staged-dir failed) delete)))))
 
 (deftest ^{:stratum 2} test-a-directory-delete-that-throws-keeps-the-releases-evidence
-  (let [rt     (fake-runtime {})
-        record (:data (with-runtime rt #(sidecar/start! podman (launch))))
-        delete session-files/delete-tree!]
-    (try
-      (testing "given a sidecar removed and a directory delete that throws an Error → that Error, carrying the evidence"
-        (let [e (with-redefs [session-files/delete-tree! (fn [_] (throw (AssertionError. "FAKE disk")))]
-                  (with-runtime rt #(try+ (sidecar/release! podman record) nil
-                                          (catch Object _ (:throwable &throw-context)))))]
-          (is (= "FAKE disk" (ex-message e)))
-          (is (= [{:released? true :evidence/model-gateway [evidence-line]}]
-                 (keep #(:data (::acq/outcome (ex-data %))) (throwables/suppressed-tree e))))
-          (is (empty? @(:sidecars rt)))
-          (is (empty? @(:networks rt)))))
-      (finally
-        (delete (:program-dir record))))))
+  (let [delete  session-files/delete-tree!
+        release (fn [rt record]
+                  (with-redefs [session-files/delete-tree! (fn [_] (throw (AssertionError. "FAKE disk")))]
+                    (with-runtime rt #(try+ (sidecar/release! podman record) nil
+                                            (catch Object _ (:throwable &throw-context))))))]
+    (doseq [[label opts code] [["a sidecar and its network removed" {} :egress/gateway-release-failed]
+                               ["a network removal that fails" {:fail #{:network-rm}} :egress/network-remove-failed]]]
+      (let [rt     (fake-runtime opts)
+            record (:data (with-runtime rt #(sidecar/start! podman (launch))))]
+        (try
+          (testing (str "given " label " and a directory delete that throws an Error → that Error, carrying "
+                        code " with the evidence, not a completed release")
+            (let [e        (release rt record)
+                  outcomes (acq/attached-outcomes e)]
+              (is (= "FAKE disk" (ex-message e)))
+              (is (= [code] (map #(get-in % [:error :code]) outcomes)))
+              (is (= [[evidence-line]] (map #(get-in % [:error :data :evidence/model-gateway]) outcomes)))
+              (is (not-any? :released? (map :data outcomes)))
+              (is (empty? @(:sidecars rt)))))
+          (finally
+            (delete (:program-dir record))))))))
 
 (deftest ^{:stratum 2} test-release-finishes-under-an-interrupt-and-sets-it-again
   (doseq [[label pending?] [["an interrupt pending before release" true]

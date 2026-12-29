@@ -363,8 +363,8 @@
    not thrown, unless it is an Error or an interrupt. A failure carries
    the same entry in its data: once the sidecar is gone, a second release
    can only find `:no-sidecar`. A directory removal that throws carries
-   the result the steps before it gave, that entry included
-   (`attaching-on-throw`)."
+   the first failure of the steps before it, else a release failure for
+   the directory, that entry included either way (`attaching-on-throw`)."
   [descriptor {:keys [attempt sidecar networks program-dir drain-ms]}]
   (without-interrupt
    (fn []
@@ -384,7 +384,9 @@
                         (result/map-err failure #(update % :data merge evidence))
                         (result/ok (assoc evidence :released? true))))]
        (outcome (if (and program-dir (owned-dir? program-dir (program-dir-prefix attempt)))
-                  (attaching-on-throw (outcome (result/ok {})) #(remove-program-dir! program-dir))
+                  (attaching-on-throw (outcome (failed :egress/gateway-release-failed :gateway/program-dir-remove-threw
+                                                       {:dir program-dir}))
+                                      #(remove-program-dir! program-dir))
                   (result/ok {})))))))
 
 ;------------------------------------------------------------------------------ Layer 2

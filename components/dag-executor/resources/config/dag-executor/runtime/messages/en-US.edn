@@ -219,4 +219,6 @@
   :gateway/sidecar-remove-failed
   "Could not remove the model gateway sidecar {sidecar}."
   :gateway/program-dir-remove-failed
-  "Could not remove the model gateway's program directory {dir}: {err}"}}
+  "Could not remove the model gateway's program directory {dir}: {err}"
+  :gateway/program-dir-remove-threw
+  "Removing the model gateway's program directory {dir} threw."}}
