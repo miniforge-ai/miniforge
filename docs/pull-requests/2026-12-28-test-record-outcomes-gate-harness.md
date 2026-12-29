@@ -48,8 +48,8 @@ found that the fake ignored the option.
    service, and a fault has its own. Each broken sink and each broken validator shows in its run as the problem or the
    error its fixture expects.
 
-The second test runs every fixture through the entry point, which takes seconds, so it is in
-`projects/data-foundry/test`.
+The second test runs every fixture through the entry point. Together the runs took 708 ms when measured, over the
+100 ms limit for a test in a component or base, so the test is in `projects/data-foundry/test`.
 
 The sink is a fake in the same process. The harness does not show how a shipped connector behaves when its service
 fails.

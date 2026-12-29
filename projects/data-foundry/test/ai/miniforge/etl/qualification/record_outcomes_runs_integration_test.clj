@@ -18,7 +18,8 @@
 (ns ai.miniforge.etl.qualification.record-outcomes-runs-integration-test
   "The record outcomes gate's harness runs each fixture through the ETL
    entry point and says what the run did and what the fake service got.
-   The runs take seconds, so the test lives in this project."
+   Together the runs take over half a second, so the test lives in this
+   project."
   (:require
    [ai.miniforge.etl.qualification.record-outcomes-fixtures :as fx]
    [ai.miniforge.etl.qualification.record-outcomes-observe :as observe]
