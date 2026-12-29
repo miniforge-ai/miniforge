@@ -83,7 +83,8 @@ Nothing needs setting. The server's `bb.edn` gains git-env's source path, and gi
 
 ## Related Issues/PRs
 
-1. Stacked on #3646, which moves this code to `context-cache.git-dirs`; it retargets main when #3646 merges.
+1. #3646, merged as 37111f655d, moved this code to `context-cache.git-dirs`. This PR was stacked on it and now
+   targets main, which is merged into this branch.
 2. #3627 moved bb-test-runner and semantic-analyzer to git-env's list.
 
 ## Checklist
