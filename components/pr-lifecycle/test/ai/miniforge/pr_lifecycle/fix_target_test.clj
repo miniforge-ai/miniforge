@@ -70,9 +70,11 @@
     (is (= "ssh://git@github.com:22/o/r" (outcome [(entry "url.ssh://git@github.com:22/.insteadof" "https://github.com/")] :fetch)))))
 
 (deftest ^{:stratum 2} test-an-address-of-another-transport-repository-or-port-is-refused
-  (testing "given url rules to http, a remote helper, another host, another repository, port 2222, 8443 or ssh.github.com:443, an authority holding a ?, #, backslash or a character outside printable ASCII, an ssh authority holding a %, or an address with no host → each refused for its reason, the port named"
+  (testing "given url rules to http, a remote helper, https or ssh in another case, another host, another repository, port 2222, 8443 or ssh.github.com:443, an authority holding a ?, #, backslash or a character outside printable ASCII, an ssh authority holding a %, or an address with no host → each refused for its reason, the port named"
     (doseq [[base direction problem] [["http://github.com/" :fetch :fix/target-scheme]
                                       ["mfprobe::https://github.com/" :fetch :fix/target-scheme]
+                                      ["HTTPS://github.com/" :push :fix/target-scheme]
+                                      ["SSH://git@github.com/" :fetch :fix/target-scheme]
                                       ["git@evil.example:" :push :fix/target-elsewhere]
                                       ["https://github.com/o/other-" :fetch :fix/target-elsewhere]
                                       ["ssh://git@github.com:2222/" :fetch :fix/target-port]
@@ -97,6 +99,7 @@
     (let [file-url "file:///srv/r"
           allow #(entry "protocol.file.allow" %1 %2)]
       (is (= :fix/target-scheme (outcome [] file-url :push)))
+      (is (= :fix/target-scheme (outcome [(allow "always" "global")] "FILE:///srv/r" :push)))
       (is (= :fix/target-scheme (outcome [(allow "always" "local")] file-url :push)))
       (is (= file-url (outcome [(allow "always" "global")] file-url :push)))
       (is (= file-url (outcome [(allow "user" "system") (allow "always" "local")] file-url :push)))

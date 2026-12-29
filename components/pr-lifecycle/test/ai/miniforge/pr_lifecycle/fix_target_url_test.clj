@@ -37,9 +37,11 @@
   {"https" 443 "ssh" 22})
 
 (deftest ^{:stratum 0} test-an-address-is-read-as-git-reads-it
-  (testing "given https, ssh, scp-like, file, path, remote helper and other addresses → their transport, and for https, ssh and scp-like a lowercase host, the port and the path"
+  (testing "given https, ssh, scp-like, file, path, remote helper and other addresses → their transport, a scheme in another case kept as written, and for https, ssh and scp-like a lowercase host, the port and the path"
     (doseq [[address parts] [["https://github.com/o/r" {:scheme "https" :host "github.com" :port nil :path "/o/r"}]
-                             ["HTTPS://u:t@GitHub.com:443/o/r.git" {:scheme "https" :host "github.com" :port 443 :path "/o/r.git"}]
+                             ["https://u:t@GitHub.com:443/o/r.git" {:scheme "https" :host "github.com" :port 443 :path "/o/r.git"}]
+                             ["HTTPS://github.com/o/r" {:scheme "HTTPS"}]
+                             ["Ssh://git@github.com/o/r" {:scheme "Ssh"}]
                              ["ssh://git@github.com:2222/o/r" {:scheme "ssh" :host "github.com" :port 2222 :path "/o/r"}]
                              ["git@GitHub.com:o/r.git" {:scheme "ssh" :host "github.com" :port nil :path "o/r.git"}]
                              ["[::1]:o/r" {:scheme "ssh" :host "[::1]" :port nil :path "o/r"}]
@@ -68,15 +70,15 @@
     (is (= {:scheme "ssh" :host "github.com" :port nil :path "o/r"} (sut/url-parts "evil.invalid%2F@github.com:o/r")))))
 
 (deftest ^{:stratum 0} test-uppercase-ascii-parses-alike-in-every-default-locale
-  (testing "given a tr-TR default locale, whose lowercase I is a dotless i → an uppercase host, scheme and helper name lowercased as ASCII"
+  (testing "given a tr-TR default locale, whose lowercase I is a dotless i → an uppercase host lowercased as ASCII; an uppercase scheme or helper name kept as written"
     ;; clojure.test runs one test at a time; the default locale is restored before this test returns.
     (let [before (Locale/getDefault)]
       (try
         (Locale/setDefault (Locale/forLanguageTag "tr-TR"))
-        (is (= {:scheme "https" :host "github.com" :port nil :path "/o/r"} (sut/url-parts "HTTPS://GITHUB.COM/o/r")))
+        (is (= {:scheme "https" :host "github.com" :port nil :path "/o/r"} (sut/url-parts "https://GITHUB.COM/o/r")))
         (is (= "github.com" (:host (sut/url-parts "git@GITHUB.COM:o/r"))))
-        (is (= {:scheme "file" :path "/tmp/x"} (sut/url-parts "FILE:///tmp/x")))
-        (is (= {:scheme "gitx"} (sut/url-parts "GITX::/tmp/x")))
+        (is (= {:scheme "FILE"} (sut/url-parts "FILE:///tmp/x")))
+        (is (= {:scheme "GITX"} (sut/url-parts "GITX::/tmp/x")))
         (finally (Locale/setDefault before))))))
 
 ;------------------------------------------------------------------------------ Layer 1
