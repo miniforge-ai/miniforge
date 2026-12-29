@@ -16,11 +16,14 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.dir-trust-test
-  "Whether a directory this process made can be changed by another user
-   (N11-delta-2 §5.8.4): the rule over `{:uid :mode}` rows, and the check
-   on real directories under this host's temporary root."
+  "Whether a directory this process makes can be changed by another user
+   (N11-delta-2 §5.8.4): the rule over `{:uid :mode}` rows, this process's
+   uid, the check on a temp root before anything is made in it, and the
+   check on the entry made there, on real directories under this host's
+   temporary root."
   (:require
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.dir-trust :as dir-trust]
+   [clojure.java.io :as io]
    [clojure.test :refer [deftest is testing]])
   (:import
    (java.nio.file Files LinkOption Path)
@@ -45,6 +48,16 @@
   [^Path path]
   (.toRealPath path (make-array LinkOption 0)))
 
+(defn- ^{:stratum 0} uid-of
+  "The owner uid of `path`, not following a link."
+  [^Path path]
+  (Files/getAttribute path "unix:uid" dir-trust/no-follow))
+
+(defn- ^{:stratum 0} tmpdir
+  "java.io.tmpdir as a path."
+  []
+  (.toPath (io/file (System/getProperty "java.io.tmpdir"))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} test-a-directory-is-trusted-only-when-no-other-user-can-change-it
@@ -61,25 +74,68 @@
     (is (dir-trust/trusted? 0 {:uid 0 :mode 040755}))
     (is (not (dir-trust/trusted? 0 {:uid other :mode 040755})))))
 
-(deftest ^{:stratum 1} test-this-hosts-default-temp-root-is-trusted
-  (testing "given a directory made under java.io.tmpdir → trusted, with its real path"
-    (let [made (make-dir "dir-trust-test-")]
+(deftest ^{:stratum 1} test-the-process-uid-owns-what-this-process-makes
+  (testing "given a directory this process made → `process-uid` is its owner"
+    (let [made (make-dir "dir-trust-uid-")]
       (try
-        (is (= {:status :trusted :real (real made)} (dir-trust/check-made-dir made)))
-        (finally (Files/deleteIfExists made))))))
+        (is (= (uid-of made) (dir-trust/process-uid)))
+        (finally (Files/deleteIfExists made)))))
+  (testing "given no executable at the id program's path → no uid"
+    (with-redefs [dir-trust/id-program "/nonexistent/dir-trust-test/id"]
+      (is (nil? (dir-trust/process-uid))))))
+
+(deftest ^{:stratum 1} test-this-hosts-default-temp-root-is-trusted
+  (let [root (dir-trust/check-root (tmpdir))]
+    (testing "given java.io.tmpdir → trusted, with its real path and this process's uid"
+      (is (= :trusted (:status root)))
+      (is (= (real (tmpdir)) (:real root)))
+      (is (= (dir-trust/process-uid) (:uid root))))
+    (testing "given a directory made in that real path → trusted"
+      (let [made (make-dir (:real root) "dir-trust-test-")]
+        (try
+          (is (= {:status :trusted :real (real made)} (dir-trust/check-made-dir made)))
+          (finally (Files/deleteIfExists made)))))))
 
 (deftest ^{:stratum 1} test-a-root-others-can-write-is-trusted-only-with-the-sticky-bit
-  (let [root (make-dir "dir-trust-root-")
-        made (make-dir root "dir-trust-made-")]
+  (let [root (make-dir "dir-trust-root-")]
     (try
-      (testing "given a parent writable by all without the sticky bit → untrusted, naming the parent"
+      (testing "given a root writable by all without the sticky bit → untrusted, naming it"
         (set-mode! root 0777)
-        (let [r (dir-trust/check-made-dir made)]
+        (let [r (dir-trust/check-root root)]
           (is (= :untrusted (:status r)))
           (is (= (str (real root)) (get-in r [:row :path])))))
-      (testing "given the same parent with the sticky bit → trusted"
+      (testing "given the same root with the sticky bit → trusted"
         (set-mode! root 01777)
-        (is (= :trusted (:status (dir-trust/check-made-dir made)))))
+        (is (= :trusted (:status (dir-trust/check-root root)))))
+      (finally (Files/deleteIfExists root)))))
+
+(deftest ^{:stratum 1} test-a-root-is-checked-against-this-processs-uid
+  (let [root (make-dir "dir-trust-root-")]
+    (try
+      (testing "given a process uid other than the owner of a root this process made → untrusted, naming that root"
+        (let [r (with-redefs [dir-trust/process-uid (constantly other)] (dir-trust/check-root root))]
+          (is (= :untrusted (:status r)))
+          (is (= (str (real root)) (get-in r [:row :path])))))
+      (testing "given no process uid to read → no-uid"
+        (is (= {:status :no-uid}
+               (with-redefs [dir-trust/process-uid (constantly nil)] (dir-trust/check-root root)))))
+      (testing "given a file system with no unix attributes → unchecked, with no uid read"
+        (is (= {:status :unchecked}
+               (with-redefs [dir-trust/unix-view?   (constantly false)
+                             dir-trust/process-uid #(throw (AssertionError. "the uid was read"))]
+                 (dir-trust/check-root root)))))
+      (finally (Files/deleteIfExists root)))))
+
+(deftest ^{:stratum 1} test-a-root-reached-through-a-link-gives-the-real-path-to-make-in
+  (let [base   (make-dir "dir-trust-base-")
+        target (make-dir base "dir-trust-target-")
+        link   (Files/createSymbolicLink (.resolve ^Path base "link") target (make-array FileAttribute 0))]
+    (try
+      (testing "given a root that is a link to a directory of this user → trusted, with the target's real path"
+        (let [r (dir-trust/check-root link)]
+          (is (= :trusted (:status r)))
+          (is (= (real target) (:real r)))))
       (finally
-        (Files/deleteIfExists made)
-        (Files/deleteIfExists root)))))
+        (Files/deleteIfExists link)
+        (Files/deleteIfExists target)
+        (Files/deleteIfExists base)))))
