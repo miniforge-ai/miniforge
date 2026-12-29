@@ -489,6 +489,62 @@
         (is (str/includes? (get-in r [:error :message]) "c1-git"))
         (is (= [[:facts 5000]] calls))))))
 
+(deftest ^{:stratum 1} test-the-helper-runs-the-id-its-own-build-wrote
+  ;; prepare-image! through the real gateway-image path: each `build` writes
+  ;; BUILT-ID to its --iidfile, `image inspect` finds an image while PRESENT
+  ;; holds true, and the identity inspect prints INSPECTED with the label.
+  (let [prepared (fn [built-id inspected present]
+                   (let [calls (atom [])]
+                     (with-redefs [gateway-image/built-ids (atom {})
+                                   gateway-image/builds    (atom {})
+                                   oci-run/run-runtime-timed
+                                   (fn [ms _ & args]
+                                     (swap! calls conj [(first args) ms])
+                                     (if (= "build" (first args))
+                                       (do (spit (flag-value (vec args) "--iidfile") built-id)
+                                           (swap! calls conj [:tag (flag-value (vec args) "-t")])
+                                           {:exit 0 :out "" :err ""})
+                                       {:exit (if @present 0 1) :out "" :err ""}))
+                                   oci-run/run-runtime
+                                   (fn [_ & args] (swap! calls conj [:identity (nth args 2)])
+                                     {:exit 0 :out (str (subs inspected 7) "\ngit-helper\n") :err ""})]
+                       [(git-helper/prepare-image! descriptor helper-settings/default-settings)
+                        (git-helper/prepare-image! descriptor helper-settings/default-settings)
+                        @calls])))
+        ms (:prepare-timeout-ms helper-settings/default-settings)]
+    (testing "given a build that writes its id → that id, built once with the helper's tag and bound, inspected by
+              id, and reused while the store holds it"
+      (let [[r1 r2 calls] (prepared digest digest (atom true))]
+        (is (= {:digest digest} (:data r1)))
+        (is (= {:digest digest} (:data r2)))
+        (is (= [["build" ms] [:tag (images/image :git-helper)] ["image" oci-run/default-exec-timeout-ms]
+                [:identity digest] ["image" oci-run/default-exec-timeout-ms] [:identity digest]]
+               calls))))
+    (testing "given the identity inspect of the id naming another image → :git-helper/image-not-local"
+      (let [[r1] (prepared digest (str "sha256:" (apply str (repeat 64 "d"))) (atom true))]
+        (is (= :git-helper/image-not-local (get-in r1 [:error :code])))))
+    (testing "given a store that does not hold the built id → :git-helper/image-not-in-store naming the image, and
+              the next preparation builds again"
+      (let [[r1 _ calls] (prepared digest digest (atom false))]
+        (is (= :git-helper/image-not-in-store (get-in r1 [:error :code])))
+        (is (str/includes? (get-in r1 [:error :message]) (images/image :git-helper)))
+        (is (= 2 (count (filter #(= "build" (first %)) calls))))))))
+
+(deftest ^{:stratum 1} test-a-failed-or-unfinished-helper-build-fails-the-preparation
+  (testing "given a build that fails → :git-helper/image-build-failed naming the image and the reason; given one
+            still running when the wait ends → :timeout naming the image"
+    (doseq [[built code text] [[(result/err :egress/gateway-image-failed "x" {:reason "FAKE build error"})
+                                :git-helper/image-build-failed "FAKE build error"]
+                               [(result/err :egress/gateway-image-building "x" {})
+                                :timeout (images/image :git-helper)]]]
+      (let [asked (atom nil)]
+        (with-redefs [gateway-image/ensure-image! (fn [_ k wait build] (reset! asked [k wait build]) built)]
+          (let [r  (git-helper/prepare-image! descriptor helper-settings/default-settings)
+                ms (:prepare-timeout-ms helper-settings/default-settings)]
+            (is (= code (get-in r [:error :code])) (pr-str code))
+            (is (str/includes? (get-in r [:error :message]) text) (pr-str code))
+            (is (= [:git-helper ms ms] @asked) (pr-str code))))))))
+
 (deftest ^{:stratum 1} test-the-helpers-label-is-read-whole
   (testing "given an inspect whose label value has a line break before git-helper, or text after it on another line
             → refused as unmarked; git-helper alone, as the CLI prints it → the digest"
