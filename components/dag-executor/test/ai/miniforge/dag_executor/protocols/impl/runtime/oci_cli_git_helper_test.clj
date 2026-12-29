@@ -23,6 +23,7 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.images :as images]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container :as oci-ctr]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.env :as env]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-image :as gateway-image]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-topology :as gateway-topology]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.git-helper :as git-helper]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.git-helper-settings :as helper-settings]
@@ -173,9 +174,9 @@
   [packaged run version & [deadline-ms clock]]
   (let [calls (atom [])
         step! (fn [step arg] (swap! calls conj [step arg]))]
-    (with-redefs [oci-img/ensure-image!          (fn [_ k & _] (step! :ensure k) (result/ok {}))
+    (with-redefs [gateway-image/ensure-image!    (fn [_ k & _] (step! :ensure k) (result/ok {:image digest :built? false}))
                   network/read-runtime-facts     (fn [_ _] {:facts qualified-facts})
-                  oci-img/resolve-image!         (fn [_ image] (step! :digest image) {:digest digest :sidecar "git-helper"})
+                  oci-img/image-identity         (fn [_ image] (step! :digest image) {:digest digest :sidecar "git-helper"})
                   network/create-network!        (fn [_ net _ _ create _] (step! :network [net create]) (result/ok {:network net}))
                   oci-run/run-runtime-timed      (fn [_ _ & argv] (step! :run (vec argv))
                                                    (if (map? run) run {:exit run :out (str container-id "\n") :err "boom"}))
@@ -196,17 +197,19 @@
                           [nil :info]]]
       (let [calls (atom [])]
         (with-redefs [network/read-runtime-facts (fn [_ _] {:facts facts})
-                      oci-img/ensure-image!   (fn [& _] (swap! calls conj :ensure) (result/ok {}))
+                      gateway-image/ensure-image! (fn [& _] (swap! calls conj :ensure) (result/ok {:image digest}))
                       network/create-network! (fn [& _] (swap! calls conj :network) (result/ok {}))]
           (let [r (git-helper/launch! descriptor "c1" "a1" (deadline-in 90000) nil)]
             (is (= :egress/runtime-unqualified (get-in r [:error :code])) (pr-str facts))
             (is (= fact (get-in r [:error :data :fact])) (pr-str facts))
             (is (= [] @calls)))))))
-  (testing "given Docker, which passes no options for the network → no facts are read"
+  (testing "given Docker, which passes no options for the network → no facts are read, and the preparation's
+            failed build ends the launch"
     (let [read? (atom false)]
       (with-redefs [network/read-runtime-facts (fn [_ _] (reset! read? true) {:facts nil})
-                    oci-img/ensure-image! (fn [& _] (result/err :stop "stop"))]
-        (is (= :stop (get-in (git-helper/launch! {:runtime/kind :docker} "c1" "a1" (deadline-in 90000) nil) [:error :code])))
+                    gateway-image/ensure-image! (fn [& _] (result/err :stop "stop"))]
+        (is (= :git-helper/image-build-failed
+               (get-in (git-helper/launch! {:runtime/kind :docker} "c1" "a1" (deadline-in 90000) nil) [:error :code])))
         (is (false? @read?))))))
 
 (deftest ^{:stratum 1} test-the-helper-runs-alone-as-a-user-of-its-own
@@ -329,20 +332,20 @@
             (is (nil? r) case)
             (is (= [] @calls) case)))))))
 
-(deftest ^{:stratum 1} test-an-image-preparation-past-its-bound-fails-and-is-stopped
-  (testing "given an image build that does not finish within :prepare-timeout-ms → :timeout naming the image, the
-            build is interrupted, and no network or container is made"
+(deftest ^{:stratum 1} test-an-image-preparation-past-its-bound-fails-and-is-interrupted
+  (testing "given an image preparation that does not finish within :prepare-timeout-ms → :timeout naming the image,
+            the preparation is interrupted, and no network or container is made"
     (let [started (promise)
           stopped (promise)
           calls   (atom [])]
       (with-redefs [future-cancel                     (cancel-once-started started)
                     network/read-runtime-facts        (fn [_ _] {:facts qualified-facts})
-                    oci-img/ensure-image!             (fn [& _] (deliver started true)
-                                                        (try+ (Thread/sleep 3000) (result/ok {})
+                    gateway-image/ensure-image!       (fn [& _] (deliver started true)
+                                                        (try+ (Thread/sleep 3000) (result/ok {:image digest})
                                                               (catch InterruptedException _
                                                                 (deliver stopped true)
                                                                 (result/err :stopped "stopped"))))
-                    oci-img/resolve-image!            (fn [& _] {:digest digest})
+                    oci-img/image-identity            (fn [& _] {:digest digest})
                     network/create-network!           (fn [& _] (swap! calls conj :network) (result/ok {}))
                     oci-run/run-runtime-timed         (fn [& _] (swap! calls conj :run) {:exit 125 :err "no"})
                     oci-ctr/remove-attempt-containers (fn [& _] (result/ok {:released? true}))
@@ -353,20 +356,20 @@
           (is (true? (deref stopped 5000 false)))
           (is (= [] @calls)))))))
 
-(deftest ^{:stratum 1} test-an-interrupt-during-the-image-preparation-stops-the-build
-  (testing "given the launching thread interrupted while the helper's image builds → the build is interrupted,
+(deftest ^{:stratum 1} test-an-interrupt-during-the-image-preparation-is-thrown
+  (testing "given the launching thread interrupted while the helper's image is prepared → the preparation is interrupted,
             InterruptedException with the interrupt set, and no network or container is made"
     (let [started (promise)
           stopped (promise)
           got     (promise)
           calls   (atom [])]
       (with-redefs [network/read-runtime-facts        (fn [_ _] {:facts qualified-facts})
-                    oci-img/ensure-image!             (fn [& _] (deliver started true)
+                    gateway-image/ensure-image!       (fn [& _] (deliver started true)
                                                         (try+ (Thread/sleep 3000) (result/err :not-stopped "not stopped")
                                                               (catch InterruptedException _
                                                                 (deliver stopped true)
                                                                 (result/err :stopped "stopped"))))
-                    oci-img/resolve-image!            (fn [& _] (swap! calls conj :resolve) {:digest digest})
+                    oci-img/image-identity            (fn [& _] (swap! calls conj :resolve) {:digest digest})
                     network/create-network!           (fn [& _] (swap! calls conj :network) (result/ok {}))
                     oci-run/run-runtime-timed         (fn [& _] (swap! calls conj :run) {:exit 125 :err "no"})
                     oci-ctr/remove-attempt-containers (fn [& _] (result/ok {:released? true}))
@@ -384,13 +387,13 @@
           (is (= [] @calls)))))))
 
 (deftest ^{:stratum 1} test-a-helper-image-without-its-dockerfiles-label-is-refused
-  (testing "given a local helper image with no ai.miniforge.sidecar label, or another value → refused as unmarked,
+  (testing "given the helper's built image with no ai.miniforge.sidecar label, or another value → refused as unmarked,
             naming the image, and no network or container is made"
     (doseq [label [nil "task-gateway"]]
       (let [calls (atom [])]
         (with-redefs [network/read-runtime-facts (fn [_ _] {:facts qualified-facts})
-                      oci-img/ensure-image!   (fn [& _] (result/ok {}))
-                      oci-img/resolve-image!  (fn [& _] {:digest digest :sidecar label})
+                      gateway-image/ensure-image! (fn [& _] (result/ok {:image digest}))
+                      oci-img/image-identity  (fn [& _] {:digest digest :sidecar label})
                       network/create-network! (fn [& _] (swap! calls conj :network) (result/ok {}))]
           (let [r (git-helper/launch! descriptor "c1" "a1" (deadline-in 90000) nil)]
             (is (= :git-helper/image-unmarked (get-in r [:error :code])) (pr-str label))
@@ -486,29 +489,6 @@
         (is (str/includes? (get-in r [:error :message]) "c1-git"))
         (is (= [[:facts 5000]] calls))))))
 
-(deftest ^{:stratum 1} test-a-preparation-cancelled-during-the-image-check-builds-nothing
-  (testing "given the preparation's bound passing while `image inspect` runs, which the runtime command ends with
-            exit 130 and the interrupt set, as it does → :timeout naming the image, and no build starts"
-    (let [ensure   oci-img/ensure-image!
-          checking (promise)
-          returned (promise)
-          calls    (atom [])]
-      (with-redefs [future-cancel         (cancel-once-started checking)
-                    network/read-runtime-facts (fn [_ _] {:facts qualified-facts})
-                    oci-img/ensure-image! (fn [& args] (let [r (apply ensure args)] (deliver returned r) r))
-                    oci-run/run-runtime   (fn [_ & args]
-                                            (swap! calls conj (vec (take 2 args)))
-                                            (deliver checking true)
-                                            (try+ (Thread/sleep 3000) {:exit 0 :out "" :err ""}
-                                                  (catch InterruptedException _
-                                                    (.interrupt (Thread/currentThread))
-                                                    {:exit 130 :out "" :err "interrupted"})))]
-        (let [r (git-helper/launch! descriptor "c1" "a1" (deadline-in 90000) {:prepare-timeout-ms 50})]
-          (is (= :timeout (get-in r [:error :code])))
-          (is (str/includes? (str (get-in r [:error :message])) (images/image :git-helper)))
-          (is (= :interrupted (get-in (deref returned 5000 nil) [:error :code])))
-          (is (= [["image" "inspect"]] @calls)))))))
-
 (deftest ^{:stratum 1} test-the-helpers-label-is-read-whole
   (testing "given an inspect whose label value has a line break before git-helper, or text after it on another line
             → refused as unmarked; git-helper alone, as the CLI prints it → the digest"
@@ -516,8 +496,8 @@
                           ["git-helper\nmore" :git-helper/image-unmarked]
                           ["git-helper " :git-helper/image-unmarked]
                           ["git-helper" nil]]]
-      (with-redefs [oci-img/ensure-image! (fn [& _] (result/ok {}))
-                    oci-run/run-runtime   (fn [& _] {:exit 0 :out (str (subs digest 7) "\n" label "\n") :err ""})]
+      (with-redefs [gateway-image/ensure-image! (fn [& _] (result/ok {:image digest}))
+                    oci-run/run-runtime         (fn [& _] {:exit 0 :out (str (subs digest 7) "\n" label "\n") :err ""})]
         (let [r (git-helper/prepare-image! descriptor helper-settings/default-settings)]
           (is (= code (get-in r [:error :code])) (pr-str label))
           (when-not code (is (= {:digest digest} (:data r)) (pr-str label))))))))
@@ -686,6 +666,7 @@
       (is (= [:ensure :digest :network :run :exec] (steps calls)))
       (is (= ["c1-git-net" [:isolated-network-create]] (some (fn [[step arg]] (when (= :network step) arg)) calls)))
       (is (= :git-helper (second (first calls))))
+      (is (= digest (second (second calls))) "the inspect reads the id the build gave")
       (is (= [container-id ["git" "--version"]] (second (last calls))))))
   (testing "given a run that prints no full container id, or a short one → :git-helper/start-failed naming the
             container, no git check, and the helper removed by its attempt's label"

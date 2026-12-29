@@ -17,7 +17,8 @@
 ;; limitations under the License.
 (ns ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.git-helper
   "The git helper: a container launched next to each capsule that has a
-   repository, from its own image (the :git-helper entry of images.edn).
+   repository, from its own image (the :git-helper entry of images.edn),
+   run by the id this process's build of it wrote (`prepare-image!`).
    It runs as a user other than the capsule's, on a network of its own
    (`network/create-network!`), with no mount, a pid namespace of its own,
    no ipc (no /dev/shm), and a read-only root with no implicit tmpfs, so
@@ -40,6 +41,7 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.acquisition :as acquisition]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container :as container]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.env :as env]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-image :as gateway-image]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-sidecar :as gateway-sidecar]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.git-helper-settings :as helper-settings]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.git-version :as git-version]
@@ -154,45 +156,23 @@
       thrown       (assoc :thrown (str thrown))
       (nil? thrown) (assoc :result value))))
 
-(defn ^{:stratum 0} prepare-image!
-  "The helper's image, SETTINGS' :image-key, built when missing and never
-   pulled (`image/ensure-image!`), and its digest resolved. The same
-   inspect must find the label its Dockerfile sets,
-   `ai.miniforge.sidecar` naming the image key, or the image is refused
-   (:git-helper/image-unmarked). The label is a marker: it refuses a tag
-   on another image, such as a task image, and an acquire refuses an
-   image that carries it as a task's (`image/sidecar-image-refusal`), but
-   it does not show how a local image was built. All of this runs within
-   :prepare-timeout-ms (`acquisition/with-acquisition-timeout`): past it
-   the step running is interrupted, which stops its runtime command, and
-   the result is a :timeout failure naming the image. An image a build
-   finishes after that is left, as one built in time is. An interrupt of
-   this thread while it waits interrupts the step then running in the
-   same way and is thrown as InterruptedException with the flag set. Ok
-   data: {:digest digest}."
-  [descriptor {:keys [image-key prepare-timeout-ms]}]
-  (let [image-ref (images/image image-key)
-        r         (acquisition/with-acquisition-timeout
-                    prepare-timeout-ms
-                    #(result/and-then
-                      (image/ensure-image! descriptor image-key)
-                      (fn [_]
-                        (let [{:keys [digest sidecar]} (image/resolve-image! descriptor image-ref)]
-                          (cond
-                            (nil? digest)
-                            (result/err :git-helper/image-not-local
-                                        (messages/t :oci/git-helper-image-not-local {:image image-ref}))
-                            (not= (name image-key) sidecar)
-                            (result/err :git-helper/image-unmarked
-                                        (messages/t :oci/git-helper-image-unmarked
-                                                    {:image image-ref :label (name image-key)}))
-                            :else (result/ok {:digest digest})))))
-                    (constantly nil))]
-    (if (= :timeout (get-in r [:error :code]))
-      (result/err :timeout
-                  (messages/t :oci/git-helper-prepare-timeout {:image image-ref :ms prepare-timeout-ms})
-                  {:timeout-ms prepare-timeout-ms :image image-ref})
-      r)))
+(defn- ^{:stratum 0} built-image-refusal
+  "The helper's failure for `built`, a failed `gateway-image/ensure-image!`
+   of the helper's image IMAGE-REF: :timeout when the build was still
+   running, which `prepare-image!` names; a build whose id the runtime's
+   store does not hold now; else a failed build, with its reason."
+  [image-ref built]
+  (cond
+    (= :egress/gateway-image-building (get-in built [:error :code])) (result/err :timeout (get-in built [:error :message]))
+
+    (gateway-image/not-in-store? built)
+    (result/err :git-helper/image-not-in-store (messages/t :oci/git-helper-image-not-in-store {:image image-ref}))
+
+    :else
+    (let [reason (get-in built [:error :data :reason] (get-in built [:error :message]))]
+      (result/err :git-helper/image-build-failed
+                  (messages/t :oci/git-helper-image-build-failed {:image image-ref :reason reason})
+                  {:image image-ref :reason reason}))))
 
 (defn ^{:stratum 0} remove!
   "Removes HELPER's container, and any other helper container left of its
@@ -249,6 +229,52 @@
             args)))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} prepare-image!
+  "The id of the helper's image, SETTINGS' :image-key, from this
+   process's own build of its bundled Dockerfile, never pulled and never
+   found by name (`gateway-image/ensure-image!` with the key, the id its
+   `--iidfile` wrote, kept while the runtime's store holds it). An inspect
+   of that id must find the label the Dockerfile sets,
+   `ai.miniforge.sidecar` naming the image key, or the image is refused
+   (:git-helper/image-unmarked). A failed build is
+   :git-helper/image-build-failed, and an id the store does not hold now
+   :git-helper/image-not-in-store. All of this runs within
+   :prepare-timeout-ms (`acquisition/with-acquisition-timeout`), which is
+   also the build's own bound: past it the step running is interrupted
+   and the result is a :timeout failure naming the image. A build still
+   running goes on and keeps its id for a later launch. An interrupt of
+   this thread while it waits interrupts the step then running in the
+   same way and is thrown as InterruptedException with the flag set. Ok
+   data: {:digest id}."
+  [descriptor {:keys [image-key prepare-timeout-ms]}]
+  (let [image-ref (images/image image-key)
+        r         (acquisition/with-acquisition-timeout
+                    prepare-timeout-ms
+                    #(let [built (gateway-image/ensure-image! descriptor image-key prepare-timeout-ms
+                                                              prepare-timeout-ms)
+                           id    (get-in built [:data :image])
+                           {:keys [digest sidecar]} (when id (image/image-identity descriptor id))]
+                       (cond
+                         (not (result/ok? built))
+                         (built-image-refusal image-ref built)
+
+                         (not= id digest)
+                         (result/err :git-helper/image-not-local
+                                     (messages/t :oci/git-helper-image-not-local {:image image-ref}))
+
+                         (not= (name image-key) sidecar)
+                         (result/err :git-helper/image-unmarked
+                                     (messages/t :oci/git-helper-image-unmarked
+                                                 {:image image-ref :label (name image-key)}))
+
+                         :else (result/ok {:digest id})))
+                    (constantly nil))]
+    (if (= :timeout (get-in r [:error :code]))
+      (result/err :timeout
+                  (messages/t :oci/git-helper-prepare-timeout {:image image-ref :ms prepare-timeout-ms})
+                  {:timeout-ms prepare-timeout-ms :image image-ref})
+      r)))
 
 (defn ^{:stratum 1} start!
   "Reads the time left before DEADLINE-MS, the epoch millisecond the
@@ -380,8 +406,8 @@
    every fact the registry names (`network/check-isolated` on its
    `network/read-runtime-facts`, within `process/default-release-timeout-ms`
    or the time left, whichever is less, a read that bound stops being a
-   :timeout failure), the image is built when missing, never
-   pulled, and its digest resolved, within :prepare-timeout-ms or the
+   :timeout failure), the image's id comes from this process's own build,
+   never a pull or a name, within :prepare-timeout-ms or the
    time left before DEADLINE-MS, whichever is less (`prepare-image!`).
    A deadline that has passed before the runtime check, or before the
    image's preparation, is a :timeout failure, with nothing more run.
