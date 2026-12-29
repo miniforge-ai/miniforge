@@ -159,8 +159,10 @@
    pulled (`image/ensure-image!`), and its digest resolved. The same
    inspect must find the label its Dockerfile sets,
    `ai.miniforge.sidecar` naming the image key, or the image is refused
-   (:git-helper/image-unmarked), since a local tag can name an image that
-   was not built from that Dockerfile. All of this runs within
+   (:git-helper/image-unmarked). The label is a marker: it refuses a tag
+   on another image, such as a task image, and an acquire refuses an
+   image that carries it as a task's (`image/sidecar-image-refusal`), but
+   it does not show how a local image was built. All of this runs within
    :prepare-timeout-ms (`acquisition/with-acquisition-timeout`): past it
    the step running is interrupted, which stops its runtime command, and
    the result is a :timeout failure naming the image. An image a build
