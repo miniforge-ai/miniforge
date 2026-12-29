@@ -246,6 +246,8 @@
   ;; fix-target — the address a fix loop git command reaches the PR repository at
   :fix/target-refused
   "The address git would use for the PR repository is refused: {reason}"
+  :fix/target-option
+  "the config's url rules give an address that starts with -, or whose user or host starts with -"
   :fix/target-scheme
   "the address uses the {scheme} transport; the fix loop uses https or ssh, or file when the operator's global or system config sets protocol.file.allow"
   :fix/target-elsewhere
