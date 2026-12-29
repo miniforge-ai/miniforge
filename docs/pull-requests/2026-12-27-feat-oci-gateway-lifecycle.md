@@ -141,8 +141,10 @@ release and drain (#3348, #3376). Nothing in the acquire path called them. This 
 11. `oci-cli/gateway-sidecar`: after a start step's returned failure, a release that throws carries that failure
     on its throw too (`attaching-on-throw`), so the acquire's `:outcomes` keep why the start failed. A staging
     throw whose directory delete also throws carries the attempt and the directory under `:release-record`
-    (`carrying-record`, which the release's throw path now shares), so the start keeps that record. `release!` of
-    a record with no sidecar, a program directory's alone, lists no container.
+    (`carrying-record`, which the release's throw path now shares), so the start keeps that record. A gate that
+    refuses or throws, whose directory delete then throws, carries the directory's record the same way, and after
+    a refusal the refusal too (`attaching-on-throw`). `release!` of a record with no sidecar, a program
+    directory's alone, lists no container.
 
 ### Known limits
 
@@ -175,7 +177,8 @@ release and drain (#3348, #3376). Nothing in the acquire path called them. This 
       releases the sidecar after the capsule. A failed acquire leaves another acquisition's gateway of the same name.
    4. A capsule not removed still releases its gateway, and so does a capsule release that throws an Error, which
       is rethrown with the gateway's outcome. An acquire abandoned at its deadline that finishes ok is released, the
-      gateway included; its cancel waits until the fake create has started.
+      gateway included; its cancel waits until the fake create has started, and the fake create spins at most
+      10 s, so an acquire that no longer stops at its deadline fails the test instead of hanging it.
    5. The fake value reaches no plan, no `create-container` argument, no record, no result, no gateway record and
       nothing printed. The resolved value is a closure, which prints as an object.
    6. A rollback keeps a failed sidecar release under the acquire's failure, from a failed create and from a failed
@@ -203,9 +206,10 @@ release and drain (#3348, #3376). Nothing in the acquire path called them. This 
    an Error, which puts the record a level down in the suppressed tree. A delivery that fails, whose release then
    throws an Error, keeps the record too, and the throw carries the delivery's failure. A staging write that
    throws, whose delete then throws, keeps the directory's record, and that record's release lists no container
-   and deletes the directory. `throwables_test.clj`: the walk's first-seen order on an acyclic tree, and
-   a two-node cycle visited once.
-5. On this head, the 29 dag-executor namespaces this branch touches or relies on pass: 418 tests, 2405 assertions. The
+   and deletes the directory. A gate refusal whose delete throws an Error, and a gate that throws whose delete
+   throws, keep the directory's record, and the refusal is in the throw's suppressed tree. `throwables_test.clj`:
+   the walk's first-seen order on an acyclic tree, and a two-node cycle visited once.
+5. On this head, the 29 dag-executor namespaces this branch touches or relies on pass: 419 tests, 2410 assertions. The
    project tests that drive an OCI acquire against a fake runtime (`environment_deadline_integration_test`,
    `oci_output_integration_test`), `dir_trust_id_integration_test`, #3642's `acquisition_interrupt_integration_test`
    and main's `capsule_time_limit_test`, which ran on this machine's Podman with the minimal task image already in
@@ -235,7 +239,10 @@ release and drain (#3348, #3376). Nothing in the acquire path called them. This 
    one gate only; the first gate's warnings on the record; the attempt's rollback after a refused second gate; and a
    second gate that throws without the start's rollback. For the review of dc06b68d8a, four more are each caught:
    the second gate run on every launch; the release after a returned start failure without that failure on its
-   throw; the staging delete's throw without the record; and a record with no sidecar listed.
+   throw; the staging delete's throw without the record; and a record with no sidecar listed. For the review of
+   f254879f2a, four more are each caught: the gate's throw path deleting without the record; the gate's refusal not
+   on the delete's throw; the refusal path deleting without the record; and an acquire with no timeout, which the
+   deadline test now fails instead of hanging.
 6. A probe against this machine's rootful Podman 5.8.3 ran on an earlier version of this work, which carried #3330's
    gateway program and predates the task image build in the acquire. It used a local stub upstream and a visibly fake
    key, and removed everything it created:
@@ -257,7 +264,7 @@ No caller sets `:model-gateway/backend` until #3265's wiring, so no run changes 
 
 MINIFORGE_PR_BUDGET_OVERRIDE: the lines past 595 fix confirmed review findings in this PR's own change.
 
-The PR is at 1333 reportable lines. It was at 595 before Copilot's review of 4fd7381ce1, whose threads found faults
+The PR is at 1369 reportable lines. It was at 595 before Copilot's review of 4fd7381ce1, whose threads found faults
 in this PR's own acquire and release:
 
 1. The rollback removed the sidecar by its label (5068349562).
@@ -307,6 +314,14 @@ Copilot's review of dc06b68d8a:
    seconds (5082624568).
 
 Changes 2, 9 and 11 fix them, and Testing Plan 2.10 and 4 cover them.
+It was at 1333 before the fixes for Copilot's review of f254879f2a:
+
+1. The start's docstring and Annex A, both this PR's, said a start whose delete throws keeps its record, which the
+   gate's path did not, and after a gate refusal that throw lost the refusal (5083108498).
+2. The deadline test's fake create spun until the test released it, so an acquire that no longer stopped at its
+   deadline hung the test (5083108564).
+
+Change 11 fixes the first, and Testing Plan 2.4 and 4 cover them.
 
 ## Related Issues/PRs
 
