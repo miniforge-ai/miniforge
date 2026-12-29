@@ -84,6 +84,18 @@
       (swap! seen conj ended))
     r))
 
+(defn ^{:stratum 1} watched-within
+  "[result endings]: CHECK's result on CTX, a part of a watched check, and
+   the endings `noted` for the part's own calls, which CTX's watch also
+   gets, so the check still counts them. With no watch in CTX, CHECK runs
+   on CTX unwatched and the endings are empty."
+  [ctx check]
+  (if-let [seen (get ctx ::unfinished)]
+    (let [[result endings] (watched ctx check)]
+      (swap! seen into endings)
+      [result endings])
+    [(check ctx) #{}]))
+
 (defn ^{:stratum 1} reason
   "Why a call that ended with ENDING (`ending`), under a deadline of
    TIMEOUT-MS, gave no answer: the catalog's text for it. An outcome the

@@ -46,12 +46,13 @@
 (defn- ^{:stratum 0} declaring
   "A stand-in for `subprocess/run-bounded` under which a command whose argv
    holds ARG is stopped at its deadline, the base tree lists a config
-   declaring one formatter, and every other command exits 0 printing a
-   commit."
+   declaring one formatter, as a blob under its own name when the listing
+   is NUL-delimited, and every other command exits 0 printing a commit."
   [arg]
   (fn [argv _opts]
     (cond
       (some #{arg} argv)        (ended :timed-out)
+      (every? (set argv) ["ls-tree" "-z"]) (exited 0 "100644 blob 0123abcd\t.miniforge/config.edn\u0000")
       (some #{"ls-tree"} argv)  (exited 0 ".miniforge/config.edn\n")
       (some #{"cat-file"} argv) (exited 0 (pr-str {:format/formatters [{:id :fmt :command ["fmt"] :extensions ["clj"]}]}))
       :else                     (exited 0 "0123abcd\n"))))
