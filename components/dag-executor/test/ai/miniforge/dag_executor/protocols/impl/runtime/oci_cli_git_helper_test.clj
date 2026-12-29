@@ -28,6 +28,7 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.image :as oci-img]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.network :as network]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process :as oci-run]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli-test-support :refer [cancel-once-started]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.registry :as registry]
    [ai.miniforge.dag-executor.result :as result]
    [clojure.java.io :as io]
@@ -263,10 +264,13 @@
 (deftest ^{:stratum 1} test-an-image-preparation-past-its-bound-fails-and-is-stopped
   (testing "given an image build that does not finish within :prepare-timeout-ms → :timeout naming the image, the
             build is interrupted, and no network or container is made"
-    (let [stopped (promise)
+    (let [started (promise)
+          stopped (promise)
           calls   (atom [])]
-      (with-redefs [network/runtime-facts             (fn [_] qualified-facts)
-                    oci-img/ensure-image!             (fn [& _] (try+ (Thread/sleep 3000) (result/ok {})
+      (with-redefs [future-cancel                     (cancel-once-started started)
+                    network/runtime-facts             (fn [_] qualified-facts)
+                    oci-img/ensure-image!             (fn [& _] (deliver started true)
+                                                        (try+ (Thread/sleep 3000) (result/ok {})
                                                                       (catch InterruptedException _
                                                                         (deliver stopped true)
                                                                         (result/err :stopped "stopped"))))

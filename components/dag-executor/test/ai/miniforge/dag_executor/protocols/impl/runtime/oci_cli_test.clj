@@ -28,7 +28,7 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor-schema :as descriptor-schema]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli :as oci-cli]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli-test-support
-    :refer [basic-auth env-file-path fake-token git-config-of inspect-env-result private-fn
+    :refer [basic-auth cancel-once-started env-file-path fake-token git-config-of inspect-env-result private-fn
             recorded-remote-executor small-capture-bytes small-capture-drain stop-deadline-ms
             supported-kinds-under-test token-in?]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.acquisition :as oci-acq]
@@ -224,13 +224,6 @@
       (is (= :acquire-failed (:code (:error result))))
       (is (= :disabled-timeout
              (get-in result [:error :data :exception-data :tag]))))))
-
-(def ^{:stratum 0} ^:private body-start-wait-ms
-  "How long `cancel-once-started` waits for the acquire body to start: far
-   longer than a thread takes to start under load. A body not started by
-   then is cancelled unrun and its test fails, rather than the cancel
-   waiting forever."
-  2000)
 
 (deftest ^{:stratum 0} with-acquisition-timeout-body-exception-returns-error-result-test
   (testing "exceptions thrown by the body return failure data instead of throwing"
@@ -852,6 +845,54 @@
 
 (def ^{:stratum 0} ^:private non-string-token 4242)
 
+(deftest ^{:stratum 0} with-acquisition-timeout-cancels-the-future-on-timeout-test
+  (testing "the inner future is cancelled when the deadline fires"
+    ;; The body runs an inner sleep that records `cancelled?` via
+    ;; InterruptedException. After the outer deadline fires,
+    ;; future-cancel interrupts the worker thread and the catch
+    ;; branch flips the flag. Assert the flag — without this the
+    ;; test passed even if cancellation regressed.
+    (let [started (promise)
+          cancelled? (promise)
+          deadline-ms 50
+          result (with-redefs [future-cancel (cancel-once-started started)]
+                   (oci-acq/with-acquisition-timeout
+                     deadline-ms
+                     (fn []
+                       (deliver started true)
+                       (try
+                         (Thread/sleep 5000)
+                         :never
+                         (catch InterruptedException _
+                           (deliver cancelled? true)
+                           :interrupted)))
+                     (constantly nil)))]
+      (is (= :timeout (:code (:error result))))
+      (is (= true (deref cancelled? 2000 :no-interrupt))
+          "future-cancel must propagate InterruptedException into the body"))))
+
+(deftest ^{:stratum 0} with-acquisition-timeout-hands-a-late-result-to-abandon-test
+  (testing "a body that finishes after the deadline, ok, hands its result to
+            abandon! on its own thread with the interrupt flag clear, while
+            the caller gets the timeout; a body that finishes in time is
+            not abandoned"
+    (let [late      {:ok? true :data {:environment-id "late"}}
+          started   (promise)
+          abandoned (promise)
+          r         (with-redefs [future-cancel (cancel-once-started started)]
+                      (oci-acq/with-acquisition-timeout
+                       50
+                       (fn []
+                         (deliver started true)
+                         (try (Thread/sleep 5000) (catch InterruptedException _))
+                         late)
+                       (fn [x] (deliver abandoned [x (.isInterrupted (Thread/currentThread))]))))]
+      (is (= :timeout (get-in r [:error :code])))
+      (is (= [late false] (deref abandoned 2000 :not-abandoned))))
+    (let [abandoned (atom [])]
+      (is (= :done (oci-acq/with-acquisition-timeout 5000 (fn [] :done) #(swap! abandoned conj %))))
+      (is (= [] @abandoned)))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} refused-token-call
@@ -905,16 +946,6 @@
           flag    (Thread/interrupted)]
       (is (= {:waiting? true :taken? true :seen? false} run))
       (is (true? flag)))))
-
-(defn- ^{:stratum 1} cancel-once-started
-  "A `future-cancel` that cancels only once STARTED is delivered. The
-   deadline can fire before the future's thread begins the body; a body
-   cancelled then never runs, so it never sees the interrupt."
-  [started]
-  (let [cancel future-cancel]
-    (fn [f]
-      (deref started body-start-wait-ms nil)
-      (cancel f))))
 
 (deftest ^{:stratum 1} bootstrap-workspace-returns-the-url-it-cloned-test
   (testing "bootstrap reports the URL it cloned: :https-url with a credential,
@@ -1406,54 +1437,6 @@
             returns :git-token-invalid and runs nothing"
     (let [r (refused-token-call #(proto/restore-workspace! % "c1" {:branch "task/x"}))]
       (is (refused-before-any-command? r) (pr-str r)))))
-
-(deftest ^{:stratum 2} with-acquisition-timeout-cancels-the-future-on-timeout-test
-  (testing "the inner future is cancelled when the deadline fires"
-    ;; The body runs an inner sleep that records `cancelled?` via
-    ;; InterruptedException. After the outer deadline fires,
-    ;; future-cancel interrupts the worker thread and the catch
-    ;; branch flips the flag. Assert the flag — without this the
-    ;; test passed even if cancellation regressed.
-    (let [started (promise)
-          cancelled? (promise)
-          deadline-ms 50
-          result (with-redefs [future-cancel (cancel-once-started started)]
-                   (oci-acq/with-acquisition-timeout
-                     deadline-ms
-                     (fn []
-                       (deliver started true)
-                       (try
-                         (Thread/sleep 5000)
-                         :never
-                         (catch InterruptedException _
-                           (deliver cancelled? true)
-                           :interrupted)))
-                     (constantly nil)))]
-      (is (= :timeout (:code (:error result))))
-      (is (= true (deref cancelled? 2000 :no-interrupt))
-          "future-cancel must propagate InterruptedException into the body"))))
-
-(deftest ^{:stratum 2} with-acquisition-timeout-hands-a-late-result-to-abandon-test
-  (testing "a body that finishes after the deadline, ok, hands its result to
-            abandon! on its own thread with the interrupt flag clear, while
-            the caller gets the timeout; a body that finishes in time is
-            not abandoned"
-    (let [late      {:ok? true :data {:environment-id "late"}}
-          started   (promise)
-          abandoned (promise)
-          r         (with-redefs [future-cancel (cancel-once-started started)]
-                      (oci-acq/with-acquisition-timeout
-                       50
-                       (fn []
-                         (deliver started true)
-                         (try (Thread/sleep 5000) (catch InterruptedException _))
-                         late)
-                       (fn [x] (deliver abandoned [x (.isInterrupted (Thread/currentThread))]))))]
-      (is (= :timeout (get-in r [:error :code])))
-      (is (= [late false] (deref abandoned 2000 :not-abandoned))))
-    (let [abandoned (atom [])]
-      (is (= :done (oci-acq/with-acquisition-timeout 5000 (fn [] :done) #(swap! abandoned conj %))))
-      (is (= [] @abandoned)))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
