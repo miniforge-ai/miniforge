@@ -304,16 +304,26 @@
   (is (empty? @gateway-image/builds)))
 
 (deftest ^{:stratum 1} test-an-error-in-the-cleanup-after-a-build-propagates-marked
-  (let [delete session-files/delete-tree!]
-    (with-redefs [process/run-runtime-timed  (fake-build (atom []) 0 id)
-                  session-files/delete-tree! (fn [dir]
-                                               (delete dir)
-                                               (throw (AssertionError. "FAKE disk")))]
-      (let [e (is (thrown? java.util.concurrent.ExecutionException (ensure! podman)))]
-        (testing "given a build that succeeds and a directory delete that throws an Error → that Error, marked as a cleanup's"
-          (is (= "FAKE disk" (some-> e .getCause ex-message)))
-          (is (= ["java.lang.AssertionError"]
-                 (keep #(::acq/cleanup-throw (ex-data %)) (throwables/suppressed-tree (.getCause e)))))))))
+  (let [delete session-files/delete-tree!
+        thrown (fn [exit iid]
+                 (with-redefs [process/run-runtime-timed  (fake-build (atom []) exit iid)
+                               session-files/delete-tree! (fn [dir]
+                                                            (delete dir)
+                                                            (throw (AssertionError. "FAKE disk")))]
+                   (some-> (is (thrown? java.util.concurrent.ExecutionException (ensure! podman))) .getCause)))]
+    (testing "given a build that succeeds and a directory delete that throws an Error → that Error, marked as a cleanup's"
+      (let [t (thrown 0 id)]
+        (is (= "FAKE disk" (some-> t ex-message)))
+        (is (= ["java.lang.AssertionError"]
+               (keep #(::acq/cleanup-throw (ex-data %)) (throwables/suppressed-tree t))))
+        (is (empty? (acq/attached-outcomes t)) "an ok build is not attached")))
+    (testing "given a build that fails and a directory delete that throws an Error → that Error, carrying the build's failure"
+      (let [t (thrown 1 nil)]
+        (is (= "FAKE disk" (some-> t ex-message)))
+        (is (= [:egress/gateway-image-failed] (map #(get-in % [:error :code]) (acq/attached-outcomes t))))
+        (is (str/includes? (get-in (first (acq/attached-outcomes t)) [:error :message]) "FAKE build error"))
+        (is (= ["java.lang.AssertionError"]
+               (keep #(::acq/cleanup-throw (ex-data %)) (throwables/suppressed-tree t)))))))
   (is (empty? @gateway-image/builds)))
 
 (deftest ^{:stratum 1} test-a-failed-cleanup-keeps-a-returned-build-failure
