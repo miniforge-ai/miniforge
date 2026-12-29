@@ -111,6 +111,7 @@
             ;; would clear a pending interrupt itself.
             pending? (Thread/interrupted)]
         (is (= :origin-config-unread (:refusal r)))
+        (is (:interrupted? r) "the refusal keeps the read's :interrupted?")
         (is (not-any? #(str/includes? (command-text (first %)) marker) @calls))
         (is pending?)))))
 
