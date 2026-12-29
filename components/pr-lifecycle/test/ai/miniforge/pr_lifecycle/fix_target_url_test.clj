@@ -37,12 +37,13 @@
   {"https" 443 "ssh" 22})
 
 (deftest ^{:stratum 0} test-an-address-is-read-as-git-reads-it
-  (testing "given https, ssh, scp-like, file, path, remote helper and other addresses, and a helper or scheme name that starts with a digit → their transport, a scheme in another case kept as written, and for https, ssh and scp-like a lowercase host, the port and the path; an scp-like address on an IPv4 host stays ssh"
+  (testing "given https, ssh, scp-like, file, path, remote helper and other addresses, and a helper or scheme name that starts with a digit → their transport, a scheme in another case kept as written, and for https, ssh and scp-like a lowercase host, the port (one too large for a long included) and the path; an scp-like address on an IPv4 host stays ssh"
     (doseq [[address parts] [["https://github.com/o/r" {:scheme "https" :host "github.com" :port nil :path "/o/r"}]
                              ["https://u:t@GitHub.com:443/o/r.git" {:scheme "https" :host "github.com" :port 443 :path "/o/r.git"}]
                              ["HTTPS://github.com/o/r" {:scheme "HTTPS"}]
                              ["Ssh://git@github.com/o/r" {:scheme "Ssh"}]
                              ["ssh://git@github.com:2222/o/r" {:scheme "ssh" :host "github.com" :port 2222 :path "/o/r"}]
+                             ["ssh://git@github.com:9223372036854775808/o/r" {:scheme "ssh" :host "github.com" :port 9223372036854775808N :path "/o/r"}]
                              ["git@GitHub.com:o/r.git" {:scheme "ssh" :host "github.com" :port nil :path "o/r.git"}]
                              ["[::1]:o/r" {:scheme "ssh" :host "[::1]" :port nil :path "o/r"}]
                              ["file:///srv/r.git" {:scheme "file" :path "/srv/r.git"}]

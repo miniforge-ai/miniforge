@@ -11,7 +11,7 @@
 Adds `fix-target/check`, which takes the PR repository's URL from trusted data and a worktree's parsed git config
 listing, and returns the address a git command that reaches that repository runs against, or refuses it. Part of
 the stack that replaces PR #2263. It is stacked on #3626 (`fix/pr-fix-helper-allowlist`), whose listing it reads,
-which is stacked on #3624 (`fix/pr-fix-helper-paths`); neither is merged yet, and this PR merges after both. It adds
+which follows #3624 (`fix/pr-fix-helper-paths`, merged); #3626 is not merged yet, and this PR merges after it. It adds
 no caller: a later PR of this stack builds the fix loop's git options and runs `check` before each such command.
 
 ## Motivation
@@ -32,7 +32,8 @@ again.
 3. `fix-target-url` (new):
    1. `url-parts`: the transport, lowercase host, port and path of an https:// or ssh:// URL or an scp-like
       `[user@]host:path`; the path of a path, or of a file:// URL whose authority is empty (a file:// URL with an
-      authority has none); only the name of any other scheme or remote helper.
+      authority has none); only the name of any other scheme or remote helper. A port keeps every digit, so one too
+      large for a long is still a port, not an omitted one.
       The authority runs to the first `/` (to the `:` for scp-like). One that holds a `?`, `#`, backslash or a
       character outside printable ASCII names no host, nor does an https:// or ssh:// one with two `@` or a `%`.
       No authority is percent-decoded: an scp-like one holding a `%` is read as written. The host is lowercased as
@@ -90,10 +91,11 @@ again.
 ## Testing Plan
 
 1. `fix-target-url-test`:
-   1. `test-an-address-is-read-as-git-reads-it`: 18 addresses: https with user, port and an uppercase host;
-      `HTTPS://` and `Ssh://`, whose scheme is kept as written; ssh with a port; scp-like with a name, a bracketed
-      host and an IPv4 host; a file URL, one with an authority and an empty one; absolute and relative paths; a remote
-      helper, and `1x::o/r` and `192.0.2.1://o/r`, a helper and a scheme named from a digit; http and git+ssh.
+   1. `test-an-address-is-read-as-git-reads-it`: 19 addresses: https with user, port and an uppercase host; `HTTPS://`
+      and `Ssh://`, whose scheme is kept as written; ssh with a port, and with one too large for a long; scp-like with a
+      name, a bracketed host and an IPv4 host; a file URL, one with an authority and an empty one; absolute and relative
+      paths; a remote helper, and `1x::o/r` and `192.0.2.1://o/r`, a helper and a scheme named from a digit; http and
+      git+ssh.
    2. `test-an-authority-git-and-curl-read-apart-names-no-host`: https, ssh:// and scp-like authorities holding a
       `?`, `#`, backslash, space or control character, a Kelvin sign, a dotted capital I or a no-break space in the
       host or the user, or two `@`, give no host. So do ssh:// authorities holding a percent-encoded `/` (`%2F` and
@@ -113,12 +115,12 @@ again.
    1. `test-the-address-rules-file-is-checked-against-its-schema`: the shipped file loads; 5 malformed variants throw.
    2. `test-an-address-the-url-rules-keep-on-the-pr-repository-is-allowed`: no rule; a pushInsteadOf rule from https
       to the repository's ssh address, which a push takes and a fetch does not; ssh on port 22.
-   3. `test-an-address-of-another-transport-repository-or-port-is-refused`: http, a remote helper, `1x::`,
-      `HTTPS://` and `SSH://`, another host, another repository, `ssh://git@github.com/~/o/r` and
-      `git@github.com:~/o/r`, ports 2222 (named in the message) and 8443, ssh.github.com:443 and ssh.github.com,
-      authorities holding a `?`, `#` or backslash before the host or a Kelvin sign in it, ssh authorities holding
-      `%2F` or `%2f` before the `@`, an address with no host; another repository's message names its host;
-      `192.0.2.1://o/r` for a PR repository on `https://192.0.2.1/o/r`, refused for its transport.
+   3. `test-an-address-of-another-transport-repository-or-port-is-refused`: http, a remote helper, `1x::`, `HTTPS://`
+      and `SSH://`, another host, another repository, `ssh://git@github.com/~/o/r` and `git@github.com:~/o/r`, ports
+      2222 (named in the message), 8443 and 9223372036854775808, ssh.github.com:443 and ssh.github.com, authorities
+      holding a `?`, `#` or backslash before the host or a Kelvin sign in it, ssh authorities holding `%2F` or `%2f`
+      before the `@`, an address with no host; another repository's message names its host; `192.0.2.1://o/r` for a PR
+      repository on `https://192.0.2.1/o/r`, refused for its transport.
    4. `test-an-address-with-no-slash-is-refused`: a fetch and a push rewritten to `git.example:repo.git`, with a
       message naming the `remotes/` and `branches/` files; `git.example:/repo.git` passes.
    5. `test-a-file-address-is-allowed-only-on-the-operators-protocol-file-allow`: none, local, global, system, and a
@@ -143,9 +145,9 @@ again.
       rewrites again; the URL refused for a remote named by it is one whose `ls-remote --get-url` gives that
       remote's url; the address with no `/` refused is one whose `ls-remote` lists the repository a `remotes/` file
       of that name gives, with no ssh run.
-4. Under babashka: the two component namespaces, 15 tests, 150 assertions passed; the project namespace, 2 tests, 19
+4. Under babashka: the two component namespaces, 15 tests, 152 assertions passed; the project namespace, 2 tests, 19
    assertions passed.
-5. Under babashka, 70 mutants, all killed, with the restored namespaces' tests passing: a tie
+5. Under babashka, 72 mutants, all killed, with the restored namespaces' tests passing: a tie
    given to the last base, the first prefix taken over a longer one, rules not grouped by base, a push without a
    pushInsteadOf rule not taking insteadOf, a push reading insteadOf rules as its own, a host's case kept, an
    scp-like address read as a path, a remote helper not recognised, a trailing `.git`, a leading slash or a file
@@ -165,17 +167,18 @@ again.
    check's; then a file address given the host message, and every address given the file message; then the refusal
    of an address with no `/` dropped (killed by the unit test and the project test), a helper's name and a scheme
    each read from a letter only (each killed by the parser's tests and the check's), a leading `~/` stripped from a
-   path, and the file message without `file::`.
+   path, and the file message without `file::`; then a port read as a long, killed by the parser's test and the
+   check's.
 6. On the JVM, the two component namespaces, `*warn-on-reflection*` on and no warning in the new namespaces: 15 tests,
-   150 assertions, 0 failures, 0 errors. Six passes in one JVM, each even pass in reverse order: 90 tests, 900
-   assertions. Every best warm pass took 1 ms or less; the slowest first pass was 22 ms
-   (`test-the-address-rules-file-is-checked-against-its-schema`). The project namespace's two tests took 237 ms and
-   233 ms at their best warm pass, over the 100 ms a brick test may take: 2 tests, 19 assertions on the first pass, 12
+   152 assertions, 0 failures, 0 errors. Six passes in one JVM, each even pass in reverse order: 90 tests, 912
+   assertions. Every best warm pass took 1 ms or less; the slowest first pass was 13 ms
+   (`test-the-address-rules-file-is-checked-against-its-schema`). The project namespace's two tests took 241 ms and
+   231 ms at their best warm pass, over the 100 ms a brick test may take: 2 tests, 19 assertions on the first pass, 12
    tests and 114 assertions in all, 0 failures, 0 errors.
 
 ## Size
 
-599 reportable lines, under the 600-line budget: 273 source, 326 test, counted from #3626's head
+602 reportable lines, 2 over the 600-line budget: 274 source, 328 test, counted from #3626's head
 (`fix/pr-fix-helper-allowlist`, 0acfa8fd1f). Sixteen commits change code, of 166 lines (the rules file, its schema
 and `fix-target-url`), 190 (`fix-target`, its messages and its address tests), 86 (the listing-entry tests and the
 project test), 22 (the rules' named defaults), 77 (an authority that names no host, and the port in what two
@@ -183,10 +186,13 @@ addresses share), 50 (an authority outside printable ASCII, and ASCII lowercasin
 authority holds a `%` names no host), 21 (a group of remotes named by the address), 16 (a refused key named without
 the user and password in its URL), 37 (a scheme or helper name kept in its case), 34 (a file address names a
 repository only by a path without `%`), 16 (a file address of another repository has its own message), 34 (an
-address with no `/` is refused), 17 (a scheme or helper name from a digit), 15 (the comparison is for a GitHub host)
-and 3 (the file message names `file::`). Later
+address with no `/` is refused), 17 (a scheme or helper name from a digit), 15 (the comparison is for a GitHub host),
+3 (the file message names `file::`) and 11 (a port too large for a long is still a port). Later
 commits change lines earlier ones wrote, so the total is less than the sum. The merges and the doc-only commits add
 none.
+
+MINIFORGE_PR_BUDGET_OVERRIDE: the lines past 600 fix a confirmed review finding on this PR, an explicit port too large
+for a long that the check read as no port; this PR adds the code with that defect, so the fix belongs in it.
 
 ## Deployment Plan
 
@@ -201,8 +207,8 @@ port, never a URL, so a credential in a value or a URL does not reach a log.
 ## Related Issues/PRs
 
 Part of the stack that replaces PR #2263 (`fix/pr-monitor-cli-wiring`), which was over the 600-line PR budget.
-Stacked on #3626 (`fix/pr-fix-helper-allowlist`), which is stacked on #3624 (`fix/pr-fix-helper-paths`); both
-follow #3623 (`fix/pr-fix-command-config-keys`), which is merged. This PR merges after #3624 and #3626.
+Stacked on #3626 (`fix/pr-fix-helper-allowlist`), which follows #3624 (`fix/pr-fix-helper-paths`) and #3623
+(`fix/pr-fix-command-config-keys`), both merged. This PR merges after #3626.
 
 ## Checklist
 

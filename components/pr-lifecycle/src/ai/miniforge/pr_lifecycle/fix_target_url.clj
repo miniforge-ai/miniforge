@@ -32,7 +32,8 @@
 (defn ^{:stratum 0} url-parts
   "{:scheme :host :port :path} of `address`, as git reads it. An https://
    or ssh:// URL, or the scp-like [user@]host:path that git reaches by ssh,
-   has a lowercase :host and a numeric :port, or nil when it names none.
+   has a lowercase :host and a numeric :port, or nil when it names none:
+   every digit counts, so a port too large for a long is still a port.
    An authority, which runs to the first / (to the : for scp-like), names
    no host when it holds a ?, #, backslash or a character outside
    printable ASCII, nor a :// one with two @ or a %. No address needs a ?,
@@ -58,7 +59,7 @@
                             (re-matches #"(?s)(?:[^@]*@)?(\[[^\]]*\]|[^@:\[\]]+)(?::(\d*))?" authority))]
         (case scheme
           ("https" "ssh") (cond-> {:scheme scheme}
-                            host (assoc :host (.toLowerCase ^String host Locale/ROOT) :port (some-> (not-empty port) parse-long)
+                            host (assoc :host (.toLowerCase ^String host Locale/ROOT) :port (some-> (not-empty port) bigint)
                                         :path (or path "")))
           "file" (cond-> {:scheme "file"} (str/starts-with? rest "/") (assoc :path rest))
           {:scheme scheme}))
