@@ -162,7 +162,7 @@
                   (with-redefs [commands/exec! (fn [_executor _env-id command opts]
                                                  (swap! calls assoc command opts)
                                                  {:success? true :output ""})]
-                    (sandbox/find-pr! nil "env-1" "mf/x" "main" exec-opts))
+                    (sandbox/find-pr! nil "env-1" "mf/x" "main" "github.com/o/r" exec-opts))
                   (get @calls pr-lookup/push-url-argv)))]
     (testing "the read of origin has the config deadline, and no token"
       (doseq [exec-opts [{} {:env {"GH_TOKEN" "tok"}} {:timeout-ms 0} {:timeout-ms (inc limit)}]]
@@ -554,7 +554,7 @@
                  (let [[exec cmds] (create-mock-executor
                                     :responses {(cmd-str pr-lookup/push-url-argv) url-reply
                                                 "gh pr list" (exit-0 listed)})]
-                   [(sandbox/find-pr! exec "env-1" "mf/x" "main" {}) @cmds]))]
+                   [(sandbox/find-pr! exec "env-1" "mf/x" "main" "github.com/o/r" {}) @cmds]))]
     (testing "given a newer PR from another fork's branch of that name → the push repository's"
       (is (= 7 (get-in (first (find! (exit-0 "git@github.com:o/r.git\n"))) [:pr :pr-number])))
       (is (= 9 (get-in (first (find! (exit-0 "git@github.com:forker/r.git\n"))) [:pr :pr-number]))))

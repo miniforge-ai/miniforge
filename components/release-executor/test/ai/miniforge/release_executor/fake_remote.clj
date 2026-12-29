@@ -38,8 +38,11 @@
    :pushed {} :prs []
    :effect-store-dir (str (fs/create-temp-dir {:prefix "release-effects-"}))})
 
-(defn- ^{:stratum 0} command-line [command]
-  (if (string? command) command (str/join " " command)))
+(defn- ^{:stratum 0} command-line
+  "COMMAND as one line, without the `-R <repository>` a gh PR command
+   carries (`pr-lookup/pinned-argv`)."
+  [command]
+  (str/replace (if (string? command) command (str/join " " command)) #"^(gh pr \S+) -R \S+" "$1"))
 
 (defn- ^{:stratum 0} ok
   ([] (ok ""))

@@ -95,7 +95,8 @@
                   executor environment-id branch commit-sha]} state
           lookup   #(if host-mode?
                       (git/find-pr! worktree-path branch base-branch (:github-token state) (:pr-repository state))
-                      (sandbox/find-pr! executor environment-id branch base-branch (core/gh-exec-opts state)))
+                      (sandbox/find-pr! executor environment-id branch base-branch (:pr-repository state)
+                                        (core/gh-exec-opts state)))
           found    (lookup)
           existing (:pr found)
           key      (core/effect-key state effects/pr-create-class branch)
@@ -134,7 +135,7 @@
                        (let [r (if host-mode?
                                  (git/pr-base! worktree-path (:pr-url pr) (:github-token state)
                                                (:pr-repository state))
-                                 (sandbox/pr-base! executor environment-id (:pr-url pr)
+                                 (sandbox/pr-base! executor environment-id (:pr-url pr) (:pr-repository state)
                                                    (core/gh-exec-opts state)))]
                          (cond
                            (not (result/succeeded? r))
@@ -151,7 +152,7 @@
                                    :pr-url     (:pr-url pr)
                                    :pr-reused? true
                                    :pr-merged? (= "MERGED" (:pr-state pr))))
-          refused  (some-> existing refusal)]
+          refused  (when existing (or (elsewhere existing) (refusal existing)))]
       (cond
         (not (result/succeeded? found))
         (core/fail state :pr-lookup-failed (msg/t :pr/lookup-failed {:branch branch

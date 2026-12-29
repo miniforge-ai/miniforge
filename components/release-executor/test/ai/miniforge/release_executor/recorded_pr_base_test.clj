@@ -70,7 +70,7 @@
 (deftest ^{:stratum 2} test-a-recorded-pr-is-reused-only-into-the-release-s-base
   (doseq [sandbox? [false true]
           :let [side     (if sandbox? "sandbox" "host")
-                expected (into ["gh" "pr" "view"] (concat (when-not sandbox? ["-R" "github.com/me/r"]) view-args))
+                expected (into ["gh" "pr" "view" "-R" "github.com/me/r"] view-args)
                 main     {:exit 0 :out "main\n" :err ""}]]
     (testing (str side ": given the recorded PR's base read back as the release's base → it is reused, after one
                   gh pr view of that PR")

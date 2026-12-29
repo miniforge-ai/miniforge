@@ -733,7 +733,7 @@
                                (git/find-pr! worktree-path branch base-branch (:github-token state)
                                              (:pr-repository state))
                                (sandbox/find-pr! executor environment-id branch base-branch
-                                                 (gh-exec-opts state)))}))]
+                                                 (:pr-repository state) (gh-exec-opts state)))}))]
       (cond
         (not (result/succeeded? stage-r))
         (fail state :stage-failed (:error stage-r))

@@ -165,15 +165,15 @@
   ;; origin's repository, each as OVERRIDES does not replace, whose lookup
   ;; lists no PR, and whose creation record from an earlier attempt names
   ;; RECORDED, into main as gh reads its base back: the state and each gh
-  ;; call, the host's argv or the sandbox's [:sandbox-pr-base url].
+  ;; call, the host's argv or the sandbox's [:sandbox-pr-base url repository].
   (let [resumed (fn [recorded & [overrides]]
                   (let [calls (atom [])]
                     (with-redefs [git/find-pr!      (fn [& _] {:success? true :pr nil})
                                   sandbox/find-pr!  (fn [& _] {:success? true :pr nil})
                                   effects/transact! (fn [& _] {:outcome :done :ran? false
                                                                :observed {:pr/number 7 :pr/url recorded}})
-                                  sandbox/pr-base!  (fn [_ _ url _]
-                                                      (swap! calls conj [:sandbox-pr-base url])
+                                  sandbox/pr-base!  (fn [_ _ url repository _]
+                                                      (swap! calls conj [:sandbox-pr-base url repository])
                                                       {:success? true :base "main"})
                                   shell/run-bounded (fn [argv _] (swap! calls conj argv) {:exit 0 :out "main\n" :err ""})]
                       [(pipeline/step-create-pr (merge {:host-mode? true :create-pr? true :worktree-path "/tmp/wt"
@@ -220,7 +220,7 @@
               and it is reused"
       (let [[state calls] (resumed "https://github.com/me/r/pull/7" sandbox)]
         (is (= 7 (:pr-number state)))
-        (is (= [[:sandbox-pr-base "https://github.com/me/r/pull/7"]] calls))))))
+        (is (= [[:sandbox-pr-base "https://github.com/me/r/pull/7" origin-repository]] calls))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
