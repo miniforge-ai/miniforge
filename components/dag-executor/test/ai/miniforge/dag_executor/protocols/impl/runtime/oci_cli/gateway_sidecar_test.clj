@@ -22,6 +22,7 @@
    failed start made."
   (:require
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.acquisition :as acq]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.dir-trust :as dir-trust]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway :as gateway]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-acquire :as gateway-acquire]
@@ -30,6 +31,7 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-topology :as topology]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process :as process]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.session-files :as session-files]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.throwables :as throwables]
    [ai.miniforge.dag-executor.protocols.impl.runtime.process :as runtime-process]
    [ai.miniforge.dag-executor.result :as result]
    [ai.miniforge.subprocess.interface :as subprocess]
@@ -717,6 +719,9 @@
     (testing "given a delivery that fails and a release that throws an Error → that throw, the record kept"
       (is (= "FAKE disk" (ex-message e)))
       (is (= [(str capsule "-net")] (:networks (get @gateways capsule))) "the record a release can retry"))
+    (testing "given the same → the delivery's failure on the throw, for the acquire's :outcomes"
+      (is (= [:egress/gateway-start-failed]
+             (keep #(get-in (::acq/outcome (ex-data %)) [:error :code]) (throwables/suppressed-tree e)))))
     (some-> (staged-dir rt) delete)))
 
 (deftest ^{:stratum 2} test-a-directory-that-cannot-be-removed-is-a-release-failure-not-a-throw

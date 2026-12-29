@@ -28,7 +28,7 @@
    No function here prints or returns the token or the value."
   (:require
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
-   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.acquisition :refer [without-interrupt]]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.acquisition :refer [attaching-on-throw without-interrupt]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container :refer [attempt-label]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.dir-trust :as dir-trust]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway :as gateway]
@@ -386,7 +386,9 @@
    a removal that fails is suppressed with the same data on the throw and on
    the Error or interrupt in its cause chain (`suppress-where-rethrown!`).
    On either path a removal that throws carries the record on its own
-   throw, which after a throw `after-failure!` rethrows or suppresses.
+   throw, which after a throw `after-failure!` rethrows or suppresses;
+   after a returned failure that throw carries the failure too
+   (`attaching-on-throw`).
    `release!` runs out of reach of an interrupt, so a step the interrupt
    ended, which leaves the flag set, is still removed."
   [descriptor {:keys [attempt container-name topology resolved token program-files image-wait-ms] :as launch}]
@@ -444,4 +446,4 @@
                                                    :release-record record}))))))))]
             (if (result/ok? started)
               (result/ok record)
-              (with-cleanup started (release-keeping-record!) record))))))))
+              (with-cleanup started (attaching-on-throw started release-keeping-record!) record))))))))
