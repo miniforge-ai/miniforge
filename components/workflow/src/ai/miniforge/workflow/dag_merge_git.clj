@@ -59,15 +59,18 @@
    gc.auto=0 stops."
   ["-c" "maintenance.auto=false" "-c" "gc.auto=0"])
 
-(def ^{:stratum 0} hook-running-steps
-  "The merge's git steps that can run a hook the config defines
-   (hook.<name>.command, git 2.54 and later), as the arguments they start
-   with: `worktree add` (post-checkout, reference-transaction), `merge`
-   (pre-merge-commit, prepare-commit-msg, commit-msg, post-merge,
-   reference-transaction), `update-ref` (reference-transaction) and
-   `commit` (pre-commit, prepare-commit-msg, commit-msg, post-commit,
-   reference-transaction). core.hooksPath turns none of these off."
-  [["worktree" "add"] ["merge"] ["update-ref"] ["commit"]])
+(def ^{:stratum 0} hook-free-steps
+  "The git steps the merge runs without the config check, as `step-of`
+   gives them. Each writes neither a ref nor the index, so it runs none of
+   the hooks the config can define (hook.<name>.command, git 2.54 and
+   later), which core.hooksPath does not turn off: `rev-parse`,
+   `merge-base` and `cat-file` read objects and refs, `ls-files` reads the
+   index, and `worktree prune` and `worktree remove` delete a worktree's
+   files. The last two also let a refused merge remove its temp worktree.
+   Every other step is checked, so a step added later is checked until it
+   is put here."
+  #{["rev-parse"] ["merge-base"] ["cat-file"] ["ls-files"]
+    ["worktree" "prune"] ["worktree" "remove"]})
 
 (defn ^{:stratum 0} cleanup-deadline-ms
   "The deadline a merge's cleanup git steps run by, for a merge under
@@ -86,17 +89,23 @@
       (get context :execution/worktree-path)
       (System/getProperty "user.dir")))
 
+(defn ^{:stratum 0} step-of
+  "The git step ARGS run: the subcommand, and for `worktree` the one after
+   it."
+  [args]
+  (vec (take (if (= "worktree" (first args)) 2 1) args)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} config-refusal
-  "Nil when ARGS, a merge step's git arguments, start no step in
-   `hook-running-steps`, or when the config git reads in CWD sets no hook
-   key (`release/config-hooks-failure`, the check `push-commit!` makes).
+  "Nil when ARGS, a merge step's git arguments, run a step in
+   `hook-free-steps`, or when the config git reads in CWD sets no hook key
+   (`release/config-hooks-failure`, the check `push-commit!` makes).
    Otherwise the step's result without running it: exit -1, the check's
    message as :err, and :config-refusal with the step and the hook keys
    the config sets, each once, none when git could not list that config."
   [cwd args]
-  (when-let [step (some #(when (= % (take (count %) args)) %) hook-running-steps)]
+  (when-let [step (let [step (step-of args)] (when-not (hook-free-steps step) step))]
     (when-let [failure (release/config-hooks-failure (str cwd) pr-lifecycle/hooks-disabled-git-args)]
       {:exit           -1
        :out            ""
@@ -132,8 +141,8 @@
   "Invoke git in `cwd` with `args`, the hooks directory's hooks off
    (`pr-lifecycle/hooks-disabled-git-args`): a merge checks out what
    agents wrote, and when core.hooksPath is a path in the checkout, a hook
-   they wrote would run here. A step that can run a hook the config
-   defines does not run while that config sets one (`config-refusal`), and
+   they wrote would run here. Only a step in `hook-free-steps` runs while
+   the config sets a hook key or cannot be listed (`config-refusal`), and
    no step starts auto maintenance (`maintenance-off-args`). Returns
    `{:exit :out :err}` matching `clojure.java.shell/sh`. Defensive against
    shell exceptions so callers can branch on `:exit` rather than wrapping

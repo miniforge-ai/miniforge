@@ -32,8 +32,8 @@
 
 (def ^{:stratum 0} hook-events
   "Every event a merge step can run a hook on."
-  ["post-checkout" "pre-merge-commit" "prepare-commit-msg" "commit-msg"
-   "post-merge" "pre-commit" "post-commit" "reference-transaction"])
+  ["post-checkout" "post-index-change" "pre-merge-commit" "prepare-commit-msg"
+   "commit-msg" "post-merge" "pre-commit" "post-commit" "reference-transaction"])
 
 ;------------------------------------------------------------------------------ Layer 1
 

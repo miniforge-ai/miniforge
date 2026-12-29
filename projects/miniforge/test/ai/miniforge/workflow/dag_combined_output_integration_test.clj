@@ -268,6 +268,19 @@
       (is (= {:combined/files ["src/c.txt"] :combined/one-task? true} (combined/land! *repo* output)))
       (is (not (fs/exists? started))))))
 
+(deftest ^{:stratum 2} test-one-leaf-does-not-land-when-the-config-defines-a-hook
+  (testing "given one leaf and a hook the checkout's config defines → the landing's diff does not run, nothing lands, and the hook does not run"
+    (task-branch! "task-c" "main" {"src/c.txt" "c\n"})
+    (let [marker (str (fs/file *repo* ".git" "hook-ran"))
+          output (combined/combine! (run-context {:c "task-c"}) {:c {:task/id :c}} #{:c})
+          _      (define-hook! *repo* marker)
+          landed (combined/land! *repo* output)]
+      (is (= :ready (:combined/status output)))
+      (is (= :fault (:anomaly/type landed)))
+      (is (str/includes? (:anomaly/message landed) "hook.mark.command"))
+      (is (nil? (repo-file "src/c.txt")))
+      (is (not (fs/exists? marker))))))
+
 (deftest ^{:stratum 2} leaves-run-without-a-worktree-have-nothing-to-merge-test
   (testing "a leaf that ran in this attempt with no branch is left out of the merge"
     (task-branch! "task-c" "main" {"src/c.txt" "c\n"})

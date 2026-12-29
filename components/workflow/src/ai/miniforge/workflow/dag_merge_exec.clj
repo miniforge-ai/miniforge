@@ -70,7 +70,7 @@
 
 (defn ^{:stratum 1} merge-failure-anomaly
   "Classify a non-zero `git merge` exit code:
-   - If the merge did not run because the config defines a hook, return
+   - If the merge did not run because of the config check, return
      `config-refusal-anomaly`'s.
    - If the index has unmerged entries, the merge produced conflict
      markers — return the conflict-anomaly so the resolution loop

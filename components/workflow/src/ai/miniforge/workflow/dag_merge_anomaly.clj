@@ -145,8 +145,8 @@
    :git/stderr       (:err git-result)})
 
 (defn ^{:stratum 0} config-refusal-anomaly
-  "Anomaly: a merge step that can run a hook the config defines did not
-   run, because that config sets hook keys or git could not list it
+  "Anomaly: a merge step outside `merge-git/hook-free-steps` did not run,
+   because the config sets hook keys or git could not list it
    (`merge-git/config-refusal`). Nil when GIT-RESULT is no such refusal."
   [task-id git-result]
   (when-let [{:keys [step hook-keys]} (:config-refusal git-result)]

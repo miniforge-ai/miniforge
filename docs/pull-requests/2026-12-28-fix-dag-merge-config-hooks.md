@@ -4,38 +4,41 @@
   Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
 -->
 
-# fix(workflow): a multi-parent merge runs no hook step while the repository's config sets a hook key
+# fix(workflow): a multi-parent merge runs only hook-free git steps while the repository's config sets a hook key
 
 ## Overview
 
-Before each git step of a multi-parent merge that can run a hook the repository's config defines, the merge now lists
-that config, with the check `push-commit!` makes (`release/config-hooks-failure`). The steps are `worktree add`,
-`merge`, the resolution `commit` and `update-ref`. While the config's local or worktree scope sets a hook key, or git
-cannot list the config, the step does not run, and the merge fails with `:anomalies/dag-multi-parent-merge-failed`,
-`:merge/reason :config-hooks` and the keys. The combine of a DAG's leaves uses the same merge, so a run whose leaves
-merge in such a repository fails with `:dag-combined-output-failed`. Every merge git command also passes
-`-c maintenance.auto=false -c gc.auto=0`.
+Before each git step of a multi-parent merge, the merge now lists the repository's config, with the check
+`push-commit!` makes (`release/config-hooks-failure`). Six steps that write neither a ref nor the index are exempt:
+`rev-parse`, `merge-base`, `cat-file`, `ls-files`, `worktree prune` and `worktree remove`. While the config's local or
+worktree scope sets a hook key, or git cannot list the config, no other step runs, and the merge fails with
+`:anomalies/dag-multi-parent-merge-failed`, `:merge/reason :config-hooks` and the keys. The combine of a DAG's leaves
+uses the same git, so a run whose leaves merge or land in such a repository fails with `:dag-combined-output-failed`.
+Every merge git command also passes `-c maintenance.auto=false -c gc.auto=0`.
 
 ## Motivation
 
 1. git 2.54 and later run a hook the config defines (`hook.<name>.command`, on the events `hook.<name>.event` names)
    whatever `core.hooksPath` says. `--no-verify`, which the merge and the resolution commit pass, skips pre-commit,
-   pre-merge-commit and commit-msg, and no other event. Each of the four steps can still run one: `worktree add` on
-   post-checkout, `merge` on prepare-commit-msg and post-merge, `commit` on prepare-commit-msg and post-commit, and
-   all four on reference-transaction.
-2. The check runs before each step, not once per merge, because the resolution loop runs an agent between the merge
-   and the resolution commit.
-3. The check runs in the directory the step runs in, so it lists the config that step's git reads: the host
-   repository's, plus the temp merge worktree's own for `merge` and `commit`.
-4. A `git merge` or `git commit` ends by starting auto maintenance unless `maintenance.auto` is false (git 2.29 and
+   pre-merge-commit and commit-msg, and no other event. A step that writes the index runs post-index-change, and one
+   that writes a ref runs reference-transaction. `worktree add` also runs post-checkout, `merge` prepare-commit-msg and
+   post-merge, and `commit` prepare-commit-msg and post-commit.
+2. The rule names the steps that need no check, so a git step added to the merge later is checked until someone puts it
+   on that list. The two `worktree` cleanup steps are on it so a refused merge can still remove its temp worktree.
+3. The check runs before each step, not once per merge, because the resolution loop runs an agent between the merge
+   and the resolution's `add` and `commit`.
+4. The check runs in the directory the step runs in, so it lists the config that step's git reads: the host
+   repository's, plus the temp merge worktree's own for the steps run there.
+5. A `git merge` or `git commit` ends by starting auto maintenance unless `maintenance.auto` is false (git 2.29 and
    later), or `git gc --auto` unless `gc.auto` is 0 (earlier git). With both off, a merge leaves no git process running
    on the host repository after it returns.
 
 ## Changes in Detail
 
 1. `dag-merge-git`:
-   1. `hook-running-steps`: the four steps, by their leading arguments.
-   2. `config-refusal`: nil for any other step, or when `release/config-hooks-failure`, run in the step's directory,
+   1. `hook-free-steps`: the six exempt steps, as `step-of` gives them, the subcommand and for `worktree` the one
+      after it. Its docstring says why each writes no ref or index.
+   2. `config-refusal`: nil for an exempt step, or when `release/config-hooks-failure`, run in the step's directory,
       finds nothing. Otherwise the step's result without starting git: exit -1, the check's message as `:err`, and
       `:config-refusal` with the step and each hook key once.
    3. `run-git` returns that refusal instead of starting git, and passes `maintenance-off-args` to every command.
@@ -43,7 +46,8 @@ merge in such a repository fails with `:dag-combined-output-failed`. Every merge
    `:dag.merge/config-unchecked` when git could not list the config.
 3. Its callers return it ahead of their own failure anomalies: the worktree setup in `dag-merge-attempt`,
    `write-ref-and-build-success` after `update-ref`, and `dag-merge-exec/merge-failure-anomaly`, which then does not
-   look for conflicts. The resolution loop ends with `:resolution/reason :config-hooks` when its commit is refused.
+   look for conflicts. The resolution loop ends with `:resolution/reason :config-hooks` when its `add` or `commit` is
+   refused. A refused `diff` or `apply` while the combined output lands gives the landing's own failure.
 4. `release-executor`: `config-hooks-failure`'s failure for a config that sets hook keys also holds them as
    `:config/hook-keys`. Its message is unchanged.
 5. The workflow message catalog gains the two messages.
@@ -58,20 +62,23 @@ merge in such a repository fails with `:dag-combined-output-failed`. Every merge
 
 ## Testing Plan
 
-1. `dag-merge-git-test`, in the component, with the config check and `shell/sh` stubbed:
+1. `dag-merge-git-test`, in the component, with the config check and `shell/sh` stubbed. Each row's best warm run of
+   three took under 1 ms.
    1. `test-merge-git-starts-no-auto-maintenance`: git's argv holds the hooks directory's options, then
       `maintenance-off-args`, then the step's arguments.
-   2. `test-a-step-that-can-run-a-hook-waits-for-the-config-check`: for each of the four steps, a config with hook keys
-      or one git cannot list gives the refusal and starts no git, and a config with none starts git. The check runs in
-      the step's directory with the hooks directory's options.
-   3. `test-other-steps-start-without-the-check`: `worktree prune`, `worktree remove`, `rev-parse`, `merge-base`, `add`
-      and `apply` start git with no check.
+   2. `test-a-step-outside-the-hook-free-list-waits-for-the-config-check`: for `worktree add`, `merge`, `update-ref`,
+      `commit`, `add`, `diff` and a made-up command, a config with hook keys or one git cannot list gives the refusal
+      and starts no git, and a config with none starts git. The check runs in the step's directory with the hooks
+      directory's options.
+   3. `test-hook-free-steps-start-without-the-check`: `hook-free-steps` holds exactly the six steps, and each starts git
+      with no check while the config sets hook keys.
    4. `test-a-refused-step-gives-the-merge-anomaly`: the anomaly for a refusal with keys and for one without, and nil
       for a git failure that is no refusal.
-   5. `test-a-refused-merge-or-ref-write-is-no-conflict-or-ref-failure`: a refused `merge` gives the config anomaly
-      without listing conflicts, and a refused `update-ref` gives it in place of ref-write-failed.
-2. In projects/miniforge/test, real git in a temp repository, the hook creating a marker file on every event a merge
-   step can run one on. The best warm runs of three took 545, 759 and 592 ms.
+   5. `test-a-refused-merge-ref-write-or-add-gives-the-config-reason`: a refused `merge` gives the config anomaly
+      without listing conflicts, a refused `update-ref` gives it in place of ref-write-failed, and a refused `add` in
+      the resolution's commit fails with the refusal its `:config-hooks` reason reads.
+2. In projects/miniforge/test, real git in a temp repository. The test hook creates a marker file on each event a merge
+   step can run one on, post-index-change included.
    1. `dag-merge-config-hooks-integration-test/test-a-hook-the-config-defines-stops-the-merge`: two parents, the hook
       defined after they are committed; merge-failed with `:merge/reason :config-hooks` and the keys, no ref under
       `refs/miniforge/`, no marker.
@@ -80,30 +87,35 @@ merge in such a repository fails with `:dag-combined-output-failed`. Every merge
    3. `dag-combined-output-integration-test/test-apply-dag-success-fails-when-the-config-defines-a-hook`: two leaves;
       the run fails with `:dag-combined-output-failed` whose anomaly has `:merge/reason :config-hooks`, neither leaf's
       file is in the checkout, no marker.
+   4. `dag-combined-output-integration-test/test-one-leaf-does-not-land-when-the-config-defines-a-hook`: one leaf, the
+      hook defined after the combine; the landing fails naming the keys, the leaf's file is not in the checkout, no
+      marker.
+   5. Best warm runs of three: 570, 740, 649 and 521 ms.
 3. From projects/miniforge with `-M:test:integration`: those namespaces with `merge-parent-branches-integration-test`,
-   `merge-resolution-test`, `dag-merge-exec-test`, `dag-orchestrator-test` and `push-config-integration-test`, 106
-   tests, 369 assertions, 0 failures, 0 errors, with git 2.48.1 first on `PATH` and again with git 2.54.0.
-4. Twelve mutants, installed in memory. Each is killed, and with each restored the 106 tests pass again:
-   1. `worktree add`, `merge`, `update-ref` or `commit` left out of `hook-running-steps`: killed by item 1.2, and by
-      items 1.4, 1.5 and 2.2 for some.
-   2. `maintenance-off-args` empty: killed by item 1.1.
-   3. `run-git` without the check: killed by items 1.2, 1.4, 1.5 and 2.
-   4. The scope rule reversed, so only the global, system and command-line scopes count: killed by item 2.
-   5. The keys left out of `config-hooks-failure`'s failure: killed by item 2.1.
-   6. The worktree setup without the config anomaly: killed by items 2.1 and 2.3.
-   7. The ref write or `merge-failure-anomaly` without it: killed by item 1.5.
-   8. The resolution's reason left as `:resolution-commit-failed`: killed by item 2.2.
-5. With git 2.54.0 first on `PATH`, under the mutants of items 4.3 and 4.4 the hook runs and each row of item 2 finds
-   its marker. With git 2.48.1, which runs no hook the config defines, those rows' other assertions kill them.
+   `merge-resolution-test`, `dag-merge-exec-test`, `dag-orchestrator-test` and `push-config-integration-test`,
+   107 tests, 386 assertions, 0 failures, 0 errors, with git 2.54.0 first on `PATH` and again with git 2.48.1.
+4. Ten mutants, installed in memory. Each is killed, and with each restored the suite of item 3 passes again:
+   1. `add` put on the exempt list: killed by items 1.2, 1.3 and 1.5, and on git 2.54 by item 2.2, whose hook runs at
+      the resolution's `add`.
+   2. `step-of` taking only the subcommand, so the `worktree` steps are no longer exempt: killed by items 1.2 and 1.3.
+   3. `maintenance-off-args` empty: killed by item 1.1.
+   4. `run-git` without the check: killed by items 1.2, 1.4, 1.5 and 2.
+   5. The scope rule reversed, so only the global, system and command-line scopes count: killed by item 2.
+   6. The keys left out of `config-hooks-failure`'s failure: killed by item 2.1.
+   7. The worktree setup without the config anomaly: killed by items 2.1 and 2.3.
+   8. The ref write or `merge-failure-anomaly` without it: killed by item 1.5.
+   9. The resolution's reason left as `:resolution-commit-failed`: killed by item 2.2.
+5. With git 2.54.0 first on `PATH`, under the mutants of items 4.4 and 4.5 the hook runs and items 2.1 to 2.3 find
+   their marker. With git 2.48.1, which runs no hook the config defines, those rows' other assertions kill them.
 
 ## Size
 
-331 reportable lines in two commits, under the 600-line budget.
+363 reportable lines in three commits, under the 600-line budget.
 
 ## Deployment Plan
 
-No migration. A repository whose config defines a hook now fails a multi-parent merge until the hook keys are removed
-from its config or moved to the user's global config.
+No migration. In a repository whose config defines a hook, a multi-parent merge and the landing of a DAG's combined
+output now fail until the hook keys are removed from that config or moved to the user's global config.
 
 ## Related Issues/PRs
 

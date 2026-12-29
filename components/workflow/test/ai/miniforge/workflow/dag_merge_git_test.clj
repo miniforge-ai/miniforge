@@ -19,8 +19,8 @@
   "A merge's git under the run's deadline: the timeout and grace
    `run-git` gives `subprocess/run-bounded` leave room, before the
    deadline, for each wait of the stop that follows a timeout (N11 §2.2).
-   Its options: no auto maintenance, and no step that can run a hook the
-   config defines while that config sets one."
+   Its options: no auto maintenance, and no step but a hook-free one while
+   the config sets a hook key."
   (:require
    [ai.miniforge.clock.interface :as clock]
    [ai.miniforge.pr-lifecycle.interface :as pr-lifecycle]
@@ -30,6 +30,7 @@
    [ai.miniforge.workflow.dag-merge-attempt :as attempt]
    [ai.miniforge.workflow.dag-merge-exec :as exec]
    [ai.miniforge.workflow.dag-merge-git :as merge-git]
+   [ai.miniforge.workflow.merge-resolution :as resolution]
    [ai.miniforge.workflow.messages :as messages]
    [clojure.java.shell :as shell]
    [clojure.test :refer [deftest is testing]]))
@@ -51,21 +52,25 @@
    {:left-ms 400   :timeout-ms 100   :grace-ms 100}
    {:left-ms 3     :timeout-ms 3     :grace-ms 0}])
 
-(def ^{:stratum 0} ^:private hook-steps
-  "Merge steps that can run a hook the config defines, with arguments."
+(def ^{:stratum 0} ^:private checked-steps
+  "Steps outside `merge-git/hook-free-steps`, with arguments: the merge's,
+   the resolution's, the landing's, and a command no merge runs."
   [["worktree" "add" "--detach" "/tmp/merge" "abc"]
    ["merge" "-s" "ort" "--no-edit" "abc"]
    ["update-ref" "refs/miniforge/dag-base/x" "abc"]
-   ["commit" "--no-edit" "-m" "resolved"]])
-
-(def ^{:stratum 0} ^:private other-steps
-  "Merge steps that run no hook."
-  [["worktree" "prune"]
-   ["worktree" "remove" "--force" "/tmp/merge"]
-   ["rev-parse" "HEAD"]
-   ["merge-base" "abc" "def"]
+   ["commit" "--no-edit" "-m" "resolved"]
    ["add" "-A"]
-   ["apply" "--check" "patch"]])
+   ["diff" "--raw" "-z" "abc" "def"]
+   ["frobnicate" "--now"]])
+
+(def ^{:stratum 0} ^:private hook-free-steps
+  "The steps in `merge-git/hook-free-steps`, with arguments."
+  [["rev-parse" "HEAD"]
+   ["merge-base" "abc" "def"]
+   ["cat-file" "-e" "abc:src"]
+   ["ls-files" "--unmerged" "-z"]
+   ["worktree" "prune"]
+   ["worktree" "remove" "--force" "/tmp/merge"]])
 
 (def ^{:stratum 0} ^:private hooks-found
   "`release/config-hooks-failure`'s result for a config that sets hook keys."
@@ -117,8 +122,8 @@
                    ["-c" "maintenance.auto=false" "-c" "gc.auto=0" "rev-parse" "HEAD"])
            (:started (run-git-with nil ["rev-parse" "HEAD"]))))))
 
-(deftest ^{:stratum 2} test-a-step-that-can-run-a-hook-waits-for-the-config-check
-  (doseq [args hook-steps
+(deftest ^{:stratum 2} test-a-step-outside-the-hook-free-list-waits-for-the-config-check
+  (doseq [args checked-steps
           :let [step (if (= "worktree" (first args)) "worktree add" (first args))]]
     (testing (str "given git " step " and a config that sets hook keys → git does not start")
       (is (= {:result  {:exit -1 :out "" :err "hook keys"
@@ -132,9 +137,11 @@
     (testing (str "given git " step " and a config with no hook key → git starts")
       (is (some? (:started (run-git-with nil args)))))))
 
-(deftest ^{:stratum 2} test-other-steps-start-without-the-check
-  (doseq [args other-steps]
-    (testing (str "given git " (first args) " → git starts without a config check")
+(deftest ^{:stratum 2} test-hook-free-steps-start-without-the-check
+  (testing "given the exempt list → it holds exactly the six steps that write neither a ref nor the index"
+    (is (= (set (map merge-git/step-of hook-free-steps)) merge-git/hook-free-steps)))
+  (doseq [args hook-free-steps]
+    (testing (str "given git " (first args) " and a config that sets hook keys → git starts without a config check")
       (let [{:keys [checked started]} (run-git-with hooks-found args)]
         (is (= [] checked))
         (is (some? started))))))
@@ -155,7 +162,7 @@
   (testing "given a git failure that is no refusal → nil"
     (is (nil? (anomaly/config-refusal-anomaly "t" {:exit 1 :out "" :err "fatal"})))))
 
-(deftest ^{:stratum 2} test-a-refused-merge-or-ref-write-is-no-conflict-or-ref-failure
+(deftest ^{:stratum 2} test-a-refused-merge-ref-write-or-add-gives-the-config-reason
   (testing "given a refused git merge → the config anomaly, with no look for conflicts"
     (let [refused                  (:result (run-git-with hooks-found ["merge" "abc"]))
           {:keys [result started]} (with-config-check
@@ -169,6 +176,10 @@
                                      #(attempt/write-ref-and-build-success "/repo" "t" "refs/miniforge/dag-base/x"
                                                                            "abc" "k" :git-merge [] [] {}))]
       (is (= :config-hooks (:merge/reason result)))
+      (is (nil? started))))
+  (testing "given a refused add in the resolution's commit → its failure holds the refusal the loop's :config-hooks reason reads"
+    (let [{:keys [result started]} (with-config-check hooks-found #(#'resolution/commit-resolution! "/repo" "t" [] 1))]
+      (is (= "add" (get-in result [:error :data :git-result :config-refusal :step])))
       (is (nil? started)))))
 
 ;------------------------------------------------------------------------------ Rich Comment
