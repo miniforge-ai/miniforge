@@ -16,13 +16,15 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.gate.stale-references.repo
-  "What the :stale-references gate reads from the task's worktree: the
+  "What the :stale-references gate reads from the task's checkout: the
    commit the change is measured from, the paths changed against it, a
-   path's content at that commit and in the worktree, the files that
-   mention a string, and the first line of a file that references a token.
-   `git` is nil when the command fails, git is missing, or it does not
-   finish (it runs under `git-change/run`). Each read takes the gate's
-   CTX, so one that gives no answer counts against the check."
+   path's content at that commit and now, the files that mention a
+   string, and the first line of a file that references a token. Every
+   read runs where `git-change/run` runs CTX's: in the capsule's checkout
+   for a governed run, else in :execution/worktree-path. `git` is nil
+   when the command fails, git is missing, or it does not finish. Each
+   read takes the gate's CTX, so one that gives no answer counts against
+   the check."
   (:require [ai.miniforge.gate.git-change :as git-change]
             [ai.miniforge.gate.stale-references :as refs]
             [clojure.string :as str]))
@@ -30,13 +32,13 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn ^{:stratum 0} git
-  "Stdout of a git command in `dir`, untrimmed, or nil when it exits
-   outside `answers`, the exits its caller reads as answers, or gives no
-   answer otherwise. It runs by `git-change/answer-argv`, so git's exit 1
-   is 3, in this process's directory under `git-change/run`'s deadline
-   and interrupt handling, watched by CTX (`git-change/watch-only`)."
-  [ctx dir answers & args]
-  (git-change/run (git-change/watch-only ctx) (git-change/answer-argv (into ["git" "-C" (str dir)] args)) answers))
+  "Stdout of `git SUB ARGS` in CTX's checkout, untrimmed, or nil when it
+   exits outside `answers`, the exits its caller reads as answers, or
+   gives no answer otherwise. Its argv is `git-change/git-argv`'s, run by
+   `git-change/answer-argv`, so git's exit 1 is 3, under
+   `git-change/run`'s deadline and interrupt handling."
+  [ctx answers sub & args]
+  (git-change/run ctx (git-change/answer-argv (apply git-change/git-argv sub args)) answers))
 
 (defn- ^{:stratum 0} grep-hit
   [path line]
@@ -47,23 +49,22 @@
      :text (str/trim (str text))}))
 
 (defn ^{:stratum 0} after-content
-  "The content of `worktree`/`path`, a relative `worktree` resolved from
-   the process directory as `git` resolves it (an absolute `path` too is
-   read under the worktree), or nil when it is not a regular file
+  "The content of `path` in CTX's checkout, or nil when `path` is not
+   `git-change/relative-path?` (no read runs), is not a regular file
    (following links) or cannot be read: a FIFO or a device is never
    opened. A path that cannot be shown to be a regular file or not, and a
    read that fails, are noted (`git-change/file-text`)."
-  [ctx worktree path]
-  (git-change/file-text (git-change/watch-only ctx) (str worktree "/" path)))
+  [ctx path]
+  (when (git-change/relative-path? path)
+    (git-change/file-text ctx path)))
 
 (defn ^{:stratum 0} change-base
   "The commit the change is measured from: the first resolvable of
    `git-change/base-candidates`, as the :no-secrets and policy-pack gates
-   resolve it, else HEAD. It is resolved in the worktree, where every
+   resolve it, else HEAD. It is resolved in CTX's checkout, where every
    other git call here runs."
-  [worktree artifact ctx]
-  (or (git-change/resolve-base (assoc (git-change/watch-only ctx) :execution/worktree-path worktree)
-                               (git-change/base-candidates artifact ctx))
+  [artifact ctx]
+  (or (git-change/resolve-base ctx (git-change/base-candidates artifact ctx))
       "HEAD"))
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -77,25 +78,25 @@
    name is `path`'s `git-change/listed-name`, so `./src/a.clj` and
    `src//a.clj` name src/a.clj and src's children, listed for `src/`, do
    not. Its content is read by the printed name."
-  [ctx worktree base path]
+  [ctx base path]
   (when (git-change/relative-path? path)
     (let [spelled (git-change/listed-name path)]
       (when-let [file (some (fn [entry]
                               (let [[meta file] (str/split entry #"\t" 2)]
                                 (when (and (= spelled file) (= "blob" (second (str/split meta #" ")))) file)))
-                            (some-> (git ctx worktree #{0} "--literal-pathspecs" "ls-tree" "-z" base "--" path)
+                            (some-> (git ctx #{0} "ls-tree" "-z" base "--" path)
                                     (str/split #"\u0000")))]
-        (git ctx worktree #{0} "show" (str base ":" file))))))
+        (git ctx #{0} "show" (str base ":" file))))))
 
 (defn ^{:stratum 1} worktree-changed-paths
-  "Every path the worktree has changed against `base`: committed and
+  "Every path CTX's checkout has changed against `base`: committed and
    uncommitted changes and untracked files, whichever attempt made them,
    so a retry that changes nothing is still judged on what an earlier
    attempt left. NUL-delimited and untrimmed, so a name git would quote
    (non-ASCII, a quote, a leading space) is listed as it is on disk."
-  [ctx worktree base]
-  (let [tracked (str (git ctx worktree #{0} "diff" "-z" "--name-only" base "--"))
-        untracked (str (git ctx worktree #{0} "ls-files" "-z" "--others" "--exclude-standard"))]
+  [ctx base]
+  (let [tracked (str (git ctx #{0} "diff" "-z" "--name-only" base "--"))
+        untracked (str (git ctx #{0} "ls-files" "-z" "--others" "--exclude-standard"))]
     (->> (concat (str/split tracked #"\u0000") (str/split untracked #"\u0000"))
          (remove empty?)
          distinct
@@ -107,10 +108,10 @@
    whole-repo `git grep` -- cheap, and the argv stays constant-size;
    scoping to importers is a set intersection in the caller, never a
    pathspec list that could outgrow the OS argument limit."
-  [ctx worktree changed-paths needle]
+  [ctx changed-paths needle]
   ;; -e makes the needle an explicit pattern — it can never be parsed
   ;; as an option or pathspec regardless of its first character.
-  (when-let [out (git ctx worktree git-change/answer-exits "grep" "-I" "-l" "-z" "-F" "-e" needle "--")]
+  (when-let [out (git ctx git-change/answer-exits "grep" "-I" "-l" "-z" "-F" "-e" needle "--")]
     (->> (str/split out #"\u0000")
          (remove empty?)
          (remove (set changed-paths))
@@ -120,9 +121,8 @@
   "`{:file :line :text}` for the first line of `path` that references
    `token` (`refs/token-referenced?`) -- the evidence an implementer can act
    on without re-running the search. Nil when no line does."
-  [ctx worktree token path]
-  (when-let [out (git ctx worktree git-change/answer-exits "--literal-pathspecs" "grep" "-n" "-z" "-I" "-F"
-                      "-e" token "--" path)]
+  [ctx token path]
+  (when-let [out (git ctx git-change/answer-exits "grep" "-n" "-z" "-I" "-F" "-e" token "--" path)]
     (->> (str/split-lines out)
          (remove str/blank?)
          (map #(grep-hit path %))
