@@ -52,46 +52,51 @@
   (spit p "#!/bin/sh\n")
   (fs/set-posix-file-permissions p "rwxr-xr-x"))
 
+(defn ^{:stratum 0} base [fmt] ["-c" (str "gpg.format=" fmt) "-c" "gpg.ssh.defaultKeyCommand="])
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} test-the-signing-format-is-the-last-one-set
   (testing "given no gpg.format, and two → openpgp, and the last"
     (is (= ["openpgp" "ssh"] (map sut/signing-format [[] [(entry "gpg.format" "x509") (entry "gpg.format" "ssh")]])))))
 
-(deftest ^{:stratum 1} test-the-signer-git-runs-by-name-is-pinned-to-the-file-found
+(deftest ^{:stratum 1} test-the-signer-git-runs-is-pinned-to-the-file-judged
   (with-dirs
     (fn [at ctx-for]
-      (doseq [n ["gpg" "gpgsm" "ssh-keygen"]] (program! (at (str "bin/" n))))
+      (doseq [n ["gpg" "gpg2" "gpgsm" "ssh-keygen"]] (program! (at (str "bin/" n))))
       (let [ctx (ctx-for (at "bin"))
-            pins #(:data (sut/pins % ctx))]
-        (testing "given no program key for openpgp, x509 or ssh → the format pinned, and its program pinned to the file found on PATH"
-          (is (= ["-c" "gpg.format=openpgp" "-c" (str "gpg.openpgp.program=" (at "bin/gpg"))] (pins [])))
-          (is (= ["-c" "gpg.format=x509" "-c" (str "gpg.x509.program=" (at "bin/gpgsm"))]
-                 (pins [(entry "gpg.format" "x509")])))
-          (is (= ["-c" "gpg.format=ssh" "-c" (str "gpg.ssh.program=" (at "bin/ssh-keygen"))]
-                 (pins [(entry "gpg.format" "ssh")]))))
-        (testing "given the format's program key set → the format alone; given another format's key → the program still pinned"
-          (is (= ["-c" "gpg.format=openpgp"] (pins [(entry "gpg.program" "gpg2")])))
-          (is (= ["-c" "gpg.format=ssh"] (pins [(entry "gpg.format" "ssh") (entry "gpg.ssh.program" "ssh-keygen")])))
-          (is (= 4 (count (pins [(entry "gpg.format" "x509") (entry "gpg.program" "gpg2")])))))
-        (testing "given a format git does not take → that format alone, which runs no signer"
-          (is (= ["-c" "gpg.format=bogus"] (pins [(entry "gpg.format" "bogus")]))))
-        (testing "given no file of the program's name on a safe PATH and exec path → the format alone"
-          (is (= ["-c" "gpg.format=openpgp"] (:data (sut/pins [] (ctx-for (at "exec")))))))))))
+            pins #(:data (sut/pins % ctx))
+            pinned (fn [fmt k v] (conj (base fmt) "-c" (str "gpg." fmt "." k "=" v)))]
+        (testing "given no program key for openpgp, x509 or ssh → the format, an empty default-key command, and the format's program as the file found on PATH"
+          (is (= (pinned "openpgp" "program" (at "bin/gpg")) (pins [])))
+          (is (= (pinned "x509" "program" (at "bin/gpgsm")) (pins [(entry "gpg.format" "x509")])))
+          (is (= (pinned "ssh" "program" (at "bin/ssh-keygen")) (pins [(entry "gpg.format" "ssh")]))))
+        (testing "given the format's program key set → that value pinned, a bare name as the file found and a path as written; of gpg.program and gpg.openpgp.program the last; another format's key → the default"
+          (is (= (pinned "openpgp" "program" (at "bin/gpg2")) (pins [(entry "gpg.program" "gpg2")])))
+          (is (= (pinned "openpgp" "program" "/opt/gpg") (pins [(entry "gpg.openpgp.program" "gpg2")
+                                                                (entry "gpg.program" "/opt/gpg")])))
+          (is (= (pinned "ssh" "program" (at "bin/ssh-keygen"))
+                 (pins [(entry "gpg.format" "ssh") (entry "gpg.ssh.program" "ssh-keygen")])))
+          (is (= (pinned "x509" "program" (at "bin/gpgsm")) (pins [(entry "gpg.format" "x509") (entry "gpg.program" "gpg2")]))))
+        (testing "given a format git does not take → that format and the empty default-key command, and no signer runs"
+          (is (= (base "bogus") (pins [(entry "gpg.format" "bogus")]))))
+        (testing "given no file of the program's name on a safe PATH and exec path → the program pinned empty, which git cannot run"
+          (is (= (pinned "openpgp" "program" "") (:data (sut/pins [] (ctx-for (at "exec")))))))))))
 
 (deftest ^{:stratum 1} test-a-signer-the-worktree-can-change-is-refused
   (with-dirs
     (fn [at ctx-for]
       (program! (at "wt/gpg"))
       (fs/create-sym-link (at "bin/gpg") (at "wt/gpg"))
-      (let [code #(get-in (sut/pins [] %) [:error :data :problem])]
-        (testing "given the program's name on PATH linked into the worktree → refused"
-          (is (= :fix/signer-unsafe (code (ctx-for (at "bin"))))))
+      (let [code #(get-in (sut/pins %1 %2) [:error :data :problem])]
+        (testing "given the program's name on PATH linked into the worktree, by default or as the key's bare value → refused"
+          (is (= [:fix/signer-unsafe :fix/signer-unsafe]
+                 (map #(code % (ctx-for (at "bin"))) [[] [(entry "gpg.program" "gpg")]]))))
         (testing "given no file of that name and a PATH entry in the worktree, or an empty one → refused, since a file added there later would run"
           (is (= [:fix/signer-unsafe :fix/signer-unsafe]
-                 (map #(code (ctx-for (at "exec") %)) [(at "wt") ""]))))
-        (testing "given the program key set → not refused, whatever PATH holds: the allowlist judged it"
-          (is (dag/ok? (sut/pins [(entry "gpg.program" "gpg")] (ctx-for (at "bin") (at "wt"))))))))))
+                 (map #(code [] (ctx-for (at "exec") %)) [(at "wt") ""]))))
+        (testing "given the key set to a path → that path pinned whatever PATH holds: the helper check judged it"
+          (is (dag/ok? (sut/pins [(entry "gpg.program" "/opt/gpg")] (ctx-for (at "bin") (at "wt"))))))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

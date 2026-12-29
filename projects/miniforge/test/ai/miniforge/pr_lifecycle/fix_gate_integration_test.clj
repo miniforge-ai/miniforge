@@ -240,6 +240,35 @@
             (run local worktree ["commit-tree" "-S" tree "-m" "signed"])
             (is (= [true false] (map (comp fs/exists? at) ["ran-found" "ran-planted"])))))))))
 
+(deftest ^{:stratum 2} test-a-local-command-signs-with-the-program-the-gate-judged
+  (testing "given gpg.program in the global config set to the path of a gpg script first on PATH outside the worktree, which the allowlist approves → a signed commit-tree under the :local triple runs it, also once the worktree's config names another gpg.program after the gate"
+    (with-repo "fix-gate-signer-judged-"
+      (fn [{:keys [base worktree env]}]
+        (let [at #(str (fs/path base %))]
+          (marker-script! (at "bin/gpg") (at "ran-judged"))
+          (marker-script! (at "planted.sh") (at "ran-planted"))
+          (git! base "config" "--file" (get env "GIT_CONFIG_GLOBAL") "gpg.program" (at "bin/gpg"))
+          (let [local (:data (sut/gate worktree env nil :local))
+                tree (str/trim (:out (run local worktree ["write-tree"])))]
+            (git! worktree "config" "gpg.program" (at "planted.sh"))
+            (run local worktree ["commit-tree" "-S" tree "-m" "signed"])
+            (is (= [true false] (map (comp fs/exists? at) ["ran-judged" "ran-planted"])))))))))
+
+(deftest ^{:stratum 2} test-a-default-key-command-written-after-the-gate-does-not-run
+  (testing "given gpg.format ssh, no user.signingKey, and gpg.ssh.defaultKeyCommand set in the worktree's config after the gate → a signed commit-tree under the :local triple does not run it; without the pin it runs"
+    (with-repo "fix-gate-default-key-"
+      (fn [{:keys [base worktree env]}]
+        (let [at #(str (fs/path base %))]
+          (marker-script! (at "bin/ssh-keygen") (at "ran-keygen"))
+          (marker-script! (at "keycmd.sh") (at "ran-keycmd"))
+          (git! base "config" "--file" (get env "GIT_CONFIG_GLOBAL") "gpg.format" "ssh")
+          (let [local (:data (sut/gate worktree env nil :local))
+                tree (str/trim (:out (run local worktree ["write-tree"])))
+                sign #(run % worktree ["commit-tree" "-S" tree "-m" "signed"])]
+            (git! worktree "config" "gpg.ssh.defaultKeyCommand" (at "keycmd.sh"))
+            (is (= [false true] (for [args [local (update local :args without-config #{"gpg.ssh.defaultKeyCommand="})]]
+                                  (do (sign args) (fs/exists? (at "ran-keycmd"))))))))))))
+
 (deftest ^{:stratum 2} test-a-push-under-the-pins-starts-no-signer
   (testing "given push.gpgSign true and gpg.program a marker script in the global config, and a remote that takes signed pushes → a push under the :push triple succeeds and runs no marker; with --signed on the command line, which the pin does not cover, or without the pin → the push runs the marker"
     (with-repo "fix-gate-push-sign-"
