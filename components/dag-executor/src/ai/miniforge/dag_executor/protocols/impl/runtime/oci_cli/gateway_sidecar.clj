@@ -29,7 +29,8 @@
    No function here prints or returns the token or the value."
   (:require
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
-   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.acquisition :refer [attaching-on-throw without-interrupt]]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.acquisition
+    :refer [attaching-on-throw mark-cleanup-throw! without-interrupt]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container :refer [attempt-label]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.dir-trust :as dir-trust]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway :as gateway]
@@ -185,12 +186,14 @@
         (update-in [:error :message] str " " (get-in released [:error :message])))))
 
 (defn ^{:stratum 0} carrying-record
-  "(f), a removal, whose throw is rethrown carrying `record` (no secret in
+  "(f), a removal, whose throw is marked as a cleanup's
+   (`mark-cleanup-throw!`) and rethrown carrying `record` (no secret in
    it) under `:release-record` on a suppressed ex-info
    (`suppress-where-rethrown!`), so the caller can release it again."
   [record f]
   (try+ (f)
         (catch Object _
+          (mark-cleanup-throw! (:throwable &throw-context))
           (suppress-where-rethrown! (:throwable &throw-context) (ex-info "release record" {:release-record record}))
           (throw+))))
 
