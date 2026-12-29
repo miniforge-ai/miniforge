@@ -9,11 +9,13 @@
 ;; the joined list to `git config --get-regexp`, and its test matches keys
 ;; against it in Java.
 ;;
-;; A subsection keeps its case, and git-lfs has read the words `extension`
-;; and `customtransfer` there in any case, so those words are written with
-;; bracket classes such as `[eE]`. `--get-regexp` lowercases the joined
-;; pattern before its first `.` and after its last, so a bracket class sits
-;; only between an entry's first and last `.`.
+;; The git-lfs entry takes any subsection, not only the words `extension`
+;; and `customtransfer`, which git-lfs reads in more spellings than their
+;; letters' two cases. It matches `customtransfer` with Go's `(?i)`, which
+;; takes `ſ` (U+017F) for `s`, and its releases up to 2.7.1 lowercased the
+;; whole key with Go's `strings.ToLower`, which turns `İ` (U+0130) into `i`.
+;; The git-lfs config man page names no other key ending in `.clean`,
+;; `.smudge`, `.path` or `.args`.
 {:command-config/keys
  [;; core programs and hooks
   "core\\.(hookspath|fsmonitor|sshcommand|askpass|gitproxy|pager|editor|alternaterefscommand)"
@@ -42,8 +44,7 @@
   ;; transport
   "remote\\..*\\.(uploadpack|receivepack|vcs)"
   ;; git-lfs extensions and custom transfer agents
-  "lfs\\.[eE][xX][tT][eE][nN][sS][iI][oO][nN]\\..*\\.(clean|smudge)"
-  "lfs\\.[cC][uU][sS][tT][oO][mM][tT][rR][aA][nN][sS][fF][eE][rR]\\..*\\.(path|args)"
+  "lfs\\..*\\.(clean|smudge|path|args)"
   ;; viewers and other tools
   "man\\.viewer"
   "(man|browser)\\..*\\.(cmd|path)"

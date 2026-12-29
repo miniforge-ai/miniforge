@@ -95,9 +95,7 @@
    viewers, gui tools, trailer commands, send-email and imap-send helpers,
    configured hooks, aliases, git-lfs extensions and custom transfer
    agents), or load config that can (`include.path`, `includeIf.*.path`).
-   Lowercase for the same reason as `redirect-config-pattern`, except the
-   bracket classes that match a word in a subsection in any case
-   (command-config-keys.edn says where they may sit).
+   Lowercase for the same reason as `redirect-config-pattern`.
 
    `submodule.<name>.update` is left out although its `!command` form runs
    a shell command: `git submodule init` copies it from `.gitmodules`, so

@@ -35,14 +35,16 @@
 
 (deftest ^{:stratum 0} test-the-registry-lists-the-keys-git-lfs-runs
   (let [listed? (fn [k] (boolean (some #(re-matches (re-pattern %) k) sut/key-patterns)))]
-    (testing "given a git-lfs extension or custom transfer key, its words in lowercase, camelCase or capitals → listed"
+    (testing "given a git-lfs extension or custom transfer key, its words in either case → listed"
       (doseq [k ["lfs.extension.x.clean" "lfs.Extension.X.smudge" "lfs.EXTENSION.x.clean"
                  "lfs.customtransfer.x.path" "lfs.customTransfer.myAdapter.args" "lfs.CUSTOMTRANSFER.x.path"]]
         (is (listed? k) k)))
-    (testing "given a git-lfs key that names no program, or a near spelling → not listed"
+    (testing "given a word with a letter Go's case folding or lowercasing turns into an ASCII one → listed"
+      (doseq [k ["lfs.cu\u017Ftomtransfer.x.path" "lfs.customtran\u017Ffer.x.args" "lfs.extens\u0130on.x.clean"]]
+        (is (listed? k) k)))
+    (testing "given a git-lfs key that names no program → not listed"
       (doseq [k ["lfs.extension.x.priority" "lfs.customtransfer.x.concurrent" "lfs.customtransfer.x.direction"
-                 "lfs.extensions.x.clean" "lfs.customtransfers.x.path" "lfs.extension.clean"
-                 "lfs.standalonetransferagent"]]
+                 "lfs.standalonetransferagent" "lfs.path" "lfs.x.pathx"]]
         (is (not (listed? k)) k)))))
 
 ;------------------------------------------------------------------------------ Rich Comment

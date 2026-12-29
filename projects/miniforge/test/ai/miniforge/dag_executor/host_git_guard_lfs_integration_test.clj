@@ -19,8 +19,8 @@
   "The host git guard on git-lfs keys added to a real repository's own
    config: git matches them against the guard's joined pattern, and
    `git config --get-regexp` lowercases part of a pattern, so only real git
-   shows that the registry's bracket classes still match. A project test:
-   it runs real git and takes over 100 ms."
+   shows that the registry's entry still matches, a subsection outside
+   ASCII included. A project test: it runs real git and takes over 100 ms."
   (:require
    [ai.miniforge.dag-executor.host-git-fixtures :as fixtures]
    [ai.miniforge.dag-executor.host-git-guard :as sut]
@@ -33,16 +33,16 @@
 
 (def ^{:stratum 0 :private true} lfs-config
   "Two git-lfs groups whose subsections keep mixed case, each with two keys
-   that run a program and one that does not, and a near spelling of
-   `extension`."
+   that run a program and one that does not, and a custom transfer agent
+   spelled with `ſ` (U+017F), which git-lfs's `(?i)` reads as `s`."
   (str "[lfs \"customTransfer.myAdapter\"]\n\tpath = /bin/x\n\targs = -y\n\tconcurrent = false\n"
        "[lfs \"Extension.Mine\"]\n\tclean = c %f\n\tsmudge = s %f\n\tpriority = 0\n"
-       "[lfs \"extensions.near\"]\n\tclean = n %f\n"))
+       "[lfs \"cu\u017Ftomtransfer.long\"]\n\tpath = /bin/z\n"))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} test-git-lfs-keys-added-mid-run-are-drift
-  (testing "given git-lfs keys appended mid-run to a repository's own config → drift on the four that run a program, as git prints them"
+  (testing "given git-lfs keys appended mid-run to a repository's own config → drift on the five that run a program, as git prints them"
     (let [repo (fixtures/temp-dir!)]
       (try
         (fixtures/git! repo "init" "--quiet")
@@ -52,7 +52,7 @@
           (is (some? before))
           (is (false? (:clean? report)))
           (is (= #{"lfs.customTransfer.myAdapter.path" "lfs.customTransfer.myAdapter.args"
-                   "lfs.Extension.Mine.clean" "lfs.Extension.Mine.smudge"}
+                   "lfs.Extension.Mine.clean" "lfs.Extension.Mine.smudge" "lfs.cu\u017Ftomtransfer.long.path"}
                  (set (map :config-key (:command-drift report))))))
         (finally (fixtures/delete-tree! repo))))))
 
