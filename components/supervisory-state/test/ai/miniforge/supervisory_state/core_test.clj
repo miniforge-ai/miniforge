@@ -167,7 +167,7 @@
         wf-id  (random-uuid)]
     (iface/start! comp)
     (es/publish! stream (test-events/task-state-changed tid wf-id :running
-                                            {:description "Implement X" :type :implement}))
+                                                        {:description "Implement X" :type :implement}))
     (let [snaps (->> (supervisory-events stream)
                      (filter #(= :supervisory/task-node-upserted (:event/type %))))]
       (is (= 1 (count snaps)))

@@ -48,7 +48,9 @@
    [ai.miniforge.model-gateway.redact-test]
    [ai.miniforge.model-gateway.request-test]
    [ai.miniforge.model-gateway.response-test]
-   [ai.miniforge.model-gateway.http.relay-test]))
+   [ai.miniforge.model-gateway.http.relay-test]
+   [ai.miniforge.model-gateway.http.server-test]
+   [ai.miniforge.model-gateway.main-test]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -191,12 +193,14 @@
   "Entry point for running tests from command line."
   []
   (let [result (run-tests 'graalvm-compatibility-test 'graalvm.dependency-policy-test
-                         'graalvm.discovery-files-test
-                         'ai.miniforge.model-gateway.interface-test
-                         'ai.miniforge.model-gateway.redact-test
-                         'ai.miniforge.model-gateway.request-test
-                         'ai.miniforge.model-gateway.response-test
-                         'ai.miniforge.model-gateway.http.relay-test)]
+                          'graalvm.discovery-files-test
+                          'ai.miniforge.model-gateway.interface-test
+                          'ai.miniforge.model-gateway.redact-test
+                          'ai.miniforge.model-gateway.request-test
+                          'ai.miniforge.model-gateway.response-test
+                          'ai.miniforge.model-gateway.http.relay-test
+                          'ai.miniforge.model-gateway.http.server-test
+                          'ai.miniforge.model-gateway.main-test)]
     (System/exit (if (zero? (+ (:fail result) (:error result))) 0 1))))
 
 (defn ^{:stratum 0} jvm-only-component?
@@ -354,36 +358,36 @@
               (is (some? consume!)
                   "operator/consume-operator-events! must resolve")
               (when (and create-stream consume!)
-               (let [stream (create-stream {:sinks []})]
-                (.mkdirs (io/file events-dir "operator"))
+                (let [stream (create-stream {:sinks []})]
+                  (.mkdirs (io/file events-dir "operator"))
               ;; An empty operator dir is enough: the pass still opens the
               ;; lock file, acquires the lock, and releases it — the exact
               ;; sequence that used to throw.
-              (let [result (try
-                             (consume! {:events-dir events-dir :stream stream})
-                             (catch Exception e
-                               {::threw (ex-message e)}))]
-                (is (nil? (::threw result))
-                    (str "consumer pass must not throw under Babashka: "
-                         (::threw result)))
-                (is (map? result) "a completed pass returns a result map")
+                  (let [result (try
+                                 (consume! {:events-dir events-dir :stream stream})
+                                 (catch Exception e
+                                   {::threw (ex-message e)}))]
+                    (is (nil? (::threw result))
+                        (str "consumer pass must not throw under Babashka: "
+                             (::threw result)))
+                    (is (map? result) "a completed pass returns a result map")
                 ;; Directly prove the pass RELEASED its lock: a fresh
                 ;; acquirer must succeed. An empty-dir result map cannot
                 ;; distinguish a released lock from a leaked one, so this
                 ;; is the assertion that actually guards release.
-                (is (consumer-lock-acquirable? (io/file events-dir "operator"))
-                    "consumer must release its lock so a fresh acquirer succeeds")
+                    (is (consumer-lock-acquirable? (io/file events-dir "operator"))
+                        "consumer must release its lock so a fresh acquirer succeeds")
                 ;; Second pass is the additional regression check: the
                 ;; release path runs again and still does not throw.
-                (let [again (try
-                              (consume! {:events-dir events-dir :stream stream})
-                              (catch Exception e
-                                {::threw (ex-message e)}))]
-                  (is (nil? (::threw again))
-                      (str "second pass must not throw (lock released?): "
-                           (::threw again)))
-                  (is (consumer-lock-acquirable? (io/file events-dir "operator"))
-                      "second pass must also release its lock"))))))))))))
+                    (let [again (try
+                                  (consume! {:events-dir events-dir :stream stream})
+                                  (catch Exception e
+                                    {::threw (ex-message e)}))]
+                      (is (nil? (::threw again))
+                          (str "second pass must not throw (lock released?): "
+                               (::threw again)))
+                      (is (consumer-lock-acquirable? (io/file events-dir "operator"))
+                          "second pass must also release its lock"))))))))))))
 
 (defn- ^{:stratum 1} project-local-root-deps
   "Return every `:local/root` dep declared in `projects/<project>/deps.edn`,

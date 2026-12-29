@@ -177,14 +177,15 @@
 
 (defn ^{:stratum 1} backend-spec
   "Check for the LLM `backend`: its CLI's `--version` when it runs through
-   a CLI; already decided when it is unknown or needs no CLI."
+   a CLI; already decided when it is unknown, removed or needs no CLI."
   [backend]
   (let [{:keys [cmd requires-cli?] :as entry} (get llm/backends backend)
-        label (messages/t :doctor/label-backend {:backend (name backend)})]
+        label (messages/t :doctor/label-backend {:backend (name backend)})
+        reason (get llm/removed-backends backend)]
     (cond
       (nil? entry)  (check-result :backend label true false
-                                  (messages/t :doctor/backend-unknown
-                                              {:command (app-config/command-string "config backends")}))
+                                  (messages/t (if reason :doctor/backend-removed :doctor/backend-unknown)
+                                              {:reason reason :command (app-config/command-string "config backends")}))
       requires-cli? (command-spec :backend label [cmd "--version"])
       :else         (check-result :backend label true true (messages/t :doctor/backend-no-cli)))))
 

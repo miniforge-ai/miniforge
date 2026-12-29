@@ -28,7 +28,7 @@
 
 (defn- ^{:stratum 0} current-assembly [ctx scope]
   (let [assembly (evidence/get-opsv-assembly (:opsv/evidence-assembly-store ctx)
-                                              (:opsv/evidence-bundle-id scope))]
+                                             (:opsv/evidence-bundle-id scope))]
     (if (m/validate schema/Assembly assembly) assembly (reference/refused :unavailable))))
 
 (defn- ^{:stratum 0} candidate-report [candidate-hash record]
@@ -49,10 +49,10 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} load-lineage! [ctx assembly {:keys [opsv/policy-hash verification/report]
-                                                candidate-hash :candidate/hash}]
+                                                  candidate-hash :candidate/hash}]
   (anomaly/let-ok [record (reference/read! ctx assembly :verification-lineage report)
-                  content (candidate-report candidate-hash record)
-                  records (load-records! ctx assembly content)]
+                   content (candidate-report candidate-hash record)
+                   records (load-records! ctx assembly content)]
     (if (= content (lineage/successful-content policy-hash records))
       report
       (reference/refused :conflict))))
@@ -63,8 +63,8 @@
   (try+
     (reference/check-interruption!)
     (anomaly/let-ok [_bounded (reporting/admit intent)
-                    scope (admit-scope ctx intent)
-                    assembly (current-assembly ctx scope)]
+                     scope (admit-scope ctx intent)
+                     assembly (current-assembly ctx scope)]
       (load-lineage! ctx assembly scope))
     (catch InterruptedException interrupted
       (.interrupt (Thread/currentThread))

@@ -94,20 +94,20 @@
 
     ;; Seed knowledge store with some test rules
     (knowledge/put-zettel k-store
-                           (knowledge/create-zettel
-                            "clojure-conventions"
-                            "Use idiomatic Clojure: prefer threading macros, use destructuring, write pure functions."
-                            :rule
-                            {:tags #{:clojure :coding}
-                             :dewey "210"}))
+                          (knowledge/create-zettel
+                           "clojure-conventions"
+                           "Use idiomatic Clojure: prefer threading macros, use destructuring, write pure functions."
+                           :rule
+                           {:tags #{:clojure :coding}
+                            :dewey "210"}))
 
     (knowledge/put-zettel k-store
-                           (knowledge/create-zettel
-                            "testing-practices"
-                            "Every public function should have tests. Use clojure.test with is and testing macros."
-                            :rule
-                            {:tags #{:testing :clojure}
-                             :dewey "400"}))
+                          (knowledge/create-zettel
+                           "testing-practices"
+                           "Every public function should have tests. Use clojure.test with is and testing macros."
+                           :rule
+                           {:tags #{:testing :clojure}
+                            :dewey "400"}))
 
     {:orchestrator (orch/create-orchestrator llm-client k-store a-store)
      :knowledge-store k-store

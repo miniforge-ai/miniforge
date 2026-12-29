@@ -66,7 +66,7 @@
                     :spec/metadata (:spec/metadata raw))
         id (UUID/fromString (:id record))]
     (runner/run-workflow-from-spec! spec {:backend :opencode :session-id id :quiet false
-                                        :execution-opts {:create-pr? false :disable-dag-execution true
-                                                         :expected-start-commit (:baseline_commit record)
-                                                         :release/base-branch (:base_branch record)}
-                                        :execution-mode :local})))
+                                          :execution-opts {:create-pr? false :disable-dag-execution true
+                                                           :expected-start-commit (:baseline_commit record)
+                                                           :release/base-branch (:base_branch record)}
+                                          :execution-mode :local})))

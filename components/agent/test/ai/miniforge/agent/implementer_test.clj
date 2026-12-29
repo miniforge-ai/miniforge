@@ -177,9 +177,9 @@
               "round-trip: write then read returns the session id"))
         (finally
           (io/delete-file
-            (io/file tmp ".miniforge" "session-id") true)
+           (io/file tmp ".miniforge" "session-id") true)
           (io/delete-file
-            (io/file tmp ".miniforge") true)
+           (io/file tmp ".miniforge") true)
           (.delete tmp))))))
 
 (deftest ^{:stratum 0} read-session-checkpoint-tolerates-garbage
@@ -194,9 +194,9 @@
             "blank/whitespace content must read as nil — never fed to --resume")
         (finally
           (io/delete-file
-            (io/file tmp ".miniforge" "session-id") true)
+           (io/file tmp ".miniforge" "session-id") true)
           (io/delete-file
-            (io/file tmp ".miniforge") true)
+           (io/file tmp ".miniforge") true)
           (.delete tmp))))))
 
 (deftest ^{:stratum 0} base-ref-candidates-avoid-ambiguous-branch-names
@@ -320,13 +320,13 @@
 (deftest ^{:stratum 0} task->text-verify-failures-test
   (testing "includes verify failures with test-results"
     (let [text (impl-prompt/task->text
-                 {:task/description "Fix failing tests"
-                  :task/verify-failures
-                  {:test-results {:passed? false
-                                  :test-count 5
-                                  :fail-count 2
-                                  :error-count 0}
-                   :test-output "FAIL in (login-test)\nexpected: 200\n  actual: 401"}})]
+                {:task/description "Fix failing tests"
+                 :task/verify-failures
+                 {:test-results {:passed? false
+                                 :test-count 5
+                                 :fail-count 2
+                                 :error-count 0}
+                  :test-output "FAIL in (login-test)\nexpected: 200\n  actual: 401"}})]
       (is (str/includes? text "## Test Failures (MUST FIX)"))
       (is (str/includes? text "Test results:"))
       (is (str/includes? text ":fail-count 2"))
@@ -352,19 +352,19 @@
 
   (testing "includes verify failures without test-results"
     (let [text (impl-prompt/task->text
-                 {:task/description "Fix it"
-                  :task/verify-failures
-                  {:error "Verification timed out"}})]
+                {:task/description "Fix it"
+                 :task/verify-failures
+                 {:error "Verification timed out"}})]
       (is (str/includes? text "## Test Failures (MUST FIX)"))
       (is (str/includes? text "Verify failure details:"))
       (is (str/includes? text "Verification timed out"))))
 
   (testing "includes both review feedback and verify failures"
     (let [text (impl-prompt/task->text
-                 {:task/description "Fix everything"
-                  :task/review-feedback "Add input validation"
-                  :task/verify-failures
-                  {:test-results {:passed? false :fail-count 1}}})]
+                {:task/description "Fix everything"
+                 :task/review-feedback "Add input validation"
+                 :task/verify-failures
+                 {:test-results {:passed? false :fail-count 1}}})]
       (is (str/includes? text "## Review Feedback (MUST FIX)"))
       (is (str/includes? text "Add input validation"))
       (is (str/includes? text "## Test Failures (MUST FIX)"))
@@ -401,7 +401,7 @@
   (testing "full invoke-validate cycle fails without LLM (no silent fallback)"
     (let [agent (implementer/create-implementer)
           result (core/cycle-agent agent {} {:task/description "Create a helper function"
-                                              :task/type :implement})]
+                                             :task/type :implement})]
       (is (= :error (:status result))))))
 
 ;; Tool-disallow-list — role-scoped restriction forcing the implementer onto
@@ -888,7 +888,7 @@
                                file-artifacts/collect-worktree-files
                                (fn [_ _] nil)]
                    (@#'implementer/invoke-with-llm
-                   nil "prompt" "system" {} {} nil logger [] {}))]
+                    nil "prompt" "system" {} {} nil logger [] {}))]
       (is (= :already-implemented (:status result)))
       (is (= "done" (:summary result)))
       (is (= [] (get-in result [:output :code/files]))))))

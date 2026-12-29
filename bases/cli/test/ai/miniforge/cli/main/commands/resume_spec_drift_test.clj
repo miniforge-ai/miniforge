@@ -114,7 +114,7 @@
 
 (deftest ^{:stratum 1} a-missing-snapshot-refuses-even-with-force
   (let [{:keys [thrown run-opts]} (resume-with (dissoc local-run :machine-snapshot)
-                                             {:workflow/id 1} {:force true})]
+                                               {:workflow/id 1} {:force true})]
     (is (nil? run-opts))
     (is (str/includes? (ex-message thrown) "execution mode"))))
 

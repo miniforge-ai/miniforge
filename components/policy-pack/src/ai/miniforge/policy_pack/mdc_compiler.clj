@@ -287,45 +287,45 @@
   ;; from `group-dotted-keys`; the outer try turns a throw from parsing or
   ;; the detectors into this file's failure instead of the pack's.
   (try
-  (let [{:keys [frontmatter frontmatter-raw body]} (parse-mdc content)
-        nested-blocks        (frontmatter/nested-block-keys frontmatter-raw)
-        commented-keys       (frontmatter/commented-list-keys frontmatter-raw)
-        interrupted-keys     (frontmatter/interrupted-list-keys frontmatter-raw)
-        commented-warnings   (compiled-value-warnings t :mdc/commented-list-value
-                                                      filename frontmatter commented-keys)
-        interrupted-warnings (compiled-value-warnings t :mdc/interrupted-list
-                                                      filename frontmatter interrupted-keys)
-        list-warnings        (into commented-warnings interrupted-warnings)]
-   (try
-    (let [fm           (group-dotted-keys frontmatter)
+    (let [{:keys [frontmatter frontmatter-raw body]} (parse-mdc content)
+          nested-blocks        (frontmatter/nested-block-keys frontmatter-raw)
+          commented-keys       (frontmatter/commented-list-keys frontmatter-raw)
+          interrupted-keys     (frontmatter/interrupted-list-keys frontmatter-raw)
+          commented-warnings   (compiled-value-warnings t :mdc/commented-list-value
+                                                        filename frontmatter commented-keys)
+          interrupted-warnings (compiled-value-warnings t :mdc/interrupted-list
+                                                        filename frontmatter interrupted-keys)
+          list-warnings        (into commented-warnings interrupted-warnings)]
+      (try
+        (let [fm           (group-dotted-keys frontmatter)
 
           ;; ── Identity ────────────────────────────────────────────────────
-          slug         (str/replace filename #"\.mdc$" "")
-          rule-id      (keyword "std" slug)
-          dewey        (get fm "dewey" "000")
-          title        (or (get fm "description")
-                           (slug->title slug))
-          description  (str "Engineering standard (" dewey "): " title)
-          always-apply (true? (get fm "alwaysApply"))
+              slug         (str/replace filename #"\.mdc$" "")
+              rule-id      (keyword "std" slug)
+              dewey        (get fm "dewey" "000")
+              title        (or (get fm "description")
+                               (slug->title slug))
+              description  (str "Engineering standard (" dewey "): " title)
+              always-apply (true? (get fm "alwaysApply"))
 
           ;; ── Applicability ───────────────────────────────────────────────
-          phases       (dewey/dewey->phases dewey)
-          globs        (normalize-globs (get fm "globs"))
-          exclude-globs (normalize-globs (get fm "excludeGlobs"))
+              phases       (dewey/dewey->phases dewey)
+              globs        (normalize-globs (get fm "globs"))
+              exclude-globs (normalize-globs (get fm "excludeGlobs"))
           ;; A glob that does not compile matches no path; as an exclusion
           ;; it would scan the files it names, so the file is refused.
-          invalid-glob (first-invalid-glob [["globs" globs] ["excludeGlobs" exclude-globs]])
-          applies-to   (cond-> {:phases phases}
-                         (seq globs) (assoc :file-globs globs)
-                         (seq exclude-globs) (assoc :exclude-globs exclude-globs))
+              invalid-glob (first-invalid-glob [["globs" globs] ["excludeGlobs" exclude-globs]])
+              applies-to   (cond-> {:phases phases}
+                             (seq globs) (assoc :file-globs globs)
+                             (seq exclude-globs) (assoc :exclude-globs exclude-globs))
 
           ;; ── Detection & remediation ─────────────────────────────────────
-          detection    (rule-config/build-detection-config (get fm "detection"))
-          remediation  (rule-config/build-remediation-config (get fm "remediation"))
+              detection    (rule-config/build-detection-config (get fm "detection"))
+              remediation  (rule-config/build-remediation-config (get fm "remediation"))
 
           ;; ── Content extraction ──────────────────────────────────────────
-          body-trimmed    (when-not (str/blank? body) (str/trim body))
-          agent-behavior  (agent-behavior/extract-agent-behavior body)
+              body-trimmed    (when-not (str/blank? body) (str/trim body))
+              agent-behavior  (agent-behavior/extract-agent-behavior body)
 
           ;; ── Build rule map ──────────────────────────────────────────────
           ;; Enforcement action: a rule MAY opt into a stronger action via
@@ -333,72 +333,72 @@
           ;; makes a pack-derived gate (:policy-verify/:policy-review) BLOCK
           ;; rather than only warn. Without an override, alwaysApply rules warn
           ;; and advisory rules audit (both non-blocking).
-          enforcement-fm (get fm "enforcement")
-          fm-action      (some-> enforcement-fm (get "action") str str/trim
-                                 not-empty keyword)
-          action         (cond
-                           (contains? rule-config/valid-enforcement-actions fm-action) fm-action
-                           always-apply :warn
-                           :else :audit)
+              enforcement-fm (get fm "enforcement")
+              fm-action      (some-> enforcement-fm (get "action") str str/trim
+                                     not-empty keyword)
+              action         (cond
+                               (contains? rule-config/valid-enforcement-actions fm-action) fm-action
+                               always-apply :warn
+                               :else :audit)
           ;; A rule that opts into blocking is at least :high (canonical scale).
-          severity       (cond
-                           (= action :hard-halt) :high
-                           always-apply :high
-                           :else :low)
-          enforcement-msg (or (some-> enforcement-fm (get "message") str str/trim
-                                      not-empty)
-                              (str "Standard: " title))
+              severity       (cond
+                               (= action :hard-halt) :high
+                               always-apply :high
+                               :else :low)
+              enforcement-msg (or (some-> enforcement-fm (get "message") str str/trim
+                                          not-empty)
+                                  (str "Standard: " title))
 
-          rule (cond->
-                 {:rule/id          rule-id
-                  :rule/title       title
-                  :rule/description description
-                  :rule/severity    severity
-                  :rule/category    dewey
-                  :rule/applies-to  applies-to
-                  :rule/detection   detection
-                  :rule/enforcement {:action  action
-                                    :message enforcement-msg}}
+              rule (cond->
+                    {:rule/id          rule-id
+                     :rule/title       title
+                     :rule/description description
+                     :rule/severity    severity
+                     :rule/category    dewey
+                     :rule/applies-to  applies-to
+                     :rule/detection   detection
+                     :rule/enforcement {:action  action
+                                        :message enforcement-msg}}
 
-                 always-apply
-                 (assoc :rule/always-inject? true)
+                     always-apply
+                     (assoc :rule/always-inject? true)
 
-                 remediation
-                 (assoc :rule/remediation remediation)
+                     remediation
+                     (assoc :rule/remediation remediation)
 
-                 body-trimmed
-                 (assoc :rule/knowledge-content body-trimmed)
+                     body-trimmed
+                     (assoc :rule/knowledge-content body-trimmed)
 
-                 agent-behavior
-                 (assoc :rule/agent-behavior agent-behavior))
+                     agent-behavior
+                     (assoc :rule/agent-behavior agent-behavior))
 
-          detection-type  (get detection :type)
-          nested-params   {:filename  filename
-                           :detection detection-type
-                           :action    action}
-          nested-warnings (key-warnings t :mdc/nested-block-frontmatter
-                                        nested-params nested-blocks)
-          warnings        (into nested-warnings list-warnings)]
+              detection-type  (get detection :type)
+              nested-params   {:filename  filename
+                               :detection detection-type
+                               :action    action}
+              nested-warnings (key-warnings t :mdc/nested-block-frontmatter
+                                            nested-params nested-blocks)
+              warnings        (into nested-warnings list-warnings)]
 
-      (if invalid-glob
-        (let [failed-warnings (into (key-warnings t :mdc/nested-block-compile-failed
-                                                  {:filename filename} nested-blocks)
-                                    list-warnings)]
-          (cond-> (rule-failure filename (t :mdc/invalid-glob invalid-glob))
-            (seq failed-warnings) (assoc :warnings failed-warnings)))
-        (schema-validation/success :rule rule
-                                   (when (seq warnings)
-                                     {:warnings warnings}))))
+          (if invalid-glob
+            (let [failed-warnings (into (key-warnings t :mdc/nested-block-compile-failed
+                                                      {:filename filename} nested-blocks)
+                                        list-warnings)]
+              (cond-> (rule-failure filename (t :mdc/invalid-glob invalid-glob))
+                (seq failed-warnings) (assoc :warnings failed-warnings)))
+            (schema-validation/success :rule rule
+                                       (when (seq warnings)
+                                         {:warnings warnings}))))
 
+        (catch Exception e
+          (let [nested-params   {:filename filename}
+                nested-warnings (key-warnings t :mdc/nested-block-compile-failed
+                                              nested-params nested-blocks)
+                warnings        (into nested-warnings list-warnings)]
+            (cond-> (rule-failure filename (.getMessage e))
+              (seq warnings) (assoc :warnings warnings))))))
     (catch Exception e
-      (let [nested-params   {:filename filename}
-            nested-warnings (key-warnings t :mdc/nested-block-compile-failed
-                                          nested-params nested-blocks)
-            warnings        (into nested-warnings list-warnings)]
-        (cond-> (rule-failure filename (.getMessage e))
-          (seq warnings) (assoc :warnings warnings))))))
-  (catch Exception e
-    (rule-failure filename (.getMessage e)))))
+      (rule-failure filename (.getMessage e)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -446,11 +446,11 @@
                                  {:duplicate-slugs (vec duplicates)})
 
           (let [results (mapv (fn [f]
-                               (let [content (slurp f)
-                                     filename (.getName f)]
-                                 (assoc (mdc->rule filename content)
-                                        :source-path (str f))))
-                             mdc-files)
+                                (let [content (slurp f)
+                                      filename (.getName f)]
+                                  (assoc (mdc->rule filename content)
+                                         :source-path (str f))))
+                              mdc-files)
 
                 successes (filterv schema-validation/succeeded? results)
                 failures  (filterv (complement schema-validation/succeeded?) results)
@@ -492,9 +492,9 @@
                            (conj (t :mdc/always-inject-no-phases)))]
 
             (schema-validation/success :pack pack {:warnings       warnings
-                                        :rules-refused  (mapv compile-failed-refusal failures)
-                                        :compiled-count (count successes)
-                                        :failed-count   (count failures)})))))))
+                                                   :rules-refused  (mapv compile-failed-refusal failures)
+                                                   :compiled-count (count successes)
+                                                   :failed-count   (count failures)})))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

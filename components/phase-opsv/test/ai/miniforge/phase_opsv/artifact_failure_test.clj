@@ -67,7 +67,7 @@
             interrupted? (Thread/interrupted)
             retained (get-in result [:anomaly/data :opsv/phase-output])
             assembly (evidence/get-opsv-assembly (:opsv/evidence-assembly-store synthesized)
-                       (get-in synthesized [:execution/input :opsv/evidence-bundle-id]))]
+                                                 (get-in synthesized [:execution/input :opsv/evidence-bundle-id]))]
         (is (= (instance? InterruptedException failure) interrupted?))
         (is (= (if (instance? Error failure) :fatal :unavailable) (:anomaly/type result)))
         (is (= (:opsv/artifact-refs assembly) (set (:opsv/artifact-refs retained))))

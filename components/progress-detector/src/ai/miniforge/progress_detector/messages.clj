@@ -23,5 +23,5 @@
 (def t
   "Look up a progress-detector message by key, with optional param substitution."
   (messages/create-translator
-    "config/progress-detector/messages/en-US.edn"
-    :progress-detector/messages))
+   "config/progress-detector/messages/en-US.edn"
+   :progress-detector/messages))

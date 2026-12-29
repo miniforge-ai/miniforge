@@ -152,7 +152,7 @@
             run! (partial race-workers! call/snapshot! (replacement original) outcomes handle)]
         (is (= :created (:record/status original)))
         (with-redefs [call/snapshot! (fn [exchange! id]
-                                     (with-substitute! (storage/lock-file root) (partial run! exchange! id)))]
+                                       (with-substitute! (storage/lock-file root) (partial run! exchange! id)))]
           (is (anomaly/anomaly? (guard! handle unexpected!))))
         (is (= [:refused :refused] @outcomes))
         (is (= (:record/checksum original) (:record/checksum (guard! handle identity))))))))

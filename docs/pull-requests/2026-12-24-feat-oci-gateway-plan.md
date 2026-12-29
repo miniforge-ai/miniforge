@@ -27,8 +27,9 @@ before any container exists, so every refusal happens with nothing to clean up.
       It refuses, naming the backend and variable and never the value: no `:gateway` declaration, only another
       of the backend's credentials set, no value, a value outside §5.4's character set, a value under 16 bytes
       (`:egress/credential-too-short`), and an upstream override that is not a URI with the `https` scheme, in
-      any case, and a host. The value is held only as
-      a function of no arguments, so a printed result shows none of it.
+      any case, and a host, or that has a query or fragment, empty ones included, since the relay appends each
+      request's path and query to it. The value is held only as a function of no arguments, so a printed result
+      shows none of it.
    2. `new-token`: 32 bytes from `SecureRandom` as unpadded base64url, 43 characters.
    3. `capsule-env`: the backend's base-URL variable naming the sidecar, and its token variable.
    4. `sidecar-run-args`: `run -d --pull=never` by image id, the attempt label, the gateway network only, the
@@ -38,9 +39,12 @@ before any container exists, so every refusal happens with nothing to clean up.
    5. `deliver-args` and `secret-bytes`: the secret goes on stdin to `exec -i`, written owner-only and renamed
       into place, so the argv holds only paths. It is printed with fixed printer bindings, so a caller's
       `*print-level*` or `*print-length*` cannot truncate it.
-   6. `gateway-config`: the non-secret configuration the gateway reads (declaration, upstream, port, body and
-      event bounds, secret path and wait).
-   7. `ready?` and `evidence`: the gateway's ready line and request lines in its stdout.
+   6. `gateway-config`: the non-secret configuration the gateway reads (declaration, upstream, drain time, port,
+      body and event bounds, secret path and wait). The wait is the declaration's `:secret-wait-ms`, else
+      `default-secret-wait-ms`, 30000. The drain time is the declaration's `:drain-ms`, else
+      `default-drain-ms`, 5000 (`drain-ms`): the gateway program does not start without a positive one.
+   7. `ready?` and `evidence`: the gateway's ready line, and its request lines in its stdout, those with a
+      `:route`. Neither the ready line nor the drained line is a request line.
 2. `oci_cli/launch.clj`: a launch carrying `:model-gateway/credential-names` keeps no credential name at any
    trust level, blanks one the image's ENV sets, and sets `:model-gateway/capsule-env` last. `NO_PROXY` and
    `no_proxy` keep the value the capsule would otherwise have and gain `:model-gateway/no-proxy`, the gateway's
@@ -58,10 +62,17 @@ before any container exists, so every refusal happens with nothing to clean up.
 4. `runtime/registry.edn`: Podman's `:no-host-proxy-env`, `:no-runtime-tmpfs` and `:private-tmpfs-options`,
    measured on Podman 5.8.3.
 5. `runtime/messages/en-US.edn`: the refusal messages.
-6. `specs/normative/N11-delta-2-egress-control.md`, Annex A: the model gateway bullet names `gateway.clj`'s
-   functions and says nothing but their tests calls them; the agent credentials bullet records the launch plan's
-   `:model-gateway/*` handling and its refusals, which nothing sets yet; the registry bullet records the
-   sidecar's Podman flags.
+6. `llm/backends.edn` and `backend_schema.clj`: the `:claude` gateway declares `:secret-wait-ms 30000` and
+   `:drain-ms 5000`, and the `Gateway` schema takes `:secret-wait-ms` as an optional positive integer, as it
+   takes `:drain-ms`, so the load refuses a bad value.
+7. `specs/normative/N11-delta-2-egress-control.md`: §5.8.1's table gains `:secret-wait-ms`, gives `:drain-ms`'s
+   fallback, and its override rule
+   refuses a query or fragment; §5.8.4 item 3 says the gateway waits up to `:secret-wait-ms` for its secret.
+   Annex A: the model gateway bullet names `gateway.clj`'s functions and says nothing but their tests calls them;
+   the agent credentials bullet records the launch plan's `:model-gateway/*` handling and its refusals, which
+   nothing sets yet; the registry bullet records the sidecar's Podman flags. It records `gateway-config`'s drain
+   time, that `load-backend-data` validates the declaration as the file loads and nothing but tests uses its
+   values, and the declaration's `:drain-ms`.
 
 ## Testing Plan
 
@@ -71,16 +82,24 @@ before any container exists, so every refusal happens with nothing to clean up.
    and not printing the value; the launch env counting only under a trusted plan; an `https` override replacing
    the upstream; the capsule env; the launch plan at each trust level holding the token, the URL and a blanked
    image credential, with `NO_PROXY` and `no_proxy` merged; `merge-no-proxy` keeping existing entries in order;
-   hostless, malformed and plain-http overrides refused and an uppercase `HTTPS` scheme accepted; the secret
-   read back whole under `*print-level* 0` and `*print-length* 1`; a gateway launch whose image ENV cannot be
+   hostless, malformed and plain-http overrides refused, and overrides with a query, a fragment, an empty query
+   or an empty fragment refused, and an uppercase `HTTPS` scheme accepted; the drained line left out of the
+   evidence; a declared `:secret-wait-ms` and a declared `:drain-ms` each carried into the gateway's configuration,
+   and the fallback without one; the
+   secret read back whole under `*print-level* 0` and `*print-length* 1`; a gateway launch whose image ENV cannot be
    read refused at the trusted and privileged levels; a provider selector refused from the image's ENV at each
    trust level, from a passed-through variable and from the launch env, and a blank one, or one the launch
    blanks over the image's value, let through; the runtime's `NO_PROXY` and `no_proxy` kept and merged with the
    image's at the trusted levels and dropped under an untrusted plan.
-2. Podman behavior behind the registry flags was checked by hand on Podman 5.8.3: with `--read-only` alone,
+2. `backends-schema-test`: a `:drain-ms` that is not a number refused at its path.
+3. `gateway-config-integration-test` (projects/miniforge/test): the config built from the packaged `:claude`
+   declaration, read back from its EDN text, passes the gateway program's startup check (`config-problem`), as do
+   the config with a declared `:drain-ms` of 12500, which it holds, and the config without one, which holds the
+   fallback.
+4. Podman behavior behind the registry flags was checked by hand on Podman 5.8.3: with `--read-only` alone,
    `/tmp`, `/var/tmp` and `/dev/shm` are writable; with `--read-only-tmpfs=false` none is; the secret tmpfs
    with these options is mode 0700, owned by uid 1000, refuses execution, and holds no more than 1 MiB.
-3. Measured on Podman 5.8.3 in the Podman machine, as a local Podman: proxy variables in Podman's own
+5. Measured on Podman 5.8.3 in the Podman machine, as a local Podman: proxy variables in Podman's own
    environment reach the container, and an `--env-file` or `-e` `NO_PROXY` replaces the inherited one. The
    macOS remote client passes none of its own.
 

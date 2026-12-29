@@ -67,7 +67,7 @@
                     :execution-opts {:create-pr? false :disable-dag-execution true
                                      :release/base-branch "main"}})
           context (workflow-context/create-context
-                    {:workflow/id :test :workflow/pipeline []} {} options)
+                   {:workflow/id :test :workflow/pipeline []} {} options)
           publication (release-publish/build-publish-context context {} nil)]
       (is (false? (:create-pr? publication)))
       (is (= "main" (:base-branch publication)))
@@ -134,6 +134,18 @@
       (is (str/includes? (ex-message error) ":opnecode"))
       (is (str/includes? (ex-message error) "opencode")))))
 
+(deftest ^{:stratum 0} a-removed-backend-stops-the-run-test
+  (testing "a config, spec or --backend that still names cursor stops the run with the reason and the backends to use instead"
+    (with-redefs [config/load-config (constantly {:llm {:backend :cursor}})]
+      (doseq [error [(try (sut/create-llm-client nil nil true) nil (catch Exception e e))
+                     (try (sut/create-llm-client nil {:spec/llm-backend :cursor} true) nil (catch Exception e e))
+                     (try (sut/create-llm-client nil nil true :cursor) nil (catch Exception e e))]]
+        (is (= {:anomaly/type :invalid-input :anomaly/data {:backend :cursor}}
+               (select-keys (ex-data error) [:anomaly/type :anomaly/data])))
+        (is (str/starts-with? (:anomaly/message (ex-data error)) (:cursor llm/removed-backends)))
+        (is (str/includes? (ex-message error) "claude, codex"))
+        (is (str/includes? (ex-message error) "config backend <name>"))))))
+
 (deftest ^{:stratum 0} a-backend-symbol-in-config-still-resolves-test
   (testing "llm.backend written as a symbol by an older `config set` still selects that backend"
     (with-redefs [config/load-config (constantly {:llm {:backend 'opencode}})]
@@ -152,7 +164,7 @@
     (with-redefs [worktree/worktree-root (constantly "/tmp/repo-root")
                   context-git/get-git-info (constantly nil)]
       (is (= id (get-in (sut/decorate-spec-with-runtime-context {} {:session-id id})
-                         [:spec/metadata :session-id])))
+                        [:spec/metadata :session-id])))
       (is (uuid? (get-in (sut/decorate-spec-with-runtime-context {} {:session-id nil})
                          [:spec/metadata :session-id])))
       (is (= {:id "attempt"} (get-in (sut/decorate-spec-with-runtime-context

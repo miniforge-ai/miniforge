@@ -75,18 +75,18 @@
           ;; Parse frontmatter and body
           parsed (yaml/split-frontmatter content)
           frontmatter (when parsed
-                       (yaml/parse-yaml-frontmatter (:frontmatter parsed)))
+                        (yaml/parse-yaml-frontmatter (:frontmatter parsed)))
           body (if parsed
-                (:body parsed)
-                content)  ;; No frontmatter = entire file is body
+                 (:body parsed)
+                 content)  ;; No frontmatter = entire file is body
 
           ;; Dewey from frontmatter is authoritative; path is never consulted
           dewey (get frontmatter :dewey)
           tags (extract-tags-from-path relative-path)
           uid (str/replace filename #"\.mdc$" "")
           title (or (:description frontmatter)
-                   (:title frontmatter)
-                   (generate-title-from-filename filename))]
+                    (:title frontmatter)
+                    (generate-title-from-filename filename))]
 
       {:zettel/id (random-uuid)
        :zettel/uid uid
@@ -97,8 +97,8 @@
        :zettel/tags (vec (distinct (concat tags (:tags frontmatter []))))
        :zettel/links []
        :zettel/source {:type :migration
-                      :origin relative-path
-                      :confidence 1.0}
+                       :origin relative-path
+                       :confidence 1.0}
        :zettel/author "system"
        :zettel/created (java.util.Date.)
        :zettel/metadata (or frontmatter {})})

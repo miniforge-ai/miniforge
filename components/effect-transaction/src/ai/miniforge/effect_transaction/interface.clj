@@ -81,6 +81,15 @@
   "Read one persisted record by UUID, nil, or an input/storage anomaly."
   store/read-record)
 
+(def ^{:stratum 0} confirm-unowned!
+  "Confirm the file and directory, then reread the exact expected effect.
+   Supply an absolute private directory and a trusted record returned by this
+   component. Hold exclusive operation ownership across publication and
+   confirmation. Refusals carry :reason and the valid :effect/id when known.
+   Correct the cause before retrying confirmation. Never repeat the effect.
+   Hosted records require their existing owner-specific protocol."
+  record/confirm-unowned!)
+
 (def ^{:stratum 0} list-records
   "Every persisted record under a directory, or a storage anomaly."
   store/list-records)
@@ -123,6 +132,11 @@
   "The deterministic effect id of attempt n at an effect basis:
    (attempt-id basis n)."
   attempt/attempt-id)
+
+(def ^{:stratum 0} attempt-ids
+  "The id of every attempt an effect basis may have, first to last:
+   (attempt-ids basis)."
+  attempt/attempt-ids)
 
 (def ^{:stratum 0} free-attempt-id
   "The id of the first attempt at an effect basis with no record in a

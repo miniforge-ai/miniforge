@@ -19,13 +19,13 @@
    such an exclusion matches nothing, so the files it names would be sent.
 
    Layer 0: behavioral-rule filtering, path scope, path relativization,
-     size predicates, the repository-binding git variables, the work-tree
-     and no-symlink checks
+     size predicates, the work-tree and no-symlink checks
    Layer 1: changed-file judgeability and the tracked-file listing (over
      Layer 0)
    Layer 2: repo file selection for one rule (over Layer 1)"
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.git-env.interface :as git-env]
    [ai.miniforge.policy-pack.interface :as policy-pack]
    [ai.miniforge.semantic-analyzer.limits :as limits]
    [ai.miniforge.semantic-analyzer.messages :as messages]
@@ -68,17 +68,6 @@
   [content]
   (< (count (.getBytes ^String content "UTF-8")) limits/max-file-size-bytes))
 
-(def ^{:stratum 0} ^:private repository-env-vars
-  "What `git rev-parse --local-env-vars` prints, plus GIT_INTERNAL_SUPER_PREFIX:
-   the variables that bind git to one repository. A git hook exports some of
-   them, and `git ls-files` would then list that repository's index, not the
-   scan root's."
-  ["GIT_ALTERNATE_OBJECT_DIRECTORIES" "GIT_CONFIG" "GIT_CONFIG_PARAMETERS"
-   "GIT_CONFIG_COUNT" "GIT_OBJECT_DIRECTORY" "GIT_DIR" "GIT_WORK_TREE"
-   "GIT_IMPLICIT_WORK_TREE" "GIT_GRAFT_FILE" "GIT_INDEX_FILE"
-   "GIT_NO_REPLACE_OBJECTS" "GIT_REPLACE_REF_BASE" "GIT_PREFIX"
-   "GIT_SHALLOW_FILE" "GIT_COMMON_DIR" "GIT_INTERNAL_SUPER_PREFIX"])
-
 (defn- ^{:stratum 0} own-file?
   "True when `rel-path` under `repo-path` is a regular file reached through no
    symlink, neither the file itself nor a directory above it. Git tracks a link,
@@ -113,13 +102,15 @@
    could not read the repo is not taken for an empty one.
 
    git gets the environment `shell/sh` would pass, `shell/*sh-env*` when a
-   caller binds one and this process's otherwise, less `repository-env-vars`."
+   caller binds one and this process's otherwise, less `git-env/repository-env-vars`:
+   a git hook exports some of them, and `git ls-files` would then list that
+   repository's index, not the scan root's."
   [repo-path]
   (let [dir (io/file repo-path)]
     (if-not (and (.isDirectory dir) (inside-work-tree? dir))
       []
       (let [inherited (update-keys (into {} (or shell/*sh-env* (System/getenv))) name)
-            env       (apply dissoc inherited repository-env-vars)
+            env       (apply dissoc inherited git-env/repository-env-vars)
             {:keys [exit out err]} (shell/sh "git" "ls-files" "-z" :dir dir :env env)]
         (if (= 0 exit)
           (distinct (remove empty? (str/split out #"\u0000")))

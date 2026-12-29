@@ -203,10 +203,10 @@
   [cancelled cmd on-line opts]
   (let [outcome (promise)
         thread (Thread. ^Runnable
-                        #(deliver outcome
-                                  (llm/call-with-cancel-signal
-                                   (fn [] @cancelled)
-                                   (fn [] (stream-outcome cmd on-line opts)))))]
+                #(deliver outcome
+                          (llm/call-with-cancel-signal
+                           (fn [] @cancelled)
+                           (fn [] (stream-outcome cmd on-line opts)))))]
     (.setDaemon thread true)
     (.start thread)
     {:thread thread
@@ -378,10 +378,10 @@
     (let [token   (unique-sleep-token)
           outcome (promise)
           thread  (Thread. ^Runnable
-                           #(deliver outcome
-                                     (llm/call-with-cancel-signal
-                                      (constantly true)
-                                      (fn [] (impl/default-exec-fn (token-sleep-cmd token))))))]
+                   #(deliver outcome
+                             (llm/call-with-cancel-signal
+                              (constantly true)
+                              (fn [] (impl/default-exec-fn (token-sleep-cmd token))))))]
       (.setDaemon thread true)
       (.start thread)
       (try

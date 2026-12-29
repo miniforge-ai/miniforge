@@ -47,9 +47,9 @@
     {:adapter/name adapter :adapter/owner owner :check/detail detail}))
 
 (defn- ^{:stratum 0} unrun
-  "An unrun result for each of `need`'s checks, for `reason`."
-  [need reason]
-  (let [why (msg/t reason)]
+  "An unrun result for each of `need`'s checks: no adapter is named for it."
+  [need]
+  (let [why (msg/t :result/no-adapter)]
     (for [check (:need/checks need)
           :let [id (needs/criterion-id need check)]]
       {:criterion/id id :criterion/status :status/unrun :criterion/reason why})))
@@ -92,8 +92,6 @@
   "One criterion result for each of `need`'s checks, run on its adapter in
    `adapters`, which keeps its files under `directory`."
   [adapters directory need]
-  (let [adapter (get adapters (:need/id need))]
-    (cond
-      (nil? (:need/run need)) (unrun need :result/no-fixture)
-      (nil? adapter) (unrun need :result/no-adapter)
-      :else (map (partial criterion-result need adapter) (outcomes need adapter directory)))))
+  (if-let [adapter (get adapters (:need/id need))]
+    (map (partial criterion-result need adapter) (outcomes need adapter directory))
+    (unrun need)))

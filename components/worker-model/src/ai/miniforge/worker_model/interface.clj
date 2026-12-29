@@ -45,6 +45,10 @@
 
 (def ^{:stratum 0} Profile "Pinned model, destination, policy revision and input limit." schema/profile)
 
+(def ^{:stratum 0} ReadinessWaitMs
+  "How long, in milliseconds, a caller may let the readiness probe take."
+  schema/readiness-wait-ms)
+
 (def ^{:stratum 0} Ports "Trusted authority, effect-store and provider ports." schema/ports)
 
 (def ^{:stratum 0} proposal
@@ -161,8 +165,8 @@
        :begin-supervised-placement! (placement-port owner placements open-placement! placement-index/begin!)
        :supervised-placement! (placement-port owner placements open-placement! placement-index/lookup!)
        :continuation-source! (placement-port owner placements open-placement!
-                                              (fn [placement-options id]
-                                                (successor/continuation-source! placement-options authority-ledger environment id)))
+                                             (fn [placement-options id]
+                                               (successor/continuation-source! placement-options authority-ledger environment id)))
        :reserve-successor! (placement-port owner placements open-placement!
                                            (fn [placement-options & args]
                                              (apply successor/reserve! placement-options authority-ledger environment args)))

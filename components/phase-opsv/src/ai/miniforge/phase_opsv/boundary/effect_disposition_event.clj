@@ -14,11 +14,11 @@
 (defn- ^{:stratum 0} unidentified-draft [ctx stream bundle-id data]
   (let [workflow-id (context/workflow-id ctx)
         expected (assoc data :event/type :opsv.actuation/disposition
-                             :workflow/id workflow-id :opsv/evidence-bundle-id bundle-id)
+                        :workflow/id workflow-id :opsv/evidence-bundle-id bundle-id)
         published (if (events/current-event-stream? stream) [] (events/get-events stream))]
     (if (anomaly/any-anomaly? published) published
-      (or (disposition/matching-event expected (concat published (:opsv/disposition-events ctx)))
-          (events/actuation-disposition stream workflow-id bundle-id data)))))
+        (or (disposition/matching-event expected (concat published (:opsv/disposition-events ctx)))
+            (events/actuation-disposition stream workflow-id bundle-id data)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

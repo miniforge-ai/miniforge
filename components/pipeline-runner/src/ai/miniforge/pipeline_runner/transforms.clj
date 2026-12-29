@@ -46,7 +46,7 @@
    Passes through all input records unchanged plus the derived records."
   [input-records stage-config]
   (let [{:transform/keys [numerator-series denominator-series
-                           numerator-scale output-scale output-series]}
+                          numerator-scale output-scale output-series]}
         (:stage/transform stage-config)
 
         num-scale (or numerator-scale 1.0)

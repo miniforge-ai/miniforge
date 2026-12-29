@@ -83,8 +83,8 @@
         (is (anomaly/anomaly? ((:apply-provider-control! wrong-root) control)))
         (is (empty? (store/entries receipt-store)))
         (with-redefs [env/cancel! (fn [controller acting target]
-                                   (swap! cancelled conj target)
-                                   (cancel! controller acting target))]
+                                    (swap! cancelled conj target)
+                                    (cancel! controller acting target))]
           (let [proof ((:apply-provider-control! ports) control)
                 stored (get-in (first (store/entries receipt-store)) [:ledger/entry :cancel/target])]
             (is (= [lease] @cancelled))

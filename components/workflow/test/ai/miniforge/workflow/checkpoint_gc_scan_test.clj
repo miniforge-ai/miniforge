@@ -28,8 +28,8 @@
           written (atom [])
           write checkpoint-file/fill!]
       (with-redefs [checkpoint-file/fill! (fn [f & args]
-                           (swap! written conj (str f))
-                           (apply write f args))]
+                                            (swap! written conj (str f))
+                                            (apply write f args))]
         (is (string? (workflow/pin-checkpoint! id {:checkpoint/root root}))))
       (is (= 1 (count @written)))
       (is (paths/pin-marker-temp? (first @written)))

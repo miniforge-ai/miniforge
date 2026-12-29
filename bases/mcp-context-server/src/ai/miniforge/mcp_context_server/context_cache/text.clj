@@ -57,21 +57,6 @@
         regex (re-pattern (str "^" regex-str "$"))]
     (boolean (re-matches regex path))))
 
-(defn ^{:stratum 0} grep-file
-  "Search a file's content for a regex pattern.
-   Returns vector of {:path :line-number :text} for matching lines."
-  [path content pattern-str]
-  (try
-    (let [pattern (re-pattern pattern-str)
-          lines (str/split-lines content)]
-      (->> lines
-           (map-indexed (fn [idx line]
-                          (when (re-find pattern line)
-                            {:path path :line-number (inc idx) :text line})))
-           (filter some?)
-           vec))
-    (catch Exception _e [])))
-
 (defn ^{:stratum 0} format-grep-results
   "Format grep results as path:line:text lines."
   [results]

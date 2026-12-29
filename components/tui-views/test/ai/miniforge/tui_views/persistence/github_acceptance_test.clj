@@ -231,10 +231,10 @@
 (deftest ^{:stratum 1} ac2-diff-is-unified-diff-text-test
   (testing "diff output preserves the full unified diff from gh CLI"
     (with-redefs [process/shell (fn [_opts & args]
-                               (let [a (vec args)]
-                                 (if (= "diff" (nth a 2))
-                                   (mock-sh-success realistic-diff)
-                                   (mock-sh-success realistic-detail-json))))]
+                                  (let [a (vec args)]
+                                    (if (= "diff" (nth a 2))
+                                      (mock-sh-success realistic-diff)
+                                      (mock-sh-success realistic-detail-json))))]
       (let [diff (github/fetch-pr-diff "owner/repo" 42)]
         (is (string? diff))
         (is (str/starts-with? diff "diff --git"))
@@ -318,8 +318,8 @@
   (testing "the --json argument requests body, title, labels, and files"
     (let [captured (atom nil)]
       (with-redefs [process/shell (fn [_opts & args]
-                                 (reset! captured (vec args))
-                                 (mock-sh-success "{\"title\":\"T\",\"body\":\"\",\"labels\":[],\"files\":[]}"))]
+                                    (reset! captured (vec args))
+                                    (mock-sh-success "{\"title\":\"T\",\"body\":\"\",\"labels\":[],\"files\":[]}"))]
         (github/fetch-pr-detail "r" 1)
         (let [json-arg (last @captured)]
           (is (str/includes? json-arg "title"))
@@ -354,10 +354,10 @@
   (testing "when diff fails but detail succeeds, detail is preserved"
     (let [_call-count (atom 0)]
       (with-redefs [process/shell (fn [_opts & args]
-                                 (let [cmd (nth (vec args) 2)]
-                                   (if (= "diff" cmd)
-                                     (mock-sh-failure 1 "err")
-                                     (mock-sh-success realistic-detail-json))))]
+                                    (let [cmd (nth (vec args) 2)]
+                                      (if (= "diff" cmd)
+                                        (mock-sh-failure 1 "err")
+                                        (mock-sh-success realistic-detail-json))))]
         (let [result (github/fetch-pr-diff-and-detail "r" 1)]
           (is (nil? (:diff result)))
           (is (map? (:detail result)))
@@ -365,10 +365,10 @@
 
   (testing "when detail fails but diff succeeds, diff is preserved"
     (with-redefs [process/shell (fn [_opts & args]
-                               (let [cmd (nth (vec args) 2)]
-                                 (if (= "view" cmd)
-                                   (mock-sh-failure 1 "err")
-                                   (mock-sh-success realistic-diff))))]
+                                  (let [cmd (nth (vec args) 2)]
+                                    (if (= "view" cmd)
+                                      (mock-sh-failure 1 "err")
+                                      (mock-sh-success realistic-diff))))]
       (let [result (github/fetch-pr-diff-and-detail "r" 1)]
         (is (string? (:diff result)))
         (is (str/starts-with? (:diff result) "diff --git"))
@@ -378,10 +378,10 @@
 (deftest ^{:stratum 1} dispatch-effect-fetch-pr-diff-end-to-end-test
   (testing "dispatch-effect :fetch-pr-diff wires through to pr-diff-fetched message"
     (with-redefs [process/shell (fn [_opts & args]
-                               (let [cmd (nth (vec args) 2)]
-                                 (case cmd
-                                   "diff" (mock-sh-success realistic-diff)
-                                   "view" (mock-sh-success realistic-detail-json))))]
+                                  (let [cmd (nth (vec args) 2)]
+                                    (case cmd
+                                      "diff" (mock-sh-success realistic-diff)
+                                      "view" (mock-sh-success realistic-detail-json))))]
       (let [[msg-type payload] (iface/dispatch-effect nil {:type :fetch-pr-diff
                                                            :repo "acme/app"
                                                            :number 42})]

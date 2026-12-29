@@ -153,6 +153,10 @@
         acquire! #(proto/acquire-environment! executor (random-uuid) {:workdir "/workspace" :acquisition-timeout-ms 0})]
     (with-redefs [oci-image/image-exists? (constantly true)
                   oci-image/container-image-digest (constantly nil)
+                  ;; Acquisition resolves the digest and reads the image's
+                  ;; ENV before the gate; stubbed so no runtime is run.
+                  oci-image/resolve-image-digest! (constantly (str "sha256:" (apply str (repeat 64 "a"))))
+                  oci-image/image-env (constantly {})
                   oci-gate/security-gate-check (fn [_ _ config & _]
                                                  (reset! gated config)
                                                  (result/ok {:launch-plan {:mounts (:mounts config)}}))

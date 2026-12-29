@@ -183,7 +183,7 @@
       (is (= {:paused true} (:output result)))
       ;; Should have emitted requested + executed events
       (let [action-events (filter #(#{:control-action/requested :control-action/executed}
-                                     (:event/type %)) @events)]
+                                    (:event/type %)) @events)]
         (is (= 2 (count action-events)))
         (is (= :control-action/requested (:event/type (first action-events))))
         (is (= :control-action/executed (:event/type (second action-events)))))))

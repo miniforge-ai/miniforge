@@ -77,7 +77,7 @@
       (is (= :invalid-input (:anomaly/type (issue (assoc request field :forged)))))))
   (is (= :unauthorized
          (:anomaly/type (issue (assoc-in request [:effect/preflight :preflight/result]
-                                        :deny)))))
+                                         :deny)))))
   (doseq [field [:pr/head-sha :pr/payload-hash :pr/governance-hash]]
     (is (= :invalid-input
            (:anomaly/type (issue (assoc request field "not-a-digest")))))

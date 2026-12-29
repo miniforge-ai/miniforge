@@ -35,8 +35,8 @@
         foreign (fixture/observed (fixture/active (random-uuid)))
         operations (atom [])]
     (with-redefs [durability/operate-record! (fn [_ request _]
-                                             (swap! operations conj (:record/operation request))
-                                             foreign)]
+                                               (swap! operations conj (:record/operation request))
+                                               foreign)]
       (is (anomaly/anomaly? (grant/read-run-authority fixture/root id)))
       (is (anomaly/anomaly? (grant/full-stop-run-authority! fixture/root (fixture/stop-request id))))
       (is (= [:read :read] @operations)))))
@@ -44,8 +44,8 @@
 (deftest ^{:stratum 0} test-malformed-utf16-stop-never-reaches-compare-and-write
   (let [request (assoc (fixture/stop-request (random-uuid)) :authority/reason (str (char 0xD800)))]
     (with-redefs [durability/operate-record! (fn [_ request _]
-                                             (is (= :read (:record/operation request)))
-                                             (fixture/reply :missing nil))]
+                                               (is (= :read (:record/operation request)))
+                                               (fixture/reply :missing nil))]
       (is (anomaly/anomaly? (grant/full-stop-run-authority! fixture/root request))))))
 
 (deftest ^{:stratum 0} identified-stop-refuses-missing-or-malformed-digest-before-storage
@@ -66,8 +66,8 @@
                                       [foreign :authority/unowned :unauthorized]
                                       [last-owner exhausted :fault]]]
       (with-redefs [durability/operate-record! (fn [_ request _]
-                                               (is (= :read (:record/operation request)))
-                                               (fixture/observed record))]
+                                                 (is (= :read (:record/operation request)))
+                                                 (fixture/observed record))]
         (is (= result (:anomaly/type (grant/advance-run-attempt! fixture/root id fixture/identity-digest expected))))))))
 
 (deftest ^{:stratum 0} test-a-partial-owner-is-never-an-initial-claim

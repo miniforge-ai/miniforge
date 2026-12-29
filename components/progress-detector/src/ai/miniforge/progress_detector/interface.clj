@@ -57,10 +57,10 @@
 
    **Config layers** compose via overlay resolution:
      :inherit / :disable / :enable / :tune"
-   (:require
-    [ai.miniforge.anomaly.interface                    :as anomaly]
-    [ai.miniforge.progress-detector.config             :as cfg]
-    [ai.miniforge.progress-detector.detectors.repair-loop :as repair-loop]
+  (:require
+   [ai.miniforge.anomaly.interface                    :as anomaly]
+   [ai.miniforge.progress-detector.config             :as cfg]
+   [ai.miniforge.progress-detector.detectors.repair-loop :as repair-loop]
    [ai.miniforge.progress-detector.event-envelope     :as envelope]
    [ai.miniforge.progress-detector.protocol           :as proto]
    [ai.miniforge.progress-detector.runtime            :as runtime]

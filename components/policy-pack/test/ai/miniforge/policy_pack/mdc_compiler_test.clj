@@ -436,21 +436,21 @@
       (is (= (str/join "\n" (map step (range 1 3))) result)
           "keeps the leading whole items that fit, not a dangling \"3.\"")
 
-    (testing "and fills what is left with whole sentences of the next item"
-      (let [body   (str "## Agent behavior\n\n"
-                        (step 1) "\n" (step 2) "\n"
-                        "3. Third starts short. " (subs (step 3) 3) "\n"
-                        (step 4))
-            result (agent-behavior/extract-agent-behavior body)]
-        (is (= (str (step 1) "\n" (step 2) "\n3. Third starts short.") result))))
+      (testing "and fills what is left with whole sentences of the next item"
+        (let [body   (str "## Agent behavior\n\n"
+                          (step 1) "\n" (step 2) "\n"
+                          "3. Third starts short. " (subs (step 3) 3) "\n"
+                          (step 4))
+              result (agent-behavior/extract-agent-behavior body)]
+          (is (= (str (step 1) "\n" (step 2) "\n3. Third starts short.") result))))
 
-    (testing "and a first item whose first sentence overflows is cut, not left as its number"
-      (let [body   (str "## Agent behavior\n\n"
-                        "1. " (str/join " " (repeat 120 "word")) ".\n"
-                        (step 2) "\n" (step 3))
-            result (agent-behavior/extract-agent-behavior body)]
-        (is (str/starts-with? result "1. word word"))
-        (is (<= (count result) 500)))))))
+      (testing "and a first item whose first sentence overflows is cut, not left as its number"
+        (let [body   (str "## Agent behavior\n\n"
+                          "1. " (str/join " " (repeat 120 "word")) ".\n"
+                          (step 2) "\n" (step 3))
+              result (agent-behavior/extract-agent-behavior body)]
+          (is (str/starts-with? result "1. word word"))
+          (is (<= (count result) 500)))))))
 
 (deftest ^{:stratum 0} mdc->rule-field-mapping-completeness-test
   (testing "all four frontmatter fields are mapped: dewey, description, alwaysApply, globs"

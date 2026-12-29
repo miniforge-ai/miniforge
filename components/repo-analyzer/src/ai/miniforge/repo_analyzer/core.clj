@@ -101,9 +101,9 @@
   [repo-path]
   (try
     (let [url (:out (process/sh {:cmd ["git" "remote" "get-url" "origin"]
-                                    :dir (str repo-path)
-                                    :continue true
-                                    :out :string :err :string}))]
+                                 :dir (str repo-path)
+                                 :continue true
+                                 :out :string :err :string}))]
       (cond
         (str/includes? url "github.com")    :github
         (str/includes? url "gitlab")        :gitlab

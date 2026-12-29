@@ -68,6 +68,7 @@
  :aliases
  {:test {:extra-paths ["../../bases/etl/test"
                        "../../bases/etl/test-resources"
+                       "../../components/publish-effect/test"
                        "../../components/workbench-etl-adapter/test"]
          ;; Test-only: no base requires these, so the uberjar leaves them out.
          :extra-deps {ai.miniforge/dataset         {:local/root "../../components/dataset"}

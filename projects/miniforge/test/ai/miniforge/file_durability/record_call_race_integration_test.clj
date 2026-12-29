@@ -55,22 +55,22 @@
 
 (deftest ^{:stratum 1 :integration true} test-hot-qualified-read-stays-on-original-not-substituted-root
   (support/with-root
-   (fn [parent]
-     (let [context (race/pair! parent)]
-       (with-redefs [process/builder (partial race/isolated-builder (:race/neutral context) process/builder)
-                     exchange/send-request! (partial race/before-send! context exchange/send-request!)]
-         (let [result (durability/operate-record! (:race/handle context) (record/request :read) fixture/budget)]
-           (is (= :observed (:record/status result)))
-           (is (= (record/content record/original) (:record/content result)))))
-       (substitute-unchanged! context)))))
+    (fn [parent]
+      (let [context (race/pair! parent)]
+        (with-redefs [process/builder (partial race/isolated-builder (:race/neutral context) process/builder)
+                      exchange/send-request! (partial race/before-send! context exchange/send-request!)]
+          (let [result (durability/operate-record! (:race/handle context) (record/request :read) fixture/budget)]
+            (is (= :observed (:record/status result)))
+            (is (= (record/content record/original) (:record/content result)))))
+        (substitute-unchanged! context)))))
 
 (deftest ^{:stratum 1 :integration true} test-post-admission-prelaunch-substitution-refuses-new-root
   (support/with-root
-   (fn [parent]
-     (let [context (race/pair! parent)]
-       (with-redefs [process/builder (partial race/isolated-builder (:race/neutral context) process/builder)
-                     process/start! (partial race/before-launch! context process/start!)]
-         (is (anomaly/anomaly? (durability/operate-record! (:race/handle context) (record/request :read) fixture/budget))))
-       (substitute-unchanged! context)))))
+    (fn [parent]
+      (let [context (race/pair! parent)]
+        (with-redefs [process/builder (partial race/isolated-builder (:race/neutral context) process/builder)
+                      process/start! (partial race/before-launch! context process/start!)]
+          (is (anomaly/anomaly? (durability/operate-record! (:race/handle context) (record/request :read) fixture/budget))))
+        (substitute-unchanged! context)))))
 
 (comment (clojure.test/run-tests 'ai.miniforge.file-durability.record-call-race-integration-test))

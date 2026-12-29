@@ -254,7 +254,7 @@
 (deftest ^{:stratum 0} mcp-tools-test
   (testing "carries generic, agent-CLI-agnostic tool data"
     ;; Structured form is the canonical representation. Each backend
-    ;; adapter (claude/codex/cursor/…) maps it to its own wire format.
+    ;; adapter (claude/codex/opencode/…) maps it to its own wire format.
     ;; Do NOT put backend-specific strings here.
     (is (vector? session/mcp-tools))
     (is (every? #(or (map? %) (keyword? %)) session/mcp-tools)
@@ -329,25 +329,6 @@
         (finally
           (doseq [f (reverse (file-seq tmp))]
             (.delete ^java.io.File f)))))))
-
-(deftest ^{:stratum 0} cleanup-cursor-empty-servers-deletion-test
-  (testing "deletes mcp.json when artifact is the only server"
-    (let [tmp (io/file (System/getProperty "java.io.tmpdir")
-                       (str "cursor-empty-test-" (random-uuid)))
-          config-file (io/file tmp "mcp.json")]
-      (try
-        (.mkdirs tmp)
-        (spit config-file (json/generate-string
-                           {"mcpServers" {"artifact" {"command" "bb"}}}))
-        (@#'session/cleanup-cursor-mcp-config! (str config-file))
-        (is (not (.exists config-file)))
-        (finally
-          (doseq [f (reverse (file-seq tmp))]
-            (.delete ^java.io.File f)))))))
-
-(deftest ^{:stratum 0} cleanup-cursor-nonexistent-file-test
-  (testing "cleanup is a no-op for nonexistent file"
-    (@#'session/cleanup-cursor-mcp-config! "/tmp/nonexistent-file.json")))
 
 (deftest ^{:stratum 0} cleanup-codex-nonexistent-file-test
   (testing "cleanup is a no-op for nonexistent file"

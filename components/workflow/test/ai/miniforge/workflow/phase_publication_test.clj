@@ -47,7 +47,7 @@
       (is (anomaly/any-anomaly? (dispatch/publish-event! stream event))))
     (with-redefs [events/phase-started unexpected events/phase-completed unexpected]
       (doseq [result [(publishers/publish-phase-started! stream (context) :plan)
-                     (publishers/publish-phase-completed! stream (context) :plan {})]]
+                      (publishers/publish-phase-completed! stream (context) :plan {})]]
         (is (anomaly/any-anomaly? result))
         (is (= {:source :test-publication} (:anomaly/ex-data result)))))
     (is (empty? (events/get-events stream)))))

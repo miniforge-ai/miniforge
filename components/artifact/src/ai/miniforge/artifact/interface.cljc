@@ -155,9 +155,9 @@
 (defn- ^{:stratum 0} create-datalevin-store
   [opts]
   #?(:bb (throw (ex-info "Datalevin artifact store is JVM-only; use create-transit-store under Babashka"
-                        {:store :datalevin
-                         :runtime :bb
-                         :opts opts}))
+                         {:store :datalevin
+                          :runtime :bb
+                          :opts opts}))
      :default (datalevin-store/create-datalevin-store opts)))
 
 (defn ^{:stratum 0} create-transit-store

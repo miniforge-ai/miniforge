@@ -43,12 +43,12 @@
 
 (defn- ^{:stratum 0} phase-gap [rule event]
   (when-let [data (conditions/phase-gap (get-in rule [:alert/threshold :threshold-ms])
-                                      (:progress/gap-ms (progress/interpret event)))]
+                                        (:progress/gap-ms (progress/interpret event)))]
     [(alert rule data)]))
 
 (defn- ^{:stratum 0} error-rate [rule state]
   (when-let [data (conditions/error-rate (get-in rule [:alert/threshold :threshold-pct])
-                                       (:tool-outcomes @state))]
+                                         (:tool-outcomes @state))]
     [(alert rule data)]))
 
 ;------------------------------------------------------------------------------ Layer 1
