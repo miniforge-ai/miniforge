@@ -2,7 +2,7 @@
 ;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.control-plane.continuation
-  "Confirm a paused generation and its current producer before a change of ownership."
+  "Confirm a resumable generation and its current producer before a change of ownership."
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.control-plane.continuation-journal :as history]
             [ai.miniforge.execution-grant.interface :as grant]
@@ -55,14 +55,14 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} load-paused
+(defn ^{:stratum 1} load-resumable
   [{:keys [controller pin read-checkpoint! restore authorize-resume? read-history!] :as host} request actor]
   (let [{:keys [identity snapshots]} (admitted host request)
         id (:workflow/id request)
         claims (:identity/claims identity)
         owner (when identity (active-owner (:root pin) id (:identity/digest identity)))
         {:keys [manifest files selection]} (when owner (generations/load-current controller id read-checkpoint!))]
-    (when (and owner (= :paused (:workflow/status manifest)) (= owner (:producer selection))
+    (when (and owner (contains? #{:running :paused :blocked} (:workflow/status manifest)) (= owner (:producer selection))
                (true? (authorize-resume? actor claims owner selection)))
       (let [stream (read-history! id)
             context (when (history/confirmed? host owner stream)
