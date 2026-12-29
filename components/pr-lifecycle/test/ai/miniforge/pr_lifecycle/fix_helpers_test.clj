@@ -204,6 +204,27 @@
                                 (mapv #(entry "local" "file:.git/config" % "./run.sh") ks))]
       (is (= (mapv #(refusal % "local" "file:.git/config" :not-allowed) ks) refused)))))
 
+(deftest ^{:stratum 1} test-a-value-one-reading-of-a-key-approves-is-refused-under-another
+  (testing (str "given a key that the credential helper and custom transfer entries both match, and one that the "
+                "alias and custom transfer entries match, each with a value the first reading approves or exempts "
+                "→ both refused as not on the allowlist; the credential helper value under credential.helper → "
+                "not refused")
+    (let [c (helper-paths/context "/nonexistent-worktree" [] {"PATH" "/nonexistent-bin"} "/nonexistent-exec" 40)
+          refused (sut/refusals c rules/rules dag/command-config-keys
+                                [(entry "local" "file:.git/config" "credential.lfs.customtransfer.agent.path.helper" "")
+                                 (entry "local" "file:.git/config" "alias.lfs.customtransfer.agent.path" "./run.sh")
+                                 (entry "local" "file:.git/config" "credential.helper" "")])]
+      (is (= [(refusal "credential.lfs.customtransfer.agent.path.helper" "local" "file:.git/config" :not-allowed)
+              (refusal "alias.lfs.customtransfer.agent.path" "local" "file:.git/config" :not-allowed)]
+             refused))))
+  (testing (str "given a registry with a second regex for credential.x.helper, which concerns no git-lfs key → an "
+                "empty helper there is refused, and with the shipped registry it is not")
+    (let [c (helper-paths/context "/nonexistent-worktree" [] {"PATH" "/nonexistent-bin"} "/nonexistent-exec" 40)
+          listing [(entry "local" "file:.git/config" "credential.x.helper" "")]]
+      (is (= [(refusal "credential.x.helper" "local" "file:.git/config" :not-allowed)]
+             (sut/refusals c rules/rules (conj dag/command-config-keys "credential\\.x\\.helper") listing)))
+      (is (= [] (sut/refusals c rules/rules dag/command-config-keys listing))))))
+
 (deftest ^{:stratum 1} test-a-program-found-at-a-path-the-check-does-not-accept-is-named
   (testing "given a judged value naming its program at a path with a space, where that program is found → a refusal naming the path, and a message saying it is found there"
     (let [base (str (fs/create-temp-dir {:prefix "mf-fix-helpers-path-"}))

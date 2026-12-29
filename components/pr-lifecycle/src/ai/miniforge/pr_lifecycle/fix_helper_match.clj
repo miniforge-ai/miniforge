@@ -73,11 +73,14 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} judged?
-  "True when key `k` is in `registry`, the regexes of the keys that run a
-   program, and no exempt key of `rules` matches it."
-  [rules registry k]
-  (and (matches? registry k) (not (matches? (map :key (:fix-helpers/exempt rules)) k))))
+(defn ^{:stratum 1} several-readings?
+  "True when more than one of `registry`'s regexes matches key `k`, as in
+   `matches?`: the key names a program in more than one way. Such a key is
+   judged and refused whatever its value, even when an exemption or an
+   allowlist entry matches it: neither is tied to one registry regex, so
+   neither is taken to cover every reading of the key."
+  [registry k]
+  (< 1 (count (filter #(matches? [%] k) registry))))
 
 (defn ^{:stratum 1} allowed
   "The values the entries of `rules` for key `k` allow, each as [text
@@ -110,6 +113,14 @@
     [(entry-text prefix word args) status]))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} judged?
+  "True when key `k` is in `registry`, the regexes of the keys that run a
+   program, and either no exempt key of `rules` matches it or more than one
+   registry regex does (`several-readings?`)."
+  [rules registry k]
+  (and (matches? registry k)
+       (or (several-readings? registry k) (not (matches? (map :key (:fix-helpers/exempt rules)) k)))))
 
 (defn ^{:stratum 2} verdict
   "Nil when value `v` of key `k` is allowed in `ctx` (`allowed`), also an

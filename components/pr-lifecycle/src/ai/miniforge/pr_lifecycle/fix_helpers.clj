@@ -80,13 +80,16 @@
   "Each entry of `listing` (`parse-listing`) whose key `registry` and
    `rules` judge (`match/judged?`) and whose value they do not allow in
    `ctx` (`match/verdict`), as {:key :scope :origin :reason}, and :path
-   for a program found at a path the check does not accept. Values are
-   left out, and :key is the key without the user and password a URL in
+   for a program found at a path the check does not accept. A key that
+   more than one registry regex matches (`match/several-readings?`) is
+   refused whatever its value. Values are left out, and :key is the key without the user and password a URL in
    it can hold (`checkout-config/without-userinfo`)."
   [ctx rules registry listing]
   (vec (for [{:keys [key value] :as e} listing
              :when (match/judged? rules registry key)
-             :let [reason (match/verdict ctx rules key value)]
+             :let [reason (if (match/several-readings? registry key)
+                            {:reason :not-allowed}
+                            (match/verdict ctx rules key value))]
              :when reason]
          (merge (select-keys e [:scope :origin]) {:key (checkout-config/without-userinfo key)} reason))))
 

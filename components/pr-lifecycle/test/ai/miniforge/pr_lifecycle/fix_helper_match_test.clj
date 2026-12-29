@@ -75,6 +75,18 @@
     (doseq [c ["\r" "\u0085" "\u2028" "\u2029"]]
       (is (sut/credential-key? rules/rules (str "credential.https://x" c "y.helper")) (pr-str c)))))
 
+(deftest ^{:stratum 0} test-a-key-two-registry-entries-match-is-judged-whatever-one-exempts
+  (testing (str "given a key that both an exempt registry entry and the custom transfer entry match → judged, and "
+                "read two ways; a key that one registry entry matches and its exemption covers → not judged, and "
+                "read one way")
+    (is (sut/judged? rules/rules dag/command-config-keys "alias.lfs.customtransfer.agent.path"))
+    (is (sut/several-readings? dag/command-config-keys "alias.lfs.customtransfer.agent.path"))
+    (is (not (sut/judged? rules/rules dag/command-config-keys "alias.st")))
+    (is (not (sut/several-readings? dag/command-config-keys "alias.st")))
+    (is (not (sut/several-readings? dag/command-config-keys "credential.helper"))))
+  (testing "given a registry with a second regex for alias.x, which concerns no git-lfs key → alias.x is judged"
+    (is (sut/judged? rules/rules (conj dag/command-config-keys "alias\\.x") "alias.x"))))
+
 (deftest ^{:stratum 0} test-the-keys-git-lfs-runs-are-judged
   (testing (str "given a git-lfs extension's clean or smudge key and a custom transfer agent's path or args key, "
                 "also in another case, with İ for i or ſ for s, and an agent's path in another section → judged; "
