@@ -114,10 +114,15 @@
       (is (= url (outcome [push-to-ssh push-again] :fetch))))))
 
 (deftest ^{:stratum 2} test-a-listing-that-names-the-address-as-a-remote-is-refused
-  (testing "given a remote named by the address, with a url or a vcs → refused, naming the key; a remote of another name, or of a longer name → allowed; for a push, the pushed address's name → refused"
+  (testing "given a remote named by the address, with a url or a vcs, or a group of remotes named by it → refused, naming the key; a remote of another name, or of a longer name, or a group of another name → allowed; for a push, the pushed address's name → refused"
     (is (= [["remote.https://github.com/o/r.url" :named-remote]] (outcome [(entry "remote.https://github.com/o/r.url" "https://x/")] :fetch)))
     (is (= [["remote.https://github.com/o/r.vcs" :named-remote]] (outcome [(entry "remote.https://github.com/o/r.vcs" "mfprobe")] :fetch)))
     (is (= url (outcome [(entry "remote.origin.url" "https://x/") (entry "remote.https://github.com/o/r.git.url" "https://x/")] :fetch)))
+    (doseq [direction [:fetch :push]]
+      (is (= [["remotes.https://github.com/o/r.git" :remote-group]]
+             (outcome [(entry "remotes.https://github.com/o/r.git" "a b")] "https://github.com/o/r.git" direction))
+          direction))
+    (is (= url (outcome [(entry "remotes.origin" "a b") (entry "remotes.https://github.com/o/r.git" "a b")] :fetch)))
     (is (= [["remote.git@github.com:o/r.receivepack" :named-remote]]
            (outcome [(entry "url.git@github.com:.pushinsteadof" "https://github.com/") (entry "remote.git@github.com:o/r.receivepack" "x")] :push)))))
 

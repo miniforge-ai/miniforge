@@ -22,10 +22,10 @@
    command is given the address, which must be a fixed point of the
    config's url rules: git rewrites a URL on its command line, and a
    push's negotiation fetch rewrites the push address again. The listing
-   is refused when it configures a remote named by the address, which git
-   reads in place of it; marks the repository a partial clone, whose
-   missing objects git fetches from a remote it names; or sets an http
-   setting `fix-target-rules` does not allow."
+   is refused when it configures a remote or a group of remotes named by
+   the address, which git reads in place of it; marks the repository a
+   partial clone, whose missing objects git fetches from a remote it
+   names; or sets an http setting `fix-target-rules` does not allow."
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.pr-lifecycle.fix-target-url :as target-url]
@@ -38,6 +38,7 @@
   "The message that says why a listing entry is refused, by reason
    (`listed-refusal`)."
   {:named-remote  :fix/target-named-remote
+   :remote-group  :fix/target-remote-group
    :partial-clone :fix/target-partial-clone
    :http-variable :fix/target-http-variable})
 
@@ -62,7 +63,8 @@
 (defn ^{:stratum 1} listed-refusal
   "Why `rules` refuse the listing entry `key` = `value` for git commands
    against `address`, or nil: :named-remote for a key of the remote named
-   `address`, :partial-clone for extensions.partialclone or a true
+   `address`, :remote-group for remotes.`address`, the group of remotes
+   named `address`, :partial-clone for extensions.partialclone or a true
    remote.<name>.promisor, :http-variable for an http setting, in any url
    subsection, whose variable `rules` do not allow."
   [rules address {:keys [key value]}]
@@ -70,6 +72,8 @@
     (cond
       (and (str/starts-with? key remote-prefix) (not (str/includes? (subs key (count remote-prefix)) ".")))
       :named-remote
+      (= (str "remotes." address) key)
+      :remote-group
       (or (= "extensions.partialclone" key) (and (re-matches #"(?s)remote\..*\.promisor" key) (git-true? value)))
       :partial-clone
       (and (str/starts-with? key "http.")
