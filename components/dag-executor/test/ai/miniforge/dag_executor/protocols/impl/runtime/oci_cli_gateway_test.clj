@@ -215,6 +215,17 @@
                     (catch Object _ (:throwable &throw-context)))]
         (is (= "FAKE rm" (ex-message e)))
         (is (= ["FAKE sink"] (map ex-message (.getSuppressed ^Throwable e))))))
+    (doseq [[label sink thrown] [["an Error" #(AssertionError. "FAKE sink") AssertionError]
+                                 ["an interrupt" #(InterruptedException. "FAKE sink") InterruptedException]]]
+      (testing (str "given a late release that throws and a log that throws " label " → the log's throw, the release's suppressed on it")
+        (let [e (try+ (with-redefs [log/warn (fn [& _] (throw (sink)))]
+                        (gateway-acquire/late-release! (first (log/collecting-logger)) gateways "cap"
+                                                       (fn [] (throw (java.io.IOException. "FAKE rm")))))
+                      (catch Object _ (:throwable &throw-context)))
+              flag (Thread/interrupted)]
+          (is (instance? thrown e))
+          (is (= (= InterruptedException thrown) flag) "the interrupt flag is set again only for an interrupt")
+          (is (= ["FAKE rm"] (map ex-message (.getSuppressed ^Throwable e)))))))
     (testing "given a late release that succeeds → nothing logged"
       (is (empty? (second (run (constantly (result/ok {:released? true})))))))))
 

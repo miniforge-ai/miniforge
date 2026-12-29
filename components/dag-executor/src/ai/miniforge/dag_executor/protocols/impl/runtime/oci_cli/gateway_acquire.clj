@@ -208,8 +208,10 @@
    capsule was not removed (`:released? false`) is logged with that flag.
    The result is unchanged. A throw is then
    rethrown, which on the deadline path ends with the body's thread; its
-   log runs through `cleanup/after-failure!`, so a log that throws is
-   suppressed onto it and never replaces it."
+   log runs through `cleanup/after-failure!`, so a log that throws an
+   Exception is suppressed onto it, and an Error or an interrupt from the
+   log is rethrown in its place, with the release's throw suppressed on it
+   and the interrupt flag set again."
   [logger gateways environment-id release!]
   (let [logged! (fn [data]
                   (log/warn logger :dag-executor :oci/late-release-failed
