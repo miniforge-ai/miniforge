@@ -67,17 +67,22 @@
 (defn- ^{:stratum 0} archive
   "[name identity] of the classpath entry at `path` when it is a file, as a
    library's jar is: its name, and the `algorithm` digest of its bytes in
-   hex, or an identity of this call alone when the file was written since
-   this process started. Nil for a directory, whose sources are hashed as
-   they load, and for an entry that is not there."
+   hex. A file written since this process started, and an archive that is
+   not there any more, do not say what the process loaded from them, so
+   their identity is one of this call alone. Nil for a directory, whose
+   sources are hashed as they load, and for any other entry that is not
+   there."
   [algorithm path]
   (let [file   (io/file path)
+        there? (.isFile file)
         digest (MessageDigest/getInstance algorithm)]
-    (when (.isFile file)
+    (when there?
       (with-open [in (DigestInputStream. (io/input-stream file) digest)]
-        (.transferTo in (OutputStream/nullOutputStream)))
-      (let [hex (.formatHex (HexFormat/of) (.digest digest))]
-        [(.getName file) (if (origin/written-since? file) (origin/unknown) hex)]))))
+        (.transferTo in (OutputStream/nullOutputStream))))
+    (cond
+      (origin/lost-archive? file)               [(.getName file) (origin/unknown)]
+      (and there? (origin/written-since? file)) [(.getName file) (origin/unknown)]
+      there?                                    [(.getName file) (.formatHex (HexFormat/of) (.digest digest))])))
 
 (defn- ^{:stratum 0} pin
   "The pin of code whose loaded sources hash to `sources`, with `archives`

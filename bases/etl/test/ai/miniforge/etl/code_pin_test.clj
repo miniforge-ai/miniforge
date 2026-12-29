@@ -63,8 +63,13 @@
   "library.jar")
 
 (def ^{:stratum 0} ^:private missing-library
-  "The name of a classpath entry that is not there."
+  "The name of an archive that is not there."
   "gone.jar")
+
+(def ^{:stratum 0} ^:private missing-directory
+  "The name of a classpath entry that is not there and is not named as an
+   archive, as a directory that was never made."
+  "gone")
 
 (def ^{:stratum 0} ^:private abc
   "The text that the tests write as an archive's bytes."
@@ -99,7 +104,21 @@
 (defn- ^{:stratum 0} sources-hash [extensions names]
   (#'code-pin/sources-hash extensions (map the-ns names)))
 
+(defn- ^{:stratum 0} check-removed
+  "What `check`, `origin/written-since?`, says of a file that is removed
+   just before."
+  [check & args]
+  (.delete (io/file (last args)))
+  (apply check args))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} removed-at-the-check
+  "What `read` gives of a file that is removed after `read` took its bytes,
+   just before its write time is read."
+  [read]
+  (with-redefs [origin/written-since? (partial check-removed origin/written-since?)]
+    (read)))
 
 (defn- ^{:stratum 1} twice-after-a-write
   "What two calls of `read` give in a process that started before every
@@ -154,15 +173,24 @@
 (deftest ^{:stratum 2} test-an-archive-is-named-by-its-bytes
   (let [algorithm @#'code-pin/digest-algorithm
         jar       (doto (io/file fx/*dir* library) (spit abc) (.setLastModified long-ago))
-        classpath (str/join File/pathSeparator [(str fx/*dir*) (str jar) (str (io/file fx/*dir* missing-library))])]
+        gone      (str (io/file fx/*dir* missing-library))
+        classpath (str/join File/pathSeparator [(str fx/*dir*) (str jar) (str (io/file fx/*dir* missing-directory))])]
     (testing "given a file → its name, and the digest of its bytes"
       (is (= [library abc-digest] (#'code-pin/archive algorithm (str jar)))))
     (testing "given a file written since the process started → its name, and another identity at each read"
       (let [[once again] (twice-after-a-write #(#'code-pin/archive algorithm (str jar)))]
         (is (= [library library] (map first [once again])))
         (is (not= once again))))
-    (testing "given a classpath with a directory, a file and an entry that is not there → the file alone"
-      (is (= [[library abc-digest]] (#'code-pin/archives algorithm classpath))))))
+    (testing "given an archive that is not there → its name, and another identity at each read"
+      (let [[once again] [(#'code-pin/archive algorithm gone) (#'code-pin/archive algorithm gone)]]
+        (is (= [missing-library missing-library] (map first [once again])))
+        (is (not= once again))))
+    (testing "given a classpath with a directory, a file and an entry that is not there and no archive → the file alone"
+      (is (= [[library abc-digest]] (#'code-pin/archives algorithm classpath))))
+    (testing "given a file removed after it was read, before its write time is → its name, and not its digest"
+      (let [removed (removed-at-the-check #(#'code-pin/archive algorithm (str jar)))]
+        (is (= library (first removed)))
+        (is (not= abc-digest (second removed)))))))
 
 (deftest ^{:stratum 2} test-a-registered-function-is-known-by-its-namespaces-source
   (let [[once again] [(registered-functions) (registered-functions)]

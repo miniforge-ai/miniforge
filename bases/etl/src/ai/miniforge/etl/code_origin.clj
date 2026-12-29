@@ -18,14 +18,16 @@
 (ns ai.miniforge.etl.code-origin
   "Where the code of a process came from, as far as the process can tell:
    which file holds a namespace's source, whether a file was written since
-   the process started, and which namespace's file defined a function. What
-   it cannot tell gets an identity that nothing else has."
+   the process started, whether an archive of the classpath is gone, and
+   which namespace's file defined a function. What it cannot tell gets an
+   identity that nothing else has."
   {:miniforge/runtime :jvm-only}
   (:require
    [clojure.java.io :as io]
    [clojure.string :as str])
   (:import
    [clojure.lang Compiler]
+   [java.io File]
    [java.lang.management ManagementFactory]
    [java.net URL]))
 
@@ -40,6 +42,16 @@
   "The coarsest grain in which a file system that this runs on keeps the
    time a file was written: one second, in milliseconds."
   1000)
+
+(def ^{:stratum 0} ^:private unreadable-write-time
+  "What the JVM gives as the write time of a file that is not there, or
+   that it cannot read."
+  0)
+
+(def ^{:stratum 0} ^:private archive-ending
+  "The ending, in lower case, of a file that the JVM takes for an archive
+   of classes when it expands a classpath wildcard."
+  ".jar")
 
 (def ^{:stratum 0} ^:private top-level-class
   "The class name of a function: the munged namespace up to the first $,
@@ -72,6 +84,13 @@
   (let [at (.getStartTime (ManagementFactory/getRuntimeMXBean))]
     (- at (mod at write-grain-ms))))
 
+(defn ^{:stratum 1} lost-archive?
+  "True when `file`, an entry of the classpath, is named as an archive and
+   is not there: the process may have loaded classes from it before it
+   went, and a later process would load them from elsewhere."
+  [^File file]
+  (and (not (.exists file)) (str/ends-with? (str/lower-case (.getName file)) archive-ending)))
+
 (defn ^{:stratum 1} defined-in
   "The namespace whose source file defined `function`, or nil when that
    cannot be told. It can be told of a function compiled at the top of a
@@ -93,15 +112,18 @@
   "True when `file`, a file or the URL of one, was written at or after
    `since`, in milliseconds, which is the start of this process when not
    given: the process may have loaded something else from the file than it
-   holds now. False for a URL into an archive, which is itself a file of
-   the classpath."
+   holds now. So may it have when the write time cannot be read, as of a
+   file that is not there any more. False for a URL into an archive, which
+   is itself a file of the classpath."
   ([file]
    (written-since? (started) file))
   ([since file]
-   (let [in-archive? (and (instance? URL file) (not= file-protocol (.getProtocol ^URL file)))]
-     (and (not in-archive?) (<= since (.lastModified (io/file file)))))))
+   (let [in-archive? (and (instance? URL file) (not= file-protocol (.getProtocol ^URL file)))
+         written     (when-not in-archive? (.lastModified (io/file file)))]
+     (and (some? written) (or (= unreadable-write-time written) (<= since written))))))
 
 (comment
   (source [".clj" ".cljc"] (the-ns 'clojure.string))
   (written-since? (io/file "deps.edn"))
+  (lost-archive? (io/file "gone.jar"))
   (defined-in [".clj" ".cljc"] str/join))
