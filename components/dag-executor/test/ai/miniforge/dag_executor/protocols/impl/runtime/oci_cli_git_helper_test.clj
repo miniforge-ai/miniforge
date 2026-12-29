@@ -23,6 +23,7 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.images :as images]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container :as oci-ctr]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.env :as env]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-topology :as gateway-topology]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.git-helper :as git-helper]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.git-helper-settings :as helper-settings]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.image :as oci-img]
@@ -84,6 +85,12 @@
       (is (not= (registry/default :docker :uid) (get-in r [:data :uid])))))
   (testing "given no packaged settings → the named defaults"
     (is (= helper-settings/default-settings (:data (helper-settings/settings nil))))))
+
+(deftest ^{:stratum 0} test-the-helpers-bridge-is-not-the-gateways
+  (testing "given one launch attempt → the helper's network asks for another bridge than the gateway's network"
+    (let [gateway (get-in (gateway-topology/topology :standard "c1" "a1" :podman) [:data :networks 0 :bridge])]
+      (is (string? gateway))
+      (is (not= gateway (network/bridge-name-for "a1" git-helper/network-role))))))
 
 (deftest ^{:stratum 0} test-the-image-has-an-account-for-the-helpers-user
   (testing "given Dockerfile.git-helper → it makes the group and user git-helper.edn and the defaults run the helper as"

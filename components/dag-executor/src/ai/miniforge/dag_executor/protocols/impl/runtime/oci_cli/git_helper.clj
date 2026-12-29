@@ -57,8 +57,10 @@
 
 (def ^{:stratum 0} network-role
   "The role letter in the helper network's bridge name
-   (`network/bridge-name-for`)."
-  "g")
+   (`network/bridge-name-for`). The gateway's network uses another
+   (`gateway-topology/topology`), so the two sidecars of one launch
+   attempt ask the runtime for different bridges."
+  "h")
 
 (def ^{:stratum 0} network-create
   "The registry flag keys of the helper network's options
