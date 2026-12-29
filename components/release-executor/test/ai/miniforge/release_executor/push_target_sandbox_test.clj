@@ -131,18 +131,22 @@
   (doseq [[label call marker] [["push-branch!" #(sandbox/push-branch! %1 "env-1" "feat/x" %2) "git push"]
                                ["force-push!" #(sandbox/force-push! %1 "env-1" "feat/x" %2) "git push"]
                                ["remote-branch-sha!" #(sandbox/remote-branch-sha! %1 "env-1" "feat/x" %2) "ls-remote"]]]
-    (testing (str label ": given GH_TOKEN and a long deadline → each read of origin's config runs without the env
-                  and under the config listing's deadline, and the command keeps the env")
+    (testing (str label ": given GH_TOKEN, git credentials asked for and a long deadline → each read of origin's
+                  config runs without the env or the credentials and under the config listing's deadline, and the
+                  command keeps both")
       (let [calls (atom [])
             limit (get timeouts-config/timeouts :release-executor/config-list-timeout-ms)
-            _     (call (recording-executor :allowed calls) {:env {"GH_TOKEN" "tok"} :timeout-ms (* 1000 limit)})
+            _     (call (recording-executor :allowed calls) {:env {"GH_TOKEN" "tok"} :git-credentials? true
+                                                             :timeout-ms (* 1000 limit)})
             reads (remove #(str/includes? (command-text (first %)) marker) @calls)
             [_ command-opts] (first (filter #(str/includes? (command-text (first %)) marker) @calls))]
         (is (some #(= push-auth/origin-target-argv (first %)) reads))
         (doseq [[command opts] reads]
           (is (not (contains? opts :env)) (command-text command))
+          (is (not (contains? opts :git-credentials?)) (command-text command))
           (is (= limit (:timeout-ms opts)) (command-text command)))
-        (is (= {"GH_TOKEN" "tok"} (:env command-opts)))))))
+        (is (= {"GH_TOKEN" "tok"} (:env command-opts)))
+        (is (:git-credentials? command-opts))))))
 
 (deftest ^{:stratum 2} test-force-push-names-origin-and-the-full-refspec
   (testing "given reads that allow the push → one force push to origin of refs/heads/<b>:refs/heads/<b> as an argv,

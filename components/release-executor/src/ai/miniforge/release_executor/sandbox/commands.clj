@@ -137,13 +137,14 @@
    :removed (count (re-seq #"(?m)^-.*\(deftest " (or diff-text "")))})
 
 (defn ^{:stratum 0} config-read-opts
-  "EXEC-OPTS for a git read of the sandbox's config: without its :env, so
-   it runs without the token, and stopped at the deadline for a config
+  "EXEC-OPTS for a git read of the sandbox's config: without its :env or
+   :git-credentials?, so it runs without the token or the executor's git
+   credentials, and stopped at the deadline for a config
    listing, or at a shorter :timeout-ms the caller sets, since config can
    be a FIFO that holds the read with no end."
   [exec-opts]
   (let [limit (get timeouts-config/timeouts :release-executor/config-list-timeout-ms)]
-    (-> (dissoc exec-opts :env)
+    (-> (dissoc exec-opts :env :git-credentials?)
         (update :timeout-ms #(if (and % (pos? %)) (min % limit) limit)))))
 
 (defn ^{:stratum 0} origin-target-failure
