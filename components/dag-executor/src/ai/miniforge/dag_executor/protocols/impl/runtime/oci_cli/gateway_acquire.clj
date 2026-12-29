@@ -30,7 +30,8 @@
    alone. A launch without the key gets no gateway and no change."
   (:require
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
-   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.acquisition :refer [default-acquisition-timeout-ms]]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.acquisition :refer [attach-outcome!
+                                                                                 default-acquisition-timeout-ms]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.env :refer [normalize-env]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway :as gateway]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-sidecar :as sidecar]
@@ -151,6 +152,17 @@
     (when (or (nil? attempt) (= attempt (:attempt record)))
       (select-keys record [:attempt :sidecar :networks]))))
 
+(defn ^{:stratum 0} late-failure!
+  "Logs `r`, an acquire that failed after its deadline, which no caller
+   holds, when it carries what its gateway's rollback release left
+   (`:gateway-left`): its code and that record, which holds no secret.
+   It runs no release: the rollback already tried twice. nil otherwise."
+  [logger r]
+  (when-let [what (get-in r [:error :data :gateway-left])]
+    (log/warn logger :dag-executor :oci/late-acquire-left
+              {:message (messages/t :oci/late-acquire-left {:attempt (:attempt what)})
+               :data    {:code (get-in r [:error :code]) :gateway-left what}})))
+
 (def ^:private ^{:stratum 0} evidence-keys
   [:evidence/model-gateway :evidence/model-gateway-unavailable])
 
@@ -159,20 +171,55 @@
 (defn- ^{:stratum 1} with-evidence-of
   "`r`, a release's result, with the evidence entry of `first-release`, when
    it holds one, in place of its own: a release after the sidecar is gone
-   finds none."
+   finds none. Complete evidence (`:evidence/model-gateway`) that `r` read
+   is kept: the first release's entry replaces only an unavailable marker
+   or none."
   [r first-release]
   (let [entry (select-keys (get-in first-release [:error :data]) evidence-keys)
+        own   (if (result/ok? r) (:data r) (get-in r [:error :data]))
         swap  #(merge (apply dissoc % evidence-keys) entry)]
     (cond
-      (empty? entry)    r
-      (result/ok? r)    (update r :data swap)
-      :else             (result/map-err r #(update % :data swap)))))
+      (empty? entry)                              r
+      (contains? own :evidence/model-gateway)     r
+      (result/ok? r)                              (update r :data swap)
+      :else                                       (result/map-err r #(update % :data swap)))))
+
+(defn- ^{:stratum 1} with-left
+  "`r`, a release's failure, with what `gateways` still records for this
+   launch (`left`) under :gateway-left, when a record is left. An ok
+   result, or nil, is `r`."
+  [r gateways container-name attempt]
+  (if-let [what (when (and (some? r) (not (result/ok? r))) (left gateways container-name attempt))]
+    (result/map-err r #(assoc-in % [:data :gateway-left] what))
+    r))
+
+(defn- ^{:stratum 1} attaching-left-on-throw
+  "(release!), whose throw is rethrown unchanged, with the failure in hand
+   before it (`before`, nil for none) attached (`attach-outcome!`) and
+   what is left (`left`) under its :gateway-left, so the acquire's failure
+   keeps the first release's evidence and what it left. With no failure
+   before it, a release failure carries what is left; with neither,
+   nothing is attached."
+  [before gateways container-name attempt release!]
+  (try+ (release!)
+        (catch Object _
+          (let [what    (left gateways container-name attempt)
+                failure (or before
+                            (when what
+                              (result/err :egress/gateway-release-failed (messages/t :gateway/release-threw))))]
+            (when failure
+              (attach-outcome! (:throwable &throw-context)
+                               (cond-> failure
+                                 what (result/map-err #(assoc-in % [:data :gateway-left] what))))))
+          (throw+))))
 
 (defn ^{:stratum 1} late-release!
   "Releases `environment-id`, an acquire that finished after its deadline,
    which no caller holds, with `release!` (no arguments). A release that
    fails, or throws, is logged with its code or class and what it left
-   (`left`), which holds no secret. A throw is then
+   (`left`), which holds no secret, and so is an ok release whose capsule
+   was not removed (`:released? false`), with that flag; the result is
+   unchanged. A throw is then
    rethrown, which on the deadline path ends with the body's thread."
   [logger gateways environment-id release!]
   (let [logged! (fn [data]
@@ -185,8 +232,9 @@
                       (catch Object _
                         (logged! {:exception-class (.getName (class (:throwable &throw-context)))})
                         (throw+)))]
-    (when-not (result/ok? r)
-      (logged! {:code (get-in r [:error :code])}))
+    (cond
+      (not (result/ok? r))                    (logged! {:code (get-in r [:error :code])})
+      (false? (get-in r [:data :released?]))  (logged! {:released? false}))
     r))
 
 (defn ^{:stratum 1} start!
@@ -238,17 +286,18 @@
    more, keeping the first one's evidence, and one that fails again
    carries what it left (`left`) under `:gateway-left`, when a record is
    left. A throw is not
-   retried. The caller runs it out of reach of an interrupt."
+   retried: it is rethrown with the first release's failure, when there
+   was one, and what is left attached (`attaching-left-on-throw`). The
+   caller runs it out of reach of an interrupt."
   [descriptor gateways container-name attempt]
-  (let [once (release! descriptor gateways container-name attempt)
+  (let [release-once! #(release! descriptor gateways container-name attempt)
+        once (attaching-left-on-throw nil gateways container-name attempt release-once!)
         r    (if (or (nil? once) (result/ok? once))
                once
-               (if-let [again (release! descriptor gateways container-name attempt)]
+               (if-let [again (attaching-left-on-throw once gateways container-name attempt release-once!)]
                  (with-evidence-of again once)
                  once))]
-    (if-let [what (when-not (or (nil? r) (result/ok? r)) (left gateways container-name attempt))]
-      (result/map-err r #(assoc-in % [:data :gateway-left] what))
-      r)))
+    (with-left r gateways container-name attempt)))
 
 (defn ^{:stratum 2} prepare
   "What the acquisition of capsule `container-name`, launch `attempt`,

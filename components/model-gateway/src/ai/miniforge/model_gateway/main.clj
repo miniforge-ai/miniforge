@@ -29,11 +29,13 @@
    `:drain-ms` for requests in flight, and prints its drained line with the
    request count (§5.8.10). Once its config's `:lifetime-ms` has passed
    since its ready line, it prints its lifetime line and stops in the same
-   way (§5.8.9). A config that lacks a positive `:drain-ms` or
-   `:lifetime-ms` does not start. Every line it prints is an EDN map; none
-   holds the token or the value."
+   way (§5.8.9). A config without a `:drain-ms` from 1 to
+   `limits/max-drain-ms`, or without a positive `:lifetime-ms`, does not
+   start. Every line it prints is an EDN map; none holds the token or the
+   value."
   (:require
    [ai.miniforge.model-gateway.http.server :as server]
+   [ai.miniforge.model-gateway.limits :as limits]
    [ai.miniforge.model-gateway.messages :as messages]
    [ai.miniforge.model-gateway.redact :as redact]
    [cheshire.core :as json]
@@ -53,13 +55,15 @@
 (defn ^{:stratum 0} config-problem
   "Why the gateway cannot start with `config`, or nil: `:drain-ms-invalid`
    unless its `:drain-ms`, which the executor sets from the backend's
-   declaration, is a positive integer, then `:lifetime-ms-invalid` unless
-   its `:lifetime-ms`, which the executor sets from the run's time limit,
-   is one. The gateway has no drain time or lifetime of its own."
+   declaration, is an integer from 1 to `limits/max-drain-ms`, then
+   `:lifetime-ms-invalid` unless its `:lifetime-ms`, which the executor
+   sets from the run's time limit, is a positive integer. The gateway has
+   no drain time or lifetime of its own."
   [config]
-  (cond
-    (not (pos-int? (:drain-ms config)))    :drain-ms-invalid
-    (not (pos-int? (:lifetime-ms config))) :lifetime-ms-invalid))
+  (let [drain (:drain-ms config)]
+    (cond
+      (not (and (pos-int? drain) (<= drain limits/max-drain-ms))) :drain-ms-invalid
+      (not (pos-int? (:lifetime-ms config)))                      :lifetime-ms-invalid)))
 
 (defn ^{:stratum 0} end-lifetime!
   "Ends the gateway once its lifetime has passed (N11-delta-2 §5.8.9):
@@ -146,7 +150,7 @@
                       :else   :no-secret)]
     (if problem
       (do (binding [*out* *err*]
-            (println (messages/system problem {:min redact/min-value-bytes})))
+            (println (messages/system problem {:min redact/min-value-bytes :max limits/max-drain-ms})))
           (System/exit 1))
       (let [tally    (atom {:started 0 :written 0})
             stopping (atom false)

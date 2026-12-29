@@ -297,11 +297,13 @@
                 (attaching-on-throw create-result (if (result/ok? launch-gate) release-attempt! release-start!))))))))
       ;; An acquire that finishes after the deadline, ok, holds a container
       ;; the caller has no id for: release it, logging a release that
-      ;; fails or throws.
-     #(when (result/ok? %)
+      ;; fails or throws. One that failed is logged when its gateway's
+      ;; rollback release left a record (`late-failure!`).
+     #(if (result/ok? %)
         (let [environment-id (get-in % [:data :environment-id])]
           (gateway-acquire/late-release! (:logger this) gateways environment-id
-                                         (fn [] (proto/release-environment! this environment-id)))))))
+                                         (fn [] (proto/release-environment! this environment-id))))
+        (gateway-acquire/late-failure! (:logger this) %))))
 
   (execute! [_this environment-id command opts]
     (try

@@ -69,13 +69,18 @@
    warning when there is no worktree or no changed file has content before
    or after the change: a deleted producer has lost every name. A git
    read that gives no answer, one in a worktree that is not a git
-   repository included, denies (`git-change/failing-closed`)."
+   repository included, denies (`git-change/failing-closed`). The worktree
+   is read on the host by `git -C`, which in a governed run is not the
+   capsule checkout `git-change/checked` probes, so the check probes the
+   worktree itself: one below its repository's top is refused
+   (`git-change/below-top-denial`)."
   [artifact ctx]
   (let [worktree (get ctx :execution/worktree-path)
         files (:code/files artifact)
         ;; After a probe that gives no answer no other read runs; the
         ;; check's result is then replaced by `failing-closed`'s denial.
-        git-ok? (and worktree (some? (repo/git ctx worktree #{0} "rev-parse" "--git-dir")))
+        prefix (when worktree (some-> (repo/git ctx worktree #{0} "rev-parse" "--show-prefix") str/trim-newline))
+        git-ok? (= "" prefix)
         artifact-paths (or (seq (keep :path files)) (:code/file-paths artifact))
         base (when git-ok? (repo/change-base worktree artifact ctx))
         ;; CUMULATIVE: the attempt's artifact plus everything the worktree
@@ -135,6 +140,9 @@
                        :message (stale-message token files survives-in hits)}))
         {warned true denied false} (group-by (comp refs/keyword-token? :token) stale)]
     (cond
+      (seq prefix)
+      (git-change/below-top-denial worktree prefix)
+
       (empty? paths)
       {:passed? true}
 

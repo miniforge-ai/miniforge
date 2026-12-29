@@ -20,6 +20,8 @@
    finding by file and line, and never repeats the value."
   (:require [ai.miniforge.gate.git-fixtures :refer [capsule-ctx head-of temp-git-repo]]
             [ai.miniforge.gate.interface :as gate]
+            [ai.miniforge.gate.no-secrets :as no-secrets]
+            [ai.miniforge.redaction.interface :as redaction]
             [ai.miniforge.schema.interface :as schema]
             [clojure.java.shell :as shell]
             [clojure.string :as str]
@@ -58,6 +60,17 @@
   "A PEM private-key block around BODY."
   [body]
   (str "-----BEGIN RSA PRIVATE KEY-----\n" body "\n-----END RSA PRIVATE KEY-----\n"))
+
+;; Each id starts with 12 digits that pass the Luhn check, the length redaction reads as a card number.
+(deftest ^{:stratum 0} test-a-finding-in-history-names-its-commit-by-a-full-id-redaction-keeps
+  (testing "given a finding in a commit whose 40-character id starts with 12 card-shaped digits, or whose 40- or 64-character id is all digits → the location names the whole id, and redacting it leaves it as written; given only the 12-character form → redaction replaces it"
+    (doseq [id ["123456789015abcdef0123456789abcdef012345"
+                (apply str "123456789015" (repeat 28 "0"))
+                (apply str "123456789015" (repeat 52 "0"))]]
+      (let [text (#'no-secrets/location-text {:file "settings.txt" :line 1 :commit id})]
+        (is (= (str "settings.txt:1 (" id ")") text) id)
+        (is (= text (redaction/redact text)) id)))
+    (is (= (str "settings.txt:1 (" (redaction/marker) ")") (redaction/redact "settings.txt:1 (123456789015)")))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -175,7 +188,7 @@
         (sh! dir "commit" "-qam" "remove")
         (let [result (check {:code/files [] :code/base-refs [base]} {:execution/worktree-path dir})]
           (is (= [{:file "src/app.py" :line 2 :commit leaky}] (-> result :errors first :locations)))
-          (is (str/includes? (-> result :errors first :message) (subs leaky 0 12))))))))
+          (is (str/includes? (-> result :errors first :message) (str "src/app.py:2 (" leaky ")"))))))))
 
 (deftest ^{:stratum 1} test-a-history-read-that-fails-denies-as-unfinished
   (testing "given a blob read that exits 128 while scanning history → the gate denies as unfinished"
