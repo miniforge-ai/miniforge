@@ -101,7 +101,7 @@
       (and (not= "file" scheme) (nil? host))
       [:fix/target-no-host {}]
       (or (nil? repository) (not= repository (target-url/repository (target-url/url-parts url) schemes)))
-      [:fix/target-elsewhere {:host (or host "this machine")}]
+      (if (= "file" scheme) [:fix/target-file-elsewhere {}] [:fix/target-elsewhere {:host host}])
       (or (not= address (target-url/fetch-url listing address))
           (and (= :push direction) (not= address (target-url/push-url listing address))))
       [:fix/target-not-fixed {}])))

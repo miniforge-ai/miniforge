@@ -70,7 +70,7 @@
     (is (= "ssh://git@github.com:22/o/r" (outcome [(entry "url.ssh://git@github.com:22/.insteadof" "https://github.com/")] :fetch)))))
 
 (deftest ^{:stratum 2} test-an-address-of-another-transport-repository-or-port-is-refused
-  (testing "given url rules to http, a remote helper, https or ssh in another case, another host, another repository, port 2222, 8443 or ssh.github.com:443, an authority holding a ?, #, backslash or a character outside printable ASCII, an ssh authority holding a %, or an address with no host → each refused for its reason, the port named"
+  (testing "given url rules to http, a remote helper, https or ssh in another case, another host, another repository, port 2222, 8443 or ssh.github.com:443, an authority holding a ?, #, backslash or a character outside printable ASCII, an ssh authority holding a %, or an address with no host → each refused for its reason, the port and another repository's host named"
     (doseq [[base direction problem] [["http://github.com/" :fetch :fix/target-scheme]
                                       ["mfprobe::https://github.com/" :fetch :fix/target-scheme]
                                       ["HTTPS://github.com/" :push :fix/target-scheme]
@@ -92,10 +92,13 @@
     (is (= :fix/target-no-host (outcome [] "https://:443/o/r" :fetch)))
     (is (str/includes? (get-in (sut/check rules/rules [(entry "url.ssh://git@github.com:2222/.insteadof" "https://github.com/")] url :fetch)
                                [:error :message])
-                       "port 2222"))))
+                       "port 2222"))
+    (is (str/includes? (get-in (sut/check rules/rules [(entry "url.git@evil.example:.pushinsteadof" "https://github.com/")] url :push)
+                               [:error :message])
+                       "another repository, on evil.example"))))
 
 (deftest ^{:stratum 2} test-a-file-address-is-allowed-only-on-the-operators-protocol-file-allow
-  (testing "given a file URL → refused; with protocol.file.allow always in local config → refused; in global config → allowed, but not for FILE://, a file URL with an authority, a path holding a % or the helper form file::; overridden by never in system or global config after it → refused"
+  (testing "given a file URL → refused; with protocol.file.allow always in local config → refused; in global config → allowed, but not for FILE://, nor, with the file message, for a file URL with an authority, a path holding a % or the helper form file::; overridden by never in system or global config after it → refused"
     (let [file-url "file:///srv/r"
           allow #(entry "protocol.file.allow" %1 %2)]
       (is (= :fix/target-scheme (outcome [] file-url :push)))
@@ -103,7 +106,10 @@
       (is (= :fix/target-scheme (outcome [(allow "always" "local")] file-url :push)))
       (is (= file-url (outcome [(allow "always" "global")] file-url :push)))
       (doseq [other ["file://localhost/srv/r" "file:///srv/r%72" "file::/srv/r"]]
-        (is (= :fix/target-elsewhere (outcome [(allow "always" "global")] other :push)) other))
+        (is (= :fix/target-file-elsewhere (outcome [(allow "always" "global")] other :push)) other))
+      (let [text (get-in (sut/check rules/rules [(allow "always" "global")] "file://localhost/srv/r" :push) [:error :message])]
+        (is (str/includes? text "a file address of another repository, or one the fix loop does not compare"))
+        (is (not (str/includes? text "this machine"))))
       (is (= file-url (outcome [(allow "user" "system") (allow "always" "local")] file-url :push)))
       (is (= :fix/target-scheme (outcome [(allow "always" "global") (allow "never" "global")] file-url :push))))))
 
