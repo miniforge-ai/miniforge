@@ -59,10 +59,24 @@
 
 (def ^{:stratum 0} regular-file-cat
   "A POSIX sh script printing $1 only when it is a regular file, following
-   links; anything else exits 3 unopened, and a read that fails exits as
-   cat does. A FIFO blocks its reader until a writer comes, and a device
-   such as /dev/zero never ends."
-  "test -f \"$1\" || exit 3; exec cat -- \"$1\"")
+   links. Anything else exits unopened: 3 when $1 is shown not to be one,
+   4 when it cannot be. It is shown when its stat succeeds and finds
+   something else (a directory, a FIFO, a device, or a link to one), or
+   when it is not there: no link, and the nearest ancestor that is there
+   is a directory the reader can search, or is not a directory. A link
+   whose target does not resolve (dangling, a loop, or under a directory
+   the reader cannot search, which `test` cannot tell apart) exits 4, as
+   does a path whose nearest ancestor is such a link or a directory the
+   reader cannot search. `test` cannot see why a stat failed, so a name a
+   searchable directory refuses for another reason, such as an I/O error,
+   reads as not there. A read that fails exits as cat does. A FIFO blocks
+   its reader until a writer comes, and a device such as /dev/zero never
+   ends."
+  (str "f=$1; [ -f \"$f\" ] && exec cat -- \"$f\"; "
+       "[ -e \"$f\" ] && exit 3; [ -L \"$f\" ] && exit 4; "
+       "d=$f; while :; do case $d in */*) d=${d%/*}; d=${d:-/} ;; *) d=. ;; esac; "
+       "[ -e \"$d\" ] || [ -L \"$d\" ] || [ \"$d\" = . ] || [ \"$d\" = / ] && break; done; "
+       "[ -d \"$d\" ] && [ -x \"$d\" ] && exit 3; [ -e \"$d\" ] && [ ! -d \"$d\" ] && exit 3; exit 4"))
 
 (def ^{:stratum 0} answer-exits
   "The exits of a read run by `answer-argv` that are answers: 0, and 3
@@ -362,8 +376,10 @@
 
 (defn ^{:stratum 1} file-text
   "PATH's content in CTX's checkout, or nil when PATH is not a regular file
-   (following links) or cannot be read. Not a regular file is an answer;
-   a read that fails is noted as `run` notes one (`watch/noted`)."
+   (following links) or cannot be read. Shown not to be one
+   (`regular-file-cat`'s exit 3) is an answer; a path that cannot be shown
+   either way and a read that fails are noted as `run` notes one
+   (`watch/noted`)."
   [ctx path]
   (let [r (watch/noted ctx (runner/attempt ctx ["sh" "-c" regular-file-cat "sh" path]
                                            (:gate/git-timeout-ms timeouts-config/timeouts))

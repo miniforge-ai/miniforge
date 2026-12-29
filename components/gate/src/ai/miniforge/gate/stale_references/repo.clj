@@ -51,7 +51,8 @@
    the process directory as `git` resolves it (an absolute `path` too is
    read under the worktree), or nil when it is not a regular file
    (following links) or cannot be read: a FIFO or a device is never
-   opened."
+   opened. A path that cannot be shown to be a regular file or not, and a
+   read that fails, are noted (`git-change/file-text`)."
   [ctx worktree path]
   (git-change/file-text (git-change/watch-only ctx) (str worktree "/" path)))
 

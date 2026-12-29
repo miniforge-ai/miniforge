@@ -57,7 +57,7 @@
 
   ;; Stale-references gate — changed files carried no readable content
   :stale-references/no-content
-  "Changed files carried no readable after-content — stale-references check skipped"
+  "Changed files carried no readable content before or after the change — stale-references check skipped"
 
   ;; Lint gate — a declared linter exited non-zero; its output is the repair instruction
   :lint/failed
