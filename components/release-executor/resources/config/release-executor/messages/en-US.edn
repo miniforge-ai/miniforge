@@ -28,6 +28,7 @@
   :scope/target-repository-differs "the release is for {target}, but origin is {origin}, the only repository gh runs against, so no PR is opened"
   :scope/token-unusable "The release's GitHub token is not a non-blank string with no NUL, CR or LF, so nothing is pushed and no PR is opened"
   :scope/origin-moved "origin is now {origin}, not {prepared}, the repository the release was prepared for, so nothing is pushed and no PR is opened"
+  :scope/origin-moved-unnamed "origin no longer names {prepared}, the repository the release was prepared for, or any repository gh can run against, so nothing is pushed and no PR is opened"
   :scope/target-repository-sandbox "the release is for {target}, which only a host release checks against origin, so no PR is opened"
 
   ;; pr creation

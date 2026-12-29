@@ -247,6 +247,15 @@
       (is (= :pr-repository-differs (get-in result [:errors 0 :type])))
       (is (re-find #"github.com/me/r.*github.com/up/r" (get-in result [:errors 0 :message])))
       (is (empty? calls))))
+  (testing "given origin now at a local path, which names no repository → the publication fails saying origin no
+            longer names github.com/up/r, with no empty name in its text, and gh never runs"
+    (let [[result calls] (host-publish "/srv/r.git" [["origin" "/srv/r.git"]]
+                                       :prepared-keys {:pr-repository "github.com/up/r"})
+          message        (get-in result [:errors 0 :message])]
+      (is (= :pr-repository-differs (get-in result [:errors 0 :type])))
+      (is (re-find #"^origin no longer names github.com/up/r, " message) message)
+      (is (not (re-find #"origin is now ," message)) message)
+      (is (empty? calls))))
   (testing "given it naming origin's repository in another case → the PR opens in origin's"
     (let [[result calls] (host-publish origin [["origin" origin]] :prepared-keys {:pr-repository "GitHub.com/ME/r"})]
       (is (:success? result))

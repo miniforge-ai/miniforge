@@ -518,8 +518,8 @@
 
    A STATE that already holds a :pr-repository, as a publication's does
    when its prepared map carries one, fails when origin no longer names
-   that repository, ignoring case: nothing is pushed and gh does not run.
-   A prepared map without one is published as before.
+   that repository, ignoring case, or names none: nothing is pushed and
+   gh does not run. A prepared map without one is published as before.
 
    STATE also gets :pr-repository, origin's `<host>/<owner>/<repo>`
    (`push-auth/url-repository`), the one repository every host-mode gh
@@ -574,7 +574,9 @@
         (fail state :origin-percent-encoded (msg/t :scope/origin-percent-encoded))
 
         (and prepared (not (.equalsIgnoreCase ^String (str prepared) (str repository))))
-        (fail state :pr-repository-differs (msg/t :scope/origin-moved {:prepared prepared :origin (or repository "")}))
+        (fail state :pr-repository-differs (if repository
+                                             (msg/t :scope/origin-moved {:prepared prepared :origin repository})
+                                             (msg/t :scope/origin-moved-unnamed {:prepared prepared})))
 
         (and (:host-mode? state) (:create-pr? state) (nil? repository))
         (fail state :pr-repository-unknown (msg/t :scope/origin-repository-unknown))
