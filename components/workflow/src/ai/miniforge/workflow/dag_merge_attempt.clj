@@ -119,13 +119,15 @@
    git runs. Then, before the first git step reads a parent, the merge
    step's config check runs once (`merge-git/config-refusal`), so a
    refused config gives the refusal's anomaly, not that of the read it
-   stopped."
+   stopped. Past the run's deadline (`merge-git/*deadline-ms*`) the check
+   does not start, and the first read gives its deadline failure."
   [host-repo registry deps task-id strategy]
   (let [resolved (dag/resolve-multi-parent-base
                   (or registry (dag/create-branch-registry))
                   deps)
         invalid  (first (remove #(anomaly/valid-ref-name? (:branch %)) (:merge/parents resolved)))
-        refused  (when (and (seq (:merge/parents resolved)) (not invalid))
+        refused  (when (and (seq (:merge/parents resolved)) (not invalid)
+                            (not (merge-git/deadline-passed merge-git/*deadline-ms*)))
                    (anomaly/config-refusal-anomaly task-id (merge-git/config-refusal host-repo ["merge"])))]
     (cond
       (not (seq (:merge/parents resolved)))
