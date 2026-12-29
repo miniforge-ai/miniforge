@@ -182,10 +182,11 @@
                (is (refused? in-time))
                (is ended? "git has exited within 2 s of the write returning"))
              (finally
-               ;; A git with no deadline, or one left running, still waits on the FIFO: free it, so it exits by itself.
-               (release-fifo! (file "stuck" ".git" "fifo") write @gits)
-               ;; If the FIFO tries run out, interrupt the write, so git-lines kills its git.
-               (future-cancel write)))))))
+               (try
+                 ;; A git with no deadline, or one left running, still waits on the FIFO: free it, so it exits by itself.
+                 (release-fifo! (file "stuck" ".git" "fifo") write @gits)
+                 ;; If the FIFO tries run out, interrupt the write, so git-lines kills its git.
+                 (finally (future-cancel write)))))))))
   (testing "given a .git that is a link to nothing → every write is refused"
     (.mkdirs (file "dangling"))
     (Files/createSymbolicLink (.toPath (file "dangling" ".git")) (.toPath (io/file "metadata")) (no-attributes))

@@ -56,8 +56,9 @@ read, and a dangling link out of the worktree.
       to come in that time. The deadline is 300 ms, and the write runs one git command.
    2. The `finally` runs `release-fifo!`, which frees the FIFO the config includes, so a write still waiting on
       git ends, and a late write fails the assertions instead of leaving its git waiting.
-   3. The `finally` then cancels the future. If `release-fifo!`'s tries run out with the write still waiting, that
-      interrupts it, and `git-lines` kills its git on the way out.
+   3. The `finally` then cancels the future, in a nested `finally`, so the cancel runs even when `release-fifo!`
+      throws. If `release-fifo!`'s tries run out with the write still waiting, that interrupts it, and `git-lines`
+      kills its git on the way out.
    4. The test redefines `git-dirs/start-git` to call the original and keep each process it returns. A new
       assertion requires at least one, so the check below cannot pass with no git in the list. Only the write's
       own git is kept, so no other child process can stand in for it.
