@@ -30,9 +30,13 @@
    [ai.miniforge.workflow.messages :as messages]
    [babashka.fs :as fs]
    [clojure.java.shell :as shell]
-   [clojure.test :refer [deftest is testing]]))
+   [clojure.test :refer [deftest is testing use-fixtures]]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0 :dynamic true} *repo*
+  "The fresh repository `git-by` runs git in, not the checkout's own."
+  nil)
 
 (def ^{:stratum 0 :private true} multi-parent-task
   {:task/id :c :task/deps [:a :b]})
@@ -87,15 +91,6 @@
   "A run's deadline, as its context carries it."
   1234)
 
-(defn- ^{:stratum 0} git-by
-  "`merge-git/run-git` ARGS in this directory under DEADLINE-MS, with the
-   milliseconds it took."
-  [deadline-ms & args]
-  (let [started (System/currentTimeMillis)
-        result  (binding [merge-git/*deadline-ms* deadline-ms]
-                  (apply merge-git/run-git "." args))]
-    [result (- (System/currentTimeMillis) started)]))
-
 (defn- ^{:stratum 0} git!
   "Git ARGS in DIR for the test's setup, with a test identity and no
    signing. Returns its stdout; a failure fails the setup."
@@ -114,6 +109,22 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} git-by
+  "`merge-git/run-git` ARGS in `*repo*` under DEADLINE-MS, and its milliseconds."
+  [deadline-ms & args]
+  (let [started (System/currentTimeMillis)
+        result  (binding [merge-git/*deadline-ms* deadline-ms]
+                  (apply merge-git/run-git (str *repo*) args))]
+    [result (- (System/currentTimeMillis) started)]))
+
+(defn- ^{:stratum 1} repo-fixture
+  "Run F with `*repo*` bound to a fresh repository."
+  [f]
+  (fs/with-temp-dir [repo {:prefix "merge-git-deadline-"}]
+    (git! repo "init" "-q")
+    (git! repo "config" "commit.gpgsign" "false")
+    (binding [*repo* repo] (f))))
+
 (defn- ^{:stratum 1} deadline-seen-by-the-merge
   "The `merge-git/*deadline-ms*` a multi-parent task's merge runs under,
    for a parent run CONTEXT."
@@ -123,7 +134,25 @@
       (dag-sub-workflow/task-sub-opts context multi-parent-task))
     @seen))
 
-(deftest ^{:stratum 1} test-merge-git-ends-at-the-deadline
+(deftest ^{:stratum 1} test-a-merge-cleanup-past-the-deadline-removes-the-worktree-and-its-registration
+  (testing "given a merge worktree and a run deadline already passed → cleanup
+            removes its directory and git's record of it"
+    (let [repo     (fs/create-temp-dir {:prefix "merge-cleanup-"})
+          worktree (str (fs/path repo "merge-worktree"))]
+      (try
+        (git! repo "init" "-q")
+        (git! repo "commit" "-q" "--allow-empty" "-m" "base")
+        (git! repo "worktree" "add" "-q" "--detach" worktree "HEAD")
+        (is (= 1 (count (registered-worktrees repo))))
+        (binding [merge-git/*deadline-ms* (dec (System/currentTimeMillis))]
+          (dag-merge-attempt/cleanup-worktree! (str repo) worktree))
+        (is (not (fs/exists? worktree)))
+        (is (empty? (registered-worktrees repo)))
+        (finally (fs/delete-tree repo))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-merge-git-ends-at-the-deadline
   (let [now (System/currentTimeMillis)]
     (testing "given a deadline ahead → git runs as before"
       (let [[{:keys [exit out]}] (git-by (+ now ahead-ms) "--version")]
@@ -147,7 +176,7 @@
         (is (= (messages/t :dag.merge/git-deadline-passed) err))
         (is (< took stopped-within-ms) "stopped at the deadline, not after the sleep")))))
 
-(deftest ^{:stratum 1} test-merge-git-that-ignores-sigterm-is-killed-by-the-deadline
+(deftest ^{:stratum 2} test-merge-git-that-ignores-sigterm-is-killed-by-the-deadline
   (doseq [left-ms [full-grace-left-ms short-left-ms]]
     (testing (str "given a git step whose processes ignore SIGTERM, " left-ms " ms before its
                    deadline → it is killed by the deadline")
@@ -159,7 +188,7 @@
         (is (= (messages/t :dag.merge/git-deadline-passed) err))
         (is (<= ended (+ deadline scheduling-slack-ms)) "the grace comes out of the time left")))))
 
-(deftest ^{:stratum 1} test-merge-git-gets-sigterm-and-time-to-clean-up-before-the-deadline
+(deftest ^{:stratum 2} test-merge-git-gets-sigterm-and-time-to-clean-up-before-the-deadline
   (testing "given a git step that cleans up on SIGTERM → its cleanup runs, and it ends by the deadline"
     (let [dir      (fs/create-temp-dir {:prefix "merge-git-term-"})
           marker   (fs/path dir "cleaned")
@@ -175,29 +204,13 @@
           (is (<= ended (+ deadline scheduling-slack-ms))))
         (finally (fs/delete-tree dir))))))
 
-(deftest ^{:stratum 1} test-a-merge-cleanup-past-the-deadline-removes-the-worktree-and-its-registration
-  (testing "given a merge worktree and a run deadline already passed → cleanup
-            removes its directory and git's record of it"
-    (let [repo     (fs/create-temp-dir {:prefix "merge-cleanup-"})
-          worktree (str (fs/path repo "merge-worktree"))]
-      (try
-        (git! repo "init" "-q")
-        (git! repo "commit" "-q" "--allow-empty" "-m" "base")
-        (git! repo "worktree" "add" "-q" "--detach" worktree "HEAD")
-        (is (= 1 (count (registered-worktrees repo))))
-        (binding [merge-git/*deadline-ms* (dec (System/currentTimeMillis))]
-          (dag-merge-attempt/cleanup-worktree! (str repo) worktree))
-        (is (not (fs/exists? worktree)))
-        (is (empty? (registered-worktrees repo)))
-        (finally (fs/delete-tree repo))))))
-
-;------------------------------------------------------------------------------ Layer 2
-
 (deftest ^{:stratum 2} test-the-merge-runs-under-the-runs-deadline
   (testing "given a run with a deadline → the merge runs under it, and given none → under none"
     (is (= run-deadline-ms
            (deadline-seen-by-the-merge {:execution/time-limit {:time-limit-ms 1 :deadline-ms run-deadline-ms}})))
     (is (nil? (deadline-seen-by-the-merge {})))))
+
+(use-fixtures :once repo-fixture)
 
 (comment
   (clojure.test/run-tests 'ai.miniforge.workflow.dag-merge-deadline-integration-test))
