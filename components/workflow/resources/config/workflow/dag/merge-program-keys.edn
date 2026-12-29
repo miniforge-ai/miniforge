@@ -24,7 +24,12 @@
 ;; (`dag-merge-git/config-refusal`), so an entry the registry gains is
 ;; refused until it is listed here. Each entry says why no merge step runs
 ;; the program.
-{:merge/exempt-program-keys
+{;; Registry entries no exempt key outweighs: git-lfs before 3.8.1 finds
+ ;; a custom transfer agent's path anywhere in a key, `alias.` and
+ ;; `pager.` keys included. Each must be one of the registry's entries.
+ :merge/unexempt-program-keys
+ [".*[lL][fF][sS].{1,4}[cC][uU].{1,2}[tT][oO][mM][tT][rR][aA][nN].{1,2}[fF][eE][rR].{1,4}[^.]+.{1,4}[pP][aA][tT][hH].*"]
+ :merge/exempt-program-keys
  [;; hooks-disabled-git-args sets both on the command line, which wins.
   "core\\.(hookspath|fsmonitor)"
   ;; Git starts a pager only when its output is a terminal; the merge

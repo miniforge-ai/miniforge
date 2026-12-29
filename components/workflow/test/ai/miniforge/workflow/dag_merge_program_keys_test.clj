@@ -34,7 +34,8 @@
    "lfs.customtransfer.x.path" "merge.x.driver" "diff.external" "diff.x.command" "diff.x.textconv"
    "gpg.program" "gpg.ssh.program" "gpg.ssh.defaultkeycommand" "core.sshcommand" "core.askpass"
    "core.gitproxy" "core.alternaterefscommand" "credential.helper" "credential.https://h.helper"
-   "remote.origin.uploadpack" "remote.origin.receivepack" "remote.origin.vcs"])
+   "remote.origin.uploadpack" "remote.origin.receivepack" "remote.origin.vcs"
+   "alias.lfs.customtransfer.x.path" "pager.lfs.customtransfer.x.path"])
 
 (def ^{:stratum 0} ^:private exempt
   "One key for each registry entry the merge leaves."
@@ -44,15 +45,25 @@
    "web.browser" "help.browser" "instaweb.browser" "instaweb.httpd" "guitool.x.cmd" "imap.tunnel"
    "sendemail.smtpserver" "sendemail.x.tocmd"])
 
-(deftest ^{:stratum 0} test-the-exempt-file-fits-its-schema
-  (testing "given a missing key, an empty list or a blank entry → it throws"
-    (doseq [bad [{} {:merge/exempt-program-keys []} {:merge/exempt-program-keys [""]}
-                 {:merge/exempt-program-keys ["a"] :extra 1}]]
-      (is (thrown? Exception (program-keys/exempt-key-patterns bad)))))
-  (testing "given an entry Java cannot compile → it throws"
-    (is (thrown? Exception (program-keys/whole-key-pattern ["("])))))
+(def ^{:stratum 0} ^:private good-config
+  "A merge-program-keys.edn that fits, against the registry [\"b\"]."
+  {:merge/exempt-program-keys ["a"] :merge/unexempt-program-keys ["b"]})
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-the-exempt-file-fits-its-schema
+  (testing "given a missing key, an empty list, a blank entry, an unexempt
+            entry outside the registry or another key → it throws"
+    (doseq [bad [{} (dissoc good-config :merge/unexempt-program-keys)
+                 (assoc good-config :merge/exempt-program-keys [])
+                 (assoc good-config :merge/exempt-program-keys [""])
+                 (assoc good-config :merge/unexempt-program-keys ["c"])
+                 (assoc good-config :extra 1)]]
+      (is (thrown? Exception (program-keys/key-patterns bad ["b"])))))
+  (testing "given a file that fits → it is kept"
+    (is (= good-config (program-keys/key-patterns good-config ["b"]))))
+  (testing "given an entry Java cannot compile → it throws"
+    (is (thrown? Exception (program-keys/whole-key-pattern ["("])))))
 
 (deftest ^{:stratum 1} test-the-merge-refuses-registry-programs-it-does-not-exempt
   (doseq [k refused]
@@ -68,7 +79,7 @@
   (doseq [entry dag/command-config-key-patterns]
     (testing (str "given registry entry " entry " → a sample key, refused or exempt, matches it")
       (is (some #(re-matches (re-pattern (str "(?s)" entry)) %) (concat refused exempt)))))
-  (doseq [entry (program-keys/exempt-key-patterns (config/load-config-resource program-keys/config-path))]
+  (doseq [entry (:merge/exempt-program-keys (config/load-config-resource program-keys/config-path))]
     (testing (str "given exempt entry " entry " → it matches a sample key the registry matches")
       (is (some #(and (re-matches (re-pattern (str "(?s)" entry)) %)
                       (re-matches program-keys/registry-pattern %))
