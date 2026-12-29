@@ -38,7 +38,7 @@ of those five started late on the shared clock.
 | `components/agent/src/ai/miniforge/agent/reviewer/llm_response.clj` | `recover-review-enumeration` is deleted; nothing calls it now. The validator functions stay. |
 | `components/agent/src/ai/miniforge/agent/reviewer/combine.clj` | Comment on a refused split no longer says the retry runs outside a session. |
 | `components/agent/resources/prompts/reviewer.edn` | Monitor comment says the retry builds its own monitor. |
-| `components/agent/test/ai/miniforge/agent/reviewer_test.clj` | New test: the retry opens its own read-only session, gets the reviewer's disallowed tools and a monitor that is not the review's, with the full time budget. |
+| `components/agent/test/ai/miniforge/agent/reviewer_test.clj` | New test: the retry opens its own read-only session, gets the reviewer's disallowed tools and a monitor that is not the review's, with the full time budget. A second new test gives each session its own §7.7.2 answer record: the review's and the retry's answers join in order, and a torn retry log is kept when the retry gives no usable review. |
 | `components/agent/test/ai/miniforge/agent/reviewer/llm_response_test.clj` | The three `recover-review-enumeration` tests become pure tests of `only-well-formed`. |
 | `components/agent/test/ai/miniforge/agent/usage_unavailable_marker_test.clj` | The split-retry spend test calls the new arity. |
 
@@ -51,8 +51,11 @@ of those five started late on the shared clock.
 
 ## Testing Plan
 
-- `reviewer-test`, `llm-response-test`, `usage-unavailable-marker-test` and `prompts-test` pass.
+- `reviewer-test`, `llm-response-test`, `usage-unavailable-marker-test` and both `prompts-test` namespaces pass:
+  102 tests, 513 assertions, 0 failures.
 - The new reviewer test fails on main: there, the retry opens no session and shares the review's monitor.
+- With the retry's answer record left out of `merge-retry-record`, the answer test fails one assertion in each case.
+  The retry's answer is missing, and the torn log reads `:recorded`.
 - clj-kondo reports no errors or warnings on the changed files. cljfmt and stratum-lint are clean.
 - The pre-commit hook passed for the commit.
 

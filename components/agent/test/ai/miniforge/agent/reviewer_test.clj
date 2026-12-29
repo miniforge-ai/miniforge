@@ -257,6 +257,15 @@
     (swap! sessions inc)
     {:llm-result (body-fn {})}))
 
+(defn- ^{:stratum 0} answering-readonly-session
+  "A stand-in for `with-readonly-session`: each session it opens returns
+   the next map of `channels`, its §7.7.2 answer keys, with the body's
+   result as `:llm-result`."
+  [channels]
+  (let [remaining (atom channels)]
+    (fn [_context body-fn]
+      (assoc (ffirst (swap-vals! remaining rest)) :llm-result (body-fn {})))))
+
 (deftest ^{:stratum 0} test-reviewer-rejects-degraded-implement-handoff
   (testing "default reviewer rejects curated artifacts marked as degraded handoffs"
     (let [reviewer (reviewer/create-reviewer {:llm-backend nil})
@@ -400,6 +409,19 @@
     (fn [_client _prompt opts]
       (swap! calls conj opts)
       (mock-llm-response (ffirst (swap-vals! remaining rest))))))
+
+(defn- ^{:stratum 1} invoke-reviewer-with-session-answers
+  "The result of a gate-less reviewer on `sample-artifact` whose LLM calls
+   go to `chat` and whose read-only sessions record `channels` in order,
+   one per session."
+  [chat channels]
+  (with-redefs [model/resolve-llm-client-for-role (fn [_role client] client)
+                artifact-session/with-readonly-session (answering-readonly-session channels)
+                llm/chat chat
+                llm/success? :success?
+                llm/get-content :content]
+    (core/invoke (reviewer/create-reviewer {:llm-backend ::mock-backend :gates []})
+                 {} sample-artifact)))
 
 (defn- ^{:stratum 1} approval-listing-a-blocker
   "The LLM's reply giving `decision` beside one :blocking issue on `file`."
@@ -1099,6 +1121,29 @@
           (is (>= (:max-total-ms @(:progress-monitor retry-opts)) min-total-budget-ms)
               "the retry gets the reviewer's whole time budget")
           (is (= :approved (get-in result [:output :review/decision]))))))))
+
+(deftest ^{:stratum 2} test-enumeration-retry-answers-join-the-review-answers
+  (let [review-answer {:peg-id "p" :answer "no" :timestamp "t1"}
+        retry-answer  {:peg-id "p" :answer "yes" :timestamp "t2"}
+        rejection     (pr-str {:review/decision :rejected :review/summary "no" :review/issues []})
+        approval      (pr-str {:review/decision :approved :review/summary "ok" :review/issues []})
+        review-record {:codex-answers [review-answer] :codex-answer-log :recorded}]
+    (testing "given a review and its retry that each record an answer → both
+              answers, the review's first"
+      (let [retry-record {:codex-answers [retry-answer] :codex-answer-log :recorded}
+            chat         (scripted-chat (atom []) [rejection approval])
+            result       (invoke-reviewer-with-session-answers chat [review-record retry-record])]
+        (is (= [review-answer retry-answer] (:codex-answers result)))
+        (is (= :recorded (:codex-answer-log result)))))
+    (testing "given an unreadable review whose retry lists no blocker and tears
+              its answer log → the torn log is kept"
+      (let [retry-record {:codex-answers nil :codex-answer-log :unreadable}
+            chat         (scripted-chat (atom []) ["not valid edn" rejection])
+            result       (invoke-reviewer-with-session-answers chat [review-record retry-record])]
+        (is (= :error (:status result)) "the retry lists no blocker, so there is no review")
+        (is (= [review-answer] (:codex-answers result)))
+        (is (= :unreadable (:codex-answer-log result))
+            "the retry's lost answers must not read as a complete record")))))
 
 (deftest ^{:stratum 2} test-reviewer-judges-dag-task-writes-outside-planned-files
   (testing "given a DAG task that writes a file its plan did not name → a blocking
