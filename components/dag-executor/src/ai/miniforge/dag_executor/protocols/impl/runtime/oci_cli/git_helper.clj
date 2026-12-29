@@ -128,7 +128,11 @@
 
 (defn ^{:stratum 0} prepare-image!
   "The helper's image, SETTINGS' :image-key, built when missing and never
-   pulled (`image/ensure-image!`), and its digest resolved, within
+   pulled (`image/ensure-image!`), and its digest resolved. The same
+   inspect must find the label its Dockerfile sets,
+   `ai.miniforge.sidecar` naming the image key, or the image is refused
+   (:git-helper/image-unmarked), since a local tag can name an image that
+   was not built from that Dockerfile. All of this runs within
    :prepare-timeout-ms (`acquisition/with-acquisition-timeout`): past it
    the step running is interrupted, which stops its runtime command, and
    the result is a :timeout failure naming the image. An image a build
@@ -144,10 +148,16 @@
                       #(result/and-then
                         (image/ensure-image! descriptor image-key)
                         (fn [_]
-                          (if-let [digest (:digest (image/resolve-image! descriptor image-ref))]
-                            (result/ok {:digest digest})
-                            (result/err :git-helper/image-not-local
-                                        (messages/t :oci/git-helper-image-not-local {:image image-ref})))))
+                          (let [{:keys [digest sidecar]} (image/resolve-image! descriptor image-ref)]
+                            (cond
+                              (nil? digest)
+                              (result/err :git-helper/image-not-local
+                                          (messages/t :oci/git-helper-image-not-local {:image image-ref}))
+                              (not= (name image-key) sidecar)
+                              (result/err :git-helper/image-unmarked
+                                          (messages/t :oci/git-helper-image-unmarked
+                                                      {:image image-ref :label (name image-key)}))
+                              :else (result/ok {:digest digest})))))
                       (constantly nil))
                     (catch InterruptedException _ (cleanup/propagate! (:throwable &throw-context))))]
     (if (= :timeout (get-in r [:error :code]))

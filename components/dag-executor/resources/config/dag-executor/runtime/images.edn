@@ -19,7 +19,9 @@
 ;;   :description Human-readable summary of what the image contains.
 ;;   :sidecar?    true for an image that runs next to a capsule and never
 ;;                holds a task: it is built and never pulled, but is not
-;;                one `task-runner-images` offers.
+;;                one `task-runner-images` offers. Its Dockerfile sets the
+;;                label ai.miniforge.sidecar to the entry's key, which the
+;;                sidecar's launch requires of the local image.
 ;;
 ;; The :default entry is used when an executor config omits :image.
 {:default {:image       "docker.io/library/alpine@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e"

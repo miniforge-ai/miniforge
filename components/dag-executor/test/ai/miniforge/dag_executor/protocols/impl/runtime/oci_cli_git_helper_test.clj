@@ -147,7 +147,7 @@
         step! (fn [step arg] (swap! calls conj [step arg]))]
     (with-redefs [oci-img/ensure-image!          (fn [_ k & _] (step! :ensure k) (result/ok {}))
                   network/runtime-facts          (fn [_] qualified-facts)
-                  oci-img/resolve-image!         (fn [_ image] (step! :digest image) {:digest digest})
+                  oci-img/resolve-image!         (fn [_ image] (step! :digest image) {:digest digest :sidecar "git-helper"})
                   network/create-network!        (fn [_ net _ _] (step! :network net) (result/ok {:network net}))
                   oci-run/run-runtime-timed      (fn [_ _ & argv] (step! :run (vec argv)) {:exit run-exit :err "boom"})
                   oci-ctr/exec-in-container      (fn [_ id cmd _ _] (step! :exec [id cmd]) (version-result version 0))
@@ -303,6 +303,20 @@
           (is (str/includes? (str (get-in r [:error :message])) (images/image :git-helper)))
           (is (true? (deref stopped 5000 false)))
           (is (= [] @calls)))))))
+
+(deftest ^{:stratum 1} test-a-helper-image-without-its-dockerfiles-label-is-refused
+  (testing "given a local helper image with no ai.miniforge.sidecar label, or another value → refused as unmarked,
+            naming the image, and no network or container is made"
+    (doseq [label [nil "task-gateway"]]
+      (let [calls (atom [])]
+        (with-redefs [network/runtime-facts   (fn [_] qualified-facts)
+                      oci-img/ensure-image!   (fn [& _] (result/ok {}))
+                      oci-img/resolve-image!  (fn [& _] {:digest digest :sidecar label})
+                      network/create-network! (fn [& _] (swap! calls conj :network) (result/ok {}))]
+          (let [r (git-helper/launch! descriptor "c1" "a1" (deadline-in 90000) nil)]
+            (is (= :git-helper/image-unmarked (get-in r [:error :code])) (pr-str label))
+            (is (str/includes? (get-in r [:error :message]) (images/image :git-helper)) (pr-str label))
+            (is (= [] @calls) (pr-str label))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
