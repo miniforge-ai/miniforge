@@ -148,10 +148,12 @@
 
 (defn- ^{:stratum 1} handle-batch!
   "Classify a poll's new comments, save the watermarks past them, then
-   handle those that ask for something. A handler pushes commits and posts
-   replies, so none runs before the save: comments whose position is not on
-   disk would be handled again after a restart. When the save fails, the
-   comments stay new and the next poll reads them again."
+   handle those that ask for something, in turn. A handler pushes commits
+   and posts replies, so none runs before the save: comments whose
+   position is not on disk would be handled again after a restart. When
+   the save fails, the comments stay new and the next poll reads them
+   again. Once a handler pushed commit c, the next ones get `pr-info`
+   with c as :pr/sha. Any other result leaves the record as it is."
   [monitor {:pr/keys [number] :as pr-info} {:keys [new-comments watermarks]}]
   (let [{:keys [self-author generate-fn trusted-authors]} (:config @monitor)
         classified (classify-comments new-comments generate-fn self-author trusted-authors)
@@ -159,7 +161,13 @@
     (if (anomaly/anomaly? saved)
       (poll-error-result (dag/err :watermarks-unsaved (:anomaly/message saved) {:pr-number number}))
       (let [_       (emit-classification-events! monitor number classified)
-            results (mapv #(handle-comment monitor pr-info %) (actionable-comments classified))]
+            results (first
+                     (reduce (fn [[done pr] actionable]
+                               (let [{:keys [success? commit-sha] :as result} (handle-comment monitor pr actionable)]
+                                 [(conj done result)
+                                  (cond-> pr (and success? commit-sha) (assoc :pr/sha commit-sha))]))
+                             [[] pr-info]
+                             (actionable-comments classified)))]
         (state/emit! monitor
                      (mevents/cycle-completed number
                                               {:new-comments (count new-comments)

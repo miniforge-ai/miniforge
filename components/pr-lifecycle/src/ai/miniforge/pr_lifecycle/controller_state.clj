@@ -69,6 +69,14 @@
           :timestamp (java.util.Date.)})
   nil)
 
+(defn ^{:stratum 0} record-head!
+  "Record `sha`, a commit this controller pushed to the PR's branch, as
+   the PR's head; nil records nothing."
+  [controller sha]
+  (when sha
+    (swap! controller assoc-in [:pr :pr/head-sha] sha))
+  nil)
+
 (defn ^{:stratum 0} fix-completion-data
   "Create history payload for a completed fix attempt."
   [fix-result]

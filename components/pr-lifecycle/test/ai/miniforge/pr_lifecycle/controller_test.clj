@@ -628,6 +628,32 @@
        (swap! ctrl merge overrides))
      ctrl)))
 
+(deftest ^{:stratum 1} test-the-controller-keeps-the-head-it-pushed-on-record
+  (doseq [[given step expected]
+          [["a CI fix that pushed c1" #(controller/handle-ci-failure! % "logs") "c1"]
+           ["a review fix that pushed c1" #(controller/handle-review-feedback! % [{:body "Fix"}]) "c1"]
+           ["a rebase that pushed r1" controller/attempt-merge! "r1"]
+           ["a CI fix that failed" #(controller/handle-ci-failure! % "logs") "abc"]
+           ["a rebase that failed" controller/attempt-merge! "abc"]]]
+    (testing (str "given " given " → the next fix is given a record with " expected " as its head")
+      (let [heads   (atom [])
+            results (atom (if (re-find #"failed" given) [(fix-failure :fix-gates-failed)] []))
+            fixed   (fn [_task pr & _]
+                      (swap! heads conj (:pr/head-sha pr))
+                      (let [[r] @results] (swap! results (comp vec rest)) (or r (fix-success {:commit-sha "c1"}))))
+            ctrl    (controller/create-controller "dag" "run" "task" test-task
+                                                  :worktree-path "/tmp" :max-fix-iterations 5)]
+        (swap! ctrl assoc :status :monitoring-review :pr (pr-info))
+        (with-redefs [fix/fix-ci-failure fixed
+                      fix/fix-review-feedback fixed
+                      merge/attempt-merge (constantly (if (re-find #"failed" given)
+                                                        (dag/err :rebase-failed "no")
+                                                        (dag/ok {:merged? false :rebased? true :new-sha "r1"})))]
+          (step ctrl)
+          (is (= expected (get-in @ctrl [:pr :pr/head-sha])) "the record after the first step")
+          (controller/handle-ci-failure! ctrl "logs"))
+        (is (= expected (peek @heads)) "the record the next fix is given")))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 ;; fail-controller!
@@ -735,7 +761,8 @@
           (is (not (dag/err? result)))
           (is (= 42 (:pr/id result)))
           (is (= "feat/x" (:pr/branch result)))
-          (is (= "abc123" (:pr/head-sha result))))))))
+          (is (= "abc123" (:pr/head-sha result)))
+          (is (true? (:pr/opened-by-miniforge? result))))))))
 
 (deftest ^{:stratum 2} push-and-create-pr-push-failure
   (testing "Returns DAG error when push fails"

@@ -212,6 +212,7 @@
                            :dag/id (:dag/id @controller)
                            :run/id (:run/id @controller)})]
           (add-history! controller :ci-fix-completed (state/fix-completion-data fix-result))
+          (state/record-head! controller (when (schema/succeeded? fix-result) (:commit-sha fix-result)))
           fix-result)))))
 
 (defn ^{:stratum 0} handle-review-feedback!
@@ -245,6 +246,7 @@
                            :run/id (:run/id @controller)
                            :auto-resolve-comments auto-resolve-comments})]
           (add-history! controller :review-fix-completed (state/fix-completion-data fix-result))
+          (state/record-head! controller (when (schema/succeeded? fix-result) (:commit-sha fix-result)))
           fix-result)))))
 
 ;; Merge
@@ -277,6 +279,8 @@
                                  :event-bus event-bus
                                  :logger logger}
                           resolve-fn (assoc :resolve-fn resolve-fn)))]
+      (state/record-head! controller (when (and (dag/ok? merge-result) (:rebased? (:data merge-result)))
+                                       (:new-sha (:data merge-result))))
       (if (and (dag/ok? merge-result) (:merged? (:data merge-result)))
         (do
           (update-status! controller :merged)
@@ -347,7 +351,9 @@
            :pr/url      (:pr-url pr-result)
            :pr/branch   branch-name
            :pr/base-sha nil
-           :pr/head-sha (:commit-sha commit-result)})))))
+           :pr/head-sha (:commit-sha commit-result)
+           ;; This controller opened the PR, from branch-name.
+           :pr/opened-by-miniforge? true})))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
