@@ -224,6 +224,10 @@ release and drain (#3348, #3376). Nothing in the acquire path called them. This 
        before the guarded one ran.
     3. `oci-cli/gateway-acquire`'s `prepare` checks in §5.8.9 step 1's order, after the executor's records (Change
        1 item 1). The executor-records refusal and the `:none` refusal name the backend by `backend-label`.
+21. `oci-cli/gateway`'s `sidecar-run-args`: the sidecar starts with the runtime's `:default-mounts-mask`, as the task
+    capsule does (#3625); for Podman, an empty read-only tmpfs at `/run/secrets`. `oci-cli/gateway-gate`'s
+    `check-sidecar` requires it after the secret tmpfs. N11-delta-2 §5.8.4 item 7 and its gate's rule 3,
+    N11D2.EG.47, test obligation 46 and Annex A say so.
 
 ### Known limits
 
@@ -311,7 +315,7 @@ release and drain (#3348, #3376). Nothing in the acquire path called them. This 
    For the review of 174b7f452a: a staging throw and a gate throw, each with a directory delete that throws, carry
    that delete's throw marked as a cleanup's. A gateway image build Error whose directory delete throws, and a
    build that succeeds whose directory delete throws an Error, each carry that delete's throw marked as a cleanup's.
-5. On this head, the 77 dag-executor and model-gateway test namespaces pass: 958 tests, 6533 assertions. The
+5. On this head, the 77 dag-executor and model-gateway test namespaces pass: 961 tests, 6583 assertions. The
    project tests that drive an OCI acquire against a fake runtime (`environment_deadline_integration_test`,
    `oci_output_integration_test`), `dir_trust_id_integration_test`, #3642's `acquisition_interrupt_integration_test`
    and main's `capsule_time_limit_test`, which ran on this machine's Podman with the minimal task image already in
@@ -379,6 +383,11 @@ release and drain (#3348, #3376). Nothing in the acquire path called them. This 
       left.
 
    It has not been rerun on this head.
+7. The sidecar's mounts mask (Change 21): `gateway_test` requires Podman's run args to carry the registry's
+   `/run/secrets` tmpfs and Docker's to carry none. `gateway_gate_test` refuses Podman's argv without it or with
+   it writable, and Docker's with it added. A mutant that drops it from `sidecar-run-args`, and one where the gate
+   ignores it, are caught. A Podman 5.8.2 container from the gateway image, started with the sidecar's mount flags,
+   showed `/run/secrets` as an empty `ro` tmpfs and the secret tmpfs writable by the sidecar's user.
 
 ## Deployment Plan
 
@@ -394,7 +403,7 @@ backend under the `:none` profile is refused with `:egress/gateway-needs-network
 
 MINIFORGE_PR_BUDGET_OVERRIDE: the lines past 595 fix confirmed review findings in this PR and its gateway paths.
 
-The PR is at 1971 reportable lines. It was at 595 before Copilot's review of 4fd7381ce1, whose threads found faults
+The PR is at 2028 reportable lines. It was at 595 before Copilot's review of 4fd7381ce1, whose threads found faults
 in this PR's own acquire and release:
 
 1. The rollback removed the sidecar by its label (5068349562).
@@ -482,6 +491,8 @@ It was at 1880 before the fixes for Copilot's review of e322187af9, which found 
 
 It was at 1930 before the fixes for Copilot's review of b0f392e379, which found three more in this PR's code
 (5090304008, 5090304125 and 5090304209). Change 20 fixes them, and Testing Plan 2 and 5 cover them.
+
+It was at 1971 before Change 21, which gives the sidecar the runtime's mounts mask that #3625 gave the task capsule.
 
 ## Related Issues/PRs
 
