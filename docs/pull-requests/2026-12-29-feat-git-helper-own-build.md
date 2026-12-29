@@ -34,8 +34,10 @@ name. The helper now uses the same path.
    2. `built-ids` is keyed by `[image-key runtime-kind executable
       context-sha256]`, so each image's id is kept apart.
    3. `still-building` names the image of the key it was given.
-   4. New `not-in-store?`: true for the failure `ensure-image!` gives when the
-      runtime's store does not hold the built id.
+   4. That failure, when the runtime's store does not hold the built id, keeps
+      its code, message and `:reason`, and its data gains `:reason-code`
+      `not-in-store-code`. New `not-in-store?` reads that keyword, not the
+      message text.
    5. The namespace docstring says it now covers two images and that its name
       stays.
 2. `oci-cli.git-helper/prepare-image!`:

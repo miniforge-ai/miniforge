@@ -110,13 +110,19 @@
   (let [params {:image (images/image image-key) :ms wait-ms}]
     (result/err :egress/gateway-image-building (messages/t :gateway/image-building params) params)))
 
-(defn ^{:stratum 0} not-in-store?
-  "True when `r`, an `ensure-image!` failure, is the one for a build whose
-   id the store the runtime reaches now does not hold."
-  [r]
-  (= (messages/t :gateway/image-not-in-store) (get-in r [:error :data :reason])))
+(def ^{:stratum 0} not-in-store-code
+  "The `:reason-code` in the data of the failure `ensure-image!` gives for a
+   build whose id the store the runtime reaches now does not hold."
+  ::image-not-in-store)
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} not-in-store?
+  "True when `r`, an `ensure-image!` failure, is the one for a build whose
+   id the store the runtime reaches now does not hold, by its
+   `:reason-code`, not its message."
+  [r]
+  (= not-in-store-code (get-in r [:error :data :reason-code])))
 
 (defn ^{:stratum 1} present?
   "True when the store the runtime reaches now holds image `id`. A kept id
@@ -246,4 +252,5 @@
            (present? descriptor (get-in r [:data :image]))
            (assoc-in r [:data :built?] true)
 
-           :else (failed (messages/t :gateway/image-not-in-store))))))))
+           :else (assoc-in (failed (messages/t :gateway/image-not-in-store))
+                           [:error :data :reason-code] not-in-store-code)))))))

@@ -22,6 +22,7 @@
   (:require
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
    [ai.miniforge.dag-executor.protocols.impl.runtime.images :as images]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway :as gateway]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-image :as gateway-image]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process :as process]
@@ -290,8 +291,16 @@
       (let [joined (future (ensure! podman))]
         (deref second-claimed 5000 nil)
         (deliver gate true)
-        (testing "given a build that ran in store a, joined from store b → refused, since b lacks its id"
-          (is (= :egress/gateway-image-failed (get-in (deref joined 5000 nil) [:error :code]))))
+        (testing "given a build that ran in store a, joined from store b → refused, since b lacks its id, with the
+                  same code, message and :reason as before, and :reason-code naming it apart from its text"
+          (let [r      (deref joined 5000 nil)
+                reason (messages/t :gateway/image-not-in-store)]
+            (is (= :egress/gateway-image-failed (get-in r [:error :code])))
+            (is (= (messages/t :gateway/image-failed {:reason reason}) (get-in r [:error :message])))
+            (is (= {:reason reason :reason-code gateway-image/not-in-store-code} (get-in r [:error :data])))
+            (is (gateway-image/not-in-store? r))
+            (is (not (gateway-image/not-in-store? (assoc-in r [:error :data :reason-code] nil)))
+                "the text alone does not make it one")))
         (testing "given the next acquisition in store b → it builds there and gets the id"
           (is (= {:image id :built? true} (:data (ensure! podman))))
           (is (= 2 @builds-run)))))))
