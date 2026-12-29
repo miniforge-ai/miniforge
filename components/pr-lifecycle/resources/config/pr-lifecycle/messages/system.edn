@@ -274,6 +274,8 @@
   "the repository is a partial clone, and git fetches its missing objects from a remote the config names"
   :fix/target-http-variable
   "the http setting is not on the fix loop's allowlist of http settings (config/pr-lifecycle/fix-target.edn)"
+  :fix/target-no-ssh
+  "the address uses ssh, and no ssh program was found on git's exec path or PATH that the worktree and its git dirs cannot replace"
 
   ;; checked-push — a commit refused, or not pushed
   :checked-push/unexpected-parents
