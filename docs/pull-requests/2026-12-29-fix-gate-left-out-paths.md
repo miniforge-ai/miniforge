@@ -65,10 +65,11 @@ pass unchecked. The gates now say which files these are and how to give each a s
    as its own; a symbolic link taken as a regular file; each of the four refusals dropped; a refusal naming paths no
    entry covers; a hard-linked file also named as left out; an unknown letter taken as in place; a U+FFFD path handed
    to the script.
-6. Under babashka, at the merge of main 67efd83b76, the gate's 62 component and project test namespaces: 557 tests,
-   2648 assertions, 10 failures and 1 error. The failures are the rows whose file name is not UTF-8, as on the JVM.
-   The error is `test-a-capsule-read-passes-on-an-interrupt-or-error-an-exec-carries`, which errs under babashka on
-   main too and which this PR does not change.
+6. Under babashka, at the merge of main 67efd83b76, the gate's 62 component and project test namespaces: 557 tests, 2648
+   assertions, 10 failures and 1 error. The failures are the ten rows whose file name is not UTF-8, as on the JVM: macOS
+   refuses such a name, so they cannot run on macOS, and they run in CI on Linux. The error is
+   `test-a-capsule-read-passes-on-an-interrupt-or-error-an-exec-carries`, which errs under babashka on main too and
+   which this PR does not change.
 7. On the JVM, `*warn-on-reflection*` on and no warning in the changed namespaces. `path-check-test`, `format-test`
    and `git-failed-read-test`: 28 tests and 143 assertions on the first pass, 0 errors, and 10 failures, all in the
    rows whose file name is not UTF-8, which macOS refuses to create; 6 of them fail on main too. The new component
