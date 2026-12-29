@@ -1,0 +1,18 @@
+# Commits that `git blame` skips, crediting each line to the commit before.
+# GitHub's blame view reads this file. Locally, pass it on the command line:
+#
+#   git blame --ignore-revs-file .git-blame-ignore-revs <path>
+#
+# Setting `blame.ignoreRevsFile` in git config instead makes `git blame` fail
+# on any branch that does not have this file yet.
+#
+# Blame skips a listed commit's every line, not only its layout changes, so
+# list a commit only when it is almost all reformatting.
+
+# style: format Clojure with cljfmt in pre-commit and CI (#3591)
+# It changes 1,356 existing files in whitespace only. The squash also adds the
+# cljfmt tooling: its lines in files that existed before it (tasks/fmt.clj,
+# tasks/staged.clj, bb.edn, .github/workflows/ci.yml, the bb-task message
+# catalog, CONTRIBUTING.md, docs/development-guidelines.md and agents.md) are
+# credited to older commits. Run plain `git blame` to see them.
+7d81a24c6444da9c1de933e28911527b0a241dc4
