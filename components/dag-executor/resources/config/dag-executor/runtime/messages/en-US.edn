@@ -162,6 +162,8 @@
   "The file system of {dir} gives no POSIX owner and mode, so the model gateway's program directory could not be checked and the governed launch stopped before any program file was written."
   :gateway/run-failed
   "Could not start the model gateway sidecar {sidecar}, so the governed launch stopped: {err}"
+  :gateway/run-no-id
+  "The model gateway sidecar {sidecar} was started, but the runtime printed no full container id for it, so the governed launch stopped."
   :gateway/delivery-failed
   "Could not deliver the credential to the model gateway sidecar {sidecar}, so the governed launch stopped: {err}"
   :gateway/not-ready

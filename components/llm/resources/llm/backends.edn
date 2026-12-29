@@ -103,6 +103,10 @@
            ;; How long a stopped gateway waits for the requests in flight
            ;; (§5.8.10).
            :drain-ms           5000
+           ;; The longest the gateway image build may run (§5.8.1). One
+           ;; image serves every backend, so a build already running keeps
+           ;; the ceiling it started with.
+           :build-timeout-ms   900000
            ;; Anthropic's own streaming error form. The leading blank
            ;; lines end an event the cut left open.
            :stream-interrupted {:event "error"
