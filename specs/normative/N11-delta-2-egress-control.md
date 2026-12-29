@@ -806,7 +806,9 @@ A `Basic` envelope is never built, because the gateway sends the value in its ow
    sidecar the runtime reports stopped fails the start, ready line or not. The delivery and each read of the
    sidecar's stdout and state name it by the full container id its `run` printed, not by its name. A `run` that
    prints no full id fails the start.
-4. Create the capsule on its network, with §5.8.3's env and the ownership label.
+4. Gate the capsule's launch again, with the time left before the run's deadline then, so its keep-alive ends by
+   that deadline whatever step 3 took. A deadline passed by then creates nothing, and steps 2 and 3 are undone as
+   for a failed start. Create the capsule from that plan on its network, with §5.8.3's env and the ownership label.
 5. Bootstrap the workspace (N11 §4.2).
 
 The ownership id is the acquisition's attempt UUID, which the executor already sets on the capsule as label
@@ -1745,14 +1747,17 @@ PR. Paths are under `components/dag-executor/src/ai/miniforge/dag_executor/` unl
   yet, gets a gateway (§5.8.9). `prepare` (`oci_cli/gateway_acquire.clj`) runs before the task image build and the
   session mount: it refuses, a value that is not a backend's keyword included, named by its type only, and an
   agent backend other than the gateway's (`launch/agent-backend`, which `build-launch-plan` reads too), or gives
-  the env-config the gate checks, with a new token. The sidecar starts before the capsule, and the capsule, by the
-  id its create returned, joins the networks its own launch's record names before bootstrap (`attach!`,
-  `connect!`). A failure after the start, or a release, removes the capsule, then the sidecar, whether the capsule's
-  removal succeeds, fails or throws. A failed acquire then deletes its session directory once the capsule is gone,
-  and keeps a failed sidecar release under `[:error :data :model-gateway]`; a release whose sidecar release fails
-  keeps the capsule's own release under `:capsule`. A start whose own removal fails keeps the record it left, a
-  thrown start's from anywhere in the throw's suppressed tree (`throwables/suppressed-tree`), under the capsule's
-  name, unless another record holds that name, so a release can try again. A start that fails,
+  the env-config the gate checks, with a new token. The sidecar starts before the capsule. The gate runs again
+  after the start, and the capsule launches from that plan, with the time left then, or not at all once the
+  deadline has passed. The capsule, by the id its create returned, joins the networks its own launch's record names
+  before bootstrap (`attach!`, `connect!`). A failure after the start, or a release, removes the capsule, then the
+  sidecar, whether the capsule's removal succeeds, fails or throws. A failed acquire then deletes its session
+  directory once the capsule is gone, even when the gateway's release throws, and keeps a failed sidecar release
+  under `[:error :data :model-gateway]`; a release whose sidecar release fails keeps the capsule's own release under
+  `:capsule`, and one whose sidecar release throws carries the capsule's release on the throw. A start whose own
+  removal fails or throws keeps the record it left, a thrown start's from anywhere in the throw's suppressed tree
+  (`throwables/suppressed-tree`, which visits each throwable once), under the capsule's name, unless another record
+  holds that name, so a release can try again. A start that fails,
   returned or thrown, lists no capsule: it releases its own gateway once, a kept record included, and deletes its
   session directory. A throw in an acquire or its rollback keeps the gateway's release and any failure it
   replaced under the `:acquire-failed` error's `:outcomes` (`oci_cli/acquisition.clj`). `oci_cli/gateway.clj`
