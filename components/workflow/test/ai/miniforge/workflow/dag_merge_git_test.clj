@@ -27,6 +27,8 @@
    [ai.miniforge.release-executor.interface :as release]
    [ai.miniforge.subprocess.interface :as subprocess]
    [ai.miniforge.workflow.dag-merge-anomaly :as anomaly]
+   [ai.miniforge.workflow.dag-merge-attempt :as attempt]
+   [ai.miniforge.workflow.dag-merge-exec :as exec]
    [ai.miniforge.workflow.dag-merge-git :as merge-git]
    [ai.miniforge.workflow.messages :as messages]
    [clojure.java.shell :as shell]
@@ -152,6 +154,22 @@
                               "t" (:result (run-git-with {:success? false :error "x"} ["commit" "-m" "m"])))))))
   (testing "given a git failure that is no refusal → nil"
     (is (nil? (anomaly/config-refusal-anomaly "t" {:exit 1 :out "" :err "fatal"})))))
+
+(deftest ^{:stratum 2} test-a-refused-merge-or-ref-write-is-no-conflict-or-ref-failure
+  (testing "given a refused git merge → the config anomaly, with no look for conflicts"
+    (let [refused                  (:result (run-git-with hooks-found ["merge" "abc"]))
+          {:keys [result started]} (with-config-check
+                                     hooks-found
+                                     #(exec/merge-failure-anomaly "/repo" "t" :git-merge [] "k" refused))]
+      (is (= :config-hooks (:merge/reason result)))
+      (is (nil? started))))
+  (testing "given a refused update-ref → the config anomaly, not ref-write-failed"
+    (let [{:keys [result started]} (with-config-check
+                                     hooks-found
+                                     #(attempt/write-ref-and-build-success "/repo" "t" "refs/miniforge/dag-base/x"
+                                                                           "abc" "k" :git-merge [] [] {}))]
+      (is (= :config-hooks (:merge/reason result)))
+      (is (nil? started)))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

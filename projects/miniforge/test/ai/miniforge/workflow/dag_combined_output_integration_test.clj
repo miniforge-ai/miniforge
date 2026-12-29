@@ -28,7 +28,7 @@
    [ai.miniforge.workflow.dag-combined-output :as combined]
    [ai.miniforge.workflow.dag-one-task :as one-task]
    [ai.miniforge.workflow.execution-dag :as execution-dag]
-   [ai.miniforge.workflow.merge-parent-fixtures :refer [run-git! commit-file!]]
+   [ai.miniforge.workflow.merge-parent-fixtures :refer [run-git! commit-file! define-hook!]]
    [ai.miniforge.workflow.phase-test-support :as phase-test-support]
    [babashka.fs :as fs]
    [clojure.string :as str]
@@ -301,6 +301,22 @@
              (response/last-anomaly (:execution/response-chain result))))
       (is (= 7 (get-in result [:execution/metrics :tokens])))
       (is (some #{{:artifact/id :task-artifact}} (:execution/artifacts result))))))
+
+(deftest ^{:stratum 2} test-apply-dag-success-fails-when-the-config-defines-a-hook
+  (testing "given two leaves and a hook the repository's config defines → the run fails with dag-combined-output-failed, the checkout gets none of the work, and the hook does not run"
+    (task-branch! "task-b" "main" {"src/b.txt" "b\n"})
+    (task-branch! "task-c" "main" {"src/c.txt" "c\n"})
+    (let [marker (str (fs/file *repo* ".git" "hook-ran"))
+          _      (define-hook! *repo* marker)
+          output (combined/combine! (run-context {:b "task-b" :c "task-c"})
+                                    {:b {:task/id :b} :c {:task/id :c}} #{:b :c})
+          result (succeed-dag {:combined-output output})
+          error  (first (filter #(= :dag-combined-output-failed (:type %))
+                                (:execution/errors result)))]
+      (is (= :failed (:execution/status result)))
+      (is (= :config-hooks (get-in error [:anomaly :merge/reason])))
+      (is (= [nil nil] [(repo-file "src/b.txt") (repo-file "src/c.txt")]))
+      (is (not (fs/exists? marker))))))
 
 (deftest ^{:stratum 2} apply-dag-success-warns-when-the-output-is-unavailable-test
   (testing "a run whose checkout lacks a resumed task's work cannot complete clean"

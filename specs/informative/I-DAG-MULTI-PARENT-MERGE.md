@@ -182,6 +182,20 @@ git merge --no-edit \
 - `--no-gpg-sign` defeats `commit.gpgsign=true` in user config.
 - `--no-verify` skips merge / pre-commit hooks (the orchestrator
   runs its own verify gates downstream).
+- A hook the repository's config defines (`hook.<name>.command`,
+  git 2.54 and later) runs whatever `core.hooksPath` says, and
+  `--no-verify` skips only some of its events, not
+  prepare-commit-msg, post-merge, post-commit or
+  reference-transaction. So before each step that can run one
+  (`worktree add`, `merge`, the resolution `commit`, `update-ref`)
+  the orchestrator lists that config, in the directory the step runs
+  in. While its local or worktree scope sets a hook key, or git cannot
+  list it, the step does not run and the merge fails with
+  `:anomalies/dag-multi-parent-merge-failed` and
+  `:merge/reason :config-hooks`.
+- Every merge git command passes `-c maintenance.auto=false
+  -c gc.auto=0`, so none starts auto maintenance on the host
+  repository.
 - `--no-ff` forces a real merge commit even when fast-forward is
   possible — without this, a single-effective-parent merge would
   produce no merge commit and the registry would have nothing to
@@ -908,6 +922,7 @@ multi-task workflows.
   | Unrelated histories                                                   | `:anomalies/dag-multi-parent-unrelated-histories`; no `--allow-unrelated-histories` invoked. |
   | GPG signing configured in user config                                 | `--no-gpg-sign` prevents signing; merge succeeds with unsigned commit.     |
   | Pre-commit hook configured to fail                                    | `--no-verify` skips the hook; merge succeeds (orchestrator runs verify downstream). |
+  | Repository config defines a hook (`hook.<name>.command`)              | `:merge/reason :config-hooks` naming the keys; no step that can run a hook runs. |
   | Existing namespaced ref with same input-key                           | Idempotently reuses the existing merge commit instead of creating a new one. |
   | Existing namespaced ref with same task-id but different parent SHAs   | Different `:merge/input-key` ⇒ different ref ⇒ no collision.               |
   | Octopus refuses on conflict                                           | Triggers resolution sub-workflow with conflict info, NOT a hard failure to a human. |

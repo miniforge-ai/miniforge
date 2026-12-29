@@ -30,12 +30,25 @@
     (.mkdirs (.getParentFile f))
     (spit f content)))
 
+(def ^{:stratum 0} hook-events
+  "Every event a merge step can run a hook on."
+  ["post-checkout" "pre-merge-commit" "prepare-commit-msg" "commit-msg"
+   "post-merge" "pre-commit" "post-commit" "reference-transaction"])
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} commit-file! [cwd path content message]
   (write-file! cwd path content)
   (run-git! cwd "add" path)
   (run-git! cwd "commit" "-m" message))
+
+(defn ^{:stratum 1} define-hook!
+  "Define in CWD's repository config a hook (git 2.54 and later) that
+   creates MARKER on each of `hook-events`."
+  [cwd marker]
+  (run-git! cwd "config" "hook.mark.command" (str "touch '" marker "'"))
+  (doseq [event hook-events]
+    (run-git! cwd "config" "--add" "hook.mark.event" event)))
 
 (comment
   :git-fixture-primitives)
