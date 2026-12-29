@@ -806,8 +806,9 @@ A `Basic` envelope is never built, because the gateway sends the value in its ow
    sidecar the runtime reports stopped fails the start, ready line or not. The delivery and each read of the
    sidecar's stdout and state name it by the full container id its `run` printed, not by its name. A `run` that
    prints no full id fails the start.
-4. Gate the capsule's launch again, with the time left before the run's deadline then, so its keep-alive ends by
-   that deadline whatever step 3 took. A deadline passed by then creates nothing, and steps 2 and 3 are undone as
+4. Gate the capsule's launch again, with the time left before the run's deadline then, so its keep-alive does not
+   include the time step 3 took. The keep-alive counts from the capsule's own start, in whole seconds rounded up
+   (`launch/keep-alive-command`). A deadline passed by then creates nothing, and steps 2 and 3 are undone as
    for a failed start. Create the capsule from that plan on its network, with §5.8.3's env and the ownership label.
 5. Bootstrap the workspace (N11 §4.2).
 

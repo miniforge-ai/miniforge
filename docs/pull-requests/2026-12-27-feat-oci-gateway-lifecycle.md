@@ -77,7 +77,8 @@ release and drain (#3348, #3376). Nothing in the acquire path called them. This 
    once the capsule is gone. The directory stays while the capsule's removal has not succeeded: it is mounted into
    the capsule, and its claim keeps the name from another acquire. After the gateway's start the gate runs again,
    with the time left before the run's deadline then, and the capsule launches from that plan, so its keep-alive
-   ends by the deadline whatever the start took. A deadline passed by then launches nothing, and the start's
+   does not include the time the start took. The keep-alive counts from the capsule's own start, in whole seconds
+   rounded up (`launch/keep-alive-command`). A deadline passed by then launches nothing, and the start's
    rollback releases the gateway. The record takes that gate's warnings. A start that fails, returned or thrown,
    created no capsule,
    so its rollback lists none: it releases this attempt's gateway once, a record the start left included, and deletes
