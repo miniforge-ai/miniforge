@@ -215,7 +215,14 @@
     (let [earlier          (run require-complete checked-stages one-rejected (sink (atom []) {}))
           gone             (rejected-at "Page 1" earlier)
           [finished given] (go-on gone require-complete checked-stages [{:id "a"}] {})]
-      (is (= [:failed []] [(:pipeline-run/status finished) given])))))
+      (is (= [:failed []] [(:pipeline-run/status finished) given]))))
+  (testing "its record is read again where some may be left out → the sink gets the others only, and it stays rejected"
+    (let [gone     (rejected-at "Page 1" (run require-complete checked-stages one-rejected (sink (atom []) {})))
+          seen     (atom nil)
+          read     [{:id "a"} {:id "b"}]
+          finished (:pipeline-run (result-after gone allow-partial checked-stages read (->ReadingSink seen)))]
+      (is (= [[{:id "a"}] {"Check" [{:id "a"}]}] @seen))
+      (is (= [:partial :rejected] [(:pipeline-run/status finished) (get (column :record/verdict finished) "b")])))))
 
 (deftest ^{:stratum 1} test-a-rejection-holds-while-its-check-does-not-see-the-record
   (testing "a transform drops the record before its check reads it again → its rejection holds, and nothing is sent"
@@ -264,7 +271,14 @@
         (is (str/includes? (:error result) "Archive"))
         (is (= [:failed {"a" {"Archive" :failed}}]
                ((juxt :pipeline-run/status (partial column :record/deliveries)) (:pipeline-run result))))
-        (is (= :completed (:pipeline-run/status (first (go-on earlier declared stages [{:id "a"}] {})))))))))
+        (is (= :completed (:pipeline-run/status (first (go-on earlier declared stages [{:id "a"}] {}))))))))
+  (testing "a rule kept b from it, and the source is empty now → a run that must be complete fails and names it"
+    (let [spawns  {:stage/quality-pack quality-pack :stage/spawn-fn :one-child :child/name "Archive"}
+          stages  [(stage "Ingest" :ingest {} []) (stage "Check" :validate spawns ["Ingest"])]
+          earlier (run allow-partial stages one-rejected (sink (atom []) {}))]
+      (is (= {"a" {"Archive" :delivered} "b" {}} (column :record/deliveries earlier)))
+      (is (str/includes? (:error (result-after earlier require-complete stages [] (sink (atom []) {}))) "Archive"))
+      (is (= :partial (:pipeline-run/status (first (go-on earlier allow-partial stages [] {}))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

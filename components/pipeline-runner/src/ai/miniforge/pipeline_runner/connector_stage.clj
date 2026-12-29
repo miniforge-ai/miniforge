@@ -34,8 +34,7 @@
 
 (def ^{:stratum 0} default-config
   "Default execution configuration. Override via stage :config map."
-  {:connector/page-size  1000
-   :publish/default-mode :append})
+  {:connector/page-size 1000})
 
 (defn- ^{:stratum 0} close-handle!
   "Best-effort connector cleanup; close failures must not mask stage outcomes."
@@ -105,6 +104,20 @@
    :cursor              cursor
    :cursor/updated-at   (Instant/now)})
 
+(defn- ^{:stratum 0} publish-due!
+  "Hand the sink behind `handle` the records of `input-records` named by
+   `due`, and return the stage's outcome with the deliveries in `kept`."
+  [{:stage/keys [name config]} connector handle context {:publish/keys [due kept]} input-records]
+  (let [record-id (:pipeline/record-id context)
+        only-due  (if (seq kept) (partial recovery/due-records record-id due) identity)
+        records   (only-due input-records)
+        ids       (record-ids record-id records)
+        mode      (publication/sink-mode config)
+        datasets  (some-> (:publish/datasets context) (update-vals only-due))
+        opts      {:publish/mode mode :publish/datasets datasets :publish/record-ids ids}]
+    (delivery/publish-outcome name (:pipeline/publication context) ids kept
+                              #(conn/publish connector handle name records opts))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} extract-auth
@@ -128,20 +141,6 @@
     (cond
       refused                    (stage-result id name :failed refused)
       (and earlier (empty? due)) (kept-result stage-def context kept))))
-
-(defn- ^{:stratum 1} publish-due!
-  "Hand the sink behind `handle` the records of `input-records` named by
-   `due`, and return the stage's outcome with the deliveries in `kept`."
-  [{:stage/keys [name config]} connector handle context {:publish/keys [due kept]} input-records]
-  (let [record-id (:pipeline/record-id context)
-        only-due  (if (seq kept) (partial recovery/due-records record-id due) identity)
-        records   (only-due input-records)
-        ids       (record-ids record-id records)
-        mode      (get config :publish-mode (:publish/default-mode default-config))
-        datasets  (some-> (:publish/datasets context) (update-vals only-due))
-        opts      {:publish/mode mode :publish/datasets datasets :publish/record-ids ids}]
-    (delivery/publish-outcome name (:pipeline/publication context) ids kept
-                              #(conn/publish connector handle name records opts))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

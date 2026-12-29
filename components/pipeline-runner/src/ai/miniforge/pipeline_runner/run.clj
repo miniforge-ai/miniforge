@@ -61,11 +61,12 @@
 (defn- ^{:stratum 0} failure
   "Why the run failed, or nil. The stage that stopped it, `stopped`, comes
    first. A run that no stage stopped still fails when it leaves open what
-   a publish stage of the run it recovers did not deliver, or, under
-   :require-complete, a record no stage of that run finished with."
-  [policy outcomes stopped failed?]
+   a publish stage of the run it recovers did not deliver or, under
+   :require-complete, a record no stage of that run finished with, or one
+   that a rejection kept from a publish stage of that run that `stages` lack."
+  [policy stages outcomes stopped failed?]
   (let [stage       {:name (:stage/name stopped)}
-        left-open   (seq (publication/left-open policy outcomes))
+        left-open   (seq (into (publication/left-open policy outcomes) (recovery/kept-from policy stages outcomes)))
         unprocessed (publication/unprocessed policy outcomes)]
     (cond
       (= :cancelled (:status stopped)) (msg/t :run/stage-cancelled stage)
@@ -142,7 +143,7 @@
         records      (:pipeline-run/record-outcomes outcomes)
         stopped      (first (remove #(= :completed (:status %)) stage-runs))
         cancelled?   (= :cancelled (:status stopped))
-        error        (failure policy records stopped failed?)
+        error        (failure policy (:stages dag-result) records stopped failed?)
         status       (cond
                        cancelled? :cancelled
                        error      :failed

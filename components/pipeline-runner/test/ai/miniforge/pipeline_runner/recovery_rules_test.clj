@@ -79,8 +79,11 @@
   (testing "the stage's mode is :overwrite, or its sink always writes its whole output → it rewrites"
     (is (true? (recovery/rewrites? nil {:stage/config {:publish-mode :overwrite}})))
     (is (true? (recovery/rewrites? whole-output-sink publish))))
-  (testing "another sink, and no :overwrite → it does not"
-    (is (false? (recovery/rewrites? (reify conn/SinkConnector) publish)))))
+  (testing "its mode is written as nil, or is one of the sink's own → it rewrites: only :append is known to add"
+    (is (= [true true] (map #(recovery/rewrites? nil {:stage/config {:publish-mode %}}) [nil :upsert]))))
+  (testing "another sink, and no mode or :append → it does not"
+    (is (false? (recovery/rewrites? (reify conn/SinkConnector) publish)))
+    (is (false? (recovery/rewrites? nil {:stage/config {:publish-mode :append}})))))
 
 (deftest ^{:stratum 2} test-only-open-deliveries-are-due
   (let [kept-a     {:record/id "a" :record/delivery :delivered}
@@ -141,6 +144,30 @@
       (is (nil? (held (:check stage-map) both judged)))
       (is (nil? (recovery/rejections-not-lifted (dissoc context :pipeline-run/recovers) stage-map publish {} []))))))
 
+(deftest ^{:stratum 2} test-a-stage-that-is-gone-is-left-open-beside-a-rejection
+  (let [check   {:stage/id :check :stage/name "Check" :stage/family :validate :stage/dependencies [:ingest]}
+        spawner (assoc check :stage/config {:stage/spawn-fn :archive})
+        side    {:stage/id :side :stage/name "Side" :stage/family :validate :stage/dependencies [:ingest]}
+        ingest  {:stage/id :ingest :stage/name "Archive" :stage/family :ingest :stage/dependencies []}
+        child   {:stage/id :child :stage/name "Child" :stage/family :transform :stage/dependencies [:check]
+                 :stage/config {:stage/spawn-fn :deeper}}
+        static  [ingest spawner side publish]
+        kept    (fn [policy stages & rejections]
+                  (recovery/kept-from policy stages (cons (outcome "a" {"Archive" :delivered "Publish" :delivered})
+                                                          rejections)))]
+    (testing "Check rejected b and spawns; Archive, which it spawned before, is not in this run → Archive is left open"
+      (is (= #{"Archive"} (kept :require-complete static (rejected "b" "Check")))))
+    (testing "a stage that spawns depends on Check, or this run has no stage of the rejection's → the same"
+      (is (= #{"Archive"} (kept :require-complete [ingest check child publish] (rejected "b" "Check"))))
+      (is (= #{"Archive"} (kept :require-complete static (rejected "b" "Spawned")))))
+    (testing "the rejection is of a branch that spawns nothing, there is none, or some records will do → nil"
+      (is (nil? (kept :require-complete static (rejected "b" "Side"))))
+      (is (nil? (kept :require-complete static)))
+      (is (nil? (kept :allow-partial static (rejected "b" "Check")))))
+    (testing "this run has the stage that published before → none is gone"
+      (is (nil? (kept :require-complete (conj static (assoc publish :stage/id :archive :stage/name "Archive"))
+                      (rejected "b" "Check")))))))
+
 (deftest ^{:stratum 2} test-earlier-outcomes-stand-where-this-run-made-none
   (let [failed (assoc (outcome "lost" {"Publish" :delivered}) :record/processing :failed)
         before [(outcome "a" {"Publish" :delivered}) (outcome "b" {"Publish" :failed})
@@ -174,6 +201,7 @@
         ran    {:stage/id :publish :status :completed :publish/accounted? true :publish/deliveries []}
         idle   [(outcome "c" {"Publish" :not-attempted "Mirror" :not-attempted})]
         failed (assoc ran :status :failed)
+        mute   (dissoc ran :publish/accounted?)
         broke  (dissoc failed :publish/accounted?)
         lost   {:record/id "new" :record/delivery :unknown}
         threw  (assoc broke :publish/deliveries [lost])
@@ -198,6 +226,8 @@
       (is (= doubts (after whole-output-sink none []))))
     (testing "it has no record to send and its sink fails → what it delivered before is unknown, and nothing goes"
       (is (= doubts (after whole-output-sink broke []))))
+    (testing "it has no record to send and its sink answers without a list of receipts → unknown as well"
+      (is (= doubts (after whole-output-sink mute []))))
     (testing "a sink that does not write its whole output → the earlier deliveries stay as they were"
       (is (= before (after (reify conn/SinkConnector) threw []))))
     (testing "a delivery this run does not attempt → it keeps what the earlier run said, with the sink's error"
