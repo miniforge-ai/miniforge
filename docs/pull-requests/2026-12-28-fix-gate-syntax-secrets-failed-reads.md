@@ -6,14 +6,14 @@
 # fix(gate): a git read that fails denies the syntax and secrets gates
 
 **Branch:** `fix/gate-syntax-secrets-failed-reads`
-**Base:** `fix/gate-git-failed-reads`
+**Base:** `main`
 
 ## Overview
 
 The `:syntax` and `:no-secrets` gates, as registered, now run through `git-change/failing-closed`, as `:lint`,
 `:format` and `:stale-references` do. A git read that gives no answer denies the gate with an error marked
-`:check/unfinished`, and the errors that completed reads found are kept. Stacked on `fix/gate-git-failed-reads`
-(#3619), whose `relative-path?` this PR uses, and merges after it.
+`:check/unfinished`, and the errors that completed reads found are kept. It uses `relative-path?` from #3619
+(`fix/gate-git-failed-reads`), which is merged.
 
 ## Motivation
 
@@ -113,10 +113,10 @@ implementer's prompt.
 
 ## Size
 
-223 reportable lines from the merge base with `fix/gate-git-failed-reads`, under the 600-line budget, in three commits
-and two merges: 156 (the syntax and secrets gates run through `failing-closed`, and `base-text` lists the path first),
-50 (the project test of each failed read on both secrets paths) and 17 (the syntax rows for the file read merged in).
-The merges add no lines to the count.
+223 reportable lines from the merge base with main, under the 600-line budget, in three commits and three merges:
+156 (the syntax and secrets gates run through `failing-closed`, and `base-text` lists the path first), 50 (the
+project test of each failed read on both secrets paths) and 17 (the syntax rows for the file read merged in). The
+merges add no lines to the count.
 
 ## Deployment Plan
 
@@ -125,8 +125,8 @@ lint, format and stale-references gates.
 
 ## Related Issues/PRs
 
-Follows #3619 (`fix/gate-git-failed-reads`), which made a git read that gives no answer deny the lint, format and
-stale-references gates, and merges after it.
+Follows #3619 (`fix/gate-git-failed-reads`, merged), which made a git read that gives no answer deny the lint, format
+and stale-references gates.
 
 ## Checklist
 
