@@ -738,6 +738,21 @@
     (catch Exception e
       (result/shell-failure (.getMessage e)))))
 
+(defn ^{:stratum 1} pr-base!
+  "The base branch of the PR at `pr-url`, via `gh pr view` on the host
+   against `repository` (`pinned-argv`, `repo-env`), with `github-token`
+   as GH_TOKEN: {:success? true :base name}, or a failure carrying gh's
+   error."
+  [worktree-path pr-url github-token repository]
+  (try
+    (let [r (shell/run-bounded (pinned-argv (pr-lookup/base-argv pr-url) repository)
+                               (gh-shell-opts worktree-path github-token (repo-env repository)))]
+      (if (zero? (:exit r))
+        (result/shell-success {:base (str/trim (get r :out ""))})
+        (result/shell-failure (get r :err "") (shell/stop-data r))))
+    (catch Exception e
+      (result/shell-failure (.getMessage e)))))
+
 (defn- ^{:stratum 1} look-up-head
   "pr-lookup/head-from-lookups for `head-branch`, else for the branch
    checked out in `worktree-path`. Each git call reads config, so it runs

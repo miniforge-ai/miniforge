@@ -117,8 +117,11 @@
       (let [n (inc (count prs))
             url (str "https://github.com/o/r/pull/" n)]
         (swap! state update :prs conj {:number n :url url :state "OPEN" :head head
-                                       :head-sha (get-in @state [:pushed head])})
+                                       :head-sha (get-in @state [:pushed head])
+                                       :base (second (re-find #"--base (\S+)" line))})
         (ok url))
+      (str/starts-with? line "gh pr view --json baseRefName ")
+      (ok (str (some #(when (= (last-word line) (:url %)) (:base %)) prs)))
       :else (ok))))
 
 ;------------------------------------------------------------------------------ Layer 2

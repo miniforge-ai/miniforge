@@ -231,6 +231,16 @@
                  result))
              result))))))
 
+(defn ^{:stratum 0} pr-base!
+  "The base branch of the PR at `pr-url`, via `gh pr view` in the
+   sandbox: {:success? true :base name}, or the failed command's result.
+   Optional exec-opts supports :env for GH_TOKEN."
+  [executor env-id pr-url exec-opts]
+  (let [r (commands/exec! executor env-id (pr-lookup/base-argv pr-url) exec-opts)]
+    (if (result/succeeded? r)
+      (result/shell-success {:base (:output r)})
+      r)))
+
 (defn- ^{:stratum 0} look-up-head
   "pr-lookup/head-from-lookups for `head-branch`, else for the branch
    checked out in the sandbox. The git reads take `exec-opts` without its

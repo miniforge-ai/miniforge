@@ -53,6 +53,8 @@
   :push/probe-destination-differs "origin pushes somewhere other than its single fetch URL, so git ls-remote cannot confirm the push"
   :pr/unresolved "Whether a PR was opened for branch {branch} is unknown and GitHub could not confirm it: {detail}"
   :pr/recorded-not-found "A PR for branch {branch} is recorded as opened, but GitHub lists none"
+  :pr/recorded-other-base "A PR for branch {branch} is recorded as opened at {pr-url}, whose base is {base}, not this release's {intended}, so it is not reused"
+  :pr/recorded-base-unread "A PR for branch {branch} is recorded as opened at {pr-url}, but its base could not be read, so it is not reused: {error}"
   :pr/recorded-elsewhere "A PR for branch {branch} is recorded as opened at {pr-url}, which is not in {repository}, the repository gh runs against, so it is not reused"
 
   ;; release branch

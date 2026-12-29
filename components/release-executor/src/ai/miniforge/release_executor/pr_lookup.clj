@@ -59,6 +59,16 @@
    they name."
   ["git" "remote" "get-url" "--push" "--all" "origin"])
 
+(def ^{:stratum 0} default-base
+  "The base a release's PR goes into when the release names none."
+  "main")
+
+(defn ^{:stratum 0} base-argv
+  "gh command printing the base branch of the PR at `pr-url`, given after
+   `--` so that no URL reads as an option."
+  [pr-url]
+  ["gh" "pr" "view" "--json" "baseRefName" "--jq" ".baseRefName" "--" pr-url])
+
 (defn- ^{:stratum 0} url-repository
   "The `<owner>/<name>` that a git URL of that path names, without a `.git`
    suffix, or nil. Any host and port will do, and scp-style SSH needs no
@@ -103,7 +113,7 @@
    release into a parent branch opens its own. No limit: other forks' PRs
    must not push the branch's own off the list."
   [branch base]
-  ["gh" "pr" "list" "--head" branch "--base" (or base "main") "--state" "all" "--limit" every-pr
+  ["gh" "pr" "list" "--head" branch "--base" (or base default-base) "--state" "all" "--limit" every-pr
    "--json" "number,url,state,headRefOid,headRepositoryOwner,headRepository,isCrossRepository"
    "--jq" (str ".[] | [.number, .url, .state, .headRefOid, .headRepositoryOwner.login, .headRepository.name,"
                " .isCrossRepository] | @tsv")])

@@ -27,6 +27,7 @@
    [ai.miniforge.release-executor.effects :as effects]
    [ai.miniforge.release-executor.git :as git]
    [ai.miniforge.release-executor.messages :as msg]
+   [ai.miniforge.release-executor.pr-lookup :as pr-lookup]
    [ai.miniforge.release-executor.push-auth :as push-auth]
    [ai.miniforge.release-executor.result :as result]
    [ai.miniforge.release-executor.sandbox :as sandbox]
@@ -74,7 +75,12 @@
    mid-effect is settled by the lookup: a listed PR is judged as above,
    none means it never opened and it is opened now. On the host, a PR the
    record names outside :pr-repository fails the release instead of being
-   reused: its number names another PR in that repository. (GitHub keeps one open
+   reused: its number names another PR in that repository. A PR the record
+   names is reused only when its base, read back with `gh pr view`
+   (`git/pr-base!`, `sandbox/pr-base!`), is the release's base
+   (`pr-lookup/default-base` when it names none). Another base, as when
+   GitHub retargeted the PR after its parent merged, or a base gh cannot
+   read, fails the release as :pr-unconfirmed. (GitHub keeps one open
    PR per head branch, and create-pr! reuses it on \"already exists\", so
    a lookup that lags a real creation cannot produce a second PR.)"
   [state]
@@ -111,6 +117,27 @@
                         (core/fail state :pr-repository-differs
                                    (msg/t :pr/recorded-elsewhere {:branch branch :pr-url (:pr-url pr)
                                                                   :repository (:pr-repository state)}))))
+          intended (or base-branch pr-lookup/default-base)
+          ;; A recorded PR into another base than the release's: GitHub
+          ;; retargets a child PR when its parent merges, and the record may
+          ;; come from a release into another base. The lookup above lists
+          ;; only PRs into the release's base, so it does not see them.
+          other-base (fn [pr]
+                       (let [r (if host-mode?
+                                 (git/pr-base! worktree-path (:pr-url pr) (:github-token state)
+                                               (:pr-repository state))
+                                 (sandbox/pr-base! executor environment-id (:pr-url pr)
+                                                   (core/gh-exec-opts state)))]
+                         (cond
+                           (not (result/succeeded? r))
+                           (core/fail state :pr-unconfirmed
+                                      (msg/t :pr/recorded-base-unread {:branch branch :pr-url (:pr-url pr)
+                                                                       :error  (:error r)}))
+                           (not= intended (:base r))
+                           (core/fail state :pr-unconfirmed
+                                      (msg/t :pr/recorded-other-base {:branch   branch :pr-url (:pr-url pr)
+                                                                      :base     (pr-str (:base r))
+                                                                      :intended (pr-str intended)})))))
           reuse    (fn [pr] (assoc state
                                    :pr-number  (:pr-number pr)
                                    :pr-url     (:pr-url pr)
@@ -162,7 +189,7 @@
             (and (= :done outcome) (:pr/url observed))
             (let [pr {:pr-number (:pr/number observed) :pr-url (:pr/url observed)
                       :pr-state (:pr/state observed) :pr-head-sha (:pr/head-sha observed)}]
-              (or (elsewhere pr) (refusal pr) (reuse pr)))
+              (or (elsewhere pr) (refusal pr) (other-base pr) (reuse pr)))
 
             ;; Recorded as opened, yet nothing names the PR: do not claim it.
             (= :done outcome)

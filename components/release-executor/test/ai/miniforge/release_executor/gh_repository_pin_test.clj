@@ -163,14 +163,16 @@
 (deftest ^{:stratum 1} test-a-pr-recorded-outside-origin-s-repository-is-not-reused
   ;; The PR step of a release on feat/x with a run id, on the host unless
   ;; SANDBOX?, whose lookup lists no PR, and whose creation record from an
-  ;; earlier attempt names RECORDED: the state and each argv gh ran.
+  ;; earlier attempt names RECORDED, into main as gh reads its base back:
+  ;; the state and each argv gh ran on the host.
   (let [resumed (fn [recorded & [sandbox?]]
                   (let [calls (atom [])]
                     (with-redefs [git/find-pr!      (fn [& _] {:success? true :pr nil})
                                   sandbox/find-pr!  (fn [& _] {:success? true :pr nil})
                                   effects/transact! (fn [& _] {:outcome :done :ran? false
                                                                :observed {:pr/number 7 :pr/url recorded}})
-                                  shell/run-bounded (fn [argv _] (swap! calls conj argv) {:exit 0 :out "" :err ""})]
+                                  sandbox/pr-base!  (fn [& _] {:success? true :base "main"})
+                                  shell/run-bounded (fn [argv _] (swap! calls conj argv) {:exit 0 :out "main\n" :err ""})]
                       [(pipeline/step-create-pr {:host-mode? (not sandbox?) :create-pr? true :worktree-path "/tmp/wt"
                                                  :branch "feat/x" :base-branch "main"
                                                  :pr-repository origin-repository :release-meta {}
