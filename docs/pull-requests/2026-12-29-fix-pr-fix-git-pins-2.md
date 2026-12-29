@@ -40,7 +40,10 @@ command that reaches the repository may use only the transport of the address th
       which git reads as every transport refused, whatever `protocol.<name>.allow` says. For an ssh address also
       GIT_SSH_COMMAND, the ssh program with `-F /dev/null -o BatchMode=yes`, and GIT_SSH_VARIANT=ssh, which git
       reads before `ssh.variant`. With `-F /dev/null` the ssh command reads no ssh config file, so `~/.ssh/config`
-      does not apply to it; ssh's default identities, its agent and `known_hosts` do.
+      does not apply to it; ssh's default identities, its agent and `known_hosts` do. Limit: an operator whose ssh
+      access to the PR repository depends on `~/.ssh/config`, such as a host alias, an IdentityFile or a ProxyJump,
+      will need another way to give it once a caller runs its git commands through the gate. Nothing calls the gate
+      yet.
 4. `fix-helpers/check` returns dag/ok `{:listing :context :exec-path}` where it returned nil: the listing it judged,
    the path context it judged it in, and git's exec path.
 5. `fix-gate` (new): `gate [worktree-path git-env url direction]`, direction `:fetch`, `:push` or `:local`:
