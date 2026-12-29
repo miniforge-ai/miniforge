@@ -35,7 +35,10 @@ main before the first PR that lets a production path set `:model-gateway/backend
 2. `oci-cli`: the executor record gains `runtime-facts`. The factory sets it to `network/kept-once-read` of
    `network/runtime-facts`. That keeps the first read that succeeds, so one executor makes one good read. A read
    that fails (`info` fails, times out or does not parse) returns nil and is not kept: that launch is refused as
-   `:info`, and the next gateway launch reads again. A record built without `runtime-facts`, as tests do, refuses a
+   `:info`, and the next gateway launch reads again. A deref that finds nothing kept reads under a lock, so
+   concurrent gateway launches make one read and share it. A launch waiting on that lock waits as long as the read
+   takes, up to the `info` call's 120 s bound. An interrupt ends its wait with `InterruptedException`. A record built
+   without `runtime-facts`, as tests do, refuses a
    gateway launch whose profile needs an isolated network, as facts that could not be read (`:info`).
 3. `oci-cli/network`: `kept-once-read`, the deref-able above, and the `runtime-facts` docstring says a caller keeps
    a successful read.
@@ -72,19 +75,25 @@ No runtime needs a different form, so `registry.edn` gains no override.
       refused as `:info`, a second launch whose read succeeds qualifies, and a third launch reads nothing more.
    4. `network-test/test-kept-once-read-keeps-only-a-successful-read`: a nil read, then a good one, is read twice;
       a later deref reads nothing.
-   5. The shared fixtures gain `qualified-facts`, built from Podman's registry entry, which the fake runtime returns.
-2. On this head, the 29 dag-executor namespaces the gateway stack touches or relies on pass: 437 tests, 2586
-   assertions, 0 failures. Five mutants are each caught: `check-qualified` left out of `prepare`; a check that
-   always qualifies; the facts read on every launch; a failed read kept (the earlier `delay`); and the facts read
-   before the other checks.
-3. The four new unit tests each run in under 1 ms.
+   5. `network-test/test-concurrent-derefs-make-one-read`: a second deref made while the first read is in progress
+      waits on the lock, then both get the first read's facts, read once.
+   6. `network-test/test-an-interrupted-wait-on-the-read-throws`: a deref interrupted while it waits on the lock
+      throws `InterruptedException` and reads nothing; the first read's facts are kept.
+   7. The shared fixtures gain `qualified-facts`, built from Podman's registry entry, which the fake runtime returns.
+2. On this head, the 29 dag-executor and 7 model-gateway namespaces the gateway stack touches or relies on pass:
+   513 tests, 3969 assertions, 0 failures. Six mutants are each caught: `check-qualified` left out of `prepare`; a
+   check that always qualifies; the facts read on every launch; a failed read kept (the earlier `delay`); the facts
+   read before the other checks; and `kept-once-read` without its lock.
+3. The six new unit tests each run in under 1 ms.
 4. Live tests in `projects/miniforge/test/ai/miniforge/dag_executor/gateway_rollback_integration_test.clj`, run on
-   this machine's Podman 5.8.3 with `MINIFORGE_LIVE_GATEWAY=1`: 2 tests, 12 assertions, 0 failures, 13.1 s.
+   this machine's Podman 5.8.3 with `MINIFORGE_LIVE_GATEWAY=1`: 2 tests, 12 assertions, 0 failures, 13.3 s.
    1. `test-the-rollbacks-listing-removes-the-capsule-and-leaves-its-sidecar`: a capsule and a sidecar under one
       attempt label. The rollback's listing removes the capsule and leaves the sidecar. It uses the pinned Alpine
       3.19 base already in the store and never pulls.
-   2. `test-a-gateway-launch-whose-attach-fails-leaves-nothing`: a gateway launch reads the live facts, which
-      qualify, starts the sidecar and creates the capsule, and its attach is then made to fail. No capsule,
+   2. `test-a-gateway-launch-whose-attach-fails-leaves-nothing`: it first checks this host's facts. A host that
+      does not qualify prints a `SKIP` line naming the test and the reason, and runs nothing. On a qualified host a
+      gateway launch reads the live facts, starts the sidecar and creates the capsule, and its attach is then made
+      to fail. The test requires `:egress/network-attach-failed` and the created capsule. No capsule,
       sidecar, network or record is left, and the result holds no credential value. It uses a visibly fake key
       and sends no request.
 
