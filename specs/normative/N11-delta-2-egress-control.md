@@ -841,6 +841,12 @@ rounding up to a whole second. A launch with no time limit, or one whose limit i
 milliseconds or gives no positive lifetime, fails at step 1 with `:egress/gateway-unbounded`, before anything
 exists.
 
+An acquire that fails after step 3 undoes steps 2 and 3. A sidecar release that fails there is tried once more,
+keeping the first release's evidence entry when it had one. One that fails again leaves the acquire's failure
+naming what is left, under `:gateway-left`: the attempt, the sidecar's name and the networks' names, and nothing
+else. An acquire that finishes after its deadline, which no caller holds, is released, and a release of it that
+fails or throws is logged with its code or class and `:gateway-left`.
+
 Each acquisition's names hold its ownership id: the capsule's name carries all 128 bits of the attempt UUID, as
 25 base-36 characters, zero-padded, and the sidecar's and networks' names derive from the capsule's. The
 capsule's name is 49 characters, its network's 53 and its sidecar's 57, each a DNS label of at most 63. The name
@@ -1790,12 +1796,17 @@ PR. Paths are under `components/dag-executor/src/ai/miniforge/dag_executor/` unl
   under `[:error :data :model-gateway]`; a release whose sidecar release fails keeps the capsule's own release under
   `:capsule`, and one whose sidecar release throws carries the capsule's release on the throw. A start whose own
   removal fails or throws keeps the record it left, the program directory's alone when staging threw or the
-  sidecar's gate failed and its delete threw too, a thrown start's from anywhere in the throw's suppressed tree
+  sidecar's gate failed and its delete failed or threw, a thrown start's from anywhere in the throw's suppressed tree
   (`throwables/suppressed-tree`, which visits each throwable once), under the capsule's name, unless another record
   holds that name, so a release can try again. A start that fails,
   returned or thrown, lists no capsule: it releases its own gateway once, a kept record included, and deletes its
   session directory. A throw in an acquire or its rollback keeps the gateway's release and any failure it
-  replaced under the `:acquire-failed` error's `:outcomes` (`oci_cli/acquisition.clj`). `oci_cli/gateway.clj`
+  replaced under the `:acquire-failed` error's `:outcomes`, and the class name of each cleanup's own throw under
+  `:cleanup-throws` (`oci_cli/acquisition.clj`). A rollback releases the gateway with
+  `gateway-acquire/rollback-release!`, which tries a failed release once more and names what a second failure left
+  (`left`) under `:gateway-left`. `gateway-acquire/late-release!` releases an acquire that finished after its
+  deadline and logs a release that fails or throws (`:oci/late-release-failed`). A sidecar release whose program
+  directory delete throws carries the result of the steps before it, its evidence entry included. `oci_cli/gateway.clj`
   holds the sidecar's plan as data, and only the gateway's own namespaces (`oci_cli/gateway_*.clj`) and tests require
   it: `resolve-gateway` gives §5.8.1's refusals,
   or the gateway a launch of a backend gets, from a map of the `:gateway` shape; `new-token` makes a token from 32
