@@ -637,7 +637,7 @@ of the five keys once.
 
 ### Size
 
-`bb pr-budget` counts 3316 reportable lines against main aa66e49aef,
+`bb pr-budget` counts 3319 reportable lines against main aa66e49aef,
 over its 600 line limit. The PR counted 529 before the reviews of
 50d28a1ed9 and e5dee03706, 890 before the review of 3f45be3abd, 1518
 before the merge with main 4cd53933f7, and 1757 before the review of
@@ -668,9 +668,11 @@ and the lookup into every base, and 80 in tests. The review of
 f90b0e44cc adds 218: the creation-time check on the lookup into every
 base, its margin in `timeouts.edn`, the bound on the sandbox base read,
 and tests and the test fake's base filter, then 48 for the parse
-without a catch and a crash-matrix row through the effect store.
+without a catch and a crash-matrix row through the effect store. The
+review of cd787ad9ad adds 3: the creation check reads the record's
+dispatch time.
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 2545 lines fix review findings, the last 218 two lookup checks and tests; 230 from main.
+MINIFORGE_PR_BUDGET_OVERRIDE: 2548 lines fix review findings, the last 3 the creation check's dispatch time; 230 from main.
 
 ## Testing Plan
 
@@ -1295,6 +1297,13 @@ returning what was read, 2. The new and changed release tests take
 305 ms and passed three runs in a row. clj-kondo: 0 errors, 0
 warnings; cljfmt reports every changed file formatted; `bb
 lint:stratum-files` passes on the changed files.
+
+For the review of cd787ad9ad, on the working tree of f3d6efb3c4: the
+same 42 namespaces ran 477 tests and 2240 assertions, with 0 failures
+and 0 errors. The mutant that passes the probe the record's proposal
+time, `:effect/at`, was caught and restored, 4 failures in
+`recorded-pr-base-test`. clj-kondo: 0 errors, 0 warnings; cljfmt
+reports every changed file formatted.
 
 For the review of f90b0e44cc, on the working tree of 5325c4ec3d before
 its last two pr-lookup rows: the same 42 namespaces ran 477 tests and
