@@ -220,7 +220,8 @@
    read-only. Nothing else is writable: the registry's `:no-runtime-tmpfs`
    stops the runtime adding its own writable tmpfs mounts (§5.8.4 item 7),
    and its `:default-mounts-mask` covers, with an empty read-only tmpfs,
-   the path the runtime mounts into every container. It sets no env, so the sidecar's env is its image's ENV (§5.8.4 item 4);
+   the path the runtime mounts into every container. It sets no env, so
+   the sidecar's env is its image's ENV (§5.8.4 item 4);
    the registry's `:no-host-proxy-env` keeps the runtime from adding its
    own proxy variables."
   [descriptor image sidecar networks attempt host-dir]
