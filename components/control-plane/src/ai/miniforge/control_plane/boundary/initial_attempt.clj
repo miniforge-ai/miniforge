@@ -30,7 +30,7 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} acquire! [root {:workflow/keys [id identity-digest] :as subject} now]
+(defn ^{:stratum 1} acquire! [root {:workflow/keys [id identity-digest] :as subject} now]
   (anomaly/let-ok [registered (grant/register-identified-run-authority! root id identity-digest now)]
     (if (or (not= :active (:authority/state registered)) (contains? registered :authority/attempt))
       (refused)
