@@ -96,11 +96,15 @@
 
 (deftest ^{:stratum 0} test-a-bad-setting-is-refused-naming-its-key
   (doseq [[packaged k] [[{:uid 0} ":uid"] [{:tmpfs-size "1t"} ":tmpfs-size"]
-                        [{:home "tmp"} ":home"] [{:extra 1} ":extra"] [{:image-key :minimal} ":image-key"]]]
+                        [{:home "tmp"} ":home"] [{:extra 1} ":extra"] [{:image-key :minimal} ":image-key"]
+                        [{:cpus "0"} ":cpus"] [{:cpus "0.0"} ":cpus"] [{:cpus "-1"} ":cpus"]]]
     (testing (str "given " (pr-str packaged) " → refused, naming " k)
       (let [r (helper-settings/settings packaged)]
         (is (= :git-helper/invalid-settings (get-in r [:error :code])))
-        (is (str/includes? (get-in r [:error :message]) k))))))
+        (is (str/includes? (get-in r [:error :message]) k)))))
+  (testing "given a CPU limit above 0 → accepted"
+    (doseq [cpus ["0.05" "1" "2.5" "10"]]
+      (is (result/ok? (helper-settings/settings {:cpus cpus})) cpus))))
 
 (deftest ^{:stratum 0} test-settings-that-are-not-a-map-are-refused
   (doseq [packaged [[:uid 10001] "uid" 7 '(:uid 10001)]]
@@ -232,11 +236,24 @@
   (testing "given git 2.56 or newer → no refusal"
     (doseq [out ["git version 2.56.1\n" "git version 2.57.0 (Apple Git-157)\n" "git version 3.0.1\n"]]
       (is (nil? (git-helper/version-refusal (version-result out 0))) out)))
-  (testing "given an older git, a failed exec, or output naming no version → refused, naming the floor"
-    (doseq [r [(version-result "git version 2.55.2\n" 0) (version-result "git version 2.56.1\n" 1)
-               (version-result "sh: git: not found\n" 0) (result/err :exec-failed "no")]]
-      (is (= :git-helper/git-too-old (get-in (git-helper/version-refusal r) [:error :code])) (pr-str r))
-      (is (str/includes? (get-in (git-helper/version-refusal r) [:error :message]) "2.56")))))
+  (testing "given an older git → :git-helper/git-too-old, naming the version and the floor"
+    (let [r (git-helper/version-refusal (version-result "git version 2.55.2\n" 0))]
+      (is (= :git-helper/git-too-old (get-in r [:error :code])))
+      (is (every? #(str/includes? (get-in r [:error :message]) %) ["2.55.2" "2.56"]))))
+  (testing "given a check stopped at its deadline, whatever it printed → :timeout, not a version"
+    (doseq [out ["" "git version 2.56.1\n"]]
+      (is (= :timeout (get-in (git-helper/version-refusal (assoc (version-result out 124) :timed-out? true))
+                              [:error :code]))
+          out)))
+  (testing "given a failed exec, an exit other than 0, or output naming no version → :git-helper/version-check-failed,
+            naming the exit and what the check printed or why the exec failed"
+    (doseq [[r says] [[(result/err :exec-failed "no runtime") "no runtime"]
+                      [(version-result "git version 2.56.1\n" 1) "exit 1"]
+                      [(result/ok {:exit-code 127 :stdout "" :stderr "sh: git: not found"}) "git: not found"]
+                      [(version-result "garbage\n" 0) "garbage"]]]
+      (let [refusal (git-helper/version-refusal r)]
+        (is (= :git-helper/version-check-failed (get-in refusal [:error :code])) (pr-str r))
+        (is (str/includes? (get-in refusal [:error :message]) says) (pr-str r))))))
 
 (deftest ^{:stratum 1} test-the-gate-refuses-a-helper-image-not-pinned-by-digest
   (testing "given a digest → passes; given a tag → refused by the security gate"
@@ -257,7 +274,8 @@
         (is (= oci-ctr/helper-attempt-label @label))))))
 
 (deftest ^{:stratum 1} test-a-start-stopped-by-a-throw-removes-what-it-made-and-rethrows
-  (testing "given a run that throws, as an interrupt does → the container and network are removed, and the throw goes on"
+  (testing "given a run that throws, as an interrupt does → the container and network are removed, and the throw goes on
+            with this thread's interrupt set"
     (let [calls (atom [])]
       (with-redefs [network/create-network!           (fn [_ net _ _] (swap! calls conj :network) (result/ok {:network net}))
                     oci-run/run-runtime-timed         (fn [& _] (throw (InterruptedException. "stopped")))
@@ -265,9 +283,15 @@
                                                         (result/ok {:released? true}))
                     network/remove-network!           (fn [_ net _] (swap! calls conj [:remove-network net])
                                                         (result/ok {:released? true}))]
-        (is (thrown? InterruptedException
-                     (git-helper/start! descriptor helper-settings/default-settings helper digest (deadline-in 90000))))
-        (is (= [:network [:remove "a1"] [:remove-network "c1-git-net"]] @calls))))))
+        (try
+          (let [thrown       (try+ (git-helper/start! descriptor helper-settings/default-settings helper digest (deadline-in 90000))
+                                   nil
+                                   (catch Object _ (:throwable &throw-context)))
+                interrupted? (.isInterrupted (Thread/currentThread))]
+            (is (instance? InterruptedException thrown))
+            (is (true? interrupted?))
+            (is (= [:network [:remove "a1"] [:remove-network "c1-git-net"]] @calls)))
+          (finally (Thread/interrupted)))))))
 
 (deftest ^{:stratum 1} test-an-interrupt-during-the-preflight-is-thrown
   (testing "given an interrupt while Podman `info` or the image's preparation runs, whose runtime command fails with
@@ -378,7 +402,17 @@
         (let [r (git-helper/start! descriptor helper-settings/default-settings helper digest (+ clock-ms 20000))]
           (is (= :timeout (get-in r [:error :code])))
           (is (str/includes? (get-in r [:error :message]) "c1-git"))
-          (is (= [:remove] @calls)))))))
+          (is (= [:remove] @calls))))))
+  (testing "given the deadline passing while the container starts, and a removal that leaves the container → the
+            message does not say the helper was removed, and :git-helper/removal names it"
+    (with-redefs [network/create-network!   (fn [_ net _ _] (result/ok {:network net}))
+                  git-helper/now-ms         (stepped-clock [clock-ms (+ clock-ms 20000)])
+                  oci-run/run-runtime-timed (fn [& _] {:exit 0 :out "" :err ""})
+                  git-helper/remove!        (fn [_ _] (result/ok {:released? false}))]
+      (let [r (git-helper/start! descriptor helper-settings/default-settings helper digest (+ clock-ms 20000))]
+        (is (= :timeout (get-in r [:error :code])))
+        (is (not (str/includes? (get-in r [:error :message]) "removed")))
+        (is (= "c1-git" (get-in r [:error :data :git-helper/removal :container])))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -470,16 +504,19 @@
 
 (deftest ^{:stratum 2} test-an-interrupt-a-failed-launchs-removal-throws-is-thrown-with-the-flag-set
   (testing "given a git older than the floor, and a removal that throws InterruptedException on the thread it runs
-            on → that InterruptedException, with this thread's interrupt set; one removal"
-    (let [{:keys [result thrown interrupted? removals]}
-          (start-with {:run    (constantly {:exit 0 :out "" :err ""})
-                       :exec   (constantly (version-result "git version 2.43.7\n" 0))
-                       :remove #(throw (InterruptedException. "removal stopped"))})]
-      (is (instance? InterruptedException thrown))
-      (is (= "removal stopped" (ex-message thrown)))
-      (is (true? interrupted?))
-      (is (nil? result))
-      (is (= 1 removals)))))
+            on, bare or as the cause of another exception → that InterruptedException, with this thread's interrupt
+            set; one removal"
+    (doseq [[case throw!] [["bare" #(throw (InterruptedException. "removal stopped"))]
+                           ["wrapped" #(throw (ex-info "removal wrapper" {} (InterruptedException. "removal stopped")))]]]
+      (let [{:keys [result thrown interrupted? removals]}
+            (start-with {:run    (constantly {:exit 0 :out "" :err ""})
+                         :exec   (constantly (version-result "git version 2.43.7\n" 0))
+                         :remove throw!})]
+        (is (instance? InterruptedException thrown) case)
+        (is (= "removal stopped" (ex-message thrown)) case)
+        (is (true? interrupted?) case)
+        (is (nil? result) case)
+        (is (= 1 removals) case)))))
 
 (deftest ^{:stratum 2} test-an-error-the-removal-throws-ends-the-launch
   (testing "given a git older than the floor, and a removal that throws an Error → that Error; one removal"

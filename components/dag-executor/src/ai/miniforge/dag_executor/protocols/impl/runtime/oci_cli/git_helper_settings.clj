@@ -51,7 +51,8 @@
 
 (def ^{:stratum 0} Settings
   "The helper's settings. :image-key must name an images.edn entry marked
-   :sidecar?, so a task image is refused before any runtime call."
+   :sidecar?, so a task image is refused before any runtime call. :cpus
+   must be above 0: Docker reads 0 as no CPU limit."
   [:map {:closed true}
    [:image-key (into [:enum] (sort (keep (fn [[k e]] (when (:sidecar? e) k)) (images/buildable-images))))]
    [:uid pos-int?]
@@ -59,7 +60,7 @@
    [:home [:re #"^/[A-Za-z0-9._/-]*$"]]
    [:tmpfs-size [:re #"^[1-9][0-9]*[kmg]$"]]
    [:memory [:re #"^[1-9][0-9]*[kmg]$"]]
-   [:cpus [:re #"^[0-9]+(?:\.[0-9]+)?$"]]
+   [:cpus [:re #"^(?:[1-9][0-9]*(?:\.[0-9]+)?|0\.[0-9]*[1-9][0-9]*)$"]]
    [:pids-limit pos-int?]
    [:start-timeout-ms pos-int?]
    [:version-timeout-ms pos-int?]

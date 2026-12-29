@@ -79,13 +79,27 @@
 (defn ^{:stratum 0} version-refusal
   "nil when VERSION-RESULT, the exec result of the helper's
    `git --version`, exited 0 and names a git at or above the :bundle-fsck
-   floor (`git-version/floors`); else an error. Output that names no
-   version is refused too."
+   floor (`git-version/floors`); else an error: :timeout for a check
+   stopped at its deadline (:timed-out?), :git-helper/version-check-failed
+   for an exec that failed, exited other than 0 or printed no version,
+   and :git-helper/git-too-old only for a version read below the floor."
   [version-result]
-  (let [floor (:bundle-fsck git-version/floors)]
-    (when-not (and (result/ok? version-result)
-                   (zero? (get-in version-result [:data :exit-code] -1))
-                   (git-version/at-least? version-result floor))
+  (let [floor (:bundle-fsck git-version/floors)
+        exit  (get-in version-result [:data :exit-code])
+        failed #(result/err :git-helper/version-check-failed
+                            (messages/t :oci/git-helper-version-check-failed {:exit %1 :detail %2}))]
+    (cond
+      (:timed-out? version-result)
+      (result/err :timeout (messages/t :oci/git-helper-version-timeout))
+
+      (result/err? version-result)
+      (failed "none" (get-in version-result [:error :message]))
+
+      (or (not= 0 exit) (nil? (git-version/version version-result)))
+      (failed exit (str/trim (str (git-version/version-text version-result) " "
+                                  (get-in version-result [:data :stderr]))))
+
+      (not (git-version/at-least? version-result floor))
       (result/err :git-helper/git-too-old
                   (messages/t :oci/git-helper-git-too-old
                               {:version (git-version/version-text version-result)
@@ -247,8 +261,9 @@
    removal that throws does (`cleanup/after-failure!`). An Error or
    interrupt is thrown first: an Error the removal throws after a failure
    or a throw that is neither is thrown, with that one suppressed on it,
-   and an interrupt the removal throws after a failure, from the thread
-   it ran on, is thrown with this thread's flag set (`cleanup/propagate!`)."
+   and an interrupt the removal throws or wraps after a failure, from the
+   thread it ran on, is thrown with this thread's flag set
+   (`cleanup/propagate!` of the cause `cleanup/fatal-cause` finds)."
   [descriptor settings helper digest deadline-ms]
   (let [kind    (descriptor/kind descriptor)
         outcome (try+
@@ -309,7 +324,7 @@
       (let [removal (try+ {:value (undo!)}
                           (catch Object _
                             (let [t (:throwable &throw-context)]
-                              (if (cleanup/fatal-cause t) (cleanup/propagate! t) {:thrown t}))))
+                              (if-let [fatal (cleanup/fatal-cause t)] (cleanup/propagate! fatal) {:thrown t}))))
             problem (removal-problem helper removal)]
         (if-let [late (interrupted helper)]
           (cleanup/after-failure! late #(when problem (throw (failure removal problem))))
