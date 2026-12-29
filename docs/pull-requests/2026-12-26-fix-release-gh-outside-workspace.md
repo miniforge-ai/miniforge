@@ -178,6 +178,13 @@ Run with a temporary `MINIFORGE_HOME` and a CI-like git config
    dropped, and the ceiling set to the directory itself. A third, which
    restores `java.io.File`, passes on this POSIX host, which cannot tell
    it apart (see the review of 8bc642c0c0).
+8. After merging PR #3496's head afcb71be1b, which carries #3444's git
+   version read and step-named stop texts, #3387's path roots and key
+   redaction, and main's cljfmt formatting, with no conflicts: the same
+   seven namespaces and `runner-preparation-test` ran 184 tests and 606
+   assertions, with 0 failures and 0 errors. The two posix-parent
+   mutants were again caught and restored, and the `java.io.File` one
+   again passes on this POSIX host.
 
 ### Review of 5260c0d069
 
