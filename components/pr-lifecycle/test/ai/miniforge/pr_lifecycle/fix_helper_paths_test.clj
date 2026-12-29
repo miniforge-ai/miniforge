@@ -178,7 +178,7 @@
         (finally (fs/delete-tree base))))))
 
 (deftest ^{:stratum 1} test-an-unsafe-path-or-exec-path-refuses-every-name
-  (testing "given an empty, relative or missing PATH entry, or one in the worktree or a git dir, also not there yet or through a link to the worktree; given an exec path in the worktree, empty or unknown; given a git dir that is relative or does not exist; given the worktree reached through a link and PATH in it → unsafe, and no name resolves; given PATH and the exec path outside → safe"
+  (testing "given an empty, relative or missing PATH entry, or one in the worktree or a git dir, also not there yet or through a link to the worktree; given an exec path in the worktree, empty, unknown, or holding a : that starts another PATH entry; given a git dir that is relative or does not exist; given the worktree reached through a link and PATH in it → unsafe, and no name resolves; given PATH and the exec path outside → safe"
     (let [base (layout!)
           at #(str base "/" %)
           git-dirs [(at "repo/.git") (at "gitdir")]
@@ -191,7 +191,7 @@
                 :let [c (of env (at "exec"))]]
           (is (:unsafe-path? c) (pr-str env))
           (is (nil? (sut/program-path c "tool")) (pr-str env)))
-        (doseq [exec-path [(at "repo/missing-exec") "" nil]
+        (doseq [exec-path [(at "repo/missing-exec") "" nil (str (at "exec") ":rel") (str (at "exec") ":" (at "bin"))]
                 :let [c (of {"PATH" (at "bin")} exec-path)]]
           (is (:unsafe-exec-path? c) (pr-str exec-path))
           (is (nil? (sut/program-path c "tool")) (pr-str exec-path)))
