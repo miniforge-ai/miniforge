@@ -147,6 +147,25 @@
               "--label" "ai.miniforge.launch-attempt=attempt-1" "n1-net"]
              argv)))))
 
+(deftest ^{:stratum 1} test-the-create-is-bounded-by-the-time-it-is-given
+  (let [timed (fn [reply f]
+                (let [seen (atom [])]
+                  (with-redefs [oci-run/run-runtime-timed (fn [ms _d & args] (swap! seen conj [ms (first args)])
+                                                            (merge {:exit 0 :out "" :err ""} reply))]
+                    [(f) @seen])))
+        create (fn [& ms] #(apply network/create-network! podman "n1" "mfs0123abcd45" "attempt-1"
+                                  [:isolated-network-create] ms))]
+    (testing "given no bound, as the gateway calls it → the create waits the release default"
+      (is (= [[oci-run/default-release-timeout-ms "network"]] (second (timed {} (create))))))
+    (testing "given a bound of 5 s → the create waits 5 s"
+      (is (= [[5000 "network"]] (second (timed {} (create 5000))))))
+    (testing "given a create that bound stops → a :timeout failure naming the network and the bound"
+      (let [[r] (timed {:exit 124 :timed-out? true} (create 5000))]
+        (is (= :timeout (get-in r [:error :code])))
+        (is (= {:network "n1" :timeout-ms 5000} (get-in r [:error :data])))))
+    (testing "given a runtime that exits 124 itself → the create's own failure, not a timeout"
+      (is (= :egress/network-create-failed (get-in (first (timed {:exit 124} (create 5000))) [:error :code]))))))
+
 (deftest ^{:stratum 1} test-a-network-replaced-after-the-listing-survives
   ;; Between the listing and `rm`, the listed network goes and another
   ;; acquisition creates one under the same name. Removal names only the

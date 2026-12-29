@@ -137,19 +137,30 @@
   "Creates `network` with bridge name `bridge`, labeled with `attempt`, and
    the options of the registry flag keys `create` (as
    `gateway-topology/topology` names them, `:isolated-network-create`
-   among them)."
-  [descriptor network bridge attempt create]
-  (let [kind    (descriptor/kind descriptor)
-        options (concat (mapcat #(registry/flag kind %) create)
-                        (some-> (registry/flag kind :network-bridge-name) (concat [bridge])))
-        r       (apply run-runtime-timed default-release-timeout-ms descriptor
-                       (concat ["network" "create"] options
-                               ["--label" (str attempt-label "=" attempt) network]))]
-    (if (zero? (:exit r))
-      (result/ok {:network network})
-      (result/err :egress/network-create-failed
-                  (messages/t :network/create-failed {:network network :err (str/trim (get r :err ""))})
-                  {:network network}))))
+   among them), within TIMEOUT-MS (`default-release-timeout-ms` when not
+   given). A create that bound stops is a :timeout failure; the runtime
+   may still have made the network, which carries the attempt's label."
+  ([descriptor network bridge attempt create]
+   (create-network! descriptor network bridge attempt create default-release-timeout-ms))
+  ([descriptor network bridge attempt create timeout-ms]
+   (let [kind    (descriptor/kind descriptor)
+         options (concat (mapcat #(registry/flag kind %) create)
+                         (some-> (registry/flag kind :network-bridge-name) (concat [bridge])))
+         r       (apply run-runtime-timed timeout-ms descriptor
+                        (concat ["network" "create"] options
+                                ["--label" (str attempt-label "=" attempt) network]))]
+     (cond
+       (zero? (:exit r))
+       (result/ok {:network network})
+
+       (:timed-out? r)
+       (result/err :timeout (messages/t :network/create-timeout {:network network :ms timeout-ms})
+                   {:network network :timeout-ms timeout-ms})
+
+       :else
+       (result/err :egress/network-create-failed
+                   (messages/t :network/create-failed {:network network :err (str/trim (get r :err ""))})
+                   {:network network})))))
 
 (defn- ^{:stratum 0} attached-containers
   "The names of the containers on the network with `id`, created, running

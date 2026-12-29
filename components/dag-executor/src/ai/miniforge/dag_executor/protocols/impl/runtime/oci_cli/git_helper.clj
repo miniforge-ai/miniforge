@@ -251,9 +251,13 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} start!
-  "Creates HELPER's network, then reads the time left before DEADLINE-MS,
-   the epoch millisecond the capsule must end by (nil for none): with none
-   left the start is a :timeout failure. Else it gates the plan whose
+  "Reads the time left before DEADLINE-MS, the epoch millisecond the
+   capsule must end by (nil for none): with none left the start is a
+   :timeout failure and nothing is created. Else it creates HELPER's
+   network within `process/default-release-timeout-ms` or that time left,
+   whichever is less (a create that bound stops is a :timeout failure),
+   then reads the time left again: with none left, a :timeout failure.
+   Else it gates the plan whose
    keep-alive stops the helper by then (`gate-refusal`), starts the
    container from that plan (`run-argv`) within :start-timeout-ms or the
    time left, whichever is less (`capped`), a start that bound stops
@@ -280,9 +284,16 @@
   [descriptor settings helper digest deadline-ms]
   (let [kind    (descriptor/kind descriptor)
         outcome (try+
-                  (let [created (network/create-network! descriptor (:network helper)
-                                                         (network/bridge-name-for (:attempt helper) network-role)
-                                                         (:attempt helper) network-create)
+                  (let [;; The time left before the network is created, which bounds its create.
+                        before  (some-> deadline-ms (- (now-ms)))
+                        created (if (and before (not (pos? before)))
+                                  (result/err :timeout (messages/t :oci/git-helper-deadline-passed
+                                                                   {:name (:container helper)})
+                                              {:deadline-ms deadline-ms})
+                                  (network/create-network! descriptor (:network helper)
+                                                           (network/bridge-name-for (:attempt helper) network-role)
+                                                           (:attempt helper) network-create
+                                                           (capped process/default-release-timeout-ms before)))
                         left    (when (result/ok? created) (some-> deadline-ms (- (now-ms))))
                         passed? (and left (not (pos? left)))
                         refusal (when (and (result/ok? created) (not passed?))
