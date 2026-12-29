@@ -60,6 +60,11 @@
    (`network/bridge-name-for`)."
   "g")
 
+(def ^{:stratum 0} network-create
+  "The registry flag keys of the helper network's options
+   (`network/create-network!`): an isolated network."
+  [:isolated-network-create])
+
 (defn ^{:stratum 0} helper-for
   "The helper of capsule CAPSULE-NAME in launch attempt ATTEMPT: its
    container's name and its network's (`network/network-name-for`)."
@@ -269,7 +274,7 @@
         outcome (try+
                   (let [created (network/create-network! descriptor (:network helper)
                                                          (network/bridge-name-for (:attempt helper) network-role)
-                                                         (:attempt helper))
+                                                         (:attempt helper) network-create)
                         left    (when (result/ok? created) (some-> deadline-ms (- (now-ms))))
                         passed? (and left (not (pos? left)))
                         refusal (when (and (result/ok? created) (not passed?))

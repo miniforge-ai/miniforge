@@ -139,7 +139,7 @@
    after it (clearing it), and how many removals ran."
   [{:keys [run exec remove]}]
   (let [removals (atom 0)]
-    (with-redefs [network/create-network!   (fn [_ net _ _] (result/ok {:network net}))
+    (with-redefs [network/create-network!   (fn [_ net _ _ _] (result/ok {:network net}))
                   oci-run/run-runtime-timed (fn [& _] (run))
                   oci-ctr/exec-in-container (fn [& _] (exec))
                   git-helper/remove!        (fn [_ _] (swap! removals inc) (remove))]
@@ -160,7 +160,7 @@
     (with-redefs [oci-img/ensure-image!          (fn [_ k & _] (step! :ensure k) (result/ok {}))
                   network/runtime-facts          (fn [_] qualified-facts)
                   oci-img/resolve-image!         (fn [_ image] (step! :digest image) {:digest digest :sidecar "git-helper"})
-                  network/create-network!        (fn [_ net _ _] (step! :network net) (result/ok {:network net}))
+                  network/create-network!        (fn [_ net _ _ create] (step! :network [net create]) (result/ok {:network net}))
                   oci-run/run-runtime-timed      (fn [_ _ & argv] (step! :run (vec argv)) {:exit run-exit :err "boom"})
                   oci-ctr/exec-in-container      (fn [_ id cmd _ _] (step! :exec [id cmd]) (version-result version 0))
                   oci-ctr/remove-attempt-containers (fn [_ attempt & [label]] (step! :remove [attempt label])
@@ -277,7 +277,7 @@
   (testing "given a run that throws, as an interrupt does → the container and network are removed, and the throw goes on
             with this thread's interrupt set"
     (let [calls (atom [])]
-      (with-redefs [network/create-network!           (fn [_ net _ _] (swap! calls conj :network) (result/ok {:network net}))
+      (with-redefs [network/create-network!           (fn [_ net _ _ _] (swap! calls conj :network) (result/ok {:network net}))
                     oci-run/run-runtime-timed         (fn [& _] (throw (InterruptedException. "stopped")))
                     oci-ctr/remove-attempt-containers (fn [_ attempt & _] (swap! calls conj [:remove attempt])
                                                         (result/ok {:released? true}))
@@ -384,7 +384,7 @@
   (testing "given 20 s left once the network exists and 15 s once the container runs → the run's timeout is 20 s
             and the git check's 15 s, under their settings' 120 s and 30 s"
     (let [seen (atom {})]
-      (with-redefs [network/create-network!   (fn [_ net _ _] (result/ok {:network net}))
+      (with-redefs [network/create-network!   (fn [_ net _ _ _] (result/ok {:network net}))
                     git-helper/now-ms         (stepped-clock [clock-ms (+ clock-ms 5000)])
                     oci-run/run-runtime-timed (fn [timeout-ms & _] (swap! seen assoc :run timeout-ms) {:exit 0 :out "" :err ""})
                     oci-ctr/exec-in-container (fn [_ _ _ opts _] (swap! seen assoc :exec (:timeout-ms opts))
@@ -394,7 +394,7 @@
   (testing "given the deadline passing while the container starts → :timeout naming the helper, no git check, and
             the helper removed once"
     (let [calls (atom [])]
-      (with-redefs [network/create-network!   (fn [_ net _ _] (result/ok {:network net}))
+      (with-redefs [network/create-network!   (fn [_ net _ _ _] (result/ok {:network net}))
                     git-helper/now-ms         (stepped-clock [clock-ms (+ clock-ms 20000)])
                     oci-run/run-runtime-timed (fn [& _] {:exit 0 :out "" :err ""})
                     oci-ctr/exec-in-container (fn [& _] (swap! calls conj :exec) (version-result "git version 2.56.1\n" 0))
@@ -405,7 +405,7 @@
           (is (= [:remove] @calls))))))
   (testing "given the deadline passing while the container starts, and a removal that leaves the container → the
             message does not say the helper was removed, and :git-helper/removal names it"
-    (with-redefs [network/create-network!   (fn [_ net _ _] (result/ok {:network net}))
+    (with-redefs [network/create-network!   (fn [_ net _ _ _] (result/ok {:network net}))
                   git-helper/now-ms         (stepped-clock [clock-ms (+ clock-ms 20000)])
                   oci-run/run-runtime-timed (fn [& _] {:exit 0 :out "" :err ""})
                   git-helper/remove!        (fn [_ _] (result/ok {:released? false}))]
@@ -538,10 +538,11 @@
       (is (= 1 removals)))))
 
 (deftest ^{:stratum 2} test-a-launch-starts-the-helper-and-checks-its-git
-  (testing "given a git that checks bundles → network, run, version check; ok with the helper"
+  (testing "given a git that checks bundles → an isolated network, run, version check; ok with the helper"
     (let [[r calls] (launch-with nil 0 "git version 2.56.1\n")]
       (is (= (result/ok helper) r))
       (is (= [:ensure :digest :network :run :exec] (steps calls)))
+      (is (= ["c1-git-net" [:isolated-network-create]] (some (fn [[step arg]] (when (= :network step) arg)) calls)))
       (is (= :git-helper (second (first calls))))
       (is (= ["c1-git" ["git" "--version"]] (second (last calls)))))))
 
