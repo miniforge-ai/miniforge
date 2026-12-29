@@ -194,6 +194,16 @@
       (is (str/includes? (get-in err [:error :message]) "credential.https://example.com.helper (local config"))
       (is (not (str/includes? (pr-str err) "SECRET-TOKEN"))))))
 
+(deftest ^{:stratum 1} test-a-command-git-lfs-runs-is-refused
+  (testing (str "given a git-lfs extension's clean and smudge commands and a custom transfer agent's path and "
+                "args, also with İ for i or ſ for s → each refused as not on the allowlist")
+    (let [c (helper-paths/context "/nonexistent-worktree" [] {"PATH" "/nonexistent-bin"} "/nonexistent-exec" 40)
+          ks ["lfs.extension.x.clean" "lfs.extension.x.smudge" "lfs.customtransfer.x.path" "lfs.customtransfer.x.args"
+              "lfs.extens\u0130on.x.clean" "lfs.cu\u017Ftomtran\u017Ffer.x.path"]
+          refused (sut/refusals c rules/rules dag/command-config-keys
+                                (mapv #(entry "local" "file:.git/config" % "./run.sh") ks))]
+      (is (= (mapv #(refusal % "local" "file:.git/config" :not-allowed) ks) refused)))))
+
 (deftest ^{:stratum 1} test-a-program-found-at-a-path-the-check-does-not-accept-is-named
   (testing "given a judged value naming its program at a path with a space, where that program is found → a refusal naming the path, and a message saying it is found there"
     (let [base (str (fs/create-temp-dir {:prefix "mf-fix-helpers-path-"}))
