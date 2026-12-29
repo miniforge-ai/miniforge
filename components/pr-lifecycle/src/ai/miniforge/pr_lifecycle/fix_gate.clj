@@ -20,13 +20,15 @@
    check (`fix-helpers/check`) for the command's direction on the
    environment the command starts from
    (`fix-git-env/clean-env`), for a command that reaches the PR repository
-   the address check (`fix-target/check`) on the same listing, then the
-   address, global options and environment to run it with, built once
-   from that listing."
+   the address check (`fix-target/check`) on the same listing, for a local
+   command, which can sign, the gpg home check (`fix-gpg-home/check`) on
+   the same environment, then the address, global options and environment
+   to run it with, built once from that listing."
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.pr-lifecycle.fix-git-env :as git-env]
    [ai.miniforge.pr-lifecycle.fix-git-pins :as pins]
+   [ai.miniforge.pr-lifecycle.fix-gpg-home :as gpg-home]
    [ai.miniforge.pr-lifecycle.fix-helper-paths :as helper-paths]
    [ai.miniforge.pr-lifecycle.fix-helpers :as helpers]
    [ai.miniforge.pr-lifecycle.fix-target :as target]
@@ -58,12 +60,14 @@
    Run the command with these three as given, right after the gate: the
    check judged the config as it stood then, and the pins are what keep
    a setting it allowed or left from mattering. Else the check's
-   dag/err, or :git-target-refused for an ssh address with no such ssh."
+   dag/err, :fix-gpg-home-refused for :local when the worktree or a git
+   dir can change the gpg configuration a signer reads, or
+   :git-target-refused for an ssh address with no such ssh."
   [worktree-path git-env url direction]
   (let [env (git-env/clean-env git-env)]
     (dag/when-let-ok [{{:keys [listing context]} :data} (helpers/check worktree-path env direction)
                       {address :data} (if (= :local direction)
-                                        (dag/ok nil)
+                                        (gpg-home/check context worktree-path env)
                                         (target/check target-rules/rules listing url direction))]
       (let [scheme (some-> address target-url/url-parts :scheme)
             ssh (when (= "ssh" scheme) (:program/path (helper-paths/program-path context "ssh")))]

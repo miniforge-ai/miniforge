@@ -16,12 +16,13 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.pr-lifecycle.fix-gate-test
-  "The gate's address, options and environment, with the helper check
-   and the ssh lookup stubbed: nothing runs."
+  "The gate's address, options and environment, with the helper check,
+   the gpg home check and the ssh lookup stubbed: nothing runs."
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.pr-lifecycle.fix-gate :as sut]
    [ai.miniforge.pr-lifecycle.fix-git-pins :as pins]
+   [ai.miniforge.pr-lifecycle.fix-gpg-home :as gpg-home]
    [ai.miniforge.pr-lifecycle.fix-helper-paths :as helper-paths]
    [ai.miniforge.pr-lifecycle.fix-helpers :as helpers]
    [clojure.test :refer [deftest is testing]]))
@@ -48,11 +49,16 @@
 (defn ^{:stratum 1} gate
   "`sut/gate` on `host-env` for `url` and `direction`, the helper check
    answering ok with `listing` (or `check`'s answer) and recording the
-   environment it was given in `seen`, and ssh found at `ssh`."
-  [seen listing url direction & {:keys [ssh check]}]
+   environment it was given in `seen`, the gpg home check answering
+   `gpg` (else ok) and recording its environment as :gpg in `seen`'s
+   metadata, and ssh found at `ssh`."
+  [seen listing url direction & {:keys [ssh check gpg]}]
   (with-redefs [helpers/check (fn [_ env _direction]
                                 (reset! seen env)
                                 (or check (dag/ok {:listing listing :context {} :exec-path "/x"})))
+                gpg-home/check (fn [_ctx _worktree env]
+                                 (swap! seen vary-meta assoc :gpg env)
+                                 (or gpg (dag/ok nil)))
                 helper-paths/program-path (constantly (when ssh {:program/path ssh}))]
     (sut/gate "/w" host-env url direction)))
 
@@ -77,6 +83,13 @@
              (get-in (gate seen [(entry "url.https://evil.example/o/r.insteadof" "https://github.com/o/r")]
                            "https://github.com/o/r" :fetch)
                      [:error :code]))))
+    (testing "given :local → the gpg home check on the clean environment, and its refusal returned; given :fetch or :push → no gpg home check"
+      (let [refused (dag/err :fix-gpg-home-refused "refused" {:path ".gh"})]
+        (is (= refused (gate seen [] nil :local :gpg refused)))
+        (is (= kept (:gpg (meta @seen))))
+        (doseq [direction [:fetch :push]]
+          (is (dag/ok? (gate seen [] "https://github.com/o/r" direction :gpg refused)) (name direction))
+          (is (nil? (:gpg (meta @seen))) (name direction)))))
     (testing "given an ssh address and the ssh program found → GIT_SSH_COMMAND runs it; given none found → refused"
       (is (= (pins/pinned-env "ssh" "/usr/bin/ssh")
              (select-keys (get-in (gate seen [] "git@github.com:o/r" :push :ssh "/usr/bin/ssh") [:data :env])
