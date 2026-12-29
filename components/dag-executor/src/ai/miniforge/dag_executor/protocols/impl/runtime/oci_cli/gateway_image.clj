@@ -30,6 +30,8 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
    [ai.miniforge.dag-executor.protocols.impl.runtime.images :as images]
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.acquisition
+    :refer [cleaning-up-on-throw mark-cleanup-throw!]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process
     :refer [default-exec-timeout-ms run-runtime-timed]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.session-files :as session-files]
@@ -120,37 +122,38 @@
    context, and returns the id the runtime wrote to its `--iidfile`, or a
    failure. Then it removes the
    directory. A build an interrupt ended throws (`unless-interrupted`) and
-   is no build failure. A throw before that removes it through
-   `cleanup/after-failure!` and propagates. A removal that fails after the
-   build returned keeps the build's result, with the removal's message
-   under `:cleanup`; an Error or interrupt from it propagates."
+   is no build failure. A throw before that removes it and propagates
+   (`cleaning-up-on-throw`), the removal's throw marked as a cleanup's. A
+   removal that fails after the build returned keeps the build's result,
+   with the removal's message under `:cleanup`; an Error or interrupt from
+   it propagates, marked as a cleanup's (`mark-cleanup-throw!`)."
   [descriptor dockerfile timeout-ms]
   (let [dir     (.toFile (Files/createTempDirectory "miniforge-gateway-image-" (make-array FileAttribute 0)))
         ctx     (io/file dir "context")
         iid     (io/file dir "iid")
-        built   (try+
-                  (.mkdir ctx)
-                  (io/copy dockerfile (io/file ctx "Dockerfile"))
-                  (let [r  (unless-interrupted
-                            (run-runtime-timed timeout-ms descriptor "build"
-                                               "--iidfile" (str iid)
-                                               "-t" (images/image :gateway)
-                                               "-f" (str (io/file ctx "Dockerfile"))
-                                               (str ctx)))
-                        id (when (and (zero? (:exit r)) (.exists ^File iid)) (image-id (slurp iid)))]
-                    (cond
-                      (not (zero? (:exit r))) (failed (str/trim (str (:err r))))
-                      (nil? id)               (failed (messages/t :gateway/image-no-id))
-                      :else                   (result/ok {:image id})))
-                  (catch Object _
-                    (cleanup/after-failure! (:throwable &throw-context) (partial session-files/delete-tree! dir))))
+        built   (cleaning-up-on-throw
+                 (partial session-files/delete-tree! dir)
+                 (fn []
+                   (.mkdir ctx)
+                   (io/copy dockerfile (io/file ctx "Dockerfile"))
+                   (let [r  (unless-interrupted
+                             (run-runtime-timed timeout-ms descriptor "build"
+                                                "--iidfile" (str iid)
+                                                "-t" (images/image :gateway)
+                                                "-f" (str (io/file ctx "Dockerfile"))
+                                                (str ctx)))
+                         id (when (and (zero? (:exit r)) (.exists ^File iid)) (image-id (slurp iid)))]
+                     (cond
+                       (not (zero? (:exit r))) (failed (str/trim (str (:err r))))
+                       (nil? id)               (failed (messages/t :gateway/image-no-id))
+                       :else                   (result/ok {:image id})))))
         removal (try+
                   (session-files/delete-tree! dir)
                   nil
                   (catch Object _
                     (let [t (:throwable &throw-context)]
                       (if (cleanup/fatal-cause t)
-                        (cleanup/propagate! t)
+                        (do (mark-cleanup-throw! t) (cleanup/propagate! t))
                         (or (ex-message t) (.getName (class t)))))))]
     (cond
       (nil? removal)       built
