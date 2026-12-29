@@ -48,6 +48,9 @@ send the other ninety a second time.
       function asked for the stage in the earlier run only. Under `:require-complete` it also fails a run that keeps
       a record no stage finished with, one the source no longer returns. Under `:allow-partial` that record makes
       the run `:partial`.
+   4. `failure` also asks `recovery/kept-from` about a publish stage of the earlier run that this run does not
+      have. Such a stage cannot refuse to publish beside a rejection. So under `:require-complete` the run fails
+      when a rejection may have kept its record from that stage, and names the stage.
 5. Two messages, one for each of those failures.
 
 A run without an earlier one behaves as before.
@@ -66,6 +69,9 @@ A run without an earlier one behaves as before.
    8. A stage that overwrites, but fails before it calls its sink, leaves the earlier deliveries as they were.
    9. A recovery that reads only rejected records fails, unless the earlier run had published some.
    10. A publish stage that is not spawned again leaves its failed record open, so the run fails and names the stage.
+       So does a record that a rule kept from that stage, when the run must be complete: an earlier run under
+       `:allow-partial` published one record through a spawned stage and rejected another, and the recovery
+       reads nothing. Under `:allow-partial` that recovery is `:partial`.
    11. A record read again whose check fails keeps its rejection, so a third run without it publishes nothing. A
        rejection by a stage that the run does not have also holds. Under `:allow-partial` the sink is then given
        the other records only, in its records and its datasets.
@@ -77,7 +83,7 @@ A run without an earlier one behaves as before.
    16. Deliveries that stand count as the stage's own: one that stays unknown fails the stage under
        `:require-complete`, and they are listed when the sink gives no account of the record that was due.
    17. A run that cannot be recovered is refused before any stage runs, in eleven cases.
-2. I broke the code of this PR in 20 places, one at a time, such as handing on no earlier rejection, sending every
+2. I broke the code of this PR in 23 places, one at a time, such as handing on no earlier rejection, sending every
    record again, and dropping the kept deliveries. Each fails a test. Two passed unnoticed until test 1.16.
 3. The runner's other tests pass unchanged, apart from the shared fixtures.
 

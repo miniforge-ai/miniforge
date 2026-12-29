@@ -271,7 +271,14 @@
         (is (str/includes? (:error result) "Archive"))
         (is (= [:failed {"a" {"Archive" :failed}}]
                ((juxt :pipeline-run/status (partial column :record/deliveries)) (:pipeline-run result))))
-        (is (= :completed (:pipeline-run/status (first (go-on earlier declared stages [{:id "a"}] {})))))))))
+        (is (= :completed (:pipeline-run/status (first (go-on earlier declared stages [{:id "a"}] {}))))))))
+  (testing "a rule kept b from it, and the source is empty now → a run that must be complete fails and names it"
+    (let [spawns  {:stage/quality-pack quality-pack :stage/spawn-fn :one-child :child/name "Archive"}
+          stages  [(stage "Ingest" :ingest {} []) (stage "Check" :validate spawns ["Ingest"])]
+          earlier (run allow-partial stages one-rejected (sink (atom []) {}))]
+      (is (= {"a" {"Archive" :delivered} "b" {}} (column :record/deliveries earlier)))
+      (is (str/includes? (:error (result-after earlier require-complete stages [] (sink (atom []) {}))) "Archive"))
+      (is (= :partial (:pipeline-run/status (first (go-on earlier allow-partial stages [] {}))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
