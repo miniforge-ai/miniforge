@@ -23,7 +23,8 @@
    - Interceptor factory function
 
    Pattern borrowed from Ixi's interceptors-pedestal component."
-  (:require [malli.core :as m]))
+  (:require [ai.miniforge.phase.loader :as loader]
+            [malli.core :as m]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -106,10 +107,15 @@
 
 (defmethod ^{:stratum 1} get-phase-interceptor :default
   [{:keys [phase]}]
-  (throw (ex-info (str "Unknown phase type: " phase
-                       ". Available: " (keys @defaults-registry))
-                  {:phase phase
-                   :available (keys @defaults-registry)})))
+  (let [available (keys @defaults-registry)
+        skipped (loader/skipped-phase-namespaces)]
+    (throw (ex-info (str "Unknown phase type: " phase
+                         ". Available: " available
+                         (when (seq skipped)
+                           (str ". Skipped, not on the classpath: " skipped)))
+                    {:phase phase
+                     :available available
+                     :skipped-namespaces skipped}))))
 
 ;; Registry management
 (defn ^{:stratum 1} register-phase-defaults!
