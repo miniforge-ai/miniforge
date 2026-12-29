@@ -188,7 +188,7 @@ version, so a helper running an older git is refused.
 
 ### Size
 
-The PR has 2174 reportable lines against main 67efd83b76, over the 600
+The PR has 2196 reportable lines against main 7a99fb461e, over the 600
 budget. It had 963 before the second review, which added 267, 1230
 before the third, which added 353: 105 in source, 245 in tests and 3
 in the Dockerfile, 1583 before the fourth, which added 94: 33 in
@@ -204,13 +204,14 @@ tests. The seventh review added 186 to the 1756: 51 in source and 135
 in tests. The eighth review added 196 to the 1942: 86 in source, 63 of
 them in `network.clj`, which the PR had not changed before, and 110 in
 tests. The ninth review added 36 to the 2138: 9 in source and 27 in
+tests. The tenth review added 22 to the 2174: 3 in source and 19 in
 tests. Of the third review's test lines, 129 are in
 `oci_cli_test.clj` and `oci_cli_test_support.clj`, most of them a move:
 the two `with-acquisition-timeout` tests go up to stratum 0 and
 `cancel-once-started` to the support file, and each moved line counts
 once removed and once added.
 
-1. Source, 815: `git_helper.clj` 380, `image.clj` 145 (the catalog
+1. Source, 818: `git_helper.clj` 383, `image.clj` 145 (the catalog
    rename, the sidecar refusal and label, the build messages, and the
    build not started after an interrupt), `git_helper_settings.clj` 75,
    `network.clj` 63 (the create's and the facts read's timeouts; the
@@ -218,7 +219,7 @@ once removed and once added.
    `git_version.clj` 39, `container.clj` 37, `oci_cli.clj` 24,
    `executor.clj` 19, `images.clj` 18, `process.clj` 13 and
    `launch.clj` 2.
-2. Tests, 1302: `oci_cli_git_helper_test.clj` 691,
+2. Tests, 1321: `oci_cli_git_helper_test.clj` 710,
    `git_helper_image_integration_test.clj` 147, `oci_cli_test.clj` 124,
    `oci_cli_image_test.clj` 117, `git_helper_runtime_version_test.clj`
    55, `oci_cli_security_gate_test.clj` 53, `network_test.clj` 23, `gateway_sidecar_test.clj` 15,
@@ -231,7 +232,7 @@ The helper's launch and its image are one change: the integration test
 launches the built image through `launch!` and removes it through
 `remove!`, so neither is checked without the other.
 
-MINIFORGE_PR_BUDGET_OVERRIDE: the helper and its image are one change; 1302 of the 2174 lines are tests.
+MINIFORGE_PR_BUDGET_OVERRIDE: the helper and its image are one change; 1321 of the 2196 lines are tests.
 
 ### First review
 
@@ -466,6 +467,16 @@ the keys the helper passes.
    was made.
 4. Thread 5085008124: no live Docker row; the Docker argv, the skipped
    `info` read and the label parsing have unit rows.
+
+### Tenth review
+
+1. Thread 5085640571: the catch around a failed launch's removal reads
+   the throwable from slingshot's context, not its object, which is the
+   data map when an ex-info is anywhere in the cause chain. A throw it
+   does not turn into the pending interrupt is rethrown as it came.
+2. Thread 5085640647: no change. An empty `ai.miniforge.sidecar` value
+   names no image key: `launch!` refuses such an image as unmarked, and
+   no Dockerfile here sets one.
 
 ## Testing Plan
 
@@ -809,6 +820,14 @@ assertions, 0 failures. Three mutants, each caught and restored: the facts read'
 bound read from the clock again, 2 failures; no deadline check after a
 passing git check, 2 failures and 1 error; a removal after a create that
 was never attempted, 1 failure.
+
+On the working tree of the tenth review's head: the same 13 namespaces,
+264 tests, 1852 assertions, 0 failures, and the three mutants above
+caught again. A mutant that passes slingshot's object, not the
+throwable, to the interrupt check was caught, 4 failures in
+`test-a-launch-throw-carrying-data-is-rethrown-whole`. One that
+rethrows with slingshot's `throw+` in place of `throw` survived: inside
+that catch both rethrow the same throwable.
 
 ## Deployment Plan
 
