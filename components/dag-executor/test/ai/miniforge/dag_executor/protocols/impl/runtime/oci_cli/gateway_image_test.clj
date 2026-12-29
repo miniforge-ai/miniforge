@@ -241,12 +241,15 @@
         gate           (promise)
         claim          gateway-image/claim!
         claims         (atom 0)
-        second-claimed (promise)]
+        second-claimed (promise)
+        first-read     (promise)]
     (with-redefs [process/run-runtime-timed (fn [_t _d & args]
                                               (if (= ["image" "inspect"] (take 2 args))
                                                 {:exit (if (@stores @store) 0 1) :out "" :err ""}
                                                 (let [in @store]
-                                                  (when (= 1 (swap! builds-run inc)) (deref gate 5000 nil))
+                                                  (when (= 1 (swap! builds-run inc))
+                                                    (deliver first-read true)
+                                                    (deref gate 5000 nil))
                                                   (spit (second (drop-while #(not= "--iidfile" %) args)) id)
                                                   (swap! stores conj in)
                                                   {:exit 0 :out "" :err ""})))
@@ -256,6 +259,7 @@
                                                 f))]
       (is (= :egress/gateway-image-building (get-in (gateway-image/ensure-image! podman 10) [:error :code]))
           "the first acquisition leaves its build running in store a")
+      (is (deref first-read 5000 false) "the first build has read store a before the store changes")
       (reset! store :b)
       (let [joined (future (ensure! podman))]
         (deref second-claimed 5000 nil)

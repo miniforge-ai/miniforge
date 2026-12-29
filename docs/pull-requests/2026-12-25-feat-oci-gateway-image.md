@@ -106,7 +106,8 @@ name, so only the executor's build may be run. This PR therefore takes the image
    10. An `image inspect` an interrupt ends propagates the interrupt, its flag set, keeps the kept id and starts no
        build. A build an interrupt ends throws the interrupt, its flag set, and removes its directory. A build that
        ran in one store and is joined from another, after the runtime moved, is refused; the next call in the new
-       store builds there and gets the id. The fake build now puts its image in the store, as a real one does.
+       store builds there and gets the id. The fake build now puts its image in the store, as a real one does. The
+   test changes the store only once the first build has read it, which a promise the build delivers shows.
 2. `dockerfile-pins-test` reads the gateway Dockerfile through `images/entry`, finds its download pinned and
    checked, and keeps #3318's check of one babashka version across images. `images-test`: `:gateway` is fully
    qualified and has its Dockerfile, and a test fails if it goes back into `task-runner-images`.
