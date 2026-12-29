@@ -37,7 +37,7 @@
   {"https" 443 "ssh" 22})
 
 (deftest ^{:stratum 0} test-an-address-is-read-as-git-reads-it
-  (testing "given https, ssh, scp-like, file, path, remote helper and other addresses → their transport, a scheme in another case kept as written, and for https, ssh and scp-like a lowercase host, the port and the path"
+  (testing "given https, ssh, scp-like, file, path, remote helper and other addresses, and a helper or scheme name that starts with a digit → their transport, a scheme in another case kept as written, and for https, ssh and scp-like a lowercase host, the port and the path; an scp-like address on an IPv4 host stays ssh"
     (doseq [[address parts] [["https://github.com/o/r" {:scheme "https" :host "github.com" :port nil :path "/o/r"}]
                              ["https://u:t@GitHub.com:443/o/r.git" {:scheme "https" :host "github.com" :port 443 :path "/o/r.git"}]
                              ["HTTPS://github.com/o/r" {:scheme "HTTPS"}]
@@ -51,6 +51,9 @@
                              ["/srv/r" {:scheme "file" :path "/srv/r"}]
                              ["./a:b" {:scheme "file" :path "./a:b"}]
                              ["ext::sh -c true" {:scheme "ext"}]
+                             ["1x::o/r" {:scheme "1x"}]
+                             ["192.0.2.1://o/r" {:scheme "192.0.2.1"}]
+                             ["10.0.0.1:o/r" {:scheme "ssh" :host "10.0.0.1" :port nil :path "o/r"}]
                              ["http://github.com/o/r" {:scheme "http"}]
                              ["git+ssh://github.com/o/r" {:scheme "git+ssh"}]]]
       (is (= parts (sut/url-parts address)) address))))

@@ -70,9 +70,10 @@
     (is (= "ssh://git@github.com:22/o/r" (outcome [(entry "url.ssh://git@github.com:22/.insteadof" "https://github.com/")] :fetch)))))
 
 (deftest ^{:stratum 2} test-an-address-of-another-transport-repository-or-port-is-refused
-  (testing "given url rules to http, a remote helper, https or ssh in another case, another host, another repository, port 2222, 8443 or ssh.github.com:443, an authority holding a ?, #, backslash or a character outside printable ASCII, an ssh authority holding a %, or an address with no host → each refused for its reason, the port and another repository's host named"
+  (testing "given url rules to http, a remote helper, a helper named from a digit, https or ssh in another case, another host, another repository, port 2222, 8443 or ssh.github.com:443, an authority holding a ?, #, backslash or a character outside printable ASCII, an ssh authority holding a %, or an address with no host → each refused for its reason, the port and another repository's host named; given a scheme named from a digit on the PR repository's own host → refused for its transport"
     (doseq [[base direction problem] [["http://github.com/" :fetch :fix/target-scheme]
                                       ["mfprobe::https://github.com/" :fetch :fix/target-scheme]
+                                      ["1x::" :push :fix/target-scheme]
                                       ["HTTPS://github.com/" :push :fix/target-scheme]
                                       ["SSH://git@github.com/" :fetch :fix/target-scheme]
                                       ["git@evil.example:" :push :fix/target-elsewhere]
@@ -90,6 +91,7 @@
       (let [variable (if (= :push direction) "pushinsteadof" "insteadof")]
         (is (= problem (outcome [(entry (str "url." base "." variable) "https://github.com/")] direction)) base)))
     (is (= :fix/target-no-host (outcome [] "https://:443/o/r" :fetch)))
+    (is (= :fix/target-scheme (outcome [(entry "url.192.0.2.1://.insteadof" "https://192.0.2.1/")] "https://192.0.2.1/o/r" :fetch)))
     (is (str/includes? (get-in (sut/check rules/rules [(entry "url.ssh://git@github.com:2222/.insteadof" "https://github.com/")] url :fetch)
                                [:error :message])
                        "port 2222"))

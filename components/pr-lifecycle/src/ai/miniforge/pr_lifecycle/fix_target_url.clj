@@ -46,11 +46,13 @@
    another case. A path has scheme \"file\" and itself as :path. A file://
    URL has scheme \"file\", and a :path, what follows file://, only when
    its authority is empty. Any other address has only the :scheme it
-   names: a remote helper's name before ::, or the scheme before ://."
+   names: a remote helper's name before ::, or the scheme before ://.
+   Either name is a letter or digit, then letters, digits, +, - or .,
+   as git reads them, so 192.0.2.1://o/r runs a helper, not ssh."
   [address]
-  (if-let [[_ helper] (re-matches #"(?s)([A-Za-z][A-Za-z0-9+.-]*)::.*" address)]
+  (if-let [[_ helper] (re-matches #"(?s)([A-Za-z0-9][A-Za-z0-9+.-]*)::.*" address)]
     {:scheme helper}
-    (if-let [[_ scheme rest] (re-matches #"(?s)([A-Za-z][A-Za-z0-9+.-]*)://(.*)" address)]
+    (if-let [[_ scheme rest] (re-matches #"(?s)([A-Za-z0-9][A-Za-z0-9+.-]*)://(.*)" address)]
       (let [[_ authority path] (re-matches #"(?s)([^/]*)(/.*)?" rest)
             [_ host port] (when-not (re-find #"[?#\\%]|[^\x21-\x7E]" authority)
                             (re-matches #"(?s)(?:[^@]*@)?(\[[^\]]*\]|[^@:\[\]]+)(?::(\d*))?" authority))]
