@@ -75,8 +75,11 @@
 
    With a run id, opening the PR is an effect transaction keyed on the run
    and the branch (see effects). A creation an earlier attempt left
-   mid-effect is settled by the lookup: a listed PR is judged as above,
-   none means it never opened and it is opened now. A PR the record names
+   mid-effect is settled by a lookup into every base
+   (`pr-lookup/any-base`): a listed PR is judged as a recorded one below,
+   its base read back, so one GitHub retargeted fails the release rather
+   than being opened again; none means it never opened and it is opened
+   now. A PR the record names
    outside :pr-repository, origin's repository, fails the release as
    :pr-repository-differs instead of being reused, on the host, where its
    number names another PR in the repository gh runs against, and in the
@@ -98,11 +101,12 @@
     :else
     (let [{:keys [release-meta base-branch host-mode? worktree-path
                   executor environment-id branch commit-sha]} state
-          lookup   #(if host-mode?
-                      (git/find-pr! worktree-path branch base-branch (:github-token state) (:pr-repository state))
-                      (sandbox/find-pr! executor environment-id branch base-branch (:pr-repository state)
-                                        (core/gh-exec-opts state)))
-          found    (lookup)
+          lookup   (fn [base]
+                     (if host-mode?
+                       (git/find-pr! worktree-path branch base (:github-token state) (:pr-repository state))
+                       (sandbox/find-pr! executor environment-id branch base (:pr-repository state)
+                                         (core/gh-exec-opts state))))
+          found    (lookup base-branch)
           existing (:pr found)
           key      (core/effect-key state effects/pr-create-class branch)
           dir      (effects/store-dir (:context state))
@@ -188,7 +192,10 @@
                 (effects/transact!
                  dir key {:branch branch :base base-branch}
                  #(let [r (create)] (core/effect-report r (pr-observed r)))
-                 (fn [_] (let [f (lookup)]
+                 ;; Into every base: GitHub may have retargeted a PR the
+                 ;; earlier attempt opened, which the base-filtered lookup
+                 ;; would miss and the creation would then repeat.
+                 (fn [_] (let [f (lookup pr-lookup/any-base)]
                            (when (result/succeeded? f)
                              {:effect/observed (some-> (:pr f) pr-observed)
                               :effect/matched? (some? (:pr f))}))))

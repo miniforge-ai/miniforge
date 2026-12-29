@@ -83,6 +83,10 @@
   "The base a release's PR goes into when the release names none."
   "main")
 
+(def ^{:stratum 0} any-base
+  "The base `lookup-argv` takes to list a branch's PRs into every base."
+  ::any-base)
+
 (defn ^{:stratum 0} base-argv
   "gh command printing the base branch of the PR at `pr-url`, given after
    `--` so that no URL reads as an option."
@@ -126,17 +130,20 @@
 
 (defn ^{:stratum 1} lookup-argv
   "gh command listing every PR, in any state, into `base` (main when nil,
-   as the PR's creation takes it) whose head is a branch named `branch`, in
-   any fork: one tab-separated `number url state head-sha head-owner
-   head-name fork?` line per PR, newest first, nothing when there is none.
-   A PR from the branch into another base is not this release's: a stacked
-   release into a parent branch opens its own. No limit: other forks' PRs
-   must not push the branch's own off the list."
+   as the PR's creation takes it; every base for `any-base`) whose head is
+   a branch named `branch`, in any fork: one tab-separated `number url
+   state head-sha head-owner head-name fork?` line per PR, newest first,
+   nothing when there is none. A PR from the branch into another base is
+   not this release's: a stacked release into a parent branch opens its
+   own. No limit: other forks' PRs must not push the branch's own off the
+   list."
   [branch base]
-  ["gh" "pr" "list" "--head" branch "--base" (or base default-base) "--state" "all" "--limit" every-pr
-   "--json" "number,url,state,headRefOid,headRepositoryOwner,headRepository,isCrossRepository"
-   "--jq" (str ".[] | [.number, .url, .state, .headRefOid, .headRepositoryOwner.login, .headRepository.name,"
-               " .isCrossRepository] | @tsv")])
+  (into ["gh" "pr" "list" "--head" branch]
+        (concat (when-not (= any-base base) ["--base" (or base default-base)])
+                ["--state" "all" "--limit" every-pr
+                 "--json" "number,url,state,headRefOid,headRepositoryOwner,headRepository,isCrossRepository"
+                 "--jq" (str ".[] | [.number, .url, .state, .headRefOid, .headRepositoryOwner.login,"
+                             " .headRepository.name, .isCrossRepository] | @tsv")])))
 
 (defn ^{:stratum 1} open-url
   "The URL in `open-argv` output of the PR whose head is in `repository`

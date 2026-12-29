@@ -75,6 +75,8 @@
     (testing "given a base → only PRs into it; given none → main's, the base a PR is created into then"
       (is (= "feat/parent" (flag "--base")))
       (is (= "main" (second (drop-while #(not= "--base" %) (pr-lookup/lookup-argv "mf/x" nil))))))
+    (testing "given any-base → no --base, so PRs into every base"
+      (is (not-any? #{"--base"} (pr-lookup/lookup-argv "mf/x" pr-lookup/any-base))))
     (is (= "all" (flag "--state")))
     (testing "other forks' PRs cannot push the branch's own past the limit"
       (is (= (str Integer/MAX_VALUE) (flag "--limit"))))
