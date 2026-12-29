@@ -129,6 +129,21 @@
         (doseq [[argv env] calls]
           (is (= "tok" (get env "GH_TOKEN")) (str argv)))))))
 
+(deftest ^{:stratum 2} test-a-blank-token-is-refused-while-a-withheld-token-s-blank-env-still-pushes
+  (testing "given a blank :github-token on a github.com origin → the scope step fails :release/invalid-token, and
+            no push runs"
+    (let [[state calls] (with-origin (atom github) 0 (constantly nil)
+                          #(core/step-scope-github-token {:host-mode? true :worktree-path "/tmp/wt"
+                                                          :github-token "" :create-pr? true}))]
+      (is (= :release/invalid-token (get-in state [:failure :type])))
+      (is (empty? calls))))
+  (testing "given a usable token withheld from a push to another host → the push runs, with GH_TOKEN and
+            GITHUB_TOKEN set empty"
+    (let [[r calls] (with-origin (atom tenant) 0 (constantly nil) #(git/push-branch! "/tmp/wt" "b" "tok"))]
+      (is (:success? r))
+      (is (= 1 (count calls)))
+      (is (= {"GH_TOKEN" "" "GITHUB_TOKEN" ""} (select-keys (second (first calls)) ["GH_TOKEN" "GITHUB_TOKEN"]))))))
+
 (deftest ^{:stratum 2} test-the-push-s-token-retry-checks-origin-again-right-before-it
   (testing "given a push that fails, during which origin is repointed to another host → no retry,
             so the token goes nowhere, and the reason is the other host"

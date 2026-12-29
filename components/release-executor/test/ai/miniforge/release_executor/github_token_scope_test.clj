@@ -28,6 +28,7 @@
    [ai.miniforge.release-executor.messages :as msg]
    [ai.miniforge.release-executor.pipeline :as pipeline]
    [ai.miniforge.release-executor.publication :as publication]
+   [ai.miniforge.release-executor.push-auth :as push-auth]
    [ai.miniforge.release-executor.shell :as shell]
    [babashka.fs :as fs]
    [clojure.string :as str]
@@ -111,6 +112,14 @@
   "The `gh auth status` call among CALLS."
   [calls]
   (first (filter #(str/starts-with? (first %) "gh auth status") calls)))
+
+(deftest ^{:stratum 0} test-a-usable-token-is-a-non-blank-string-with-no-nul-cr-or-lf
+  (testing "given a token with an inner space, a tab or U+007F → usable; given nil, blank, NUL, CR, LF or not a
+            string → not"
+    (doseq [t ["ghp_x" "a b" "a\tb" "a\u007fb"]]
+      (is (push-auth/usable-token? t) (pr-str t)))
+    (doseq [t [nil "" "  " "a\u0000b" "a\rb" "a\nb" false 7]]
+      (is (not (push-auth/usable-token? t)) (pr-str t)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -306,6 +315,27 @@
       (is (not (core/failed? state)))
       (is (= token (:github-token state)))
       (is (= "github.com/team/my-repo" (:pr-repository state))))))
+
+(deftest ^{:stratum 2} test-a-token-the-release-cannot-set-fails-only-where-it-would-be-kept
+  (testing "given a github.com origin and a token that is blank, holds a NUL, CR or LF, or is not a string → the
+            release fails as :release/invalid-token with a message that names no value, and gh does not run"
+    (doseq [bad ["" "  " "a\u0000b" "a\rb" "a\nb" false 7]]
+      (let [[state calls] (sandbox-release github-origin :github-token bad)]
+        (is (= {:type :release/invalid-token :message (msg/t :scope/token-unusable)} (:failure state)) (pr-str bad))
+        (is (nil? (auth-call calls)) (pr-str bad)))
+      (let [[state [argv]] (host-release github-origin :github-token bad)]
+        (is (= {:type :release/invalid-token :message (msg/t :scope/token-unusable)} (:failure state)) (pr-str bad))
+        (is (nil? argv) (pr-str bad)))))
+  (testing "given no token → no token and no refusal"
+    (let [[state [argv]] (host-release github-origin :github-token nil)]
+      (is (not (core/failed? state)))
+      (is (nil? (:github-token state)))
+      (is (some? argv))))
+  (testing "given a token with a NUL and an origin off github.com → it is dropped, not refused"
+    (let [[state calls] (sandbox-release "https://tenant.ghe.com/o/r.git" :github-token "a\u0000b")]
+      (is (not (core/failed? state)))
+      (is (nil? (:github-token state)))
+      (is (some? (auth-call calls))))))
 
 (deftest ^{:stratum 2} test-a-token-anomaly-with-no-type-of-its-own-fails-with-the-anomaly-s-type
   (testing "given a token anomaly whose data has no :type and a github.com origin →

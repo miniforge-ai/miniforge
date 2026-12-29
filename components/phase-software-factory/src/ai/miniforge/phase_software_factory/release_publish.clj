@@ -28,8 +28,7 @@
             [ai.miniforge.phase-software-factory.messages :as messages]
             [ai.miniforge.release-executor.interface :as release-executor]
             [ai.miniforge.response.interface :as response]
-            [ai.miniforge.workspace.interface :as workspace]
-            [clojure.string :as str]))
+            [ai.miniforge.workspace.interface :as workspace]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -43,9 +42,10 @@
 
    Returns a non-blank string, nil when no source gives one, or an
    anomaly: the one `config/resolve-token` returned, or a
-   :release/invalid-token one naming the source of a token that is not a
-   non-blank string, or holds a NUL or a line break, which no process
-   environment takes. Its text never includes the value. The release
+   :release/invalid-token one naming the source of a token that is not
+   `release-executor/usable-token?`: a non-blank string with no NUL or
+   line break, which no process environment takes. Its text never
+   includes the value. The release
    executor's `step-scope-github-token` fails the release with an anomaly
    when origin is on github.com, where the token would be used, and drops
    it for any other host."
@@ -57,7 +57,7 @@
                                 (when-some [token (config/resolve-token :github)]
                                   [:config/resolve-token token])))]
     (if (or (anomaly/anomaly? token)
-            (and (string? token) (not (str/blank? token)) (not (re-find #"[\x00\r\n]" token))))
+            (release-executor/usable-token? token))
       token
       (anomaly/anomaly :invalid-input
                        (messages/t :release/invalid-token {:source source})

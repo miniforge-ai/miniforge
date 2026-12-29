@@ -534,7 +534,10 @@
    A token that is an anomaly, as the release phase gives a refused one,
    fails the release with its text and its :type, else the anomaly's own
    type, when it would be kept, and
-   is dropped otherwise. Each read is bounded by
+   is dropped otherwise. So does any other token that is not
+   `push-auth/usable-token?`, as :release/invalid-token with a message
+   that names no value: this is where the token becomes GH_TOKEN.
+   Each read is bounded by
    `git/config-list-timeout-ms`, on the host and in the sandbox, and one
    stopped at that deadline or interrupted fails the release, with the
    read's error, or `stop-message`'s text when it wrote none.
@@ -561,7 +564,7 @@
           prepared  (:pr-repository state)
           pinned    (assoc state :pr-repository repository)
           token     (:github-token state)
-          remotes-r (when (and token (= push-auth/trusted-host host))
+          remotes-r (when (and (some? token) (= push-auth/trusted-host host))
                       (read-origin state list-argv))]
       (cond
         (stopped? url-r)
@@ -598,6 +601,9 @@
 
         (anomaly/anomaly? token)
         (fail state (or (get-in token [:anomaly/data :type]) (:anomaly/type token)) (:anomaly/message token))
+
+        (not (push-auth/usable-token? token))
+        (fail state :release/invalid-token (msg/t :scope/token-unusable))
 
         :else
         (assoc pinned :pr-host host)))))

@@ -49,6 +49,13 @@
    cannot point gh, or a token, at another repository or host."
   {"GH_REPO" ""})
 
+(defn ^{:stratum 0} usable-token?
+  "True when TOKEN is a GitHub token the release can set in a process
+   environment: a string, not blank, with no NUL, CR or LF. The one rule
+   for a token, in the release phase and in this executor."
+  [token]
+  (boolean (and (string? token) (not (str/blank? token)) (not (re-find #"[\x00\r\n]" token)))))
+
 (defn ^{:stratum 0} percent-encoded?
   "True when URL, a remote's address, holds a `%` anywhere: in its
    userinfo, its host or its path. The release names one repository from
