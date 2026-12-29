@@ -25,9 +25,16 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn ^{:stratum 0} suppressed-tree
-  "`throwable` and every throwable it suppresses, at any depth."
+  "`throwable` and every throwable it suppresses, at any depth, each once,
+   depth first. A throwable already visited, by identity, is not walked
+   again, so two throwables that suppress each other end the walk."
   [throwable]
-  (tree-seq some? #(seq (.getSuppressed ^Throwable %)) throwable))
+  (loop [pending (list throwable) seen []]
+    (if-let [[t & more] (seq pending)]
+      (if (or (nil? t) (some #(identical? t %) seen))
+        (recur more seen)
+        (recur (into more (reverse (.getSuppressed ^Throwable t))) (conj seen t)))
+      seen)))
 
 (defn ^{:stratum 0} suppress-where-rethrown!
   "Adds `ex` as suppressed to `t`, and to the Error or interrupt in `t`'s
