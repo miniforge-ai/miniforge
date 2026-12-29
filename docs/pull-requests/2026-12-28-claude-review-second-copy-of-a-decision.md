@@ -58,8 +58,9 @@ the call.
 - Against main's reviewer prompt, the new check fails. A Python regex check with the same pattern found no match.
 - The pattern rejects four weakened texts. Two are "`:blocking` only if a test fails" and "A call to the function is
   enough". The others are a trigger that names only pasted code and an example without the hardcoded set.
-- The pattern also rejects the item with a sentence added after its fix, on the same line or the next. It still
-  matches when a new item follows this one.
+- The pattern also rejects text added to the item after its fix. That covers a sentence on the same line or the
+  next, a nested bullet, and an indented paragraph after a blank line. It still matches when a new item follows
+  this one, or when the item ends the prompt.
 - The pre-commit hook passed for the commit.
 
 ## Deployment Plan
@@ -71,8 +72,8 @@ None. The prompts load from resources on the next run.
 - #3604 added the "A read with no writer" item that this item follows. Its PR doc is
   `docs/pull-requests/2026-12-27-claude-reads-need-a-writer.md`.
 - The dogfood run's output is not landed. Its per-rule result needs to agree with the overall verdict first.
-  Whether `:evaluation/passed?` should follow `check-artifact`'s `:passed?` on `:require-approval` violations is a
-  separate decision.
+  PR #3653 makes `:evaluation/passed?` follow `check-artifact`'s `:passed?`, so a `:require-approval` violation fails
+  the evaluation.
 - The review retry that runs when a rejection lists no blockers has no `context_grep`, so it cannot apply this item.
   PR #3649 fixes that.
 
