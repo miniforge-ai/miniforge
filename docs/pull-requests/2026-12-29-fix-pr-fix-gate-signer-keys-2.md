@@ -111,9 +111,9 @@ verifier, and the pinned options set `fetch.recurseSubmodules=false`, so no nest
 
 ## Size
 
-339 reportable lines, under the 600-line budget: 113 source, 226 test, counted from #3701's head. Three commits, of
+342 reportable lines, under the 600-line budget: 115 source, 227 test, counted from #3701's head. Four commits, of
 150 lines (the directions, the push signing pin and their tests), 153 (`fix-gpg-home`, the gate's call and their unit
-tests) and 40 (the real-gpg project test), and this doc.
+tests), 40 (the real-gpg project test) and 5 (that test's bound), a merge of #3701's branch, and this doc.
 
 ## Deployment Plan
 
