@@ -1687,10 +1687,10 @@ sender's, apart from the controls' own. Source NAT can hide that sender's addres
     before any directory is made in it. So do a file system that gives no POSIX owner and mode and a process uid
     that cannot be read. With the sticky bit set on that root, the check passes, and so does this host's default
     temp root. A root checked against a uid other than its owner's fails. The directory is made in the temp root's
-    real path. A made entry that is a link, a file, another uid's directory or a directory its group can write is
-    refused; a link's target keeps its contents and modes, with nothing written in it. When the refused entry's
-    deletion fails, the launch still fails with the refusal, which reports the failed deletion and names the
-    directory.
+    real path. A made entry that is a link, a file, another uid's directory or a directory its group or others can
+    write, sticky bit or not, is refused; a link's target keeps its contents and modes, with nothing written in it.
+    When the refused entry's deletion fails, the launch still fails with the refusal, which reports the failed
+    deletion and names the directory.
 53. With another container that takes the sidecar's name once its `run` returns, the value reaches only the
     container that `run` started, and the delivery, the logs and the state reads name its full id. A `run`
     whose output is not one full container id fails the start.
