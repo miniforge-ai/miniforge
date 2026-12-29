@@ -32,9 +32,9 @@ them kept these facts.
    builds it, so any other value makes that poll's output unreadable (`:gh-output-unparseable`), as a missing URL
    does. No stored record is validated against this schema: the monitor saves watermarks and budgets, not PR records.
 3. `monitor-loop-cycle/handle-batch!` handles a poll's actionable comments in turn, in the same order as before,
-   through a reduce in place of a `mapv`. After a handler whose result has `:success? true` and a `:commit-sha` c, the
-   following handlers get the record with c as `:pr/sha`; any other result leaves the record as it is. The cycle's
-   `:results` are the handlers' results, in comment order, as before.
+   through a reduce in place of a `mapv`. After a handler whose result passes `schema/succeeded?` and has a
+   `:commit-sha` c, the following handlers get the record with c as `:pr/sha`; any other result leaves the record as
+   it is. The cycle's `:results` are the handlers' results, in comment order, as before.
 4. `monitor-handlers`: the `:handler/fix-failed` log data names the PR number and the comment id.
 5. `controller`:
    1. `controller-state/record-head!` (new) records a commit as the controller's `:pr :pr/head-sha`; nil records
@@ -85,24 +85,25 @@ Two other readers of a PR's head take it from GitHub, not from these records:
 3. `monitor-batch-head-test` (new, run-cycle against a temporary miniforge home; at most 74 ms warm on the
    JVM, best of three, so a brick test):
    1. `test-each-handler-of-a-batch-gets-the-head-a-handler-before-it-pushed`: three change requests in one poll,
-      with the handlers stubbed. When no handler returns a commit, and when a failed handler returns one, every
-      handler gets the record as polled. When the first pushes c1 and the second c2, the handlers get abc123, c1
-      and c2. In every row the handlers run in comment order, only `:pr/sha` changes, and the cycle's `:results` are
-      exactly the handlers' results in that order.
+      with the handlers stubbed. When no handler returns a commit, when a failed handler returns one, and when a
+      handler's `:success?` is the string `"true"`, every handler gets the record as polled. When the first pushes c1
+      and the second c2, the handlers get abc123, c1 and c2. In every row the handlers run in comment order, only
+      `:pr/sha` changes, and the cycle's `:results` are exactly the handlers' results in that order.
    2. `test-a-failed-fix-logs-its-pr-and-comment`: a change request whose fix fails logs `:handler/fix-failed` with
       the PR number and comment id.
-4. Mutation check, 15 mutants, all killed, with the restored tests passing (62 tests, 214 assertions): the `--json`
-   field and the record key dropped; the schema loosened to `any?`; the monitor passing a commit without success, not
-   passing it, and reversing the results; the log ids dropped; each of the three `record-head!` calls dropped; a
-   failed fix recorded; nil recorded; `pushed-head` dropping the resolution's commit or the `:worktree-behind`
-   commit, and taking the `:new-sha` of any failed outcome.
+4. Mutation check, 16 mutants, all killed: the `--json` field and the record key dropped; the schema loosened to
+   `any?`; the monitor reading `:success?` by truthiness, passing a commit without success, not passing it, and
+   reversing the results; the log ids dropped; each of the three `record-head!` calls dropped; a failed fix recorded;
+   nil recorded; `pushed-head` dropping the resolution's commit or the `:worktree-behind` commit, and taking the
+   `:new-sha` of any failed outcome. The restored tests pass.
 5. The pr-lifecycle namespaces touched (`pr-poller-test`, `controller-test`, `monitor-loop-test`,
    `monitor-state-persistence-test`, `monitor-handlers-test`, `monitor-batch-head-test`) pass on the JVM and in
    Babashka.
 
 ## Size
 
-203 reportable lines, under the 600-line budget: 54 source, 149 test. Two commits, of 193 and 44 lines, and this doc.
+207 reportable lines, under the 600-line budget: 55 source, 152 test. Three commits, of 193, 44 and 10 lines, and this
+doc.
 
 ## Deployment Plan
 

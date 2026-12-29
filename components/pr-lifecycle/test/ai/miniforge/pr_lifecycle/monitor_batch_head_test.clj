@@ -108,7 +108,10 @@
             ["abc123" "abc123" "abc123"]]
            [44 "the first pushes c1 and the second c2"
             [{:success? true :commit-sha "c1"} {:success? true :commit-sha "c2"} {:success? false :reason :x}]
-            ["abc123" "c1" "c2"]]]]
+            ["abc123" "c1" "c2"]]
+           [45 "a handler whose success is the string \"true\", with a commit"
+            [{:success? "true" :commit-sha "c1"} {:success? false :reason :x} {:success? true}]
+            ["abc123" "abc123" "abc123"]]]]
     (testing (str "given three change requests in one poll, " given " → the handlers see heads " heads
                   ", in comment order, and the cycle's results are the handlers' own, in that order")
       (let [seen   (atom [])

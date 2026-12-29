@@ -30,6 +30,7 @@
    [ai.miniforge.pr-lifecycle.monitor-state :as state]
    [ai.miniforge.pr-lifecycle.pr-poller :as poller]
    [ai.miniforge.resource-cleanup.interface :as cleanup]
+   [ai.miniforge.schema.interface :as schema]
    [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -163,9 +164,9 @@
       (let [_       (emit-classification-events! monitor number classified)
             results (first
                      (reduce (fn [[done pr] actionable]
-                               (let [{:keys [success? commit-sha] :as result} (handle-comment monitor pr actionable)]
+                               (let [{:keys [commit-sha] :as result} (handle-comment monitor pr actionable)]
                                  [(conj done result)
-                                  (cond-> pr (and success? commit-sha) (assoc :pr/sha commit-sha))]))
+                                  (cond-> pr (and (schema/succeeded? result) commit-sha) (assoc :pr/sha commit-sha))]))
                              [[] pr-info]
                              (actionable-comments classified)))]
         (state/emit! monitor
