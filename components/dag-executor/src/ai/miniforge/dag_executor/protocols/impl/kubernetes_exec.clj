@@ -57,7 +57,9 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} host-ms
-  "`no-deadline-host-ms` when `timeout-ms` sets no deadline."
+  "The host's bound on `kubectl exec`: `env-deadline/host-timeout-ms`,
+   which ends `env-deadline/host-grace-ms` after the command's deadline,
+   or `no-deadline-host-ms` when `timeout-ms` sets no deadline."
   [timeout-ms]
   (if (env-deadline/bounded? timeout-ms)
     (env-deadline/host-timeout-ms timeout-ms)

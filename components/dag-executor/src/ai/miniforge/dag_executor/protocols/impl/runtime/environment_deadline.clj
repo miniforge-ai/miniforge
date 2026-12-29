@@ -43,7 +43,14 @@
 
 (def ^{:stratum 0} host-grace-ms
   "How much longer the host waits for the runtime CLI than the command's
-   deadline: time for the supervisor to stop the command and exit."
+   deadline: time for the supervisor to stop the command and exit. For a
+   command still running at its deadline, a runtime CLI that passes on
+   the supervisor's exit returns within about `stop-grace-seconds` of that
+   deadline, since the supervisor waits that long between TERM and KILL. A
+   CLI that does not exit is stopped at the end of this grace, and
+   stopping it can take up to twice `process/graceful-shutdown-ms` more.
+   On such a runtime the capsule's release, under its own bounds, then
+   sets when the run ends."
   10000)
 
 (def ^{:stratum 0} ms-per-second
@@ -179,7 +186,9 @@
 
 (defn ^{:stratum 1} host-timeout-ms
   "Later than `timeout-ms`, so the supervisor stops the command before the
-   host stops the CLI. Unchanged when `timeout-ms` sets no deadline."
+   host stops the CLI, and the host's wait can end after the command's
+   deadline (`host-grace-ms` says by how much). Unchanged when
+   `timeout-ms` sets no deadline."
   [timeout-ms]
   (if (bounded? timeout-ms)
     (+ timeout-ms host-grace-ms)

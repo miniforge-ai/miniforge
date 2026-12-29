@@ -48,8 +48,11 @@
 (def ^{:stratum 0} stand-in-signer
   "A gpg.program for the signing test. git takes the program's stdout as
    the signature once its status output, on stderr, says SIG_CREATED. It
-   reads no key and signs nothing."
-  (str "#!/bin/sh\necho >&2\necho '[GNUPG:] SIG_CREATED ' >&2\n"
+   reads no key and signs nothing. It reads its stdin to the end first, as
+   gpg does: git writes the commit to it and fails the signing when that
+   write fails, as it does when the program exits before git has written
+   it all."
+  (str "#!/bin/sh\ncat >/dev/null\necho >&2\necho '[GNUPG:] SIG_CREATED ' >&2\n"
        "printf -- '-----BEGIN PGP SIGNATURE-----\\nstub\\n-----END PGP SIGNATURE-----\\n'\n"))
 
 (def ^{:stratum 0} fix-files

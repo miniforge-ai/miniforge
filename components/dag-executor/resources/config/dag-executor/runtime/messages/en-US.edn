@@ -141,4 +141,40 @@
   :gateway/capability-missing
   "Runtime {kind} lacks {capability}, which the model gateway needs under the {profile} network profile."
   :gateway/gate-refused
-  "The model gateway sidecar's launch broke these rules of its security gate: {rules}. Nothing was created."}}
+  "The model gateway sidecar's launch broke these rules of its security gate: {rules}. Nothing was created."
+  :gateway/image-failed
+  "Could not build the model gateway image, so the governed launch stopped before anything was created: {reason}"
+  :gateway/image-building
+  "The model gateway image {image} was still building after {ms} ms, so the governed launch stopped before anything was created. The build goes on while this process runs, and a later acquisition in it uses the image; the layers it has fetched stay cached either way. Retry the run."
+  :gateway/image-no-id
+  "the build wrote no image id to its --iidfile"
+  :gateway/image-not-in-store
+  "the store the runtime reaches now does not hold the image the build made, as when the runtime has moved to another store; the next acquisition builds it there"
+  :gateway/image-interrupted
+  "The model gateway image step was interrupted."
+  :gateway/image-no-dockerfile
+  "the Dockerfile {path} is not on the classpath"
+  :gateway/program-missing
+  "The model gateway program file {file} is not on miniforge's classpath, so the governed launch stopped before anything was created."
+  :gateway/program-dir-unsafe
+  "{path}, the model gateway's temp root or a directory above it, can be changed by a user other than this one and root (owner uid {uid}, mode {mode}), so the governed launch stopped before its program directory was made. Set java.io.tmpdir to a directory that only this user and root can change."
+  :gateway/program-dir-unchecked
+  "The file system of {dir} gives no POSIX owner and mode, so the model gateway's temp root could not be checked and the governed launch stopped before its program directory was made."
+  :gateway/program-dir-no-uid
+  "This process's uid could not be read from {program} -u, so the model gateway's temp root could not be checked and the governed launch stopped before its program directory was made."
+  :gateway/program-dir-not-own
+  "{path}, the model gateway's program directory, is not a directory that this process's user owns and alone can write (owner uid {uid}, mode {mode}), so the governed launch stopped before any program file was written."
+  :gateway/run-failed
+  "Could not start the model gateway sidecar {sidecar}, so the governed launch stopped: {err}"
+  :gateway/run-no-id
+  "The model gateway sidecar {sidecar} was started, but the runtime printed no full container id for it, so the governed launch stopped."
+  :gateway/delivery-failed
+  "Could not deliver the credential to the model gateway sidecar {sidecar}, so the governed launch stopped: {err}"
+  :gateway/not-ready
+  "The model gateway sidecar {sidecar} did not report ready within {ms} ms, so the governed launch stopped."
+  :gateway/exited
+  "The model gateway sidecar {sidecar} exited during its start, so the governed launch stopped. Its output is not copied here: no message may hold any part of the credential the sidecar was given."
+  :gateway/sidecar-remove-failed
+  "Could not remove the model gateway sidecar {sidecar}."
+  :gateway/program-dir-remove-failed
+  "Could not remove the model gateway's program directory {dir}: {err}"}}

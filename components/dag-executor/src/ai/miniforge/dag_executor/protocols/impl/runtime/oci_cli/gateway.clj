@@ -59,6 +59,14 @@
    backend's `:secret-wait-ms` in backends.edn (§5.8.1)."
   30000)
 
+(def ^{:stratum 0} default-build-timeout-ms
+  "The fallback for the longest the gateway image build may run, when the
+   declaration gives no `:build-timeout-ms`. The active value is the
+   backend's `:build-timeout-ms` in backends.edn (§5.8.1). A first build
+   pulls the JDK base image and downloads babashka. One image serves every
+   backend, so a build already running keeps the ceiling it started with."
+  (* 15 60 1000))
+
 (def ^{:stratum 0} mount-path
   "Where the sidecar sees the host directory holding the program (`src/`)
    and its configuration, read-only."
@@ -225,8 +233,9 @@
    miniforge's own env.
 
    Ok data: :backend, :declaration, :credential-names, :upstream (with no
-   trailing `/`, since the gateway appends the request's path), and :value,
-   a function of no arguments returning the value."
+   trailing `/`, since the gateway appends the request's path),
+   :build-timeout-ms (the declaration's, else `default-build-timeout-ms`),
+   and :value, a function of no arguments returning the value."
   [backend declaration credential-names env-config process-env]
   (if (nil? declaration)
     (refused :egress/credential-not-substitutable :gateway/no-declaration {:backend backend})
@@ -262,6 +271,7 @@
                     :declaration      declaration
                     :credential-names (set credential-names)
                     :upstream         upstream
+                    :build-timeout-ms (get declaration :build-timeout-ms default-build-timeout-ms)
                     :value            (constantly v)})))))
 
 (defn ^{:stratum 1} drain-ms
@@ -287,10 +297,10 @@
    :secret-wait-ms (get declaration :secret-wait-ms default-secret-wait-ms)})
 
 (defn ^{:stratum 2} deliver-args
-  "`exec` argv that delivers the secret on stdin (§5.8.4 item 2). The
-   script writes stdin to an owner-only file in the tmpfs and renames it
-   into place, so the gateway never reads a partial secret; the argv holds
-   only paths."
-  [sidecar]
-  ["exec" "-i" sidecar "sh" "-c"
+  "`exec` argv that delivers the secret on stdin to `container`, the
+   sidecar's full id (§5.8.4 item 2). The script writes stdin to an
+   owner-only file in the tmpfs and renames it into place, so the gateway
+   never reads a partial secret; the argv holds only paths."
+  [container]
+  ["exec" "-i" container "sh" "-c"
    (str "umask 077 && cat > " secret-dir "/secret.tmp && mv " secret-dir "/secret.tmp " secret-file)])
