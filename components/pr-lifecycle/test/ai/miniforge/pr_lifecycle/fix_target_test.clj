@@ -112,7 +112,7 @@
       (is (= "git.example:/repo.git" (outcome [(entry "url.git.example:/.insteadof" "https://git.example/")] repo-url :fetch))))))
 
 (deftest ^{:stratum 2} test-a-file-address-is-allowed-only-on-the-operators-protocol-file-allow
-  (testing "given a file URL → refused; with protocol.file.allow always in local config → refused; in global config → allowed, but not for FILE://, nor, with the file message, for a file URL with an authority, a path holding a % or the helper form file::; overridden by never in system or global config after it → refused"
+  (testing "given a file URL → refused; with protocol.file.allow always in local config → refused; in global config → allowed, but not for FILE://, nor, with the file message, which names the helper form, for a file URL with an authority, a path holding a % or the helper form file::; overridden by never in system or global config after it → refused"
     (let [file-url "file:///srv/r"
           allow #(entry "protocol.file.allow" %1 %2)]
       (is (= :fix/target-scheme (outcome [] file-url :push)))
@@ -123,6 +123,7 @@
         (is (= :fix/target-file-elsewhere (outcome [(allow "always" "global")] other :push)) other))
       (let [text (get-in (sut/check rules/rules [(allow "always" "global")] "file://localhost/srv/r" :push) [:error :message])]
         (is (str/includes? text "a file address of another repository, or one the fix loop does not compare"))
+        (is (str/includes? text "a file:: helper address"))
         (is (not (str/includes? text "this machine"))))
       (is (= file-url (outcome [(allow "user" "system") (allow "always" "local")] file-url :push)))
       (is (= :fix/target-scheme (outcome [(allow "always" "global") (allow "never" "global")] file-url :push))))))

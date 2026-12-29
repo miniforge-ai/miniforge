@@ -251,7 +251,7 @@
   :fix/target-elsewhere
   "the config's url rules give an address of another repository, on {host}"
   :fix/target-file-elsewhere
-  "the config's url rules give a file address of another repository, or one the fix loop does not compare: a file:// URL with an authority, an address whose path holds a %, or one with no path"
+  "the config's url rules give a file address of another repository, or one the fix loop does not compare: a file:// URL with an authority, a file:: helper address, an address whose path holds a %, or one with no path"
   :fix/target-no-host
   "the config's url rules give an address whose authority names no host the fix loop reads: it is empty, holds two @, or holds a ?, #, backslash or a character outside printable ASCII"
   :fix/target-no-slash
