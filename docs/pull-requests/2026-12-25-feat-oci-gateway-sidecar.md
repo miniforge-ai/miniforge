@@ -19,7 +19,7 @@ directory is made there, and that the entry made is a directory this user owns a
 
 ### Size
 
-This PR is 1149 reportable lines against #3342, 549 over the 600-line budget. 648 of them are tests. The
+This PR is 1398 reportable lines against #3342, 798 over the 600-line budget. 820 of them are tests. The
 excess comes from review fixes to `start!` and `release!` and from their record:
 
 1. Rollback on a throw or an interrupt, and release out of reach of an interrupt.
@@ -33,6 +33,8 @@ excess comes from review fixes to `start!` and `release!` and from their record:
    tests.
 7. The image build's ceiling passed through, the delivery and the ready wait naming the sidecar by the id its
    `run` printed, and a staging refusal kept when its directory cannot be deleted, 131 lines with their tests.
+8. The temp root checked against this process's uid before the program directory is made, and the directory
+   made checked without following a link, 249 lines with their tests.
 
 `start!`'s rollback is `release!`, so the two cannot land in separate PRs.
 
@@ -203,8 +205,9 @@ same name from another acquisition stays.
    passes.
 3. `dir-trust-id-integration-test`, in projects/miniforge since it starts processes: a stand-in `id` sees no
    `HOME`, so `id` runs with an empty environment, and one that has not exited within the bound gives no uid.
-4. `network-test`: the options follow the keys, in order. 43 tests, 336 assertions with `gateway-sidecar-test` and
-   `dir-trust-test`, on the JVM. These mutants each failed the tests: no rollback on a throw, `release!` within
+4. `network-test`: the options follow the keys, in order. 44 tests, 340 assertions with `gateway-sidecar-test`,
+   `dir-trust-test` and `dir-trust-id-integration-test`, on the JVM. These mutants each failed the tests: no
+   rollback on a throw, `release!` within
    reach of an interrupt, a failed release after a throw dropped, a directory failure thrown or dropped, a failed
    release without the evidence,
    the rollback's failure dropped, no stop check, no removal on a throw while staging, evidence read by name or
