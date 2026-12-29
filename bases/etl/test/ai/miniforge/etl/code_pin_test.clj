@@ -51,8 +51,16 @@
   "The name of an archive, as a library's jar has one."
   "library.jar")
 
+(def ^{:stratum 0} ^:private missing-library
+  "The name of a classpath entry that is not there."
+  "gone.jar")
+
+(def ^{:stratum 0} ^:private abc
+  "The text that the tests write as an archive's bytes."
+  "abc")
+
 (def ^{:stratum 0} ^:private abc-digest
-  "The SHA-256 digest of the three bytes of the text abc, in hex."
+  "The SHA-256 digest of the three bytes of `abc`, in hex."
   "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
 
 (def ^{:stratum 0} ^:private sources
@@ -110,8 +118,8 @@
 (deftest ^{:stratum 1} test-an-archive-is-named-by-its-bytes
   (let [algorithm @#'code-pin/digest-algorithm
         jar       (io/file fx/*dir* library)
-        _         (spit jar "abc")
-        classpath (str/join File/pathSeparator [(str fx/*dir*) (str jar) (str (io/file fx/*dir* "gone.jar"))])]
+        _         (spit jar abc)
+        classpath (str/join File/pathSeparator [(str fx/*dir*) (str jar) (str (io/file fx/*dir* missing-library))])]
     (testing "given a file → its name, and the digest of its bytes"
       (is (= [library abc-digest] (#'code-pin/archive algorithm (str jar)))))
     (testing "given a classpath with a directory, a file and an entry that is not there → the file alone"
