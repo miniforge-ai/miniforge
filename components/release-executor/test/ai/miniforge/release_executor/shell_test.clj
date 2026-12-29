@@ -63,6 +63,13 @@
               cleared stays cleared"
       (is (= "[] unset" (bound {:ignore-defaults-env? true}))))))
 
+(deftest ^{:stratum 0} test-an-extra-env-bound-in-the-process-defaults-is-ignored-by-shell-unless-interrupted
+  (testing "given *defaults* binding a variable in :extra-env → a child started through shell-unless-interrupted
+            does not see it"
+    (binding [process/*defaults* (assoc process/*defaults* :extra-env {"MF_BOUND" "x"})]
+      (is (= "unset" (str/trim (:out (shell/shell-unless-interrupted {:out :string :env {"PATH" (System/getenv "PATH")}}
+                                                                     "sh" "-c" "echo ${MF_BOUND-unset}"))))))))
+
 (deftest ^{:stratum 0} options-test
   (testing ":env is the environment the child starts from, :in its stdin, and :out :bytes keeps stdout as bytes"
     (let [r (shell/run-bounded ["sh" "-c" "cat; echo \"${ONLY-unset} ${HOME-unset}\""]

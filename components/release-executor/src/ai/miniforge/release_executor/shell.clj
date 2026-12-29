@@ -238,11 +238,13 @@
    `process/shell` on such a thread starts the process and then stops
    waiting for it. An interrupt during the wait still throws
    InterruptedException, as `process/shell` does, and leaves the process
-   running."
+   running. Unless `opts` give an :extra-env, it is empty, so one bound in
+   `babashka.process/*defaults*` adds nothing to the child's :env, as for
+   `run-bounded`'s :ignore-defaults-env?."
   [opts & args]
   (if (.isInterrupted (Thread/currentThread))
     (interrupted-result :shell/interrupted-before-start (command-label args))
-    (apply process/shell opts args)))
+    (apply process/shell (merge {:extra-env {}} opts) args)))
 
 (defn ^{:stratum 2} run-bounded
   "Run argv `args` with `non-interactive-env`, a deadline, and empty stdin

@@ -36,14 +36,16 @@
       (git! base "init" "-q" other)
       (git! other "config" "hook.audit.command" "true")
       (let [head (commit-text! worktree "second")
-            [logged hooks pushed]
+            [logged read hooks pushed]
             (binding [process/*defaults* (assoc process/*defaults* :extra-env {"GIT_DIR" (str (fs/path other ".git"))})]
               [(git/bounded-exec! worktree ["git" "log" "-1" "--format=%s"] 5000)
+               (git/exec! worktree ["git" "rev-parse" "HEAD"])
                (git/config-hooks-failure worktree [])
                (git/push-branch! worktree branch)])]
         (testing "given *defaults* binding GIT_DIR, in :extra-env, to a repository whose config defines a hook →
-                  a config read, the hook check and a push act on the worktree"
+                  a config read, an exec! read, the hook check and a push act on the worktree"
           (is (= "second" (:output logged)))
+          (is (= head (:output read)))
           (is (nil? hooks))
           (is (:success? pushed))
           (is (= head (git! remote "rev-parse" branch)))))
