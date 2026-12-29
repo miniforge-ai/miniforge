@@ -8,8 +8,10 @@
 
 ## Overview
 
-A command run in a capsule stops at its deadline, but the host's call
-that runs it can return after that deadline. The docstrings said only
+At a capsule command's deadline the supervisor sends it TERM, and KILL
+`stop-grace-seconds` later, so a command that ignores TERM runs until
+then. The host's call that runs it can return later still. The
+docstrings said only
 that the host bounds the runtime CLI "a little later". This PR states the
 bound once, in `env-deadline/host-grace-ms`, in terms of the constants
 that set it, and points the other docstrings there. It changes no code.
@@ -43,15 +45,19 @@ change to a constant leaves no other docstring stale.
    the command's deadline, with a pointer to `host-grace-ms`.
 3. `oci-cli.container/exec-in-container`: "The host bounds the CLI a
    little later" now says the call can return after the command's
-   deadline and points to `env-deadline/host-grace-ms`.
+   deadline and points to `env-deadline/host-grace-ms`. The supervisor
+   now "begins stopping" the command at the deadline, where it said it
+   stops it then.
 4. `kubernetes-exec/host-ms`: the host's bound on `kubectl exec` ends
    `env-deadline/host-grace-ms` after the command's deadline. The
    namespace docstring is left as it is; an open PR rewrites it.
 5. The `execute!` protocol docstring's `:timeout-ms` entry: a container
    executor's call can return after it.
-6. verify's `bounded-test-timeout` and `unless-run-ended`: in a capsule,
-   tests cut to the run's deadline stop at it, but the call can return
-   after it.
+6. verify's `bounded-test-timeout` and `unless-run-ended`: the tests'
+   termination begins at the cut timeout. On the host `run-tests!` kills
+   their process tree then. In a capsule the supervisor sends TERM at the
+   deadline and KILL `stop-grace-seconds` later, so tests that ignore
+   TERM run until then, and the call can return later still.
 
 ## Testing Plan
 
@@ -59,7 +65,7 @@ change to a constant leaves no other docstring stale.
    Clojure line is inside a docstring. Each changed file's forms, read
    with every string blanked, equal those on main.
 2. clj-kondo and `bb fmt:clj:check` on the changed files: clean.
-3. `bb pr-budget`: 31 of 600. Docstring lines count as reportable;
+3. `bb pr-budget`: 42 of 600. Docstring lines count as reportable;
    blank lines, comment lines and generated paths do not.
 
 ## Deployment Plan
