@@ -45,9 +45,13 @@
 
 (defn ^{:stratum 0} run
   "`git <args> <cmd>` in `dir` under the gate's triple's :args and :env,
-   with `opts` (:in); returns {:exit :out :err}."
+   with `opts` (:in); returns {:exit :out :err}. Throws, starting no git,
+   when the triple lacks :args or :env, as the :data of a refusal does:
+   without them git would run with the host's environment and no pins."
   ([triple dir cmd] (run triple dir cmd {}))
   ([{:keys [args env]} dir cmd opts]
+   (when-not (and (seq args) (seq env))
+     (throw (ex-info "no gate triple to run under" {:cmd cmd})))
    (bounded-git/run dir env (concat args cmd) opts)))
 
 (defn ^{:stratum 0} without-config
@@ -60,6 +64,12 @@
       :else (recur (rest xs) (conj out a)))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-a-command-without-a-gate-triple-starts-no-git
+  (testing "given the :data of a refusal (nil) or a triple without :env → run throws before git starts"
+    (doseq [triple [nil {:args ["-c" "x.y=z"]}]]
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"no gate triple" (run triple "." ["status"]))
+          (pr-str triple)))))
 
 (defn ^{:stratum 1} with-repo
   "Call `f` with {:base :worktree :remote :env} for a worktree on `branch`
