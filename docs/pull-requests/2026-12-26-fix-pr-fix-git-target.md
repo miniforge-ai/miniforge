@@ -55,7 +55,8 @@ again.
       protocol.file.allow `always` or `user`.
    2. when the address names a port other than the one the rules give its transport; the message names the port.
    3. when the address's authority names no host (`url-parts`).
-   4. when the address is of another repository, or names none.
+   4. when the address is of another repository, or names none. A file address gets its own message,
+      `:fix/target-file-elsewhere`; any other names the address's host.
    5. when the url rules would rewrite the address again: `fetch-url` of it, and for a push `push-url` of it too,
       must be the address itself, since git rewrites a URL on its command line and a push's negotiation fetch
       rewrites the push address.
@@ -66,14 +67,15 @@ again.
       2. `remotes.<address>`, a group of remotes named by the address, as `origin-config` refuses `remotes.origin`.
          git documents `remotes.<group>`, and `git fetch <name>` fetches that group's remotes when the key is set.
          On git 2.54, a group of two or more remotes sent `git fetch <address>` to them and a group of one to the
-         address, a refspec stopped the fetch, and a push went to the address;
+         address, a refspec stopped the fetch, and a push went to the address. On git 2.56.1, `git push <address>`
+         went to the group's remotes, with one listed or two, and with a refspec;
       3. `extensions.partialClone`, or a `remote.<name>.promisor` git reads as true;
       4. an `http.<variable>` or `http.<url>.<variable>` setting whose variable the rules do not list. This refuses
          proxies, `curloptResolve`, the TLS and client certificate settings, `cookieFile`, `followRedirects` and
          `extraHeader`, including the `http.<url>.extraheader` that actions/checkout writes, until an operator
          approves one; a later PR of this stack adds that approval.
 5. `config/pr-lifecycle/messages/system.edn`: the refusal and each reason's message, `:fix/target-remote-group`
-   among them.
+   and `:fix/target-file-elsewhere` among them.
 
 ## Testing Plan
 
@@ -105,10 +107,11 @@ again.
       `SSH://`, another host,
       another repository, ports 2222 (named in the message) and 8443, ssh.github.com:443 and ssh.github.com,
       authorities holding a `?`, `#` or backslash before the host or a Kelvin sign in it, ssh authorities holding
-      `%2F` or `%2f` before the `@`, an address with no host.
+      `%2F` or `%2f` before the `@`, an address with no host; another repository's message names its host.
    4. `test-a-file-address-is-allowed-only-on-the-operators-protocol-file-allow`: none, local, global, system, and a
       later `never` in global config; with `always` in global config, `FILE:///srv/r` is refused for its transport,
-      and `file://localhost/srv/r`, `file:///srv/r%72` and `file::/srv/r` as another repository.
+      and `file://localhost/srv/r`, `file:///srv/r%72` and `file::/srv/r` as another repository, with the file
+      address's message, which names no host.
    5. `test-an-address-the-url-rules-would-rewrite-again-is-refused`: an insteadOf rule on the address for a fetch
       and a push; a pushInsteadOf rule on the address for a push only.
    6. `test-a-listing-that-names-the-address-as-a-remote-is-refused`: url and vcs keys, and a group named by the
@@ -126,9 +129,9 @@ again.
    2. `test-a-refused-address-is-one-git-would-not-use-as-given`: the push refused as rewritten again is one git
       rewrites again; the URL refused for a remote named by it is one whose `ls-remote --get-url` gives that
       remote's url.
-4. Under babashka: the two component namespaces, 14 tests, 135 assertions passed; the project namespace, 2 tests, 17
+4. Under babashka: the two component namespaces, 14 tests, 138 assertions passed; the project namespace, 2 tests, 17
    assertions passed.
-5. Under babashka, 60 mutants, all killed, with the restored namespaces' 14 tests and 135 assertions passing: a tie
+5. Under babashka, 62 mutants, all killed, with the restored namespaces' 14 tests and 138 assertions passing: a tie
    given to the last base, the first prefix taken over a longer one, rules not grouped by base, a push without a
    pushInsteadOf rule not taking insteadOf, a push reading insteadOf rules as its own, a host's case kept, an
    scp-like address read as a path, a remote helper not recognised, a trailing `.git`, a leading slash or a file
@@ -145,25 +148,26 @@ again.
    user and password, a helper's name lowercased, a scheme lowercased (killed by the parser's tests and by the
    check's for `HTTPS://`, `SSH://` and `FILE://`), a file URL with an authority given its path, a file path holding
    a `%` naming a repository, and a file address with no path given one, each killed by the parser's tests and the
-   check's.
+   check's; then a file address given the host message, and every address given the file message.
 6. On the JVM, the two component namespaces, `*warn-on-reflection*` on and no warning in the new namespaces: 14 tests,
-   135 assertions, 0 failures, 0 errors. Six passes in one JVM, each even pass in reverse order: 84 tests, 810
-   assertions. Every best warm pass took under 1 ms; the slowest first pass was 15 ms
-   (`test-the-address-rules-file-is-checked-against-its-schema`). The project namespace's two tests took 269 ms and
-   102 ms at their best warm pass, over the 100 ms a brick test may take: 2 tests, 17 assertions on the first pass,
-   12 tests and 102 assertions in all, 0 failures, 0 errors.
+   138 assertions, 0 failures, 0 errors. Six passes in one JVM, each even pass in reverse order: 84 tests, 828
+   assertions. Every best warm pass took 1 ms or less; the slowest first pass was 14 ms
+   (`test-the-address-rules-file-is-checked-against-its-schema`). The project namespace's two tests took 256 ms and
+   98 ms at their best warm pass, the first over the 100 ms a brick test may take: 2 tests, 17 assertions on the
+   first pass, 12 tests and 102 assertions in all, 0 failures, 0 errors.
 
 ## Size
 
-554 reportable lines, under the 600-line budget: 263 source, 291 test, counted from #3626's head
-(`fix/pr-fix-helper-allowlist`, 92698b439e). Eleven commits change code, of 166 lines (the rules file, its schema
+560 reportable lines, under the 600-line budget: 263 source, 297 test, counted from #3626's head
+(`fix/pr-fix-helper-allowlist`, 92698b439e). Twelve commits change code, of 166 lines (the rules file, its schema
 and `fix-target-url`), 190 (`fix-target`, its messages and its address tests), 86 (the listing-entry tests and the
 project test), 22 (the rules' named defaults), 77 (an authority that names no host, and the port in what two
 addresses share), 50 (an authority outside printable ASCII, and ASCII lowercasing), 35 (a :// address whose
 authority holds a `%` names no host), 21 (a group of remotes named by the address), 16 (a refused key named without
-the user and password in its URL), 37 (a scheme or helper name kept in its case) and 34 (a file address names a
-repository only by a path without `%`). Later commits change lines earlier ones wrote, so the total is less than the
-sum. The merges and the doc-only commits add none.
+the user and password in its URL), 37 (a scheme or helper name kept in its case), 34 (a file address names a
+repository only by a path without `%`) and 16 (a file address of another repository has its own message). Later
+commits change lines earlier ones wrote, so the total is less than the sum. The merges and the doc-only commits add
+none.
 
 ## Deployment Plan
 
