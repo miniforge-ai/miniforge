@@ -85,6 +85,27 @@
             (is (= :fix-helper-unreadable (get-in (sut/check (at "repo") env) [:error :code])) (pr-str [exec roots out]))))
         (finally (fs/delete-tree base))))))
 
+(deftest ^{:stratum 0} test-the-exec-path-keeps-each-character-but-the-newline
+  (testing "given an exec path ending in a space that links into the worktree, beside the same path without the space outside it → refused; given the path without the space → accepted"
+    (let [base (str (fs/create-temp-dir {:prefix "fix-helpers-exec-"}))
+          at #(str base "/" %)
+          roots (str (at "repo") "\n" (at "repo") "\n" (at "repo") "\n")
+          listing "local\u0000file:.git/config\u0000filter.lfs.process\ngit-lfs filter-process\u0000"
+          env {"PATH" (at "bin")}
+          answers (fn [exec] (fn [_ _ args] (case (first args) "--exec-path" exec "rev-parse" roots "config" listing)))]
+      (try
+        (io/make-parents (io/file base "bin/git-lfs"))
+        (spit (at "bin/git-lfs") "")
+        (.setExecutable (io/file (at "bin/git-lfs")) true)
+        (fs/create-dirs (at "repo/exec"))
+        (fs/create-dirs (at "opt/exec"))
+        (fs/create-sym-link (fs/path (at "opt/exec ")) (fs/path (at "repo/exec")))
+        (with-redefs [sut/git-out (answers (str (at "opt/exec ") "\n"))]
+          (is (= [:program-unresolved] (mapv :reason (get-in (sut/check (at "repo") env) [:error :data :refused])))))
+        (with-redefs [sut/git-out (answers (str (at "opt/exec") "\n"))]
+          (is (nil? (sut/check (at "repo") env))))
+        (finally (fs/delete-tree base))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} test-an-interrupt-of-a-git-read-is-rethrown-with-the-flag-set

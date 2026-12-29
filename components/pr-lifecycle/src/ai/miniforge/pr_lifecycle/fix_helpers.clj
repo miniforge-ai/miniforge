@@ -108,7 +108,8 @@
    approves (`refusals`); else dag/err :fix-helper-refused
    (`refused-error`), or :fix-helper-unreadable when git's exec path, the
    worktree's top level and git dirs, or the listing cannot be read. An
-   interrupt throws InterruptedException, the thread's flag set (`git-out`). Runs
+   interrupt throws InterruptedException, the thread's flag set (`git-out`).
+   The exec path is git's output less the newline it ends with. Runs
    `git --exec-path`, `git rev-parse` and `git config --list` under the
    fix path's deadline. The listing takes includeIf conditions (onbranch:,
    gitdir:, hasconfig:remote.*.url:) as the checkout meets them now, so
@@ -116,7 +117,7 @@
    runs on, right before that command."
   [worktree-path git-env]
   (let [out (partial git-out worktree-path git-env)
-        exec-path (some-> (out ["--exec-path"]) str/trim)
+        exec-path (some-> (out ["--exec-path"]) (str/replace #"\n\z" ""))
         roots (some-> (out ["rev-parse" "--path-format=absolute" "--show-toplevel" "--git-dir" "--git-common-dir"])
                       str/split-lines)
         listing (some-> (out ["config" "--show-origin" "--show-scope" "--includes" "--list" "-z"]) parse-listing)]
