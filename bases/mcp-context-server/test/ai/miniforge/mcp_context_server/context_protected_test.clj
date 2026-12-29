@@ -69,22 +69,12 @@
     (link! ".mcp.json" "cfg/mcp.json")
     (is (refused? (context-write "cfg/mcp.json")))
     (is (refused? (context-write ".mcp.json"))))
-  (testing "given a config file by another letter case that is a link → its target is refused"
-    (doseq [[alias target] [[".cursor/CLI.json" "cfg/cli.json"] ["OpenCode.json" "cfg/opencode.json"]]]
-      (link! alias (str (file "repo" target)))
-      (is (refused? (context-write target)) alias)))
   (testing "given a linked config directory → the config file in it is refused, the others are not"
     (.mkdirs (file "repo" "shared"))
     (link! ".claude" "shared")
     (is (refused? (context-write "shared/settings.local.json")))
     (is (refused? (context-write "shared/SETTINGS.json")) "by another letter case, before it exists")
     (is (not (:isError (context-write "shared/notes.md")))))
-  (testing "given a config directory by another letter case, or one that is a dangling link → its config file is refused"
-    (link! ".Cursor/cli.json" "../cfg/cursor-cli.json")
-    (is (refused? (context-write "cfg/cursor-cli.json")))
-    (link! ".codex" "made-later")
-    (is (refused? (context-write "made-later/config.toml")))
-    (is (not (:isError (context-write "made-later/notes.md")))))
   (testing "given links below the session directory, a loop among them → a file one leads to is refused"
     (link! ".miniforge-session/sub/loop" "..")
     (link! ".miniforge-session/sub/more" (str (file "repo" "kept")))
@@ -125,6 +115,22 @@
     (is (refused? (context-write "out.txt")))
     (is (not (.exists (file "outside.txt"))))))
 
+(deftest ^{:stratum 0} test-a-config-file-by-another-letter-case-is-refused
+  ;; This test and the next each have their own repository. On a case-insensitive file system .cursor/CLI.json
+  ;; and .Cursor/cli.json name one file, as OpenCode.json and opencode.json do, so a second link! would throw.
+  (testing "given a config file by another letter case that is a link → its target is refused"
+    (doseq [[alias target] [[".cursor/CLI.json" "cfg/cli.json"] ["OpenCode.json" "cfg/opencode.json"]]]
+      (link! alias (str (file "repo" target)))
+      (is (refused? (context-write target)) alias))))
+
+(deftest ^{:stratum 0} test-a-config-directory-by-another-letter-case-is-refused
+  (testing "given a config directory by another letter case, or one that is a dangling link → its config file is refused"
+    (link! ".Cursor/cli.json" "../cfg/cursor-cli.json")
+    (is (refused? (context-write "cfg/cursor-cli.json")))
+    (link! ".codex" "made-later")
+    (is (refused? (context-write "made-later/config.toml")))
+    (is (not (:isError (context-write "made-later/notes.md"))))))
+
 (deftest ^{:stratum 0} test-metadata-git-keeps-elsewhere-is-refused
   (testing "given core.hooksPath in the worktree → a hook there is refused"
     (git! (file "repo") "config" "core.hooksPath" "tools/hooks")
@@ -152,7 +158,9 @@
     (git! (file "stuck") "config" "include.path" "fifo")
     (serve! (file "stuck"))
     (with-redefs-fn {#'git-dirs/git-deadline-ms 300}
-      #(is (refused? (context-write "src/a.clj")))))
+      #(let [start (System/nanoTime)]
+         (is (refused? (context-write "src/a.clj")))
+         (is (< (/ (- (System/nanoTime) start) 1e6) 5000) "within 5 s of a 300 ms deadline"))))
   (testing "given a .git that is a link to nothing → every write is refused"
     (.mkdirs (file "dangling"))
     (Files/createSymbolicLink (.toPath (file "dangling" ".git")) (.toPath (io/file "metadata")) (no-attributes))
