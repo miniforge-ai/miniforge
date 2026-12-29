@@ -221,6 +221,7 @@
   :dag.merge/git-deadline-passed     "git was stopped at the run's deadline"
   :dag.merge/git-stopped             "git was stopped before it exited ({outcome})"
   :dag.merge/merge-failed-worktree   "Could not create temp worktree for merge"
+  :dag.merge/git-too-old             "This git does not know --no-lazy-fetch: DAG merge and landing steps need git 2.45 or later (see mf doctor)"
   :dag.merge/merge-failed-ref-write  "Failed to write merge result to namespaced ref"
   :dag.merge/merge-failed-head-read  "Merge succeeded but rev-parse HEAD failed"
   :dag.merge/merge-failed-fatal      "git merge failed (non-conflict): {git-exit}"

@@ -136,7 +136,7 @@
   :doctor/config-unparseable "{config-path} does not parse: {error}"
   :doctor/hint-config-unparseable "runs ignore this file and use the defaults; fix it, or replace it with '{command}'"
   :doctor/label-git-lazy-fetch "Git --no-lazy-fetch"
-  :doctor/hint-git-lazy-fetch "Without this option, pushing a PR fix or a rebased branch will fail; install git 2.45 or later to get it"
+  :doctor/hint-git-lazy-fetch "Without this option, pushing a PR fix or a rebased branch, and a DAG run's merge and landing steps, will fail; install git 2.45 or later to get it"
   :doctor/label-ripgrep "ripgrep (rg)"
   :doctor/hint-ripgrep "context_grep searches every file with rg, so without it context_grep finds nothing; install ripgrep"
   :doctor/label-checkpoints "Checkpoints"
