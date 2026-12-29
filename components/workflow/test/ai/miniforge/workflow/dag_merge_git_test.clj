@@ -64,14 +64,24 @@
    ["diff" "--raw" "-z" "abc" "def"]
    ["frobnicate" "--now"]])
 
-(def ^{:stratum 0} ^:private hook-free-steps
-  "The steps in `merge-git/hook-free-steps`, with arguments."
+(def ^{:stratum 0} ^:private reader-steps
+  "The steps in `merge-git/hook-free-steps` and not in
+   `merge-git/program-free-steps`, with arguments: they read objects, refs
+   or the index."
   [["rev-parse" "HEAD"]
    ["merge-base" "abc" "def"]
    ["cat-file" "-e" "abc:src"]
-   ["ls-files" "--unmerged" "-z"]
-   ["worktree" "prune"]
+   ["ls-files" "--unmerged" "-z"]])
+
+(def ^{:stratum 0} ^:private cleanup-steps
+  "The steps in `merge-git/program-free-steps`, with arguments."
+  [["worktree" "prune"]
    ["worktree" "remove" "--force" "/tmp/merge"]])
+
+(def ^{:stratum 0} ^:private only-hooks-found
+  "`release/repository-config-keys`'s result for a config that sets a
+   hook key and no program key: a hook's command is both."
+  {:success? true :config/keys ["hook.x.event" "user.name"]})
 
 (def ^{:stratum 0} ^:private hooks-found
   "`release/repository-config-keys`'s result for a config that sets hook
@@ -202,14 +212,35 @@
     (testing (str "given git " step " and a config with no hook key → git starts")
       (is (some? (:started (run-git-with nil args)))))))
 
-(deftest ^{:stratum 2} test-hook-free-steps-start-without-the-check
-  (testing "given the exempt list → it holds exactly the six steps that write neither a ref nor the index"
-    (is (= (set (map merge-git/step-of hook-free-steps)) merge-git/hook-free-steps)))
-  (doseq [args hook-free-steps]
-    (testing (str "given git " (first args) " and a config that sets hook keys → git starts without a config check")
+(deftest ^{:stratum 2} test-reader-steps-skip-only-the-hook-check
+  (testing "given the exempt lists → the hook-free steps are the readers and the cleanup, the program-free the cleanup"
+    (is (= (set (map merge-git/step-of (concat reader-steps cleanup-steps))) merge-git/hook-free-steps))
+    (is (= (set (map merge-git/step-of cleanup-steps)) merge-git/program-free-steps)))
+  (doseq [args reader-steps
+          :let [step (first args)]]
+    (testing (str "given git " step " and a config that sets hook keys only → git starts")
+      (is (some? (:started (run-git-with only-hooks-found args)))))
+    (testing (str "given git " step " and a config that sets program keys → git does not start, with those keys")
+      (is (= {:step step :hook-keys [] :program-keys ["filter.x.clean" "merge.x.driver"]}
+             (get-in (run-git-with programs-found args) [:result :config-refusal])))
+      (is (nil? (:started (run-git-with programs-found args)))))
+    (testing (str "given git " step " and a config git cannot list → git does not start")
+      (is (nil? (:started (run-git-with {:success? false :error "unreadable"} args)))))))
+
+(deftest ^{:stratum 2} test-cleanup-steps-start-without-the-check
+  (doseq [args cleanup-steps]
+    (testing (str "given git worktree " (second args) " and a config that sets hook and program keys → git starts without a config check")
       (let [{:keys [checked started]} (run-git-with hooks-found args)]
         (is (= [] checked))
         (is (some? started))))))
+
+(deftest ^{:stratum 2} test-a-refusal-names-a-key-without-its-userinfo
+  (testing "given a credential key whose address holds a user and password → the refusal names it without them"
+    (let [{:keys [err config-refusal]}
+          (:result (run-git-with {:success? true :config/keys ["credential.https://u:secret@h.example.helper"]}
+                                 ["merge" "abc"]))]
+      (is (= ["credential.https://h.example.helper"] (:program-keys config-refusal)))
+      (is (not (re-find #"secret" err))))))
 
 (deftest ^{:stratum 2} test-a-refused-step-gives-the-merge-anomaly
   (testing "given a refusal naming hook keys → merge-failed, reason :config-hooks, with the keys"
