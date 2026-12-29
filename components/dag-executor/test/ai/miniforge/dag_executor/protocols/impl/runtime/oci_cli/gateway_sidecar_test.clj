@@ -98,7 +98,9 @@
 (defn- ^{:stratum 1} fake-runtime
   "A runtime CLI that keeps the networks and the sidecar it creates, with
    their labels, and answers as Podman does. `fail` is a set of the steps
-   that exit 1: :create, :run, :deliver, :inspect or :network-rm. The
+   that exit 1: :create, :run, :deliver, :inspect or :network-rm; with
+   :create-stopped the create makes its network, then its runner's
+   timeout stops it (`:timed-out?`). The
    gateway reports ready once its secret arrives, unless `never-ready?`;
    `inspect` reports it stopped when `exits?`. `interrupt` names where the thread is
    interrupted: :run ends that command as the real helpers do (exit 130,
@@ -131,7 +133,7 @@
                        (if (fail :create)
                          {:exit 1 :err "FAKE create error"}
                          (do (swap! networks assoc (last args) {:id (str "net-" (count @networks)) :label label})
-                             {:exit 0}))
+                             (if (fail :create-stopped) {:exit 124 :timed-out? true} {:exit 0})))
 
                        (= ["network" "ls"] [a b])
                        {:exit 0 :out (apply str (for [[n {:keys [id] l :label}] @networks
@@ -477,6 +479,15 @@
       (is (str/includes? (get-in r [:error :message]) text) (pr-str fail))
       (is (empty? @(:sidecars rt)) (pr-str fail))
       (is (empty? @(:networks rt)) (pr-str fail))))
+  (testing "given a network create its runner's 120 s timeout stops, after the runtime made the network → :timeout
+            naming the network and the bound, no sidecar run, and the network removed"
+    (let [rt (fake-runtime {:fail #{:create-stopped}})
+          r  (with-runtime rt #(sidecar/start! podman (launch)))]
+      (is (= :timeout (get-in r [:error :code])))
+      (is (= process/default-release-timeout-ms (get-in r [:error :data :timeout-ms])))
+      (is (not-any? #(= "run" (first %)) @(:calls rt)))
+      (is (empty? @(:sidecars rt)))
+      (is (empty? @(:networks rt)))))
   (testing "a gateway that never reports ready is removed too"
     (let [rt (fake-runtime {:never-ready? true})]
       (with-redefs [sidecar/ready-timeout-ms 20]

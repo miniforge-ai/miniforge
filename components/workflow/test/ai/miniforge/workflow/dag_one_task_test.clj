@@ -40,16 +40,19 @@
   (let [base "1111111111111111111111111111111111111111"]
     {:base     base
      :task-sha "2222222222222222222222222222222222222222"
-     :answers  {"status"       (str "# branch.oid " base "\n# branch.head main\n")
+     :answers  {"gitlinks"     "100644 3333333333333333333333333333333333333333 0\tsrc/a.clj\n"
+                "status"       (str "# branch.oid " base "\n# branch.head main\n")
                 "ls-files"     "H src/a.clj\n"
                 "for-each-ref" ""
                 "log"          "implement\n"}}))
 
 (defn ^{:stratum 0} probe
-  "The probe ARGV runs: the first of status, ls-files, for-each-ref and
-   log in it."
+  "The probe ARGV runs: gitlinks for `ls-files --stage`, else the first of
+   status, ls-files, for-each-ref and log in it."
   [argv]
-  (some #{"status" "ls-files" "for-each-ref" "log"} argv))
+  (if (some #{"--stage"} argv)
+    "gitlinks"
+    (some #{"status" "ls-files" "for-each-ref" "log"} argv)))
 
 (defn ^{:stratum 0} clearing-interrupt
   "Call F, then clear the thread's interrupt flag, returning whether it
@@ -83,7 +86,7 @@
       (testing "given a clean checkout at the base and implement's commit → one task"
         (is (true? (sut/verified-tree? "/w" task-sha base))))
       (testing "given each probe → git in the worktree, hooks off, no lazy fetch, then the probe's own arguments"
-        (is (= [(into prefix sut/status-args) (into prefix sut/index-args) (into prefix sut/replace-refs-args)
+        (is (= [(into prefix sut/gitlink-args) (into prefix sut/status-args) (into prefix sut/index-args) (into prefix sut/replace-refs-args)
                 (into prefix (sut/phases-args task-sha))]
                (mapv first @calls))))
       (testing "given each probe → the local git environment, no optional locks, the configured deadline"
@@ -107,11 +110,11 @@
                          [(sut/verified-tree? "/w" task-sha base) @seen]))))]
     (testing "given 10 s left before the run's deadline → each probe's git gets the 10 s
               less the wait for its output after a stop"
-      (is (= [true (repeat 4 (- 10000 drain))] (timeouts (+ now 10000)))))
+      (is (= [true (repeat 5 (- 10000 drain))] (timeouts (+ now 10000)))))
     (testing "given no more time left than that wait → no probe starts, and it is not one task"
       (is (= [false []] (timeouts (+ now drain)))))
     (testing "given a deadline further off than the probes' timeout → each probe gets the timeout"
-      (is (= [true (repeat 4 limit)] (timeouts (+ now limit drain 1)))))))
+      (is (= [true (repeat 5 limit)] (timeouts (+ now limit drain 1)))))))
 
 (deftest ^{:stratum 2} test-a-probe-git-cannot-answer-counts-as-no
   (let [{:keys [base task-sha answers]} checkout]
@@ -160,7 +163,9 @@
 
 (deftest ^{:stratum 2} test-work-the-checks-did-not-see-is-not-one-task
   (let [{:keys [base task-sha answers]} checkout]
-    (doseq [[label p out] [["a change in the checkout" "status"
+    (doseq [[label p out] [["a submodule"              "gitlinks"
+                            (str (get answers "gitlinks") "160000 4444444444444444444444444444444444444444 0\tvendor/lib\n")]
+                           ["a change in the checkout" "status"
                             (str (get answers "status") "1 .M N... 100644 100644 100644 a a src/a.clj\n")]
                            ["a file the index hides"   "ls-files" "S src/a.clj\n"]
                            ["a replacement ref"        "for-each-ref"
@@ -169,13 +174,23 @@
       (testing (str "given " label " → not one task")
         (with-redefs [release-executor/run-bounded (answering p #(hash-map :exit 0 :out out :err ""))]
           (is (false? (sut/verified-tree? "/w" task-sha base))))))
+    (testing "given a submodule in the index → not one task, and no other probe starts"
+      (let [probes (atom [])]
+        (with-redefs [release-executor/run-bounded
+                      (fn [argv opts]
+                        (swap! probes conj (probe argv))
+                        (if (= "gitlinks" (probe argv))
+                          {:exit 0 :out "160000 4444444444444444444444444444444444444444 0\tvendor/lib\n" :err ""}
+                          ((answering nil nil) argv opts)))]
+          (is (false? (sut/verified-tree? "/w" task-sha base)))
+          (is (= ["gitlinks"] @probes)))))
     (testing "given the tasks changed nothing → one task, with no log probe"
       (let [probes (atom [])]
         (with-redefs [release-executor/run-bounded (fn [argv opts]
                                                      (swap! probes conj (probe argv))
                                                      ((answering nil nil) argv opts))]
           (is (true? (sut/verified-tree? "/w" base base)))
-          (is (= ["status" "ls-files" "for-each-ref"] @probes)))))))
+          (is (= ["gitlinks" "status" "ls-files" "for-each-ref"] @probes)))))))
 
 (deftest ^{:stratum 2} test-a-repository-variable-in-the-environment-is-not-one-task
   (let [{:keys [base task-sha]} checkout]

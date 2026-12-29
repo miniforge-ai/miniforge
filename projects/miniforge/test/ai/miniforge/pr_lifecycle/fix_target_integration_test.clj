@@ -105,6 +105,21 @@
           (is (str/includes? (str (git "-c" "core.sshCommand=false" "ls-remote" "git.example:repo.git"))
                              (git "-C" other "rev-parse" "HEAD"))))))))
 
+(deftest ^{:stratum 2} test-an-address-git-gives-a-user-or-password-is-refused
+  (testing "given an insteadOf that adds a user, or a pushInsteadOf that adds a user and password, to the https address → git's own fetch or push address holds them, the check refuses that address for that direction, and its message holds neither"
+    (doseq [[config direction reported] [["[url \"https://us3r@github.com/\"]\n\tinsteadOf = https://github.com/\n" :fetch
+                                          #(% "ls-remote" "--get-url" url)]
+                                         ["[url \"https://us3r:pa55@github.com/\"]\n\tpushInsteadOf = https://github.com/\n" :push
+                                          #(% "remote" "get-url" "--push" "mfp")]]]
+      (with-repo (str config "[remote \"mfp\"]\n\turl = " url "\n")
+        (fn [git listing]
+          (let [address (reported git)
+                {:keys [message data]} (:error (sut/check rules/rules listing url direction))]
+            (is (= "us3r" (:user (target-url/url-parts address))) address)
+            (is (= address ((if (= :push direction) target-url/push-url target-url/fetch-url) listing url)))
+            (is (= :fix/target-userinfo (:problem data)) config)
+            (is (not-any? #(str/includes? (str message) %) ["us3r" "pa55"]) config)))))))
+
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
   (clojure.test/run-tests)

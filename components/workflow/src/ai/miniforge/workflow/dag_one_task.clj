@@ -50,9 +50,17 @@
    "-c" "core.trustctime=true" "-c" "core.checkStat=default"
    "status" "--porcelain=v2" "--branch" "--untracked-files=normal" "--ignore-submodules=none"])
 
+(def ^{:stratum 0} gitlink-args
+  "The `git ls-files` whose output `has-gitlink?` reads: every entry of the
+   checkout's own index with its mode. It does not open a submodule."
+  ["-c" "core.fsmonitor=false" "ls-files" "--stage"])
+
 (def ^{:stratum 0} index-args
   "The `git ls-files` whose output `hides-file?` reads: every tracked file,
-   in submodules too, after a letter for its state in the index."
+   in submodules too, after a letter for its state in the index. Listing
+   runs no program a config names. `verified-tree?` runs it only for a
+   checkout with no submodule (`has-gitlink?`); `checkout/index-args`
+   gives it to the implement phase's probes too."
   ["-c" "core.fsmonitor=false" "ls-files" "-v" "--recurse-submodules"])
 
 (def ^{:stratum 0} replace-refs-args
@@ -89,6 +97,12 @@
   (let [lines (str/split-lines status)]
     (when (every? #(str/starts-with? % "# ") lines)
       (some #(second (re-matches #"# branch\.oid (\S+)" %)) lines))))
+
+(defn ^{:stratum 0} has-gitlink?
+  "True when INDEX, the output of `gitlink-args`, has a submodule entry
+   (mode 160000)."
+  [index]
+  (boolean (re-find #"(?m)^160000 " index)))
 
 (defn ^{:stratum 0} hides-file?
   "True when INDEX, the output of `index-args`, has a file marked
@@ -152,10 +166,13 @@
    `release-executor/repository-env-vars` and `land!`'s git inherits
    `process-env`, so one of them in it counts as no: the two could then read
    different repositories or objects. So does a replacement ref
-   (`replace-refs-args`)."
+   (`replace-refs-args`), and so does a checkout with a submodule
+   (`has-gitlink?`), before any probe opens one: a submodule's own config
+   would then decide what the probes see."
   [worktree commit-sha base]
   (boolean
    (and (not-any? (set (keys (into {} (process-env)))) release-executor/repository-env-vars)
+        (false? (some-> (git-output worktree gitlink-args) has-gitlink?))
         (= base (some-> (git-output worktree status-args) clean-commit))
         (false? (some-> (git-output worktree index-args) hides-file?))
         (= "" (git-output worktree replace-refs-args))

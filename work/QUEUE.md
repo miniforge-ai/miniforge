@@ -131,18 +131,6 @@ Step 3 of the ratified Ariadne adoption order. Identity stops being
 | blocker | ○ | ariadne-tenancy | `ariadne-owned-records.spec.edn` — Ariadne step 3c: every record is born owned | correctness+scale+governancecredibility |
 | high | ○ | ariadne-tenancy | `ariadne-engagement.spec.edn` — Ariadne step 3d: engagement as a relation, not containment | correctness+scale+governancecredibility |
 
-## Theme — Polylith compliance (`polylith-compliance`, status: in-flight)
-
-Keep `poly check` at zero errors and warnings so structural drift cannot
-   weaken release signal. The remaining active work is optional phase
-   loading: a project that omits a listed phase brick reports a skip
-   instead of failing unrelated tests, without adding unnecessary project
-   dependencies.
-
-| tier | r | theme | spec | axes |
-|---|---|---|---|---|
-| medium | ● | polylith-compliance | `tui-phase-loader-classpath.spec.edn` — Phase loader: report missing optional phase namespaces, and test load failures | correctness+dogfoodenabler |
-
 ## Theme — Policy enforcement (applied + guaranteed) (`policy-enforcement`, status: planned)
 
 Miniforge's reason for existence: policy-as-code that is APPLIED and
