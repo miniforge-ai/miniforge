@@ -137,8 +137,8 @@
       (select-keys record [:attempt :sidecar :networks]))))
 
 (defn ^{:stratum 0} late-failure!
-  "Logs `r`, an acquire that failed after its deadline, which no caller
-   holds, when it carries what its gateway's rollback release left
+  "Logs `r`, an acquire that failed after its caller stopped waiting (its
+   deadline or an interrupt), which no caller holds, when it carries what its gateway's rollback release left
    (`:gateway-left`): its code and that record, which holds no secret.
    It runs no release: the rollback already tried twice. nil otherwise."
   [logger r]
@@ -198,8 +198,8 @@
           (throw+))))
 
 (defn ^{:stratum 1} late-release!
-  "Releases `environment-id`, an acquire that finished after its deadline,
-   which no caller holds, with `release!` (no arguments). A release that
+  "Releases `environment-id`, an acquire that finished after its caller
+   stopped waiting (its deadline or an interrupt), which no caller holds, with `release!` (no arguments). A release that
    fails, or throws, is logged with its code or class and what it left
    (`left`), which holds no secret; a failed one adds `:capsule-released?
    false` when its capsule was not removed either. An ok release whose
