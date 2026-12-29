@@ -26,29 +26,44 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} run-with
+(def ^{:stratum 0} ^:private run-id
+  "A run id, as it is typed after --recover."
+  "0b5a1c1e-0000-4000-8000-000000000001")
+
+(defn- ^{:stratum 0} note-recover!
+  "Stands in for `run-pack`: put the run that `context` names to recover in
+   `given`, and run nothing."
+  [given _pipeline _env context]
+  (reset! given (:outcomes/recover context))
+  (schema/failure :pipeline-run "not run"))
+
+(defn- ^{:stratum 0} note-exit!
+  "Stands in for `exit!`: put `exit-code` in `code`, and leave the command."
+  [code exit-code]
+  (reset! code exit-code)
+  (throw (ex-info "exit" {})))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} run-with
   "What `run` with `options` hands the runner as the run to recover, or :none
    when it does not get that far, and its exit code."
   [& options]
   (let [given (atom :none)
         code  (atom nil)]
-    (with-redefs [runner/run-pack (fn [_pipeline _env context]
-                                    (reset! given (:outcomes/recover context))
-                                    (schema/failure :pipeline-run "not run"))
-                  main/exit!      (fn [exit-code]
-                                    (reset! code exit-code)
-                                    (throw (ex-info "exit" {})))]
+    (with-redefs [runner/run-pack (partial note-recover! given)
+                  main/exit!      (partial note-exit! code)]
       (with-out-str
         (try
           (apply main/-main "run" "pipeline.edn" "--env" "env.edn" options)
           (catch clojure.lang.ExceptionInfo _))))
     [@given @code]))
 
-;------------------------------------------------------------------------------ Layer 1
+;------------------------------------------------------------------------------ Layer 2
 
-(deftest ^{:stratum 1} test-recover-is-read-as-typed
+(deftest ^{:stratum 2} test-recover-is-read-as-typed
   (testing "text that reads as data → handed on as text, so the runner refuses it and no new run starts"
-    (doseq [typed ["false" "nil" "12" "0b5a1c1e-0000-4000-8000-000000000001"]]
+    (doseq [typed ["false" "nil" "12" run-id]]
       (is (= [typed report/failed-exit-code] (run-with "--recover" typed)))))
   (testing "no id after --recover → refused before the runner is called"
     (is (= [:none report/failed-exit-code] (run-with "--recover"))))

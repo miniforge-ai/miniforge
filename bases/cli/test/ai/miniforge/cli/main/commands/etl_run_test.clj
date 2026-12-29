@@ -28,27 +28,38 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} handed-on
+(def ^{:stratum 0} ^:private run-id
+  "A run id, as it is typed after --recover."
+  "0b5a1c1e-0000-4000-8000-000000000001")
+
+(def ^{:stratum 0} ^:private partial-exit
+  "What the JVM command exits with after a run that left records out: a
+   status that is neither success nor plain failure."
+  3)
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} handed-on
   "The arguments `etl run` with `opts` gives the JVM command, and the status
-   it exits with when that command exits with 3."
+   it exits with when that command exits with `partial-exit`."
   [opts]
   (let [given (atom nil)]
     (with-redefs [etl-paths/resolve-pack-paths vector
-                  etl-shell/shell-etl!         (fn [args] (reset! given args) 3)
+                  etl-shell/shell-etl!         (fn [args] (reset! given args) partial-exit)
                   shared/exit!                 identity]
       (let [status (etl/etl-run-cmd (merge {:pack "pipeline.edn" :env "env.edn"} opts))]
         [@given status]))))
 
-;------------------------------------------------------------------------------ Layer 1
+;------------------------------------------------------------------------------ Layer 2
 
-(deftest ^{:stratum 1} test-recover-reaches-the-jvm-command
+(deftest ^{:stratum 2} test-recover-reaches-the-jvm-command
   (testing "--recover with a run id → passed on, and the JVM command's own exit status comes back"
-    (is (= [["run" "pipeline.edn" "--env" "env.edn" "--recover" "0b5a1c1e-0000-4000-8000-000000000001"] 3]
-           (handed-on {:recover "0b5a1c1e-0000-4000-8000-000000000001"}))))
+    (is (= [["run" "pipeline.edn" "--env" "env.edn" "--recover" run-id] partial-exit]
+           (handed-on {:recover run-id}))))
   (testing "no --recover → no such argument"
-    (is (= [["run" "pipeline.edn" "--env" "env.edn"] 3] (handed-on {})))))
+    (is (= [["run" "pipeline.edn" "--env" "env.edn"] partial-exit] (handed-on {})))))
 
-(deftest ^{:stratum 1} test-recover-is-read-as-typed
+(deftest ^{:stratum 2} test-recover-is-read-as-typed
   (testing "text that reads as data → handed on as text, for the JVM command to refuse"
     (let [entry (first (filter (comp #{["etl" "run"]} :cmds) main/dispatch-table))]
       (doseq [typed ["false" "nil" "12"]]

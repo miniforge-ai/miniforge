@@ -282,11 +282,10 @@
    (run-pack pipeline-path env-path {}))
   ([pipeline-path env-path context]
    (let [loaded (load-inputs pipeline-path env-path)
-         ready  (with-earlier-run pipeline-path context)]
-     (cond
-       (schema/failed? loaded) loaded
-       (schema/failed? ready)  ready
-       :else
+         ready  (with-earlier-run pipeline-path context)
+         failed (first (filter schema/failed? [loaded ready]))]
+     (if failed
+       failed
        (let [context (:context ready)
              inputs  (:inputs loaded)
              unknown (unsupported-types (pc/extract-connector-types (:env-config inputs)))]
