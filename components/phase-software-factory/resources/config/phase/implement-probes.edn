@@ -6,6 +6,6 @@
  ;; failed, and implement goes on without the host's pack instead of
  ;; waiting for the executor's own bound.
  :implement/capsule-git-timeout-ms 60000
- ;; One host probe: status or hash-object. A checkout filter that stalls
- ;; ends here, and the probe counts as no match.
+ ;; One host probe: the index listing, status or rev-parse. A checkout
+ ;; filter that stalls ends here, and the probe counts as no match.
  :implement/host-git-timeout-ms 60000}

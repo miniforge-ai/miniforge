@@ -277,4 +277,9 @@
   "Use the Edit and Write tools to resolve the conflict markers (<<<<<<<, =======, >>>>>>>) in each file. Read the surrounding code carefully — do not blindly pick `ours` or `theirs`. Produce a merge that combines both parents' intent: the goal is a working tree that compiles and tests cleanly, not a syntactic resolution. Stage your edits with `git add` for each file you change; the orchestrator commits and verifies."
 
   :dag.merge.resolution.prompt/agent-error
-  "Agent invocation threw: {error}"}}
+  "Agent invocation threw: {error}"
+
+  ;; Observe phase skip reasons
+  :observe/no-prs         "No PRs to observe"
+  :observe/no-self-author "No self-author resolved (gh unauthenticated?) — cannot poll PRs"
+  :observe/no-pr-numbers  "PR infos have no extractable PR number; cannot scope the monitor to this run's PRs"}}

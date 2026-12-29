@@ -76,16 +76,39 @@
   (is (= "localhost,.corp.example.test,sc,10.89.0.2"
          (oci-env/merge-no-proxy "localhost, .corp.example.test,,sc" ["sc" "10.89.0.2"]))))
 
-(deftest ^{:stratum 0} test-the-gateway-stdout-gives-readiness-and-evidence
-  (let [out (str "{:model-gateway/ready true, :port 8790}\n"
-                 "{:route \"POST /v1/messages\", :status 200, :reason nil, :ms 421}\n"
-                 "not edn {\n"
-                 "{:model-gateway/drained true, :model-gateway/requests 1}\n")]
-    (is (gateway/ready? out))
+(deftest ^{:stratum 0} test-the-gateway-stdout-gives-readiness-and-evidence-only-once-drained
+  (let [ready   "{:model-gateway/ready true, :port 8790}\n"
+        line    "{:route \"POST /v1/messages\", :status 200, :reason nil, :ms 421}\n"
+        drained (fn [n] (str "{:model-gateway/drained true, :model-gateway/requests " n "}\n"))]
+    (is (gateway/ready? (str ready line)))
     (is (not (gateway/ready? "")))
-    (testing "given the ready line, a request line, an unreadable line and the drained line → the request line only"
-      (is (= [{:route "POST /v1/messages" :status 200 :reason nil :ms 421}]
-             (gateway/evidence out))))))
+    (is (= {:evidence/model-gateway [{:route "POST /v1/messages" :status 200 :reason nil :ms 421}]}
+           (gateway/evidence (str ready line "not edn {\n" (drained 1)))))
+    (is (= {:evidence/model-gateway []} (gateway/evidence (str ready (drained 0)))))
+    (doseq [out ["" ready (str ready line) (str ready (drained 1) line)
+                 (str ready line (drained 1) "not edn {\n") (str ready line (drained 1) ready)]]
+      (is (= {:evidence/model-gateway-unavailable {:reason :not-drained}} (gateway/evidence out)) (pr-str out)))
+    (testing "given a blank line after the drained line → not drained, as for any other line after it"
+      (doseq [out [(str ready (drained 0) "\n") (str ready line (drained 1) "\r\n\n") (str ready (drained 0) "\n\n")]]
+        (is (= {:evidence/model-gateway-unavailable {:reason :not-drained}} (gateway/evidence out)) (pr-str out))))
+    (is (= {:evidence/model-gateway-unavailable {:reason :count-mismatch :requests 2 :lines 1}}
+           (gateway/evidence (str ready line (drained 2))))
+        "a count above the lines read")
+    (is (= {:evidence/model-gateway-unavailable {:reason :count-mismatch :requests 1 :lines 2}}
+           (gateway/evidence (str ready line line (drained 1))))
+        "a count below the lines read")
+    (testing "given a drained line with a request line after it on the same line → not drained"
+      (is (= {:evidence/model-gateway-unavailable {:reason :not-drained}}
+             (gateway/evidence (str ready line (str/trim-newline (drained 1)) line)))))
+    (testing "given two request lines on one line before a drained count of 2 → neither is read, so the count does not match"
+      (is (= {:evidence/model-gateway-unavailable {:reason :count-mismatch :requests 2 :lines 0}}
+             (gateway/evidence (str ready (str/trim-newline line) line (drained 2))))))
+    (testing "given an earlier drained line, no request line, and a drained count of 1 → the earlier one is not a request line, so the count does not match"
+      (is (= {:evidence/model-gateway-unavailable {:reason :count-mismatch :requests 1 :lines 0}}
+             (gateway/evidence (str ready (drained 0) (drained 1))))))
+    (testing "given an earlier drained line, one request line, and a drained count of 1 → that request line only"
+      (is (= {:evidence/model-gateway [{:route "POST /v1/messages" :status 200 :reason nil :ms 421}]}
+             (gateway/evidence (str ready (drained 0) line (drained 1))))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
