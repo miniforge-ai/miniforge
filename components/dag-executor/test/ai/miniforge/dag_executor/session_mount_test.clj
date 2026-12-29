@@ -14,6 +14,7 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli :as oci-cli]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.capsule-git :as oci-git]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container :as oci-ctr]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-sidecar :as gateway-sidecar]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process :as oci-run]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.image :as oci-image]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.launch :as oci-gate]
@@ -162,7 +163,8 @@
                                                  (result/ok {:launch-plan {:mounts (:mounts config)}}))
                   oci-ctr/stop-container (constantly (result/ok {}))
                   oci-ctr/remove-container (fn [_ container] (swap! removed conj container) (result/ok {:released? true}))
-                  oci-ctr/remove-attempt-containers (fn [_ attempt & _] (swap! attempts conj attempt) (result/ok {:released? true}))]
+                  oci-ctr/remove-attempt-containers (fn [_ attempt & _] (swap! attempts conj attempt) (result/ok {:released? true}))
+                  gateway-sidecar/check-unowned (constantly nil)]
       (testing "given a create that fails or throws → its attempt's containers and its directory are removed"
         (with-redefs [oci-ctr/create-container (constantly (result/err :container-create-failed "no"))]
           (is (= :container-create-failed (get-in (acquire!) [:error :code])))

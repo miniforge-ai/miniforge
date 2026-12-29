@@ -117,7 +117,8 @@
    one an id names, and `:delivered` holds the ids the secret reached.
    Once stopped, the gateway's stdout ends with its drained line, counting
    `requests` (default 1), unless `undrained?`. `timeouts` holds each
-   command's runtime timeout. Returns
+   command's runtime timeout. An unfiltered `ps` or `network ls` lists
+   every name it holds. Returns
    `{:calls atom :stdin atom :ids atom :delivered atom :timeouts atom :timed f :process f}`."
   [{:keys [fail never-ready? exits? interrupt throws undrained? requests] :or {fail #{} requests 1}}]
   (let [calls    (atom [])
@@ -134,6 +135,12 @@
                    (let [[a b] args
                          label (some (fn [[k v]] (when (= "--label" k) v)) (partition 2 1 args))]
                      (cond
+                       (= ["ps" "-a" "--format" "{{.Names}}"] args)
+                       {:exit 0 :out (apply str (map #(str % "\n") (keys @sidecars)))}
+
+                       (= ["network" "ls" "--format" "{{.Name}}"] args)
+                       {:exit 0 :out (apply str (map #(str % "\n") (keys @networks)))}
+
                        (= ["network" "create"] [a b])
                        (if (fail :create)
                          {:exit 1 :err "FAKE create error"}
@@ -396,6 +403,22 @@
           (is (str/includes? (get-in r [:error :message]) "did not report ready within 20 ms")))
         (testing "given the same wait → each read is bounded by the time left"
           (is (= [ready-wait-ms] @limits)))))))
+
+(deftest ^{:stratum 1} test-the-no-record-check-matches-whole-names-and-fails-on-a-failed-listing
+  (let [names   ["c-gateway" "c-net"]
+        check   (fn [answers]
+                  (with-redefs [process/run-runtime-timed
+                                (fn [_ms _d & args] (merge {:exit 0 :out "" :err ""} (get answers (first args))))]
+                    (sidecar/check-unowned podman "c" names)))]
+    (testing "given names that only contain an expected one → nil"
+      (is (nil? (check {"ps"      {:out "c-gateway-2\nold-c-gateway\n"}
+                        "network" {:out "c-net0\nc\n"}}))))
+    (testing "given a container listed with several names, one expected → that name is found"
+      (is (= ["c-gateway"] (get-in (check {"ps" {:out "x,c-gateway\n"}}) [:error :data :containers]))))
+    (doseq [kind ["ps" "network"]]
+      (testing (str "given a " kind " listing that fails → :egress/gateway-release-failed")
+        (is (= :egress/gateway-release-failed
+               (get-in (check {kind {:exit 125 :err "FAKE no runtime"}}) [:error :code])))))))
 
 (deftest ^{:stratum 1} test-a-ready-line-counts-only-with-a-state-read-that-reports-running
   (testing "given a ready line and a state read that fails each time → readiness is not accepted and the wait runs out"
@@ -675,6 +698,24 @@
       (let [r (with-runtime rt2 #(sidecar/release! podman record))]
         (is (result/ok? r))
         (is (= {other "another-label"} @(:sidecars rt)))))))
+
+(deftest ^{:stratum 2} test-with-no-record-a-gateways-names-are-found-and-nothing-is-removed
+  (let [rt       (fake-runtime {})
+        record   (:data (with-runtime rt #(sidecar/start! podman (launch))))
+        names    (topology/expected-names capsule)
+        removals #(filterv (comp #{"rm" "stop"} first) @(:calls rt))]
+    (testing "given a started gateway whose record is lost → :egress/gateway-unowned naming the sidecar and network"
+      (let [r (with-runtime rt #(sidecar/check-unowned podman capsule names))]
+        (is (= :egress/gateway-unowned (get-in r [:error :code])))
+        (is (= {:capsule capsule :containers [(first names)] :networks [(second names)]} (get-in r [:error :data])))
+        (is (str/includes? (get-in r [:error :message]) (str (first names) ", " (second names))))))
+    (testing "given the check → nothing stopped or removed, so the sidecar and network stay"
+      (is (empty? (removals)))
+      (is (= #{(first names)} (set (keys @(:sidecars rt)))))
+      (is (= #{(second names)} (set (keys @(:networks rt))))))
+    (testing "given the gateway released through its record → the check finds nothing"
+      (is (result/ok? (with-runtime rt #(sidecar/release! podman record))))
+      (is (nil? (with-runtime rt #(sidecar/check-unowned podman capsule names)))))))
 
 (deftest ^{:stratum 2} test-unreadable-evidence-is-marked-missing-and-release-still-removes-everything
   ;; The runner fails past its capture limit with the output-limit exit

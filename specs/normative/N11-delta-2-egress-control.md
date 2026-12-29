@@ -1873,7 +1873,9 @@ PR. Paths are under `components/dag-executor/src/ai/miniforge/dag_executor/` unl
   attempt's label (`remove-attempt-containers`). The environment record keeps `:container-id` and
   `:container-name`, not the launch-attempt id. `release-environment!` (`protocols/impl/runtime/oci_cli.clj`)
   stops and removes the capsule by its name, then the gateway its acquisition recorded
-  (`gateway-acquire/release!`). Only an acquisition with
+  (`gateway-acquire/release!`). With no record, it removes nothing of a gateway and fails with
+  `:egress/gateway-unowned` while a container or network has a name the gateway would have (`check-unowned`,
+  `oci_cli/gateway_sidecar.clj`). Only an acquisition with
   `:model-gateway/backend` creates a network or a sidecar: `gateway_sidecar.clj`'s `start!` and `release!` are the
   only callers of `create-network!` and `remove-network!` (`oci_cli/network.clj`).
 - **Kubernetes.** Governed selection uses the dag-executor's `KubernetesExecutor`. Its Job spec

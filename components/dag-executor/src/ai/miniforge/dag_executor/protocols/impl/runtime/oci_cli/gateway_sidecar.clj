@@ -23,7 +23,8 @@
    ownership label, the secret's delivery and the ready line. `release!`
    stops the sidecar, reads the evidence and removes the sidecar, the
    networks and the program directory, each resource only when it holds
-   that label.
+   that label. `check-unowned` serves a release with no record: it looks
+   for what has the gateway's names and removes nothing.
 
    No function here prints or returns the token or the value."
   (:require
@@ -120,6 +121,15 @@
                                   "--filter" (str "name=^" sidecar "$"))]
     (when (zero? (:exit listed))
       {:ids (vec (remove str/blank? (str/split-lines (str (:out listed)))))})))
+
+(defn- ^{:stratum 0} names-listed
+  "The names the runtime listing `args` gives, one per line or several
+   on a line split at commas, that `wanted` holds; nil when the listing
+   fails."
+  [descriptor wanted args]
+  (let [r (apply run-runtime-timed default-release-timeout-ms descriptor args)]
+    (when (zero? (:exit r))
+      (filterv wanted (mapcat #(str/split (str/trim %) #",") (str/split-lines (str (:out r))))))))
 
 (defn ^{:stratum 0} read-evidence
   "Stops the owned sidecar `id` with a grace from `drain-ms`, then reads
@@ -342,6 +352,30 @@
 
           :else
           (do (pause! (max 1 (min ready-poll-ms (left)))) (recur)))))))
+
+(defn ^{:stratum 1} check-unowned
+  "For a release that has no record of the gateway beside `capsule`, and
+   so removes nothing of it (§5.8.9): nil when no container and no network
+   is named one of `names`, else `:egress/gateway-unowned` with those it
+   found under :containers and :networks, for the operator to remove. Each
+   listing is whole and each name matched exactly, since a runtime's name
+   filter can match part of a name. `:egress/gateway-release-failed` when
+   the runtime cannot list either."
+  [descriptor capsule names]
+  (let [wanted     (set names)
+        containers (names-listed descriptor wanted ["ps" "-a" "--format" "{{.Names}}"])
+        networks   (names-listed descriptor wanted ["network" "ls" "--format" "{{.Name}}"])
+        found      (concat containers networks)]
+    (cond
+      (or (nil? containers) (nil? networks))
+      (failed :egress/gateway-release-failed :gateway/unowned-unlisted {:capsule capsule})
+
+      (seq found)
+      (result/err :egress/gateway-unowned
+                  (messages/t :gateway/unowned {:capsule capsule :resources (str/join ", " found)})
+                  {:capsule capsule :containers containers :networks networks})
+
+      :else nil)))
 
 (defn ^{:stratum 1} release!
   "Releases what `record` (`start!`'s) names, in §2.3's order after the

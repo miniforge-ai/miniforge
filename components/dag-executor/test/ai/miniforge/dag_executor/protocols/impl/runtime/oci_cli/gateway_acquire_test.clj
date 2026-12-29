@@ -119,10 +119,16 @@
         (is (= [["c-net" "id"] ["bad" "id"]] @joined))))))
 
 (deftest ^{:stratum 1} test-release-forgets-only-a-released-gateway
-  (let [gateways (atom {"c" {:sidecar "c-gateway" :attempt attempt}})]
-    (testing "given another capsule's name or no record map → nothing to release"
-      (is (nil? (sut/release! podman gateways "other" nil)))
-      (is (nil? (sut/release! podman nil "c" nil))))
+  (let [gateways (atom {"c" {:sidecar "c-gateway" :attempt attempt}})
+        checked  (atom [])]
+    (with-redefs [sidecar/check-unowned (fn [_d capsule names] (swap! checked conj [capsule names]) nil)]
+      (testing "given another capsule's name or no record map → only the check for its gateway's names"
+        (is (nil? (sut/release! podman gateways "other" nil)))
+        (is (nil? (sut/release! podman nil "c" nil)))
+        (is (= [["other" ["other-gateway" "other-net"]] ["c" ["c-gateway" "c-net"]]] @checked)))
+      (testing "given a launch attempt with no record → nil, and no check"
+        (is (nil? (sut/release! podman gateways "other" attempt)))
+        (is (= 2 (count @checked)))))
     (with-redefs [sidecar/release! (constantly (result/err :egress/gateway-release-failed "no"))]
       (testing "given a release that fails → its failure, and the record kept so a later release can retry"
         (is (= :egress/gateway-release-failed (fx/code (sut/release! podman gateways "c" nil))))
