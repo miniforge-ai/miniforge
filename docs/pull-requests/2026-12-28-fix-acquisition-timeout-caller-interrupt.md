@@ -74,9 +74,17 @@ new test in its project namespace and was restored: the cancel
 dropped, 2 failures; the state change dropped, 52; the flag not set
 again, 52; the hand-off dropped, 50.
 
+CI's lint, with clj-kondo 2026.10.26, refused the first rethrow form,
+`(throw (:throwable &throw-context))`, as a throw of nil. The catch now
+rethrows with slingshot's `(throw+)`, which throws the caught
+InterruptedException itself. The same 118 tests then ran, with 545
+assertions, 0 failures and 0 errors. The four mutants were again caught,
+and a fifth, the rethrow dropped so the catch returns nil, failed the
+new test 54 times.
+
 ### Size
 
-The PR has 124 reportable lines. The test moved out of
+The PR has 125 reportable lines. The test moved out of
 `oci-cli-test` in two commits, the project test added first and the
 component copy removed second, since one move counts both and comes to
 205.
