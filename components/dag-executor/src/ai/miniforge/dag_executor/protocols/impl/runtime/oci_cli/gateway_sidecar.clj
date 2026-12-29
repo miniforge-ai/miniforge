@@ -408,7 +408,8 @@
    interrupt included, it is removed through `cleanup/after-failure!`, and
    a removal that fails is suppressed with the same data on the throw and on
    the Error or interrupt in its cause chain (`suppress-where-rethrown!`),
-   its result attached as an outcome too (`attach-outcome!`). On either path a removal that throws carries the record on its own
+   its result attached as an outcome too (`attach-outcome!`). On either
+   path a removal that throws carries the record on its own
    throw, which after a throw `after-failure!` rethrows or suppresses;
    after a returned failure that throw carries the failure too
    (`attaching-on-throw`).
