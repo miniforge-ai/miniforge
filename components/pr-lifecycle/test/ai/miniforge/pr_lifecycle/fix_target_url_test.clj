@@ -89,9 +89,9 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} test-two-addresses-are-of-one-repository-when-host-and-path-match
-  (testing "given https, ssh and scp-like addresses of one host and path, with or without slashes and .git → one repository; another host or path, or a path holding a percent-encoded slash → another; file addresses compare paths; a file address with an authority, no path or a path holding a %, and a helper's → nil"
+  (testing "given https, ssh and scp-like addresses of one host and path, with or without leading or trailing slashes and .git → one repository; another host or path, or a path holding a percent-encoded slash → another; file addresses compare paths; a file address with an authority, no path or a path holding a %, and a helper's → nil"
     (let [repo #(sut/repository (sut/url-parts %) ports)]
-      (is (= (repo "https://github.com/o/r") (repo "git@github.com:o/r.git") (repo "ssh://git@GITHUB.com/o/r/")))
+      (is (= (repo "https://github.com/o/r") (repo "git@github.com:o/r.git") (repo "git@github.com:/o/r") (repo "ssh://git@GITHUB.com/o/r/")))
       (is (not= (repo "https://github.com/o/r") (repo "https://github.com/o/r2")))
       (is (not= (repo "https://github.com/o/r") (repo "https://gitlab.com/o/r")))
       (is (not= (repo "https://github.com/o/r") (repo "ssh://git@github.com/o%2Fr")))

@@ -73,7 +73,12 @@
    and the path holds no %; else the host, with a port other than `ports`
    gives its transport ({scheme port}), and the path without leading or
    trailing slashes or a trailing .git. Nil when the parts have neither,
-   and for a file address with no path or with a % in its path."
+   and for a file address with no path or with a % in its path.
+   The comparison is for a GitHub host, the PR repository's: there an ssh
+   path with a leading / and one without it (ssh://git@host/o/r,
+   git@host:/o/r, git@host:o/r) name one repository, as the https path
+   does. A path that starts with ~ keeps it, so ssh://git@host/~/o/r is
+   not of the repository at o/r."
   [{:keys [scheme host port path]} ports]
   (cond
     (= "file" scheme) (when (and path (not (str/includes? path "%")))

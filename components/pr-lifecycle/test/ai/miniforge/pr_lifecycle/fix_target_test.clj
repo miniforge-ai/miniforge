@@ -70,7 +70,7 @@
     (is (= "ssh://git@github.com:22/o/r" (outcome [(entry "url.ssh://git@github.com:22/.insteadof" "https://github.com/")] :fetch)))))
 
 (deftest ^{:stratum 2} test-an-address-of-another-transport-repository-or-port-is-refused
-  (testing "given url rules to http, a remote helper, a helper named from a digit, https or ssh in another case, another host, another repository, port 2222, 8443 or ssh.github.com:443, an authority holding a ?, #, backslash or a character outside printable ASCII, an ssh authority holding a %, or an address with no host → each refused for its reason, the port and another repository's host named; given a scheme named from a digit on the PR repository's own host → refused for its transport"
+  (testing "given url rules to http, a remote helper, a helper named from a digit, https or ssh in another case, another host, another repository, an ssh path under ~, port 2222, 8443 or ssh.github.com:443, an authority holding a ?, #, backslash or a character outside printable ASCII, an ssh authority holding a %, or an address with no host → each refused for its reason, the port and another repository's host named; given a scheme named from a digit on the PR repository's own host → refused for its transport"
     (doseq [[base direction problem] [["http://github.com/" :fetch :fix/target-scheme]
                                       ["mfprobe::https://github.com/" :fetch :fix/target-scheme]
                                       ["1x::" :push :fix/target-scheme]
@@ -78,6 +78,8 @@
                                       ["SSH://git@github.com/" :fetch :fix/target-scheme]
                                       ["git@evil.example:" :push :fix/target-elsewhere]
                                       ["https://github.com/o/other-" :fetch :fix/target-elsewhere]
+                                      ["ssh://git@github.com/~/" :fetch :fix/target-elsewhere]
+                                      ["git@github.com:~/" :push :fix/target-elsewhere]
                                       ["ssh://git@github.com:2222/" :fetch :fix/target-port]
                                       ["https://github.com:8443/" :push :fix/target-port]
                                       ["ssh://git@ssh.github.com:443/" :fetch :fix/target-port]
