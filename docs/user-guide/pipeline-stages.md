@@ -278,8 +278,10 @@ records whose delivery is unknown.
 
 1. A stage with nothing to send does not open its connector.
 2. A stage that writes its whole target each time ignores the earlier run and
-   sends all its records. That is a stage whose `:publish-mode` is
-   `:overwrite`, or one whose connector is `:pipeline-output`.
+   sends all its records. That is a stage whose connector is
+   `:pipeline-output`, or one with a `:publish-mode` other than `:append`. A
+   stage that names no mode appends. One whose mode is written as `nil` does
+   not: the file connector then replaces its file.
 3. The new run has its own id and its own file, with the kept deliveries in
    it. Recover from that file next time, not from the first one.
 4. A record that the source no longer returns keeps its earlier outcome. If
