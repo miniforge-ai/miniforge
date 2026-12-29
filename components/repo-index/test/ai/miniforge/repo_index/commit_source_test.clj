@@ -115,6 +115,13 @@
                 "README.md" (#'lex-index/doc-entry "README.md" "alpha beta")}
                (:docs search)))
         (is (= ["README.md"] (map :path (repo-index/search-lex search "beta"))))))
+    (testing "given an index whose only file is generated → a search index with no documents, and no blob asked for"
+      (let [asked  (atom nil)
+            search (with-redefs [scanner-git/read-blobs! (fn [_ ids _] (reset! asked (vec ids)) (mapv (constantly "x") ids))]
+                     (repo-index/build-search-index (assoc index :files [(second files)])))]
+        (is (= [] @asked))
+        (is (not (anomaly/anomaly? search)))
+        (is (zero? (:doc-count search)))))
     (testing "given git that does not give every blob → the unavailable anomaly, with catalog text"
       (let [search (with-redefs [scanner-git/read-blobs! (constantly nil)] (repo-index/build-search-index index))]
         (is (anomaly/anomaly? search))

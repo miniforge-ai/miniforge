@@ -71,8 +71,9 @@ after the search index reads blobs too, so they lose no search results at any me
       search index's disk read (`read-file-content`) gives for the same bytes.
    2. Five malformed UTF-8 byte sequences, read one byte at a time, give what the disk read gives.
    3. With `read-blobs!` stubbed, a commit-source index's search index holds the stub's texts, and
-      the generated file's blob is not asked for. A stub that gives nil gives the anomaly with its
-      catalog text. An empty index read from disk still gives a search index with no documents.
+      the generated file's blob is not asked for. An index whose only file is generated gives a search
+      index with no documents, and no blob is asked for. A stub that gives nil gives the anomaly with
+      its catalog text. An empty index read from disk still gives a search index with no documents.
 2. `commit_source_integration_test.clj`, real git, in `projects/miniforge/test`:
    1. The commit index's search finds the committed text of a file edited on disk and of a file
       deleted on disk. The disk index's search finds neither.
@@ -82,13 +83,14 @@ after the search index reads blobs too, so they lose no search results at any me
       index from disk equals the one from the commit, and neither holds the generated file.
 3. Results, on main 215b2c97b7 with this change:
    1. repo-index's 8 test namespaces, context-pack's test namespace and the integration test: 96
-      tests, 11941 assertions, no failure. The two commit-source namespaces: 17 tests, 398 assertions.
+      tests, 11944 assertions, no failure. The two commit-source namespaces: 17 tests, 401 assertions.
    2. The new and changed component tests take 0.4–26 ms. The new integration tests take
       423–579 ms and run git, so they are in `projects/miniforge`.
-   3. Six mutants, each run against the two commit-source namespaces, and each fails at least one
+   3. Seven mutants, each run against the two commit-source namespaces, and each fails at least one
       test: the `:source` branch removed (12 failures), each chunk decoded on its own (3), `[]` in
-      place of nil (6), generated files read (5), `:fault` in place of `:unavailable` (2), and the
-      text read from disk in place of the blob (5). With the source restored, 0 failures.
+      place of nil (6), generated files read (5), `:fault` in place of `:unavailable` (2), the text
+      read from disk in place of the blob (5), and nil when there is no blob to read (2). With the
+      source restored, 0 failures.
    4. On the changed source and test files, clj-kondo, stratum-lint and the cljfmt check find
       nothing. With `*warn-on-reflection*` on, the four changed source files compile with no
       reflection warning.
