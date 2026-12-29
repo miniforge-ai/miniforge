@@ -28,11 +28,13 @@ the same check also cover persist and restore.
    `:persist-pending-failed` and restore with `:restore-fetch-failed`,
    before the network command runs. A network command with no
    credential, and every local command, runs as before.
-4. A listing the call's deadline or an interrupt stopped returns its
-   exit code and `:timed-out?` as before, with catalog text naming the
-   stop as its stderr in place of an empty one. Persist and restore
-   report a step's stderr, so their error now says the listing timed
-   out or was interrupted. The text holds none of the listing's output.
+4. A version read or listing that the call's deadline or an interrupt
+   stopped returns its exit code and `:timed-out?` as before, with
+   catalog text naming that step and the stop as its stderr in place of
+   an empty one (`stopped-step`). Persist and restore report a step's
+   stderr, so their error now says whether the version read or the
+   listing timed out or was interrupted. The text holds none of the
+   step's output.
 
 ## Motivation
 
@@ -47,10 +49,10 @@ locks.
 |------|--------|
 | `oci_cli/capsule_git.clj` | New `config-checked-exec`, with #3387's `selector-env-failure` and git version read first; `workspace-exec-fn` calls it for a network command with a credential. |
 | `runtime/oci_cli.clj` | `execute!`'s credentialed branch calls `config-checked-exec`. |
-| `oci_cli/capsule_config.clj` | `stopped-listing` gives the stop catalog text as its stderr. |
-| `runtime/messages/en-US.edn` | Two messages: the listing timed out, the listing was interrupted. |
-| `runtime/oci_cli_test.clj` | Four new tests; two persist and restore tests get a clean listing in their fixture; `listing-call` takes the capsule's git version. |
-| `runtime/oci_cli_capsule_config_test.clj` | The stopped-listing test checks the stderr text. |
+| `oci_cli/capsule_config.clj` | `stopped-step` gives the stopped step's catalog text, from the `stop-texts` map, as its stderr. `git-version-failure` passes `:version-read` and `workspace-config-failure` passes `:listing`. |
+| `runtime/messages/en-US.edn` | Four messages: the version read and the listing, each timed out or interrupted. |
+| `runtime/oci_cli_test.clj` | Five new tests; two persist and restore tests get a clean listing in their fixture; `listing-call` takes the version read's result. |
+| `runtime/oci_cli_capsule_config_test.clj` | The stopped-listing tests check the listing's stderr text; a new test checks a stopped version read's. |
 
 ## Testing Plan
 
@@ -90,6 +92,21 @@ Run with a temporary `MINIFORGE_HOME` and a CI-like git config
    `:restore-fetch-failed`, each with the `:git-too-old` text. The
    version read ran, and neither the listing nor a network command did.
 10. Mutant: the version read dropped from `config-checked-exec`.
+11. `test-a-stopped-version-read-names-the-version-read-not-the-listing`
+    (new): through `execute!`, a version read stopped by the deadline,
+    and one stopped by an interrupt, each return the stop with the
+    version read's text as stderr, never the listing's, and only the
+    read ran.
+    `test-a-stopped-version-read-fails-persist-and-restore-naming-the-version-read`
+    (new): the same two stops make persist fail with
+    `:persist-pending-failed` and restore with `:restore-fetch-failed`,
+    each with the version read's text and never the listing's, and
+    neither the listing nor a network command ran.
+    `test-a-stopped-listing-stops-the-credentialed-command` now also
+    checks the listing's text as stderr.
+12. Mutants: the version read passing the listing's step; the version
+    read's two keys swapped in `stop-texts`; the listing passing the
+    version read's step.
 
 ### Results
 
@@ -163,6 +180,23 @@ Run with a temporary `MINIFORGE_HOME` and a CI-like git config
    `test-a-credentialed-command-runs-only-on-git-2-31-or-newer`,
    `test-a-credentialed-command-runs-only-after-a-clean-workspace-config`
    and `test-a-stopped-listing-stops-the-credentialed-command`.
+8. With the step-named stop (thread 5080262446): `oci-cli-test` 85,
+   `sandbox-test` 49, `oci-cli-security-gate-test` 37, `interface-test`
+   33, `workspace-test` 27, `executor-test` 26, `core-sandbox-test` 25,
+   `environment-deadline-integration-test` 24,
+   `oci-cli-capsule-config-test` 23, `capsule-merge-test` 15,
+   `kubernetes-job-creation-test` 13, `oci-cli-fake-runtime-test` 9,
+   `oci-cli-path-roots-test` 3, `oci-cli-safe-workdir-test` 3,
+   `oci-cli-git-version-test` 2, and
+   `acquire-path-roots-integration-test`,
+   `capsule-config-integration-test` and
+   `capsule-path-integration-test` 1 each: 377 tests, 1820 assertions,
+   0 failures, 0 errors. Item 11's two new tests each take under 1 ms.
+   The config check's Podman test took 1561 ms and left no container.
+   Item 12's mutants were each caught and restored: the version read
+   passing the listing's step, 12 failures; its two keys swapped, 6;
+   the listing passing the version read's step, 8. Each was caught by
+   item 11's tests, or by the stopped-listing tests for the last.
 
 ## Deployment Plan
 
@@ -179,7 +213,7 @@ refusal's text, as `execute!`'s credentialed commands do.
 ## Checklist
 
 1. [x] Apache header present on the changed Clojure files.
-2. [x] The refusal reuses #3387's catalog text. The two new messages for a stopped listing are in the catalog.
+2. [x] The refusal reuses #3387's catalog text. The four new messages for a stopped version read or listing are in the catalog.
 3. [x] stratum-lint passes on the changed files without warn mode.
 4. [x] The new tests take under 100 ms and stay in the component.
 5. [x] Results recorded above.

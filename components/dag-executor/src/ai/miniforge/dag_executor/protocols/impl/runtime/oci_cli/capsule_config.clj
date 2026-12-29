@@ -94,25 +94,14 @@
   ([reason k params data]
    (result/err :workspace-config-refused (messages/t k params) (assoc data :reason reason))))
 
-(defn- ^{:stratum 0} stopped-listing
-  "When the call's deadline or an interrupt stopped LISTED, the listing's
-   execute! result, the stop to return as for any command: its exit code,
-   no stdout, catalog text naming the stop as its stderr, so a caller that
-   reports stderr, as persist and restore do, says why the command did not
-   run, and `:timed-out? true` when the deadline stopped it. nil when
-   neither did. The listing's output holds config values, so its stdout,
-   stderr and :captured are not kept."
-  [listed]
-  (let [exit-code (get-in listed [:data :exit-code])
-        stopped   #(result/ok {:exit-code exit-code :stdout "" :stderr (messages/t %)})]
-    (cond
-      (:timed-out? listed)
-      (assoc (stopped :oci/workspace-config-listing-timed-out) :timed-out? true)
-
-      (= runtime-process/interrupted-exit-code exit-code)
-      (stopped :oci/workspace-config-listing-interrupted)
-
-      :else nil)))
+(def ^{:stratum 0} ^:private stop-texts
+  "The catalog key for each step run before a command with a credential,
+   by what stopped it: the call's deadline (:timed-out) or an
+   interrupt (:interrupted)."
+  {:version-read {:timed-out   :oci/git-version-read-timed-out
+                  :interrupted :oci/git-version-read-interrupted}
+   :listing      {:timed-out   :oci/workspace-config-listing-timed-out
+                  :interrupted :oci/workspace-config-listing-interrupted}})
 
 (def ^{:stratum 0} version-argv
   "Prints the capsule's git version, run with `listing-opts` before a
@@ -165,29 +154,28 @@
           (map (fn [p] [(str "protocol." p ".allow") (if (allowed p) "always" "never")]))
           (distinct (conj protocols own)))))
 
-(defn ^{:stratum 1} git-version-failure
-  "nil when VERSIONED, `version-argv`'s execute! result, exited 0 naming
-   git 2.31 or newer (`git-version/floors` :credentials); else what to
-   return in place of the command with a credential. A read that the
-   call's deadline or an interrupt stopped returns that stop with no
-   output, as `workspace-config-failure` does, and an error VERSIONED
-   itself. An older git is the :git-too-old error, and any other answer,
-   a nonzero exit or output that names no version, the
-   :git-version-unreadable error."
-  [versioned]
-  (let [exit-code (get-in versioned [:data :exit-code])
-        stopped   (stopped-listing versioned)
-        floor     (:credentials git-version/floors)
-        exited-0? (= 0 exit-code)]
+(defn- ^{:stratum 1} stopped-step
+  "When the call's deadline or an interrupt stopped RAN, the execute!
+   result of STEP (:version-read or :listing), the stop to return as for
+   any command: its exit code, no stdout, the step's catalog text for
+   that stop (`stop-texts`) as its stderr, so a caller that reports
+   stderr, as persist and restore do, says which step stopped and that
+   the command did not run, and `:timed-out? true` when the deadline
+   stopped it. nil when neither did. The step's output can hold config
+   values, so its stdout, stderr and :captured are not kept."
+  [step ran]
+  (let [exit-code (get-in ran [:data :exit-code])
+        stopped   #(result/ok {:exit-code exit-code
+                               :stdout    ""
+                               :stderr    (messages/t (get-in stop-texts [step %]))})]
     (cond
-      stopped                                                stopped
-      (result/err? versioned)                                versioned
-      (and exited-0? (git-version/at-least? versioned floor)) nil
-      (and exited-0? (git-version/below? versioned floor))
-      (result/err :git-too-old (messages/t :oci/git-too-old {:version (git-version/version-text versioned)}))
-      :else
-      (result/err :git-version-unreadable (messages/t :oci/git-version-unreadable {:exit exit-code})
-                  {:exit-code exit-code}))))
+      (:timed-out? ran)
+      (assoc (stopped :timed-out) :timed-out? true)
+
+      (= runtime-process/interrupted-exit-code exit-code)
+      (stopped :interrupted)
+
+      :else nil)))
 
 (defn ^{:stratum 1} selector-env-failure
   "nil, or the :workspace-config-refused error whose :reason is
@@ -201,6 +189,30 @@
              {:names (str/join ", " names)} {:names (vec names)})))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} git-version-failure
+  "nil when VERSIONED, `version-argv`'s execute! result, exited 0 naming
+   git 2.31 or newer (`git-version/floors` :credentials); else what to
+   return in place of the command with a credential. A read that the
+   call's deadline or an interrupt stopped returns that stop with no
+   output and the version read's text (`stopped-step`), and an error
+   VERSIONED itself. An older git is the :git-too-old error, and any
+   other answer, a nonzero exit or output that names no version, the
+   :git-version-unreadable error."
+  [versioned]
+  (let [exit-code (get-in versioned [:data :exit-code])
+        stopped   (stopped-step :version-read versioned)
+        floor     (:credentials git-version/floors)
+        exited-0? (= 0 exit-code)]
+    (cond
+      stopped                                                stopped
+      (result/err? versioned)                                versioned
+      (and exited-0? (git-version/at-least? versioned floor)) nil
+      (and exited-0? (git-version/below? versioned floor))
+      (result/err :git-too-old (messages/t :oci/git-too-old {:version (git-version/version-text versioned)}))
+      :else
+      (result/err :git-version-unreadable (messages/t :oci/git-version-unreadable {:exit exit-code})
+                  {:exit-code exit-code}))))
 
 (defn ^{:stratum 2} locked-env
   "ENV, a command's string→string env as `with-git-credentials` gives it,
@@ -220,7 +232,8 @@
    shows a config a command with a credential may run with, its origin
    CLONE-URL; else what to return in place of the command. When the
    call's deadline or an interrupt stopped the listing, that stop with no
-   output (`stopped-listing`), so the caller sees it as for any command.
+   output and the listing's text (`stopped-step`), so the caller sees it
+   as for any command.
    LISTED itself when it is an error. Otherwise the
    :workspace-config-refused error, whose :reason is :no-remote (no
    CLONE-URL was recorded), :unreadable (the listing did not exit 0),
@@ -229,7 +242,7 @@
    config value or the listing's output."
   [listed clone-url]
   (let [{:keys [exit-code stdout]} (:data listed)
-        stopped (stopped-listing listed)
+        stopped (stopped-step :listing listed)
         entries (when (= 0 exit-code) (parse-listing stdout))
         found   (when entries (seq (findings @rules entries clone-url)))
         text    #(str/join " " (keep % [:scope :key]))]
