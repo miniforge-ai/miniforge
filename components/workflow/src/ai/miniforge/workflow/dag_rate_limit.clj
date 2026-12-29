@@ -27,6 +27,7 @@
    [ai.miniforge.workflow.dag-finalize :as dag-finalize]
    [ai.miniforge.workflow.dag-plan :as dag-plan]
    [ai.miniforge.workflow.dag-resilience :as resilience]
+   [ai.miniforge.workflow.dag-resume-branches :as resume-branches]
    [ai.miniforge.workflow.runner-time-limit :as time-limit]
    [ai.miniforge.workflow.stop-signal :as stop-signal]))
 
@@ -42,6 +43,24 @@
    :dag/auto-resume? auto-resume?
    :dag/completed-task-ids (vec completed-ids)
    :dag/wait-ms wait-ms})
+
+(defn- ^{:stratum 0} paused-branches
+  "The record a pause keeps of each task in NEW-COMPLETED, by id: its
+   branch-registry entry from ENTRIES; `{}`, for a task this attempt
+   finished with no branch; or, for one an earlier attempt finished
+   (CONTEXT's :pre-completed-ids), the record the resume used
+   (`resume-branches/resume-records`), and none when it had none, so a resume
+   still tells it from a task recorded with no branch."
+  [context entries new-completed]
+  (let [earlier (get context :pre-completed-ids #{})
+        prior   (resume-branches/resume-records context)]
+    (into {}
+          (keep (fn [id]
+                  (cond
+                    (contains? entries id) [id (get entries id)]
+                    (contains? earlier id) (find prior id)
+                    :else                  [id {}])))
+          new-completed)))
 
 (defn- ^{:stratum 0} checkpoint-log-data
   "Build the log data map for a checkpoint event."
@@ -106,6 +125,13 @@
             ;; include tasks that finished before the rate limit hit.
             merged-results (merge all-results (select-keys batch-results new-completed))
             {:keys [artifacts]} (dag-finalize/aggregate-results merged-results)
+            ;; The registry holds earlier batches' entries; this batch's are
+            ;; registered only after it, so they come from its results.
+            branches (paused-branches context
+                                      (merge (some-> (:dag/branch-registry context) deref)
+                                             (into {} (keep (fn [[id r]] (some->> (dag-plan/branch-entry r) (vector id))))
+                                                   merged-results))
+                                      new-completed)
             reset-at (:reset-at decision)
             auto-resume? (= :checkpoint-and-resume (:action decision))]
         ;; :dag/paused itself carries only completed-ids + reason; the
@@ -120,4 +146,4 @@
                              (:wait-ms decision 0) (count new-completed))
         {:action :pause
          :result (dag-plan/dag-execution-paused new-completed failed-ids
-                                                artifacts decision)}))))
+                                                artifacts branches decision)}))))
