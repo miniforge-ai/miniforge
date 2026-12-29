@@ -12,12 +12,10 @@
   "CONFIG as the host worktree is acquired with: cut from
    `:host-base-branch`, the run's spec branch, when CONFIG has one, since a
    DAG task's parents' branches are in their capsules, not on the host.
-   Its capsule's merge parents are left out, and with no host base its
-   parent's `:branch` too. A config without either is unchanged."
+   Its capsule's merge parents are left out."
   [{:keys [host-base-branch] :as config}]
   (cond-> (dissoc config :host-base-branch :workspace/merge-parents)
-    host-base-branch (assoc :branch host-base-branch)
-    (and (nil? host-base-branch) (contains? config :workspace/merge-parents)) (dissoc :branch)))
+    host-base-branch (assoc :branch host-base-branch)))
 
 (defn- ^{:stratum 0} attach-capsule [worktree executor workflow-id mode config ports]
   (when-let [capsule (records/build executor workflow-id mode (dissoc config :host-base-branch) ports)]

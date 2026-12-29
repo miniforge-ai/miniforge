@@ -76,11 +76,7 @@
     (is (= {:branch "spec" :repo-path "."}
            (governed/host-worktree-config {:branch "task/env-a" :host-base-branch "spec" :repo-path "."
                                            :workspace/merge-parents [{:branch "task/env-a"}]}))))
-  (testing "given merge parents and no host base → neither the parent's :branch nor the merge parents"
-    (is (= {:repo-path "."}
-           (governed/host-worktree-config {:branch "task/env-a" :repo-path "."
-                                           :workspace/merge-parents [{:branch "task/env-a"}]}))))
-  (testing "given neither → the config unchanged"
+  (testing "given no host base → the config unchanged"
     (is (= {:branch "main" :repo-path "."} (governed/host-worktree-config {:branch "main" :repo-path "."})))))
 
 ;------------------------------------------------------------------------------ Layer 1
