@@ -47,31 +47,36 @@ read, and a dangling link out of the worktree.
       exist, as in main's single test. Only CI's Linux run checks that: this Mac ignores case, and no local image
       has both bb and git.
 2. `test-metadata-git-keeps-elsewhere-is-refused`, the case "given a config git waits on with no end":
-   1. The write runs in a `future`. The test derefs it with a 5000 ms timeout, and a new assertion requires the
-      result to come in that time. The deadline is 300 ms, and the write runs one git command.
+   1. The write runs in a `future`. The test waits up to 5000 ms for it, and a new assertion requires the result
+      to come in that time. The deadline is 300 ms, and the write runs one git command.
    2. Then `release-fifo!` frees the FIFO the config includes, so a write still waiting on git ends. Only then do
       the assertions run, so a late write fails them instead of leaving its git waiting.
    3. A `finally` cancels the future. If `release-fifo!`'s tries run out with the write still waiting, that
       interrupts it, and `git-lines` kills its git on the way out.
-   4. Before the FIFO is opened, each git the write started, a new child of the test process whose arguments
-      include `--absolute-git-dir`, must have exited within 2000 ms of the write returning; a git that has
-      already exited is not in the list. `release-fifo!` then frees any that has not, so it exits by itself; the
-      test signals no process.
+   4. While the write runs, `processes-during` looks at the test process's children every 5 ms and keeps each
+      new one whose arguments include `--absolute-git-dir` or cannot be read. A new assertion requires at least
+      one, so the check below cannot pass with no git in the list. A process handle stays usable after its
+      process exits, so a git the write's deadline killed is still in the list.
+   5. Before the FIFO is opened, each git kept must have exited within 2000 ms of the write returning.
+      `release-fifo!` then frees any that has not, so it exits by itself; the test signals no process.
 3. `release-fifo!`, new in `context_protected_fixtures.clj`: while the future is not done or one of the given
    processes has not exited, at most 20 times, it opens the FIFO for reading and writing, waits up to 200 ms for
    them, closes the FIFO, and waits up to 1000 ms more. Opening a FIFO for both does not block. A git blocked
    opening it for reading then goes on and reads end of file. It returns at once when nothing is left waiting.
    Beside it, `child-processes` lists the test process's children, `exited?` waits up to a given time for one to
-   exit, and `new-child-processes` picks out those not in an earlier list whose arguments include a given one.
+   exit, and `new-child-processes` picks out those not in an earlier list whose arguments include a given one or
+   cannot be read. `processes-during` collects those while a future runs, until it is done or a given time has
+   passed, with a bounded deref of the future as the wait between looks.
 4. Layers: the new tests, `child-processes` and `exited?` call no function defined in their own file, so
    stratum-lint labels them 0, like the other tests and Layer 0 fixtures. `new-child-processes` and `release-fifo!`
-   call those, so they are 1, with the file's other Layer 1 fixtures. It relabels nothing.
+   call those, so they are 1, with the file's other Layer 1 fixtures. `processes-during` calls
+   `new-child-processes`, so it is 2, with `content` and `link!`. It relabels nothing.
 
 ## Testing Plan
 
 1. The protected tests on the JVM, root `-M:dev:test`, and under babashka from the server's `bb.edn` with `test`
    added to the classpath.
-2. Five mutants, in memory:
+2. Six mutants, in memory:
    1. S3: `git-lines` waits 10000 ms in place of reading `git-deadline-ms`.
    2. N1: `git-lines` waits for git with no deadline: `(.waitFor git)`.
    3. P-large: `linked-config?` reads a protected tree whole, whatever its size: `(< max-protected-dirs (count
@@ -79,6 +84,8 @@ read, and a dangling link out of the worktree.
    4. C2: `linked-config?` refuses every write once a top-level link, not itself a protected path, names one by
       another letter case, as `OpenCode.json` does.
    5. K1: `git-lines` no longer kills git: `(finally (.destroyForcibly git))` becomes `(finally nil)`.
+   6. U1: `new-child-processes` drops a child whose arguments cannot be read, and reads none: it keeps no git.
+3. One check that is meant to pass, U2: Java reads no child's arguments, so every new child is kept.
 
 ### Results
 
@@ -111,6 +118,14 @@ On #3646's head 4adf38ae52, on macOS, with this change and without it:
 6. After merging main at 05364fcc4a, which adds #3651's two tests to the file, on the JVM and under babashka
    alike: 9 tests, 137 assertions, no failure. S3 and N1 three failures each and K1 one, the same as above, and
    K1's is still "git has exited within 2 s of the write returning". With the source restored, no failure.
+7. With `processes-during`, on the merged tree, on the JVM and under babashka alike: 9 tests, 138 assertions, no
+   failure. S3 and N1 three failures each, K1 one, "git has exited within 2 s of the write returning", and U1 one,
+   "the write's git was seen while the write ran". Under U2 every assertion passes. With the source restored, no
+   failure, and `ps` lists no git process with `--absolute-git-dir` among its arguments.
+8. The stuck-git test's wall time before and after `processes-during`: under babashka, three runs each,
+   1149–1231 ms before and 1374–1595 ms after; on the JVM, two runs each, 1199–1339 ms before and 1362–1469 ms
+   after. In the same JVM runs `test-links-to-them-are-refused`, which this change does not touch, took 739–751 ms
+   and 836–1006 ms, so the host's load accounts for part of the rise.
 
 ## Deployment Plan
 

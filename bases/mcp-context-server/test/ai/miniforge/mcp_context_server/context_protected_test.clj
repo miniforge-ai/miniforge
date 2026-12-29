@@ -23,7 +23,7 @@
             [ai.miniforge.mcp-context-server.context-cache :as cache]
             [ai.miniforge.mcp-context-server.context-cache.git-dirs :as git-dirs]
             [ai.miniforge.mcp-context-server.context-protected-fixtures
-             :refer [child-processes content context-write exited? file git! link! new-child-processes no-attributes
+             :refer [child-processes content context-write exited? file git! link! no-attributes processes-during
                      refused? release-fifo! serve! with-repository]]
             [clojure.java.io :as io]
             [clojure.java.shell :as shell]
@@ -165,11 +165,12 @@
       #(let [before (child-processes)
              write  (future (context-write "src/a.clj"))]
          (try
-           (let [in-time (deref write 5000 ::late)
-                 gits    (new-child-processes "--absolute-git-dir" before)
+           (let [gits    (processes-during "--absolute-git-dir" before write 5000)
+                 in-time (deref write 0 ::late)
                  ended?  (every? (fn [git] (exited? git 2000)) gits)]
              ;; A git with no deadline, or one left running, still waits on the FIFO: free it, so it exits by itself.
              (release-fifo! (file "stuck" ".git" "fifo") write gits)
+             (is (seq gits) "the write's git was seen while the write ran")
              (is (not= ::late in-time) "within 5 s of a 300 ms deadline")
              (is (refused? in-time))
              (is ended? "git has exited within 2 s of the write returning"))

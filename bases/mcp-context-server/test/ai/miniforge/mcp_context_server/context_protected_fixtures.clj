@@ -69,12 +69,16 @@
   (apply io/file *base* names))
 
 (defn ^{:stratum 1} new-child-processes
-  "The child processes with ARG among their arguments that are not in
-   BEFORE, a `child-processes` taken earlier."
+  "The child processes not in BEFORE, a `child-processes` taken earlier,
+   with ARG among their arguments. A child whose arguments Java cannot read
+   is kept too, so a check of the processes found cannot pass with no git
+   in the list."
   [arg before]
   (let [old (set (map #(.pid ^java.lang.ProcessHandle %) before))]
     (filterv (fn [^java.lang.ProcessHandle h]
-               (and (not (old (.pid h))) (some #{arg} (.orElse (.arguments (.info h)) (into-array String [])))))
+               (and (not (old (.pid h)))
+                    (let [args (.arguments (.info h))]
+                      (or (not (.isPresent args)) (some #{arg} (.get args))))))
              (child-processes))))
 
 (defn ^{:stratum 1} release-fifo!
@@ -111,6 +115,21 @@
                                  #(.listFiles ^java.io.File %) base)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} processes-during
+  "Each process `new-child-processes` gives for ARG and BEFORE at any time
+   while PENDING, a future, runs, until it is done or MS ms have passed,
+   with a bounded deref of PENDING as the wait between looks. A process
+   handle stays usable after its process exits, so a git that has exited
+   by the end is still in the list."
+  [arg before pending ms]
+  (let [deadline (+ (System/nanoTime) (* 1000000 (long ms)))]
+    (loop [seen {}]
+      (let [done? (future-done? pending)
+            seen  (into seen (map (juxt #(.pid ^java.lang.ProcessHandle %) identity)) (new-child-processes arg before))]
+        (if (or done? (<= deadline (System/nanoTime)))
+          (vec (vals seen))
+          (do (deref pending 5 nil) (recur seen)))))))
 
 (defn ^{:stratum 2} content
   "The text of `path` in the worktree, or nil when it is not a file."
