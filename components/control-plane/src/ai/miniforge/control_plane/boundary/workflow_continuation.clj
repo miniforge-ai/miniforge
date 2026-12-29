@@ -2,7 +2,7 @@
 ;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.control-plane.boundary.workflow-continuation
-  "Transfer paused work only after reconstructing the committed generation."
+  "Transfer nonterminal work only after reconstructing the committed generation."
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.control-plane.continuation :as continuation]
             [ai.miniforge.control-plane.continuation-journal :as history]
@@ -26,13 +26,13 @@
                            :prepare-resume!]))
 
 (defn- ^{:stratum 0} preflight! [{:keys [clock authorize-resume?] :as host} request actor]
-  (when-let [{:keys [owner claims selection context] :as paused} (continuation/load-paused host request actor)]
+  (when-let [{:keys [owner claims selection context] :as resumable} (continuation/load-resumable host request actor)]
     (let [id (:workflow/id owner)
           event (history/draft clock id context selection)]
       (when (and (journal/portable-draft? (:controller host) event)
                  (true? (authorize-resume? actor claims owner selection))
                  (continuation/unchanged? host request selection))
-        (assoc paused :actor actor :request request :event event)))))
+        (assoc resumable :actor actor :request request :event event)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

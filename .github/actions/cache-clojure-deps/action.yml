@@ -3,7 +3,13 @@ description: >-
   Restore the calling job's Maven and git dependencies, and on main save them
   for later runs.
 
-# The key names the job: a saved cache is never replaced, so a shared one holds
+inputs:
+  suffix:
+    description: Matrix suffix including the separator, empty for jobs without a matrix
+    required: false
+    default: ''
+
+# The key names the job and its matrix leg: a saved cache is never replaced, so a shared one holds
 # only what the first job to finish resolved.
 # Only main saves: copies for each pull request would fill the cache limit.
 # No key starts like those of the cache every job once shared: a pull request
@@ -19,9 +25,9 @@ runs:
         path: |
           ~/.m2/repository
           ~/.gitlibs
-        key: clojure-jobs-${{ runner.os }}-${{ github.job }}-${{ hashFiles('bb.edn', 'deps.edn', '**/deps.edn') }}
+        key: clojure-jobs-${{ runner.os }}-${{ github.job }}${{ inputs.suffix }}-${{ hashFiles('bb.edn', 'deps.edn', '**/deps.edn') }}
         restore-keys: |
-          clojure-jobs-${{ runner.os }}-${{ github.job }}-
+          clojure-jobs-${{ runner.os }}-${{ github.job }}${{ inputs.suffix }}-
           clojure-jobs-${{ runner.os }}-
 
     - name: Restore dependencies
@@ -31,7 +37,7 @@ runs:
         path: |
           ~/.m2/repository
           ~/.gitlibs
-        key: clojure-jobs-${{ runner.os }}-${{ github.job }}-${{ hashFiles('bb.edn', 'deps.edn', '**/deps.edn') }}
+        key: clojure-jobs-${{ runner.os }}-${{ github.job }}${{ inputs.suffix }}-${{ hashFiles('bb.edn', 'deps.edn', '**/deps.edn') }}
         restore-keys: |
-          clojure-jobs-${{ runner.os }}-${{ github.job }}-
+          clojure-jobs-${{ runner.os }}-${{ github.job }}${{ inputs.suffix }}-
           clojure-jobs-${{ runner.os }}-

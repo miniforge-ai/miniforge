@@ -216,9 +216,10 @@ out:
 name each record that was left out, and why.
 
 An incremental pipeline keeps its previous cursor when a delivery failed or is
-unknown, so the next run reads those records again. It also publishes again
-the records that were delivered, so its sink should overwrite by id. A run
-that rejected some records and delivered the rest moves its cursor on.
+unknown, so the next run reads those records again. A plain run also publishes
+again the records that were delivered; to send only the others, recover the
+run. A run that rejected some records and delivered the rest moves its cursor
+on.
 
 ## What a run leaves on disk
 
@@ -251,3 +252,60 @@ run ended:
 | 1 | The run failed, or the command could not run it |
 | 2 | The command printed its help |
 | 3 | The run ended `:partial`: it published, and left records out |
+
+## Recovering a run
+
+When a run left deliveries open, its summary ends with the command's
+`--recover` option and the run's id:
+
+```bash
+mf etl run <pipeline.edn> --env <env.edn> --recover <run-id>
+```
+
+The pipeline runs again from its sources. Each publish stage then looks at
+what the earlier run's file says of each record it was given:
+
+| Earlier delivery | What the stage does |
+|------------------|---------------------|
+| `:delivered` | Keeps it, and sends nothing |
+| `:failed` or `:not-attempted` | Sends the record |
+| `:unknown` | Keeps it, unless the stage's config has `:publish/repeatable? true`; then sends the record |
+| None, because the record is new, or a rule rejected it then and accepts it now | Sends the record |
+
+Set `:publish/repeatable? true` only when the sink overwrites by record id, so
+that a record it already has does no harm. Otherwise look in the sink for the
+records whose delivery is unknown.
+
+1. A stage with nothing to send does not open its connector.
+2. A stage that writes its whole target each time ignores the earlier run and
+   sends all its records. That is a stage whose connector is
+   `:pipeline-output`, or one with a `:publish-mode` other than `:append`. A
+   stage that names no mode appends. One whose mode is written as `nil` does
+   not: the file connector then replaces its file.
+3. The new run has its own id and its own file, with the kept deliveries in
+   it. Recover from that file next time, not from the first one.
+4. A record that the source no longer returns keeps its earlier outcome. If
+   its delivery was open, it stays open.
+5. A record is recognized by its id alone. When the stage sends it, it sends
+   the record as it is now. It does not send a delivered record again, even if
+   the source has changed it since.
+6. Under `:require-complete`, a record that a rule rejected still stops
+   publication when the source no longer returns it. Return it corrected, or
+   start a new run without `--recover`.
+7. A publish stage that a spawn function asked for then, and not now, cannot
+   send what it left open. The run fails and names the stage. Under
+   `:allow-partial` it ends `:partial` when the stage had delivered some of
+   its records. Under `:require-complete` the run also fails and names the
+   stage when a rule's rejection still stands and may have kept its record
+   from that stage.
+8. Earlier deliveries are found by the stage's name. Do not rename a publish
+   stage before you recover a run: it would send every record again.
+9. A stage that writes its whole target replaces what the earlier run
+   delivered there. If its sink fails, or answers without a list of receipts,
+   nothing confirms what the target now holds. The earlier deliveries at that
+   stage then read `:unknown`, and the run fails.
+
+The command refuses to recover a run of another pipeline or of another
+`:pipeline/version`, and one without a file. It also refuses a file whose
+outcomes are damaged, a file that holds the outcomes of another run than
+the one you name, and a pipeline that no longer declares a record id.
