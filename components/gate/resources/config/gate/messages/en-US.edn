@@ -15,6 +15,10 @@
   :no-secrets/in-history
   "Findings marked with a commit id were committed after the task base; those commits must be rewritten or dropped, since a push sends history."
 
+  ;; No-secrets gate — a git command it runs ended without an answer
+  :no-secrets/git-unfinished
+  "A git command the secrets check runs did not finish or failed ({reasons}), so whether this change adds a secret is unknown."
+
   ;; No-secrets gate — a supplied worktree could not be read
   :no-secrets/uninspectable
   "Could not inspect the worktree at {path} (base commit, changed files or history unreadable); the change is unchecked."
@@ -47,17 +51,13 @@
   :stale-references/no-worktree
   "No worktree path on the execution context — stale-references check skipped"
 
-  ;; Stale-references gate — git missing or worktree is not a repo
-  :stale-references/git-unavailable
-  "git unavailable or the worktree is not a git repository — stale-references check skipped"
-
   ;; Stale-references gate — a command it runs ended without exiting
   :stale-references/git-unfinished
-  "A command the stale-references check runs did not finish ({reasons}), so whether this change leaves stale references is unknown."
+  "A command the stale-references check runs did not finish or failed ({reasons}), so whether this change leaves stale references is unknown."
 
   ;; Stale-references gate — changed files carried no readable content
   :stale-references/no-content
-  "Changed files carried no readable after-content — stale-references check skipped"
+  "Changed files carried no readable content before or after the change — stale-references check skipped"
 
   ;; Lint gate — a declared linter exited non-zero; its output is the repair instruction
   :lint/failed
@@ -97,7 +97,7 @@
 
   ;; Lint gate — a command it runs ended without exiting
   :lint/git-unfinished
-  "A command the lint check runs did not finish ({reasons}), so whether this change passes the repository's declared linters is unknown."
+  "A command the lint check runs did not finish or failed ({reasons}), so whether this change passes the repository's declared linters is unknown."
 
   ;; Gate commands run through git-change — how one ended without exiting
   :git-change/timed-out
@@ -119,9 +119,9 @@
   :git-change/not-started
   "could not start"
 
-  ;; Lint gate — git could not list the files the change touches
+  ;; Lint gate — git could not list the files the change touches, or the check for links failed
   :lint/no-changes
-  "Git could not list the files this change touches, so the repository's declared linters cannot run on them."
+  "The files this change touches could not be listed, or not checked for links, so the repository's declared linters cannot run on them."
 
   ;; Lint gate — git could not list the base commit's tree
   :lint/no-listing
@@ -142,6 +142,14 @@
   ;; Lint gate — required lint, and changed files no declared linter covers
   :lint/uncovered
   "{path} at the task's base commit sets :lint/required? true, and no linter it declares covers these changed files: {files}. Leave them out of this change, or declare a linter for their extensions on the base branch."
+
+  ;; Lint gate — changed paths no linter may be given, since a linter can rewrite what it is given
+  :lint/left-out
+  "No linter was given these changed files, so they were not linted: {files}. Each is a symbolic link, passes through one, has more than one hard link, is not a regular file, or has a name that could not be passed on unchanged."
+
+  ;; Lint gate — required lint, and changed paths no linter may be given
+  :lint/required-left-out
+  "{path} at the task's base commit sets :lint/required? true, and no linter could be given these changed files: {files}. Each is a symbolic link, passes through one, has more than one hard link, is not a regular file, or has a name that could not be passed on unchanged. Make each a regular file with a single link and an ASCII name, or leave it out of this change."
 
   ;; Lint gate — every finding a failing linter reports, the task's base commit reports too
   :lint/base-findings
@@ -355,6 +363,10 @@
   :format/invalid
   "{path} at the task's base commit declares :format/formatters in an unusable shape: {errors}. Fix the declaration on the base branch; edits in this worktree do not change the check."
 
+  ;; Format gate — changed paths no formatter may be given, since a formatter rewrites what it is given
+  :format/left-out
+  "No formatter was given these changed files, so they stay as written: {files}. Each is a symbolic link, passes through one, has more than one hard link, is not a regular file, or has a name that could not be passed on unchanged."
+
   ;; Format gate — git could not list the files the change touches
   :format/no-changes
   "The files this change touches could not be listed, or not checked for links, so the repository's declared formatters cannot run on them."
@@ -369,7 +381,7 @@
 
   ;; Format gate — a command it runs ended without exiting
   :format/git-unfinished
-  "A command the format check runs did not finish ({reasons}), so whether this change passes the repository's declared formatters is unknown."
+  "A command the format check runs did not finish or failed ({reasons}), so whether this change passes the repository's declared formatters is unknown."
 
   ;; Format gate — the declaration is read only at the base commit
   :format/no-base
@@ -511,6 +523,10 @@
   ;; Syntax gate — a changed file could not be read
   :syntax/file-unreadable
   "Could not read the changed file {path}; its syntax is unchecked."
+
+  ;; Syntax gate — a git command it runs ended without an answer
+  :syntax/git-unfinished
+  "A git command the syntax check runs did not finish or failed ({reasons}), so whether the changed files read is unknown."
 
   ;; Syntax gate — a supplied worktree could not be read
   :syntax/uninspectable

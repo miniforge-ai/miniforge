@@ -44,12 +44,14 @@
 
 (defn ^{:stratum 2} print-workflow [summary]
   (display/print-info (messages/t :status/workflow {:workflow-id (:workflow-id summary)}))
+  (println (messages/t :workflow-history/unverified))
   (run! print-field (field-values summary)))
 
 (defn ^{:stratum 2} print-all [summaries]
   (display/print-info (messages/t :status/all-workflows))
   (if-let [recent (seq (take summary-limit summaries))]
-    (run! print-summary recent)
+    (do (println (messages/t :workflow-history/unverified))
+        (run! print-summary recent))
     (println (str "  " (messages/t :status/value-none)))))
 
 (comment

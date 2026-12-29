@@ -17,15 +17,18 @@
 ;; limitations under the License.
 (ns ai.miniforge.gate.git-unfinished-gates-test
   "The :lint, :stale-references and :format gates as registered, with
-   `subprocess/run-bounded` stubbed: a git read that ends without exiting
-   denies with an error marked :check/unfinished, where a git that exits
-   nonzero still gives the gate's skip."
+   `subprocess/run-bounded` or the executor stubbed: a git read that ends
+   without exiting denies with an error marked :check/unfinished, and so
+   do a git that exits outside the exits the gate reads as answers, a
+   bare exit 1 included, and an executor's error with no exit code."
   (:require [ai.miniforge.gate.format]
             [ai.miniforge.gate.git-fixtures :refer [ended exited git-failed host-ctx]]
             [ai.miniforge.gate.lint]
+            [ai.miniforge.gate.messages :as messages]
             [ai.miniforge.gate.registry :as registry]
             [ai.miniforge.gate.stale-references.check]
             [ai.miniforge.subprocess.interface :as subprocess]
+            [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -43,12 +46,13 @@
 (defn- ^{:stratum 0} declaring
   "A stand-in for `subprocess/run-bounded` under which a command whose argv
    holds ARG is stopped at its deadline, the base tree lists a config
-   declaring one formatter, and every other command exits 0 printing a
-   commit."
+   declaring one formatter, as a blob under its own name when the listing
+   is NUL-delimited, and every other command exits 0 printing a commit."
   [arg]
   (fn [argv _opts]
     (cond
       (some #{arg} argv)        (ended :timed-out)
+      (every? (set argv) ["ls-tree" "-z"]) (exited 0 "100644 blob 0123abcd\t.miniforge/config.edn\u0000")
       (some #{"ls-tree"} argv)  (exited 0 ".miniforge/config.edn\n")
       (some #{"cat-file"} argv) (exited 0 (pr-str {:format/formatters [{:id :fmt :command ["fmt"] :extensions ["clj"]}]}))
       :else                     (exited 0 "0123abcd\n"))))
@@ -61,17 +65,23 @@
     (mapv (juxt :type (comp string? :check/unfinished)) (:errors result))))
 
 (defn- ^{:stratum 0} gate-check
-  "GATE's registered check of ARTIFACT on `host-ctx`."
-  [gate artifact]
-  ((get (registry/get-gate gate) :check) artifact host-ctx))
+  "GATE's registered check of ARTIFACT on `host-ctx`, or on CTX."
+  ([gate artifact] (gate-check gate artifact host-ctx))
+  ([gate artifact ctx] ((get (registry/get-gate gate) :check) artifact ctx)))
+
+(defn- ^{:stratum 0} answering-capsule
+  "A governed run's context whose executor answers every command with
+   RESULT."
+  [result]
+  {:execution/execute-fn (constantly result) :execution/capsule-workdir "/workspace"})
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} test-lint-denies-when-a-git-read-does-not-finish
   (let [artifact {:code/base-refs ["base"]}]
-    (testing "given git exits nonzero → the gate's skip, as before"
+    (testing "given git exits 128 → denied, marked unfinished"
       (with-redefs [subprocess/run-bounded (constantly git-failed)]
-        (is (true? (:passed? (gate-check :lint artifact))))))
+        (is (= [[:lint-git-unfinished true]] (unfinished-errors (gate-check :lint artifact))))))
     (testing "given the base resolution times out → denied, marked unfinished"
       (with-redefs [subprocess/run-bounded (answering "--verify" "")]
         (is (= [[:lint-git-unfinished true]] (unfinished-errors (gate-check :lint artifact))))))
@@ -81,9 +91,9 @@
 
 (deftest ^{:stratum 1} test-stale-references-denies-when-a-git-read-does-not-finish
   (let [artifact {:code/base-refs ["base"] :code/files [{:path "src/a.clj" :content "(ns a)"}]}]
-    (testing "given git exits nonzero → the gate's skip, as before"
+    (testing "given git exits 128 → denied, marked unfinished"
       (with-redefs [subprocess/run-bounded (constantly git-failed)]
-        (is (true? (:passed? (gate-check :stale-references artifact))))))
+        (is (= [[:stale-references-git-unfinished true]] (unfinished-errors (gate-check :stale-references artifact))))))
     (testing "given its first probe times out → denied, marked unfinished"
       (with-redefs [subprocess/run-bounded (answering "--git-dir" "")]
         (is (= [[:stale-references-git-unfinished true]]
@@ -98,9 +108,9 @@
              (unfinished-errors (gate-check :stale-references {:code/file-paths ["src/a.clj"]})))))))
 
 (deftest ^{:stratum 1} test-format-denies-when-a-git-read-does-not-finish
-  (testing "given git exits nonzero → the gate's skip, as before"
+  (testing "given git exits 128 → denied, marked unfinished"
     (with-redefs [subprocess/run-bounded (constantly git-failed)]
-      (is (true? (:passed? (gate-check :format {:code/base-refs ["base"]}))))))
+      (is (= [[:format-git-unfinished true]] (unfinished-errors (gate-check :format {:code/base-refs ["base"]}))))))
   (testing "given the task base's read times out while an older base resolves → denied, the unfinished error alone"
     (with-redefs [subprocess/run-bounded (declaring "task-base^{commit}")]
       (is (= [[:format-git-unfinished true]]
@@ -109,6 +119,23 @@
     (doseq [arg ["cat-file" "diff"]]
       (with-redefs [subprocess/run-bounded (declaring arg)]
         (is (= [[:format-git-unfinished true]] (unfinished-errors (gate-check :format {:code/base-refs ["base"]}))))))))
+
+(deftest ^{:stratum 1} test-an-executor-error-or-a-bare-exit-1-denies
+  (let [artifact {:code/base-refs ["base"]}
+        gates    [[:lint :lint-git-unfinished] [:format :format-git-unfinished]]]
+    (testing "given an executor's error with no exit code → lint and format denied, marked unfinished, the read named as not started"
+      (doseq [[gate type] gates
+              :let [r (gate-check gate artifact (answering-capsule {:ok? false :error {:code :exec-failed :message "exec failed"}}))]]
+        (is (= [[type true]] (unfinished-errors r)) gate)
+        (is (str/includes? (-> r :errors first :check/unfinished) (messages/t :git-change/not-started)) gate)))
+    (testing "given an executor answering exit 1 → lint and format denied, marked unfinished"
+      (doseq [[gate type] gates]
+        (is (= [[type true]] (unfinished-errors (gate-check gate artifact (answering-capsule {:ok? true :data {:exit-code 1 :stdout ""}}))))
+            gate)))
+    (testing "given stale-references, whose reads run on the host, with every read there exiting 1 → denied, marked unfinished"
+      (with-redefs [subprocess/run-bounded (constantly (exited 1 ""))]
+        (is (= [[:stale-references-git-unfinished true]]
+               (unfinished-errors (gate-check :stale-references (assoc artifact :code/files [{:path "src/a.clj" :content "(ns a)"}])))))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

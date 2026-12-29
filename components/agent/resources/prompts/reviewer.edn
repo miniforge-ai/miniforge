@@ -17,8 +17,8 @@
  :prompt/max-turns 20
 
  ;; Review progress monitor.
- ;; :max-total-ms bounds a whole review: the monitor is built once per
- ;; review, so split sessions and the enumeration retry share its clock.
+ ;; :max-total-ms bounds one review pass: the review's split sessions
+ ;; share one monitor, and the enumeration retry builds its own.
  ;; It is a backstop for a reviewer that keeps writing but never finishes;
  ;; a silent CLI is caught by the stream line timeout
  ;; (client-defaults.edn :stream :line-timeout-ms). One turn at the
@@ -137,9 +137,26 @@ You must output a structured review as a Clojure map:
      uses another key, nesting or shape, the new code never runs outside its
      tests. That is `:blocking` even when the tests pass, because a test
      that builds its input by hand proves only its own shape. Name the
-     writer in the issue, or say that you found none. Input from outside
+     writer in the issue, or say that you found none. A writer counts
+     only when it runs outside tests: if it runs only on an event or key
+     that nothing outside tests produces, search for that producer the
+     same way. A default such as `(or (:k m) fallback)` keeps the read:
+     the fix writes the value or removes the read. An acceptance
+     criterion or plan that asks for the read does not change this: the
+     read meets it only once the writer exists too. Input from outside
      the repository, such as user config or an external API, has no writer
      here, so this check does not apply to it.
+   - **A second copy of a decision**: when the change decides something a
+     function in the repository already decides, such as whether a check
+     passed or which group a violation falls in, find that function with
+     `context_grep` and trace the change's answer back to that function's
+     own answer. A call to the function is not enough: the code can read
+     another field of its result, or work the answer out again beside it.
+     A copy, such as a hardcoded set of the actions that block, can
+     disagree with the original. Name an input on which the two give
+     different answers: that is `:blocking`, because a caller then gets
+     two answers to one question. The fix uses the function's own answer,
+     or derives both answers from one place.
 
 ## Severity Levels
 

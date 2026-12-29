@@ -17,8 +17,9 @@
 ;; limitations under the License.
 (ns ai.miniforge.pr-lifecycle.fix-helpers-integration-test
   "The helper check against real git: every scope and an included file
-   are judged, and a never-read key runs nothing on the git subcommands
-   the fix loop runs. Project tests: each builds a real repository, which
+   are judged, the commands git-lfs runs are refused under the keys git
+   lists, and a never-read key runs nothing on the git subcommands the
+   fix loop runs. Project tests: each builds a real repository, which
    takes longer than a brick test may."
   (:require
    [ai.miniforge.git-repo-fixtures :refer [git! marker-script! pushed-repo!]]
@@ -84,6 +85,20 @@
           (is (str/ends-with? (:origin (first (filter #(= "filter.x.clean" (:key %)) refused))) "extra.inc")))
         (is (= :fix-helper-unreadable (get-in (sut/check (at "bin") env) [:error :code])))
         (is (not (fs/exists? (at "ran"))))
+        (finally (fs/delete-tree base))))))
+
+(deftest ^{:stratum 1} test-the-commands-git-lfs-runs-are-refused-under-the-keys-git-lists
+  (testing (str "given git-lfs extension and custom transfer agent commands in the repository's config, set with "
+                "the section and name in capitals, a subsection in mixed case, İ for i, ſ for s, and an agent's "
+                "path in another section → each refused, under the key git lists")
+    (let [{:keys [base worktree]} (pushed-repo! "fix-helpers-lfs-")
+          set-keys ["LFS.extension.x.CLEAN" "lfs.CustomTransfer.agent.path" "lfs.extens\u0130on.x.smudge"
+                    "lfs.cu\u017Ftomtran\u017Ffer.agent.args" "x.lfs.CustomTransfer.y.path"]]
+      (try
+        (spit (str (fs/path base "global.gitconfig")) "")
+        (doseq [k set-keys] (git! worktree "config" k "./run.sh"))
+        (is (= (set (cons "lfs.extension.x.clean" (rest set-keys)))
+               (set (map :key (get-in (sut/check worktree (check-env base)) [:error :data :refused])))))
         (finally (fs/delete-tree base))))))
 
 (def ^{:stratum 1} never-read-keys

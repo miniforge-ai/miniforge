@@ -75,6 +75,18 @@
     (doseq [c ["\r" "\u0085" "\u2028" "\u2029"]]
       (is (sut/credential-key? rules/rules (str "credential.https://x" c "y.helper")) (pr-str c)))))
 
+(deftest ^{:stratum 0} test-the-keys-git-lfs-runs-are-judged
+  (testing (str "given a git-lfs extension's clean or smudge key and a custom transfer agent's path or args key, "
+                "also in another case, with İ for i or ſ for s, and an agent's path in another section → judged; "
+                "given git-lfs keys that run nothing → not judged")
+    (doseq [k ["lfs.extension.x.clean" "lfs.extension.x.smudge" "lfs.customtransfer.x.path"
+               "lfs.customtransfer.x.args" "lfs.Extension.x.clean" "lfs.CustomTransfer.x.path"
+               "lfs.extens\u0130on.x.clean" "lfs.cu\u017Ftomtran\u017Ffer.x.path" "x.lfs.CustomTransfer.y.path"
+               "x.lfs.cu\u017Ftomtran\u017Ffer.y.path" "core.lfsxcustomtransferxagentxpath"]]
+      (is (sut/judged? rules/rules dag/command-config-keys k) (pr-str k)))
+    (doseq [k ["lfs.url" "lfs.concurrenttransfers" "lfs.customtransfer.x.concurrent" "lfs.extension.x.priority"]]
+      (is (not (sut/judged? rules/rules dag/command-config-keys k)) k))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} test-an-approved-value-is-accepted-in-each-form

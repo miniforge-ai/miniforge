@@ -14,7 +14,8 @@
    formatter is given only changed paths that name a regular file at that
    very path in the checkout, never a link to another, and never a path
    text could not carry unchanged, so it rewrites only what the change
-   touched. A repository that declares no formatter passes,
+   touched (see lint.path-check); a warning names the changed paths a
+   formatter covers but was not given. A repository that declares no formatter passes,
    untouched. A formatter that exits nonzero or does not finish denies
    with its output, as does a declaration that does not read or does not
    match its schema; one stopped for writing more output than the gate
@@ -28,8 +29,8 @@
             [ai.miniforge.gate.lint.command :as command]
             [ai.miniforge.gate.lint.declaration :as declaration]
             [ai.miniforge.gate.lint.finding :as finding]
-            [ai.miniforge.gate.messages :as messages]
-            [clojure.string :as str]))
+            [ai.miniforge.gate.lint.path-check :as path-check]
+            [ai.miniforge.gate.messages :as messages]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -53,35 +54,17 @@
                 :killed      :format/killed}
    :unfinished #{:timed-out :interrupted :not-started :overflowed}})
 
-(def ^{:stratum 0} replacement-char
-  "What decoding puts where a path's bytes are not UTF-8. A path holding
-   it may name another file than the one git listed."
-  "\uFFFD")
-
-(def ^{:stratum 0} in-place-files-script
-  "A POSIX sh script printing each of its arguments, paths relative to the
-   working directory, that names a regular file with one link at that very
-   path under the directory: not itself a symbolic link, resolved by
-   `realpath` (links followed) to itself, and seen by `find` with a link
-   count of 1. A link, a path through a linked directory, a hard-linked
-   file, a directory, a submodule or a vanished path is left out, so a
-   formatter that rewrites in place writes only the changed file it was
-   given. Each printed path ends in a NUL. Once a path is a regular file,
-   `realpath` and `find` have no reason to fail on it, so either failing
-   ends the script nonzero, never with a list silently cut short. `./`
-   keeps a name that starts with `-` from being read as an option; the `x`
-   sentinel keeps a resolved name's trailing line breaks."
-  (str "root=$(realpath .) || exit 1; "
-       "for p; do [ -f \"./$p\" ] && [ ! -L \"./$p\" ] || continue; "
-       "f=$(realpath \"./$p\" && printf x) || exit 2; f=${f%?x}; [ \"$f\" = \"$root/$p\" ] || continue; "
-       "m=$(find \"./$p\" -links 1) || exit 2; [ -z \"$m\" ] || printf '%s\\000' \"$p\"; done; exit 0"))
-
 (defn- ^{:stratum 0} skipped
   "A pass carrying one warning: the check could not run."
   [message-key]
   {:passed?  true
    :warnings [{:type    :format-skipped
                :message (messages/t message-key)}]})
+
+(defn- ^{:stratum 0} with-warning
+  "RESULT with WARNING as its one warning, when there is one."
+  [result warning]
+  (cond-> result warning (assoc :warnings [warning])))
 
 (defn- ^{:stratum 0} denied
   "A denial carrying one error of ERROR-TYPE, its message MESSAGE-KEY
@@ -102,17 +85,6 @@
 (def ^{:stratum 1} Declaration
   "The config key the :format gate reads."
   [:map [:format/formatters {:optional true} [:vector Formatter]]])
-
-(defn- ^{:stratum 1} in-place-paths
-  "The PATHS a formatter may rewrite in place (`in-place-files-script`),
-   checked where the checkout is, or nil when the check cannot run. A path
-   holding `replacement-char`, or one the script was handed changed (an
-   argument encoding other than UTF-8 can do that), is left out: the file
-   it names may not be the one git listed."
-  [ctx paths]
-  (let [named (into [] (remove #(str/includes? % replacement-char)) paths)]
-    (when-let [out (git-change/run ctx (into ["sh" "-c" in-place-files-script "sh"] named))]
-      (into [] (comp (remove empty?) (filter (set named))) (str/split out #"\u0000")))))
 
 (defn- ^{:stratum 1} formatter-error
   "FORMATTER run over the changed PATHS it covers: nil when it covers none
@@ -136,9 +108,10 @@
                        (declaration/config-at-base ctx base [:format/formatters] Declaration))
         status       (get declared :status)
         formatters   (get-in declared [:config :format/formatters])
-        paths        (when (seq formatters)
-                       (some->> (declaration/changed-paths ctx base) (in-place-paths ctx)))
+        changed      (when (seq formatters) (declaration/changed-paths ctx base))
+        paths        (some->> changed (path-check/in-place ctx))
         errors       (when paths (into [] (keep (partial formatter-error ctx paths)) formatters))
+        left-out     (path-check/left-out-entry :format-left-out :format/left-out formatters changed paths)
         path         {:path declaration/config-path}]
     (cond
       (not inspectable?)     (skipped :format/no-worktree)
@@ -149,8 +122,8 @@
                                      (assoc path :errors (pr-str (get declared :errors))))
       (empty? formatters)    {:passed? true}
       (nil? paths)           (from-failed-read (denied :format-unlisted-changes :format/no-changes {}))
-      (seq errors)           {:passed? false :errors errors}
-      :else                  {:passed? true})))
+      (seq errors)           (with-warning {:passed? false :errors errors} left-out)
+      :else                  (with-warning {:passed? true} left-out))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

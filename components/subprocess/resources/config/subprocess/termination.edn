@@ -5,8 +5,16 @@
 ;; to about 1 s either way: without a margin, a process that took the
 ;; group's id up to a second after the exit could read as started before
 ;; it. 2 s covers that with room; less than 1000 ms is refused when the
-;; config loads. A larger margin only refuses more stops, leaving members
-;; that started within it running; it never signals more.
+;; config loads. For a group, a larger margin only refuses more stops,
+;; leaving members that started within it running; it never signals more.
+;;
+;; The same margin is how far apart two start times read for one pid may be
+;; to be of one process (`recorded/stop-recorded!`). There a larger margin
+;; leaves more time in which the pid could be given to another process,
+;; which would then be signalled, so more than 5000 ms is refused too. To
+;; reuse a pid within that time the system must first give out every other
+;; pid: about 32 000 at Linux's default pid_max, where threads take pids
+;; as well, and about 100 000 on macOS.
 ;;
 ;; How long one ps listing of the process groups or sessions may take
 ;; (`termination/process-groups`, `process-sessions`). A listing that takes

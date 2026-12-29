@@ -133,4 +133,8 @@ Find the cause before you change code. Here this comes before the rules to write
 
   ;; Curator summaries (deterministic fallback)
   :curator/deterministic-summary
-  "{total} file{s} changed ({created} created, {modified} modified, {deleted} deleted)"}}
+  "{total} file{s} changed ({created} created, {modified} modified, {deleted} deleted)"
+
+  ;; Search index for an index read from the commit's blobs
+  :anomalies.repo-index/search-commit-unreadable
+  "The search index could not read the commit's blobs: git did not give every blob the index lists."}}

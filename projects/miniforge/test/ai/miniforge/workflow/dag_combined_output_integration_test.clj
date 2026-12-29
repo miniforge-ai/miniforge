@@ -409,6 +409,21 @@
     (let [output (combined/combine! (run-context {:c "task-c"}) {:c {:task/id :c}} #{:c})]
       (is (= {:combined/files ["src/c.txt"]} (combined/land! *repo* output))))))
 
+(deftest ^{:stratum 2} a-checkout-with-an-edit-that-keeps-its-stat-is-not-marked-test
+  (testing "given core.trustctime=false and an edit that keeps README.md's size and
+            modification time, which that config hides from status → the work lands, unmarked"
+    (task-branch! "task-c" "main" {"src/c.txt" "c\n"})
+    (run-git! *repo* "config" "core.trustctime" "false")
+    (let [f     (fs/file *repo* "README.md")
+          mtime (- (System/currentTimeMillis) 100000)]
+      (.setLastModified f mtime)
+      (run-git! *repo* "update-index" "-q" "--refresh")
+      (Thread/sleep (- 1001 (mod (System/currentTimeMillis) 1000)))
+      (spit f "INITIAL\n")
+      (.setLastModified f mtime))
+    (let [output (combined/combine! (run-context {:c "task-c"}) {:c {:task/id :c}} #{:c})]
+      (is (= {:combined/files ["src/c.txt"]} (combined/land! *repo* output))))))
+
 (deftest ^{:stratum 2} work-committed-after-implement-is-not-marked-test
   (doseq [[branch phases] {"task-formatted" [:format]
                            "task-held"      [:implement :verify]
