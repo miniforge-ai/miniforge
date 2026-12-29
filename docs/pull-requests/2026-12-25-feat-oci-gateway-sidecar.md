@@ -18,7 +18,7 @@ checks that no user but this one and root can change the program directory or an
 
 ### Size
 
-This PR is 1013 reportable lines against #3342, 413 over the 600-line budget. 563 of them are tests. The
+This PR is 1018 reportable lines against #3342, 418 over the 600-line budget. 563 of them are tests. The
 excess comes from review fixes to `start!` and `release!` and from their record:
 
 1. Rollback on a throw or an interrupt, and release out of reach of an interrupt.
