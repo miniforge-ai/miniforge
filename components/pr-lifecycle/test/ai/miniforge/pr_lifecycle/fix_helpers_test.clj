@@ -106,6 +106,24 @@
           (is (nil? (sut/check (at "repo") env))))
         (finally (fs/delete-tree base))))))
 
+(deftest ^{:stratum 0} test-a-root-keeps-a-carriage-return-git-prints
+  (testing "given a git dir whose path ends in a carriage return, beside the same path without it, and a PATH entry in the first → refused"
+    (let [base (str (fs/create-temp-dir {:prefix "fix-helpers-cr-"}))
+          at #(str base "/" %)
+          roots (str (at "repo") "\n" (at "gd\r") "\n" (at "gd\r") "\n")
+          listing "local\u0000file:.git/config\u0000filter.lfs.process\ngit-lfs filter-process\u0000"]
+      (try
+        (io/make-parents (io/file base "gd\r/bin/git-lfs"))
+        (spit (at "gd\r/bin/git-lfs") "")
+        (.setExecutable (io/file (at "gd\r/bin/git-lfs")) true)
+        (fs/create-dirs (at "gd"))
+        (fs/create-dirs (at "repo"))
+        (fs/create-dirs (at "exec"))
+        (with-redefs [sut/git-out (fn [_ _ args] (case (first args) "--exec-path" (str (at "exec") "\n") "rev-parse" roots "config" listing))]
+          (is (= [:program-unresolved]
+                 (mapv :reason (get-in (sut/check (at "repo") {"PATH" (at "gd\r/bin")}) [:error :data :refused])))))
+        (finally (fs/delete-tree base))))))
+
 (deftest ^{:stratum 0} test-a-relative-worktree-path-is-judged-from-where-it-points
   (testing "given the worktree path . and an approved helper on a PATH outside it → accepted"
     (let [base (str (fs/create-temp-dir {:prefix "fix-helpers-relative-"}))
