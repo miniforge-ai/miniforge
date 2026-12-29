@@ -99,6 +99,19 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} as-owned
+  "`context` for the worker of the run `owned`: with that run, the
+   watermark that `pipeline` left, and the earlier run it goes on from. The
+   watermark is read here, once the run is owned. Read before, another run
+   could move it in between, and this one would read again what that one
+   delivered. Returns schema/success :context, or the failure to read the
+   watermark or the earlier run."
+  [pipeline-path pipeline owned context]
+  (let [primed (cursors/prime-context (:logger context) pipeline-path pipeline (assoc context :pipeline-run/owned owned))]
+    (if (schema/failed? primed)
+      primed
+      (with-pinned-earlier-run pipeline-path owned (:context primed)))))
+
 (defn- ^{:stratum 1} run-on-backend
   "Run admitted `plan` on the backend `context` names under
    :execution/backend, :local when it names none, and wait for its result,
@@ -123,12 +136,12 @@
   "Run the plan of `admission`, {:plan :bind :pipeline :connectors}, of the
    pipeline at `pipeline-path`. This process owns the run while it lasts, as
    `runs/own!` says; a run that it may not own fails before any stage runs,
-   as does one whose earlier run cannot be read. The backend's worker runs
-   the plan under `context`, which also names the backend, under
-   :execution/backend, and finds the owned run there under
-   :pipeline-run/owned. When the run is over its record outcomes and its
-   cursors are written, and only then does the store say that it ended, as
-   `keep-run!` does. Returns the run's result: with :run/unfinished? true
+   as does one whose watermark or earlier run cannot be read. The backend's
+   worker runs the plan under `context`, which also names the backend,
+   under :execution/backend, and finds the owned run there under
+   :pipeline-run/owned, with the watermark as `as-owned` reads it. When the
+   run is over its record outcomes and its cursors are written, and only
+   then does the store say that it ended, as `keep-run!` does. Returns the run's result: with :run/unfinished? true
    when the run is not over and can be resumed, and with the number of
    stages that had ended before under :run/resumed-stages when it was
    resumed."
@@ -138,7 +151,7 @@
     (if (schema/failed? owning)
       owning
       (try
-        (let [ready  (with-pinned-earlier-run pipeline-path owned (assoc context :pipeline-run/owned owned))
+        (let [ready  (as-owned pipeline-path (:pipeline admission) owned context)
               worker (assoc (select-keys admission [:bind :connectors]) :context (:context ready))
               result (if (schema/failed? ready) ready (run-on-backend plan worker context))
               kept   (persist-uninterrupted (partial keep-run! context pipeline-path admission owned result))]
