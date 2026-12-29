@@ -17,7 +17,9 @@
 ;; limitations under the License.
 (ns ai.miniforge.dag-executor.gateway-rollback-integration-test
   "On a real Podman, an OCI acquisition's rollback removes the capsule and
-   its gateway (N11-delta-2 §5.8.9). The first test needs the pinned
+   its gateway (N11-delta-2 §5.8.9). The two live tests run the podman
+   CLI and assert nothing on a host without Podman, Docker hosts included.
+   The first needs the pinned
    Alpine 3.19 base (`image`) local and never pulls: it returns without
    asserting when the base is absent. The second runs a
    gateway launch end to end in the minimal task image, so it builds that
@@ -26,7 +28,8 @@
    host's Podman facts do not qualify for isolated networks, since the
    launch is then refused before it creates anything. Each uses a visibly
    fake credential, sends no request, and removes what it creates, under
-   names of its own."
+   names of its own. A stubbed test checks that a failed probe is not
+   taken as absence."
   (:require
    [ai.miniforge.dag-executor.protocols.executor :as proto]
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
@@ -52,6 +55,12 @@
 
 (def ^{:stratum 0} fake-key "sk-ant-api03-FAKE-LIVE-TEST-VALUE-notarealkey0notarealkey0")
 
+(defn- ^{:stratum 0} absent?
+  "Whether `exists` result `p` reports no such object: Podman's `exists`
+   exits 1 for that. Any other non-zero exit is a failed probe, not absence."
+  [p]
+  (= 1 (:exit p)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} launch
@@ -73,14 +82,28 @@
   [kind n]
   (zero? (:exit (oci-run/run-runtime-timed runtime-timeout-ms podman kind "exists" n))))
 
+(defn- ^{:stratum 1} is-absent
+  "Asserts that Podman holds no `kind` named `n` (`absent?`). A failed probe
+   fails the assertion, with its exit code and stderr in the message."
+  [kind n]
+  (let [p (oci-run/run-runtime-timed runtime-timeout-ms podman kind "exists" n)]
+    (is (absent? p) (str kind " " n ": exists exited " (:exit p) " " (:err p)))))
+
 ;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2}
+  test-a-failed-probe-is-not-absence
+  (testing "given an exists probe that timed out (exit 124) → absent? is false"
+    (with-redefs [oci-run/run-runtime-timed (constantly {:exit 124 :out "" :err "timed out" :timed-out? true})]
+      (is (false? (absent? (runtime "container" "exists" "c1")))))))
 
 (deftest ^{:stratum 2
            :integration true
            :doc "The rollback's name filter removes the capsule and leaves its
-                 sidecar. It returns without asserting when the pinned Alpine
-                 base (`image`) is not in the local store, because it never
-                 pulls."}
+                 sidecar. Podman only: it returns without asserting on a host
+                 without Podman, Docker hosts included, and when the pinned
+                 Alpine base (`image`) is not in the local store, because it
+                 never pulls."}
   test-the-rollbacks-listing-removes-the-capsule-and-leaves-its-sidecar
   (when (exists? "image" image)
     (let [attempt (str (random-uuid))
@@ -93,7 +116,7 @@
         (is (zero? (:exit (create sidecar))))
         (testing "given a capsule and its sidecar under one attempt label → the name filter removes the capsule alone"
           (is (true? (get-in (oci-ctr/remove-attempt-containers podman attempt oci-ctr/attempt-label capsule) [:data :released?])))
-          (is (not (exists? "container" capsule)))
+          (is-absent "container" capsule)
           (is (exists? "container" sidecar)))
         (finally
           (runtime "rm" "-f" "-t" "0" capsule sidecar))))))
@@ -101,7 +124,9 @@
 (deftest ^{:stratum 2
            :integration true
            :doc "A qualified live gateway launch whose attach fails leaves nothing.
-                 It returns without asserting in two cases: when
+                 Podman only: it returns without asserting on a host without
+                 Podman, Docker hosts included, since it reads no isolated
+                 network facts there. It also returns without asserting when
                  MINIFORGE_LIVE_GATEWAY is not 1, because it builds the task
                  and gateway images when they are absent; and when this
                  host's Podman facts do not qualify for isolated networks,
@@ -132,9 +157,9 @@
                     (pr-str (select-keys (:error r) [:code :message :data])))
                 (is (result/ok? @created) "the capsule was created before the attach failed"))
               (testing "given a failed attach after the create → no capsule, sidecar, network or record is left"
-                (is (not (exists? "container" capsule)))
-                (is (not (exists? "container" sidecar)))
-                (is (not (exists? "network" net)))
+                (is-absent "container" capsule)
+                (is-absent "container" sidecar)
+                (is-absent "network" net)
                 (is (empty? @(:gateways ex))))
               (testing "given the failed acquire → its result holds no credential value"
                 (is (not (str/includes? (pr-str r) fake-key))))))

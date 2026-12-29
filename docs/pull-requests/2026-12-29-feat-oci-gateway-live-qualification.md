@@ -42,8 +42,8 @@ main before the first PR that lets a production path set `:model-gateway/backend
    facts that could not be read (`:info`).
 3. `oci-cli/network`: `kept-once-read`, the deref-able above, and the `runtime-facts` docstring says a caller keeps
    a successful read.
-4. `gateway_rollback_integration_test` (new, in `projects/miniforge/test`): two live Podman tests, described in
-   Testing Plan 4.
+4. `gateway_rollback_integration_test` (new, in `projects/miniforge/test`): two live Podman tests and one stubbed
+   test, described in Testing Plan 4.
 5. N11-delta-2 Annex A: the gateway bullet and the registry bullet say that `prepare` calls `check-isolated`
    through `check-qualified`, with the facts the executor keeps once a read succeeds. They no longer say only tests
    call it.
@@ -86,7 +86,10 @@ No runtime needs a different form, so `registry.edn` gains no override.
    read before the other checks; and `kept-once-read` without its lock.
 3. The six new unit tests each run in under 1 ms.
 4. Live tests in `projects/miniforge/test/ai/miniforge/dag_executor/gateway_rollback_integration_test.clj`, run on
-   this machine's Podman 5.8.3 with `MINIFORGE_LIVE_GATEWAY=1`: 2 tests, 12 assertions, 0 failures, 13.3 s.
+   this machine's Podman 5.8.3 with `MINIFORGE_LIVE_GATEWAY=1`: 3 tests, 13 assertions, 0 failures. Both live tests
+   run the podman CLI and assert nothing on a host without Podman, Docker hosts included. An absence check passes
+   only when `podman <kind> exists` exits 1 (`absent?`). Any other exit, such as a timed-out probe's 124, fails it
+   with the exit code and stderr in the message.
    1. `test-the-rollbacks-listing-removes-the-capsule-and-leaves-its-sidecar`: a capsule and a sidecar under one
       attempt label. The rollback's listing removes the capsule and leaves the sidecar. It uses the pinned Alpine
       3.19 base already in the store and never pulls, and returns without asserting when that base is absent. Its
@@ -98,6 +101,8 @@ No runtime needs a different form, so `registry.edn` gains no override.
       to fail. The test requires `:egress/network-attach-failed` and the created capsule. No capsule,
       sidecar, network or record is left, and the result holds no credential value. It uses a visibly fake key
       and sends no request.
+   3. `test-a-failed-probe-is-not-absence`: with the probe stubbed to exit 124, `absent?` is false. A mutant that
+      reads any non-zero exit as absence fails it.
 
    The run used the task and gateway images already in the store. The gateway image build an acquisition runs was
    checked first with `--pull=never --network=none`: every step came from the layer cache and gave the stored
