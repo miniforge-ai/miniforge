@@ -196,6 +196,11 @@
       (let [[r entries] (run (constantly (result/ok {:released? false})))]
         (is (= {:released? false} (:data r)))
         (is (= [false] (map #(get-in % [:data :released?]) entries)))))
+    (testing "given a late release whose gateway and capsule both fail → logged once, naming both"
+      (let [[_ entries] (run (constantly (assoc-in (result/err :egress/gateway-release-failed "busy")
+                                                   [:error :data :capsule :released?] false)))]
+        (is (= [[:egress/gateway-release-failed false]]
+               (map (juxt #(get-in % [:data :code]) #(get-in % [:data :capsule-released?])) entries)))))
     (testing "given a late release that throws and a log that throws → the release's throw, the log's suppressed"
       (let [e (try+ (with-redefs [log/warn (fn [& _] (throw (IllegalStateException. "FAKE sink")))]
                       (gateway-acquire/late-release! (first (log/collecting-logger)) gateways "cap"

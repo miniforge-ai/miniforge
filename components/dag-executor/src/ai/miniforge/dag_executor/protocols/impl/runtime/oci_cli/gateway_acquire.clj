@@ -201,9 +201,10 @@
   "Releases `environment-id`, an acquire that finished after its deadline,
    which no caller holds, with `release!` (no arguments). A release that
    fails, or throws, is logged with its code or class and what it left
-   (`left`), which holds no secret, and so is an ok release whose capsule
-   was not removed (`:released? false`), with that flag; the result is
-   unchanged. A throw is then
+   (`left`), which holds no secret; a failed one adds `:capsule-released?
+   false` when its capsule was not removed either. An ok release whose
+   capsule was not removed (`:released? false`) is logged with that flag.
+   The result is unchanged. A throw is then
    rethrown, which on the deadline path ends with the body's thread; its
    log runs through `cleanup/after-failure!`, so a log that throws is
    suppressed onto it and never replaces it."
@@ -219,7 +220,9 @@
                         (let [t (:throwable &throw-context)]
                           (cleanup/after-failure! t #(logged! {:exception-class (.getName (class t))})))))]
     (cond
-      (not (result/ok? r))                    (logged! {:code (get-in r [:error :code])})
+      (not (result/ok? r))                    (logged! (cond-> {:code (get-in r [:error :code])}
+                                                         (false? (get-in r [:error :data :capsule :released?]))
+                                                         (assoc :capsule-released? false)))
       (false? (get-in r [:data :released?]))  (logged! {:released? false}))
     r))
 
