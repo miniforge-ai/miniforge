@@ -21,6 +21,8 @@
    canonical :output, then gates->envelope, which denies a nil output as
    :reason/missing-artifact."
   (:require
+   [babashka.fs :as fs]
+   [clojure.java.shell :as shell]
    [clojure.test :refer [deftest testing is]]
    [ai.miniforge.gate.interface :as gate]
    [ai.miniforge.phase-software-factory.messages :as messages]
@@ -116,14 +118,18 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} passing-tests-are-allowed-test
-  (testing "given passing tests → verify's own gates allow it"
-    (let [ctx      (entered-verify (verify-ctx) passing-run)
-          envelope (gate-decision ctx)]
-      (is (= {:verify/tests-passed? true}
-             (response/phase-output (:phase ctx)))
-          "verify's canonical output is its test verdict")
-      (is (not (contains? (reason-codes envelope) :reason/missing-artifact)))
-      (is (gate/decision-allowed? envelope)))))
+  (testing "given passing tests in a checkout at its repository's top → verify's own gates allow it"
+    (let [dir (str (fs/create-temp-dir {:prefix "mf-verify-gates-"}))]
+      (try
+        (shell/sh "git" "init" "-q" dir)
+        (let [ctx      (entered-verify (assoc (verify-ctx) :execution/worktree-path dir) passing-run)
+              envelope (gate-decision ctx)]
+          (is (= {:verify/tests-passed? true}
+                 (response/phase-output (:phase ctx)))
+              "verify's canonical output is its test verdict")
+          (is (not (contains? (reason-codes envelope) :reason/missing-artifact)))
+          (is (gate/decision-allowed? envelope)))
+        (finally (fs/delete-tree dir))))))
 
 (deftest ^{:stratum 2} failing-tests-are-denied-for-the-failure-test
   (testing "given failing tests → denied for the failures, not for a missing
