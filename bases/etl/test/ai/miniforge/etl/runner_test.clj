@@ -19,6 +19,7 @@
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.cursor-store.interface :as cursor-store]
+   [ai.miniforge.etl.execution :as execution]
    [ai.miniforge.etl.runner :as runner]
    [ai.miniforge.pipeline-config.interface :as pc]
    [ai.miniforge.pipeline-runner.interface.backend :as backend]
@@ -111,7 +112,7 @@
                      (cancel [_ _id]
                        (swap! log conj :cancel)
                        {:execution/id :run :execution/status :executing}))
-            result       (#'runner/await-draining stub :run)
+            result       (#'execution/await-draining stub :run)
             interrupted? (Thread/interrupted)]
         (is (= done result))
         (is (= calls @log))
@@ -121,7 +122,7 @@
   (testing "given an interrupt pending → the persist fn runs with the flag clear, and the flag is set again after"
     (let [seen         (atom nil)
           _            (.interrupt (Thread/currentThread))
-          result       (#'runner/persist-uninterrupted
+          result       (#'execution/persist-uninterrupted
                         (fn [] (reset! seen (.isInterrupted (Thread/currentThread))) :persisted))
           interrupted? (Thread/interrupted)]
       (is (= :persisted result))
@@ -136,7 +137,7 @@
                                        :stage/schema-name "rows"
                                        :cursor            {:cursor/type :offset :cursor/value 7}}}
           _            (.interrupt (Thread/currentThread))
-          saved        (#'runner/persist-uninterrupted (partial cursor-store/save-cursors nil path cursors))
+          saved        (#'execution/persist-uninterrupted (partial cursor-store/save-cursors nil path cursors))
           interrupted? (Thread/interrupted)]
       (try
         (is (schema/succeeded? saved))
