@@ -384,11 +384,11 @@
    `:cleanup` and the record under `:release-record`. On a throw, an
    interrupt included, it is removed through `cleanup/after-failure!`, and
    a removal that fails is suppressed with the same data on the throw and on
-   the Error or interrupt in its cause chain (`suppress-where-rethrown!`); a
-   removal that throws carries the record on its own throw, which
-   `after-failure!` rethrows or suppresses. `release!` runs out of reach
-   of an interrupt, so a step the interrupt ended, which leaves the flag
-   set, is still removed."
+   the Error or interrupt in its cause chain (`suppress-where-rethrown!`).
+   On either path a removal that throws carries the record on its own
+   throw, which after a throw `after-failure!` rethrows or suppresses.
+   `release!` runs out of reach of an interrupt, so a step the interrupt
+   ended, which leaves the flag set, is still removed."
   [descriptor {:keys [attempt container-name topology resolved token program-files image-wait-ms] :as launch}]
   (let [sidecar (gateway/sidecar-name-for container-name)
         image   (gateway-image/ensure-image! descriptor image-wait-ms (:build-timeout-ms resolved))
@@ -400,7 +400,14 @@
                  :drain-ms    (gateway/drain-ms resolved)
                  :networks    (mapv :name (:networks topology))
                  :program-dir dir
-                 :capsule-attach (:capsule-attach topology)}]
+                 :capsule-attach (:capsule-attach topology)}
+        ;; A release that throws carries the record, as a failed one does
+        ;; (`with-cleanup`), so the caller can release it again.
+        release-keeping-record! #(try+ (release! descriptor record)
+                                       (catch Object _
+                                         (suppress-where-rethrown! (:throwable &throw-context)
+                                                                   (ex-info "release record" {:release-record record}))
+                                         (throw+)))]
     (cond
       (not (result/ok? image))  image
       (not (result/ok? staged)) staged
@@ -429,12 +436,7 @@
                           (catch Object _
                             (let [t (:throwable &throw-context)]
                               (cleanup/after-failure!
-                               t #(let [released (try+ (release! descriptor record)
-                                                       (catch Object _
-                                                         (suppress-where-rethrown!
-                                                          (:throwable &throw-context)
-                                                          (ex-info "release record" {:release-record record}))
-                                                         (throw+)))]
+                               t #(let [released (release-keeping-record!)]
                                     (when-not (result/ok? released)
                                       (suppress-where-rethrown!
                                        t (ex-info (str (get-in released [:error :message]))
@@ -442,4 +444,4 @@
                                                    :release-record record}))))))))]
             (if (result/ok? started)
               (result/ok record)
-              (with-cleanup started (release! descriptor record) record))))))))
+              (with-cleanup started (release-keeping-record!) record))))))))
