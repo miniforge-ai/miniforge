@@ -29,6 +29,7 @@
         ai.miniforge/effect-transaction {:local/root "../../components/effect-transaction"}
         ai.miniforge/worker-model {:local/root "../../components/worker-model"}
         ai.miniforge/worker-model-http {:local/root "../../bases/worker-model-http"}
+        ai.miniforge/workflow-identity {:local/root "../../components/workflow-identity"}
         ai.miniforge/execution-grant {:local/root "../../components/execution-grant"}
         ai.miniforge/runtime-signing {:local/root "../../components/runtime-signing"}
         ai.miniforge/file-durability {:local/root "../../components/file-durability"}

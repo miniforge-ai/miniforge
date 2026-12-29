@@ -95,8 +95,8 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} commit! [dir expected clock admit! effect-fn]
-  (anomaly/let-ok [t (commit/read-proposed dir (:effect/id expected) (:effect/owner-store-id expected))]
+(defn ^{:stratum 2} commit! [dir expected clock admit! effect-fn owner]
+  (anomaly/let-ok [t (commit/read-proposed dir (:effect/id expected) (:effect/owner-store-id expected) owner)]
     (if (= expected t)
       (let [slot (atom nil)
             live? (volatile! true)
@@ -115,4 +115,4 @@
           :else (denied t)))
       (record/wrong-state (msg/t :commit/not-proposed) (record/lifecycle-position t)))))
 
-(comment (commit! nil nil nil nil nil))
+(comment (commit! nil nil nil nil nil nil))
