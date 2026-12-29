@@ -26,7 +26,8 @@ This is step 4 of the plan in #3643's Motivation:
 3. #3663: the search index reads blobs for a commit-source index.
 4. This PR: governed packs switch to the commit source.
 
-This PR merges after #3663, so a governed pack never goes without its search index.
+This PR comes after #3663, merged as bb3a6a55da, so a governed pack never goes without its search
+index.
 
 Before this PR, a governed pack's contents were read from the host worktree's files at scan time,
 and `pack-matches-capsule?` hashed those files again when it ran. Nothing tied the bytes the pack
@@ -157,10 +158,15 @@ Run on the JVM on the changed tree, before the commits:
    `projects/miniforge/test`.
 6. clj-kondo 0 errors and 0 warnings, cljfmt clean, stratum-lint with no rewrite after the two
    placements above, markdownlint clean.
+7. After merging main at bb3a6a55da, which holds #3663, on the merged tree: the same 48 namespaces,
+   456 tests, 2455 assertions, 0 failures, 0 errors; the two context-source namespaces 30 tests and
+   200 assertions; each of the seven mutants fails the tests with the same counts as above. The
+   merge's diff against this branch equals #3663's head against the new main, its diff against main
+   equals this branch against #3663's head, and its remerge diff is empty.
 
 ## Deployment Plan
 
-Merge after #3663. Behavior changes:
+Main, with #3663 merged as bb3a6a55da, is merged into this branch. Behavior changes:
 
 1. A governed implement's map, file contents and search documents come from the commit's blobs.
 2. The no-pack warning has new text and carries `:implement/cause`, and for `:files-differ` the
