@@ -37,6 +37,21 @@
 ;; How long the body's command would run if nothing stopped it.
 (def ^{:stratum 0} ^:private uncancelled-command-seconds 10)
 
+(defn- ^{:stratum 0} timed-from-held
+  "FUT, with a timed deref that first waits up to WAIT-MS for HELD. A
+   deadline the caller's timed wait sets then starts once the body is
+   held, however late the body's thread runs."
+  [fut held wait-ms]
+  (reify
+    clojure.lang.IDeref
+    (deref [_] (deref fut))
+    clojure.lang.IBlockingDeref
+    (deref [_ ms timeout-value]
+      (deref held wait-ms nil)
+      (deref fut ms timeout-value))
+    java.util.concurrent.Future
+    (cancel [_ interrupt?] (.cancel ^java.util.concurrent.Future fut interrupt?))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} interrupted-caller
@@ -92,8 +107,9 @@
 (defn- ^{:stratum 1} held-after-finishing
   "Run `with-acquisition-timeout` with TIMEOUT-MS on a thread of its own,
    with a body that returns RESULT and a future that is held from
-   completing once the body has returned and its result is recorded. Once
-   it is held, (act caller) runs. Returns {:got [:returned value] or
+   completing once the body has returned and its result is recorded. The
+   caller's timed wait starts only then (`timed-from-held`), so TIMEOUT-MS
+   passes after the body has finished. Once it is held, (act caller) runs. Returns {:got [:returned value] or
    [:thrown throwable flag-set?], [:no-result] when the caller has not
    ended within `body-start-wait-ms`, and :abandoned, every value
    abandon! was given}. The future is released after, and is held three
@@ -116,10 +132,11 @@
     ;; Only the first future, the body's, is held; `without-interrupt`'s run free.
     (with-redefs [future-call (fn [f]
                                 (if (= 1 (swap! calls inc))
-                                  (start (fn [] (let [v (f)]
-                                                  (deliver held true)
-                                                  (deref release (* 3 body-start-wait-ms) nil)
-                                                  v)))
+                                  (timed-from-held (start (fn [] (let [v (f)]
+                                                                   (deliver held true)
+                                                                   (deref release (* 3 body-start-wait-ms) nil)
+                                                                   v)))
+                                                   held (* 3 body-start-wait-ms))
                                   (start f)))]
       (.start caller)
       (deref held body-start-wait-ms nil)
