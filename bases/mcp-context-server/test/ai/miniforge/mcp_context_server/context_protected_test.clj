@@ -133,7 +133,12 @@
     (is (refused? (context-write "cfg/cursor-cli.json")))
     (link! ".codex" "made-later")
     (is (refused? (context-write "made-later/config.toml")))
-    (is (not (:isError (context-write "made-later/notes.md"))))))
+    (is (not (:isError (context-write "made-later/notes.md")))))
+  (testing "given a link by the same name in each, where case tells the directories apart → both targets are refused"
+    (when-not (Files/isSameFile (.toPath (file "repo" ".cursor")) (.toPath (file "repo" ".Cursor")))
+      (link! ".cursor/CLI.json" "../cfg/cli.json")
+      (is (refused? (context-write "cfg/cli.json")))
+      (is (refused? (context-write "cfg/cursor-cli.json"))))))
 
 (deftest ^{:stratum 0} test-metadata-git-keeps-elsewhere-is-refused
   (testing "given core.hooksPath in the worktree → a hook there is refused"
