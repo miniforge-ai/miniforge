@@ -24,7 +24,13 @@
 
 (def ^{:stratum 0} seal
   "Seal an unpublished candidate with trusted controller, expected subject, envelope,
-   bundle-id, ordered owners, observations and a verify-links? provenance check."
+   bundle-id, ordered owners and observations. Supply all :phase-receipts as
+   ordered [owner completion] pairs from protected history. :phase-artifacts maps
+   each output UUID to its authenticated :descriptor and original :content bytes.
+   This profile uses the completion as creation event and supports inputs from
+   earlier phases in this run. Provide [] and {} for an empty history. The last
+   completion determines each phase projection. :verify-links? must independently
+   check completeness, history and all other external links."
   bundle/seal)
 
 (def ^{:stratum 0} verified?
