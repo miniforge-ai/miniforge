@@ -173,7 +173,8 @@
               create  #(if host-mode?
                          (git/create-pr! worktree-path (assoc pr-opts :repository (:pr-repository state))
                                          (:github-token state))
-                         (sandbox/create-pr! executor environment-id pr-opts
+                         (sandbox/create-pr! executor environment-id
+                                             (assoc pr-opts :repository (:pr-repository state))
                                              (core/gh-exec-opts state)))
               {:keys [outcome observed failure detail ran?]}
               (if key

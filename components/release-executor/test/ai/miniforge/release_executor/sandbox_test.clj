@@ -72,14 +72,15 @@
     (reify
       dag/TaskExecutor
       (execute! [_ _env-id command opts]
-        (swap! calls conj [(str command) opts])
-        (dag/ok (cond
-                  (clojure.string/includes? (str command) "get-url")
-                  {:exit-code 0 :stdout origin-url :stderr ""}
-                  (and (clojure.string/includes? (str command) "git push")
-                       (= 1 (swap! pushes inc)))
-                  {:exit-code 1 :stdout "" :stderr "auth failed"}
-                  :else {:exit-code 0 :stdout "" :stderr ""}))))))
+        (let [line (if (string? command) command (clojure.string/join " " command))]
+          (swap! calls conj [line opts])
+          (dag/ok (cond
+                    (clojure.string/includes? line "get-url")
+                    {:exit-code 0 :stdout origin-url :stderr ""}
+                    (and (clojure.string/includes? line "git push")
+                         (= 1 (swap! pushes inc)))
+                    {:exit-code 1 :stdout "" :stderr "auth failed"}
+                    :else {:exit-code 0 :stdout "" :stderr ""})))))))
 
 (deftest ^{:stratum 0} exec-executor-error-includes-output-test
   (testing "exec! includes :output even when the executor itself errors (not just a nonzero exit)"
@@ -537,15 +538,15 @@
                                                    :stderr ""}})
           result (sandbox/create-pr! exec "env-1"
                                      {:title "Add feature"
-                                      :body "Description here"
-                                      :base-branch "main"})]
+                                      :body "it's here"
+                                      :base-branch "main"
+                                      :repository "github.com/org/repo"})]
       (is (:success? result))
       (is (= 42 (:pr-number result)))
       (is (= "https://github.com/org/repo/pull/42" (:pr-url result)))
-      (let [cmd (some #(when (clojure.string/includes? (cmd-str %) "gh pr create") %) @cmds)]
-        (is (some? cmd))
-        (is (clojure.string/includes? cmd "--title"))
-        (is (clojure.string/includes? cmd "--base main"))))))
+      (is (= [["gh" "pr" "create" "-R" "github.com/org/repo" "--title" "Add feature" "--body" "it's here"
+               "--base" "main"]]
+             (filter #(= ["gh" "pr" "create"] (take 3 %)) @cmds))))))
 
 (deftest ^{:stratum 2} find-pr-takes-only-the-push-repositorys-pr-test
   (let [listed "9\thttps://github.com/o/r/pull/9\tOPEN\tb\tforker\tr\ttrue\n7\thttps://github.com/o/r/pull/7\tOPEN\ta\to\tr\tfalse\n"
@@ -567,7 +568,7 @@
         (is (not-any? gh? cmds))))))
 
 (deftest ^{:stratum 2} create-pr-names-checked-out-branch-test
-  (let [gh-cmds (fn [cmds] (filter #(clojure.string/includes? (cmd-str %) "gh pr create") cmds))
+  (let [gh-cmds (fn [cmds] (filter #(clojure.string/includes? % "gh pr create") (map cmd-str cmds)))
         open    (fn [branch-reply]
                   (let [[exec cmds] (create-mock-executor
                                      :responses {(cmd-str pr-lookup/branch-argv)   branch-reply

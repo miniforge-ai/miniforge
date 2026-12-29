@@ -320,6 +320,8 @@
    - A branch that already has an open PR (retry/resume) reuses that PR
      rather than opening a duplicate.
 
+   gh runs against :repository (`pr-lookup/pinned-argv`).
+
    The head is the branch checked out in the sandbox, named as origin's
    (`pr-lookup/head-ref`) and passed as `--head`: gh's own head detection
    can miss a pushed branch when the checkout has a second remote for the
@@ -330,20 +332,14 @@
    Title and body are LLM-written and may quote a credential the agent saw;
    secrets in them are replaced with the redaction marker before gh runs."
   ([executor env-id pr-opts] (create-pr! executor env-id pr-opts {}))
-  ([executor env-id {:keys [title body base-branch]} exec-opts]
+  ([executor env-id {:keys [title body base-branch repository]} exec-opts]
    (let [base (or base-branch "main")]
      (or (commands/validate-safe-branch-name base)
          (let [{:keys [stopped branch head]} (look-up-head executor env-id nil exec-opts)]
            (or stopped
                (some-> branch commands/validate-safe-branch-name)
-               (let [escaped-title (str/replace (redaction/redact title) "'" "'\\''")
-                     escaped-body (str/replace (or (redaction/redact body) "") "'" "'\\''")
-                     cmd (str "gh pr create"
-                              " --title '" escaped-title "'"
-                              " --body '" escaped-body "'"
-                              " --base " base
-                              (when head (str " --head " head)))
-                     r (commands/exec! executor env-id cmd exec-opts)]
+               (let [argv (pr-lookup/create-argv (redaction/redact title) (redaction/redact body) base head)
+                     r    (commands/exec! executor env-id (pr-lookup/pinned-argv argv repository) exec-opts)]
                  (cond
                    (result/succeeded? r)
                    (if-let [pr (commands/parse-pr-ref (:output r ""))]

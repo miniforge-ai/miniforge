@@ -52,8 +52,8 @@
 
 (defn- ^{:stratum 0} capture-sandbox-cmds
   "Call `f` with commands/exec! (which the sandbox operations call) captured;
-   returns each gh command. A git argv is create-pr!'s lookup of the head:
-   it prints no branch and is not returned, so create-pr! runs gh without
+   returns each gh argv. A git argv is create-pr!'s lookup of the head: it
+   prints no branch and is not returned, so create-pr! runs gh without
    --head."
   [f]
   (let [cmds (atom [])]
@@ -87,13 +87,14 @@
   (let [title (str "Fix push with " fake-token)
         body  (str "Pushed using " fake-token " as GH_TOKEN.")]
     (testing "sandbox/create-pr! puts no token in the gh command"
-      (let [cmd (first (capture-sandbox-cmds
-                        #(sandbox/create-pr! :executor "env-1"
-                                             {:title title :body body :base-branch "main"})))]
-        (is (str/starts-with? cmd "gh pr create"))
-        (is (not (str/includes? cmd fake-token)))
-        (is (str/includes? cmd (str "--title 'Fix push with " (redaction/marker) "'")))
-        (is (str/includes? cmd (str "Pushed using " (redaction/marker))))))
+      (let [argv (first (capture-sandbox-cmds
+                         #(sandbox/create-pr! :executor "env-1"
+                                              {:title title :body body :base-branch "main"
+                                               :repository "github.com/o/r"})))]
+        (is (= ["gh" "pr" "create" "-R" "github.com/o/r"] (subvec argv 0 5)))
+        (is (not-any? #(str/includes? % fake-token) argv))
+        (is (some #{(str "Fix push with " (redaction/marker))} argv))
+        (is (some #{(str "Pushed using " (redaction/marker) " as GH_TOKEN.")} argv))))
     (testing "sandbox/edit-pr-body! puts no token in the gh command"
       (let [argv (first (capture-sandbox-cmds #(sandbox/edit-pr-body! :executor "env-1" 7 body "github.com/o/r" {})))]
         (is (= ["gh" "pr" "edit" "-R" "github.com/o/r" "7"] (subvec argv 0 6)))

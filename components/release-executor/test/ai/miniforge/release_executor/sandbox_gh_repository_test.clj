@@ -74,11 +74,13 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-every-sandbox-gh-pr-command-names-origin-s-repository
-  (testing "given a sandbox release whose lookup lists no PR → gh lists the PR, and edits its body, with -R and
-            origin's repository"
+  (testing "given a sandbox release whose lookup lists no PR → gh lists, opens and edits the PR with -R and origin's
+            repository"
     (let [[state calls] (released "")]
       (is (= 7 (:pr-number state)))
-      (is (= [["gh" "pr" "list" "-R" origin-repository] ["gh" "pr" "edit" "-R" origin-repository]]
+      (is (= [["gh" "pr" "list" "-R" origin-repository]
+              ["gh" "pr" "create" "-R" origin-repository]
+              ["gh" "pr" "edit" "-R" origin-repository]]
              (gh-calls calls)))))
   (testing "given a recorded PR's base read, and a lookup → gh reads them with -R and origin's repository"
     (let [calls (atom [])
