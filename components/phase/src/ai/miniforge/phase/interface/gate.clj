@@ -28,22 +28,21 @@
                (every? #(and (seq %) (every? :check/unfinished %)) errors-by-gate))
       (str/join " " (map :check/unfinished (mapcat identity errors-by-gate))))))
 
-(defn- ^{:stratum 0} code-failure
-  "FAILURE without the errors of checks that never finished; nil when it
-   had no others."
-  [{:keys [errors] :as failure}]
-  (if (some :check/unfinished errors)
-    (some->> (remove :check/unfinished errors) not-empty vec (assoc failure :errors))
-    failure))
+(defn- ^{:stratum 0} no-assessment?
+  "Presentation only. An unavailable judge still blocks the gate."
+  [error]
+  (let [hits (get-in error [:location :matches])]
+    (or (:check/unfinished error) (:semantic/judge-failure error)
+        (and (sequential? hits) (seq hits) (every? :semantic/judge-failure hits)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} code-failures
-  "GATE-FAILURES ([{:gate :errors} ..]) as an implementer can act on them:
-   without the errors of checks that never finished, or the gates that had
-   no others."
-  [gate-failures]
-  (keep code-failure gate-failures))
+(defn- ^{:stratum 1} code-failure
+  "Retain mixed denials. A real finding can share a rule with a failed check."
+  [{:keys [errors] :as failure}]
+  (if (some no-assessment? errors)
+    (some->> (remove no-assessment? errors) not-empty vec (assoc failure :errors))
+    failure))
 
 (defn ^{:stratum 1} completed-status
   "The :status a :leave handler records for a phase that finished its own
@@ -58,6 +57,15 @@
   (cond-> ctx
     (not (gate-failed? (:phase ctx)))
     (update-in [:execution :phases-completed] (fnil conj []) phase-kw)))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} code-failures
+  "GATE-FAILURES ([{:gate :errors} ..]) as an implementer can act on them:
+   without the errors of checks that never finished, or the gates that had
+   no others."
+  [gate-failures]
+  (keep code-failure gate-failures))
 
 (comment
   (gate-failed? {:phase/status :failed})
