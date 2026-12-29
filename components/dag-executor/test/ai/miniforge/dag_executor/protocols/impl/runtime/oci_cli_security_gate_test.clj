@@ -31,6 +31,7 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.image :as oci-img]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.acquisition :as oci-acq]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.launch :as oci-gate]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process :as oci-run]
    [ai.miniforge.dag-executor.result :as result]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]))
@@ -215,6 +216,19 @@
       (is (= :sidecar-image (get-in r [:error :code])))
       (is (string? (get-in r [:error :data :image])))
       (is (= [] @created)))))
+
+(deftest ^{:stratum 1} test-a-task-image-whose-label-holds-a-line-break-is-refused
+  (testing "given a task image whose inspect prints a sidecar label with a line break before git-helper, or more
+            text after it → :sidecar-image, and no container is created"
+    (doseq [label ["\ngit-helper" "git-helper\nmore"]]
+      (let [created (atom [])
+            r       (with-redefs [oci-img/image-exists?    (fn [_ _] true)
+                                  oci-run/run-runtime      (fn [& _] {:exit 0 :out (str valid-digest "\n" label "\n")})
+                                  oci-img/image-env        (fn [_ _] {})
+                                  oci-ctr/create-container (fn [& _] (swap! created conj :created) (result/ok {}))]
+                      (proto/acquire-environment! (rootless-executor) "abcd1234efgh" {:workdir "/workspace"}))]
+        (is (= :sidecar-image (get-in r [:error :code])) (pr-str label))
+        (is (= [] @created) (pr-str label))))))
 
 (deftest ^{:stratum 1} test-a-deadline-has-passed-once-no-time-is-left
   (testing "given the clock before the deadline → not passed"

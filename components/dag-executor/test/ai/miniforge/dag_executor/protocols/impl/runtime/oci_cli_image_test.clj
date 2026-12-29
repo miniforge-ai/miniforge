@@ -361,10 +361,14 @@
 
 (deftest ^{:stratum 1} test-an-images-identity-is-its-digest-and-sidecar-label
   (testing "given one inspect printing the image id and the sidecar label → both; with an empty label line or
-            none → no label; a failed inspect → nil"
+            none → no label; a label value with a line break before or after it, or a blank → that value whole; a
+            failed inspect → nil"
     (doseq [[out exit identity] [[(str digest "\ngit-helper\n") 0 {:digest digest :sidecar "git-helper"}]
                                  [(str digest "\n\n") 0 {:digest digest :sidecar nil}]
                                  [(str digest "\n") 0 {:digest digest :sidecar nil}]
+                                 [(str digest "\n\ngit-helper\n") 0 {:digest digest :sidecar "\ngit-helper"}]
+                                 [(str digest "\ngit-helper\nmore\n") 0 {:digest digest :sidecar "git-helper\nmore"}]
+                                 [(str digest "\n \n") 0 {:digest digest :sidecar " "}]
                                  ["" 1 nil]]]
       (let [calls (atom [])]
         (with-redefs [oci-run/run-runtime (fn [_d & args] (swap! calls conj (vec args)) {:exit exit :out out})]

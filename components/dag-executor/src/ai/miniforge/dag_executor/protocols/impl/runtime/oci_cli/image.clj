@@ -261,14 +261,18 @@
    carry no registry RepoDigests), so the pinned digest can be resolved
    BEFORE the container is created — the value the capsule security gate
    checks (runtime-require-image-digest-pin). :sidecar is the value of the
-   image's `ai.miniforge.sidecar` label, or nil without one."
+   image's `ai.miniforge.sidecar` label, or nil without one: all the
+   inspect printed after the id's line break, but for the one line break
+   the CLI ends its output with, untrimmed, so a value that holds a line
+   break or blanks is read whole."
   [descriptor image]
   (try
     (let [result     (run-runtime descriptor "image" "inspect" image "--format" identity-inspect-format)
-          [id label] (str/split-lines (str (:out result)))
+          out        (str (:out result))
+          [id label] (str/split (cond-> out (str/ends-with? out "\n") (subs 0 (dec (count out)))) #"\n" 2)
           digest     (normalize-image-id id)]
       (when (and (zero? (:exit result)) digest)
-        {:digest digest :sidecar (some-> label str/trim not-empty)}))
+        {:digest digest :sidecar (not-empty label)}))
     (catch Exception _ nil)))
 
 (defn ^{:stratum 1} build-image!

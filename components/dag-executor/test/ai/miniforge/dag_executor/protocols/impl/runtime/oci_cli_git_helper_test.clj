@@ -448,6 +448,19 @@
           (is (= :interrupted (get-in (deref returned 5000 nil) [:error :code])))
           (is (= [["image" "inspect"]] @calls)))))))
 
+(deftest ^{:stratum 1} test-the-helpers-label-is-read-whole
+  (testing "given an inspect whose label value has a line break before git-helper, or text after it on another line
+            → refused as unmarked; git-helper alone, as the CLI prints it → the digest"
+    (doseq [[label code] [["\ngit-helper" :git-helper/image-unmarked]
+                          ["git-helper\nmore" :git-helper/image-unmarked]
+                          ["git-helper " :git-helper/image-unmarked]
+                          ["git-helper" nil]]]
+      (with-redefs [oci-img/ensure-image! (fn [& _] (result/ok {}))
+                    oci-run/run-runtime   (fn [& _] {:exit 0 :out (str (subs digest 7) "\n" label "\n") :err ""})]
+        (let [r (git-helper/prepare-image! descriptor helper-settings/default-settings)]
+          (is (= code (get-in r [:error :code])) (pr-str label))
+          (when-not code (is (= {:digest digest} (:data r)) (pr-str label))))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-the-helpers-start-and-git-check-are-bounded-by-the-time-left
