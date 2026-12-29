@@ -43,9 +43,10 @@
    host is lowercased as ASCII, whatever the default locale. A scheme or
    helper name is kept as written: git takes https, ssh and file only in
    lowercase, and runs the remote helper git-remote-<name> for one in
-   another case. A file:// URL or a path has scheme \"file\" and a :path.
-   Any other address has only the :scheme it names: a remote helper's
-   name before ::, or the scheme before ://."
+   another case. A path has scheme \"file\" and itself as :path. A file://
+   URL has scheme \"file\", and a :path, what follows file://, only when
+   its authority is empty. Any other address has only the :scheme it
+   names: a remote helper's name before ::, or the scheme before ://."
   [address]
   (if-let [[_ helper] (re-matches #"(?s)([A-Za-z][A-Za-z0-9+.-]*)::.*" address)]
     {:scheme helper}
@@ -57,7 +58,7 @@
           ("https" "ssh") (cond-> {:scheme scheme}
                             host (assoc :host (.toLowerCase ^String host Locale/ROOT) :port (some-> (not-empty port) parse-long)
                                         :path (or path "")))
-          "file" {:scheme "file" :path rest}
+          "file" (cond-> {:scheme "file"} (str/starts-with? rest "/") (assoc :path rest))
           {:scheme scheme}))
       (if-let [[_ authority host path] (re-matches #"(?s)((?:[^@/:]*@)?(\[[^\]/]*\]|[^@/:\[\]]+)):(.*)" address)]
         (cond-> {:scheme "ssh"}
@@ -66,13 +67,15 @@
 
 (defn ^{:stratum 0} repository
   "What two addresses' `url-parts` share when they are of one repository:
-   a file address's path without trailing slashes; else the host, with a
-   port other than `ports` gives its transport ({scheme port}), and the
-   path without leading or trailing slashes or a trailing .git. Nil when
-   the parts have neither."
+   a file address's path without trailing slashes, when it has a path
+   and the path holds no %; else the host, with a port other than `ports`
+   gives its transport ({scheme port}), and the path without leading or
+   trailing slashes or a trailing .git. Nil when the parts have neither,
+   and for a file address with no path or with a % in its path."
   [{:keys [scheme host port path]} ports]
   (cond
-    (= "file" scheme) [:file (str/replace path #"(?<=.)/+\z" "")]
+    (= "file" scheme) (when (and path (not (str/includes? path "%")))
+                        [:file (str/replace path #"(?<=.)/+\z" "")])
     host [(cond-> host (and port (not= port (get ports scheme))) (str ":" port))
           (-> path (str/replace #"\A/+|/+\z" "") (str/replace #"\.git\z" ""))]))
 

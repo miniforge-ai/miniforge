@@ -95,13 +95,15 @@
                        "port 2222"))))
 
 (deftest ^{:stratum 2} test-a-file-address-is-allowed-only-on-the-operators-protocol-file-allow
-  (testing "given a file URL → refused; with protocol.file.allow always in local config → refused; in global config → allowed; overridden by never in system or global config after it → refused"
+  (testing "given a file URL → refused; with protocol.file.allow always in local config → refused; in global config → allowed, but not for FILE://, a file URL with an authority, a path holding a % or the helper form file::; overridden by never in system or global config after it → refused"
     (let [file-url "file:///srv/r"
           allow #(entry "protocol.file.allow" %1 %2)]
       (is (= :fix/target-scheme (outcome [] file-url :push)))
       (is (= :fix/target-scheme (outcome [(allow "always" "global")] "FILE:///srv/r" :push)))
       (is (= :fix/target-scheme (outcome [(allow "always" "local")] file-url :push)))
       (is (= file-url (outcome [(allow "always" "global")] file-url :push)))
+      (doseq [other ["file://localhost/srv/r" "file:///srv/r%72" "file::/srv/r"]]
+        (is (= :fix/target-elsewhere (outcome [(allow "always" "global")] other :push)) other))
       (is (= file-url (outcome [(allow "user" "system") (allow "always" "local")] file-url :push)))
       (is (= :fix/target-scheme (outcome [(allow "always" "global") (allow "never" "global")] file-url :push))))))
 

@@ -46,6 +46,8 @@
                              ["git@GitHub.com:o/r.git" {:scheme "ssh" :host "github.com" :port nil :path "o/r.git"}]
                              ["[::1]:o/r" {:scheme "ssh" :host "[::1]" :port nil :path "o/r"}]
                              ["file:///srv/r.git" {:scheme "file" :path "/srv/r.git"}]
+                             ["file://localhost/srv/r.git" {:scheme "file"}]
+                             ["file://" {:scheme "file"}]
                              ["/srv/r" {:scheme "file" :path "/srv/r"}]
                              ["./a:b" {:scheme "file" :path "./a:b"}]
                              ["ext::sh -c true" {:scheme "ext"}]
@@ -84,7 +86,7 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} test-two-addresses-are-of-one-repository-when-host-and-path-match
-  (testing "given https, ssh and scp-like addresses of one host and path, with or without slashes and .git → one repository; another host or path, or a path holding a percent-encoded slash → another; file addresses compare paths; a helper's → nil"
+  (testing "given https, ssh and scp-like addresses of one host and path, with or without slashes and .git → one repository; another host or path, or a path holding a percent-encoded slash → another; file addresses compare paths; a file address with an authority, no path or a path holding a %, and a helper's → nil"
     (let [repo #(sut/repository (sut/url-parts %) ports)]
       (is (= (repo "https://github.com/o/r") (repo "git@github.com:o/r.git") (repo "ssh://git@GITHUB.com/o/r/")))
       (is (not= (repo "https://github.com/o/r") (repo "https://github.com/o/r2")))
@@ -92,7 +94,10 @@
       (is (not= (repo "https://github.com/o/r") (repo "ssh://git@github.com/o%2Fr")))
       (is (= (repo "file:///srv/r") (repo "/srv/r/")))
       (is (not= (repo "/srv/r.git") (repo "/srv/r")))
-      (is (nil? (repo "ext::sh -c true")))))
+      (doseq [address ["file://localhost/srv/r" "file://h/srv/r" "file://" "file:///srv/r%2Fx" "/srv/r%41" "file::/srv/r"
+                       "ext::sh -c true"]]
+        (is (nil? (repo address)) address))
+      (is (nil? (sut/repository {:scheme "file"} ports)))))
   (testing "given the transport's own port named → the same repository; another port → another"
     (let [repo #(sut/repository (sut/url-parts %) ports)]
       (is (= (repo "https://github.com/o/r") (repo "https://github.com:443/o/r") (repo "ssh://git@github.com:22/o/r")))
