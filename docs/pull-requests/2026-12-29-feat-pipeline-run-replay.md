@@ -19,7 +19,7 @@ first stage.
 
 ## Motivation
 
-Third runner PR of #2424, after the journal PR. The issue asks that a run "safely resume after process death using
+Third runner PR of #2424, after the journal PR, #3694. The issue asks that a run "safely resume after process death using
 the same durable local state". The journal writes that state; this PR reads it back.
 
 No caller passes `:pipeline-run/owned` yet; `etl run` will, in a later PR of #2424.
@@ -33,8 +33,9 @@ No caller passes `:pipeline-run/owned` yet; `etl run` will, in a later PR of #24
 2. `run` calls `replay!` before its loop. A fresh owned run has no ended stage, and a run without a journal has no
    owned run: both start from an empty progress, as before.
 3. A stage that the store ended as `:unknown` has no result. The store does that to a stage whose attempt was
-   running when its process died, and was recorded as one that may not repeat: a publish stage that adds to its
-   target. `connector-stage/interrupted-publish` gives its result:
+   running when its process died, and was recorded as one that may not repeat. That is a publish stage that adds
+   to its target, or whose sink writes an output of its own on each publish, unless its config says that a repeat
+   does no harm. `connector-stage/interrupted-publish` gives its result:
    1. The stage fails, with the error kind `:interrupted` and the new message `:run/publish-interrupted`.
    2. Each record that was due has the delivery `:unknown`, since the sink may have written any of them.
    3. What a run that this one recovers delivered stands, as in `execute-publish-stage`.
@@ -54,14 +55,14 @@ Two things to know:
 
 ## Testing Plan
 
-1. `journal-integration-test` gains five tests, in `projects/data-foundry/test` with the others. They take 114 to
-   927 ms each on the JVM.
+1. `journal-integration-test` gains five tests, in `projects/data-foundry/test` with the others. They take 86 to
+   609 ms each on the JVM.
    1. A process dies during the extract or the transform. The next one runs that stage again and none before it,
       every stage ends completed, and the outcomes are those of a run without a journal.
    2. A process dies while it publishes. The next one does not call the sink; the stage fails as interrupted, each
       delivery is unknown, and the store has the stage as `:unknown`.
-   3. The same, at a stage that says a repeat does no harm, or that writes its whole target: the next one publishes
-      again, and the run completes.
+   3. The same, at a stage that says a repeat does no harm, or that hands its sink a publish mode other than
+      `:append`: the next one publishes again, and the run completes.
    4. A run whose stages all ended, completed or failed, is resumed: no stage runs, and the outcomes and the run id
       are the same.
    5. The store cannot read a result: no stage runs, and the run fails with the store's anomaly. The test puts the
@@ -69,7 +70,7 @@ Two things to know:
 2. New `connector-stage-test` in the component, two tests of `interrupted-publish`: its status, error kind and
    message, and which deliveries are unknown with no earlier run, with one that delivered a record, and at a stage
    that writes its whole target.
-3. The component's tests and the integration tests pass on the JVM: 161 tests, 855 assertions. The two component
+3. The component's tests and the integration tests pass on the JVM: 163 tests, 863 assertions. The two component
    tests took 0 ms each.
 4. I broke the new code in 19 places, one at a time, and ran both sets of tests on each. Two went unnoticed at
    first. The status written in `interrupted-publish` had no effect, because the outcome carries its own; the
@@ -85,7 +86,7 @@ None. No caller passes `:pipeline-run/owned`.
 
 ## Related Issues/PRs
 
-Part of #2424 (tracker #2421). Builds on the journal PR and on #3692.
+Part of #2424 (tracker #2421). Builds on #3694 and #3692.
 
 ## Checklist
 
