@@ -23,8 +23,8 @@
             [ai.miniforge.mcp-context-server.context-cache :as cache]
             [ai.miniforge.mcp-context-server.context-cache.git-dirs :as git-dirs]
             [ai.miniforge.mcp-context-server.context-protected-fixtures
-             :refer [child-processes content context-write exited? file git! link! no-attributes processes-during
-                     refused? release-fifo! serve! with-repository]]
+             :refer [content context-write exited? file git! link! no-attributes refused? release-fifo! serve!
+                     with-repository]]
             [clojure.java.io :as io]
             [clojure.java.shell :as shell]
             [clojure.test :refer [deftest is testing use-fixtures]])
@@ -161,21 +161,26 @@
     (shell/sh "mkfifo" (str (file "stuck" ".git" "fifo")))
     (git! (file "stuck") "config" "include.path" "fifo")
     (serve! (file "stuck"))
-    (with-redefs-fn {#'git-dirs/git-deadline-ms 300}
-      #(let [before (child-processes)
-             write  (future (context-write "src/a.clj"))]
-         (try
-           (let [gits    (processes-during "--absolute-git-dir" before write 5000)
-                 in-time (deref write 0 ::late)
-                 ended?  (every? (fn [git] (exited? git 2000)) gits)]
-             ;; A git with no deadline, or one left running, still waits on the FIFO: free it, so it exits by itself.
-             (release-fifo! (file "stuck" ".git" "fifo") write gits)
-             (is (seq gits) "the write's git was seen while the write ran")
-             (is (not= ::late in-time) "within 5 s of a 300 ms deadline")
-             (is (refused? in-time))
-             (is ended? "git has exited within 2 s of the write returning"))
-           ;; If the FIFO tries run out, interrupt the write, so git-lines kills its git.
-           (finally (future-cancel write))))))
+    (let [start-git @#'git-dirs/start-git
+          gits      (atom [])]
+      (with-redefs-fn {#'git-dirs/git-deadline-ms 300
+                       #'git-dirs/start-git       (fn [builder]
+                                                    (let [git (start-git builder)]
+                                                      (swap! gits conj git)
+                                                      git))}
+        #(let [write (future (context-write "src/a.clj"))]
+           (try
+             (let [in-time (deref write 5000 ::late)
+                   ended?  (every? (fn [git] (exited? git 2000)) @gits)]
+               (is (seq @gits) "the write started git")
+               (is (not= ::late in-time) "within 5 s of a 300 ms deadline")
+               (is (refused? in-time))
+               (is ended? "git has exited within 2 s of the write returning"))
+             (finally
+               ;; A git with no deadline, or one left running, still waits on the FIFO: free it, so it exits by itself.
+               (release-fifo! (file "stuck" ".git" "fifo") write @gits)
+               ;; If the FIFO tries run out, interrupt the write, so git-lines kills its git.
+               (future-cancel write)))))))
   (testing "given a .git that is a link to nothing → every write is refused"
     (.mkdirs (file "dangling"))
     (Files/createSymbolicLink (.toPath (file "dangling" ".git")) (.toPath (io/file "metadata")) (no-attributes))
