@@ -92,7 +92,7 @@
         (is (zero? (:exit (create capsule))))
         (is (zero? (:exit (create sidecar))))
         (testing "given a capsule and its sidecar under one attempt label → the name filter removes the capsule alone"
-          (is (true? (get-in (oci-ctr/remove-attempt-containers podman capsule attempt) [:data :released?])))
+          (is (true? (get-in (oci-ctr/remove-attempt-containers podman attempt oci-ctr/attempt-label capsule) [:data :released?])))
           (is (not (exists? "container" capsule)))
           (is (exists? "container" sidecar)))
         (finally
