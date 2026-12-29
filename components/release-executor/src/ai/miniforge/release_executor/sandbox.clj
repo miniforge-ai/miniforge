@@ -144,25 +144,25 @@
     guard
     (let [checkout-r (commands/exec! executor env-id
                                      (str "git checkout -b " branch-name))]
-    (if (result/succeeded? checkout-r)
-      (result/shell-success {:branch branch-name :base-branch base-branch})
-      (let [exists?  (result/succeeded?
-                      (commands/exec! executor env-id ["git" "rev-parse" "--verify" "--quiet"
-                                                       (str "refs/heads/" branch-name)]))
-            holds?   (and exists?
-                          (result/succeeded?
-                           (commands/exec! executor env-id ["git" "merge-base" "--is-ancestor"
-                                                            "HEAD" branch-name])))
-            checkout (when holds? (commands/exec! executor env-id ["git" "checkout" branch-name]))]
-        (cond
-          (not exists?) (result/shell-failure (str "Failed to create branch: " (:error checkout-r))
-                                              {:branch nil})
-          (not holds?)  (result/shell-failure (msg/t :branch/diverged {:branch branch-name})
-                                              {:branch nil})
-          (result/succeeded? checkout)
-          (result/shell-success {:branch branch-name :base-branch base-branch :reused? true})
-          :else (result/shell-failure (str "Failed to check out branch: " (:error checkout))
-                                      {:branch nil})))))))
+      (if (result/succeeded? checkout-r)
+        (result/shell-success {:branch branch-name :base-branch base-branch})
+        (let [exists?  (result/succeeded?
+                        (commands/exec! executor env-id ["git" "rev-parse" "--verify" "--quiet"
+                                                         (str "refs/heads/" branch-name)]))
+              holds?   (and exists?
+                            (result/succeeded?
+                             (commands/exec! executor env-id ["git" "merge-base" "--is-ancestor"
+                                                              "HEAD" branch-name])))
+              checkout (when holds? (commands/exec! executor env-id ["git" "checkout" branch-name]))]
+          (cond
+            (not exists?) (result/shell-failure (str "Failed to create branch: " (:error checkout-r))
+                                                {:branch nil})
+            (not holds?)  (result/shell-failure (msg/t :branch/diverged {:branch branch-name})
+                                                {:branch nil})
+            (result/succeeded? checkout)
+            (result/shell-success {:branch branch-name :base-branch base-branch :reused? true})
+            :else (result/shell-failure (str "Failed to check out branch: " (:error checkout))
+                                        {:branch nil})))))))
 
 (defn ^{:stratum 0} fetch-branch!
   "Fetch origin/<branch> into the sandbox. `create-branch!` fetches only the
@@ -190,9 +190,9 @@
     (let [r (commands/exec! executor env-id
                             (str "git rev-list --count --right-only origin/" base-branch "...HEAD"))]
       (when (result/succeeded? r)
-      (try
-        (Long/parseLong (str/trim (:output r "0")))
-        (catch NumberFormatException _ nil))))))
+        (try
+          (Long/parseLong (str/trim (:output r "0")))
+          (catch NumberFormatException _ nil))))))
 
 (defn ^{:stratum 0} write-file!
   "Write content to a file inside the sandbox container.
@@ -220,15 +220,15 @@
          ;; A push stopped mid-way may have reached origin: retrying it over
          ;; HTTPS would hide that unknown outcome behind the retry's.
          (if (or (result/succeeded? result) (:timed-out? result) (:interrupted? result))
-       result
-       (if-let [token (get-in opts [:env "GH_TOKEN"])]
-         (let [url-r (commands/exec! executor env-id "git remote get-url origin" opts)
-               remote-url (when (result/succeeded? url-r) (str/trim (get url-r :output "")))]
-           (if-let [auth-env (commands/token-auth-env remote-url token)]
-             (commands/exec! executor env-id (str "git push -u origin " branch-name)
-                             (update opts :env merge auth-env))
-             result))
-         result))))))
+           result
+           (if-let [token (get-in opts [:env "GH_TOKEN"])]
+             (let [url-r (commands/exec! executor env-id "git remote get-url origin" opts)
+                   remote-url (when (result/succeeded? url-r) (str/trim (get url-r :output "")))]
+               (if-let [auth-env (commands/token-auth-env remote-url token)]
+                 (commands/exec! executor env-id (str "git push -u origin " branch-name)
+                                 (update opts :env merge auth-env))
+                 result))
+             result))))))
 
 (defn- ^{:stratum 0} look-up-head
   "The PR head for `head-branch`. Outside the workspace

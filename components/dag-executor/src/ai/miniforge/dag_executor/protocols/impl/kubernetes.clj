@@ -184,16 +184,16 @@
   "Delete a job and its pods."
   [kubectl-path namespace job-name]
   (let [result (client/run-kubectl kubectl-path
-                            "delete" "job" job-name "-n" namespace
-                            "--grace-period=5")]
+                                   "delete" "job" job-name "-n" namespace
+                                   "--grace-period=5")]
     (result/ok {:released? (zero? (:exit result))})))
 
 (defn ^{:stratum 0} get-job-status
   "Get the status of a job."
   [kubectl-path namespace job-name]
   (let [result (client/run-kubectl kubectl-path
-                            "get" "job" job-name "-n" namespace
-                            "-o" "jsonpath={.status.conditions[0].type}")]
+                                   "get" "job" job-name "-n" namespace
+                                   "-o" "jsonpath={.status.conditions[0].type}")]
     (if (zero? (:exit result))
       (result/ok {:status (case (str/trim (:out result))
                             "Complete" :stopped
@@ -210,7 +210,7 @@
 ;; ============================================================================
 (defrecord ^{:stratum 1} KubernetesExecutor [config operator-budget namespace image kubectl-path
                                ;; Runtime state: job-name -> pod-name mapping
-                               pod-cache]
+                                             pod-cache]
   proto/TaskExecutor
 
   (executor-type [_this] :kubernetes)
@@ -259,14 +259,14 @@
         (acquisition/acquire! #(creation/create! kubectl-path job-spec
                                                  (:kubernetes/creation-request-timeout-ms
                                                   (run-deadline/step-config config env-config)))
-                            #(client/wait-for-pod-ready kubectl-path namespace job-name
-                                                        (run-deadline/step-config config env-config))
-                            (constantly nil)
-                            (fn [created observed]
-                              (admission/retain! pod-cache context kubectl-path
-                                                 (:kubernetes/pod-observation-request-timeout-ms
-                                                  (run-deadline/step-config config env-config))
-                                                 created observed))))))
+                              #(client/wait-for-pod-ready kubectl-path namespace job-name
+                                                          (run-deadline/step-config config env-config))
+                              (constantly nil)
+                              (fn [created observed]
+                                (admission/retain! pod-cache context kubectl-path
+                                                   (:kubernetes/pod-observation-request-timeout-ms
+                                                    (run-deadline/step-config config env-config))
+                                                   created observed))))))
 
   (execute! [_this environment-id command opts]
     ;; The pod's workspace git config can't be checked here, as the OCI

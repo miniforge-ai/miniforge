@@ -26,6 +26,7 @@
    [ai.miniforge.agent-environment-kubernetes.boundary.kubectl :as kubectl]
    [ai.miniforge.agent-environment-kubernetes.cluster :as cluster]
    [ai.miniforge.agent-environment-kubernetes.egress :as egress]
+   [ai.miniforge.agent-environment-kubernetes.handle :as handle]
    [ai.miniforge.agent-environment-kubernetes.provider :as provider]
    [ai.miniforge.agent-environment-kubernetes.refusal-checks :as refusal-checks]
    [ai.miniforge.agent-environment-kubernetes.settings :as settings]
@@ -75,6 +76,17 @@
   ([settings] (create-provider settings kubectl/run))
   ([settings runner]
    (or (settings/failure settings) (provider/->KubernetesProvider settings runner provider/system-now))))
+
+(defn ^{:stratum 0} expected-profile
+  "Return the namespace profile hash this trusted provider would write at
+   the given isolation level. Return nil for a different provider, invalid
+   settings or an unmapped level. Makes no cluster calls. The caller must
+   independently observe the actual placement and resource limits."
+  [runtime isolation]
+  (when (and (keyword? isolation)
+             (instance? ai.miniforge.agent_environment_kubernetes.provider.KubernetesProvider runtime)
+             (nil? (settings/failure (:settings runtime))))
+    (handle/profile-hash (:settings runtime) isolation)))
 
 (defn ^{:stratum 0} api-server
   "The `:receivers-in` of `agent-environment`'s `run-egress-conformance`

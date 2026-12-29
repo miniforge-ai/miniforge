@@ -128,8 +128,8 @@
 (comment
   (def reg (registry/create-registry))
   (registry/register-agent! reg {:agent/vendor :test
-                                  :agent/name "Test"
-                                  :agent/heartbeat-interval-ms 1000})
+                                 :agent/name "Test"
+                                 :agent/heartbeat-interval-ms 1000})
   ;; Wait 4 seconds...
   (check-stale-agents reg)
   :end)

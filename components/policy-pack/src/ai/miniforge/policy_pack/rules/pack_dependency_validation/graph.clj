@@ -67,7 +67,7 @@
                 {:type :circular-dependency
                  :cycle cycle
                  :message (str "Circular dependency detected: "
-                              (str/join " → " cycle))}))
+                               (str/join " → " cycle))}))
          vec)))
 
 (defn ^{:stratum 0} detect-missing-dependencies
@@ -178,6 +178,6 @@
                     :depth depth
                     :chain chain
                     :message (str "Pack '" pack-id "' has dependency chain of depth "
-                                 depth " (exceeds limit of " max-depth "): "
-                                 (str/join " → " chain))})))
+                                  depth " (exceeds limit of " max-depth "): "
+                                  (str/join " → " chain))})))
          vec)))

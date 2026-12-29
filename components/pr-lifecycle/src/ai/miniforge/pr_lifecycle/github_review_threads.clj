@@ -67,7 +67,7 @@
   (dag/when-let-ok
    [result (run-command
             ["gh" "api" (str "repos/" owner "/" repo
-                              "/pulls/comments/" comment-id)]
+                             "/pulls/comments/" comment-id)]
             worktree-path)]
     (parse-review-comment-root-id (get (:data result) :output ""))))
 

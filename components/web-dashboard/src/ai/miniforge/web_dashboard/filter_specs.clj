@@ -151,8 +151,8 @@
   (let [specs (get-filter-specs)]
     {:global (filter #(= :global (:filter/scope %)) specs)
      :local (filter #(and (= :local (:filter/scope %))
-                         (contains? (:filter/applicable-to %) pane))
-                   specs)}))
+                          (contains? (:filter/applicable-to %) pane))
+                    specs)}))
 
 (defn ^{:stratum 3} get-filter-spec-by-id
   "Get a filter spec by its ID."

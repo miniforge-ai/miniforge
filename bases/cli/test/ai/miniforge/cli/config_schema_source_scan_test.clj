@@ -100,7 +100,7 @@
     (reduce (fn [acc [path file]] (update acc path (fnil conj #{}) file))
             {}
             (for [f (remove (fn [file] (some #(str/ends-with? (str file) %) (keys not-user-config)))
-                           (source-files))
+                            (source-files))
                   [_ expr text] (re-seq access-pattern (slurp f))
                   :let [path (keyword-prefix text)]
                   :when (and (seq path)

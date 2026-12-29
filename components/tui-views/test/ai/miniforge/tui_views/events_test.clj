@@ -68,7 +68,7 @@
     (let [model {:detail {:phases [{:phase :plan :status :running}]
                           :artifacts []}}
           result (events/apply-phase-completion model :plan :success 800
-                   [{:id "a1" :type :file :name "f.clj"}])]
+                                                [{:id "a1" :type :file :name "f.clj"}])]
       (is (= :success (get-in result [:detail :phases 0 :status])))
       (is (= 800 (get-in result [:detail :phases 0 :duration-ms])))
       (is (= 1 (count (get-in result [:detail :artifacts]))))))
@@ -127,7 +127,7 @@
 (deftest ^{:stratum 1} handle-workflow-added-uses-spec-name-test
   (testing "uses spec name when name is nil"
     (let [m (events/handle-workflow-added (fresh)
-              {:workflow-id (random-uuid) :name nil :spec {:name "Spec Name"}})]
+                                          {:workflow-id (random-uuid) :name nil :spec {:name "Spec Name"}})]
       (is (= "Spec Name" (:name (first (:workflows m))))))))
 
 (deftest ^{:stratum 1} handle-phase-changed-test
@@ -344,8 +344,8 @@
     (let [m (-> (fresh)
                 (assoc :pr-items [{:pr/repo "r1" :pr/number 42 :pr/title "test"}])
                 (events/handle-policy-evaluated
-                  {:pr-id ["r1" 42]
-                   :result {:evaluation/passed? true}}))]
+                 {:pr-id ["r1" 42]
+                  :result {:evaluation/passed? true}}))]
       (is (str/includes? (:flash-message m) "passed")))))
 
 (deftest ^{:stratum 1} handle-policy-evaluated-failed-test
@@ -353,9 +353,9 @@
     (let [m (-> (fresh)
                 (assoc :pr-items [{:pr/repo "r1" :pr/number 42}])
                 (events/handle-policy-evaluated
-                  {:pr-id ["r1" 42]
-                   :result {:evaluation/passed? false
-                            :evaluation/violations [{:rule :r1} {:rule :r2}]}}))]
+                 {:pr-id ["r1" 42]
+                  :result {:evaluation/passed? false
+                           :evaluation/violations [{:rule :r1} {:rule :r2}]}}))]
       (is (str/includes? (:flash-message m) "FAILED"))
       (is (str/includes? (:flash-message m) "2 violation")))))
 
@@ -364,9 +364,9 @@
     (let [m (-> (fresh)
                 (assoc :pr-items [{:pr/repo "r1" :pr/number 42}])
                 (events/handle-policy-evaluated
-                  {:pr-id ["r1" 42]
-                   :result {:evaluation/passed? nil
-                            :evaluation/error "timeout"}}))]
+                 {:pr-id ["r1" 42]
+                  :result {:evaluation/passed? nil
+                           :evaluation/error "timeout"}}))]
       (is (str/includes? (:flash-message m) "error")))))
 
 (deftest ^{:stratum 1} handle-policy-evaluated-updates-detail-test
@@ -375,8 +375,8 @@
                 (assoc :pr-items [{:pr/repo "r1" :pr/number 42}])
                 (assoc-in [:detail :selected-pr] {:pr/repo "r1" :pr/number 42})
                 (events/handle-policy-evaluated
-                  {:pr-id ["r1" 42]
-                   :result {:evaluation/passed? true}}))]
+                 {:pr-id ["r1" 42]
+                  :result {:evaluation/passed? true}}))]
       (is (true? (get-in m [:detail :selected-pr :pr/policy :evaluation/passed?]))))))
 
 ;; ---------------------------------------------------------------------------- Train events
@@ -415,21 +415,21 @@
 
 (deftest ^{:stratum 1} handle-decomposition-started-test
   (let [m (events/handle-decomposition-started (fresh)
-            {:pr-id [:repo 42] :sub-prs [1 2 3]})]
+                                               {:pr-id [:repo 42] :sub-prs [1 2 3]})]
     (is (str/includes? (:flash-message m) "3 sub-PRs"))))
 
 ;; ---------------------------------------------------------------------------- Repos events
 (deftest ^{:stratum 1} handle-repos-discovered-success-test
   (testing "success path updates fleet repos"
     (let [m (events/handle-repos-discovered (fresh)
-              {:success? true :repos ["r1" "r2"] :discovered 2 :added 1 :owner "acme"})]
+                                            {:success? true :repos ["r1" "r2"] :discovered 2 :added 1 :owner "acme"})]
       (is (= ["r1" "r2"] (:fleet-repos m)))
       (is (str/includes? (:flash-message m) "Discovered")))))
 
 (deftest ^{:stratum 1} handle-repos-discovered-failure-test
   (testing "failure path shows error"
     (let [m (events/handle-repos-discovered (fresh)
-              {:success? false :error "auth failed"})]
+                                            {:success? false :error "auth failed"})]
       (is (str/includes? (:flash-message m) "failed")))))
 
 (deftest ^{:stratum 1} handle-repos-browsed-success-test
@@ -505,7 +505,7 @@
   (testing "events for unknown workflow-ids are no-ops (DAG children)"
     (let [wf-id (random-uuid)
           m (events/handle-agent-status (fresh)
-              {:workflow-id wf-id :agent :planner :status :thinking :message "hi"})]
+                                        {:workflow-id wf-id :agent :planner :status :thinking :message "hi"})]
       (is (= 0 (count (:workflows m)))))))
 
 (deftest ^{:stratum 1} known-workflow-not-duplicated-test
@@ -540,8 +540,8 @@
   (testing "cached-risk is merged into model when agent-risk is empty"
     (let [cached {["r1" 1] {:level :high :reason "risky"}}
           m (events/handle-prs-synced (fresh)
-              {:pr-items [{:pr/repo "r1" :pr/number 1}]
-               :cached-risk cached})]
+                                      {:pr-items [{:pr/repo "r1" :pr/number 1}]
+                                       :cached-risk cached})]
       (is (= cached (:agent-risk m)))))
 
   (testing "cached-risk is NOT applied when model already has agent-risk"
@@ -588,8 +588,8 @@
     (let [m (-> (fresh)
                 (assoc :pr-items [{:pr/repo "r1" :pr/number 42}])
                 (events/handle-policy-evaluated
-                  {:pr-id ["r1" 42]
-                   :result {:evaluation/passed? true}}))]
+                 {:pr-id ["r1" 42]
+                  :result {:evaluation/passed? true}}))]
       (is (= :cache-policy-result (:type (:side-effect m))))
       (is (= ["r1" 42] (:pr-id (:side-effect m)))))))
 
@@ -597,7 +597,7 @@
 (deftest ^{:stratum 1} handle-fleet-risk-triaged-emits-cache-side-effect-test
   (testing "risk triage emits cache-risk-triage side-effect"
     (let [m (events/handle-fleet-risk-triaged (fresh)
-              {:assessments [{:id ["r1" 1] :level "high" :reason "risky"}]})]
+                                              {:assessments [{:id ["r1" 1] :level "high" :reason "risky"}]})]
       (is (= :cache-risk-triage (:type (:side-effect m)))))))
 
 ;; ---------------------------------------------------------------------------- ensure-workflow

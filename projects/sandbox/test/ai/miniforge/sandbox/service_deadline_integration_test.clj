@@ -114,7 +114,8 @@
             (is (>= (- (System/nanoTime) start) 1000000000))
             (is (not (.isOpen peer)))
             (is (not (.isLocked fence)))
-            (is (= [[{:principal principal :read {:path "/v1/capabilities"}} true]] @calls))
+            (is (= [[{:principal principal :caller "operator" :tenant tenant
+                      :read {:path "/v1/capabilities"}} true]] @calls))
             ;; Read only after the worker exits. Require an actual partial 200 reply.
             (when (not (.isOpen peer))
               (let [wire (.readNBytes (Channels/newInputStream channel) 2097152)]

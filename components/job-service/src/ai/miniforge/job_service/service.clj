@@ -194,7 +194,7 @@
   "The stored run when the caller may read it."
   [svc acting run-id]
   (anomaly/let-ok [answer (authorized svc (injected/called :store job-store/read-run (:store svc) run-id)
-                                       acting run-id :run/read)]
+                                      acting run-id :run/read)]
     (:stored answer)))
 
 (defn ^{:stratum 1} workflows

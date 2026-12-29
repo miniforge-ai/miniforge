@@ -84,23 +84,23 @@
   "Evidence artifacts view."
   [layout state]
   (layout :evidence (msg/t :layout/nav-evidence)
-   [:div.evidence-view
-    [:div.evidence-header.aggregate-header
-     [:div.evidence-title-group
-      [:h2 (msg/t :evidence/bundles-heading)]
-      [:p.subtitle (msg/t :evidence/bundles-subtitle)]]
-     [:div.pane-filter-toolbar
-      [:div#filter-chips.filter-chips]
-      [:div.filter-actions
-       [:button.btn.btn-sm.btn-ghost.filter-add
-        {:hx-get "/api/filter-fields?scope=local&pane=evidence"
-         :hx-target "#filter-modal-container"
-         :hx-swap "innerHTML"
-         :title (msg/t :filter/add-pane-title)}
-        (msg/t :action/filter)]]]]
-    [:div#evidence-content
-     {:hx-get "/api/evidence/list"
-      :hx-trigger "refresh from:body, every 10s"
-      :hx-swap "innerHTML"
-      :data-filter-refresh "true"}
-     (evidence-list-fragment state)]]))
+          [:div.evidence-view
+           [:div.evidence-header.aggregate-header
+            [:div.evidence-title-group
+             [:h2 (msg/t :evidence/bundles-heading)]
+             [:p.subtitle (msg/t :evidence/bundles-subtitle)]]
+            [:div.pane-filter-toolbar
+             [:div#filter-chips.filter-chips]
+             [:div.filter-actions
+              [:button.btn.btn-sm.btn-ghost.filter-add
+               {:hx-get "/api/filter-fields?scope=local&pane=evidence"
+                :hx-target "#filter-modal-container"
+                :hx-swap "innerHTML"
+                :title (msg/t :filter/add-pane-title)}
+               (msg/t :action/filter)]]]]
+           [:div#evidence-content
+            {:hx-get "/api/evidence/list"
+             :hx-trigger "refresh from:body, every 10s"
+             :hx-swap "innerHTML"
+             :data-filter-refresh "true"}
+            (evidence-list-fragment state)]]))

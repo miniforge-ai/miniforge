@@ -45,27 +45,27 @@
 (deftest ^{:stratum 0} closed-operations-counts-and-native-input-shapes-are-required-test
   (let [input (fixtures/input)]
     (doseq [[path value] [[[:parameters :opsv/operation] :arbitrary-patch]
-                         [[:parameters :replicas/count] -1]
-                         [[:parameters :replicas/count] (inc (long Integer/MAX_VALUE))]
-                         [[:parameters :payload] []]
-                         [[:current :kubernetes/inventory :kubernetes/deployment "metadata" "resourceVersion"] nil]
-                         [[:baseline :environment/raw-observations] {}]
-                         [[:baseline :environment/raw-observations :kubernetes/verification :kubernetes/source
-                           :kubernetes/inventory :kubernetes/deployment "spec" "replicas"] nil]]]
+                          [[:parameters :replicas/count] -1]
+                          [[:parameters :replicas/count] (inc (long Integer/MAX_VALUE))]
+                          [[:parameters :payload] []]
+                          [[:current :kubernetes/inventory :kubernetes/deployment "metadata" "resourceVersion"] nil]
+                          [[:baseline :environment/raw-observations] {}]
+                          [[:baseline :environment/raw-observations :kubernetes/verification :kubernetes/source
+                            :kubernetes/inventory :kubernetes/deployment "spec" "replicas"] nil]]]
       (is (= :invalid-input (:anomaly/type (fixtures/prepare (assoc-in input path value))))))
     (is (= :invalid-input (:anomaly/type (fixtures/prepare
-                                         (assoc input :parameters (assoc (fixtures/parameters :restore-baseline)
-                                                                        :replicas/count fixtures/trial-count))))))))
+                                          (assoc input :parameters (assoc (fixtures/parameters :restore-baseline)
+                                                                          :replicas/count fixtures/trial-count))))))))
 
 (deftest ^{:stratum 0} reused-names-and-mismatched-native-targets-are-refused-test
   (let [input (fixtures/input)]
     (doseq [[path value] [[[:kubernetes/inventory :runtime/target :cluster] "foreign"]
-                         [[:kubernetes/cluster "metadata" "uid"] "foreign-physical-cluster"]
-                         [[:kubernetes/inventory :kubernetes/cluster-id] "foreign"]
-                         [[:kubernetes/inventory :kubernetes/namespace "metadata" "uid"] "replacement"]
-                         [[:kubernetes/inventory :kubernetes/deployment "metadata" "uid"] "replacement"]
-                         [[:kubernetes/inventory :kubernetes/deployment "metadata" "namespace"] "foreign"]
-                         [[:kubernetes/inventory :kubernetes/deployment "metadata" "name"] "foreign"]]]
+                          [[:kubernetes/cluster "metadata" "uid"] "foreign-physical-cluster"]
+                          [[:kubernetes/inventory :kubernetes/cluster-id] "foreign"]
+                          [[:kubernetes/inventory :kubernetes/namespace "metadata" "uid"] "replacement"]
+                          [[:kubernetes/inventory :kubernetes/deployment "metadata" "uid"] "replacement"]
+                          [[:kubernetes/inventory :kubernetes/deployment "metadata" "namespace"] "foreign"]
+                          [[:kubernetes/inventory :kubernetes/deployment "metadata" "name"] "foreign"]]]
       (is (= :conflict (:anomaly/type (fixtures/prepare (assoc-in input (into [:current] path) value))))))))
 
 (deftest ^{:stratum 0} original-baseline-and-exact-preparation-binding-are-required-test
@@ -73,10 +73,10 @@
     (doseq [request (native/mismatched-requests (:request input))]
       (is (= :conflict (:anomaly/type (fixtures/prepare (assoc input :request request))))))
     (doseq [[path value] [[[:baseline :verification/id] (random-uuid)]
-                         [[:baseline :runtime/target :workload-uid] "foreign"]
-                         [[:baseline :environment-fingerprint :config-hash] "changed"]
-                         [[:baseline :environment/raw-observations :kubernetes/verification :kubernetes/source
-                           :kubernetes/inventory :kubernetes/deployment "metadata" "uid"] "replacement"]]]
+                          [[:baseline :runtime/target :workload-uid] "foreign"]
+                          [[:baseline :environment-fingerprint :config-hash] "changed"]
+                          [[:baseline :environment/raw-observations :kubernetes/verification :kubernetes/source
+                            :kubernetes/inventory :kubernetes/deployment "metadata" "uid"] "replacement"]]]
       (is (= :conflict (:anomaly/type (fixtures/prepare (assoc-in input path value))))))))
 
 (deftest ^{:stratum 0} candidate-population-and-pack-blast-radius-both-constrain-trials-test
@@ -105,8 +105,8 @@
         recovery (recovery/input)
         outside (inc (inc fixtures/trial-count))]
     (doseq [[input current desired] [[trial 0 fixtures/trial-count]
-                                    [trial 1 (inc fixtures/trial-count)]
-                                    [recovery outside nil]]]
+                                     [trial 1 (inc fixtures/trial-count)]
+                                     [recovery outside nil]]]
       (let [observed (assoc-in input [:current :kubernetes/inventory :kubernetes/deployment "spec" "replicas"] current)
             changed (cond-> observed (some? desired) (assoc-in [:parameters :replicas/count] desired))]
         (is (= :conflict (:anomaly/type (fixtures/prepare changed))))))))

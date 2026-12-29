@@ -103,8 +103,8 @@
 (deftest resolve-provider-profile-string-resolves-classpath-resource-test
   (testing "A string definition is read via read-edn-resource and built"
     (let [[id profile] (sut/resolve-provider-profile
-                         :kernel
-                         "config/dag-executor/state-profiles/kernel.edn")]
+                        :kernel
+                        "config/dag-executor/state-profiles/kernel.edn")]
       (is (= :kernel id))
       (is (= :kernel (:profile/id profile)))
       (is (contains? (:task-statuses profile) :pending))
@@ -113,8 +113,8 @@
 (deftest resolve-provider-profile-nil-for-unknown-resource-test
   (testing "Missing classpath resource → nil tuple"
     (is (nil? (sut/resolve-provider-profile
-                :missing
-                "config/dag-executor/state-profiles/does-not-exist.edn")))))
+               :missing
+               "config/dag-executor/state-profiles/does-not-exist.edn")))))
 
 (deftest resolve-provider-profile-rejects-non-map-non-string-test
   (testing "Numbers, vectors, etc. are not valid profile definitions → nil"

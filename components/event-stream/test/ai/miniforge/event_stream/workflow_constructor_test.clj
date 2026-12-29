@@ -18,18 +18,18 @@
 
 (defn- ^{:stratum 0} phase-start [stream workflow-id]
   (events/phase-started stream workflow-id :opsv/plan {}
-                       {:phase/expected-agent :agent/none}))
+                        {:phase/expected-agent :agent/none}))
 
 (defn- ^{:stratum 0} phase-complete [stream workflow-id]
   (events/phase-completed stream workflow-id :opsv/plan
-                         {:outcome :success :duration-ms 0 :artifacts []}))
+                          {:outcome :success :duration-ms 0 :artifacts []}))
 
 (defn- ^{:stratum 0} assert-reopened [options receipts]
   (let [stream (events/create-current-event-stream options)]
     (is (not (anomaly/anomaly? stream)))
     (when-not (anomaly/anomaly? stream)
       (try+ (is (= receipts (events/get-events stream)))
-        (finally (events/close-current-event-stream! stream))))))
+            (finally (events/close-current-event-stream! stream))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

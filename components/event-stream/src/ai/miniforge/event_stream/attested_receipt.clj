@@ -28,7 +28,7 @@
        (uuid? (:event/id event)) (nat-int? (:event/sequence-number event))
        (= :workflow (:scope/type event)) (lifecycle-position? event)
        (= owner (select-keys event [:workflow/id :workflow/identity-digest
-                                        :workflow/attempt-id :authority/fence-generation]))
+                                    :workflow/attempt-id :authority/fence-generation]))
        (identity/record-valid? controller owner (:event/type event) (str (:event/id event)) event)))
 
 (defn ^{:stratum 1} new-receipt [controller owner state scope event]

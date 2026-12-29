@@ -67,8 +67,8 @@
 (defn- ^{:stratum 0} error-response
   [status resp]
   (http/error-response status resp
-    {:rate-limited   (msg/t :github/rate-limited)
-     :request-failed (fn [s e] (msg/t :github/request-failed {:status s :error e}))}))
+                       {:rate-limited   (msg/t :github/rate-limited)
+                        :request-failed (fn [s e] (msg/t :github/request-failed {:status s :error e}))}))
 
 (defn- ^{:stratum 0} final-cursor
   [resource-def records]

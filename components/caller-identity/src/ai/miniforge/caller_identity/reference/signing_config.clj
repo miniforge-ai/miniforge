@@ -51,8 +51,8 @@
    defaulting to `default-max-skew-seconds`; else the config's fault."
   [source]
   (let [found (try+ (if-let [[config] (reference-edn/read-form source)]
-                     (:caller-identity/signed-requests config)
-                     ::unreadable)
+                      (:caller-identity/signed-requests config)
+                      ::unreadable)
                     (catch Error _ (throw+))
                     (catch InterruptedException _ (.interrupt (Thread/currentThread)) (throw+))
                     (catch Object _ ::unreadable))]

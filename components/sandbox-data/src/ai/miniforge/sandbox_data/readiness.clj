@@ -27,35 +27,35 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} plain? [item]
-  (and (map? item) (not (record? item)) (not (sorted? item))))
+(def ^{:private true :stratum 0} answer?
+  (let [plain? #(and (map? %) (not (record? %)) (not (sorted? %)))]
+    (m/validator
+     [:and [:fn plain?]
+      [:map {:closed true}
+       [:challenge :uuid] [:tenant :uuid] [:environment :uuid] [:revision pos-int?]
+       [:orders [:vector {:max 1}
+                 [:and [:fn plain?]
+                  [:map {:closed true} [:order :int] [:customer :string] [:due :string]]]]]]])))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(def ^{:private true :stratum 1} answer?
-  (m/validator
-   [:and [:fn plain?]
-    [:map {:closed true}
-     [:challenge :uuid] [:tenant :uuid] [:environment :uuid] [:revision pos-int?]
-     [:orders [:vector {:max 1}
-               [:and [:fn plain?]
-                [:map {:closed true} [:order :int] [:customer :string] [:due :string]]]]]]]))
+(defn ^{:stratum 1} observed? [scope rows revision read!]
+  (let [challenge (random-uuid)
+        required (assoc (select-keys scope [:tenant :environment])
+                        :revision revision :orders (storage/joined rows) :challenge challenge)
+        actual (read! challenge)]
+    (and (answer? actual) (= required actual))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} verify! [db scope {:keys [fingerprint rows]} revision read!]
   (try+
-    (let [expected {:revision revision :orders (storage/joined rows)}]
-      (if (and (= fingerprint (:fingerprint scope))
-               (storage/at-baseline? db scope revision rows))
-        (let [challenge (random-uuid)
-              actual (read! challenge)
-              required (merge expected (select-keys scope [:tenant :environment]) {:challenge challenge})]
-          (if (and (answer? actual) (= required actual)
-                   (storage/at-baseline? db scope revision rows))
-            {:ledger/revision revision :fingerprint fingerprint}
-            (dataset/unavailable)))
-        (dataset/unavailable)))
+    (if (and (= fingerprint (:fingerprint scope))
+             (storage/at-baseline? db scope revision rows)
+             (observed? scope rows revision read!)
+             (storage/at-baseline? db scope revision rows))
+      {:ledger/revision revision :fingerprint fingerprint}
+      (dataset/unavailable))
     (catch IOException failure
       (let [cause (cleanup/fatal-cause failure)]
         (cond

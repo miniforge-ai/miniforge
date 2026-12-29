@@ -41,10 +41,10 @@
    nonzero or cannot be started."
   [root & args]
   (try+
-   (let [{:keys [exit out]} (apply shell/sh "git" (concat args [:dir root]))]
-     (when (zero? exit) (str/trim out)))
-   (catch java.io.IOException _
-     nil)))
+    (let [{:keys [exit out]} (apply shell/sh "git" (concat args [:dir root]))]
+      (when (zero? exit) (str/trim out)))
+    (catch java.io.IOException _
+      nil)))
 
 (defn- ^{:stratum 0} file-content
   "The content of `root`/`name`, or nil when the file does not exist."

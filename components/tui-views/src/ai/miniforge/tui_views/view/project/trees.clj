@@ -231,7 +231,7 @@
           :changes-requested  [(msg/t :review/changes-requested)  status-fail]
           :reviewing          [(msg/t :review/reviewing)          status-warning]
           :draft              [(msg/t :review/draft)              nil]
-                              [(msg/t :review/pending)            status-warning])]
+          [(msg/t :review/pending)            status-warning])]
     (tree-node (msg/t :review/label {:status review-label}) 1 false review-fg)))
 
 (defn ^{:stratum 1} gates-section-nodes
@@ -255,8 +255,8 @@
     :change-size
     (let [{:keys [additions deletions total]} (if (map? value) value {})]
       (cond-> [(tree-node (str (msg/t :risk/change-size {:total (or total "?")})
-                                (when (and total (> total 500)) (msg/t :risk/change-size-large)))
-                           1 true)]
+                               (when (and total (> total 500)) (msg/t :risk/change-size-large)))
+                          1 true)]
         (and additions deletions)
         (conj (tree-node (str "+" additions " / -" deletions) 2))))
 
@@ -361,26 +361,26 @@
   (if (empty? workflows)
     [{:label (msg/t :evidence/no-workflows) :depth 0 :expandable? false}]
     (into []
-      (mapcat (fn [wf]
-                (let [gate-results (get wf :gate-results [])
-                      total  (count gate-results)
-                      passed (count (filter :passed? gate-results))
-                      status (:status wf)
-                      phase  (:phase wf)
-                      gates-str (if (zero? total)
-                                  (msg/t :evidence/no-gates-recorded)
-                                  (msg/t :evidence/gates-passed {:passed passed :total total}))
-                      row-fg (case status
-                               (:success :completed) status-pass
-                               :running              status-info
-                               :failed               status-fail
-                               nil)]
-                  [{:label (str (helpers/status-char status) " " (:name wf "?"))
-                    :depth 0 :expandable? false :fg row-fg}
-                   {:label (str "  " gates-str
-                                (when phase (str " \u2502 " (name phase))))
-                    :depth 1 :expandable? false}]))
-              workflows))))
+          (mapcat (fn [wf]
+                    (let [gate-results (get wf :gate-results [])
+                          total  (count gate-results)
+                          passed (count (filter :passed? gate-results))
+                          status (:status wf)
+                          phase  (:phase wf)
+                          gates-str (if (zero? total)
+                                      (msg/t :evidence/no-gates-recorded)
+                                      (msg/t :evidence/gates-passed {:passed passed :total total}))
+                          row-fg (case status
+                                   (:success :completed) status-pass
+                                   :running              status-info
+                                   :failed               status-fail
+                                   nil)]
+                      [{:label (str (helpers/status-char status) " " (:name wf "?"))
+                        :depth 0 :expandable? false :fg row-fg}
+                       {:label (str "  " gates-str
+                                    (when phase (str " \u2502 " (name phase))))
+                        :depth 1 :expandable? false}]))
+                  workflows))))
 
 (defn ^{:stratum 1} project-chat-messages
   "Project chat messages as tree nodes for the agent panel.
@@ -398,27 +398,27 @@
        (tree-node (msg/t :chat/start-hint-1) 1)
        (tree-node (msg/t :chat/start-hint-2) 1)]
       (let [msg-nodes (mapcat
-                        (fn [{:keys [role content]}]
-                          (let [prefix (if (= :user role) (msg/t :chat/role-you) (msg/t :chat/role-agent))
-                                fg     (if (= :user role) status-info status-pass)
-                                lines  (clean-agent-content content)]
-                            (into [(tree-node (str prefix ":") 0 false fg)]
-                                  (mapcat (fn [line]
-                                            (mapv #(tree-node (str "  " %) 1)
-                                                  (helpers/wrap-text line wrap-width)))
-                                          lines))))
-                        messages)
+                       (fn [{:keys [role content]}]
+                         (let [prefix (if (= :user role) (msg/t :chat/role-you) (msg/t :chat/role-agent))
+                               fg     (if (= :user role) status-info status-pass)
+                               lines  (clean-agent-content content)]
+                           (into [(tree-node (str prefix ":") 0 false fg)]
+                                 (mapcat (fn [line]
+                                           (mapv #(tree-node (str "  " %) 1)
+                                                 (helpers/wrap-text line wrap-width)))
+                                         lines))))
+                       messages)
             action-nodes (when (and (seq actions) (not pending?))
                            (into [(tree-node "" 0)
                                   (tree-node (msg/t :chat/actions-header) 0 false status-warning)]
                                  (mapcat
-                                   (fn [i {:keys [label description]}]
-                                     (let [text (str (inc i) ") " label
-                                                     (when description
-                                                       (str " — " description)))]
-                                       (mapv #(tree-node (str "  " %) 1 false status-info)
-                                             (helpers/wrap-text text wrap-width))))
-                                   (range) actions)))
+                                  (fn [i {:keys [label description]}]
+                                    (let [text (str (inc i) ") " label
+                                                    (when description
+                                                      (str " — " description)))]
+                                      (mapv #(tree-node (str "  " %) 1 false status-info)
+                                            (helpers/wrap-text text wrap-width))))
+                                  (range) actions)))
             nodes (cond-> (vec msg-nodes)
                     (seq action-nodes) (into action-nodes))
             since (get-in model [:chat :pending-since])
@@ -492,18 +492,18 @@
         factors (:risk/factors risk [])]
     (concat
       ;; Provenance indicator
-      (when wf-id
-        [(tree-node (msg/t :risk/miniforge-sourced) 0 false status-info)])
+     (when wf-id
+       [(tree-node (msg/t :risk/miniforge-sourced) 0 false status-info)])
       ;; Agent risk assessment (if available)
-      (when agent-r
-        [(tree-node (msg/t :risk/agent-risk {:level (name (:level agent-r))})
-                    0 true (risk-level-color (:level agent-r)))
-         (tree-node (str "  " (:reason agent-r)) 1)])
+     (when agent-r
+       [(tree-node (msg/t :risk/agent-risk {:level (name (:level agent-r))})
+                   0 true (risk-level-color (:level agent-r)))
+        (tree-node (str "  " (:reason agent-r)) 1)])
       ;; Mechanical risk with factors
-      [(tree-node (str (msg/t :risk/mechanical-risk {:level (name level)})
-                       (when score (str " (" (format "%.2f" (double score)) ")")))
-                  0 true (risk-level-color level))]
-      (mapcat risk-factor-detail-nodes factors))))
+     [(tree-node (str (msg/t :risk/mechanical-risk {:level (name level)})
+                      (when score (str " (" (format "%.2f" (double score)) ")")))
+                 0 true (risk-level-color level))]
+     (mapcat risk-factor-detail-nodes factors))))
 
 (defn ^{:stratum 2} project-pr-summary
   "Build summary tree nodes for the PR detail top pane.
@@ -563,11 +563,11 @@
             evidence (:evidence detail)
             phases   (:phases detail)]
         (into []
-          (concat
-           (intent-nodes evidence)
-           (phase-nodes phases)
-           (validation-nodes evidence)
-           (policy-evidence-nodes evidence))))
+              (concat
+               (intent-nodes evidence)
+               (phase-nodes phases)
+               (validation-nodes evidence)
+               (policy-evidence-nodes evidence))))
       (aggregate-evidence-nodes (get model :workflows [])))))
 
 ;------------------------------------------------------------------------------ Layer 3
@@ -596,12 +596,12 @@
         recommend (when pr (helpers/derive-recommendation pr))]
     (into
      (cond-> [(tree-node (str (msg/t :readiness/score {:score (int (* 100 score))})
-                               (when ready? (msg/t :readiness/ready-suffix)))
-                          0 true (if ready? status-pass status-warning))]
+                              (when ready? (msg/t :readiness/ready-suffix)))
+                         0 true (if ready? status-pass status-warning))]
        recommend
        (conj (tree-node (msg/t :readiness/recommend
-                              {:label (:label recommend) :reason (:reason recommend)})
-                         0 false (recommend-action-color (:action recommend)))))
+                               {:label (:label recommend) :reason (:reason recommend)})
+                        0 false (recommend-action-color (:action recommend)))))
      (concat
       (ci-section-nodes (:pr/ci-status pr) (get pr :pr/ci-checks []))
       [(behind-main-node (:pr/behind-main? pr) (:pr/merge-state pr))]

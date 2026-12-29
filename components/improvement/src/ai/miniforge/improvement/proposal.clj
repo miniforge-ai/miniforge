@@ -46,9 +46,9 @@
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
   (generate-proposal {:diagnosis/id (random-uuid)
-                       :diagnosis/confidence 0.7
-                       :diagnosis/hypothesis "Recurring timeouts"
-                       :diagnosis/affected-heuristic :threshold/timeout
-                       :diagnosis/suggested-improvement-type :threshold-adjustment})
+                      :diagnosis/confidence 0.7
+                      :diagnosis/hypothesis "Recurring timeouts"
+                      :diagnosis/affected-heuristic :threshold/timeout
+                      :diagnosis/suggested-improvement-type :threshold-adjustment})
 
   :leave-this-here)

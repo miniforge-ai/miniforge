@@ -69,13 +69,13 @@
         (let [address (said ["get" "pod" "outside" "-n" outside "-o" "jsonpath={.status.podIP}"])
               checked (fn [run]
                         (env/run-egress-conformance
-                                {:make-provider #(kubernetes/create-provider settings run)
-                                 :await-ready await-ready
-                                 :allowed {"cluster DNS" {:receiver/host (said ["get" "service" "kube-dns" "-n" "kube-system" "-o" "jsonpath={.spec.clusterIP}"])
-                                                          :receiver/port 53}}
-                                 :refused {"outside" {:receiver/host address :receiver/port 8080}}
-                                 :answers (fn [_] (= 0 (:kubectl/exit (as-admin ["exec" "outside" "-n" outside "--" "nc" "-z" "-w" "5" address "8080"] nil))))
-                                 :receivers-in kubernetes/api-server}))]
+                         {:make-provider #(kubernetes/create-provider settings run)
+                          :await-ready await-ready
+                          :allowed {"cluster DNS" {:receiver/host (said ["get" "service" "kube-dns" "-n" "kube-system" "-o" "jsonpath={.spec.clusterIP}"])
+                                                   :receiver/port 53}}
+                          :refused {"outside" {:receiver/host address :receiver/port 8080}}
+                          :answers (fn [_] (= 0 (:kubectl/exit (as-admin ["exec" "outside" "-n" outside "--" "nc" "-z" "-w" "5" address "8080"] nil))))
+                          :receivers-in kubernetes/api-server}))]
           (testing "given the stand-in envelope → the sandbox reaches cluster DNS and nothing else"
             (let [results (checked (enveloping as-provider as-admin))]
               (is (= [:check/passed :check/passed :check/passed] (outcomes results)) (str results))))

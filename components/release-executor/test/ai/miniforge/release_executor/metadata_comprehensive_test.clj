@@ -213,7 +213,7 @@
   (testing "footer uses plural 'files' for multiple files"
     (let [result (sut/fallback-release-metadata
                   "Fix" [{:code/files [{:path "a.clj" :action :create}
-                                        {:path "b.clj" :action :create}]}])
+                                       {:path "b.clj" :action :create}]}])
           body (:release/pr-body result)]
       (is (str/includes? body "2 files")))))
 
@@ -221,8 +221,8 @@
   (testing "file list shows action for each file"
     (let [result (sut/fallback-release-metadata
                   "Fix" [{:code/files [{:path "a.clj" :action :create}
-                                        {:path "b.clj" :action :modify}
-                                        {:path "c.clj" :action :delete}]}])
+                                       {:path "b.clj" :action :modify}
+                                       {:path "c.clj" :action :delete}]}])
           body (:release/pr-body result)]
       (is (str/includes? body "(create)"))
       (is (str/includes? body "(modify)"))
@@ -279,12 +279,12 @@
     (let [result (sut/fallback-release-metadata
                   "Fix" [{:code/files [{:path "a.clj" :action :create}]}]
                   {:review-artifacts [{:review/summary "Ok"
-                                      :review/decision :approved
-                                      :review/gate-results [{:gate/name "optional-lint"
-                                                             :gate/status :skipped}]
-                                      :review/gates-passed 0
-                                      :review/gates-failed 0
-                                      :review/gates-total 1}]})
+                                       :review/decision :approved
+                                       :review/gate-results [{:gate/name "optional-lint"
+                                                              :gate/status :skipped}]
+                                       :review/gates-passed 0
+                                       :review/gates-failed 0
+                                       :review/gates-total 1}]})
           body (:release/pr-body result)]
       (is (str/includes? body "⏭️ optional-lint")))))
 
@@ -293,12 +293,12 @@
     (let [result (sut/fallback-release-metadata
                   "Fix" [{:code/files [{:path "a.clj" :action :create}]}]
                   {:review-artifacts [{:review/summary "Ok"
-                                      :review/decision :approved
-                                      :review/gate-results [{:gate/name "mystery"
-                                                             :gate/status :pending}]
-                                      :review/gates-passed 0
-                                      :review/gates-failed 0
-                                      :review/gates-total 1}]})
+                                       :review/decision :approved
+                                       :review/gate-results [{:gate/name "mystery"
+                                                              :gate/status :pending}]
+                                       :review/gates-passed 0
+                                       :review/gates-failed 0
+                                       :review/gates-total 1}]})
           body (:release/pr-body result)]
       (is (str/includes? body "❓ mystery")))))
 
@@ -307,11 +307,11 @@
     (let [result (sut/fallback-release-metadata
                   "Fix" [{:code/files [{:path "a.clj" :action :create}]}]
                   {:review-artifacts [{:review/summary "Ok"
-                                      :review/decision :approved
-                                      :review/gate-results []
-                                      :review/gates-passed 0
-                                      :review/gates-failed 0
-                                      :review/gates-total 0}]})
+                                       :review/decision :approved
+                                       :review/gate-results []
+                                       :review/gates-passed 0
+                                       :review/gates-failed 0
+                                       :review/gates-total 0}]})
           body (:release/pr-body result)]
       (is (not (str/includes? body "Quality gates"))))))
 
@@ -320,17 +320,17 @@
     (let [result (sut/fallback-release-metadata
                   "Fix" [{:code/files [{:path "a.clj" :action :create}]}]
                   {:review-artifacts [{:review/summary "First"
-                                      :review/decision :rejected
-                                      :review/gate-results [{:gate/name "lint" :gate/status :failed}]
-                                      :review/gates-passed 0
-                                      :review/gates-failed 1
-                                      :review/gates-total 1}
-                                     {:review/summary "Second"
-                                      :review/decision :approved
-                                      :review/gate-results [{:gate/name "lint" :gate/status :passed}]
-                                      :review/gates-passed 1
-                                      :review/gates-failed 0
-                                      :review/gates-total 1}]})
+                                       :review/decision :rejected
+                                       :review/gate-results [{:gate/name "lint" :gate/status :failed}]
+                                       :review/gates-passed 0
+                                       :review/gates-failed 1
+                                       :review/gates-total 1}
+                                      {:review/summary "Second"
+                                       :review/decision :approved
+                                       :review/gate-results [{:gate/name "lint" :gate/status :passed}]
+                                       :review/gates-passed 1
+                                       :review/gates-failed 0
+                                       :review/gates-total 1}]})
           body (:release/pr-body result)]
       ;; Latest review passed, so we should see passed icon
       (is (str/includes? body "1/1 passed"))
@@ -341,11 +341,11 @@
     (let [result (sut/fallback-release-metadata
                   "Fix" [{:code/files [{:path "a.clj" :action :create}]}]
                   {:review-artifacts [{:review/summary "Ok"
-                                      :review/decision :approved
-                                      :review/gate-results [{:name "alt-lint" :status :passed}]
-                                      :review/gates-passed 1
-                                      :review/gates-failed 0
-                                      :review/gates-total 1}]})
+                                       :review/decision :approved
+                                       :review/gate-results [{:name "alt-lint" :status :passed}]
+                                       :review/gates-passed 1
+                                       :review/gates-failed 0
+                                       :review/gates-total 1}]})
           body (:release/pr-body result)]
       (is (str/includes? body "✅ alt-lint")))))
 
@@ -355,13 +355,13 @@
 (deftest ^{:stratum 0} invoke-releaser-nil-releaser
   (testing "returns nil :release-meta when releaser is nil"
     (is (nil? (:release-meta (sut/invoke-releaser nil [{:code/files []}] "desc"
-                                                      {:llm-backend :mock} nil))))))
+                                                  {:llm-backend :mock} nil))))))
 
 (deftest ^{:stratum 0} invoke-releaser-nil-llm-backend
   (testing "returns nil :release-meta when llm-backend is nil"
     (let [releaser {:invoke-fn (fn [_ctx _input] {:status :success :output {:title "X"}})}]
       (is (nil? (:release-meta (sut/invoke-releaser releaser [{:code/files []}] "desc"
-                                                             {} nil)))))))
+                                                    {} nil)))))))
 
 (deftest ^{:stratum 0} invoke-releaser-success
   (testing "returns agent output under :release-meta on success"
@@ -369,7 +369,7 @@
           releaser {:invoke-fn (fn [_ctx _input]
                                  {:status :success :output expected-output})}
           result (sut/invoke-releaser releaser [{:code/files []}] "desc"
-                                              {:llm-backend :mock} nil)]
+                                      {:llm-backend :mock} nil)]
       (is (= expected-output (:release-meta result))))))
 
 (deftest ^{:stratum 0} invoke-releaser-threads-answer-channel-on-success
@@ -379,7 +379,7 @@
                                   :codex-answers [{:peg-id "p" :answer "yes"}]
                                   :codex-answer-log :recorded})}
           result (sut/invoke-releaser releaser [{:code/files []}] "desc"
-                                              {:llm-backend :mock} nil)]
+                                      {:llm-backend :mock} nil)]
       (is (= [{:peg-id "p" :answer "yes"}] (:codex-answers result)))
       (is (= :recorded (:codex-answer-log result))))))
 
@@ -391,7 +391,7 @@
                                   :codex-answers [{:peg-id "p" :answer "no"}]
                                   :codex-answer-log :recorded})}
           result (sut/invoke-releaser releaser [{:code/files []}] "desc"
-                                              {:llm-backend :mock} nil)]
+                                      {:llm-backend :mock} nil)]
       (is (nil? (:release-meta result)))
       (is (= [{:peg-id "p" :answer "no"}] (:codex-answers result))
           "answers recorded before the failure are observations, not casualties")
@@ -402,7 +402,7 @@
     (let [releaser {:invoke-fn (fn [_ctx _input]
                                  (throw (Exception. "Boom")))}
           result (sut/invoke-releaser releaser [{:code/files []}] "desc"
-                                              {:llm-backend :mock} nil)]
+                                      {:llm-backend :mock} nil)]
       (is (nil? (:release-meta result))))))
 
 (deftest ^{:stratum 0} invoke-releaser-uses-task-description-fallbacks
@@ -488,11 +488,11 @@
     (let [result (sut/fallback-release-metadata
                   "Full test" [{:code/files [{:path "a.clj" :action :create}]}]
                   {:review-artifacts [{:review/summary "All good"
-                                      :review/decision :approved
-                                      :review/gate-results [{:gate/name "lint" :gate/status :passed}]
-                                      :review/gates-passed 1
-                                      :review/gates-failed 0
-                                      :review/gates-total 1}]})
+                                       :review/decision :approved
+                                       :review/gate-results [{:gate/name "lint" :gate/status :passed}]
+                                       :review/gates-passed 1
+                                       :review/gates-failed 0
+                                       :review/gates-total 1}]})
           body (:release/pr-body result)
           summary-idx (str/index-of body "## Summary")
           changes-idx (str/index-of body "## Changes")

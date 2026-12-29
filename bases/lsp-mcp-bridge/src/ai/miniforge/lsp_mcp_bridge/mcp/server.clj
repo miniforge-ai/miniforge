@@ -98,7 +98,7 @@
                   (binding [*out* *err*]
                     (println "Error handling" method ":" (:anomaly/message anomaly)))
                   (proto/write-message writer
-                                      (proto/error-response id code (:anomaly/message anomaly))))))))
+                                       (proto/error-response id code (:anomaly/message anomaly))))))))
         (recur)))))
 
 ;------------------------------------------------------------------------------ Rich Comment

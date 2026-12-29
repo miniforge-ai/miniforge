@@ -50,7 +50,7 @@
   (if (contains? store/observers [profile (System/getProperty "os.name")])
     (anomaly/let-ok [_ (store/observe profile directory)]
       (admission/call! directory (:qualification/pin-limits limits)
-                        (partial prove! directory profile peer limits)))
+                       (partial prove! directory profile peer limits)))
     (boundary/unqualified-store directory profile)))
 
 (comment (keys store/observers))

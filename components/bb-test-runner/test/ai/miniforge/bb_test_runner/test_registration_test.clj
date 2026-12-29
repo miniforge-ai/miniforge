@@ -109,9 +109,9 @@
     (is (= #{"components/a" "components/c"}
            (in-workspace {"workspace.edn" (pr-str {:projects {"p1" {:test {:exclude ["b"]}}}})
                           "projects/p1/deps.edn" (pr-str (fixtures/project-deps "../../components/a"
-                                                                       "../../components/b"))
+                                                                                "../../components/b"))
                           "projects/p2/deps.edn" (pr-str (fixtures/project-deps "../../components/c"
-                                                                       "../../components/e"))
+                                                                                "../../components/e"))
                           "development/deps.edn" (pr-str (fixtures/project-deps "../components/d"))
                           "components/a/deps.edn" (pr-str fixtures/brick-deps)
                           "components/c/deps.edn" (pr-str fixtures/brick-deps)

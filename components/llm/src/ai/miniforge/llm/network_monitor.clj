@@ -191,21 +191,21 @@
           "on-drop must be a function")
   (let [running? (atom true)
         thread   (Thread.
-                   (fn []
-                     (try
-                       (run-monitor-loop!
-                         {:running?          running?
-                          :probe-url         probe-url
-                          :backend-key       backend-key
-                          :probe-interval-ms probe-interval-ms
-                          :failure-threshold failure-threshold
-                          :probe-fn          probe-fn
-                          :on-drop           on-drop
-                          :logger            logger})
-                       (catch InterruptedException _
+                  (fn []
+                    (try
+                      (run-monitor-loop!
+                       {:running?          running?
+                        :probe-url         probe-url
+                        :backend-key       backend-key
+                        :probe-interval-ms probe-interval-ms
+                        :failure-threshold failure-threshold
+                        :probe-fn          probe-fn
+                        :on-drop           on-drop
+                        :logger            logger})
+                      (catch InterruptedException _
                          ;; stop! interrupted us mid-sleep; exit cleanly.
-                         nil)))
-                   "llm-network-monitor")]
+                        nil)))
+                  "llm-network-monitor")]
     (.setDaemon thread true)
     (.start thread)
     (fn stop! []

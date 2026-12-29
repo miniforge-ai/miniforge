@@ -72,7 +72,7 @@
     (with-redefs [events/request-intervention! (fn [request] (swap! requests conj request) request)]
       (dotimes [_ 2]
         (is (= 200 (:status (handlers/handle-api-workflow-command-v2
-                            dashboard-state workflow-id (control-body)))))))
+                             dashboard-state workflow-id (control-body)))))))
     (let [records (recorded-actions stream workflow-id)
           _ (is (= (mapv :action/id records)
                    (mapv #(get-in % [:intervention/details :action/id]) @requests))
@@ -93,9 +93,9 @@
 
 (deftest ^{:stratum 2} failed-interventions-stay-failed-in-http-and-evidence
   (doseq [intervention [fail-intervention
-                       (constantly (anomaly/anomaly :fault failure-message {}))
-                       (constantly (response/make-anomaly :anomalies/fault failure-message {}))
-                       (constantly (response/failure failure-message))]]
+                        (constantly (anomaly/anomaly :fault failure-message {}))
+                        (constantly (response/make-anomaly :anomalies/fault failure-message {}))
+                        (constantly (response/failure failure-message))]]
     (let [stream (events/create-event-stream {:sinks []})
           dashboard-state (dashboard stream)
           workflow-id (random-uuid)]
@@ -119,7 +119,7 @@
       (let [worker (future
                      (try
                        (let [http (handlers/handle-api-workflow-command-v2
-                                    dashboard-state (random-uuid) (control-body))]
+                                   dashboard-state (random-uuid) (control-body))]
                          [(:status http) (.isInterrupted (Thread/currentThread))])
                        (finally (Thread/interrupted))))]
         (is (= [500 true] (deref worker wait-ms :timeout)))))))

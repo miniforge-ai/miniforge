@@ -13,9 +13,9 @@
 
 (defn- ^{:stratum 0} admit! [stage dispatch launch!]
   (try+ (dispatch launch!)
-    (catch Error error
-      (compare-and-set! stage ::admitting error)
-      (throw+ error))))
+        (catch Error error
+          (compare-and-set! stage ::admitting error)
+          (throw+ error))))
 
 (defn- ^{:stratum 0} with-permit! [stage prepared permit!]
   (let [owned (volatile! nil)

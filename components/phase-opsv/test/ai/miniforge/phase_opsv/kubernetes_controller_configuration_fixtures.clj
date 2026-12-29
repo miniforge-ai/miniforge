@@ -36,7 +36,7 @@
     (assoc value "spec" {"replicas" replicas
                          "selector" {"matchLabels" labels}
                          "template" {"metadata" {"labels" labels "annotations" {"replicas" "configuration-value"}}
-                                      "spec" spec}})))
+                                     "spec" spec}})))
 
 ;------------------------------------------------------------------------------ Layer 1
 

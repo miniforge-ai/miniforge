@@ -35,15 +35,15 @@
 ;; Private fn accessor helper
 (defn ^{:stratum 0} private-fn [sym]
   (var-get (some #(ns-resolve % sym)
-                ['ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli
-                 'ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.acquisition
-                 'ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.capsule-git
-                 'ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container
-                 'ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.env
-                 'ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.git-credentials
-                 'ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.image
-                 'ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.launch
-                 'ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process])))
+                 ['ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli
+                  'ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.acquisition
+                  'ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.capsule-git
+                  'ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container
+                  'ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.env
+                  'ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.git-credentials
+                  'ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.image
+                  'ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.launch
+                  'ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process])))
 
 ;; Phase 2: argument-construction tests run against every supported kind so
 ;; a Podman regression in flag shaping shows up at unit-test time.
@@ -105,13 +105,17 @@
 
 (defn ^{:stratum 1} after-clean-listing
   "EXEC, a stand-in for `exec-in-container`, behind one that answers the
-   workspace config listing a credentialed command runs first
-   (`capsule-config/listing-argv`) with a workspace cloned from CLONE-URL
-   (`recorded-clone-url` by default), so the command reaches EXEC."
+   git version read and the workspace config listing a credentialed
+   command runs first (`capsule-config/version-argv`, with git 2.43.0, and
+   `capsule-config/listing-argv`, with a workspace cloned from CLONE-URL,
+   `recorded-clone-url` by default), so the command reaches EXEC."
   ([exec] (after-clean-listing recorded-clone-url exec))
   ([clone-url exec]
    (fn [descriptor container-id command opts started]
-     (if (= capsule-config/listing-argv command)
+     (condp = command
+       capsule-config/version-argv
+       (result/ok {:exit-code 0 :stdout "git version 2.43.0\n" :stderr ""})
+       capsule-config/listing-argv
        (result/ok {:exit-code 0
                    :stdout    (str "local\u0000remote.origin.url\n" clone-url "\u0000")
                    :stderr    ""})

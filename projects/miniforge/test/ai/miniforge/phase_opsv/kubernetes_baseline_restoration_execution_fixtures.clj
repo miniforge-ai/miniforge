@@ -33,12 +33,12 @@
 
 (defn ^{:stratum 0} deny-plan! [fixture]
   ((:host/update-context! fixture) assoc-in
-         [:execution/opts :opsv/recovery-plan-admission :recovery/approved-plan-hashes] #{})
+                                   [:execution/opts :opsv/recovery-plan-admission :recovery/approved-plan-hashes] #{})
   fixture)
 
 (defn ^{:stratum 0} deny-effect! [fixture]
   ((:host/update-context! fixture) assoc-in
-         [:execution/opts :opsv/governance :policy/context :opsv/recovery-effect-operations] #{})
+                                   [:execution/opts :opsv/governance :policy/context :opsv/recovery-effect-operations] #{})
   fixture)
 
 (defn- ^{:stratum 0} capture-issuance! [captured issue! directory request now]
@@ -51,7 +51,7 @@
         request (assoc (:restoration/request fixture) :effect/id id)]
     (forward/disabled fixture)
     ((:host/update-context! fixture) assoc-in
-           [:execution/opts :opsv/governance :policy/context :opsv/recovery-effect-operations] #{:restore-baseline})
+                                     [:execution/opts :opsv/governance :policy/context :opsv/recovery-effect-operations] #{:restore-baseline})
     (f (assoc fixture :request request :host/routes (:restoration/routes fixture)))))
 
 ;------------------------------------------------------------------------------ Layer 1

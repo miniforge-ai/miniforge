@@ -65,7 +65,7 @@
 (deftest ^{:stratum 0} fleet-data-action-all-actions-test
   (testing "All known actions name a data-action"
     (are [action expected]
-      (= expected (sut/fleet-data-action action))
+         (= expected (sut/fleet-data-action action))
       :add-repo "fleet-add-repo"
       :discover-repos "fleet-discover-repos"
       :sync-prs "fleet-sync-prs"
@@ -82,7 +82,7 @@
 (deftest ^{:stratum 0} error-category-variant-all-categories-test
   (testing "All error categories map to a badge variant keyword"
     (are [cat expected]
-      (= expected (sut/error-category-variant cat))
+         (= expected (sut/error-category-variant cat))
       :auth :error
       :auth-failure :error
       :access :error

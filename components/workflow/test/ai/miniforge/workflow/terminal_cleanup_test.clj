@@ -51,6 +51,6 @@
 
 (deftest ^{:stratum 2} fatal-failure-publication-keeps-cleanup-and-checkpoint-failed
   (journal/with-stream (partial verify-fatal-publication #'events/workflow-failed
-                               verify-failed-checkpoint)))
+                                verify-failed-checkpoint)))
 
 (comment ::fatal-fallback-cleanup)

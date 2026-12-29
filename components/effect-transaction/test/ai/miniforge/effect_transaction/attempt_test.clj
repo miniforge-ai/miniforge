@@ -4,6 +4,7 @@
 (ns ai.miniforge.effect-transaction.attempt-test
   (:require
    [ai.miniforge.effect-transaction.fixtures :as fixture]
+   [ai.miniforge.effect-transaction.attempt :as attempt]
    [ai.miniforge.effect-transaction.interface :as fx]
    [clojure.test :refer [deftest is]]))
 
@@ -35,6 +36,11 @@
            ;; Equal to `basis`, but carries metadata and an Integer, which
            ;; *print-meta* and *print-dup* would print differently.
            (fx/attempt-id (with-meta (assoc basis 3 (int 7)) {:origin :resume}) 0)))))
+
+(deftest ^{:stratum 1} attempt-ids-are-every-attempt-of-a-basis-test
+  (let [ids (fx/attempt-ids basis)]
+    (is (= [(fx/attempt-id basis 0) (fx/attempt-id basis 1)] (take 2 ids)))
+    (is (= attempt/max-attempts (count ids) (count (set ids))) "as many as a basis may have, each its own")))
 
 ;------------------------------------------------------------------------------ Layer 2
 

@@ -33,10 +33,10 @@
 
 (defn ^{:stratum 2} admit! [ctx input]
   (anomaly/let-ok [configured (configuration ctx)
-                  _bounded (reporting/admit [(:settings configured) input])
-                  prepared (plan/prepare! ctx input)
-                  baseline (retained/read! ctx (get-in input [:load :request])
-                                          (get-in input [:load :comparison/artifact-ref]))]
+                   _bounded (reporting/admit [(:settings configured) input])
+                   prepared (plan/prepare! ctx input)
+                   baseline (retained/read! ctx (get-in input [:load :request])
+                                            (get-in input [:load :comparison/artifact-ref]))]
     (admission/evaluate ctx input prepared baseline (:policy configured) (:settings configured))))
 
 (comment ::no-caller-decision-no-execution-opt-in-no-publication-or-provider-call)

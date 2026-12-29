@@ -32,16 +32,30 @@
   {:credentials [2 31]
    :merge       [2 33]})
 
-(defn ^{:stratum 0} below?
-  "True when `version-result`, the exec result of `git --version`, names a
-   git older than `floor`. False for that git or a newer one, and for
-   output it cannot parse."
-  [version-result floor]
-  (boolean
-   (when-let [[_ major minor] (re-find #"git version (\d+)\.(\d+)" (str (get-in version-result [:data :stdout])))]
-     (neg? (compare [(parse-long major) (parse-long minor)] floor)))))
+(defn- ^{:stratum 0} version
+  "[major minor] of the git `version-result`, the exec result of `git
+   --version`, names, or nil when its output says none."
+  [version-result]
+  (when-let [[_ major minor] (re-find #"git version (\d+)\.(\d+)" (str (get-in version-result [:data :stdout])))]
+    [(parse-long major) (parse-long minor)]))
 
 (defn ^{:stratum 0} version-text
   "The trimmed `git --version` output in `version-result`."
   [version-result]
   (str/trim (str (get-in version-result [:data :stdout]))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} below?
+  "True when `version-result`, the exec result of `git --version`, names a
+   git older than `floor`. False for that git or a newer one, and for
+   output it cannot parse."
+  [version-result floor]
+  (boolean (some-> (version version-result) (compare floor) neg?)))
+
+(defn ^{:stratum 1} at-least?
+  "True only when `version-result`, the exec result of `git --version`,
+   names `floor` or a newer git. False for an older git and for output it
+   cannot parse."
+  [version-result floor]
+  (boolean (some-> (version version-result) (compare floor) neg? not)))

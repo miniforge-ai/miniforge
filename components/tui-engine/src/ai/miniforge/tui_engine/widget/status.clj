@@ -63,7 +63,7 @@
         buffer (buf/buf-put-char buffer 0 0 {:char ch :fg fg :bg :default :bold? false})]
     (if (> cols 2)
       (buf/buf-put-string buffer 2 0 (subs label 0 (min (count label) (- cols 2)))
-                             {:fg :default :bg :default :bold? false})
+                          {:fg :default :bg :default :bold? false})
       buffer)))
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -116,7 +116,7 @@
    - :empty-fg  - Color for empty portion (default :default)
    - :show-pct? - Show percentage text (default true)"
   [[cols _rows] & [{:keys [percent fill-fg empty-fg show-pct?]
-                     :or {percent 0 fill-fg :cyan empty-fg :default show-pct? true}}]]
+                    :or {percent 0 fill-fg :cyan empty-fg :default show-pct? true}}]]
   (let [pct (max 0 (min 100 percent))
         label (when show-pct? (str " " pct "%"))
         bar-width (max 1 (- cols (if label (count label) 0)))

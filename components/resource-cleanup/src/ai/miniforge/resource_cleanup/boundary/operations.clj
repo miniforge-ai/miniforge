@@ -12,7 +12,7 @@
 
 (defn- ^{:stratum 0} capture [operation]
   (try+ (operation) nil
-    (catch Object _ (:throwable &throw-context))))
+        (catch Object _ (:throwable &throw-context))))
 
 (defn- ^{:stratum 0} preferred [primary cleanup]
   (or (critical/cause primary) (critical/cause cleanup) primary cleanup))
@@ -24,8 +24,8 @@
 (defn ^{:stratum 0} holding-interrupt [f]
   (let [interrupted? (Thread/interrupted)]
     (try+ (f)
-      (finally
-        (when interrupted? (.interrupt (Thread/currentThread)))))))
+          (finally
+            (when interrupted? (.interrupt (Thread/currentThread)))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

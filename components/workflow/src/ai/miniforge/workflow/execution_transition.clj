@@ -237,16 +237,16 @@
               envelope (when (:envelope/id minted) minted)
               receipt (exec-events/emit-phase-decision! ctx phase-result envelope)]
           (cond->
-            (if (and (:passed? gate-result)
-                     envelope
-                     (gate/decision-allowed? envelope))
-              (assoc phase-result :phase/decision-envelope envelope)
-              (assoc phase-result
-                     :phase/status :failed
-                     :phase/decision-envelope envelope
-                     :phase/gate-errors (if envelope
-                                          (vec (:envelope/reasons envelope))
-                                          (vec (:failed-gates gate-result)))
+           (if (and (:passed? gate-result)
+                    envelope
+                    (gate/decision-allowed? envelope))
+             (assoc phase-result :phase/decision-envelope envelope)
+             (assoc phase-result
+                    :phase/status :failed
+                    :phase/decision-envelope envelope
+                    :phase/gate-errors (if envelope
+                                         (vec (:envelope/reasons envelope))
+                                         (vec (:failed-gates gate-result)))
                      ;; The envelope's Reasons are schema-bound strings; the
                      ;; repair loop needs the gates' STRUCTURED errors (which
                      ;; gate, which token, which files). This rides the phase
@@ -254,10 +254,10 @@
                      ;; a redirect re-entry can still read.
                      ;; gate/passed? handles response-shaped results too;
                      ;; a bare (remove :passed?) would misfile them.
-                     :phase/gate-failures (->> (:results gate-result)
-                                               (remove gate/passed?)
-                                               (mapv #(-> (select-keys % [:gate :errors])
-                                                          (update :errors (fnil vec [])))))))
+                    :phase/gate-failures (->> (:results gate-result)
+                                              (remove gate/passed?)
+                                              (mapv #(-> (select-keys % [:gate :errors])
+                                                         (update :errors (fnil vec [])))))))
             ;; Warnings never change the decision, so the envelope cannot carry them.
             warnings (assoc :phase/gate-warnings warnings)
             ;; Projected before :leave runs, the same way as a denial, so leave

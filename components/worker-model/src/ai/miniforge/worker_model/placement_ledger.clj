@@ -51,7 +51,7 @@
 (defn- ^{:stratum 0} partition-identity [directory]
   (try
     (let [directory-attributes (Files/readAttributes (.toPath (io/file directory)) BasicFileAttributes
-                                                      (into-array LinkOption [LinkOption/NOFOLLOW_LINKS]))
+                                                     (into-array LinkOption [LinkOption/NOFOLLOW_LINKS]))
           id (when (.isDirectory ^BasicFileAttributes directory-attributes)
                (some-> (.fileKey ^BasicFileAttributes directory-attributes) str))
           marker (.toPath (io/file directory ".placement-generation"))

@@ -623,11 +623,11 @@
             VALUE_n can hold an Authorization header, not just its KEY_n"
     (is (= {"LANG" "C.UTF-8"}
            (set-env (oci-gate/build-launch-plan
-                  valid-digest
-                  {:env {"GIT_CONFIG_COUNT"   "1"
-                         "GIT_CONFIG_KEY_0"   "http.https://github.com/.extraheader"
-                         "GIT_CONFIG_VALUE_0" "Authorization: Basic eDp0b2s="
-                         "LANG"               "C.UTF-8"}}))))))
+                     valid-digest
+                     {:env {"GIT_CONFIG_COUNT"   "1"
+                            "GIT_CONFIG_KEY_0"   "http.https://github.com/.extraheader"
+                            "GIT_CONFIG_VALUE_0" "Authorization: Basic eDp0b2s="
+                            "LANG"               "C.UTF-8"}}))))))
 
 (deftest ^{:stratum 1} build-launch-plan-strips-proxy-and-git-c-credentials-test
   (testing "an :untrusted plan keeps proxy addresses without user:password@,
@@ -638,15 +638,15 @@
             "ALL_PROXY" "socks5://proxy:1080" "NO_PROXY" "localhost"
             "FTP_PROXY" "http://proxy:21" "https_proxy" "http://proxy:3128"}
            (set-env (oci-gate/build-launch-plan
-                  valid-digest
-                  {:env {"HTTPS_PROXY" "http://u:pw@proxy:3128"
-                         "http_proxy" "u:pw@proxy:8080"
-                         "ALL_PROXY" "socks5://proxy:1080"
-                         "NO_PROXY" "localhost"
-                         "FTP_PROXY" " http://u:pw@proxy:21"
-                         "https_proxy" "http://u:p@ss@proxy:3128"
-                         "all_proxy" "http://u:p/w@proxy:3128"
-                         "GIT_CONFIG_PARAMETERS" "'http.extraheader=Authorization: Basic eDp0b2s='"}}))))))
+                     valid-digest
+                     {:env {"HTTPS_PROXY" "http://u:pw@proxy:3128"
+                            "http_proxy" "u:pw@proxy:8080"
+                            "ALL_PROXY" "socks5://proxy:1080"
+                            "NO_PROXY" "localhost"
+                            "FTP_PROXY" " http://u:pw@proxy:21"
+                            "https_proxy" "http://u:p@ss@proxy:3128"
+                            "all_proxy" "http://u:p/w@proxy:3128"
+                            "GIT_CONFIG_PARAMETERS" "'http.extraheader=Authorization: Basic eDp0b2s='"}}))))))
 
 (deftest ^{:stratum 1} acquire-launches-from-checked-plan-test
   (testing "acquire-environment! creates the container from the gate-checked

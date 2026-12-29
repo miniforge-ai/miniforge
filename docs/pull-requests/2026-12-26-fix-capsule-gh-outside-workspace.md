@@ -24,7 +24,8 @@ this one uses it.
    `.` and `..` name no repository and give none.
 3. The config check before a credentialed command (`config-checked-exec`)
    reads the config of the workspace and of the directory the command
-   runs in. It lists the recorded workspace's config, then, when the
+   runs in. After #3444's git version read, which runs once, in the
+   recorded workspace, it lists the recorded workspace's config, then, when the
    command names a directory other than the workspace, that directory's,
    and refuses the command if
    either listing refuses. A directory passes as one in no repository
@@ -167,6 +168,32 @@ After the review of deed8dc548 (threads 5062976197 and 5062976220):
 3. clj-kondo over `components/dag-executor` and
    `projects/miniforge/test` finds no call to `recorded-remote` with
    the old arity.
+
+After merging #3444 at 717f2565b4 and then 618df0c242, which bring
+the git version read into `config-checked-exec`, step-named texts for a
+stopped version read or listing, #3387's path roots and key redaction,
+and main's cljfmt formatting:
+
+1. Three conflicts. In `config-checked-exec` the version read runs
+   once, in the recorded workspace, after `selector-env-failure` and
+   before the listings. `findings` keeps this PR's `writable` call and
+   #3444's redacting `named`. `oci_cli.clj` keeps this PR's recorded
+   remote and two-directory call. The two-directory test's stand-in
+   answers the version read, and each expected command list starts
+   with it.
+2. Eighteen namespaces, 380 tests, 1 failure, 0 errors. The failure
+   was `a-command-keeps-default-int-and-quit-test` in
+   `environment-deadline-integration-test`, whose INT case failed in the
+   three runs started as a detached shell job, which starts with SIGINT
+   ignored. That namespace then ran twice from a normal launch: 24 tests
+   and 72 assertions each time, 0 failures, 0 errors.
+   `oci-cli-capsule-config-test` ran 24 tests and `oci-cli-test` 85. The
+   config check's Podman test took 3770 ms and left no container.
+3. Six mutants, each caught and restored: the version read dropped (33
+   failures, then 48 after 618df0c242); the version read run in the
+   command's directory (4); the second listing dropped (12); the
+   redaction dropped (3); the version read passing the listing's step
+   (12); the version read's two keys swapped (6).
 
 ## Deployment Plan
 

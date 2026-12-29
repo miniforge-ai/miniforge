@@ -35,6 +35,6 @@
   (let [spec (pod-spec name)
         container (get-in spec ["containers" 0])]
     (assoc spec "initContainers" [(assoc container "name" "initialize")]
-                "ephemeralContainers" [(assoc container "name" "debug")])))
+           "ephemeralContainers" [(assoc container "name" "debug")])))
 
 (comment ::composed-native-pod-scenarios-without-duplicating-wire-shapes)

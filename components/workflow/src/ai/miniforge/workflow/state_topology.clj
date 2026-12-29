@@ -22,11 +22,11 @@
              :cancelled terminal}
       (empty? entries)
       (assoc :running {:on {:complete :completed
-                           :fail :failed
-                           :pause :paused
-                           :cancel :cancelled}}
+                            :fail :failed
+                            :pause :paused
+                            :cancel :cancelled}}
              :paused {:on {:resume :running
-                          :cancel :cancelled}}))))
+                           :cancel :cancelled}}))))
 
 (defn- ^{:stratum 0} phase-states [entries]
   (let [graph (targets/phase-graph entries)]
