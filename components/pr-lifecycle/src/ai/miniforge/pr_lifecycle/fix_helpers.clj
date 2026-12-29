@@ -112,9 +112,12 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} check
-  "Nil when the git config the git commands in the worktree at
-   `worktree-path` read, from `git-env`, names only helpers the allowlist
-   approves (`refusals`); else dag/err :fix-helper-refused
+  "dag/ok {:listing :context :exec-path} when the git config the git
+   commands in the worktree at `worktree-path` read, from `git-env`, names
+   only helpers the allowlist approves (`refusals`): the listing judged
+   (`parse-listing`), the path context it was judged in
+   (`fix-helper-paths/context`) and git's exec path, for the gate to build
+   the command from (`fix-gate`). Else dag/err :fix-helper-refused
    (`refused-error`), or :fix-helper-unreadable when git's exec path, the
    worktree's top level and git dirs, or the listing cannot be read. An
    interrupt throws InterruptedException, the thread's flag set (`git-out`).
@@ -138,8 +141,9 @@
       (dag/err :fix-helper-unreadable (messages/system-t :fix/helper-config-unreadable {:path worktree-path}))
       (let [ctx (helper-paths/context worktree-path roots git-env exec-path (:fix-helpers/max-links rules/rules))
             refused (refusals ctx rules/rules dag/command-config-keys listing)]
-        (when (seq refused)
-          (refused-error worktree-path exec-path refused))))))
+        (if (seq refused)
+          (refused-error worktree-path exec-path refused)
+          (dag/ok {:listing listing :context ctx :exec-path exec-path}))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
