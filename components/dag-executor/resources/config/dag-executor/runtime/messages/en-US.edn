@@ -39,6 +39,7 @@
   :oci/acquire-failed        "OCI runtime acquire failed"
   :oci/acquire-deadline      "[oci-cli] acquire-environment! deadline {ms}ms exceeded; cancelling runtime subprocess."
   :oci/late-release-failed   "The acquire of {environment-id} finished after its deadline, and its release failed."
+  :oci/late-acquire-left     "An acquire of attempt {attempt} failed after its deadline, and its model gateway's release failed."
   :oci/acquire-timeout       "OCI runtime acquire-environment! exceeded {ms}ms — likely a stuck daemon or image pull"
   :oci/command-interrupted   "Runtime command interrupted"
   :oci/command-timeout       "Runtime command exceeded {ms}ms deadline — process destroyed"
@@ -120,6 +121,9 @@
   :state/log-metrics-updated    "Run metrics updated"
 
   ;; Model gateway (N11-delta-2 §5.8). Names only, never a value.
+  :gateway/release-threw
+  "The model gateway's release threw before it returned a result."
+
   :gateway/backend-unnamed
   "The launch sets :model-gateway/backend to a value of type {type}, which names no backend. Set it to a backends.edn key, or leave the key out for a launch without a model gateway."
 
@@ -136,6 +140,8 @@
   "{variable} holds a character other than A-Z, a-z, 0-9, '.', '_', '~' or '-', so the {backend} model gateway cannot serve it."
   :gateway/credential-too-short
   "{variable} is shorter than {min} bytes, so the {backend} model gateway will not serve it. Set the full credential."
+  :gateway/drain-invalid
+  "The {backend} model gateway's declared :drain-ms is {drain-ms}; it must be a whole number from 1 to {max}. Nothing was created."
   :gateway/upstream-invalid
   "{variable} in miniforge's environment must be an https URL with a host, no user info, a port from 1 to 65535 if it gives one, and no query or fragment to be the {backend} model gateway's upstream."
   :gateway/image-env-unreadable
