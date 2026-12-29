@@ -19,8 +19,10 @@
   "How the implement phase reads a denial `git-change/checked` makes when
    a check's read did not finish: errors a completed read found still ask
    for a repair, and a denial of only the unfinished error and marked ones
-   is unfinished. The gate's reads are stubbed; nothing runs."
+   is unfinished. The gate's reads are stubbed; nothing runs, and the
+   checkout is its repository's top."
   (:require [ai.miniforge.gate.git-change :as git-change]
+            [ai.miniforge.gate.git-fixtures :refer [at-top]]
             [ai.miniforge.phase.interface.gate :as phase-gate]
             [ai.miniforge.subprocess.interface :as subprocess]
             [clojure.test :refer [deftest is testing]]))
@@ -29,7 +31,7 @@
 
 (deftest ^{:stratum 0} test-an-unfinished-check-asks-for-repair-only-of-what-it-found
   (let [denial (fn [errors]
-                 (with-redefs [subprocess/run-bounded (constantly {:outcome :timed-out :out "" :err ""})]
+                 (with-redefs [subprocess/run-bounded (at-top (constantly {:outcome :timed-out :out "" :err ""}))]
                    (git-change/checked (fn [_ ctx] (git-change/run ctx ["git" "slow"]) {:passed? false :errors errors})
                                        :lint-git-unfinished :lint/git-unfinished {} {:execution/worktree-path "/w"})))
         failures (fn [d] [{:gate :lint :errors (:errors d)}])]

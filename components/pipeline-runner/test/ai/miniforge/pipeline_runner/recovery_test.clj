@@ -20,6 +20,7 @@
    open, and accounts for every record of both."
   (:require
    [ai.miniforge.connector.interface :as conn]
+   [ai.miniforge.pipeline-runner.messages :as msg]
    [ai.miniforge.pipeline-runner.record-fixtures
     :refer [allow-partial checked-stages fragile-pack lenient-pack quality-pack result-after run sink stage
             unreachable-sink]]
@@ -137,6 +138,14 @@
     (reset! seen [records datasets])
     (conn/acknowledge-all record-ids)))
 
+(defrecord ^{:stratum 0} SilentSink []
+  conn/Connector
+  (connect [_ _config _auth] {:connection/handle :sink :connector/status :connected})
+  (close [_ _handle] {:connector/status :closed})
+
+  conn/SinkConnector
+  (publish [_ _handle _schema-name _records _opts] nil))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} ^:private left-open
@@ -156,6 +165,16 @@
           earlier  (run require-complete checked-stages read (sink (atom []) {"d" :unknown}))
           finished (:pipeline-run (result-after earlier require-complete checked-stages read (unreachable-sink)))]
       (is (= [:failed :delivery] ((juxt :status :error-kind) (peek (:pipeline-run/stage-runs finished))))))))
+
+(deftest ^{:stratum 1} test-an-overwrite-that-nothing-confirms-fails-the-run
+  (testing "the stage is given no records and its sink lists no receipts → it completes, and the run fails and names it"
+    (let [stages   [(stage "Ingest" :ingest {} []) (stage "Publish" :publish {:publish-mode :overwrite} ["Ingest"])]
+          earlier  (run require-complete stages [{:id "a"}] (sink (atom []) {}))
+          result   (result-after earlier require-complete stages [] (->SilentSink))
+          finished (:pipeline-run result)]
+      (is (= :completed (:status (peek (:pipeline-run/stage-runs finished)))))
+      (is (= {"a" {"Publish" :unknown}} (column :record/deliveries finished)))
+      (is (= (msg/t :run/deliveries-left-open {:stages "Publish"}) (:error result))))))
 
 (deftest ^{:stratum 1} test-deliveries-that-stand-count-as-the-stage's-own
   (let [read    [{:id "a"} {:id "c"} {:id "d"}]

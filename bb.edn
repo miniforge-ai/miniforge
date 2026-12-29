@@ -223,10 +223,18 @@
    :requires ([test-runner])
    :task (test-runner/poly-all)}
 
+  test:integration:plan
+  {:doc "Verify the CI suite matrix against every discovered project test before starting the runners"
+   :extra-paths ["development/test"]
+   :requires ([clojure.test :as t] [integration-shards-test])
+   :task (let [report (t/run-tests 'integration-shards-test)]
+           (when-not (and (pos? (:test report)) (t/successful? report))
+             (System/exit 1)))}
+
   test:integration
-  {:doc  "Run project-level integration tests"
+  {:doc  "Run project integration tests (optional CI shard: opsv, authority or remaining)"
    :requires ([test-runner])
-   :task (test-runner/integration)}
+   :task (apply test-runner/integration *command-line-args*)}
 
   test:kind
   {:doc  "Run the opt-in agent-environment tests against a local kind cluster (needs MINIFORGE_KIND_CONTEXT and MINIFORGE_KIND_KUBECONFIG)"

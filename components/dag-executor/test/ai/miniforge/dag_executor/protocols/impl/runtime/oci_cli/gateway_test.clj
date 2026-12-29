@@ -25,6 +25,7 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.launch :as launch]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process :as process]
    [ai.miniforge.dag-executor.result :as result]
+   [ai.miniforge.model-gateway.interface :as model-gateway]
    [clojure.edn :as edn]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]))
@@ -195,6 +196,22 @@
                                         (constantly nil))]
       (is (= :security-policy-violation (code r)) (str level))
       (is (str/includes? (get-in r [:error :message]) "cannot blank a credential") (str level)))))
+
+(deftest ^{:stratum 1} test-a-declared-drain-time-past-the-gateways-bound-is-refused
+  (let [resolve (fn [drain] (gateway/resolve-gateway :claude (assoc declaration :drain-ms drain)
+                                                     names {} {"ANTHROPIC_API_KEY" fake-value}))]
+    (testing "given a declared :drain-ms at the gateway's bound → resolved, the drain time kept"
+      (is (= model-gateway/max-drain-ms (get-in (resolve model-gateway/max-drain-ms) [:data :declaration :drain-ms]))))
+    (testing "given a declared :drain-ms one past the bound, or Long/MAX_VALUE → refused, naming the backend and the bound"
+      (doseq [drain [(inc model-gateway/max-drain-ms) Long/MAX_VALUE]]
+        (let [r (resolve drain)]
+          (is (= :egress/gateway-drain-invalid (code r)) (str drain))
+          (is (str/includes? (get-in r [:error :message]) "claude") (str drain))
+          (is (str/includes? (get-in r [:error :message]) "2147483647") (str drain))
+          (is (not (str/includes? (pr-str r) "FAKE-TEST-VALUE")) (str drain))))))
+  (testing "given the bound as the drain time → a stop grace in whole seconds that fits 32 bits"
+    (is (= 2147485 (gateway/stop-grace-s model-gateway/max-drain-ms)))
+    (is (<= (gateway/stop-grace-s model-gateway/max-drain-ms) Integer/MAX_VALUE))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
