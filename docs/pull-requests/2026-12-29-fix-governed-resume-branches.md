@@ -37,7 +37,8 @@ at all fails its dependent with a message to rerun the workflow from the start.
       checkpoints interface, so both read task ids one way.
    4. `workflow-resume/extract-completed-dag-tasks` and `extract-dag-pause-info` read the completed task ids of the
       `:dag/task-completed` events and of the last `:dag/paused` event by the same rule. A resume takes its completed
-      ids from them when the checkpoint holds none, and they then match the plan's ids.
+      ids from them when the checkpoint holds none, and they then match the plan's ids. A resume of a DAG with UUID
+      task ids now skips the tasks its events record as finished.
 2. Restoring:
    1. `workflow-resume/reconstruct-context` returns `:completed-dag-branches`: the event entries, under the paused
       result's. `mf resume` passes them to the run as `:pre-completed-dag-branches`.
