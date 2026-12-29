@@ -92,9 +92,8 @@
 (defn- ^{:stratum 0} read-first-line
   "[LINE MORE?]: LINE is what READER gives up to and with its first LF, or
    up to its end, and nil once more than MAX-CHARS come before either.
-   MORE? is true when READER gives anything after that LF. Past the LF it
-   reads on to READER's end, which comes only once every process holding
-   READER's source has closed it."
+   MORE? is true when READER gives anything after that LF: past the LF it
+   reads one more character, waiting for it or for READER's end."
   [^java.io.Reader reader max-chars]
   (let [sb (StringBuilder.)]
     (loop []
@@ -132,13 +131,14 @@
    `gh-token-argv`). Returns the token; nil when gh fails or gives none;
    :timeout when gh has not exited and printed it within `timeout-ms`; or
    :interrupted when the calling thread is interrupted, with its interrupt
-   flag set again. A reader thread takes gh's output up to its first LF,
-   at most `gh-token-max-chars`, then reads on to the output's end, all
-   under the same deadline, read only once gh exits 0, so a child that
-   keeps stdout open after gh exits cannot hold the read past it: that
-   is :timeout. gh prints the token and one LF; when the output holds
-   more, or a CR, LF or NUL is left in the token, nil is returned
-   (`output-token`). However it ends,
+   flag set again. The token is gh's first line: a reader thread takes
+   gh's output up to its first LF, at most `gh-token-max-chars`, then
+   looks for anything after it, read only once gh exits 0. Any further
+   output gh's own process writes before it exits refuses the token, as
+   does a CR, LF or NUL left in it (`output-token`): nil. Output a child
+   of gh writes after gh exits may not be read. The read is bounded by
+   the same deadline in every case: a child that keeps stdout open past
+   it gives :timeout. However it ends,
    gh and every process it started (a credential helper, or the real gh
    behind a wrapper) are killed."
   ([] (gh-cli-token gh-token-argv gh-token-timeout-ms))
