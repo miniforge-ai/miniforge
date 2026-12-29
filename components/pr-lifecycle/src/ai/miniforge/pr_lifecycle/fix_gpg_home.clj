@@ -38,10 +38,11 @@
   "The name of a configuration file a GnuPG program reads from the gpg
    home: common.conf, read by each of them, and the files of gpg, gpgsm,
    gpg-agent, dirmngr, scdaemon, keyboxd and tpm2daemon, each also in a
-   <name>-<version> form, which gpg reads before the plain name. Matched
-   in any case: on a case-insensitive file system gpg's open of gpg.conf
+   <name>-<version> form, which gpg reads before the plain name, and
+   options, which older gpg reads when there is no gpg.conf. Matched in
+   any case: on a case-insensitive file system gpg's open of gpg.conf
    reads a GPG.CONF."
-  #"(?i)(common|gpg|gpgsm|gpg-agent|dirmngr|scdaemon|keyboxd|tpm2daemon)\.conf(-.*)?")
+  #"(?i)(?:(common|gpg|gpgsm|gpg-agent|dirmngr|scdaemon|keyboxd|tpm2daemon)\.conf(-.*)?|options)")
 
 (defn ^{:stratum 0} home
   "The gpg home for environment `env`, as gpg finds it: GNUPGHOME when it

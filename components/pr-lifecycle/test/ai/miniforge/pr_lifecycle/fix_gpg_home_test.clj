@@ -53,7 +53,7 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} test-a-gpg-home-or-conf-file-the-worktree-can-change-is-refused
-  (testing "given a home in the worktree, existing or not, HOME in the worktree, a relative home, a home linked into the worktree, and each conf file of a home outside linked into the worktree or the git dir → refused, naming the path from the worktree and none of the file's content; given a home outside with plain conf files, a missing home outside, and a linked file that is no conf file → passes"
+  (testing "given a home in the worktree, existing or not, HOME in the worktree, a relative home, a home linked into the worktree, and each conf file of a home outside, the legacy options file included, linked into the worktree or the git dir → refused, naming the path from the worktree and none of the file's content; given a home outside with plain conf files, a missing home outside, and a linked file that is no conf file → passes"
     (with-dirs
       (fn [{:keys [at ctx]}]
         (let [why #(let [r (sut/check ctx (at "wt") %)]
@@ -65,7 +65,8 @@
                  (map why [{"GNUPGHOME" (at "wt/.gh")} {"GNUPGHOME" (at "wt/missing")} {"HOME" (at "wt")}
                            {"GNUPGHOME" "rel"} {"GNUPGHOME" (at "out/linked")}])))
           (doseq [n ["common.conf" "gpg.conf" "gpgsm.conf" "gpg-agent.conf" "dirmngr.conf" "scdaemon.conf"
-                     "keyboxd.conf" "tpm2daemon.conf" "gpg.conf-2.4" "common.conf-2" "GPG.CONF" "Common.Conf-2"]
+                     "keyboxd.conf" "tpm2daemon.conf" "gpg.conf-2.4" "common.conf-2" "GPG.CONF" "Common.Conf-2"
+                     "options" "OPTIONS"]
                   target ["wt/x" "gd"]]
             (fs/create-sym-link (at (str "out/h/" n)) (at target))
             (is (= (str "../out/h/" n) (why {"GNUPGHOME" (at "out/h")})) (pr-str [n target]))
