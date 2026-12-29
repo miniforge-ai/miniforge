@@ -21,7 +21,8 @@
    [ai.miniforge.phase.interface :as phase]
    [ai.miniforge.phase.loader :as loader])
   (:import
-   [java.util.concurrent TimeUnit]))
+   [java.util.concurrent TimeUnit]
+   [java.util.regex Pattern]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -30,6 +31,13 @@
 
 (def ^{:stratum 0} loader-test-config-resource
   "config/phase/test-support-namespaces.edn")
+
+(def ^{:stratum 0} optional-namespaces-config-resource
+  "Lists loader-support and a namespace whose source is on no classpath."
+  "config/phase/test-optional-namespaces.edn")
+
+(def ^{:stratum 0} absent-namespace
+  'ai.miniforge.phase.nonexistent-test-ns)
 
 (def ^{:stratum 0} wait-limit-ms
   "How long the concurrent test waits on a call before counting it as hung.
@@ -46,6 +54,12 @@
     (phase/ensure-phase-implementations-loaded!)
     (let [phases (phase/list-phases)]
       (is (contains? phases :loader-test-phase)))))
+
+(deftest ^{:stratum 0} present-namespace-load-error-throws-test
+  (testing "given a present namespace whose load fails → the error reaches the caller, every call"
+    (with-redefs [loader/require-ns! (fn [_] (throw (ex-info "load failed" {})))]
+      (is (thrown? clojure.lang.ExceptionInfo (phase/ensure-phase-implementations-loaded!)))
+      (is (thrown? clojure.lang.ExceptionInfo (phase/ensure-phase-implementations-loaded!))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -82,9 +96,20 @@
             (while (and (not (parked? second-call)) (< (System/nanoTime) deadline))
               (Thread/yield)))
           (deliver finish true)
-          (is (= [namespaces namespaces]
+          (is (= [{:loaded namespaces :skipped []}
+                  {:loaded namespaces :skipped []}]
                  [(deref first-call wait-limit-ms nil) (deref second-result wait-limit-ms nil)]))
           (is (= 1 @loads)))))))
+
+(deftest ^{:stratum 1} absent-namespace-is-skipped-test
+  (binding [loader/phase-loader-config-resource optional-namespaces-config-resource]
+    (testing "given a configured namespace not on the classpath → it is skipped, the rest load"
+      (is (= {:loaded [loader-support-namespace] :skipped [absent-namespace]}
+             (phase/ensure-phase-implementations-loaded!)))
+      (is (contains? (phase/list-phases) :loader-test-phase)))
+    (testing "given a skipped namespace → the unknown-phase error names it"
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo (re-pattern (Pattern/quote (str absent-namespace)))
+                            (phase/get-phase-interceptor {:phase :phase-no-namespace-registers}))))))
 
 (use-fixtures :each
   (fn [f]

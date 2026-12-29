@@ -104,6 +104,12 @@
   "`env` (a map) without `repository-env-vars`. Args: [env]."
   git-env/without-repository-env)
 
+(def ^{:stratum 0} trace-env-var?
+  "True for git's tracing variables (GIT_TRACE, GIT_TRACE_*, GIT_TRACE2*,
+   GIT_CURL_VERBOSE), which can write a credential to a log. Args:
+   [var-name]."
+  shell/trace-env-var?)
+
 (def ^{:stratum 0} local-git-env
   "This process's environment without `repository-env-vars`, for a git
    child process. Args: []."

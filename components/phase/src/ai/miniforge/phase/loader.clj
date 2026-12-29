@@ -18,7 +18,8 @@
 (ns ai.miniforge.phase.loader
   "Generic resource-driven loader for phase implementation namespaces."
   (:require
-   [clojure.edn :as edn]))
+   [clojure.edn :as edn]
+   [clojure.java.io :as io]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -42,7 +43,20 @@
   (let [config (-> resource slurp edn/read-string)]
     (get config :phase/namespaces [])))
 
+(def ^:private ^{:stratum 0} namespace-file-suffixes
+  "The files `require` loads a namespace from, by suffix on its resource path."
+  [".clj" ".cljc" "__init.class"])
+
+(defn ^{:stratum 0} require-ns!
+  [ns-sym]
+  (require ns-sym))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} ns-on-classpath?
+  [ns-sym]
+  (let [path (.replace (namespace-munge ns-sym) "." "/")]
+    (boolean (some #(io/resource (str path %)) namespace-file-suffixes))))
 
 (defn ^{:stratum 1} configured-phase-namespaces
   "Phase implementation namespaces declared by all matching classpath
@@ -61,26 +75,42 @@
   []
   (reset! loaded-phase-namespaces nil))
 
+(defn ^{:stratum 1} skipped-phase-namespaces
+  "Configured phase namespaces the last load skipped because they are not on
+   the classpath. Nil before the first load."
+  []
+  (:skipped @loaded-phase-namespaces))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} ensure-phase-implementations-loaded!
-  "Require all configured phase implementation namespaces, once per process.
+  "Require the configured phase implementation namespaces that are on the
+   classpath, once per process.
 
    This is an intentional runtime loader boundary: phase implementations are
    selected by classpath EDN resources so products can compose different phase
    sets without hard-coding every implementation namespace here.
 
+   A namespace with no source or compiled class on the classpath is skipped,
+   not required. A present namespace that fails to load throws, and the next
+   call tries the load again.
+
    The first caller loads and any other waits for it. A plan file's tasks
    start in parallel with nothing loaded yet, and on the JVM two threads
-   requiring the same namespace at once see it half loaded."
+   requiring the same namespace at once see it half loaded.
+
+   Returns {:loaded [ns ...] :skipped [ns ...]}."
   []
   (or @loaded-phase-namespaces
       (locking loaded-phase-namespaces
         (or @loaded-phase-namespaces
-            (let [phase-namespaces (configured-phase-namespaces)]
-              (doseq [phase-ns phase-namespaces]
-                (require phase-ns))
-              (reset! loaded-phase-namespaces phase-namespaces))))))
+            (let [all-namespaces (configured-phase-namespaces)
+                  grouped        (group-by ns-on-classpath? all-namespaces)
+                  present        (vec (get grouped true []))
+                  skipped        (vec (get grouped false []))]
+              (doseq [ns-sym present]
+                (require-ns! ns-sym))
+              (reset! loaded-phase-namespaces {:loaded present :skipped skipped}))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

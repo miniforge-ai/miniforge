@@ -20,15 +20,15 @@
    `HelperRules` throws, and each pinned key is pinned on the fix loop's
    git commands."
   (:require
+   [ai.miniforge.pr-lifecycle.fix-git-pins :as pins]
    [ai.miniforge.pr-lifecycle.fix-helper-rules :as sut]
-   [ai.miniforge.pr-lifecycle.policy-eval.git-dir :as git-dir]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (deftest ^{:stratum 0} test-the-allowlist-file-is-checked-against-its-schema
-  (testing "given the shipped file → it loads; given no link limit → the default; given no entry, another key, a program with a / or a space, another prefix, an arg with a space, a relative path, a pinned key without its pin, a pin on another reason, another reason or a regex that does not compile → each throws"
+  (testing "given the shipped file → it loads; given no link limit → the default; given no entry, another key, a program with a / or a space, another prefix, an arg with a space, a relative path, a pinned key without its pin, a pin of two kinds or of another kind, a pin on another reason, another reason or a regex that does not compile → each throws"
     (let [ok (dissoc sut/rules :fix-helpers/max-links)
           entry (first (:fix-helpers/entries ok))
           with-entry #(assoc ok :fix-helpers/entries [(merge entry %)])
@@ -39,19 +39,28 @@
                    (with-entry {:program "bin/gh"}) (with-entry {:program "g h"}) (with-entry {:prefix "?"})
                    (with-entry {:args ["a b"]}) (with-entry {:paths ["bin/gh"]})
                    (with-exempt {:key "core\\.pager" :reason :pinned})
-                   (with-exempt {:key "alias\\..*" :reason :never-read :pin "alias.x"})
+                   (with-exempt {:key "core\\.pager" :reason :pinned :by {:arg "--no-pager" :env "GIT_PAGER"}})
+                   (with-exempt {:key "core\\.hookspath" :reason :pinned :by {:config "core.hooksPath" :env "GIT_X"}})
+                   (with-exempt {:key "core\\.pager" :reason :pinned :by {:other "x"}})
+                   (with-exempt {:key "alias\\..*" :reason :never-read :by {:config "alias.x"}})
                    (with-exempt {:key "core\\.pager" :reason :other})
                    (with-entry {:keys ["credential\\.(helper"]})]]
         (is (thrown? Exception (sut/checked-rules bad)) (pr-str bad))))))
 
 (deftest ^{:stratum 0} test-each-pinned-key-is-set-by-the-fix-loop-git-options
-  (testing "given each pinned key of the shipped file → its regex matches its pin, and the fix loop's git options set that pin with -c"
-    (let [pins (set (for [[c kv] (partition 2 1 git-dir/hooks-disabled-args)
-                          :when (= "-c" c)]
-                      (str/lower-case (first (str/split kv #"=" 2)))))]
-      (doseq [{:keys [key pin]} (filter #(= :pinned (:reason %)) (:fix-helpers/exempt sut/rules))]
-        (is (re-matches (re-pattern key) (str/lower-case pin)) pin)
-        (is (contains? pins (str/lower-case pin)) pin)))))
+  (testing "given each pinned key of the shipped file → a -c pin names a key its regex matches and the pinned options set it with -c, an option pin is among the pinned options, and a variable pin is set for each transport and for none"
+    (let [pinned (filter #(= :pinned (:reason %)) (:fix-helpers/exempt sut/rules))
+          set-keys (set (for [[c kv] (partition 2 1 pins/pinned-args)
+                              :when (= "-c" c)]
+                          (str/lower-case (first (str/split kv #"=" 2)))))
+          envs (map #(pins/pinned-env % "/usr/bin/ssh") ["https" "ssh" "file" nil])]
+      (is (= #{:config :env :arg} (set (mapcat (comp keys :by) pinned))))
+      (doseq [{:keys [key] {:keys [config env arg]} :by} pinned]
+        (cond
+          config (do (is (re-matches (re-pattern key) (str/lower-case config)) config)
+                     (is (contains? set-keys (str/lower-case config)) config))
+          env    (is (every? #(contains? % env) envs) env)
+          :else  (is (some #{arg} pins/pinned-args) arg))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

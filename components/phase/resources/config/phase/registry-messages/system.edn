@@ -1,0 +1,7 @@
+;; Title: Miniforge.ai
+;; Author: Christopher Lester (christopher@miniforge.ai)
+;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+
+{:phase/registry-messages
+ {:anomaly/unknown-phase            "Unknown phase type: {phase}. Available: {available}"
+  :anomaly/unknown-phase-skipped-ns ". Skipped, not on the classpath: {skipped}"}}
