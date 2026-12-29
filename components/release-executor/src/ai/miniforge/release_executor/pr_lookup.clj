@@ -24,7 +24,10 @@
             [ai.miniforge.release-executor.push-auth :as push-auth]
             [ai.miniforge.release-executor.result :as result]
             [clojure.string :as str])
-  (:import [java.time Instant]))
+  (:import [java.text ParsePosition]
+           [java.time Instant]
+           [java.time.format DateTimeFormatter]
+           [java.time.temporal ChronoField]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -127,20 +130,33 @@
   (when (result/succeeded? r)
     (not-empty (str/trim (get r :output "")))))
 
-(defn ^{:stratum 0} this-creation?
+(defn- ^{:stratum 0} parsed-instant
+  "The Instant `text`, an ISO-8601 UTC time as gh prints createdAt, names,
+   or nil when all of `text` does not read as one. It parses without
+   throwing (`DateTimeFormatter/parseUnresolved`), so no catch is needed."
+  [^String text]
+  (let [pos    (ParsePosition. 0)
+        parsed (.parseUnresolved DateTimeFormatter/ISO_INSTANT text pos)]
+    ;; nil for text that does not parse, such as a date with no such
+    ;; month; a parse that stops early leaves text after the time.
+    (when (and parsed (= (.getIndex pos) (count text)))
+      (Instant/ofEpochSecond (.getLong parsed ChronoField/INSTANT_SECONDS)
+                             (.getLong parsed ChronoField/NANO_OF_SECOND)))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} this-creation?
   "True when `pr`, from `parse-lookup`, can be the PR a creation into
    `intended` that was recorded at `recorded-at` (an Instant, this host's
    clock) opened: it is into `intended`, or GitHub's createdAt is at or
    after `recorded-at` less `margin-ms`. Two clocks are compared, so the
    margin covers their skew. A PR into another base with no createdAt, or
-   one gh prints unparsed, is not."
+   one that does not read as an ISO-8601 UTC time, is not."
   [pr intended ^Instant recorded-at margin-ms]
   (boolean
    (or (= intended (:pr-base pr))
-       (when-let [created (some-> (:pr-created-at pr) (#(try (Instant/parse %) (catch Exception _ nil))))]
+       (when-let [created (some-> (:pr-created-at pr) parsed-instant)]
          (and recorded-at (not (.isBefore ^Instant created (.minusMillis recorded-at (long margin-ms)))))))))
-
-;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} lookup-argv
   "gh command listing every PR, in any state, into `base` (main when nil,

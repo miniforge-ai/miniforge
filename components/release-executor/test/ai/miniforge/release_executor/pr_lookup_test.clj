@@ -101,6 +101,10 @@
       (is (counts? (pr "feat/parent" nil))))
     (testing "given a PR into another base created after the record, or within the margin before it → it counts"
       (is (counts? (pr "main" "2026-12-29T12:00:01Z")))
+      (is (counts? (pr "main" "2026-12-29T12:00:00.5Z")) "with a fraction of a second")
+      (is (pr-lookup/this-creation? (pr "main" "2026-12-29T11:55:00.7Z") "feat/parent"
+                                    (java.time.Instant/parse "2026-12-29T12:00:00.5Z") margin)
+          "the fraction counts at the margin's edge")
       (is (counts? (pr "main" "2026-12-29T11:56:00Z")))
       (is (counts? (pr "main" "2026-12-29T11:55:00Z")) "at the margin's edge"))
     (testing "given a PR into another base created before the margin, with no createdAt, an unparsed one, or no
@@ -108,6 +112,9 @@
       (is (not (counts? (pr "main" "2026-12-29T11:54:59Z"))))
       (is (not (counts? (pr "main" nil))))
       (is (not (counts? (pr "main" "yesterday"))))
+      (is (not (counts? (pr "main" ""))) "an empty createdAt")
+      (is (not (counts? (pr "main" "2026-13-40T12:00:01Z"))) "a date with no such month or day")
+      (is (not (counts? (pr "main" "2026-12-29T12:00:01Z and more"))) "text after the time")
       (is (false? (pr-lookup/this-creation? (pr "main" "2026-12-29T12:00:01Z") "feat/parent" nil margin))))))
 
 (deftest ^{:stratum 0} open-url-test

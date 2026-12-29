@@ -120,6 +120,35 @@
       (is (= ::crashed r1))
       (is (one-pr-and-success? {:resumed r2 :state @state})))))
 
+(deftest ^{:stratum 1} test-a-stored-pending-creation-is-settled-by-its-own-pr-only
+  (testing "given a creation the run died in after gh opened the PR, which GitHub then retargeted to another base →
+            the pending record read back from the store holds an Instant, the lookup into every base takes the PR as
+            the creation's, and the release fails as :pr-unconfirmed with no second PR"
+    (let [state  (atom (remote/initial-state))
+          origin (random-uuid)
+          _      (release! state origin (fn [_ _]) (crash-on "gh pr create"))
+          stored (fx/list-records (:effect-store-dir @state))
+          _      (swap! state update-in [:prs 0] assoc :base "feat/other")
+          again  (release! state origin (fn [_ _]) (fn [_ _]))]
+      (is (some #(instance? java.time.Instant (:effect/at %)) stored) "the store reads :effect/at back as an Instant")
+      (is (= :pr-unconfirmed (-> again :errors first :type)))
+      (is (= 1 (count (:prs @state))))))
+  (testing "given a creation the run died in before gh opened a PR, and only an older PR from the branch into another
+            base → the stored record's lookup does not take it: the creation stays pending, the release fails as
+            :pr-unresolved, and no PR is opened"
+    (let [state  (atom (remote/initial-state))
+          origin (random-uuid)
+          _      (release! state origin (crash-on "gh pr create") (fn [_ _]))
+          _      (swap! state update :prs conj
+                        {:number 1 :url "https://github.com/o/r/pull/1" :state "MERGED" :head (:head @state)
+                         :head-sha "sha-old" :base "feat/old" :created-at "2020-01-01T00:00:00Z"})
+          again  (release! state origin (fn [_ _]) (fn [_ _]))]
+      (is (= :pr-unresolved (-> again :errors first :type)))
+      (is (= 1 (count (:prs @state))))
+      (is (some #(#{:committing :unknown-outcome} (:effect/state %))
+                (fx/list-records (:effect-store-dir @state)))
+          "the creation stays pending"))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} crash-before-the-push-reaches-the-remote-test
