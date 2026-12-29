@@ -43,7 +43,7 @@ so a later change to how the argv is built cannot weaken the sidecar without the
    3. a missing `--cap-drop=ALL`, a `--read-only` that is absent or not enabled, a missing `no-new-privileges`,
       anything but one numeric non-root user across `--user` and `-u`, or a `--memory`, `--cpus` or
       `--pids-limit` that is not given exactly once with the registry's default;
-   4. any mount but the program directory read-only and the secret tmpfs with its options, or a
+   4. any mount but the program directory read-only and the secret tmpfs with its options, any `--mount`, or a
       `--read-only-tmpfs=false` that is missing, displaced or overridden;
    5. networks other than the topology's sidecar networks;
    6. a published port;
@@ -79,7 +79,8 @@ so a later change to how the argv is built cannot weaken the sidecar without the
    dropped one; `--pid=host`, a second user under either alias, `--read-only=false` added or in place of
    `--read-only`, `--read-only-tmpfs=true` or `--http-proxy true` added, and either registry flag moved into a
    label's value or the command each refuse, as does either registry flag split from its value; a dropped limit, or
-   a second `--memory`, `--cpus` or `--pids-limit`, refuses; root and an image by name refuse; a refusal names its
+   a second `--memory`, `--cpus` or `--pids-limit`, refuses; root, an image by name, and the program directory given
+   as `--mount` in place of `-v` refuse; a refusal names its
    rules and holds no part of the token or value; a host path outside the allowlist and a runtime without
    `:rootless` refuse through the capsule gate. These tests build the argv with Podman's registry flags only. Podman
    is the only runtime that advertises `:network-modes/isolated`, so it is the only one that can launch a gateway.
