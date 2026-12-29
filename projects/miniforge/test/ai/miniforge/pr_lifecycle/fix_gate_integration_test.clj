@@ -235,7 +235,7 @@
           (is (signs? unpinned [])))))))
 
 (deftest ^{:stratum 2
-           :doc "Runs only where gpg 2.4 or later is on PATH; elsewhere it asserts nothing. gpg runs with GNUPGHOME and HOME in the test's temp dir, and its config names a script that records its arguments and exits as keyboxd, gpg-agent and dirmngr, so gpg starts none of them and no process is left to stop."}
+           :doc "Runs only where gpg 2.4 or later is on PATH; elsewhere it asserts nothing. gpg runs with GNUPGHOME and HOME in the test's temp dir, and its config names a script that records its arguments and exits as keyboxd, gpg-agent and dirmngr, so gpg starts none of them and no process is left to stop. It takes about 9 s: gpg waits that long for the keyboxd socket the script never makes, which is how the row shows a config file in the home starting a program. The signed commit-tree runs under bounded-git's 60 s bound, and a run that reaches it fails the row."}
   test-a-signer-reads-the-gpg-home-the-gate-checks
   (testing "given gpg 2.4 or later, and a gpg home outside the worktree whose common.conf names a recording script as keyboxd → the :local gate passes and a signed commit-tree under its triple runs the script with that home as --homedir; given the same home in the worktree → the :local gate refuses, naming it from the worktree"
     (when-let [gpg (gpg-reading-common-conf)]
@@ -255,7 +255,8 @@
             (let [local (sut/gate worktree (assoc env "GNUPGHOME" (home! (at "gh"))) nil :local)
                   tree (str/trim (:out (run (:data local) worktree ["write-tree"])))]
               (is (dag/ok? local))
-              (run (:data local) worktree ["commit-tree" "-S" tree "-m" "signed"])
+              (is (not (:timed-out? (run (:data local) worktree ["commit-tree" "-S" tree "-m" "signed"])))
+                  "the signed commit-tree reached bounded-git's 60 s bound")
               (is (= ["--homedir" (at "gh")] (take 2 (str/split-lines (slurp (at "ran")))))))
             (home! inside)
             (is (= ".gh" (get-in (sut/gate worktree (assoc env "GNUPGHOME" inside) nil :local) [:error :data :path])))))))))
