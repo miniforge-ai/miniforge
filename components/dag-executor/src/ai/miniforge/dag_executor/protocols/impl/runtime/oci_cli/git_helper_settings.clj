@@ -20,6 +20,7 @@
    config/dag-executor/runtime/git-helper.edn over `default-settings`,
    checked against `Settings`, and the options of its /tmp."
   (:require
+   [ai.miniforge.dag-executor.protocols.impl.runtime.images :as images]
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
    [ai.miniforge.dag-executor.protocols.impl.runtime.registry :as registry]
    [ai.miniforge.dag-executor.result :as result]
@@ -49,9 +50,10 @@
    :prepare-timeout-ms 120000})
 
 (def ^{:stratum 0} Settings
-  "The helper's settings."
+  "The helper's settings. :image-key must name an images.edn entry marked
+   :sidecar?, so a task image is refused before any runtime call."
   [:map {:closed true}
-   [:image-key :keyword]
+   [:image-key (into [:enum] (sort (keep (fn [[k e]] (when (:sidecar? e) k)) (images/buildable-images))))]
    [:uid pos-int?]
    [:gid pos-int?]
    [:home [:re #"^/[A-Za-z0-9._/-]*$"]]

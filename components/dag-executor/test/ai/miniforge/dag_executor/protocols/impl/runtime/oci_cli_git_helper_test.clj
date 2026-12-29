@@ -96,7 +96,7 @@
 
 (deftest ^{:stratum 0} test-a-bad-setting-is-refused-naming-its-key
   (doseq [[packaged k] [[{:uid 0} ":uid"] [{:tmpfs-size "1t"} ":tmpfs-size"]
-                        [{:home "tmp"} ":home"] [{:extra 1} ":extra"]]]
+                        [{:home "tmp"} ":home"] [{:extra 1} ":extra"] [{:image-key :minimal} ":image-key"]]]
     (testing (str "given " (pr-str packaged) " → refused, naming " k)
       (let [r (helper-settings/settings packaged)]
         (is (= :git-helper/invalid-settings (get-in r [:error :code])))
@@ -385,6 +385,10 @@
       (is (= ["c1-git" ["git" "--version"]] (second (last calls)))))))
 
 (deftest ^{:stratum 2} test-a-failed-launch-removes-what-it-made
+  (testing "given a task image's key as the helper's image → refused before any runtime call"
+    (let [[r calls] (launch-with {:image-key :minimal} 0 "git version 2.56.1\n")]
+      (is (= :git-helper/invalid-settings (get-in r [:error :code])))
+      (is (empty? calls))))
   (testing "given the capsule's uid → refused before any runtime call"
     (let [[r calls] (launch-with {:uid (registry/default :podman :uid)} 0 "git version 2.56.1\n")]
       (is (= :git-helper/shared-uid (get-in r [:error :code])))
