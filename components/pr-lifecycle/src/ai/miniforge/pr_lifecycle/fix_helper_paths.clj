@@ -138,10 +138,12 @@
    process may execute, the file the shell runs. Returns :program/path,
    the file as found there, and :program/real-path, its real path. Nil
    when `n` holds a `/`, when PATH or the exec path is unsafe, when no
-   file is found or the two lookups pick different files, and when an
-   entry named `n` up to the one found, a link or a file either lookup
-   skips included (`path-candidates`), is `inside?`: the worktree or a git
-   dir could make it the file that runs."
+   file is found or the two lookups pick different files, and when any
+   entry named `n` on the exec path or PATH, a link or a file either
+   lookup skips included (`path-candidates`), is `inside?`: the worktree
+   or a git dir could make it the file that runs, and a shell that cannot
+   execute the file found, as when the interpreter its first line names
+   is missing, can go on to a later entry."
   [{:keys [path exec-path unsafe-path? unsafe-exec-path?] :as ctx} n]
   (when-not (or unsafe-path? unsafe-exec-path? (str/includes? n "/"))
     (let [entries (path-candidates (cons exec-path path) n)
@@ -149,7 +151,7 @@
           run (first (filter #(.canExecute ^File %) files))]
       (when (and run
                  (= run (first (filter owner-executable? files)))
-                 (not-any? #(inside? ctx (str %)) (concat (take-while #(not= run %) entries) [run])))
+                 (not-any? #(inside? ctx (str %)) entries))
         {:program/path (str run) :program/real-path (real-path run)}))))
 
 ;------------------------------------------------------------------------------ Rich Comment

@@ -139,7 +139,7 @@
         (finally (fs/delete-tree base))))))
 
 (deftest ^{:stratum 1} test-an-entry-the-worktree-could-change-refuses-the-name
-  (testing "given the file found, or an entry ahead of it that either lookup skips, leading into the worktree, also when the worktree is reached through a link; given lookups by the shell and git that pick different files → none; given such an entry after the file found → the file"
+  (testing "given the file found, or an entry ahead of it that either lookup skips, leading into the worktree, also when the worktree is reached through a link; given lookups by the shell and git that pick different files; given such an entry after the file found → none"
     (let [base (layout!)
           at #(str base "/" %)]
       (try
@@ -155,7 +155,7 @@
                        [(ctx base "repo" "ahead" "bin") "tool"]
                        [(ctx base "repo" "plain" "bin") "tool"]]]
           (is (nil? (sut/program-path c n)) (pr-str (:path c))))
-        (is (= (at "bin/tool") (:program/path (sut/program-path (ctx base "repo" "bin" "linked") "tool"))))
+        (is (nil? (sut/program-path (ctx base "repo" "bin" "linked") "tool")))
         (link! base "exec/tool" (at "repo/scripts/x"))
         (is (nil? (sut/program-path (ctx base "repo" "bin") "tool")))
         (with-redefs [sut/owner-executable? #(not (str/starts-with? (str %) (at "first")))]
