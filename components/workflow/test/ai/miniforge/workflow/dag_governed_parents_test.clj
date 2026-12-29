@@ -73,15 +73,17 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} configurable-dag-context
-  "The DAG context a configurable run with the flat options OPTS gives its
-   DAG: `run-configurable-workflow` passes OPTS to `create-context` and to
-   `execute-dag-for-plan`, which builds it."
-  [opts]
-  (let [seen (atom nil)]
-    (with-redefs [dag-orch/execute-plan-as-dag (fn [_ dag-context] (reset! seen dag-context) {:success? true})]
-      (configurable-dag/execute-dag-for-plan (context/create-context workflow {:task "Test"} opts)
-                                             {:plan/tasks []} opts {}))
-    @seen))
+  "The DAG context a configurable run with INPUT, {:task \"Test\"} unless
+   given, and the flat options OPTS gives its DAG: `run-configurable-workflow`
+   passes OPTS to `create-context` and to `execute-dag-for-plan`, which
+   builds it."
+  ([opts] (configurable-dag-context opts {:task "Test"}))
+  ([opts input]
+   (let [seen (atom nil)]
+     (with-redefs [dag-orch/execute-plan-as-dag (fn [_ dag-context] (reset! seen dag-context) {:success? true})]
+       (configurable-dag/execute-dag-for-plan (context/create-context workflow input opts)
+                                              {:plan/tasks []} opts {}))
+     @seen)))
 
 (def ^{:stratum 1} ^:private pushed
   "The registry entries of parents :a and :b, each at the commit it pushed."
@@ -170,6 +172,19 @@
                      (sut/task-sub-opts (with-registry dag-context pushed) task-c))]
           (is (= :governed (:execution-mode opts)) (name builder))
           (is (= 2 (count (:workspace/merge-parents opts))) (name builder)))))))
+
+(deftest ^{:stratum 2} test-a-repository-given-only-in-the-input-reaches-each-task
+  (testing "given a governed run whose repository URL is only in its input,
+            built by each run kind's real builder → its task's run gets
+            that URL"
+    (let [input    {:task "Test" :repo-url "https://example.invalid/repo.git"}
+          contexts {:execution-dag    (#'execution-dag/dag-context
+                                       (context/create-context workflow input governed-run-opts))
+                    :configurable-dag (configurable-dag-context governed-run-opts input)}]
+      (doseq [[builder dag-context] contexts]
+        (let [opts (with-redefs [dag-merge/merge-parent-branches! (fn [& _] (throw (ex-info "host merge ran" {})))]
+                     (sut/task-sub-opts (with-registry dag-context pushed) task-c))]
+          (is (= "https://example.invalid/repo.git" (:repo-url opts)) (name builder)))))))
 
 (deftest ^{:stratum 2} test-the-capsule-s-config-carries-the-parents
   (testing "given a governed task with two pushed parents → the config its
