@@ -28,6 +28,7 @@
    [ai.miniforge.release-executor.metadata :as metadata]
    [ai.miniforge.release-executor.pipeline :as pipeline]
    [ai.miniforge.release-executor.publication :as publication]
+   [ai.miniforge.release-executor.push-auth :as push-auth]
    [ai.miniforge.release-executor.shell :as shell]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -36,6 +37,11 @@
   "Return the stable release branch for [run-id task-id description].
    Root workflows use nil task-id. Retries resolve the same branch."
   metadata/release-branch-name)
+
+(def ^{:stratum 0} usable-token?
+  "True when a GitHub token is a string, not blank, with no NUL, CR or LF:
+   the rule the release executor applies where the token becomes GH_TOKEN."
+  push-auth/usable-token?)
 
 (def ^{:stratum 0} publish-committed-release
   "Publish a prepared commit without a post-push amend. The product owns document policy."
@@ -164,7 +170,9 @@
   "Nil when the repository's own config sets no hook key, else a failure
    that names the keys, or says why git could not list that config: the
    check `push-commit!` makes, for a caller that runs git before it.
-   Args: [worktree-path git-args]. Returns {:success? false :error string}."
+   Args: [worktree-path git-args], or [worktree-path git-args limit-ms] to
+   end the listing sooner. Returns {:success? false :error string}, with
+   the keys as :config/hook-keys when the config sets any."
   git/config-hooks-failure)
 
 (def ^{:stratum 0} remote-branch-sha!

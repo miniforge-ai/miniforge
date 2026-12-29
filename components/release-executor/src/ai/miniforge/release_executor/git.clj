@@ -89,20 +89,34 @@
 
 (defn- ^{:stratum 0} gh-shell-opts
   "shell/run-bounded option map for a remote git or gh call, injecting the
-   caller's `github-token` as GH_TOKEN so host-mode uses the same credential
-   the pipeline resolved — parity with sandbox's gh-exec-opts :env injection.
-   `worktree-path` may be nil (e.g. `gh auth status` needs no cwd). When no
-   token is supplied the call inherits the ambient environment. `extra-env`
-   (the push fallback's `push-auth/retry-plan` env) is merged in. A call
+   caller's `github-token` as GH_TOKEN (`push-auth/token-env`), so
+   host-mode uses the same credential the pipeline resolved — parity with
+   sandbox's gh-exec-opts :env injection. GH_REPO is cleared with or
+   without a token (`push-auth/cleared-repo-env`), so an ambient GH_REPO
+   cannot point gh at another repository. `worktree-path` may be nil
+   (e.g. `gh auth status` needs no cwd). With no token the call inherits
+   the rest of the ambient environment. `extra-env` (the push fallback's
+   `push-auth/retry-plan` env, or `push-auth/withheld-token-env`) is
+   merged in last. A call
    carrying a token runs with git's tracing variables removed
-   (`shell/trace-env-var?`), so a trace cannot log the credential."
+   (`shell/trace-env-var?`), so a trace cannot log the credential. An
+   :extra-env bound in `babashka.process/*defaults*` adds nothing
+   (:ignore-defaults-env?)."
   ([worktree-path github-token] (gh-shell-opts worktree-path github-token nil))
   ([worktree-path github-token extra-env]
-   (let [env (merge (when github-token {"GH_TOKEN" github-token}) extra-env)]
-     (cond-> {}
-       worktree-path (assoc :dir (str worktree-path))
-       (seq env)     (assoc :extra-env env)
-       github-token  (assoc :no-trace? true)))))
+   (cond-> {:extra-env (merge push-auth/cleared-repo-env (push-auth/token-env github-token) extra-env)
+            :ignore-defaults-env? true}
+     worktree-path (assoc :dir (str worktree-path))
+     github-token  (assoc :no-trace? true))))
+
+(defn- ^{:stratum 0} repo-env
+  "The env a gh command on REPOSITORY, `<host>/<owner>/<repo>`, adds to
+   gh-shell-opts': GH_REPO naming it and GH_HOST its host, so neither a
+   remote of the checkout nor an ambient setting picks another. nil for
+   nil REPOSITORY, which leaves gh to pick it from the checkout."
+  [repository]
+  (when repository
+    {"GH_REPO" repository "GH_HOST" (first (str/split repository #"/"))}))
 
 (defn- ^{:stratum 0} branch-refspec
   "Full refspec pushing local `branch` to the same-named branch on the
@@ -322,11 +336,6 @@
   [error]
   (boolean (some-> error str/lower-case (str/includes? "already exists"))))
 
-(defn- ^{:stratum 0} pr-create-argv
-  [title body base head]
-  (cond-> ["gh" "pr" "create" "--title" title "--body" (or body "") "--base" base]
-    head (into ["--head" head])))
-
 (defn- ^{:stratum 0} reuse-branch!
   "Check out `branch-name`, which `git checkout -b` could not create, when it
    already exists and holds HEAD: a retried or resumed release of the same
@@ -384,16 +393,46 @@
    that reads config, which a FIFO can hold with no end: a call past the
    deadline is killed and fails with :timed-out? and its anomaly. An
    interrupt kills it too and fails with :interrupted?, the thread's
-   interrupt flag set."
+   interrupt flag set. An :extra-env bound in `babashka.process/*defaults*`
+   adds nothing (:ignore-defaults-env?), as for the commands it checks."
   [worktree-path args timeout-ms]
   (try
-    (let [r   (shell/run-bounded args {:dir worktree-path :timeout-ms timeout-ms})
+    (let [r   (shell/run-bounded args {:dir worktree-path :timeout-ms timeout-ms :ignore-defaults-env? true})
           out (str/trim (get r :out ""))]
       (if (zero? (:exit r))
         (result/shell-success {:output out})
         (result/shell-failure (str/trim (get r :err "")) (merge {:output out} (shell/stop-data r)))))
     (catch Exception e
       (result/shell-failure (.getMessage e) {:output ""}))))
+
+(defn- ^{:stratum 0} origin-token-plan
+  "`push-auth/retry-plan` for origin's push target as its config reads
+   now, each read made with RUN, a fn of an argv returning an
+   `exec!`-shaped result (`bounded-exec!` under `config-list-timeout-ms`
+   at every call site). Each command that would carry GITHUB-TOKEN makes
+   this check right before it runs, so an origin a hook repointed after
+   `step-scope-github-token` gets no token. {:env <retry env>} when the
+   token may go, else {:skip <message key>}: a read that fails or is
+   stopped reads as no value, so the token does not go. After a read
+   stopped at its deadline or interrupted, the rest are not run: they
+   read the same config and would only wait out their deadlines too."
+  [run github-token]
+  (let [stopped? (volatile! false)
+        lines    (fn [args]
+                   (when-not @stopped?
+                     (let [r (run args)]
+                       (when (or (:timed-out? r) (:interrupted? r)) (vreset! stopped? true))
+                       (when (result/succeeded? r)
+                         (remove str/blank? (str/split-lines (:output r)))))))
+        pushurls (lines ["git" "config" "--get-all" "remote.origin.pushurl"])]
+    (push-auth/retry-plan
+     {:configured  (or (seq pushurls)
+                       (lines ["git" "config" "--get-all" "remote.origin.url"]))
+      :effective   (lines ["git" "remote" "get-url" "--push" "--all" "origin"])
+      :pushurl?    (boolean (seq pushurls))
+      :config      (lines ["git" "config" "--list"])
+      :env-config? (push-auth/inherited-env-config? (shell/parent-env))}
+     github-token)))
 
 (defn- ^{:stratum 0} open-pr-lookup
   "The gh command that finds the PR already open, `:pick`, which takes its
@@ -429,17 +468,21 @@
    auth); the 0-arity keeps the historical public-interface signature and
    inherits the ambient environment.
 
+   With `host`, the check is of that host alone (`--hostname`); without
+   one, of every host gh has a login for.
+
    Returns {:available? bool :authenticated? bool :user string :error string},
    plus :timed-out? or :interrupted?, and :anomaly, when `gh auth status`
    hit its deadline or was interrupted."
   ([] (check-gh-auth! nil))
-  ([github-token]
+  ([github-token] (check-gh-auth! github-token nil))
+  ([github-token host]
    (try
     ;; fs/which, not the `which` binary: Windows has none, so shelling out
     ;; to it reported gh missing on every Windows host.
      (if-not (fs/which "gh")
        (gh-unavailable "gh CLI not found. Install with: brew install gh")
-       (let [auth-r (shell/run-bounded ["gh" "auth" "status"]
+       (let [auth-r (shell/run-bounded (cond-> ["gh" "auth" "status"] host (into ["--hostname" host]))
                                        (gh-shell-opts nil github-token))]
          (if (zero? (:exit auth-r))
            (let [output (get auth-r :out "")
@@ -575,9 +618,10 @@
       (catch Exception _ nil))))
 
 (defn- ^{:stratum 1} raw-push!
-  "One `git <git-args> push <push-args>` (push-branch!: `-u origin
-   <branch-refspec>`) with GH_TOKEN and `auth-env` (nil, or the fallback's
-   `push-auth/retry-plan` env) injected. Returns a shell-result."
+  "One `git <git-args> push <push-args>` (push-branch!: `-u
+   --recurse-submodules=no origin <branch-refspec>`) with GH_TOKEN and
+   `auth-env` (nil, the fallback's `push-auth/retry-plan` env, or
+   `push-auth/withheld-token-env`) injected. Returns a shell-result."
   [worktree-path push-args github-token auth-env git-args]
   (try
     (let [r (shell/run-bounded (into ["git"] (concat git-args ["push"] push-args))
@@ -592,39 +636,34 @@
       (result/shell-failure (or (.getMessage e) (str e))))))
 
 (defn- ^{:stratum 1} with-https-token-fallback!
-  "Run `push!` (a 1-arg fn: extra env map or nil -> shell-result) with no
-   extra env. On failure with a token present, retry once over HTTPS with
-   the token in that push's environment only (`push-auth/retry-plan`), so
-   an SSH `origin` that GH_TOKEN alone can't authenticate still pushes.
-   The retry runs only when origin has one push URL, no rewrite rule
+  "Run `push!`, a fn of an extra env map (or nil) returning a
+   shell-result, which carries `github-token`. Right before the push,
+   origin's config is read and checked (`origin-token-plan`): the push
+   keeps the token only when origin has one push URL, no rewrite rule
    matches it, it is on github.com, and the environment carries no git
-   config of its own. Both pushes name origin, so the destination checked
-   is the one used. Otherwise (mirrors, insteadOf rewrites, other hosts)
-   the original failure comes back with the reason no credential was sent
-   appended to :error and the message key in :token-retry-skipped. origin
-   and .git/config are never modified.
+   config of its own, and otherwise runs with
+   `push-auth/withheld-token-env` as its env. On failure with a token
+   present, the check runs again and, when it passes, the push is
+   retried once over HTTPS with the token in that push's environment
+   only, so an SSH `origin` that GH_TOKEN alone can't authenticate still
+   pushes. Both pushes name origin, so the destination checked is the
+   one used. Otherwise (mirrors, insteadOf rewrites, other hosts) the
+   original failure comes back with the reason no credential was sent
+   appended to :error and the message key in :token-retry-skipped.
+   origin and .git/config are never modified. With no token, no check
+   runs and the push runs once with the ambient environment.
    Shared by push-branch!, push-commit! and force-push!."
   [worktree-path github-token push!]
-  (let [result (push! nil)]
+  (let [plan!  #(origin-token-plan (fn [args] (bounded-exec! worktree-path args config-list-timeout-ms))
+                                   github-token)
+        result (push! (when (and github-token (not (:env (plan!))))
+                        push-auth/withheld-token-env))]
     ;; A push stopped at its deadline or interrupted may have reached
     ;; origin: retrying it would hide that unknown outcome behind the retry's.
     (if (or (result/succeeded? result) (not github-token)
             (:timed-out? result) (:interrupted? result))
       result
-      (let [lines    (fn [args]
-                       (let [r (exec! worktree-path args)]
-                         (when (result/succeeded? r)
-                           (remove str/blank? (str/split-lines (:output r))))))
-            pushurls (lines ["git" "config" "--get-all" "remote.origin.pushurl"])
-            {:keys [env skip]}
-            (push-auth/retry-plan
-             {:configured  (or (seq pushurls)
-                               (lines ["git" "config" "--get-all" "remote.origin.url"]))
-              :effective   (lines ["git" "remote" "get-url" "--push" "--all" "origin"])
-              :pushurl?    (boolean (seq pushurls))
-              :config      (lines ["git" "config" "--list"])
-              :env-config? (push-auth/inherited-env-config? (shell/parent-env))}
-             github-token)]
+      (let [{:keys [env skip]} (plan!)]
         (if env
           (push! env)
           (assoc result
@@ -633,14 +672,15 @@
                  :token-retry-skipped skip))))))
 
 (defn- ^{:stratum 1} raw-force-push!
-  "One `git push --force-with-lease origin <branch-refspec>` with GH_TOKEN
-   and `auth-env` (nil, or the fallback's `push-auth/retry-plan` env)
+  "One `git push --force-with-lease --recurse-submodules=no origin
+   <branch-refspec>` with GH_TOKEN and `auth-env` (nil, the fallback's
+   `push-auth/retry-plan` env, or `push-auth/withheld-token-env`)
    injected. Names origin and the full refspec, as push-branch!'s
    raw-push! call does, so pushRemote/pushDefault and remote.origin.push
    cannot send it elsewhere. Returns a shell-result."
   [worktree-path branch-name github-token auth-env]
   (try
-    (let [r (shell/run-bounded ["git" "push" "--force-with-lease" "origin"
+    (let [r (shell/run-bounded ["git" "push" "--force-with-lease" push-auth/no-submodules-arg "origin"
                                 (branch-refspec branch-name)]
                                (gh-shell-opts worktree-path github-token auth-env))]
       (if (zero? (:exit r))
@@ -669,16 +709,32 @@
           (result/shell-failure (.getMessage e)))))))
 
 (defn- ^{:stratum 1} gh-edit-pr-body!
-  "Run `gh pr edit <n> --body <body>` on the host, injecting `github-token`
-   as GH_TOKEN. `body` is published as given; callers go through
-   edit-pr-body!, which redacts it first.
+  "Run `gh pr edit <n> --body <body>` on the host against `repository`
+   (`pr-lookup/pinned-argv`, `repo-env`), injecting `github-token` as GH_TOKEN.
+   `body` is published as given; callers go through edit-pr-body!, which
+   redacts it first.
    Returns {:success? bool :output string :error string}."
-  [worktree-path pr-number body github-token]
+  [worktree-path pr-number body github-token repository]
   (try
-    (let [r (shell/run-bounded ["gh" "pr" "edit" (str pr-number) "--body" (or body "")]
-                               (gh-shell-opts worktree-path github-token))]
+    (let [r (shell/run-bounded (pr-lookup/pinned-argv ["gh" "pr" "edit" (str pr-number) "--body" (or body "")] repository)
+                               (gh-shell-opts worktree-path github-token (repo-env repository)))]
       (if (zero? (:exit r))
         (result/shell-success {:output (get r :out "")})
+        (result/shell-failure (get r :err "") (shell/stop-data r))))
+    (catch Exception e
+      (result/shell-failure (.getMessage e)))))
+
+(defn ^{:stratum 1} pr-base!
+  "The base branch of the PR at `pr-url`, via `gh pr view` on the host
+   against `repository` (`pr-lookup/pinned-argv`, `repo-env`), with `github-token`
+   as GH_TOKEN: {:success? true :base name}, or a failure carrying gh's
+   error."
+  [worktree-path pr-url github-token repository]
+  (try
+    (let [r (shell/run-bounded (pr-lookup/pinned-argv (pr-lookup/base-argv pr-url) repository)
+                               (gh-shell-opts worktree-path github-token (repo-env repository)))]
+      (if (zero? (:exit r))
+        (result/shell-success {:base (str/trim (get r :out ""))})
         (result/shell-failure (get r :err "") (shell/stop-data r))))
     (catch Exception e
       (result/shell-failure (.getMessage e)))))
@@ -696,14 +752,17 @@
 
 (defn- ^{:stratum 1} reuse-existing-pr!
   "Resolve the PR already open (`open-pr-lookup` of `named`), so a release
-   retry reuses it instead of opening a duplicate.
+   retry reuses it instead of opening a duplicate. gh runs against
+   `named`'s :pr-repository (`pr-lookup/pinned-argv`, `repo-env`).
    Falls back to a failure carrying that lookup's error (not the original
    create error) when it does not find the PR — so retries are
    debuggable."
   [worktree-path named github-token]
   (try
     (let [{:keys [argv pick unresolved none]} (open-pr-lookup named)
-          r   (shell/run-bounded argv (gh-shell-opts worktree-path github-token))
+          repository (:pr-repository named)
+          r   (shell/run-bounded (pr-lookup/pinned-argv argv repository)
+                                 (gh-shell-opts worktree-path github-token (repo-env repository)))
           out (pick (get r :out ""))]
       (if-let [pr (and (zero? (:exit r)) (parse-pr-ref (str out)))]
         (result/shell-success pr)
@@ -717,8 +776,9 @@
 
 (defn ^{:stratum 1} config-hooks-failure
   "Nil when the repository's own config sets no hook key
-   (`repository-hook-keys`), else a shell-failure naming the keys. A
-   failure too when `git <git-args> config --list` fails, cannot start,
+   (`repository-hook-keys`), else a shell-failure naming the keys, which
+   it also holds as :config/hook-keys. A failure too when
+   `git <git-args> config --list` fails, cannot start,
    runs past `config-list-timeout-ms` (`shell/run-bounded` then kills it)
    or is interrupted, so a hook cannot be ruled out. An interrupt kills
    the listing's git (`shell/run-bounded`), which leaves the thread's
@@ -726,34 +786,51 @@
    push result those keys say the push may have reached origin, and this
    refusal comes before any push. A hook the config defines can run
    whatever core.hooksPath says, during a push as well
-   (reference-transaction, when the push updates the remote-tracking ref)."
-  [worktree-path git-args]
-  (let [argv (into ["git"] (concat git-args ["config" "--list" "--show-scope" "--name-only" "-z"]))]
-    (try
-      (let [listed (shell/run-bounded argv {:dir worktree-path :timeout-ms config-list-timeout-ms})
-            found  (repository-hook-keys (:out listed))]
-        (cond
-          (:timed-out? listed)
-          (result/shell-failure (msg/t :push/config-timed-out {:timeout-ms config-list-timeout-ms}))
+   (reference-transaction, when the push updates the remote-tracking ref).
+   The listing reads the config the push does: an :extra-env bound in
+   `babashka.process/*defaults*` adds nothing to either
+   (:ignore-defaults-env?). With LIMIT-MS the listing runs at most that
+   long, if it is less."
+  ([worktree-path git-args] (config-hooks-failure worktree-path git-args nil))
+  ([worktree-path git-args limit-ms]
+   (let [argv (into ["git"] (concat git-args ["config" "--list" "--show-scope" "--name-only" "-z"]))
+         timeout-ms (cond-> config-list-timeout-ms limit-ms (min (max 1 limit-ms)))]
+     (try
+       (let [listed (shell/run-bounded argv {:dir worktree-path :timeout-ms timeout-ms
+                                             :ignore-defaults-env? true})
+             found  (repository-hook-keys (:out listed))]
+         (cond
+           (:timed-out? listed)
+           (result/shell-failure (msg/t :push/config-timed-out {:timeout-ms timeout-ms}))
 
-          (:interrupted? listed)
-          (result/shell-failure (msg/t :push/config-interrupted))
+           (:interrupted? listed)
+           (result/shell-failure (msg/t :push/config-interrupted))
 
-          (not= 0 (:exit listed))
-          (result/shell-failure (msg/t :push/config-unreadable {:error (str/trim (str (:err listed)))}))
+           (not= 0 (:exit listed))
+           (result/shell-failure (msg/t :push/config-unreadable {:error (str/trim (str (:err listed)))}))
 
-          (seq found)
-          (result/shell-failure (msg/t :push/config-hooks {:keys (str/join ", " found)}))))
-      (catch Exception e
-        (result/shell-failure (msg/t :push/config-unreadable {:error (or (.getMessage e) (str e))}))))))
+           (seq found)
+           (result/shell-failure (msg/t :push/config-hooks {:keys (str/join ", " found)})
+                                 {:config/hook-keys found})))
+       (catch Exception e
+         (result/shell-failure (msg/t :push/config-unreadable {:error (or (.getMessage e) (str e))})))))))
 
 (defn- ^{:stratum 1} ls-remote-branch-sha!
   "The commit origin's `branch` points at, from `git <git-args> ls-remote`
-   on the host (`dag/ls-remote-sha`), or a failure."
+   on the host (`dag/ls-remote-sha`), or a failure. It carries
+   `github-token` only when origin passes the check made right before it
+   (`origin-token-plan`), and otherwise runs with
+   `push-auth/withheld-token-env`."
   [worktree-path branch github-token git-args]
   (try
-    (let [argv (into ["git"] (concat git-args ["ls-remote" "origin" (str "refs/heads/" branch)]))
-          r    (shell/run-bounded argv (gh-shell-opts worktree-path github-token))]
+    (let [carry? (and github-token
+                      (:env (origin-token-plan
+                             (fn [args] (bounded-exec! worktree-path args config-list-timeout-ms))
+                             github-token)))
+          argv   (into ["git"] (concat git-args ["ls-remote" "origin" (str "refs/heads/" branch)]))
+          r      (shell/run-bounded argv (gh-shell-opts worktree-path github-token
+                                                        (when (and github-token (not carry?))
+                                                          push-auth/withheld-token-env)))]
       (if (zero? (:exit r))
         (result/shell-success {:sha (dag/ls-remote-sha (get r :out "") branch)})
         (result/shell-failure (get r :err "") (shell/stop-data r))))
@@ -763,23 +840,24 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} find-pr!
-  "Look up the PR `branch` already has, in any state, via gh on the host
-   (see pr-lookup). Only a PR from the repository origin pushes to counts
+  "Look up the PR `branch` already has into `base`, in any state, via gh
+   on the host in `repository`, `<host>/<owner>/<repo>` (see pr-lookup, `pr-lookup/pinned-argv`,
+   `repo-env`). Only a PR from the repository origin pushes to counts
    (`look-up-head`): another fork's PR from a branch of the same name is
    not this release's. Returns {:success? true :pr pr-or-nil}, or a failure
    carrying gh's error. An interrupted or timed-out lookup of the head is
    the failure, and gh does not run."
-  [worktree-path branch github-token]
+  [worktree-path branch base github-token repository]
   (or
    (validate-safe-branch-name branch)
-   (let [{:keys [stopped repository]} (look-up-head worktree-path branch)]
+   (let [{:keys [stopped] head-repository :repository} (look-up-head worktree-path branch)]
      (or
       stopped
       (try
-        (let [r (shell/run-bounded (pr-lookup/lookup-argv branch)
-                                   (gh-shell-opts worktree-path github-token))]
+        (let [r (shell/run-bounded (pr-lookup/pinned-argv (pr-lookup/lookup-argv branch base) repository)
+                                   (gh-shell-opts worktree-path github-token (repo-env repository)))]
           (if (zero? (:exit r))
-            (result/shell-success {:pr (pr-lookup/parse-lookup repository (get r :out ""))})
+            (result/shell-success {:pr (pr-lookup/parse-lookup head-repository (get r :out ""))})
             (result/shell-failure (get r :err "") (shell/stop-data r))))
         (catch Exception e
           (result/shell-failure (.getMessage e))))))))
@@ -820,18 +898,20 @@
   "Update the body of an existing PR using gh CLI on the host. Secrets in
    `body` are replaced with the redaction marker (components/redaction)
    first: the body is LLM-written and the PR may be public. Injects
-   `github-token` as GH_TOKEN.
+   `github-token` as GH_TOKEN, and runs against `repository`.
    Returns {:success? bool :output string :error string}."
-  [worktree-path pr-number body github-token]
-  (gh-edit-pr-body! worktree-path pr-number (redaction/redact body) github-token))
+  [worktree-path pr-number body github-token repository]
+  (gh-edit-pr-body! worktree-path pr-number (redaction/redact body) github-token repository))
 
 (defn ^{:stratum 2} push-branch!
   "Push the current branch to origin. Injects `github-token` as GH_TOKEN for
-   gh's git credential helper. If the initial push fails and a token is
-   present, retries over HTTPS with the token passed in that push's
-   environment only (see `push-auth/retry-plan`) — so a token-only environment
-   whose `origin` is a github.com SSH remote can still push. Mirrors,
-   rewritten URLs and other hosts are not retried.
+   gh's git credential helper when origin passes the check made right
+   before the push (`with-https-token-fallback!`). If the push fails and
+   a token is present, retries over HTTPS with the token passed in that
+   push's environment only (see `push-auth/retry-plan`) — so a
+   token-only environment whose `origin` is a github.com SSH remote can
+   still push. Mirrors, rewritten URLs and other hosts get no token and
+   are not retried.
 
    The optional `github-token` drives GH_TOKEN injection and the HTTPS
    fallback; the 2-arity keeps the historical public-interface signature
@@ -844,7 +924,7 @@
     (validate-safe-branch-name branch-name)
     (with-https-token-fallback!
       worktree-path github-token
-      #(raw-push! worktree-path ["-u" "origin" (branch-refspec branch-name)]
+      #(raw-push! worktree-path ["-u" push-auth/no-submodules-arg "origin" (branch-refspec branch-name)]
                   github-token % nil)))))
 
 (defn ^{:stratum 2} push-commit!
@@ -894,7 +974,7 @@
      (with-https-token-fallback!
        worktree-path github-token
        #(raw-push! worktree-path ["--no-verify" "--no-signed" "--no-follow-tags"
-                                  "--recurse-submodules=no" (lease-arg branch-name expected)
+                                  push-auth/no-submodules-arg (lease-arg branch-name expected)
                                   "origin" (commit-refspec sha branch-name)]
                    github-token (merge % pinned-object-env (store-env store)) push-git-args)))))
 
@@ -935,12 +1015,16 @@
    credential path; the 2-arity keeps the historical public-interface
    signature and inherits the ambient environment.
 
+   With a :repository in `pr-opts`, `<host>/<owner>/<repo>`, gh opens and
+   looks up the PR there (`pr-lookup/pinned-argv`, `repo-env`); the release
+   pipeline passes origin's. With none, gh picks it from the checkout.
+
    Secrets in the title and body are replaced with the redaction marker
    (components/redaction) before gh runs.
 
    Returns {:success? bool :pr-number int :pr-url string :error string}"
   ([worktree-path pr-opts] (create-pr! worktree-path pr-opts nil))
-  ([worktree-path {:keys [title body base-branch head-branch]} github-token]
+  ([worktree-path {:keys [title body base-branch head-branch repository]} github-token]
    (let [base  (or base-branch "main")
          ;; Title and body are LLM-written and may quote a credential the
          ;; agent saw; a PR is public, so strip secrets before gh sees them.
@@ -949,13 +1033,13 @@
      (or
       (validate-safe-branch-name base)
       (some-> head-branch validate-safe-branch-name)
-      (let [{:keys [stopped branch head repository]} (look-up-head worktree-path head-branch)]
+      (let [{:keys [stopped branch head] head-repository :repository} (look-up-head worktree-path head-branch)]
         (or
          stopped
          (some-> branch validate-safe-branch-name)
          (try
-           (let [result (shell/run-bounded (pr-create-argv title body base head)
-                                           (gh-shell-opts worktree-path github-token))]
+           (let [result (shell/run-bounded (pr-lookup/pinned-argv (pr-lookup/create-argv title body base head) repository)
+                                           (gh-shell-opts worktree-path github-token (repo-env repository)))]
              (cond
                (zero? (:exit result))
                (if-let [pr (parse-pr-ref (get result :out ""))]
@@ -965,8 +1049,15 @@
                                        {:pr-url nil :pr-number nil}))
 
                (pr-already-exists? (get result :err ""))
+               ;; A pinned release, or a branch gh pr view would read as a PR
+               ;; number, is looked up by its branch, its head repository and
+               ;; its base, so a stacked release does not reuse a PR into
+               ;; another base.
                (reuse-existing-pr! worktree-path
-                                   {:head-branch head-branch :head head :repository repository :base base}
+                                   {:head-branch (or head-branch
+                                                     (when (or repository (re-matches #"\d+" (str branch))) branch))
+                                    :head head :repository head-repository :base base
+                                    :pr-repository repository}
                                    github-token)
 
                ;; Interrupted mid-create, the PR may exist: :interrupted?

@@ -70,6 +70,8 @@
 
 (defn ^{:stratum 1} merge-failure-anomaly
   "Classify a non-zero `git merge` exit code:
+   - If the merge did not run because of the config check, return
+     `config-refusal-anomaly`'s.
    - If the index has unmerged entries, the merge produced conflict
      markers — return the conflict-anomaly so the resolution loop
      can attempt to fix it.
@@ -82,10 +84,11 @@
    other versions/conditions can return non-zero without conflicts;
    the unmerged-index check is the reliable signal."
   [worktree-path task-id strategy parents input-key git-result]
-  (let [conflicts (enumerate-conflicts worktree-path)]
-    (if (seq conflicts)
-      (anomaly/conflict-anomaly task-id strategy parents conflicts input-key git-result)
-      (anomaly/merge-fatal-anomaly task-id strategy parents input-key git-result))))
+  (or (anomaly/config-refusal-anomaly task-id git-result)
+      (let [conflicts (enumerate-conflicts worktree-path)]
+        (if (seq conflicts)
+          (anomaly/conflict-anomaly task-id strategy parents conflicts input-key git-result)
+          (anomaly/merge-fatal-anomaly task-id strategy parents input-key git-result)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

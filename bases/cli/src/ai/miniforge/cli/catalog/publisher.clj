@@ -47,6 +47,7 @@
   (github/in-repository config
                         #(release/publish-committed-release prepared
                                                             {:worktree-path directory :create-pr? true :base-branch (:base_branch record)
+                                                             :target-repository (str state/github-host "/" (:target-repo config))
                                                              :provenance {:workflow (:id record) :origin (:id record)}})))
 
 ;------------------------------------------------------------------------------ Layer 1

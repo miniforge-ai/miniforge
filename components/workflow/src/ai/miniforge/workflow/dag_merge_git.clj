@@ -24,10 +24,12 @@
   (:require
    [ai.miniforge.clock.interface :as clock]
    [ai.miniforge.pr-lifecycle.interface :as pr-lifecycle]
+   [ai.miniforge.release-executor.interface :as release]
    [ai.miniforge.subprocess.interface :as subprocess]
    [ai.miniforge.workflow.messages :as messages]
    [ai.miniforge.workflow.runner-defaults :as runner-defaults]
-   [clojure.java.shell :as shell]))
+   [clojure.java.shell :as shell]
+   [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -49,6 +51,30 @@
    tree's output."
   3)
 
+(def ^{:stratum 0} maintenance-off-args
+  "Global git options that keep a merge step from starting auto
+   maintenance on the host repository: in git 2.29 and later a commit or
+   merge ends by starting `git maintenance run --auto` unless
+   maintenance.auto is false, and older git starts `git gc --auto`, which
+   gc.auto=0 stops."
+  ["-c" "maintenance.auto=false" "-c" "gc.auto=0"])
+
+(def ^{:stratum 0} hook-free-steps
+  "The git steps the merge runs without the config check, as `step-of`
+   gives them. Each writes neither a ref nor the index, so it runs none of
+   the hooks the config can define (hook.<name>.command, git 2.54 and
+   later), which core.hooksPath does not turn off: `rev-parse`,
+   `merge-base` and `cat-file` read objects and refs, `ls-files` reads the
+   index, and `worktree prune` and `worktree remove` delete a worktree's
+   files. The last two also let a refused merge remove its temp worktree.
+   `worktree remove` stays hook-free only because the merge passes
+   `--force`: without it git first runs a status in the worktree to check
+   it is clean, and that status writes the index and runs
+   post-index-change. Every other step is checked, so a step added later is
+   checked until it is put here."
+  #{["rev-parse"] ["merge-base"] ["cat-file"] ["ls-files"]
+    ["worktree" "prune"] ["worktree" "remove"]})
+
 (defn ^{:stratum 0} cleanup-deadline-ms
   "The deadline a merge's cleanup git steps run by, for a merge under
    DEADLINE-MS: that deadline, or GRACE-MS from now when that is later,
@@ -66,11 +92,45 @@
       (get context :execution/worktree-path)
       (System/getProperty "user.dir")))
 
+(defn ^{:stratum 0} deadline-passed
+  "The result of a step not started because DEADLINE-MS has passed: exit
+   -1 and `:dag.merge/git-deadline-passed`. Nil without a deadline or
+   before it."
+  [deadline-ms]
+  (when (and deadline-ms (<= deadline-ms (clock/now-ms)))
+    {:exit -1 :out "" :err (messages/t :dag.merge/git-deadline-passed)}))
+
+(defn ^{:stratum 0} step-of
+  "The git step ARGS run: the subcommand, and for `worktree` the one after
+   it."
+  [args]
+  (vec (take (if (= "worktree" (first args)) 2 1) args)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} config-refusal
+  "Nil when ARGS, a merge step's git arguments, run a step in
+   `hook-free-steps`, or when the config git reads in CWD sets no hook key
+   (`release/config-hooks-failure`, the check `push-commit!` makes).
+   Otherwise the step's result without running it: exit -1, the check's
+   message as :err, and :config-refusal with the step and the hook keys
+   the config sets, each once, none when git could not list that config.
+   Under `*deadline-ms*` the check runs at most until the deadline, and a
+   check that fails once it has passed gives `deadline-passed`."
+  [cwd args]
+  (when-let [step (let [step (step-of args)] (when-not (hook-free-steps step) step))]
+    (when-let [failure (release/config-hooks-failure (str cwd) pr-lifecycle/hooks-disabled-git-args
+                                                     (some-> *deadline-ms* (- (clock/now-ms))))]
+      (or (deadline-passed *deadline-ms*)
+          {:exit           -1
+           :out            ""
+           :err            (:error failure)
+           :config-refusal {:step (str/join " " step) :hook-keys (vec (distinct (get failure :config/hook-keys)))}}))))
+
 (defn- ^{:stratum 1} run-git-by
-  "Git in `cwd` with `args`, stopped by DEADLINE-MS. Not started once it
-   has passed. Each of the stop's waits (`stop-waits`) gets the grace
+  "Git in `cwd` with `args` and the environment ENV, stopped by
+   DEADLINE-MS. Not started once it has passed. Each of the stop's waits
+   (`stop-waits`) gets the grace
    `runner-defaults/merge-git-stop-grace-ms`, at most a quarter of the
    time left, and all of them come out of the time left. So git gets
    SIGTERM before the deadline and time to remove its lock files, then
@@ -78,14 +138,15 @@
    by the deadline. At least a quarter of the time left goes to git, so
    its timeout is never below 1 ms. Returns `{:exit :out :err}`, exit -1
    when git did not exit on its own."
-  [deadline-ms cwd args]
+  [deadline-ms cwd args env]
   (let [left (- deadline-ms (clock/now-ms))]
     (if (<= left 0)
       {:exit -1 :out "" :err (messages/t :dag.merge/git-deadline-passed)}
       (let [grace (min (runner-defaults/merge-git-stop-grace-ms) (quot left (inc stop-waits)))
             {:keys [outcome exit out err]} (subprocess/run-bounded (into ["git" "-C" cwd] args)
                                                                    {:timeout-ms (- left (* stop-waits grace))
-                                                                    :grace-ms   grace})]
+                                                                    :grace-ms   grace
+                                                                    :env        env})]
         (case outcome
           :exited    {:exit exit :out out :err err}
           :timed-out {:exit -1 :out (or out "") :err (messages/t :dag.merge/git-deadline-passed)}
@@ -97,16 +158,25 @@
   "Invoke git in `cwd` with `args`, the hooks directory's hooks off
    (`pr-lifecycle/hooks-disabled-git-args`): a merge checks out what
    agents wrote, and when core.hooksPath is a path in the checkout, a hook
-   they wrote would run here. Returns `{:exit :out :err}` matching
-   `clojure.java.shell/sh`. Defensive against shell exceptions so callers
-   can branch on `:exit` rather than wrapping in try/catch. With
-   `*deadline-ms*` bound, git is stopped at that deadline, and ARGS are
-   git's arguments only: no `clojure.java.shell/sh` option such as `:in`."
+   they wrote would run here. Only a step in `hook-free-steps` runs while
+   the config sets a hook key or cannot be listed (`config-refusal`), and
+   no step starts auto maintenance (`maintenance-off-args`). Git starts
+   with `release/local-git-env`, the environment the check's git starts
+   from, without the variables that bind git to a repository. Returns
+   `{:exit :out :err}` matching `clojure.java.shell/sh`. Defensive against
+   shell exceptions so callers can branch on `:exit` rather than wrapping
+   in try/catch. With `*deadline-ms*` bound, git is stopped at that
+   deadline, and once it has passed neither the check nor git starts
+   (`deadline-passed`). ARGS are then git's arguments only: no
+   `clojure.java.shell/sh` option such as `:in`."
   [cwd & args]
-  (let [args (concat pr-lifecycle/hooks-disabled-git-args args)]
-    (try
-      (if-let [deadline-ms *deadline-ms*]
-        (run-git-by deadline-ms cwd args)
-        (apply shell/sh "git" "-C" cwd args))
-      (catch Exception e
-        {:exit -1 :out "" :err (or (ex-message e) (.getName (class e)))}))))
+  (or (deadline-passed *deadline-ms*)
+      (config-refusal cwd args)
+      (let [args (concat pr-lifecycle/hooks-disabled-git-args maintenance-off-args args)]
+        (try
+          (let [env (release/local-git-env)]
+            (if-let [deadline-ms *deadline-ms*]
+              (run-git-by deadline-ms cwd args env)
+              (apply shell/sh "git" "-C" cwd (concat args [:env env]))))
+          (catch Exception e
+            {:exit -1 :out "" :err (or (ex-message e) (.getName (class e)))})))))
