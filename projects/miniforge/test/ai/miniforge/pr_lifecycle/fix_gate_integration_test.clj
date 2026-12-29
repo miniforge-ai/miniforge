@@ -18,9 +18,9 @@
 (ns ai.miniforge.pr-lifecycle.fix-gate-integration-test
   "The gate against real git: the fix loop's git commands run under its
    triple, a program the config plants does not run, a config that would
-   move a command elsewhere is refused, and a partial clone's missing
-   object is not fetched. Project tests: each builds real repositories,
-   which takes longer than a brick test may."
+   move a command elsewhere is refused, a partial clone's missing object
+   is not fetched, and a signer runs for no fetch or push. Project tests: each
+   builds real repositories, which takes longer than a brick test may."
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.git-repo-fixtures :refer [branch git! marker-script! pushed-repo! repo!]]
@@ -184,6 +184,43 @@
           (is (not (has?)))
           (bounded-git/run partial env ["cat-file" "-e" blob])
           (is (has?)))))))
+
+(deftest ^{:stratum 2} test-a-signer-the-config-names-runs-for-no-fetch-and-is-judged-for-a-local-command
+  (testing "given gpg.program and gpg.ssh.program set to a marker script, with gpg.format ssh, in the global config → the :fetch and :push gates pass, an ls-remote and a fetch under the :fetch triple leave no marker, and the :local gate refuses both keys"
+    (with-repo "fix-gate-signer-"
+      (fn [{:keys [base worktree remote env]}]
+        (let [at #(str (fs/path base %))]
+          (marker-script! (at "sign.sh") (at "ran"))
+          (doseq [[k v] [["gpg.program" (at "sign.sh")] ["gpg.ssh.program" (at "sign.sh")] ["gpg.format" "ssh"]]]
+            (git! base "config" "--file" (get env "GIT_CONFIG_GLOBAL") k v))
+          (let [fetch (sut/gate worktree env remote :fetch)]
+            (is (dag/ok? fetch))
+            (is (dag/ok? (sut/gate worktree env remote :push)))
+            (is (= 0 (:exit (run (:data fetch) worktree ["ls-remote" remote]))))
+            (is (= 0 (:exit (run (:data fetch) worktree ["fetch" "-q" remote branch]))))
+            (is (not (fs/exists? (at "ran"))))
+            (is (= #{["gpg.program" "global"] ["gpg.ssh.program" "global"]}
+                   (set (map (juxt :key :scope) (get-in (sut/gate worktree env nil :local) [:error :data :refused])))))))))))
+
+(deftest ^{:stratum 2} test-a-push-under-the-pins-starts-no-signer
+  (testing "given push.gpgSign true and gpg.program a marker script in the global config, and a remote that takes signed pushes → a push under the :push triple succeeds and runs no marker; with --signed on the command line, which the pin does not cover, or without the pin → the push runs the marker"
+    (with-repo "fix-gate-push-sign-"
+      (fn [{:keys [base worktree remote env]}]
+        (let [at #(str (fs/path base %))
+              push (:data (sut/gate worktree env remote :push))
+              unpinned (update push :args without-config #{"push.gpgSign=false"})
+              signs? (fn [triple cmd]
+                       (fs/delete-if-exists (at "ran"))
+                       (run triple worktree (concat ["push" "-q"] cmd [remote (str "HEAD:refs/heads/" (gensym "p"))]))
+                       (fs/exists? (at "ran")))]
+          (marker-script! (at "sign.sh") (at "ran"))
+          (doseq [[k v] [["push.gpgSign" "true"] ["gpg.program" (at "sign.sh")]]]
+            (git! base "config" "--file" (get env "GIT_CONFIG_GLOBAL") k v))
+          (git! remote "config" "receive.certNonceSeed" "seed")
+          (is (= 0 (:exit (run push worktree ["push" "-q" remote "HEAD:refs/heads/pinned"]))))
+          (is (not (fs/exists? (at "ran"))))
+          (is (signs? push ["--signed"]))
+          (is (signs? unpinned [])))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

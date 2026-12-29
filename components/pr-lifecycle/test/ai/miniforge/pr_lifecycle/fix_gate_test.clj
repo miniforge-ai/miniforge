@@ -50,7 +50,7 @@
    answering ok with `listing` (or `check`'s answer) and recording the
    environment it was given in `seen`, and ssh found at `ssh`."
   [seen listing url direction & {:keys [ssh check]}]
-  (with-redefs [helpers/check (fn [_ env]
+  (with-redefs [helpers/check (fn [_ env _direction]
                                 (reset! seen env)
                                 (or check (dag/ok {:listing listing :context {} :exec-path "/x"})))
                 helper-paths/program-path (constantly (when ssh {:program/path ssh}))]
