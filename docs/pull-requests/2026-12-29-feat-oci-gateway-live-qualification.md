@@ -1,0 +1,108 @@
+<!--
+  Title: Miniforge.ai
+  Author: Christopher Lester (christopher@miniforge.ai)
+  Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+-->
+
+# feat(dag-executor): a gateway launch checks the runtime's live facts before anything exists
+
+## Overview
+
+N11-delta-2 §8.1 and EG.45: a runtime gets `:network-modes/isolated` only when its live facts match its registry
+qualification. A gateway launch whose profile needs an isolated network now checks this in `prepare`, after
+`check-capabilities` and before anything exists. A runtime whose facts do not match is refused with
+`:egress/runtime-unqualified`, naming the fact. The executor reads the facts once, with one `info` call, the first
+time a gateway launch needs them. Live tests on Podman run a gateway launch end to end and check that a rollback
+leaves nothing. Stacked on #3676.
+
+## Motivation
+
+Copilot's review of #3575 (thread 5068349673) found that `prepare` checked the runtime's declared capabilities
+but not its live facts, though `check-isolated` existed. A descriptor declares what a runtime kind can do. It
+cannot tell a qualified setup from a rootless one, another network backend or an older version. This PR must be on
+main before the first PR that lets a production path set `:model-gateway/backend` (#3575's condition 3).
+
+## Changes in Detail
+
+1. `oci-cli/gateway-acquire`:
+   1. `check-qualified`: ok unless the profile's capabilities (`topology/profile-capabilities`) include
+      `:network-modes/isolated` and `network/check-isolated` refuses the runtime's facts. It reads the facts only for
+      such a profile.
+   2. `prepare` takes the executor's `runtime-facts` and runs `check-qualified` last, once every earlier check
+      passes: the backend, the agent backend, the records, the capabilities, the topology (which still refuses
+      `:none` and `:full`), `resolve-gateway` and the sidecar's lifetime (#3676). A refused launch never reads the
+      facts.
+2. `oci-cli`: the executor record gains `runtime-facts`. The factory sets it to a delay of `network/runtime-facts`,
+   so one executor reads the facts at most once. A record built without it, as tests do, refuses a gateway launch
+   whose profile needs an isolated network, as facts that could not be read (`:info`).
+3. `gateway_rollback_integration_test` (new, in `projects/miniforge/test`): two live Podman tests, described in
+   Testing Plan 4.
+4. N11-delta-2 Annex A: the gateway bullet and the registry bullet say that `prepare` calls `check-isolated`
+   through `check-qualified`, with the facts the executor reads once. They no longer say only tests call it.
+
+### The rollback's name filter on each runtime
+
+`remove-attempt-containers` and the sidecar's listing filter by `name=^<name>$`. Docker stores a container name
+with a leading `/`. I checked the anchored filter against each runtime's source:
+
+1. Docker (moby `daemon/list.go`): the name filter is tried on the name with its `/` and again without it, and
+   `filters.Match` is a regular expression match, so `^<name>$` matches.
+2. Podman (`pkg/domain/filters/containers.go`): it removes `/` from the filter value and matches the name as a
+   regular expression.
+3. nerdctl (`pkg/cmd/container/list_util.go`): it matches the regular expression against the name label, which has
+   no `/`.
+
+No runtime needs a different form, so `registry.edn` gains no override.
+
+## Testing Plan
+
+1. New unit tests:
+   1. `gateway-acquire-test/test-an-isolated-profile-needs-the-runtimes-qualified-facts`: facts the registry
+      accepts give a launch. A rootless runtime is refused naming `:rootless`. No facts, or facts that could not be
+      read, are refused as `:info`. An agent backend mismatch, `:restricted` and `:none` never read the facts.
+   2. `oci-cli-gateway-test/test-an-unqualified-runtime-is-refused-before-anything-and-read-once`: a launch without
+      the key reads no facts. An unqualified runtime is refused with no runtime call. A second gateway launch on the
+      same executor does not read the facts again.
+   3. The shared fixtures gain `qualified-facts`, built from Podman's registry entry, which the fake runtime returns.
+2. On this head, the 29 dag-executor namespaces the gateway stack touches or relies on pass: 435 tests, 2577
+   assertions, 0 failures. Four mutants are each caught: `check-qualified` left out of `prepare`; a check that
+   always qualifies; the facts read on every launch; and the facts read before the other checks.
+3. Both new unit tests run in under 1 ms.
+4. Live tests in `projects/miniforge/test/ai/miniforge/dag_executor/gateway_rollback_integration_test.clj`, run on
+   this machine's Podman 5.8.3 with `MINIFORGE_LIVE_GATEWAY=1`: 2 tests, 12 assertions, 0 failures, 12.9 s.
+   1. `test-the-rollbacks-listing-removes-the-capsule-and-leaves-its-sidecar`: a capsule and a sidecar under one
+      attempt label. The rollback's listing removes the capsule and leaves the sidecar. It uses the pinned Alpine
+      3.19 base already in the store and never pulls.
+   2. `test-a-gateway-launch-whose-attach-fails-leaves-nothing`: a gateway launch reads the live facts, which
+      qualify, starts the sidecar and creates the capsule, and its attach is then made to fail. No capsule,
+      sidecar, network or record is left, and the result holds no credential value. It uses a visibly fake key
+      and sends no request.
+
+   The run used the task and gateway images already in the store. The gateway image build an acquisition runs was
+   checked first with `--pull=never --network=none`: every step came from the layer cache and gave the stored
+   image's id. The store's images, containers and networks were the same before and after.
+5. The live launch failed once, on an earlier base of this branch, with `:egress/gateway-start-failed` in place of
+   the attach failure. Run again on that commit, the error was the credential delivery's `exec` finding the
+   sidecar stopped. That base predates #3330, so the sidecar's `bb -m ai.miniforge.model-gateway.main` found no
+   such namespace and exited. The expectation was right, and the merge of #3676's head, which carries #3330,
+   fixed it. The row's failure message now holds the error's code, message and data.
+
+## Deployment Plan
+
+No config change. No caller sets `:model-gateway/backend` until #3265. Once one does, a gateway launch on a runtime
+whose facts do not match its registry qualification fails before anything exists, where it used to pass on the
+declared capabilities. Today only Podman's measured setup qualifies (§8.1).
+
+## Related Issues/PRs
+
+1. #3575 thread 5068349673: the live qualification this PR adds.
+2. #3676: the sidecar's lifetime, which this is stacked on, and #3575, #3582 and #3605 below it.
+3. #3265: sets `:model-gateway/backend`; it merges only after this is on main.
+4. N11-delta-2 §8.1, EG.45 and Test Obligation 35.
+
+## Checklist
+
+1. [x] Failures are data: `check-qualified` returns a result, and no catch is added.
+2. [x] Runtime argv only; no `:runtime/kind` branch. The facts and their accepted values are registry data.
+3. [x] Annex A updated in this PR.
+4. [x] Live tests run (Testing Plan 4).
