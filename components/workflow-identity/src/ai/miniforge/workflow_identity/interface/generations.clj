@@ -3,7 +3,8 @@
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.workflow-identity.interface.generations
   "Class 1. Protected checkpoint storage under the controller's checkpoint lock."
-  (:require [ai.miniforge.workflow-identity.generation :as generation]))
+  (:require [ai.miniforge.workflow-identity.generation :as generation]
+            [ai.miniforge.workflow-identity.spec-drift :as drift]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -22,5 +23,12 @@
    authenticated physical location. Return the manifest, verified byte copies and
    selection, or nil. Never infer current execution authority from the producer."
   generation/load-current)
+
+(def ^{:stratum 0} spec-drift
+  "Diagnostic only. Under checkpoint exclusion provide the same controller, UUID
+   and physical reader as load-current. Include the actual current spec bytes.
+   Returns expected and actual hashes, status and protected selection only for
+   an otherwise verified generation. Nil cannot establish agreement."
+  drift/inspect)
 
 (comment ::generation-selection)
