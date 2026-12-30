@@ -33,6 +33,16 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} admit
+  "Return the task and actual prompt for one turn, including recovery.
+   Rebuild without optional evidence when the complete turn cannot fit."
+  [input system model render]
+  (let [full (render input)]
+    (if (and (:task/repair-history input) (not (fits? system full model)))
+      (let [current (dissoc input :task/repair-history)]
+        [current (render current)])
+      [input full])))
+
 (defn- ^{:stratum 1} safe-row? [row]
   (and (map? row) (pos-int? (:position row))
        (#{:implement :verify :review} (:phase row))

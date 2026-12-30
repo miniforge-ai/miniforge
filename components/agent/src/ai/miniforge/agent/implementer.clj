@@ -79,13 +79,17 @@
   (log/info logger :implementer :implementer/submission-retry
             {:data {:llm-success? (llm/success? (:response normalized))
                     :content-length (count (:content normalized))}})
-  (let [raw (submission-recovery/run-recovery-session
+  (let [[_ retry-prompt] (history/admit
+                          input effective-system-prompt
+                          (when (:task/repair-history input) (llm/client-model llm-client))
+                          #(impl-prompt/submission-retry-prompt
+                            (impl-prompt/task->text %) (:content normalized)))
+        raw (submission-recovery/run-recovery-session
              {:context          context
               :llm-client       llm-client
               :on-chunk         on-chunk
               :effective-system effective-system-prompt
-              :retry-prompt     (impl-prompt/submission-retry-prompt (impl-prompt/task->text input)
-                                                                     (:content normalized))
+              :retry-prompt     retry-prompt
               :mcp-opts-fn      (fn [session]
                                   (let [budget-usd      (budget/resolve-cost-budget-usd
                                                          :implementer config context)
@@ -493,14 +497,10 @@
                           (get opts :llm-backend (:llm-backend context)))
               on-chunk (:on-chunk context)
               effective-system-prompt (impl-prompt/build-effective-system-prompt input)
-              full (impl-prompt/build-user-prompt (impl-prompt/task->text input) input)
-              omit? (and (:task/repair-history input)
-                         (not (and llm-client
-                                   (history/fits? effective-system-prompt full (llm/client-model llm-client)))))
-              input (cond-> input omit? (dissoc :task/repair-history))
-              user-prompt (if omit?
-                            (impl-prompt/build-user-prompt (impl-prompt/task->text input) input)
-                            full)]
+              [input user-prompt] (history/admit
+                                   input effective-system-prompt
+                                   (when (:task/repair-history input) (llm/client-model llm-client))
+                                   #(impl-prompt/build-user-prompt (impl-prompt/task->text %) %))]
           ;; Ground truth for which evidence sections this prompt carried —
           ;; stream dumps record the model's OUTPUT, not its input, so a
           ;; retry's prompt contents were unverifiable from the record.

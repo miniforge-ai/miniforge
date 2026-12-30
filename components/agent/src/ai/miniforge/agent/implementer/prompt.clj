@@ -202,21 +202,21 @@
                       gate-warnings (:task/gate-warnings task)
                       prior-attempts (:task/prior-attempts task)
                       sections (set (task-sections task))
+                      evidence (cond-> []
+                                 (sections :task/prior-attempts)
+                                 (conj (format-prior-attempts-section prior-attempts))
+                                 (sections :task/gate-failures)
+                                 (conj (format-gate-results-section
+                                        :prompt/gate-failures-header
+                                        :prompt/gate-failures-intro
+                                        gate-failures))
+                                 (sections :task/earlier-gate-failures)
+                                 (conj (format-gate-results-section
+                                        :prompt/earlier-gate-failures-header
+                                        :prompt/earlier-gate-failures-intro
+                                        earlier-gate-failures)))
+                      recall (history/section (:task/repair-history task))
                       leading (cond-> []
-                                (sections :task/prior-attempts)
-                                (conj (format-prior-attempts-section prior-attempts))
-                                (sections :task/gate-failures)
-                                (conj (format-gate-results-section
-                                       :prompt/gate-failures-header
-                                       :prompt/gate-failures-intro
-                                       gate-failures))
-                                (sections :task/earlier-gate-failures)
-                                (conj (format-gate-results-section
-                                       :prompt/earlier-gate-failures-header
-                                       :prompt/earlier-gate-failures-intro
-                                       earlier-gate-failures))
-                                (sections :task/repair-history)
-                                (conj (history/section (:task/repair-history task)))
                                 (sections :task/gate-warnings)
                                 (conj (format-gate-results-section
                                        :prompt/gate-warnings-header
@@ -247,9 +247,9 @@
                                  (sections :task/verify-failures)
                                  (conj (format-verify-section verify-failures)))]
                   ;; Lists alone fall back to pr-str, which carries them too.
-                  (if (or (seq leading) (seq trailing))
-                    (str/join "" (concat leading task-lists trailing))
-                    (pr-str task)))
+                  (if (or (seq evidence) (seq leading) (seq trailing))
+                    (str/join "" (concat evidence [recall] leading task-lists trailing))
+                    (str recall (pr-str (dissoc task :task/repair-history)))))
     :else (str task)))
 
 ;------------------------------------------------------------------------------ Layer 2
