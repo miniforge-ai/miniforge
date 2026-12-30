@@ -25,6 +25,7 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.phase.interface :as phase]
    [ai.miniforge.phase.interface.gate :as phase-gate]
+   [ai.miniforge.phase.interface.repair-memory :as memory]
    [ai.miniforge.phase-software-factory.capsule-checkout :as capsule-checkout]
    [ai.miniforge.phase-software-factory.messages :as messages]
    [ai.miniforge.phase-software-factory.phase-config :as phase-config]
@@ -106,6 +107,7 @@
         ;; a wall into a repair instruction — deny, retry with the
         ;; evidence, fix, pass.
         gate-failures (impl-context/prior-gate-failures ctx)
+        repair-history (memory/recent ctx)
         earlier-gate-failures (impl-context/earlier-gate-failures ctx gate-failures)
         gate-warnings (impl-context/prior-gate-warnings ctx)
         {:keys [formatted manifest]} (kb-helpers/inject-with-manifest
@@ -143,6 +145,8 @@
                (assoc :task/gate-failures (vec gate-failures))
                earlier-gate-failures
                (assoc :task/earlier-gate-failures (vec earlier-gate-failures))
+               repair-history
+               (assoc :task/repair-history repair-history)
                gate-warnings
                (assoc :task/gate-warnings (vec gate-warnings))
                review-feedback
