@@ -62,6 +62,15 @@
     (.setLastModified f ms)
     (.setLastModified dir ms)))
 
+;; Root lists any directory, so a plain file stands in: it lists as nil for every user.
+(defn- ^{:stratum 0} unlistable [^java.io.File dir f]
+  (let [aside (io/file (System/getProperty "java.io.tmpdir") (str "miniforge-unlistable-" (random-uuid)))]
+    (.renameTo dir aside)
+    (.createNewFile dir)
+    (try (is (nil? (.listFiles dir)) "precondition: the directory cannot be listed")
+         (f)
+         (finally (.delete dir) (.renameTo aside dir)))))
+
 (defn- ^{:stratum 0} archive!
   "Move the workflow's live directory to archived/, as the archive does."
   [events-dir wf-id]
@@ -105,18 +114,13 @@
         t0         (System/currentTimeMillis)]
     ;; A run started five minutes ago, so active, but older than the startup cutoff.
     (write-event-file! events-dir wf-id (wf-event :workflow/started wf-id) (- t0 300000))
-    (let [s0 (try (.setReadable live false)
-                  (is (nil? (.listFiles live)) "precondition: the test does not run as root")
-                  (sut/initial-state base t0 window-ms)
-                  (finally (.setReadable live true)))
+    (let [s0 (unlistable live #(sut/initial-state base t0 window-ms))
           s1 (sut/initial-state base (+ t0 500) window-ms)
-          s2 (sut/poll-once! s1 base #(swap! published conj %) (+ t0 1000))]
+          s2 (sut/poll-once! s1 base #(swap! published conj %) (+ t0 1000))
+          s3 (unlistable live #(sut/relist s2 base [] (+ t0 sut/sweep-ms)))]
       (is (nil? s0) "startup is retried, not committed without its active runs")
       (is (= [:workflow/started] (mapv :event/type @published)) "then the run is read in full")
-      (try (.setReadable live false)
-           (is (= (:active s2) (:active (sut/relist s2 base [] (+ t0 sut/sweep-ms))))
-               "a failed relist keeps the active set")
-           (finally (.setReadable live true))))))
+      (is (= (:active s2) (:active s3)) "a failed relist keeps the active set"))))
 
 (deftest ^{:stratum 1} a-new-run-is-published-once-and-followed-into-archived
   (let [events-dir (temp-events-dir)
@@ -310,10 +314,7 @@
       (es/publish! stream (wf-event :workflow/completed wf-id :workflow/status :success))
       ;; Polling paused past the window, and the leaving poll cannot list the run.
       (let [dir (es/workflow-dir base wf-id)
-            s2  (try (.setReadable dir false)
-                     (is (nil? (.listFiles dir)) "precondition: the test does not run as root")
-                     (sut/poll-once! s1 base publish t1)
-                     (finally (.setReadable dir true)))
+            s2  (unlistable dir #(sut/poll-once! s1 base publish t1))
             ;; Then the listing works, but the completion's read fails.
             s3  (with-redefs [layout/read-event #(when (= :workflow/started (:event/type (read-event %)))
                                                    (read-event %))]
