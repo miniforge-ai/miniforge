@@ -13,12 +13,17 @@ erase the difference between a completed attempt and an unavailable check.
 
 ## Changes in Detail
 
-Phase domain layer. Land after fix/repair-judge-availability in the repair-memory series.
+Phase domain layer. Base main. Land after [#3681](https://github.com/miniforge-ai/miniforge/pull/3681).
+Bind observations to the local origin, workflow, version, task, principal,
+tenant and ordered path scope. Keep 32 rows. Check the current reader before
+projecting up to three rows for implementation. Neither storage nor delivery
+is enabled until the workflow and handoff changes land.
 See [N2D.RM](../../specs/normative/N2-delta-repair-memory.md) for the contract.
 
 ## Testing Plan
 
-Run repair-observation-test and unfinished-check-test. Verify skipped phases, mixed findings and unavailable checks.
+Run repair-observation-test, repair-memory-test and unfinished-check-test. Verify skipped phases, mixed findings and
+unavailable checks.
 
 ## Deployment Plan
 
