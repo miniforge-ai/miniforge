@@ -39,7 +39,7 @@ which stops `poly test`. The projects after it never ran.
 
 | File | Change |
 |------|--------|
-| `components/event-stream/test/ai/miniforge/event_stream/layout_tail_test.clj` | A Layer 0 helper, `unlistable`, moves a directory into the temp directory, outside the events tree, and puts a plain file in its place for one call. Then it moves the directory back. `.listFiles` on a plain file is nil for any user, and the helper checks that precondition each time. The plain file keeps the directory's mtime, so the swap does not change which runs count as active. The helper checks that both moves worked, and moves the directory back even when making the plain file fails. The two listing tests use it in place of `.setReadable`. The relist now runs in the test's `let`, beside the other polls |
+| `components/event-stream/test/ai/miniforge/event_stream/layout_tail_test.clj` | A Layer 0 helper, `unlistable`, moves a directory into the temp directory, outside the events tree, and puts a plain file in its place for one call. Then it moves the directory back. `.listFiles` on a plain file is nil for any user, and the helper checks that precondition each time. The plain file keeps the directory's mtime, and the parent keeps its own, as a chmod would. So the swap changes neither which runs count as active nor whether a root looks changed. The helper checks every move and every mtime it sets. It moves the directory back even when making the plain file fails. The two listing tests use it in place of `.setReadable`. The relist now runs in the test's `let`, beside the other polls |
 | `components/event-stream/test/ai/miniforge/event_stream/live_retention_test.clj` | A Layer 0 helper, `slurp-failing-on`, throws for the locked file, as a failed read does, and calls the real `slurp` for any other file. The cleanup test redefines `slurp` to it for its two cleanup passes. Its precondition that the test does not run as root is gone |
 | `docs/pull-requests/2026-12-30-claude-event-stream-tests-pass-as-root.md` | This doc |
 
@@ -48,7 +48,7 @@ which stops `poly test`. The projects after it never ran.
 Each run is `layout-tail-test` and `live-retention-test` together (26 tests),
 as root with root's usual capabilities:
 
-- [x] New tests: 73 assertions, 0 failures.
+- [x] New tests: 82 assertions, 0 failures.
 - [x] Main's tests: 67 assertions, 8 failures, the 8 named above.
 - [x] New tests with two faults put in on purpose: 5 failures. `event-files`
   takes a run that cannot be listed as empty, which fails 3 in the run test.
@@ -56,6 +56,9 @@ as root with root's usual capabilities:
   test.
 - [x] New tests with `workflow-dirs` taking a root that cannot be listed as
   empty: 2 failures, both in the root test.
+- [x] New tests with a poll that reads a pending run again only when it
+  relists: 2 failures, both in the retry test. That fault passed with the
+  helper's earlier version, which changed `live/`'s mtime.
 - [x] clj-kondo: 0 errors, 0 warnings. `bb lint:stratum-files`: no findings.
   cljfmt: no changes.
 

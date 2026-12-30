@@ -63,17 +63,22 @@
     (.setLastModified dir ms)))
 
 ;; Root lists any directory, so a plain file stands in: it lists as nil for every user.
-;; It keeps the directory's mtime, so the swap changes only whether the directory lists.
+;; The file keeps the directory's mtime and the parent keeps its own, as a chmod would,
+;; so the swap changes only whether the directory lists: no poll sees a root change.
 (defn- ^{:stratum 0} unlistable [^java.io.File dir f]
-  (let [aside    (io/file (System/getProperty "java.io.tmpdir") (str "miniforge-unlistable-" (random-uuid)))
-        modified (.lastModified dir)]
+  (let [aside        (io/file (System/getProperty "java.io.tmpdir") (str "miniforge-unlistable-" (random-uuid)))
+        parent       (.getParentFile dir)
+        mtime        (.lastModified dir)
+        parent-mtime (.lastModified parent)]
     (when (is (.renameTo dir aside) "precondition: the directory moves aside")
       (try (.createNewFile dir)
-           (.setLastModified dir modified)
+           (is (.setLastModified dir mtime) "precondition: the plain file keeps the directory's mtime")
+           (is (.setLastModified parent parent-mtime) "precondition: the parent keeps its mtime")
            (is (nil? (.listFiles dir)) "precondition: the directory cannot be listed")
            (f)
            (finally (.delete dir)
-                    (is (.renameTo aside dir) "the directory is restored"))))))
+                    (is (.renameTo aside dir) "the directory is restored")
+                    (is (.setLastModified parent parent-mtime) "the parent's mtime is restored"))))))
 
 (defn- ^{:stratum 0} archive!
   "Move the workflow's live directory to archived/, as the archive does."
