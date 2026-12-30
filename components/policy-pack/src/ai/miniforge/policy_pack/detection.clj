@@ -461,7 +461,8 @@
   (if-let [hits (seq (:violations violation))]
     {:matches (mapv #(cond-> (-> (select-keys % [:file :line :current :rationale])
                                  (update :line normalize-line))
-                       (:semantic/judge-failure %) (assoc :semantic/judge-failure true))
+                       (:semantic/judge-failure %) (assoc :semantic/judge-failure true)
+                       (:check/unfinished %) (assoc :check/unfinished true))
                     hits)
      :path    (:file (first hits))}
     {:matches (:matches violation)
@@ -548,13 +549,19 @@
    `:check/unfinished`, the reason a check never finished, so a caller can
    tell that error from a finding."
   [{:keys [rule violation]}]
-  (merge {:code (:rule/id rule)
-          :message (violation-message violation)
-          :severity (:rule/severity rule)
-          :location (violation-location violation)
-          :remediation (get-in rule [:rule/enforcement :remediation])}
-         (cond-> (select-keys violation [:check/unfinished])
-           (= :semantic-error (:type violation)) (assoc :semantic/judge-failure true))))
+  (let [hits (:violations violation)
+        assessed (remove #(or (:semantic/judge-failure %) (:check/unfinished %)) hits)]
+    ;; The original message and sites stay intact for the gate. Provide
+    ;; separate repair text only when a rule groups both kinds of site.
+    (cond-> {:code (:rule/id rule)
+             :message (violation-message violation)
+             :severity (:rule/severity rule)
+             :location (violation-location violation)
+             :remediation (get-in rule [:rule/enforcement :remediation])}
+      (contains? violation :check/unfinished) (assoc :check/unfinished (:check/unfinished violation))
+      (= :semantic-error (:type violation)) (assoc :semantic/judge-failure true)
+      (and (seq assessed) (< (count assessed) (count hits)))
+      (assoc :repair/message (violation-message (assoc violation :violations assessed))))))
 
 (defn ^{:stratum 2} violation->warning
   [{:keys [rule violation]}]
