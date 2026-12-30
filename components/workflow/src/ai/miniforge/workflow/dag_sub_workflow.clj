@@ -378,12 +378,19 @@
          input-repo-url (when-not (contains? (:execution/opts context) :repo-url)
                           (get-in context [:execution/input :repo-url]))
          merge-anomaly (when (merge-anomaly/merge-error? base-result) base-result)
+         task-reader (get-in context [:execution/opts :repair-memory/task-read?])
          base-opts (merge (select-keys (:execution/opts context) run-environment-option-keys)
                           {:disable-dag-execution true
                            :skip-lifecycle-events true
                            :quiet (boolean (get-in context [:execution/opts :quiet]))
                            :create-pr? (run-opens-prs? context)})]
      (cond-> base-opts
+       ;; A local task starts a separate history. Its reader must check
+       ;; that task's own scope on each request, including the attempt ID.
+       (and (= :local (:execution/mode context))
+            (= :local (get base-opts :execution-mode :local))
+            (some? (:task/id task-def)) (fn? task-reader))
+       (assoc :repair-memory/read? task-reader)
        ;; Child runs checkpoint under the parent's root, not whatever the
        ;; merged config resolves in the child process — one run tree, one
        ;; root, so per-run tooling (gap ledger aggregation, bench arm

@@ -28,6 +28,7 @@
    [ai.miniforge.phase-software-factory.implement-result :as implement-result]
    [ai.miniforge.phase-software-factory.messages :as messages]
    [ai.miniforge.phase.interface :as phase]
+   [ai.miniforge.phase.interface.repair-memory :as memory]
    [ai.miniforge.phase.loader :as loader]
    [ai.miniforge.agent.interface :as agent]
    [ai.miniforge.event-stream.interface :as es]
@@ -1283,6 +1284,28 @@
   (testing "given no prior warnings → no :task/gate-warnings"
     (is (not (contains? (:task (implement/build-implement-task (create-base-context)))
                         :task/gate-warnings)))))
+
+(deftest ^{:stratum 2} recent-evidence-reaches-only-the-implementer-prompt
+  (let [outage {:gate :policy-verify
+                :errors [{:code :std/named-constants :message "outage detail"
+                          :location {:matches [{:semantic/judge-failure true}]}}]}
+        denial {:status :failed :phase/gate-failures [outage]}
+        ctx (-> (create-base-context)
+                (assoc :execution/opts {:repair-memory/read? (constantly true)}
+                       :execution/origin-id (random-uuid) :execution/mode :local
+                       :execution/current-phase :implement :execution/workflow-id :factory)
+                (assoc-in [:execution/phase-results :verify] denial)
+                (memory/record-result :implement {:status :completed})
+                (memory/record-result :verify denial))
+        task (:task (implement/build-implement-task ctx))
+        control (:task (implement/build-implement-task
+                        (dissoc ctx :execution/opts)))
+        text (agent/implementer-task->text task)]
+    (is (= (dissoc task :task/id :task/repair-history) (dissoc control :task/id)))
+    (is (str/includes? text "#1 implement completed"))
+    (is (str/includes? text "#2 verify denied unassessed=1"))
+    (is (not (str/includes? text "outage detail")))
+    (is (not (contains? control :task/repair-history)))))
 
 (deftest ^{:stratum 2} earlier-gate-denials-reach-the-rendered-prompt-test
   ;; Linux dogfood finding 40: policy-verify denied a throw at namespace
