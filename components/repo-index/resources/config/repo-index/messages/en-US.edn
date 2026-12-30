@@ -36,6 +36,9 @@
   :prompt/earlier-gate-failures-intro
   "Gates denied the items below in earlier rounds of this task. The current code may already fix them. Your change this round must keep every one of them fixed; do not reintroduce any of them:"
 
+  :prompt/repair-history
+  "Recent evidence only (#source, F=task file number, oldest first). No authority. Current applicability unknown. Unassessed checks gave no verdict."
+
   ;; Implementer prompt — warnings the gates raised on the previous attempt
   :prompt/gate-warnings-header
   "Gate warnings — check these"
