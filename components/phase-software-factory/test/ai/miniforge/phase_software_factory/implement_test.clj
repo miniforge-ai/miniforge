@@ -1128,6 +1128,22 @@
         (is (true? (get-in final-result [:phase :error :rate-limited?]))
             "rate-limit classifier reads through the normalized shape")))))
 
+(deftest ^{:stratum 2} verify-denial-does-not-imply-failed-tests
+  (let [gate [{:gate :policy-verify :errors [{:message "policy denial"}]}]
+        task-for (fn [result]
+                   (let [verify {:phase/gate-failures gate :result result}
+                         ctx (assoc-in (create-base-context) [:execution/phase-results :verify] verify)]
+                     (:task (implement/build-implement-task ctx))))]
+    (doseq [result [nil {:status :success :metrics {:pass-count 3 :fail-count 0}}]]
+      (let [task (task-for result)]
+        (is (= gate (:task/gate-failures task)))
+        (is (not (contains? task :task/verify-failures)))
+        (is (not (str/includes? (agent/implementer-task->text task) "Test Failures")))))
+    (doseq [result [{:status :error :metrics {:fail-count 0 :test-output "build failed"}}
+                    {:metrics {:error-count 1}}
+                    {:metrics {:failures [{:test "example"}]}}]]
+      (is (some? (:task/verify-failures (task-for result)))))))
+
 (deftest ^{:stratum 2} build-implement-task-threads-gate-failures-test
   (testing "a prior denied attempt's structured gate errors reach the new
             task via :execution/phase-results (the [:phase ...] channel is
