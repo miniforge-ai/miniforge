@@ -115,8 +115,8 @@
 
 (deftest ^{:stratum 1} test-the-test-timeout-is-cut-to-the-time-left
   (testing "given a minute left before the run's deadline → the test
-            command's timeout is at most that minute, not the 30-minute
-            default; with no deadline it is the default"
+            command's timeout is at most that minute, not the default;
+            with no deadline it is the default"
     (let [seen    (atom [])
           timeout (fn [ctx]
                     (with-redefs [verify/run-tests! (fn [_ & {:keys [timeout-ms]}]
