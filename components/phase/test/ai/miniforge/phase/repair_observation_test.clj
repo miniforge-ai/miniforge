@@ -55,3 +55,12 @@
     (is (= [{:gate :lint :errors [(assoc clean :message "a:3")]}]
            (project (assoc mixed :repair/message "a:3"))))
     (is (= [timeout failed assessed] (get-in mixed [:location :matches])))))
+
+(deftest ^{:stratum 0} failed-or-retrying-turns-override-skip-markers
+  (let [outcome #(-> (observation/observation (random-uuid) 1 :implement
+                                              (assoc % :skipped-reason :already-implemented) [])
+                     :outcome)]
+    (is (= :failed (outcome {:status :failed})))
+    (is (= :failed (outcome {:status :completed :phase/status :failed})))
+    (is (= :retrying (outcome {:status :retrying})))
+    (is (= :denied (outcome {:status :failed :phase/gate-failures [{:gate :lint}]})))))

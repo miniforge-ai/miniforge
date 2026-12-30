@@ -116,3 +116,13 @@
     (is (= [[1 1 1 0]] (counts both)))
     (doseq [invalid [{:unfinished -1} {:judge-failed nil} {:unassessed 0} {:unassessed 3}]]
       (is (nil? (memory/recent (update-in both [:execution/repair-memory :rows 0] merge invalid)))))))
+
+(deftest ^{:stratum 1} ordinal-follows-the-prompts-trimmed-paths
+  (let [scope [:execution/input :files-in-scope]
+        file [:phase/gate-failures 0 :errors 0 :location :matches 0 :file]
+        ctx (memory/record-result (assoc-in base scope [" " "\u2003" "\u00a0" "a"]) :verify
+                                  (assoc-in denied file "a"))]
+    ;; EM SPACE trims to empty. NO-BREAK SPACE remains a path.
+    (is (= (memory/recent ctx) (memory/recent (assoc-in ctx scope ["\u00a0" "a"]))))
+    (is (= "std/named-constants#F2@58" (first (:rules (first (memory/recent ctx))))))
+    (is (nil? (memory/recent (assoc-in ctx scope ["a"]))))))

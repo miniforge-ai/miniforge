@@ -18,7 +18,9 @@
     (when (and (= :local (:execution/mode ctx))
                (fn? (get-in ctx [:execution/opts :repair-memory/read?]))
                (coll? paths))
-      (->> paths (filter string?) (map str/trim) (remove str/blank?) distinct vec))))
+      (->> paths
+           (keep #(when (string? %) (not-empty (str/trim %))))
+           distinct vec))))
 
 (defn- ^{:stratum 0} binding-for [ctx paths]
   (let [origin (:execution/origin-id ctx)

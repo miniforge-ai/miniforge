@@ -16,8 +16,10 @@
 (defn- ^{:stratum 0} outcome [phase]
   (cond
     (seq (:phase/gate-failures phase)) :denied
+    (or (= :failed (:status phase)) (= :failed (:phase/status phase))) :failed
+    (= :retrying (:status phase)) :retrying
     (or (result/skipped? phase) (:skipped-reason phase) (= :already-implemented (:status phase))) :skipped
-    (contains? #{:completed :failed :retrying} (:status phase)) (:status phase)
+    (= :completed (:status phase)) :completed
     :else :unknown))
 
 (defn- ^{:stratum 0} digest? [value]
