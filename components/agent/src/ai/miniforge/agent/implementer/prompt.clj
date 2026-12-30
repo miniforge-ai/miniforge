@@ -24,6 +24,7 @@
    [ai.miniforge.agent.acceptance-criteria :as criteria]
    [ai.miniforge.agent.gate-findings :as gate-findings]
    [ai.miniforge.agent.implementer.handoff :as impl-handoff]
+   [ai.miniforge.agent.implementer.repair-history :as history]
    [ai.miniforge.agent.prompts :as prompts]
    [ai.miniforge.repo-index.interface :as messages]
    [clojure.string :as str]))
@@ -117,6 +118,7 @@
       (:task/prior-attempts task) (conj :task/prior-attempts)
       (seq (:task/gate-failures task)) (conj :task/gate-failures)
       (seq (:task/earlier-gate-failures task)) (conj :task/earlier-gate-failures)
+      (history/section (:task/repair-history task)) (conj :task/repair-history)
       (seq (:task/gate-warnings task)) (conj :task/gate-warnings)
       (:task/phase-handoff task) (conj :task/phase-handoff)
       (:task/review-feedback task) (conj :task/review-feedback)
@@ -213,6 +215,8 @@
                                        :prompt/earlier-gate-failures-header
                                        :prompt/earlier-gate-failures-intro
                                        earlier-gate-failures))
+                                (sections :task/repair-history)
+                                (conj (history/section (:task/repair-history task)))
                                 (sections :task/gate-warnings)
                                 (conj (format-gate-results-section
                                        :prompt/gate-warnings-header

@@ -24,6 +24,7 @@
    [ai.miniforge.agent.implementer.code :as impl-code]
    [ai.miniforge.agent.implementer.collect :as impl-collect]
    [ai.miniforge.agent.implementer.prompt :as impl-prompt]
+   [ai.miniforge.agent.implementer.repair-history :as history]
    [ai.miniforge.agent.implementer.repair :as impl-repair]
    [ai.miniforge.agent.implementer.response :as impl-response]
    [ai.miniforge.agent.implementer.session :as impl-session]
@@ -491,9 +492,15 @@
                           :implementer
                           (get opts :llm-backend (:llm-backend context)))
               on-chunk (:on-chunk context)
-              task-text (impl-prompt/task->text input)
               effective-system-prompt (impl-prompt/build-effective-system-prompt input)
-              user-prompt (impl-prompt/build-user-prompt task-text input)]
+              full (impl-prompt/build-user-prompt (impl-prompt/task->text input) input)
+              omit? (and (:task/repair-history input)
+                         (not (and llm-client
+                                   (history/fits? effective-system-prompt full (llm/client-model llm-client)))))
+              input (cond-> input omit? (dissoc :task/repair-history))
+              user-prompt (if omit?
+                            (impl-prompt/build-user-prompt (impl-prompt/task->text input) input)
+                            full)]
           ;; Ground truth for which evidence sections this prompt carried —
           ;; stream dumps record the model's OUTPUT, not its input, so a
           ;; retry's prompt contents were unverifiable from the record.
