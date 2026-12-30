@@ -43,6 +43,7 @@ The one test slot stays taken for that hour too.
 |------|--------|
 | `components/phase-software-factory/src/ai/miniforge/phase_software_factory/verify.clj` | `default-test-timeout-ms` is 60 minutes; its docstring gives the measured time it is sized from |
 | `components/phase-software-factory/test/ai/miniforge/phase_software_factory/verify_test.clj` | Pins the default at exactly 60 minutes. The old checks, positive and at most one hour, also passed with 30 |
+| `components/phase-software-factory/test/ai/miniforge/phase_software_factory/verify_test_run_slot_test.clj` | A test description no longer calls the default 30 minutes |
 | `docs/pull-requests/2026-12-30-claude-verify-test-ceiling-from-data.md` | This doc |
 
 ## Testing Plan
