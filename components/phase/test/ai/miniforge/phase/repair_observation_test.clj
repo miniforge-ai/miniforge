@@ -16,7 +16,9 @@
         row (observation/observation (random-uuid) 1 :verify phase ["a"])]
     (is (gate/gate-failed? phase))
     (is (nil? (gate/unfinished-reason phase)))
-    (is (= [(assoc failure :errors [mixed])] (gate/code-failures [failure])))
+    (is (= [{:gate :policy-verify
+             :errors [{:code :std/rule :location {:path "a" :matches [{:file "a" :line 3}]}}]}]
+           (gate/code-failures [failure])))
     (is (= [:denied 1 2 ["std/rule#F1@3"]]
            ((juxt :outcome :reported :unassessed :rules) row)))))
 
@@ -39,3 +41,17 @@
 (deftest ^{:stratum 0} malformed-replay-is-unavailable
   (doseq [row [nil 1 [] '(:position 1 :attempt) "invalid"]]
     (is (false? (observation/valid? row)))))
+
+(deftest ^{:stratum 0} grouped-unavailable-sites-never-become-repair-instructions
+  (let [timeout {:check/unfinished true :file "timeout"}
+        failed {:semantic/judge-failure true :file "failed"}
+        assessed {:file "a" :line 3}
+        project (fn [error] (gate/code-failures [{:gate :lint :errors [error]}]))
+        raw {:message "timeout and failed" :location {:path "timeout" :matches [timeout failed]}}
+        mixed (update-in raw [:location :matches] conj assessed)
+        clean {:location {:path "a" :matches [assessed]}}]
+    (is (empty? (project raw)))
+    (is (= [{:gate :lint :errors [clean]}] (project mixed)))
+    (is (= [{:gate :lint :errors [(assoc clean :message "a:3")]}]
+           (project (assoc mixed :repair/message "a:3"))))
+    (is (= [timeout failed assessed] (get-in mixed [:location :matches])))))

@@ -28,21 +28,26 @@
                (every? #(and (seq %) (every? :check/unfinished %)) errors-by-gate))
       (str/join " " (map :check/unfinished (mapcat identity errors-by-gate))))))
 
-(defn- ^{:stratum 0} no-assessment?
-  "Presentation only. An unavailable judge still blocks the gate."
-  [error]
-  (let [hits (get-in error [:location :matches])]
-    (or (:check/unfinished error) (:semantic/judge-failure error)
-        (and (sequential? hits) (seq hits) (every? :semantic/judge-failure hits)))))
+(defn- ^{:stratum 0} no-assessment? [finding]
+  (or (:check/unfinished finding) (:semantic/judge-failure finding)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} code-failure
-  "Retain mixed denials. A real finding can share a rule with a failed check."
-  [{:keys [errors] :as failure}]
-  (if (some no-assessment? errors)
-    (some->> (remove no-assessment? errors) not-empty vec (assoc failure :errors))
-    failure))
+(defn- ^{:stratum 1} code-error
+  "A mixed error's original message can contain unassessed sites. Use
+   assessed-only text when supplied, otherwise retain structured findings
+   without that aggregate message. Never modify the recorded gate."
+  [error]
+  (when-not (no-assessment? error)
+    (let [hits (get-in error [:location :matches])]
+      (if (and (sequential? hits) (some no-assessment? hits))
+        (when-let [kept (not-empty (vec (remove no-assessment? hits)))]
+          (cond-> (-> error
+                      (dissoc :message :repair/message)
+                      (assoc-in [:location :matches] kept))
+            (:file (first kept)) (assoc-in [:location :path] (:file (first kept)))
+            (:repair/message error) (assoc :message (:repair/message error))))
+        error))))
 
 (defn ^{:stratum 1} completed-status
   "The :status a :leave handler records for a phase that finished its own
@@ -65,7 +70,12 @@
    without the errors of checks that never finished, or the gates that had
    no others."
   [gate-failures]
-  (keep code-failure gate-failures))
+  (keep (fn [{:keys [errors] :as failure}]
+          (if (seq errors)
+            (when-let [kept (not-empty (vec (keep code-error errors)))]
+              (assoc failure :errors kept))
+            failure))
+        gate-failures))
 
 (comment
   (gate-failed? {:phase/status :failed})
