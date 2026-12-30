@@ -23,3 +23,19 @@
 (deftest ^{:stratum 0} skipped-work-is-not-a-completed-repair
   (let [phase {:status :completed :result {:output {:skipped true}}}]
     (is (= :skipped (:outcome (observation/observation (random-uuid) 1 :implement phase []))))))
+
+(deftest ^{:stratum 0} mechanical-sites-and-mixed-checks
+  (let [snapshot (fn [path hit]
+                   (let [location {:path path :matches [{:check/unfinished "stopped"} hit]}
+                         failure {:errors [{:code :std/example :location location}]}]
+                     (observation/observation (random-uuid) 1 :verify
+                                              {:phase/gate-failures [failure]} ["a" "b"])))
+        row (snapshot "b" {:line 3})]
+    (is (observation/valid? row))
+    (is (= [1 1 ["std/example#F2@3"]] ((juxt :reported :unassessed :rules) row)))
+    (is (= ["std/example#F1@3"] (:rules (snapshot "b" {:file "a" :line 3}))))
+    (is (= ["std/example@3"] (:rules (snapshot "a" {:file "outside" :line 3}))))))
+
+(deftest ^{:stratum 0} malformed-replay-is-unavailable
+  (doseq [row [nil 1 [] '(:position 1 :attempt) "invalid"]]
+    (is (false? (observation/valid? row)))))

@@ -28,7 +28,7 @@
 
 (defn- ^{:stratum 0} site-label [error hit files]
   (let [code (:code error)
-        file (get files (:file hit))
+        file (get files (or (:file hit) (get-in error [:location :path])))
         line (:line hit)]
     (if (and (keyword? code) (= "std" (namespace code)) (re-matches #"[a-z][a-z0-9-]{0,26}" (name code)))
       (str "std/" (name code) (when file (str "#F" file)) (when (pos-int? line) (str "@" line)))
@@ -49,7 +49,7 @@
                       error (:errors failure)
                       hit (sites error)]
                   (when-not (or (:check/unfinished error) (:semantic/judge-failure error)
-                                (:semantic/judge-failure hit))
+                                (:check/unfinished hit) (:semantic/judge-failure hit))
                     (site-label error hit files)))
         assessed (remove nil? reports)]
     {:unassessed (count (filter nil? reports))
@@ -58,15 +58,16 @@
 
 (defn ^{:stratum 1} valid?
   "Closed EDN shape on replay. Unknown fields invalidate the entire view."
-  [{:keys [position attempt phase outcome started-ms digest reported unassessed rules] :as row}]
+  [row]
   (and (map? row)
-       (= (set (keys row)) #{:position :attempt :phase :outcome :started-ms
-                             :digest :reported :unassessed :rules})
-       (pos-int? position) (uuid? attempt) (phases phase) (outcomes outcome)
-       (or (nil? started-ms) (nat-int? started-ms))
-       (or (nil? digest) (digest? digest))
-       (nat-int? reported) (nat-int? unassessed)
-       (vector? rules) (<= (count rules) (min sample-size reported)) (every? rule? rules)))
+       (let [{:keys [position attempt phase outcome started-ms digest reported unassessed rules]} row]
+         (and (= (set (keys row)) #{:position :attempt :phase :outcome :started-ms
+                                    :digest :reported :unassessed :rules})
+              (pos-int? position) (uuid? attempt) (phases phase) (outcomes outcome)
+              (or (nil? started-ms) (nat-int? started-ms))
+              (or (nil? digest) (digest? digest))
+              (nat-int? reported) (nat-int? unassessed)
+              (vector? rules) (<= (count rules) (min sample-size reported)) (every? rule? rules)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
