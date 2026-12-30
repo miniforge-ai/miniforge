@@ -17,7 +17,7 @@
   (let [paths (get-in ctx [:execution/input :files-in-scope])]
     (when (and (= :local (:execution/mode ctx))
                (fn? (get-in ctx [:execution/opts :repair-memory/read?]))
-               (sequential? paths))
+               (coll? paths))
       (->> paths (filter string?) (map str/trim) (remove str/blank?) distinct vec))))
 
 (defn- ^{:stratum 0} binding-for [ctx paths]
@@ -86,7 +86,8 @@
   (let [scope (binding-for ctx (task-paths ctx))]
     (when (and (= :implement (:execution/current-phase ctx)) (permitted? ctx scope))
       (when-let [rows (history ctx scope)]
-        (mapv #(select-keys % [:position :phase :outcome :reported :unassessed :rules])
+        (mapv #(select-keys % [:position :phase :outcome :reported :unassessed
+                               :unfinished :judge-failed :rules])
               (take-last recent-count rows))))))
 
 (comment ::repair-memory)

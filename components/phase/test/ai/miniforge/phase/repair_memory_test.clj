@@ -32,6 +32,7 @@
         later (-> checkpoint (complete nil) (memory/record-result :verify denied))
         observations (memory/recent checkpoint)]
     (is (= [{:position 1 :phase :verify :outcome :denied :reported 2 :unassessed 2
+             :unfinished 1 :judge-failed 1
              :rules ["std/named-constants@58" "std/named-constants@165"]}] observations))
     (is (= [1 2 3] (mapv :position (memory/recent later))))
     (is (= observations (memory/recent checkpoint)))
@@ -96,3 +97,22 @@
   (let [ctx (reduce complete base (range 40))]
     (is (= (range 9 41) (map :position (get-in ctx [:execution/repair-memory :rows]))))
     (is (= [38 39 40] (mapv :position (memory/recent ctx))))))
+
+(deftest ^{:stratum 1} set-scope-is-bound
+  (let [scope [:execution/input :files-in-scope]
+        ctx (memory/record-result (assoc-in base scope #{"a"}) :verify denied)]
+    (is (seq (memory/recent ctx)))
+    (is (nil? (memory/recent (assoc-in ctx scope #{"b"}))))
+    (is (= (memory/recent ctx) (memory/recent (assoc-in ctx scope [" a "]))))))
+
+(deftest ^{:stratum 1} distinguish-unassessed-sites-on-replay
+  (let [record #(memory/record-result base :verify {:phase/gate-failures [{:errors [%]}]})
+        counts #(mapv (juxt :unfinished :judge-failed :unassessed :reported) (memory/recent %))
+        timeout {:check/unfinished "deadline"}
+        failure {:semantic/judge-failure true}
+        both (record (merge timeout failure))]
+    (is (= [[1 0 1 0]] (counts (record timeout))))
+    (is (= [[0 1 1 0]] (counts (record failure))))
+    (is (= [[1 1 1 0]] (counts both)))
+    (doseq [invalid [{:unfinished -1} {:judge-failed nil} {:unassessed 0} {:unassessed 3}]]
+      (is (nil? (memory/recent (update-in both [:execution/repair-memory :rows 0] merge invalid)))))))

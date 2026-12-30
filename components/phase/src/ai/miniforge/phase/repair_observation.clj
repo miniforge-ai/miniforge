@@ -41,6 +41,14 @@
   (let [matches (get-in error [:location :matches])]
     (if (and (sequential? matches) (seq matches)) matches [error])))
 
+(defn- ^{:stratum 0} unavailable [error hit]
+  (let [unfinished (or (:check/unfinished error) (:check/unfinished hit))
+        failed (or (:semantic/judge-failure error) (:semantic/judge-failure hit))]
+    (cond
+      (and unfinished failed) :both
+      unfinished :unfinished
+      failed :judge-failed)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} summarize [failures paths]
@@ -48,11 +56,13 @@
         reports (for [failure failures
                       error (:errors failure)
                       hit (sites error)]
-                  (when-not (or (:check/unfinished error) (:semantic/judge-failure error)
-                                (:check/unfinished hit) (:semantic/judge-failure hit))
-                    (site-label error hit files)))
-        assessed (remove nil? reports)]
-    {:unassessed (count (filter nil? reports))
+                  (or (unavailable error hit) (site-label error hit files)))
+        counts (frequencies (filter #{:unfinished :judge-failed :both} reports))
+        both (get counts :both 0)
+        assessed (remove counts reports)]
+    {:unassessed (reduce + 0 (vals counts))
+     :unfinished (+ both (get counts :unfinished 0))
+     :judge-failed (+ both (get counts :judge-failed 0))
      :reported (count assessed)
      :rules (vec (take sample-size (filter rule? assessed)))}))
 
@@ -60,13 +70,16 @@
   "Closed EDN shape on replay. Unknown fields invalidate the entire view."
   [row]
   (and (map? row)
-       (let [{:keys [position attempt phase outcome started-ms digest reported unassessed rules]} row]
+       (let [{:keys [position attempt phase outcome started-ms digest reported unassessed
+                     unfinished judge-failed rules]} row]
          (and (= (set (keys row)) #{:position :attempt :phase :outcome :started-ms
-                                    :digest :reported :unassessed :rules})
+                                    :digest :reported :unassessed :unfinished :judge-failed :rules})
               (pos-int? position) (uuid? attempt) (phases phase) (outcomes outcome)
               (or (nil? started-ms) (nat-int? started-ms))
               (or (nil? digest) (digest? digest))
               (nat-int? reported) (nat-int? unassessed)
+              (nat-int? unfinished) (nat-int? judge-failed)
+              (<= (max unfinished judge-failed) unassessed (+' unfinished judge-failed))
               (vector? rules) (<= (count rules) (min sample-size reported)) (every? rule? rules)))))
 
 ;------------------------------------------------------------------------------ Layer 2
