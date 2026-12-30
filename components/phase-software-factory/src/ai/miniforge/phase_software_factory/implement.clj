@@ -63,7 +63,7 @@
   [ctx]
   (let [input (get-in ctx [:execution/input])
         plan-result (get-in ctx [:execution/phase-results :plan :result :output])
-        verify-failure (get-in ctx [:execution/phase-results :verify])
+        verify-result (get-in ctx [:execution/phase-results :verify])
         worktree-path (impl-context/resolve-worktree-path ctx)
         files-in-scope (impl-context/resolve-files-in-scope input)
         governed? (some? (capsule-checkout/capsule-target ctx worktree-path))
@@ -137,8 +137,8 @@
                (assoc :task/files-in-scope task-paths)
                criteria
                (assoc :task/acceptance-criteria criteria)
-               verify-failure
-               (assoc :task/verify-failures (impl-context/build-verify-failures verify-failure))
+               (impl-context/test-failure-evidence? verify-result)
+               (assoc :task/verify-failures (impl-context/build-verify-failures verify-result))
                gate-failures
                (assoc :task/gate-failures (vec gate-failures))
                earlier-gate-failures
