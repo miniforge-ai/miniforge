@@ -2,7 +2,9 @@
 ;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.phase.interface.repair-memory
-  "N2D.RM. The selected execution snapshot is the entire read surface."
+  "API surface class 1 (internal domain boundary). N2D.RM.
+   Workflow and implementer code exchange EDN in the same process.
+   The selected execution snapshot is the entire read surface."
   (:require [ai.miniforge.content-hash.interface :as hash]
             [ai.miniforge.phase.repair-observation :as observation]
             [clojure.string :as str]))

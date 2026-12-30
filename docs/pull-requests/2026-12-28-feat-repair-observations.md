@@ -13,6 +13,9 @@ erase the difference between a completed attempt and an unavailable check.
 
 ## Changes in Detail
 
+API surface class 1 (internal domain boundary). The workflow and
+implementer exchange EDN in process. No external reader is exposed.
+
 Phase domain layer. Base main. Land after [#3681](https://github.com/miniforge-ai/miniforge/pull/3681).
 Bind observations to the local origin, workflow, version, task, principal,
 tenant and ordered path scope. Keep 32 rows. Check the current reader before
