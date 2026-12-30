@@ -31,8 +31,8 @@ ones instead:
   two hours.
 
 60 minutes is about twice the measured time alone. It still ends a hung test
-process within the hour. `verify-test` already requires the default to be at
-most one hour.
+process within the hour. `verify-test` now pins the default at 60 minutes, so
+a change back to 30 fails it.
 
 The cost: a verify that does time out now takes up to an hour before it fails.
 The one test slot stays taken for that hour too.
@@ -42,12 +42,17 @@ The one test slot stays taken for that hour too.
 | File | Change |
 |------|--------|
 | `components/phase-software-factory/src/ai/miniforge/phase_software_factory/verify.clj` | `default-test-timeout-ms` is 60 minutes; its docstring gives the measured time it is sized from |
-| `components/phase-software-factory/test/ai/miniforge/phase_software_factory/verify_test.clj` | The cap assertion's message says "at most 1 hour", which is what `<=` checks |
+| `components/phase-software-factory/test/ai/miniforge/phase_software_factory/verify_test.clj` | Pins the default at exactly 60 minutes. The old checks, positive and at most one hour, also passed with 30 |
 | `docs/pull-requests/2026-12-30-claude-verify-test-ceiling-from-data.md` | This doc |
 
 ## Testing Plan
 
-- [x] The eight verify test namespaces: 81 tests, 885 assertions, 0 failures.
+- [x] `verify-test` and `verify-test-run-slot-test`: 30 tests, 87 assertions,
+  0 failures.
+- [x] With the default set back to 30 minutes, the new test fails:
+  `(not (= 3600000 1800000))`.
+- [x] The six other verify test namespaces, run before the test change with the
+  same source: 51 tests, 797 assertions, 0 failures.
 - [x] clj-kondo: 0 errors, 0 warnings. `bb lint:stratum-files`: no findings.
   cljfmt: no changes.
 
@@ -65,4 +70,4 @@ sized the reviewer's and planner's time limits from telemetry the same way.
 
 - [x] Default sized from measured suite times
 - [x] Spec and phase-config overrides unchanged
-- [x] Cap test still holds
+- [x] Test pins the 60-minute default
