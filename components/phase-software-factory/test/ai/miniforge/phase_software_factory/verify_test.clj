@@ -105,7 +105,7 @@
     ;; that caused the 2026-05-18 verify hang.
     (is (pos-int? verify/default-test-timeout-ms))
     (is (<= verify/default-test-timeout-ms (* 60 60 1000))
-        "default must stay under 1 hour — otherwise a hang still freezes the workflow for too long")))
+        "default must stay at most 1 hour — otherwise a hang still freezes the workflow for too long")))
 
 (deftest ^{:stratum 0} run-tests-kills-child-process-not-just-shell-test
   (testing "destroy-process-tree! kills `sh -c <cmd>` AND its descendant test runner"

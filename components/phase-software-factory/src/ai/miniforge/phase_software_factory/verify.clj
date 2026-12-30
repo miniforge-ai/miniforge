@@ -72,11 +72,12 @@
 
 (def ^{:stratum 0} default-test-timeout-ms
   "Default wall-clock budget for `run-tests!` before the test process is
-   destroyed. Picked so an absent override still bounds the verify phase:
-   30 min covers slow Polylith suites + CI cold cache, but stops the
-   ~indefinite hangs seen when bb test blocks on Docker acquire or stdin.
+   destroyed, so an absent override still bounds the verify phase. A full
+   `bb test` of every project takes about 29 min on its own and longer
+   beside running agents; 60 min fits it, and still ends a hung test
+   process, such as `bb test` blocked on a Docker acquire, within the hour.
    Override per spec via :spec/test-timeout-ms or per phase-config."
-  (* 30 60 1000))
+  (* 60 60 1000))
 
 (def ^{:stratum 0} ^:private output-settle-ms
   "How long a finished test process's output readers get to reach
