@@ -87,4 +87,53 @@
          (is (string? (credential/issue! root id))))
        (is (= (PosixFilePermissions/fromString "rw-------") @mode))))))
 
+(deftest ^{:stratum 1} test-withhold-on-unsafe-files
+  (isolated!
+   (fn [^Path root]
+     (let [id (scope)
+           pin (credential/issue! root id)
+           path (.toPath (first (.listFiles (.toFile root))))
+           alias (.resolve root "alias")
+           use! #(credential/invoke! root id pin (constantly :sent))]
+       (is (= :sent (use!)))
+       (let [confirm! disk/confirm!
+             open! (fn [file]
+                     (Files/setPosixFilePermissions path (PosixFilePermissions/fromString "rw-r-----"))
+                     (confirm! file))]
+         (with-redefs [disk/confirm! open!]
+           (is (nil? (use!))))
+         (Files/setPosixFilePermissions path (PosixFilePermissions/fromString "rw-------")))
+       (Files/createLink alias path)
+       (is (nil? (use!)))
+       (Files/delete alias)
+       (Files/setPosixFilePermissions path (PosixFilePermissions/fromString "rw-r-----"))
+       (is (nil? (use!)))
+       (Files/setPosixFilePermissions path (PosixFilePermissions/fromString "rw-------"))
+       (is (= :sent (use!)))
+       (Files/setPosixFilePermissions root (PosixFilePermissions/fromString "rwxr-x---"))
+       (is (nil? (use!)))
+       (is (nil? (credential/issue! root (scope))))
+       (Files/setPosixFilePermissions root (PosixFilePermissions/fromString "rwx------"))
+       (is (= :sent (use!)))
+       (Files/move path alias (make-array java.nio.file.CopyOption 0))
+       (is (nil? (use!)))
+       (Files/createSymbolicLink path alias (make-array FileAttribute 0))
+       (is (nil? (use!)))
+       (is (nil? (credential/issue! root id)))
+       (Files/delete path)
+       (Files/move alias path (make-array java.nio.file.CopyOption 0))
+       (spit (.toFile path) "0" :append true)
+       (is (nil? (use!)))))))
+
+(deftest ^{:stratum 1} test-fail-closed-on-uncertain-publication
+  (isolated!
+   (fn [root]
+     (let [id (scope)]
+       (doseq [bad [nil {} (sorted-map "x" 1) (assoc id :generation 2) (assoc id :run "../")
+                    (assoc id :extra true)]]
+         (is (nil? (credential/issue! root bad))))
+       (with-redefs [disk/confirm! (constantly nil)]
+         (is (nil? (credential/issue! root id))))
+       (is (nil? (credential/issue! root id)))))))
+
 (comment (test-reopen-only-the-approved-installation))
