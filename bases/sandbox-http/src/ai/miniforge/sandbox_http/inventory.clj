@@ -45,8 +45,8 @@
                        (= :sandbox/environment (:kind %))) objects)
          (= (count rows) (count (into #{} (map :id) objects))))))
 
-(defn- ^{:stratum 0} ready? [{:keys [snapshot principal checker targets]} tenant]
-  (let [project (:project targets)]
+(defn- ^{:stratum 0} ready? [{:keys [policy-project] :as ports} {:keys [snapshot principal checker targets]} tenant]
+  (let [project (if (contains? ports :policy-project) policy-project (:project targets))]
     (and (response/plain? project) (= :sandbox/project (:kind project))
          (= tenant (:tenant project)) (uuid? (:id project)) (= (:id project) (:project project))
          (try+
@@ -62,42 +62,29 @@
         (conj items item)
         (reduced nil)))))
 
-(defn- ^{:stratum 0} select-visible [actor id found row]
-  ;; An unavailable object decision must also mask an unrelated or absent ID.
-  (let [candidate (str (get-in row [:object :id]))]
-    (case (inspection/inspect candidate actor row)
-      :not-found found
-      :unavailable (reduced :unavailable)
-      (if (= candidate id) row found))))
-
-(defn- ^{:stratum 0} inspect! [actor id row]
-  (let [summary (public/summary row)
-        detail (public/detail row)
-        context (if (and summary detail) actor (dissoc actor :confirm!))
-        view (inspection/inspect id context row)]
+(defn- ^{:stratum 0} inspect! [actor id rows]
+  (let [view (inspection/inspect-inventory! id actor rows)]
     (case view
       :not-found {:status 404}
       :unavailable {:status 503}
-      (if (and summary detail)
-        {:status 200 :projection (cond-> (merge summary detail)
-                                   (:leaseId view) (assoc "leaseId" (:leaseId view)
-                                                          "leaseGeneration" (:leaseGeneration view)))}
-        {:status 503}))))
+      {:status 200 :projection view})))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} perform!
   "Use one trusted tenant inventory and current actor under the authority
    lock through delivery. Supply display fields already cleared for readers.
+   Retain :policy-project after plan withdrawal.
    Pass :request-session only for an independently authenticated request
    session. Omit it on principal-only routes to suppress lease disclosure."
-  [{:keys [actor policy-revision rows request-session]} command]
-  (let [tenant (:tenant command) id (target (:read command)) snapshot (:snapshot actor)
+  [{:keys [policy-revision rows request-session] :as ports} command]
+  (let [actor (when (response/plain? (:actor ports)) (:actor ports))
+        tenant (:tenant command) id (target (:read command)) snapshot (:snapshot actor)
         checker (:checker actor)
         decide (fn [& args]
                  (let [decision (apply checker args)]
                    (if (#{:allow :deny} decision) decision :indeterminate)))
-        current (when (response/plain? actor)
+        current (when actor
                   (cond-> (assoc actor :checker decide)
                     (not= request-session (:session actor)) (dissoc :session)))]
     (cond
@@ -106,17 +93,12 @@
       (not (and (= 4 (count command)) id)) {:status 400}
       (not (and (response/plain? snapshot) (pos-int? policy-revision) (= policy-revision (:mapping-revision snapshot))
                 (pos-int? (:revision snapshot)) (= tenant (:tenant snapshot)) (fn? checker)
-                (ready? actor tenant) (vector? rows) (consistent? tenant rows))) {:status 503}
+                (ready? ports actor tenant) (vector? rows) (consistent? tenant rows))) {:status 503}
       (= :list id)
       (let [items (reduce (partial visible (dissoc current :confirm!)) [] rows)]
         (if items
           {:status 200 :projection {"environments" items}}
           {:status 503}))
-      :else
-      (let [row (reduce (partial select-visible (dissoc current :confirm!) id) nil rows)]
-        (case row
-          nil {:status 404}
-          :unavailable {:status 503}
-          (inspect! current id row))))))
+      :else (inspect! current id rows))))
 
 (comment (perform! {} {}))

@@ -80,6 +80,19 @@
     (doseq [path [[:detail] [:detail "cost"] [:detail "services" 0] [:summary] [:summary "project"]]]
       (is (= {:status 503} (inspect (update-in ports (into [:rows 1] path) #(into (sorted-map) %))))))
     (is (= 1 @probes))
+    (let [policy (get-in actor [:targets :project])
+          retained (assoc (update ports :actor dissoc :targets :session) :policy-project policy)
+          seen (atom 0)
+          once (fn [snapshot who op object]
+                 (if (and (= object (:object row)) (> (swap! seen inc) 1))
+                   :indeterminate
+                   ((:checker actor) snapshot who op object)))]
+      (is (= snapshot (:projection (inspect retained))))
+      (is (= (page ports) (page retained)))
+      (is (= {:status 503} (inspect (assoc retained :policy-project nil))))
+      (is (= snapshot (:projection (inspect (-> ports (update :actor dissoc :session)
+                                                (assoc-in [:actor :checker] once))))))
+      (is (= 1 @seen)))
     (reset! now (Instant/parse (exposed "expiresAt")))
     (is (= snapshot (:projection (inspect ports))))
     (doseq [decision [:indeterminate nil :unknown]]
@@ -87,7 +100,9 @@
         (is (= {:status 503} (inspect offline)))
         (is (= {:status 503} (run! offline (random-uuid))))
         (is (= {:status 503} (page (assoc offline :rows []))))))
-    (doseq [bad [(update ports :actor #(into (sorted-map) %))
+    (doseq [bad [(assoc ports :actor (sorted-map "wrong" true))
+                 (assoc-in ports [:actor :principal] (sorted-map "wrong" true))
+                 (update ports :actor #(into (sorted-map) %))
                  (update-in ports [:actor :principal] #(into (sorted-map) %))
                  (assoc-in ports [:rows 1 :summary "expiresAt"] "2026-12-31T00:00:00.0000000001Z")
                  (assoc-in ports [:rows 1 :summary "observedAt"] "2026-12-31T00:00:00.1000000000Z")
