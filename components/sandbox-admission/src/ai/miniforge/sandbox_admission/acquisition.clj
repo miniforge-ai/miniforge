@@ -19,6 +19,8 @@
   "Require an independent observation of the exact first acquisition."
   (:require
    [ai.miniforge.agent-environment.interface :as environment]
+   [ai.miniforge.ledger-store.interface.protocol :as store]
+   [ai.miniforge.sandbox-admission.registry :as registry]
    [malli.core :as m]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -26,6 +28,22 @@
 (def ^{:private true :stratum 0} observed?
   (m/validator [:and [:fn #(and (map? %) (not (sorted? %)) (not (sorted? (:lease %))))]
                 [:map {:closed true} [:lease environment/Lease] [:target :uuid] [:correlation :uuid]]]))
+
+(defn ^{:stratum 0} claimable? [db tx worker]
+  (let [key [:sandbox/worker (:effect/id tx)]
+        row (registry/confirmed-read! db key)
+        entry (when worker (assoc worker :grant-id (:effect/grant-id tx)))
+        exact? #(= {:ledger/revision 1 :ledger/entry entry} %)]
+    (cond
+      (nil? worker) (= store/absent row)
+      (not= :proposed (:effect/state tx)) false
+      (= store/absent row) (and (= {:ledger/revision 1} (store/write-entry! db key nil entry))
+                                (exact? (registry/confirmed-read! db key)))
+      :else (exact? row))))
+
+(defn ^{:stratum 0} unsent? [tx]
+  (and (= :reconciled (:effect/state tx)) (false? (:effect/matched? tx))
+       (= {:sandbox/unsent (:effect/id tx)} (:effect/observed tx))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -44,7 +62,9 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} observe [probe! expected tx]
+(defn ^{:stratum 2} observe [probe! expected before? tx]
   (when (= tx expected)
-    (when-let [answer (acquisition tx (probe! (:effect/proposal tx)))]
-      {:effect/observed answer :effect/matched? true})))
+    (if (and before? (= :committing (:effect/state tx)) (true? (before?)))
+      {:effect/observed {:sandbox/unsent (:effect/id tx)} :effect/matched? false}
+      (when-let [answer (acquisition tx (probe! (:effect/proposal tx)))]
+        {:effect/observed answer :effect/matched? true}))))

@@ -58,31 +58,30 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} publish! [{:keys [ports tenant target fence] :as config} facts probe!]
-  (let [id (:operation facts)
-        locator {:operation-id id :tenant tenant :target target}
+(defn- ^{:stratum 1} publish! [{:keys [tenant target fence] :as config} id probe!]
+  (let [locator {:operation-id id :tenant tenant :target target}
         ;; Dispatch takes operation ownership before entering the service
         ;; fence. Release that ownership before locking for publication.
-        result (callbacks/recover-owned! ports locator probe!)
+        result (callbacks/recover-owned! config locator probe!)
         receipt (receipt-for result)]
     (if (and (= id (:operation-id result))
              (= {:ledger/revision 4}
-                (handoff/under-fence! fence #(settle! config facts receipt))))
+                (handoff/under-fence! fence #(settle! config (:facts result) receipt))))
       (:outcome result)
       :unconfirmed)))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} recover!
-  "Reconcile an earlier submission using the original protected admission
-   facts and an independent read-only observer. Never perform a new launch."
-  [config facts]
+  "Reopen the protected marker by operation ID. The independent read-only
+   probe receives the confirmed grant ID and original proposal. Never launch."
+  [config id]
   (try+
     (let [{:keys [ports journal tenant target fence probe!]} (when (response/plain? config) config)]
-      (if (and (response/plain? facts) (uuid? (:operation facts)) (uuid? tenant) (= tenant (:tenant facts))
+      (if (and (uuid? id) (uuid? tenant)
                (uuid? target) (response/plain? ports) (response/plain? journal) (fn? probe!)
                (instance? ReentrantLock fence) (not (.isHeldByCurrentThread ^ReentrantLock fence)))
-        (publish! config facts probe!)
+        (publish! config id probe!)
         :unconfirmed))
     (catch Object _ (unconfirmed (:throwable &throw-context)))))
 
@@ -102,7 +101,7 @@
                (instance? ReentrantLock fence) (not (.isHeldByCurrentThread ^ReentrantLock fence))
                (every? fn? [current! resolve! start! observe! (:clock ports)]))
         (let [result (dispatch! config id)]
-          (if (map? result) (publish! config result (constantly nil)) result))
+          (if (map? result) (publish! config id (constantly nil)) result))
         :blocked))
     (catch Object _ (unconfirmed (:throwable &throw-context)))))
 

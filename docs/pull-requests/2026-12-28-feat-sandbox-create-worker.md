@@ -28,6 +28,15 @@ Recheck current authority under the service lock at handoff. Keep the
 original identifier mapping while the issuer confirms the stored intent
 and current permissions. This allows dispatch with one store permit.
 
+Under operation ownership retain the original facts, grant ID and journal
+identity in protected admission storage before claim. Only the matching
+worker can use that marker. On restart supply the operation ID. Recheck the
+confirmed marker, root, proposal and grant ID under operation ownership.
+A committing effect with an intact signed two-event journal prefix could
+not have been submitted. Record this evidence durably. After the launch
+transition require an independent match or leave the outcome pending.
+This internal recovery does not require or restore the original caller's access.
+
 Release operation ownership before taking the service lock to publish the
 result. Leave uncertain outcomes open for reconciliation. Propagate
 fatal callback errors and restore interruptions after releasing ownership.

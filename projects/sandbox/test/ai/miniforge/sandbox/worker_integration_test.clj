@@ -17,6 +17,7 @@
 ;; limitations under the License.
 (ns ai.miniforge.sandbox.worker-integration-test
   (:require
+   [ai.miniforge.effect-transaction.interface :as effect]
    [ai.miniforge.sandbox-admission.interface :as admission]
    [ai.miniforge.sandbox-http.worker :as worker]
    [ai.miniforge.sandbox.service-fixtures :as fx]
@@ -82,6 +83,16 @@
     (when (#{:success :lost} scenario)
       (is (= (if (= :lost scenario) 3 4) (count (events))))
       (is (= :blocked (run!)))
+      (when (= :lost scenario)
+        (let [tx (effect/read-record (str (:directory ports) "/effects") id)
+              probe! (fn [grant proposal] (is (= grant (:effect/grant-id tx))) (evidence proposal))
+              recovery (assoc config :probe! probe!)]
+          (is (= :unconfirmed (worker/recover! (assoc config :probe! (constantly nil)) id)))
+          (is (= 3 (count (events))))
+          (is (= :acquired (worker/recover! recovery id)))
+          (is (= :acquired (worker/recover! recovery id)))
+          (is (= [1 2 3 4] (mapv #(get % "position") (events))))
+          (is (= "seeding" (get-in (events) [3 "payload" "to"])))))
       (is (= :acquired (:outcome (admission/recover-acquisition! ports locator evidence)))))
     (is (not (.isLocked fence)))
     (is (= (if (#{:success :lost} scenario) 1 0) (count @launched)))
@@ -89,31 +100,31 @@
       (is (= :unconfirmed (run!)))
       (is (= 1 (count @launched))))))
 
-(defn- ^{:stratum 0} transition-failure! [lost? {:keys [ports target] :as config} id events]
+(defn- ^{:stratum 0} transition-failure! [lost? {:keys [target] :as config} id events]
   (let [original operation/begin-provision!
         fault (fn [& args] (when lost? (apply original args)) nil)
-        input (admission/provision-input! ports fx/context id)
-        facts (admission/create-facts! ports fx/context (:request input) id)
         forbidden (fn [& _] (is false "no submission"))
         settings (assoc config :current! (constantly fx/context) :resolve! (partial w/plan target)
                         :start! forbidden :observe! forbidden :probe! forbidden)]
     (with-redefs [operation/begin-provision! fault]
       (is (= (if lost? :failed :unconfirmed) (worker/acquire! settings id))))
-    (is (= :failed (worker/recover! settings facts)))
+    (is (= :failed (worker/recover! settings id)))
     (is (= :blocked (worker/acquire! settings id)))
     (is (= "failed" (get-in (events) [3 "payload" "to"])))))
 
 (defn- ^{:stratum 0} late-failure! [phase error {:keys [ports target fence] :as config} id _]
   (let [calls (atom 0)
-        fail! (fn [& _] (throw (java.util.concurrent.ExecutionException. error)))
+        fail! (fn [& _]
+                (when (= :bare error)
+                  (.interrupt (Thread/currentThread))
+                  (throw (InterruptedException.)))
+                (throw (java.util.concurrent.ExecutionException. error)))
         context! (fn [_] (if (= phase (swap! calls inc)) (fail!) fx/context))
         launch! (fn [_ _] (if (= phase :start) (fail!) :handle))
         observe! (fn [_] (when (= phase :observe) (fail!)))
         settings (assoc config :current! context! :resolve! (partial w/plan target)
                         :start! launch! :observe! observe! :probe! fail!)
-        original (admission/provision-input! ports fx/context id)
-        facts (admission/create-facts! ports fx/context (:request original) id)
-        run! (if (= phase :probe) #(worker/recover! settings facts) #(worker/acquire! settings id))]
+        run! (if (= phase :probe) #(worker/recover! settings id) #(worker/acquire! settings id))]
     (when (= phase :probe) (is (= :unconfirmed (worker/acquire! settings id))))
     (if (instance? Error error)
       (is (thrown-with-msg? AssertionError #"late" (run!)))
@@ -121,13 +132,35 @@
             interrupted? (Thread/interrupted)]
         (is interrupted?)
         (is (= :unconfirmed result))))
+    (when (and (= :bare error) (#{:start :observe} phase))
+      (is (= :unknown-outcome (:effect/state (effect/read-record (str (:directory ports) "/effects") id)))))
     (is (not (.isLocked fence)))))
+
+(defn- ^{:stratum 0} crash! [{:keys [ports target] :as config} id events]
+  (let [forbidden (fn [& _] (is false "no provider call"))
+        settings (assoc config :current! (constantly fx/context) :resolve! (partial w/plan target)
+                        :start! forbidden :observe! forbidden :probe! forbidden)
+        commit! effect/commit-guarded!
+        crash (fn [dir tx clock admit! run!]
+                (let [claimed? (atom false)
+                      after (fn [claim!] (let [x (admit! claim!)] (reset! claimed? true) x))
+                      at #(if @claimed? (throw (java.io.IOException.)) (clock))]
+                  (commit! dir tx at after run!)))]
+    (with-redefs [effect/commit-guarded! crash]
+      (is (= :unconfirmed (worker/acquire! settings id))))
+    (is (= :committing (:effect/state (effect/read-record (str (:directory ports) "/effects") id))))
+    (is (= 2 (count (events))))
+    (is (= :unconfirmed (worker/recover! (assoc-in settings [:journal :expected] (:expected ports)) id)))
+    (is (= :failed (worker/recover! settings id)))
+    (is (= :failed (worker/recover! settings id)))
+    (is (= "failed" (get-in (events) [3 "payload" "to"])))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} test-unwind-before-propagating-callback-failures
+  (w/exercise! crash!)
   (doseq [phase [2 3 :start :observe :probe]
-          error [(AssertionError. "late") (InterruptedException.)]]
+          error [(AssertionError. "late") (InterruptedException.) :bare]]
     (w/exercise! (partial late-failure! phase error))))
 
 (deftest ^{:stratum 1} test-recover-the-original-admission-time

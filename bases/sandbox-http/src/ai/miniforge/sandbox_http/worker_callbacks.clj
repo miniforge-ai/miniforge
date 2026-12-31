@@ -21,6 +21,7 @@
    [ai.miniforge.resource-cleanup.interface :as cleanup]
    [ai.miniforge.sandbox-admission.interface :as admission]
    [ai.miniforge.sandbox-http.handoff :as handoff]
+   [ai.miniforge.sandbox-lifecycle.interface.operation :as operation]
    [slingshot.slingshot :refer [throw+ try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -33,15 +34,22 @@
     (apply callback args)
     (catch Object _
       (let [error (:throwable &throw-context)]
-        (when-let [cause (cleanup/fatal-cause error)] (vreset! failure cause))
+        (when-let [cause (cleanup/fatal-cause error)]
+          (vreset! failure cause)
+          (when (instance? InterruptedException cause)
+            (Thread/interrupted)
+            (throw (java.util.concurrent.ExecutionException. ^Throwable cause))))
         (throw+)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} recover-owned! [ports locator probe!]
-  (let [failure (volatile! nil)]
+(defn ^{:stratum 1} recover-owned! [{:keys [ports journal fence]} locator probe!]
+  (let [failure (volatile! nil)
+        before? (fn [facts]
+                  (handoff/under-fence! fence #(operation/before-launch? journal facts ((:clock ports)))))]
     (try
-      (admission/recover-acquisition! ports locator (partial capture! failure probe!))
+      (admission/recover-worker! ports locator (:expected journal)
+                                 (partial capture! failure before?) (partial capture! failure probe!))
       (finally (when-let [cause @failure] (throw cause))))))
 
 (defn ^{:stratum 1} commit! [{:keys [ports start! observe!] :as config} id initial prepared]
@@ -50,7 +58,8 @@
         start (partial capture! failure start! (:grant-id prepared))
         observe (partial capture! failure observe!)]
     (try
-      (admission/commit-provision! ports prepared (partial inspect false) (partial inspect true) start observe)
+      (admission/commit-provision! ports prepared {:journal (:expected (:journal config)) :facts (:facts initial)}
+                                   (partial inspect false) (partial inspect true) start observe)
       (finally (when-let [cause @failure] (throw cause))))))
 
 (comment (recover-owned! {} {} identity))
