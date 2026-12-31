@@ -21,6 +21,7 @@
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.messages.interface :as messages]
+   [ai.miniforge.sandbox-lifecycle.action-confirmation :as action]
    [ai.miniforge.sandbox-lifecycle.confirmation :as confirmation]
    [ai.miniforge.sandbox-lifecycle.polling :as polling]
    [ai.miniforge.sandbox-lifecycle.settlement :as settlement]
@@ -51,7 +52,20 @@
             (when-let [history (confirmation/history scope limit page-data)]
               (confirmation/confirmed? scope snapshot history)))))))
 
+(def ^{:stratum 0} action-length action/action-length)
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} confirmed-action?
+  "Check the complete local reset or clone observation sequence. Require
+   authenticated responses for this operation. Confer no access."
+  [tenant operation limit snapshot-data page-data]
+  (let [snapshot (polling/decode limit snapshot-data)]
+    (boolean
+     (and (uuid? tenant) (uuid? operation) snapshot (polling/snapshot? operation snapshot)
+          (let [scope {"tenantId" (str tenant) "operationId" (str operation) "version" "1.0"}]
+            (when-let [history (confirmation/history scope limit page-data action-length)]
+              (action/confirmed? snapshot history)))))))
 
 (defn ^{:stratum 1} record!
   "Hold the service fence and supply the original create facts and confirmed

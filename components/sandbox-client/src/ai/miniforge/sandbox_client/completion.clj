@@ -45,34 +45,37 @@
     404 {:outcome :missing}
     {:outcome :uncertain :operation-id id}))
 
-(defn- ^{:stratum 0} advance [scope limit {:keys [after seen frames cursor ids]} {:keys [status body]}]
+(defn- ^{:stratum 0} advance [scope limit length {:keys [after seen frames cursor ids]} {:keys [status body]}]
   (let [data (when (= 200 status) (aclone ^bytes body))
         {:strs [events nextCursor]} (page/decode scope after limit data)
         through (+ after (count events))
         distinct-ids (into ids (map #(get % "eventId")) events)]
     (when (and (seq events) (= through (count distinct-ids))
-               (<= through verification/create-length) (not (contains? seen nextCursor)))
+               (<= through length) (not (contains? seen nextCursor)))
       {:after through :seen (conj seen nextCursor) :ids distinct-ids
        :frames (conj frames {:cursor cursor :body data}) :cursor nextCursor})))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} collect! [{:keys [pins limit] :as settings} fetch! id]
+(defn- ^{:stratum 1} collect! [{:keys [pins limit] :as settings} fetch! id length]
   (let [scope {"version" "1.0" "tenantId" (:tenant pins) "operationId" (str id)}]
     (loop [state {:after 0 :frames [] :seen #{} :ids #{} :cursor nil}]
       (let [reply (read-page! settings fetch! id (:cursor state))
-            step (advance scope limit state reply)]
+            step (advance scope limit length state reply)]
         (cond
           (nil? step) (refusal id (:after state) limit reply)
-          (= verification/create-length (:after step)) (:frames step)
+          (= length (:after step)) (:frames step)
           :else (recur step))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} verify! [{:keys [limit pins] :as settings} fetch! id view snapshot]
-  (let [history (collect! settings fetch! id)]
+  (let [create? (= "create" (get view "action"))
+        length (if create? verification/create-length verification/action-length)
+        confirm? (if create? verification/confirmed? verification/confirmed-action?)
+        history (collect! settings fetch! id length)]
     (cond
       (map? history) history
-      (verification/confirmed? (parse-uuid (:tenant pins)) id limit snapshot history)
+      (confirm? (parse-uuid (:tenant pins)) id limit snapshot history)
       {:outcome :verified :value view}
       :else {:outcome :uncertain :operation-id id})))

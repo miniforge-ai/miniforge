@@ -64,8 +64,11 @@
         ("admitted" "provisioning" "seeding" "verifying") {:outcome :pending :value view}
         ("failed" "cancelled") (assoc recovery :outcome :failed)
         "refused" {:outcome :refused}
-        "ready" (if (and (= "create" (view "action")) (view "environmentId")
-                         (= verification/create-length (view "position")))
+        "ready" (if (and (view "environmentId")
+                         (case (view "action")
+                           "create" (= verification/create-length (view "position"))
+                           ("reset" "clone") (= verification/action-length (view "position"))
+                           false))
                   (completion/verify! settings fetch! id view data)
                   (assoc recovery :outcome :uncertain))
         (assoc recovery :outcome :uncertain)))
