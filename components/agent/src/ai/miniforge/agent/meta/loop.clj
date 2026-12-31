@@ -9,6 +9,7 @@
    Layer 1: Context from an event stream; one pass of the pipeline
    Layer 2: Context constructor and the meta-loop cycle (stateful)"
   (:require
+   [ai.miniforge.agent.meta.dependency-feed :as dependency]
    [ai.miniforge.agent.meta.sli-subscriber :as sli-subscriber]
    [ai.miniforge.reliability.interface :as reliability]
    [ai.miniforge.diagnosis.interface :as diagnosis]
@@ -34,9 +35,12 @@
 ;; Pipeline stages
 (defn- ^{:stratum 0} compute-reliability
   "Step 1: Compute SLIs, check SLOs, update error budgets."
-  [reliability-engine metrics]
+  [{:keys [reliability-engine pending-store]} metrics]
   (when reliability-engine
-    (reliability/compute-cycle! reliability-engine metrics)))
+    (let [result (reliability/compute-cycle! reliability-engine metrics)]
+      ;; Engine state has advanced even if diagnosis or the FSM later fails.
+      (when (and result pending-store) (dependency/acknowledge! pending-store metrics))
+      result)))
 
 (defn- ^{:stratum 0} evaluate-degradation
   "Step 2: Evaluate budget state and transition degradation mode if warranted."
@@ -130,9 +134,8 @@
 
 (defn- ^{:stratum 1} execute-cycle
   [ctx metrics diagnosis-data]
-  (let [{:keys [reliability-engine degradation-manager
-                diagnosis-config improvement-pipeline]} ctx
-        reliability-result (compute-reliability reliability-engine metrics)
+  (let [{:keys [degradation-manager diagnosis-config improvement-pipeline]} ctx
+        reliability-result (compute-reliability ctx metrics)
         degradation-mode (or (evaluate-degradation degradation-manager reliability-result)
                              :nominal)
         diagnosis-result (run-diagnosis diagnosis-data reliability-result diagnosis-config)
@@ -171,7 +174,8 @@
      ctx     - meta-loop context from create-meta-loop-context
      metrics - map of collected metrics for SLI computation:
                {:workflow-metrics :phase-metrics :gate-metrics
-                :tool-metrics :failure-events :context-metrics}
+                :tool-metrics :failure-events :context-metrics
+                :dependency/incidents :dependency/recoveries}
      diagnosis-data - map for diagnosis engine:
                       {:slo-checks :failure-events :training-examples :phase-metrics}
 
