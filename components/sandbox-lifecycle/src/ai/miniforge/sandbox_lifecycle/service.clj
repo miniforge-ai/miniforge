@@ -69,3 +69,8 @@
     (if (pos-int? (:ledger/revision result))
       (select-keys result [:ledger/revision])
       (anomaly/anomaly :unavailable (translate :unavailable) {}))))
+
+(defn ^{:stratum 2} with-pinned! [ports f]
+  (protected! ports
+              #(let [db (open ports)]
+                 (if (anomaly/anomaly? db) :unavailable (f db)))))
