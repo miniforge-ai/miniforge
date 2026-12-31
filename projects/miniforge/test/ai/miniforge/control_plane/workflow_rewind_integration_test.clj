@@ -7,6 +7,7 @@
             [ai.miniforge.control-plane.workflow-continuation-fixtures :as fixture]
             [ai.miniforge.event-journal-test-support :as support]
             [ai.miniforge.event-stream.interface.attested :as journal]
+            [ai.miniforge.execution-grant.interface :as grant]
             [ai.miniforge.execution-grant.run-authority-native-fixtures :as native]
             [ai.miniforge.workflow-identity.interface.generations :as generations]
             [clojure.test :refer [deftest is]]
@@ -14,7 +15,7 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} retain-snapshot! [host owner stream location manifest]
+(defn- ^{:stratum 0} retain-snapshot! [host owner stream location manifest change]
   (let [controller (:controller host)
         id (:workflow/id owner)
         store (journal/open! ((:directory host) id) controller id (count @stream) #(first (get @stream %)))
@@ -24,7 +25,7 @@
                :machine/state (:workflow/machine-state manifest)
                :snapshot/path (:workflow/machine-snapshot-path manifest)}]
     (try+
-      (let [receipt (journal/append! store controller owner draft)]
+      (let [receipt (journal/append! store controller owner (change draft))]
         (is (journal/verified? controller owner receipt))
         (swap! stream conj [owner receipt]))
       (finally (journal/close! store)))))
@@ -135,7 +136,7 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} rewind-host [{:keys [target actor prior stream disk]} active permission location report? expected]
+(defn- ^{:stratum 1} rewind-host [{:keys [target actor prior stream disk]} active permission location report expected]
   (assoc target
          :read-checkpoint! (fn [_] @active)
          :checkpoint-location (constantly location)
@@ -148,7 +149,7 @@
                             (is (= expected phase))
                             (is (= (get-in disk [:manifest :checkpoint/generation])
                                    (get-in selection [:reference :checkpoint/generation])))
-                            (when report? (retain-snapshot! target prior stream location manifest))
+                            (when report (retain-snapshot! target prior stream location manifest report))
                             (reset! active {:manifest manifest :files data}))))
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -162,7 +163,7 @@
                active (atom disk)
                permission (atom true)
                location {:checkpoint/root dir :checkpoint/run-directory (str dir "/" (:workflow/id subject))}
-               host (rewind-host sample active permission location true :plan)]
+               host (rewind-host sample active permission location identity :plan)]
            (check-before-write! host subject actor)
            (is (true? @permission))
            (is (= disk @active))
@@ -170,20 +171,38 @@
            (is (false? @permission))
            (check-current! sample active)))))))
 
-(deftest ^{:stratum 2 :integration true} missing-write-receipt-leaves-no-selectable-generation
+(deftest ^{:stratum 2 :integration true} missing-or-mismatched-write-receipt-keeps-the-generation-pending
   (native/call-with-root
    (fn [root]
-     (support/with-directory
-       (fn [dir]
-         (let [{:keys [subject actor disk launched] :as sample} (fixture/scenario! root dir :governed :paused)
-               active (atom disk)
-               location {:checkpoint/root dir :checkpoint/run-directory (str dir "/" (:workflow/id subject))}
-               host (rewind-host sample active (atom true) location false :plan)]
-           (is (anomaly/any-anomaly? ((rewind/rewinder host) subject :plan actor)))
-           (is (empty? @launched))
-           (is (not= disk @active))
-           (is (nil? (generations/load-current (:controller host) (:workflow/id subject)
-                                               (:read-checkpoint! host))))))))))
+     (doseq [change [nil
+                     #(update-in % [:checkpoint/location :checkpoint/run-directory] str "-elsewhere")
+                     #(assoc % :machine/state :unrelated)
+                     #(assoc % :snapshot/path "elsewhere")
+                     #(update % :snapshot/size-bytes inc)]]
+       (support/with-directory
+         (fn [dir]
+           (let [{:keys [subject actor prior disk launched stream consumed] :as sample}
+                 (fixture/scenario! root dir :governed :paused)
+                 id (:workflow/id subject)
+                 active (atom disk)
+                 location {:checkpoint/root dir :checkpoint/run-directory (str dir "/" id)}
+                 host (rewind-host sample active (atom true) location change :plan)
+                 controller (:controller host)]
+             (is (anomaly/any-anomaly? ((rewind/rewinder host) subject :plan actor)))
+             (is (empty? @launched))
+             (is (false? @consumed))
+             (is (= (if change 2 1) (count @stream)))
+             (when change
+               (let [[owner event] (peek @stream)]
+                 (is (= prior owner))
+                 (is (= :workflow/machine-snapshot-written (:event/type event)))
+                 (is (journal/verified? controller prior event))))
+             (is (not= disk @active))
+             (is (= :pending (get-in @(:store controller) [[:workflow/checkpoint id] :ledger/entry :state])))
+             (is (nil? (generations/load-current controller id (:read-checkpoint! host))))
+             (is (= (select-keys prior [:workflow/attempt-id :authority/fence-generation])
+                    (:authority/attempt (grant/read-identified-run-authority root id
+                                                                             (:workflow/identity-digest subject))))))))))))
 
 (deftest ^{:stratum 2} ^:integration rewind-keeps-only-the-earlier-phase-and-workspace
   (native/call-with-root
@@ -195,7 +214,7 @@
                active (atom disk)
                permission (atom true)
                location {:checkpoint/root dir :checkpoint/run-directory (str dir "/" (:workflow/id subject))}
-               host (assoc (rewind-host (assoc sample :disk disk) active permission location true :build)
+               host (assoc (rewind-host (assoc sample :disk disk) active permission location identity :build)
                            :restore (partial later-restore (:restore target))
                            :validate-rewind? (constantly true))
                attempt (fn [paths]
