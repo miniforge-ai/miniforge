@@ -19,6 +19,7 @@
   "Negotiated operations with the enrolled local Sandbox service."
   (:require
    [ai.miniforge.sandbox-client.completion :as completion]
+   [ai.miniforge.sandbox-lifecycle.interface.catalog :as catalog]
    [ai.miniforge.sandbox-lifecycle.interface.discovery :as discovery]
    [ai.miniforge.sandbox-lifecycle.interface.page :as page]
    [ai.miniforge.sandbox-lifecycle.interface.plan :as plan]
@@ -92,6 +93,8 @@
     (= 403 status) {:outcome :refused}
     (= 404 status) {:outcome :missing}
     (= 409 status) {:outcome :conflict}
+    (and (= :catalog verb) (= 200 status))
+    (if-let [value (catalog/decode limit body)] {:outcome :read :value value} {:outcome :unavailable})
     (= :create verb) (accepted status limit body)
     (and (= :status verb) (= 200 status))
     (snapshot settings #(exchange! settings % identity) id (aclone ^bytes body))
@@ -101,8 +104,12 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} invoke! [{:keys [pins limit profile] :as settings} command request]
-  (let [{:keys [status body]} (exchange! settings [:capabilities] identity)
+(defn ^{:stratum 2} invoke! [client command request]
+  ;; A read can outlive the profile that provisioned the environment.
+  (let [{:keys [pins limit profile] :as settings} (if (#{:capabilities :status :events} (first request))
+                                                    (dissoc client :profile)
+                                                    client)
+        {:keys [status body]} (exchange! settings [:capabilities] identity)
         offer (when (= 200 status) (discovery/negotiate pins (first request) profile limit body))]
     (cond
       (= 401 status) {:outcome :unauthenticated}

@@ -10,6 +10,7 @@
             [ai.miniforge.event-stream.interface.attested :as journal]
             [ai.miniforge.execution-grant.interface :as grant]
             [ai.miniforge.execution-grant.run-authority-native-fixtures :as native]
+            [ai.miniforge.file-durability.interface :as durability]
             [ai.miniforge.workflow-identity.interface :as identity]
             [clojure.test :refer [deftest is]]))
 
@@ -48,10 +49,28 @@
         next-owner (grant/advance-run-attempt! root (:workflow/id parent) (:workflow/identity-digest parent) attempt)]
     (is (= 2 (get-in next-owner [:authority/attempt :authority/fence-generation])))))
 
-(defn- ^{:stratum 0} confirmed! [{:keys [parent actor]} {:keys [target request ticket link sent]}]
-  (let [launch! (child/launcher target)]
-    (is (= ::submitted (launch! request actor)))
-    (is (anomaly/any-anomaly? (launch! request actor))))
+(defn- ^{:stratum 0} observe-read! [reads operate! root op budget]
+  (swap! reads conj [(:record/operation op) (:record/id op)])
+  (operate! root op budget))
+
+(defn- ^{:stratum 0} observe-turn! [budgets read! guard! root id budget stop prepare!]
+  (swap! budgets conj [id (:launch/record-count budget)])
+  (with-redefs [durability/operate-record! read!]
+    (guard! root id budget stop prepare!)))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} confirmed! [{:keys [parent actor]} {:keys [target request ticket link sent]}]
+  (let [launch! (child/launcher target)
+        reads (atom [])
+        budgets (atom [])
+        read! (partial observe-read! reads durability/operate-record!)
+        guard! (partial observe-turn! budgets read! durability/with-current-record!)]
+    (with-redefs [durability/with-current-record! guard!]
+      (is (= ::submitted (launch! request actor)))
+      (is (= (repeat 3 [:read (str (:workflow/id parent))]) @reads))
+      (is (anomaly/any-anomaly? (launch! request actor)))
+      (is (= [[(str (:workflow/id request)) (inc (count @reads))]] @budgets))))
   (let [[source owner claims copies proof] (first @sent)
         receipt (last @link)
         scope (select-keys (:pin target) [:tenant/id :authority/root-id])
@@ -67,12 +86,11 @@
     (is (journal/verified? (:controller target) owner receipt))
     (is (not (journal/verified? (:controller target) parent receipt)))))
 
-;------------------------------------------------------------------------------ Layer 1
-
 (defn- ^{:stratum 1} refusal! [{:keys [parent actor stopped?]} {:keys [target request sent link ticket]}]
   (let [start! (child/launcher target)]
     (is (anomaly/any-anomaly? (start! request (random-uuid))))
-    (doseq [r [(:workflow/id request) (assoc request :parent parent) (assoc request :execution/mode nil)
+    (doseq [r [(:workflow/id request) (assoc request :launch/record-count 4)
+               (assoc request :parent parent) (assoc request :execution/mode nil)
                (assoc request :workflow/id (:workflow/id parent))]]
       (is (anomaly/any-anomaly? (start! r actor)))))
   (doseq [bad [(dissoc target :consume-child!)

@@ -20,6 +20,7 @@
    [ai.miniforge.ledger-store.interface :as ledger]
    [ai.miniforge.ledger-store.interface.protocol :as store]
    [ai.miniforge.runtime-signing.interface :as signing]
+   [ai.miniforge.sandbox-lifecycle.action-journal-checks :as checks]
    [ai.miniforge.sandbox-lifecycle.fence-test :as commands]
    [ai.miniforge.sandbox-lifecycle.inspection-test :as fx]
    [ai.miniforge.sandbox-lifecycle.interface.action-record :as request]
@@ -87,7 +88,8 @@
           (is (not= first-id other))
           (is (= other (run! again changed clone)))
           (is (= :conflict (run! again row (assoc-in clone [:body "arguments" "destinationProject"] "new")))))
-        (is (= 2 (count (store/entries db)))))
+        (is (= 2 (count (store/entries db))))
+        (checks/check-journal! config id first-id reset clone row))
       (finally (.unlock lock)))))
 
 ;------------------------------------------------------------------------------ Layer 1

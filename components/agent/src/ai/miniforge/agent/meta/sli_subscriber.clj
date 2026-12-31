@@ -11,7 +11,7 @@
    reads the entries dropped.
 
    Layer 0: window-ms, step-feed, append-entries, drop-expired
-   Layer 1: apply-event!
+   Layer 1: apply-event!, record-probe!
    Layer 2: subscribe-to-run!"
   (:require
    [ai.miniforge.agent.meta.sli-feed :as sli-feed]
@@ -33,6 +33,16 @@
    `sli-feed/process-event`, and the entries that event gives."
   [[state _] event]
   (sli-feed/process-event state event))
+
+(defn- ^{:stratum 0} retention-time
+  "The event contract also admits Instant. SLI windows compare Date values."
+  [ts]
+  (cond
+    (instance? java.util.Date ts) ts
+    (and (instance? java.time.Instant ts)
+         (not (.isBefore ^java.time.Instant ts (java.time.Instant/ofEpochMilli Long/MIN_VALUE)))
+         (not (.isAfter ^java.time.Instant ts (java.time.Instant/ofEpochMilli Long/MAX_VALUE))))
+    (java.util.Date/from ts)))
 
 (defn- ^{:stratum 0} append-entries
   "STORE with each entry's :entry appended to the vector under its
@@ -63,11 +73,21 @@
    so two events delivered at once on different threads never step from
    the same state."
   [feed metrics-store retention-ms event]
-  (let [[_ entries] (swap! feed step-feed event)]
+  (let [[_ entries] (swap! feed step-feed (update event :event/timestamp retention-time))]
     (when entries
       (let [cutoff (java.util.Date. (- (System/currentTimeMillis) retention-ms))]
         (swap! metrics-store
                #(-> % (append-entries entries) (drop-expired cutoff)))))))
+
+(defn ^{:stratum 1} record-probe!
+  "Apply a verified provider probe with the same retention as run events."
+  [ctx vendor started-at]
+  (let [now (java.util.Date.)
+        windows (get-in ctx [:reliability-engine :config :windows])
+        cutoff (java.util.Date. (- (.getTime now) (apply max (map window-ms windows))))
+        entry (sli-feed/verified-probe vendor (random-uuid) started-at now)]
+    (swap! (:metrics-store ctx) #(-> % (append-entries [entry]) (drop-expired cutoff)))
+    nil))
 
 ;------------------------------------------------------------------------------ Layer 2
 

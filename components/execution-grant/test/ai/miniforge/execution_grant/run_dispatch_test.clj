@@ -33,6 +33,8 @@
   (let [stopped? (ref false)
         expected (owner)]
     (with-redefs [durability/with-current-record! refuse-call!]
+      (doseq [n [nil -1 0 5 1.5 "4"]]
+        (is (= :invalid-input (:anomaly/type (grant/with-run-attempt! fixture/root expected stopped? refuse-call! n)))))
       (doseq [invalid [nil (atom false) (ref :open)]]
         (is (= :invalid-input (:anomaly/type (grant/with-run-attempt! fixture/root expected invalid refuse-call!)))))
       (doseq [incomplete (map #(dissoc expected %) (keys expected))]
@@ -52,7 +54,8 @@
                    (fixture/observed unowned)
                    (fixture/observed stopped)]]
       (with-redefs [durability/with-current-record! (partial present! stopped? reply)]
-        (is (anomaly/anomaly? (grant/with-run-attempt! fixture/root expected stopped? refuse-call!)))))
+        (is (anomaly/anomaly? (grant/with-run-attempt! fixture/root expected stopped? refuse-call!)))
+        (is (anomaly/anomaly? (grant/with-run-attempt! fixture/root expected stopped? refuse-call! 4)))))
     (with-redefs [durability/with-current-record! (partial present! stopped? (observed expected))]
       (is (= ::started (grant/with-run-attempt! fixture/root expected stopped? #(constantly ::started))))
       (is (anomaly/anomaly? (grant/with-run-attempt! fixture/root expected stopped? fixture/io-failure))))))

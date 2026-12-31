@@ -27,7 +27,7 @@
 (defn- ^{:stratum 0} plain? [value]
   (and (map? value) (not (sorted? value)) (not (record? value))))
 
-(def ^{:private true :stratum 0} lease?
+(def ^{:stratum 0} lease?
   (m/validator
    [:map {:closed true}
     [:lease/tenant-id :uuid] [:lease/run-id :uuid] [:lease/task-id :uuid]
