@@ -61,7 +61,7 @@
                   (assoc :clock #(deref now) :confirm! (fn [_] (swap! probes inc) current)
                          :checker (fn [_ who op object]
                                     (if (= [who op object] [fx/principal :sandbox/read (:object row)]) @verdict :deny))))
-        ports {:actor actor :policy-revision 1 :rows [other row]}
+        ports {:actor actor :request-session (:session actor) :policy-revision 1 :rows [other row]}
         run! #(inventory/perform! %1 (command %2))
         page #(run! % nil)
         inspect #(run! % id)]
@@ -74,10 +74,24 @@
       (is (= (assoc snapshot "leaseId" "lease" "leaseGeneration" 2) (:projection result))))
     (is (= 1 @probes))
     (is (= snapshot (:projection (inspect (assoc-in ports [:actor :session] (random-uuid))))))
+    (is (= snapshot (:projection (inspect (dissoc ports :request-session)))))
+    (is (= snapshot (:projection (inspect (assoc ports :request-session (random-uuid))))))
+    (is (= 1 @probes))
+    (doseq [path [[:detail] [:detail "cost"] [:detail "services" 0] [:summary] [:summary "project"]]]
+      (is (= {:status 503} (inspect (update-in ports (into [:rows 1] path) #(into (sorted-map) %))))))
     (is (= 1 @probes))
     (reset! now (Instant/parse (exposed "expiresAt")))
     (is (= snapshot (:projection (inspect ports))))
-    (doseq [bad [(assoc ports :rows [row row]) (assoc ports :policy-revision 2)
+    (doseq [decision [:indeterminate nil :unknown]]
+      (let [offline (assoc-in ports [:actor :checker] (constantly decision))]
+        (is (= {:status 503} (inspect offline)))
+        (is (= {:status 503} (run! offline (random-uuid))))
+        (is (= {:status 503} (page (assoc offline :rows []))))))
+    (doseq [bad [(update ports :actor #(into (sorted-map) %))
+                 (update-in ports [:actor :principal] #(into (sorted-map) %))
+                 (assoc-in ports [:rows 1 :summary "expiresAt"] "2026-12-31T00:00:00.0000000001Z")
+                 (assoc-in ports [:rows 1 :summary "observedAt"] "2026-12-31T00:00:00.1000000000Z")
+                 (assoc ports :rows [row row]) (assoc ports :policy-revision 2)
                  (assoc-in ports [:rows 1 :summary "environmentId"] "other")
                  (assoc-in ports [:rows 1 :summary "project" "id"] (str (random-uuid)))
                  (assoc-in ports [:rows 1 :summary "token"] "private")]]
@@ -87,6 +101,7 @@
       (is (= {:status 503} (inspect (update-in ports [:rows 1 :detail] merge extra)))))
     (doseq [unavailable [:indeterminate nil :unknown]]
       (reset! verdict unavailable)
+      (is (= {:status 503} (run! ports (random-uuid))))
       (is (= {:status 503} (page ports)))
       (is (= {:status 503} (inspect ports))))
     (reset! verdict :deny)
@@ -95,10 +110,13 @@
     (is (= {:status 401} (inventory/perform! ports (assoc (command id) :caller "other"))))
     (is (= {:status 400} (inventory/perform! ports (assoc-in (command nil) [:read :cursor] "opaque"))))
     (is (= 2 @probes))
-    (let [rows (mapv (fn [_] (record-for (random-uuid))) (range 33))
-          many (assoc-in (assoc ports :rows rows) [:actor :checker] (constantly :allow))]
+    (let [rows (mapv (fn [_] (record-for (random-uuid))) (range 40))
+          seen (atom 0)
+          checker (fn [_ _ action _] (when (= :sandbox/read action) (swap! seen inc)) :allow)
+          many (assoc-in (assoc ports :rows rows) [:actor :checker] checker)]
       (is (= {:status 503} (page many)))
-      (is (= 32 (count (get-in (page (update many :rows pop)) [:projection "environments"]))))
+      (is (= 33 @seen))
+      (is (= 32 (count (get-in (page (update many :rows subvec 0 32)) [:projection "environments"]))))
       (is (= 2 @probes)))
     (is (= {:status 503} (page (assoc-in ports [:rows 0 :object :tenant] (random-uuid)))))
     (is (= {:status 503} (page (assoc-in ports [:actor :snapshot :tenant] (random-uuid)))))))

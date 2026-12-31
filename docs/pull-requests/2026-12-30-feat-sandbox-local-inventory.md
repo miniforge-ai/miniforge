@@ -42,6 +42,11 @@ Supply a bounded snapshot of the authenticated tenant. Protect rows
 and actor mappings under the same lock through delivery. Supply
 only display values cleared for the environment reader. Preserve the
 snapshot version and response byte limit at the transport boundary.
+The local principal signature does not authenticate a session. Omit
+`:request-session` unless the adapter independently verifies that session
+for this request. Never copy it from the stored actor. Without a match
+the handler withholds both lease fields. Check policy availability on
+the enrolled project before consulting the inventory.
 Keep detailed operations and log access separately authorized.
 Withdraw the handlers to roll back. No storage migration is required.
 

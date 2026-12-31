@@ -20,7 +20,8 @@
   (:require
    [ai.miniforge.sandbox-http.response :as response]
    [ai.miniforge.sandbox-lifecycle.interface.inspection :as inspection]
-   [ai.miniforge.sandbox-lifecycle.interface.inventory :as public]))
+   [ai.miniforge.sandbox-lifecycle.interface.inventory :as public]
+   [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -44,12 +45,30 @@
                        (= :sandbox/environment (:kind %))) objects)
          (= (count rows) (count (into #{} (map :id) objects))))))
 
+(defn- ^{:stratum 0} ready? [{:keys [snapshot principal checker targets]} tenant]
+  (let [project (:project targets)]
+    (and (response/plain? project) (= :sandbox/project (:kind project))
+         (= tenant (:tenant project)) (uuid? (:id project)) (= (:id project) (:project project))
+         (try+
+           (#{:allow :deny} (checker snapshot principal :sandbox/discover project))
+           (catch java.io.IOException _ false)))))
+
 (defn- ^{:stratum 0} visible [actor items row]
   (let [id (str (get-in row [:object :id]))]
     (case (inspection/inspect id actor row)
       :not-found items
       :unavailable (reduced nil)
-      (if-let [item (public/summary row)] (conj items item) (reduced nil)))))
+      (if-let [item (when (< (count items) 32) (public/summary row))]
+        (conj items item)
+        (reduced nil)))))
+
+(defn- ^{:stratum 0} select-visible [actor id found row]
+  ;; An unavailable object decision must also mask an unrelated or absent ID.
+  (let [candidate (str (get-in row [:object :id]))]
+    (case (inspection/inspect candidate actor row)
+      :not-found found
+      :unavailable (reduced :unavailable)
+      (if (= candidate id) row found))))
 
 (defn- ^{:stratum 0} inspect! [actor id row]
   (let [summary (public/summary row)
@@ -70,24 +89,34 @@
 (defn ^{:stratum 1} perform!
   "Use one trusted tenant inventory and current actor under the authority
    lock through delivery. Supply display fields already cleared for readers.
-   Keep lease confirmation local to an authorized detail request."
-  [{:keys [actor policy-revision rows]} command]
+   Pass :request-session only for an independently authenticated request
+   session. Omit it on principal-only routes to suppress lease disclosure."
+  [{:keys [actor policy-revision rows request-session]} command]
   (let [tenant (:tenant command) id (target (:read command)) snapshot (:snapshot actor)
         checker (:checker actor)
-        current (assoc actor :checker (fn [& args]
-                                        (let [decision (apply checker args)]
-                                          (if (#{:allow :deny} decision) decision :indeterminate))))]
+        decide (fn [& args]
+                 (let [decision (apply checker args)]
+                   (if (#{:allow :deny} decision) decision :indeterminate)))
+        current (when (response/plain? actor)
+                  (cond-> (assoc actor :checker decide)
+                    (not= request-session (:session actor)) (dissoc :session)))]
     (cond
+      (not (and current (response/plain? (:principal current)))) {:status 503}
       (not (enrolled? actor command)) {:status 401}
       (not (and (= 4 (count command)) id)) {:status 400}
       (not (and (response/plain? snapshot) (pos-int? policy-revision) (= policy-revision (:mapping-revision snapshot))
                 (pos-int? (:revision snapshot)) (= tenant (:tenant snapshot)) (fn? checker)
-                (vector? rows) (consistent? tenant rows))) {:status 503}
+                (ready? actor tenant) (vector? rows) (consistent? tenant rows))) {:status 503}
       (= :list id)
       (let [items (reduce (partial visible (dissoc current :confirm!)) [] rows)]
-        (if (and items (<= (count items) 32))
+        (if items
           {:status 200 :projection {"environments" items}}
           {:status 503}))
-      :else (inspect! current id (some #(when (= id (str (get-in % [:object :id]))) %) rows)))))
+      :else
+      (let [row (reduce (partial select-visible (dissoc current :confirm!) id) nil rows)]
+        (case row
+          nil {:status 404}
+          :unavailable {:status 503}
+          (inspect! current id row))))))
 
 (comment (perform! {} {}))
