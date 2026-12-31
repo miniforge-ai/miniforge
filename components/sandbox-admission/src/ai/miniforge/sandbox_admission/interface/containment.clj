@@ -20,6 +20,7 @@
   (:require
    [ai.miniforge.agent-environment.interface :as environment]
    [ai.miniforge.sandbox-admission.containment :as containment]
+   [ai.miniforge.sandbox-admission.withdrawal-debt :as debt]
    [malli.core :as m])
   (:import (java.time Instant)))
 
@@ -42,9 +43,17 @@
                [:map {:closed true}
                 [:decision :uuid] [:target target] [:action [:= :withdraw-access]]
                 [:issued instant] [:expires instant]]]
+        address [:and [:fn plain?] [:map {:closed true} [:tenant :uuid] [:operation :uuid] [:event :uuid]]]
+        status [:enum :applied :refused :unknown :unconfirmed]
+        debt [:and [:fn plain?]
+              [:map {:closed true} [:prior prior] [:audit [:= :pending]]
+               [:execution status] [:preview status] [:trigger [:fn #(or (= :invalid %) (cause? %))]]]]
+        evidence [:and [:fn plain?]
+                  [:map {:closed true} [:address address] [:at instant] [:withdrawal debt]]]
         ports [:and [:fn plain?]
                [:map {:closed true} [:clock fn?] [:execution! fn?] [:preview! fn?]]]]
-    {:target? (m/validator target) :valid? (m/validator [:tuple target prior ports])}))
+    {:address? (m/validator address) :evidence? (m/validator evidence)
+     :target? (m/validator target) :valid? (m/validator [:tuple target prior ports])}))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -65,5 +74,21 @@
                       (if (cause? cause)
                         (withdraw! (when (target? x) x) cause)
                         (withdraw! nil :invalid)))}))))
+
+(defn ^{:stratum 2} retain!
+  "After withdrawal, store the private report under a stable tenant,
+   operation and event UUID. Supply a pinned private file ledger and
+   signing custody. Serialize writers. On :unknown reconcile all potentially
+   live bindings before reactivation. Never delay withdrawal for this call."
+  [ports address at withdrawal]
+  (debt/retain! ports checks {:address address :at at :withdrawal withdrawal}))
+
+(defn ^{:stratum 2} retry-audit!
+  "Reopen the protected report under the same fence. Supply a trusted
+   idempotent audit writer that acknowledges the exact private report as
+   {:confirmed report} after durable publication. Never publish raw evidence
+   to clients. The result describes audit only. No provider call is made."
+  [ports address publish!]
+  (debt/retry! ports checks address publish!))
 
 (comment (arm nil nil nil))

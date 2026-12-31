@@ -5,6 +5,7 @@
         ai.miniforge/anomaly {:local/root "../anomaly"}
         ai.miniforge/ledger-store {:local/root "../ledger-store"}
         ai.miniforge/messages {:local/root "../messages"}
+        ai.miniforge/resource-cleanup {:local/root "../resource-cleanup"}
         ai.miniforge/runtime-signing {:local/root "../runtime-signing"}
         ai.miniforge/tenancy {:local/root "../tenancy"}
         metosin/malli {:mvn/version "0.16.4"}}
