@@ -43,6 +43,7 @@
     (is (not (contains? view "catalog")))
     (is (= result (run! ports)))
     (doseq [changed [(assoc ports :target (random-uuid)) (assoc ports :source-revision "second")
+                     (assoc-in ports [:context :snapshot :controllers fx/actor] (random-uuid))
                      (assoc-in ports [:context :session] (random-uuid))]]
       (is (= {:status 409} (run! changed))))
     (is (= {:status 422} (run! (assoc-in ports [:profile :verified-isolation] #{}))))
@@ -60,6 +61,7 @@
     (is (= {:status 503} (run! (assoc-in ports [:context :checker] (constantly :indeterminate)))))
     (is (= {:status 503} (run! (assoc ports :policy-revision 2))))
     (is (= {:status 503} (run! (assoc-in ports [:context :targets :dataset :id] (random-uuid)))))
+    (is (= {:status 503} (run! (update-in ports [:context :snapshot] dissoc :controllers))))
     (is (= {:status 400} (plan/review! ports fx/command)))
     (is (= result (run! ports)))))
 

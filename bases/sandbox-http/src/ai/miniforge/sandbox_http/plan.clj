@@ -94,6 +94,7 @@
       (not (and (uuid? target) (uuid? session) (fn? checker)
                 (pos-int? policy-revision) (= policy-revision (:mapping-revision snapshot))
                 (pos-int? (:revision snapshot))
+                (uuid? (get-in snapshot [:controllers (:principal command)]))
                 (every? #(object-bound? (:tenant command) targets %) [:project :definition :dataset])
                 (every? #(and (string? %) (not (str/blank? %))) [project-name source-revision plan-ref])
                 (re-matches #"[a-zA-Z0-9_-]{1,256}" plan-ref))) 503
@@ -116,6 +117,7 @@
                      (:plan resolved))
           k [:sandbox/standalone (:tenant command) (:caller command) :sandbox/plan (get-in command [:mutation :key])]
           record {:target target :session (:session context) :principal (:principal command)
+                  :person (get-in context [:snapshot :controllers (:principal command)])
                   :pin pin :source-revision (:source-revision ports)}]
       (cond
         (not= (get args "project") (str (:project pin))) {:status 404}

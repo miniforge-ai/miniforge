@@ -30,7 +30,7 @@ on each request. Project the service names, artifact references, data
 recipe, source revision, limits, isolation and access settings. Keep
 the underlying content out of the response. Cost is unknown.
 
-Bind the key to the reviewed installation, subject, session, source
+Bind the key to the reviewed installation, principal, person, session, source
 revision and target in a protected file ledger. A retry confirms
 the original record under current authority.
 
@@ -38,7 +38,7 @@ the original record under current authority.
 
 Decode a versioned request for the sample orders definition. Render
 the review and reopen the file store. Repeat after changing the
-session, object, permissions, target, policy, input bytes, source,
+session, controlling person, object, permissions, target, policy, input bytes, source,
 verified isolation and ledger identity. Confirm the original still
 works after refusals.
 
