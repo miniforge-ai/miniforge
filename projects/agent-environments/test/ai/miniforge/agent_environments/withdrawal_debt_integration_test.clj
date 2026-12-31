@@ -44,82 +44,90 @@
       (finally
         (doseq [file (reverse (file-seq root))] (Files/delete (.toPath file)))))))
 
-;------------------------------------------------------------------------------ Layer 1
+(defn- ^{:stratum 0} publish-error! [open address error]
+  (access/retry-audit! (open) address (fn [_] (throw (java.util.concurrent.ExecutionException. error)))))
 
-(defn- ^{:stratum 1} withdraw! [tenant stops]
+(defn- ^{:stratum 0} withdraw! [at tenant stops]
   (let [target {:installation (random-uuid) :environment (random-uuid) :session (random-uuid)
                 :lease {:lease/tenant-id tenant :lease/task-id (random-uuid) :lease/run-id (random-uuid)
                         :lease/generation 2 :lease/environment-uid "cluster/namespace"}}
         prior {:action :withdraw-access :target target :decision (random-uuid)
-               :issued start :expires (.plusSeconds start 60)}
-        window (access/arm target prior {:clock (constantly start)
+               :issued at :expires (.plusSeconds at 60)}
+        window (access/arm target prior {:clock (constantly at)
                                          :execution! (fn [_] (swap! stops conj :execution) :applied)
                                          :preview! (fn [_] (swap! stops conj :preview) :unknown)})]
     ((:withdraw! window) target :revocation)))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} lost-reply! [open {:keys [tenant] :as address}]
+  (let [stops (atom [])
+        observation (withdraw! start tenant stops)
+        original {:address address :at start :withdrawal observation}
+        seen (atom [])
+        submit! #(access/retry-audit! (open) address %)
+        forbidden (fn [_] (is false "unexpected audit call"))
+        retry! #(do (swap! seen conj %) {:confirmed %})]
+    (is (= :unknown (submit! forbidden)))
+    (is (= :pending (access/retain! (open) address start observation)))
+    (is (= :pending (access/retain! (open) address start observation)))
+    (is (= :unknown (access/retain! (open) address start (assoc observation :trigger :expiry))))
+    (is (= :unknown (access/retain! (open) address (.plusSeconds start 1) observation)))
+    (is (= :pending (submit! (fn [x] (retry! x) nil))))
+    (is (= :pending (submit! (constantly true))))
+    (is (= :pending (submit! #(hash-map :confirmed (assoc-in % [:withdrawal :preview] :applied)))))
+    (is (= :recorded (submit! retry!)))
+    (is (= :recorded (submit! forbidden)))
+    (is (= :recorded (access/retain! (open) address start observation)))
+    (is (= [original original] @seen))
+    (is (= [:execution :preview] @stops))))
+
+(defn- ^{:stratum 1} protect-report! [open {:keys [tenant] :as address}]
+  (let [stop (withdraw! start tenant (atom []))
+        retain! #(access/retain! (open) address start %)
+        forbidden (fn [_] (is false "unexpected audit call"))
+        retry! #(access/retry-audit! % address forbidden)]
+    (doseq [bad [nil (sorted-map "other" 1) (assoc stop :audit :recorded)
+                 (assoc stop :token "private") (assoc stop :execution :unconfirmed)
+                 (assoc-in stop [:prior :target :lease :lease/tenant-id] (random-uuid))]]
+      (is (= :unknown (retain! bad))))
+    (is (empty? (store/entries (:ledger (open)))))
+    (is (= :pending (retain! stop)))
+    (doseq [k (keys address)]
+      (is (= :unknown (access/retry-audit! (open) (assoc address k (random-uuid)) forbidden))))
+    (is (= :unknown (retry! (assoc (open) :custody (signing/memory-custody)))))
+    (is (= :unknown (retry! (assoc (open) :ledger (ledger/memory-ledger)))))
+    (is (= :unknown (retry! (assoc-in (open) [:expected :other] 1))))
+    ;; Revision alone cannot turn the stored pending signature into an acknowledgment.
+    (let [db (:ledger (open))
+          {:ledger/keys [entry key]} (first (store/entries db))]
+      (is (= {:ledger/revision 2} (store/write-entry! db key 1 entry)))
+      (is (= :unknown (retry! (open)))))))
+
+(defn- ^{:stratum 1} audit-failures! [open {:keys [tenant] :as address}]
+  (let [report (withdraw! start tenant (atom []))
+        fail! (partial publish-error! open address)]
+    (is (= :pending (access/retain! (open) address start report)))
+    (is (= :unknown (fail! (java.io.IOException. "private"))))
+    (is (thrown? AssertionError (fail! (AssertionError. "fatal"))))
+    (let [result (fail! (InterruptedException.))
+          interrupted? (Thread/interrupted)]
+      (is interrupted?)
+      (is (= :unknown result)))
+    (is (= :recorded (access/retry-audit! (open) address #(hash-map :confirmed %))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-recover-a-lost-reply-without-replaying-withdrawal
   (exercise!
-   (fn [open {:keys [tenant] :as address}]
-     (let [stops (atom [])
-           observation (withdraw! tenant stops)
-           original {:address address :at start :withdrawal observation}
-           seen (atom [])
-           submit! #(access/retry-audit! (open) address %)
-           forbidden (fn [_] (is false "unexpected audit call"))
-           retry! #(do (swap! seen conj %) {:confirmed %})]
-       (is (= :unknown (submit! forbidden)))
-       (is (= :pending (access/retain! (open) address start observation)))
-       (is (= :pending (access/retain! (open) address start observation)))
-       (is (= :unknown (access/retain! (open) address start (assoc observation :trigger :expiry))))
-       (is (= :unknown (access/retain! (open) address (.plusSeconds start 1) observation)))
-       (is (= :pending (submit! (fn [x] (retry! x) nil))))
-       (is (= :pending (submit! (constantly true))))
-       (is (= :pending (submit! #(hash-map :confirmed (assoc-in % [:withdrawal :preview] :applied)))))
-       (is (= :recorded (submit! retry!)))
-       (is (= :recorded (submit! forbidden)))
-       (is (= :recorded (access/retain! (open) address start observation)))
-       (is (= [original original] @seen))
-       (is (= [:execution :preview] @stops))))))
+   lost-reply!))
 
 (deftest ^{:stratum 2} test-require-the-original-scope-and-protected-record
   (exercise!
-   (fn [open {:keys [tenant] :as address}]
-     (let [stop (withdraw! tenant (atom []))
-           retain! #(access/retain! (open) address start %)
-           forbidden (fn [_] (is false "unexpected audit call"))
-           retry! #(access/retry-audit! % address forbidden)]
-       (doseq [bad [nil (sorted-map "other" 1) (assoc stop :audit :recorded)
-                    (assoc stop :token "private") (assoc stop :execution :unconfirmed)
-                    (assoc-in stop [:prior :target :lease :lease/tenant-id] (random-uuid))]]
-         (is (= :unknown (retain! bad))))
-       (is (empty? (store/entries (:ledger (open)))))
-       (is (= :pending (retain! stop)))
-       (doseq [k (keys address)]
-         (is (= :unknown (access/retry-audit! (open) (assoc address k (random-uuid)) forbidden))))
-       (is (= :unknown (retry! (assoc (open) :custody (signing/memory-custody)))))
-       (is (= :unknown (retry! (assoc (open) :ledger (ledger/memory-ledger)))))
-       (is (= :unknown (retry! (assoc-in (open) [:expected :other] 1))))
-       ;; Revision alone cannot turn the stored pending signature into an acknowledgment.
-       (let [db (:ledger (open))
-             {:ledger/keys [entry key]} (first (store/entries db))]
-         (is (= {:ledger/revision 2} (store/write-entry! db key 1 entry)))
-         (is (= :unknown (retry! (open)))))))))
+   protect-report!))
 
 (deftest ^{:stratum 2} test-preserve-critical-audit-failures
   (exercise!
-   (fn [open {:keys [tenant] :as address}]
-     (let [report (withdraw! tenant (atom []))
-           fail! (fn [error]
-                   (access/retry-audit! (open) address (fn [_] (throw (java.util.concurrent.ExecutionException. error)))))]
-       (is (= :pending (access/retain! (open) address start report)))
-       (is (= :unknown (fail! (java.io.IOException. "private"))))
-       (is (thrown? AssertionError (fail! (AssertionError. "fatal"))))
-       (let [result (fail! (InterruptedException.))
-             interrupted? (Thread/interrupted)]
-         (is interrupted?)
-         (is (= :unknown result)))
-       (is (= :recorded (access/retry-audit! (open) address #(hash-map :confirmed %))))))))
+   audit-failures!))
 
 (comment (test-require-the-original-scope-and-protected-record))
