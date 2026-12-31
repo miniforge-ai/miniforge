@@ -24,6 +24,7 @@
    Default gates: [:lint :tests-pass :policy-verify]"
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.clock.interface :as clock]
+            [ai.miniforge.logging.interface :as log]
             [ai.miniforge.phase.interface :as phase]
             [ai.miniforge.phase.interface.gate :as phase-gate]
             [ai.miniforge.workspace.interface :as workspace]
@@ -167,6 +168,19 @@
   (try
     (run-tests)
     (finally (.release slots))))
+
+(defn- ^{:stratum 0} after-slot-wait
+  "Log the time since WAIT-START-MS as the wait for a test-run slot of the
+   task and execution in CTX, then call RUN-TESTS with TIMEOUT-MS. Call it
+   only as the tests start, as `unless-run-ended` does."
+  [ctx wait-start-ms run-tests timeout-ms]
+  (let [wait-ms (clock/elapsed-since wait-start-ms)]
+    (log/info (get ctx :execution/logger) :verify :verify/test-slot-waited
+              {:message (messages/ts :verify/test-slot-waited {:wait-ms wait-ms})
+               :data {:verify/slot-wait-ms wait-ms
+                      :task/id (get-in ctx [:execution/input :task/id])
+                      :execution/id (get ctx :execution/id)}})
+    (run-tests timeout-ms)))
 
 (defn ^{:stratum 0} infer-test-command
   "Infer the test command from the repo structure.
@@ -596,9 +610,11 @@
                              :test-cmd (or test-cmd (infer-test-command worktree-path))
                              :deadline-ms (run-control/run-deadline-ms ctx)
                              :timeout-ms))
-        test-results (with-test-run-slot (get-in ctx [:execution/opts :dag/test-run-slots])
+        slots (get-in ctx [:execution/opts :dag/test-run-slots])
+        start-tests (if slots (partial after-slot-wait ctx (clock/now-ms) run-tests) run-tests)
+        test-results (with-test-run-slot slots
                        (run-control/time-left-ms ctx)
-                       (partial unless-run-ended ctx timeout-ms run-tests))
+                       (partial unless-run-ended ctx timeout-ms start-tests))
 
         ;; Phase result carries environment reference and test metrics (N6 environment model).
         ;; No serialized code — changes live in the environment's worktree.
