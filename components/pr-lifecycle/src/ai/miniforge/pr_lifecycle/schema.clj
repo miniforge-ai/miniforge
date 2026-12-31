@@ -33,7 +33,9 @@
    [:pr/title :string]
    [:pr/branch :string]
    [:pr/sha :string]
-   [:pr/updated-at :string]])
+   [:pr/updated-at :string]
+   ;; GitHub's isCrossRepository as gh gave it, nil when it gave none.
+   [:pr/cross-repository? [:maybe :boolean]]])
 
 (def ^{:stratum 0} PrComment
   [:map

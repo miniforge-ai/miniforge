@@ -20,6 +20,7 @@
    options and variables pinned on it."
   (:require
    [ai.miniforge.pr-lifecycle.fix-git-env :as git-env]
+   [ai.miniforge.pr-lifecycle.fix-helper-rules :as rules]
    [ai.miniforge.pr-lifecycle.fix-git-pins :as sut]
    [ai.miniforge.pr-lifecycle.fix-stage :as fix-stage]
    [clojure.test :refer [deftest is testing]]))
@@ -45,11 +46,17 @@
       (is (= ["'/opt/it'\\''s/ssh' -F /dev/null -o BatchMode=yes" "ssh"]
              (map (partial get ssh) ["GIT_SSH_COMMAND" "GIT_SSH_VARIANT"])))
       (is (not-any? #(contains? % "GIT_SSH_COMMAND") [https none]))))
-  (testing "given the pinned options → the fix path's options, then no pager, no submodule recursion for any subcommand, push or fetch, and no automatic gc or maintenance"
+  (testing "given the pinned options → the fix path's options, then no pager, no submodule recursion for any subcommand, push or fetch, no automatic gc or maintenance, and no signed push"
     (is (= (concat fix-stage/fix-git-args
                    ["--no-pager" "-c" "submodule.recurse=false" "-c" "push.recurseSubmodules=no"
-                    "-c" "fetch.recurseSubmodules=false" "-c" "gc.auto=0" "-c" "maintenance.auto=false"])
-           sut/pinned-args))))
+                    "-c" "fetch.recurseSubmodules=false" "-c" "gc.auto=0" "-c" "maintenance.auto=false"
+                    "-c" "push.gpgSign=false"])
+           sut/pinned-args)))
+  (testing "given the shipped allowlist → a key exempt for :push is a signer key, and the pinned options turn off push signing"
+    (let [push-exempt (keep #(when (some #{:push} (:directions %)) (:key %)) (:fix-helpers/exempt rules/rules))]
+      (is (seq push-exempt))
+      (is (every? #(re-find #"^gpg" %) push-exempt))
+      (is (some #{"push.gpgSign=false"} sut/pinned-args)))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

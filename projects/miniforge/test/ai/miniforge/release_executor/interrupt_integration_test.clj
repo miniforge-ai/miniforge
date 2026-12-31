@@ -67,7 +67,8 @@
       :else                   (do (Thread/sleep 50) (recur (- left 50))))))
 
 (deftest ^{:stratum 0} remote-branch-sha-keeps-an-interrupt-test
-  (testing "an interrupt during a get-url call or the ls-remote fails the lookup with its message and leaves the thread's interrupt flag set"
+  (testing "an interrupt during a get-url call or the ls-remote fails the lookup and leaves the thread's interrupt flag set:
+            the check's read of the push URLs as a refusal, the ls-remote with its message"
     (let [base     (fs/create-temp-dir {:prefix "release-remote-interrupt-"})
           worktree (str (fs/path base "worktree"))
           run      shell/run-bounded]
@@ -87,7 +88,9 @@
                   flag? (Thread/interrupted)]
               (is (not (:success? r)) step)
               (is (true? (:interrupted? r)) step)
-              (is (str/includes? (str (:error r)) "fake interrupt") step)
+              (if (= "get-url" step)
+                (is (= :origin-config-unread (:refusal r)) step)
+                (is (str/includes? (str (:error r)) "fake interrupt") step))
               (is flag? step))))
         (finally
           (Thread/interrupted)

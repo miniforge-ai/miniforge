@@ -117,6 +117,9 @@
 (deftest ^{:stratum 1} test-a-root-is-checked-against-this-processs-uid
   (let [root (make-dir "dir-trust-root-")]
     (try
+      ;; `trusted?` passes whatever root owns, so a check against another uid needs another owner.
+      (when (zero? (uid-of root))
+        (Files/setAttribute root "unix:uid" (int own) dir-trust/no-follow))
       (testing "given a process uid other than the owner of a root this process made → untrusted, naming that root"
         (let [r (with-redefs [dir-trust/process-uid (constantly other)] (dir-trust/check-root root))]
           (is (= :untrusted (:status r)))
@@ -160,7 +163,8 @@
           (is (= :not-own-dir (:status r)))
           (is (= (str made) (get-in r [:row :path])))))
       (testing "given a directory root owns, which `trusted?` passes → not this uid's directory"
-        (is (= :not-own-dir (:status (dir-trust/check-made-dir (.getRoot root) uid)))))
+        ;; `own`, not the process uid: run as root, that uid owns this directory.
+        (is (= :not-own-dir (:status (dir-trust/check-made-dir (.getRoot root) own)))))
       (testing "given the same directory writable by its group, or by others → not this uid's directory"
         (doseq [mode [0770 0707]]
           (set-mode! made mode)

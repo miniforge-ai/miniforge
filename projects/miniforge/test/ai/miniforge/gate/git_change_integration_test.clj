@@ -59,7 +59,7 @@
           base (head-of dir)]
       (try
         (is (= ["(ns a)\n" "(ns a)\n" nil]
-               (map #(repo/before-content {} dir base %) ["src/a.clj" "./src/a.clj" "src/"])))
+               (map #(repo/before-content {:execution/worktree-path dir} base %) ["src/a.clj" "./src/a.clj" "src/"])))
         (finally (fs/delete-tree dir))))))
 
 (deftest ^{:stratum 0} test-a-path-spelled-with-dot-or-empty-segments-reads-its-base-blob

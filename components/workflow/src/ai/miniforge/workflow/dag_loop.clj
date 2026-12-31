@@ -29,6 +29,7 @@
    [ai.miniforge.workflow.dag-plan :as dag-plan]
    [ai.miniforge.workflow.dag-rate-limit :as dag-rate-limit]
    [ai.miniforge.workflow.dag-resilience :as resilience]
+   [ai.miniforge.workflow.dag-resume-branches :as resume-branches]
    [ai.miniforge.workflow.messages :as messages]
    [ai.miniforge.workflow.runner-defaults :as runner-defaults]
    [ai.miniforge.workflow.runner-time-limit :as time-limit]
@@ -135,18 +136,8 @@
   [registry-atom batch-results]
   (when registry-atom
     (doseq [[task-id result] batch-results]
-      (when (dag/ok? result)
-        (when-let [branch (get-in result [:data :task-branch])]
-          ;; :branch is the LOCAL worktree branch (downstream worktree fork
-          ;; point). :pr-branch is the PUSHED branch this task's release
-          ;; published — the base a dependent task's PR should stack on
-          ;; (resolve-pr-base-branch). nil when the task opened no PR.
-          ;; :commit-sha is the commit the task last pushed to :branch, which
-          ;; a governed multi-parent dependent merges in its capsule.
-          (swap! registry-atom dag/register-branch task-id
-                 {:branch     branch
-                  :pr-branch  (get-in result [:data :pr-info :branch])
-                  :commit-sha (get-in result [:data :task-commit-sha])}))))))
+      (when-let [entry (dag-plan/branch-entry result)]
+        (swap! registry-atom dag/register-branch task-id entry)))))
 
 ;; Verify test runs
 (def ^{:stratum 0} ^:private default-max-concurrent-test-runs
@@ -286,9 +277,13 @@
         pre-completed (get context :pre-completed-ids #{})
         ;; Per-workflow branch registry. Lives on context so all sibling
         ;; futures in `execute-tasks-batch` see the same atom; no global
-        ;; state. Empty for brand-new runs; pre-populated during resume
-        ;; from the prior run's checkpoint events when that lands.
-        registry-atom (atom (dag/create-branch-registry))
+        ;; state. Empty for brand-new runs; a resume's holds the entries of
+        ;; the tasks that finished in earlier attempts with a branch.
+        registry-atom (atom (reduce-kv (fn [registry id entry]
+                                         (cond-> registry
+                                           (:branch entry) (dag/register-branch id entry)))
+                                       (dag/create-branch-registry)
+                                       (resume-branches/resume-records context)))
         ;; Installed on context under one key so every task's sub-workflow
         ;; shares it (`task-sub-opts`) and honors pause/cancel at its own
         ;; phase boundaries.

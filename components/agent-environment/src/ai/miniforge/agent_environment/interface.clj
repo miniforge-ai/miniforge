@@ -126,6 +126,17 @@
   (or (v/check v/Acting acting v/MaybeGrant grant schema/Request request)
       (lifecycle/acquire! c acting grant request)))
 
+(defn ^{:stratum 0} start-initial-acquisition!
+  "Submit the first standalone shared-kernel allocation under the current
+   authority fence. Requires a staged provider and an unused request key.
+   After releasing the fence dereference the returned delay to finish
+   readiness, settlement and any failure cleanup. An anomaly carrying
+   :environment/pre-reservation? true confirms no submission by this call.
+   Reconcile any uncertain result without retrying the launch."
+  [c acting grant request]
+  (or (v/check v/Controller c v/Acting acting v/MaybeGrant grant schema/Request request)
+      (lifecycle/acquire! c acting grant request true)))
+
 (defn ^{:stratum 0} readiness
   "`{:readiness/ready? bool}` for the leased environment; refused when its
    namespace now carries another UID."
@@ -166,6 +177,16 @@
   [c acting grant-id request]
   (or (v/check v/Controller c v/Acting acting :uuid grant-id schema/Request request)
       (active-lease/initial-acquisition c acting grant-id request)))
+
+(defn ^{:stratum 0} observe-initial-acquisition
+  "Read-only recovery for trusted controllers. Supply the protected original
+   grant ID and request and a pinned lease store. Match the first recorded
+   lease to the provider UID and generation even after withdrawal or loss of
+   readiness. This observation grants no access. Verify workload identity,
+   readiness and current authority separately before any use."
+  [c acting grant-id request]
+  (or (v/check v/Controller c v/Acting acting :uuid grant-id schema/Request request)
+      (active-lease/observe-initial-acquisition c acting grant-id request)))
 
 (defn ^{:stratum 0} placement-lease
   "Recover the exact recorded lease for a trusted placement request, even when expired.

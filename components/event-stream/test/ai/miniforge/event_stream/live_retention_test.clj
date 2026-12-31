@@ -69,6 +69,12 @@
 
 (defn- ^{:stratum 0} archived [events-dir wf-id] (io/file events-dir "archived" (str wf-id)))
 
+;; Root reads any file, so no permission can make this read fail.
+(defn- ^{:stratum 0} slurp-failing-on [locked-name real-slurp f & opts]
+  (if (and (instance? java.io.File f) (= locked-name (.getName ^java.io.File f)))
+    (throw (java.io.FileNotFoundException. (str f)))
+    (apply real-slurp f opts)))
+
 (def ^{:stratum 0} ^:dynamic *held-id*
   "The workflow id this test's retention hold keeps, when bound."
   nil)
@@ -147,19 +153,18 @@
         event-at #(first (.listFiles (live dir %)))
         link     (event-at linked)
         moved    (io/file outside (.getName link))
-        unread   (doto (io/file (live dir locked) "20260101T000000000Z-locked.json")
-                   (spit "{}")
-                   (.setReadable false false))
+        unread   (doto (io/file (live dir locked) "20260101T000000000Z-locked.json") (spit "{}"))
+        locked!  (partial slurp-failing-on (.getName unread) slurp)
         err      (java.io.StringWriter.)]
     (.renameTo link moved)
     (java.nio.file.Files/createSymbolicLink (.toPath link) (.toPath moved)
                                             (make-array java.nio.file.attribute.FileAttribute 0))
     (spit (io/file (live dir garbled) "20260101T000000000Z-garbled.json") "{not json")
     (run! #(age-tree! (live dir %)) [linked locked garbled])
-    (is (not (.canRead unread)) "precondition: the test does not run as root")
     (binding [*err* err]
-      (cleanup/cleanup-stale-events! {:events-dir dir})
-      (cleanup/cleanup-stale-events! {:events-dir dir}))
+      (with-redefs [slurp locked!]
+        (cleanup/cleanup-stale-events! {:events-dir dir})
+        (cleanup/cleanup-stale-events! {:events-dir dir})))
     (testing "a symlinked event file"
       (is (.isDirectory (live dir linked))))
     (testing "an unreadable event file"

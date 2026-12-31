@@ -1,7 +1,9 @@
 ;; Title: Miniforge.ai
 ;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
 (ns ai.miniforge.file-durability.launch-handoff-test
-  (:require [ai.miniforge.file-durability.boundary.record-guard :as guard]
+  (:require [ai.miniforge.file-durability.boundary.launch-ticket :as ticket]
+            [ai.miniforge.file-durability.boundary.probe-deadline :as deadline]
+            [ai.miniforge.file-durability.boundary.record-guard :as guard]
             [ai.miniforge.file-durability.core :as core]
             [ai.miniforge.file-durability.record-call-fixtures :as fixture]
             [clojure.test :refer [deftest is]]
@@ -18,7 +20,42 @@
 (defn- ^{:stratum 0} snapshot! [_root id _budget prepare! handoff!]
   (handoff! (prepare! id)))
 
+(deftest ^{:stratum 0} test-composite-ticket-keeps-worker-limits
+  (let [budget (assoc fixture/budget :launch/record-count 4)]
+    (with-redefs [guard/guard! (fn [_ _ worker _ _] worker)]
+      (is (= fixture/budget (core/with-current-record! :root :run budget (ref false) identity))))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-one-fixed-deadline-covers-all-serial-reads
+  (let [startup-ms 10
+        operation-ms 5
+        exit-ms 1
+        reads 4
+        worker (assoc fixture/budget :record/timeout-ms operation-ms :record/exit-timeout-ms exit-ms)
+        cold (assoc worker :record/startup-timeout-ms startup-ms)
+        composite (assoc cold :launch/record-count reads)
+        issued #(ticket/issue :run (ref false) %)
+        now (atom 0)]
+    (with-redefs [deadline/after-ms identity
+                  deadline/live? #(< @now %)
+                  deadline/remaining-ms #(max 0 (- % @now))]
+      (let [single (issued cold)
+            turn (issued composite)
+            pending (issued composite)]
+        (is (= (+ startup-ms operation-ms exit-ms) (:until single)))
+        (is (= (* reads (:until single)) (:until turn)))
+        (is (= (* reads (+ operation-ms exit-ms)) (:until (issued (dissoc composite :record/startup-timeout-ms)))))
+        (reset! now (dec (:until single)))
+        (is (= :claimed (ticket/claim! turn)))
+        (reset! now (inc (:until single)))
+        (is (= :withdrawn (outcome (ticket/await! single))))
+        (is (deadline/live? (:until turn)))
+        (reset! now (:until turn))
+        (is (nil? (ticket/claim! pending)))
+        (is (= :withdrawn (outcome (ticket/await! pending))))
+        (is (= :uncertain (outcome (ticket/await! turn))))
+        (is (nil? (ticket/claim! turn)))))))
 
 (deftest ^{:stratum 1} test-local-stop-before-claim-prevents-the-handoff
   (let [flag (ref false)

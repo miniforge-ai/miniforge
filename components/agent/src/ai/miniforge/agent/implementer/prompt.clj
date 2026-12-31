@@ -24,6 +24,7 @@
    [ai.miniforge.agent.acceptance-criteria :as criteria]
    [ai.miniforge.agent.gate-findings :as gate-findings]
    [ai.miniforge.agent.implementer.handoff :as impl-handoff]
+   [ai.miniforge.agent.implementer.repair-history :as history]
    [ai.miniforge.agent.prompts :as prompts]
    [ai.miniforge.repo-index.interface :as messages]
    [clojure.string :as str]))
@@ -117,6 +118,7 @@
       (:task/prior-attempts task) (conj :task/prior-attempts)
       (seq (:task/gate-failures task)) (conj :task/gate-failures)
       (seq (:task/earlier-gate-failures task)) (conj :task/earlier-gate-failures)
+      (history/section (:task/repair-history task)) (conj :task/repair-history)
       (seq (:task/gate-warnings task)) (conj :task/gate-warnings)
       (:task/phase-handoff task) (conj :task/phase-handoff)
       (:task/review-feedback task) (conj :task/review-feedback)
@@ -200,19 +202,21 @@
                       gate-warnings (:task/gate-warnings task)
                       prior-attempts (:task/prior-attempts task)
                       sections (set (task-sections task))
+                      evidence (cond-> []
+                                 (sections :task/prior-attempts)
+                                 (conj (format-prior-attempts-section prior-attempts))
+                                 (sections :task/gate-failures)
+                                 (conj (format-gate-results-section
+                                        :prompt/gate-failures-header
+                                        :prompt/gate-failures-intro
+                                        gate-failures))
+                                 (sections :task/earlier-gate-failures)
+                                 (conj (format-gate-results-section
+                                        :prompt/earlier-gate-failures-header
+                                        :prompt/earlier-gate-failures-intro
+                                        earlier-gate-failures)))
+                      recall (history/section (:task/repair-history task))
                       leading (cond-> []
-                                (sections :task/prior-attempts)
-                                (conj (format-prior-attempts-section prior-attempts))
-                                (sections :task/gate-failures)
-                                (conj (format-gate-results-section
-                                       :prompt/gate-failures-header
-                                       :prompt/gate-failures-intro
-                                       gate-failures))
-                                (sections :task/earlier-gate-failures)
-                                (conj (format-gate-results-section
-                                       :prompt/earlier-gate-failures-header
-                                       :prompt/earlier-gate-failures-intro
-                                       earlier-gate-failures))
                                 (sections :task/gate-warnings)
                                 (conj (format-gate-results-section
                                        :prompt/gate-warnings-header
@@ -243,9 +247,9 @@
                                  (sections :task/verify-failures)
                                  (conj (format-verify-section verify-failures)))]
                   ;; Lists alone fall back to pr-str, which carries them too.
-                  (if (or (seq leading) (seq trailing))
-                    (str/join "" (concat leading task-lists trailing))
-                    (pr-str task)))
+                  (if (or (seq evidence) (seq leading) (seq trailing))
+                    (str/join "" (concat evidence [recall] leading task-lists trailing))
+                    (str recall (pr-str (dissoc task :task/repair-history)))))
     :else (str task)))
 
 ;------------------------------------------------------------------------------ Layer 2

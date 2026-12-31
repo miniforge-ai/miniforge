@@ -22,15 +22,23 @@
    and that its git refuses a crafted bundle. The mount check is exact outside /proc, /sys and /dev
    and only requires each other mount point to sit under one of them,
    since the points the runtime mounts and masks there vary by host
-   (`kernel-mount-roots`). It runs only where Podman answers, the image
-   is local and the runtime is qualified for the helper's network
+   (`kernel-mount-roots`). It runs only where Podman answers, the helper
+   image is local and the runtime is qualified for the helper's network
    (`network/check-isolated`), as `launch!` requires; a host that is not
-   is `git-helper-runtime-version-test`'s. It never builds or pulls the
-   image, and removes the helper it launches."
+   is `git-helper-runtime-version-test`'s. A host without the image, as
+   in CI, makes no call past those checks and asserts nothing. `launch!`
+   builds the image from its Dockerfile and runs the id that build wrote.
+   Every build runs with `--network=none` and `--pull=never`
+   (`offline-build`), so the build reuses the base and the layers the
+   local image was built with and reaches no network; one that cannot
+   fails the test. The launch keeps its built id in a cache of its own,
+   so each run of the test builds. The test removes the
+   helper it launches."
   (:require
    [ai.miniforge.config.interface :as config]
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
    [ai.miniforge.dag-executor.protocols.impl.runtime.images :as images]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-image :as gateway-image]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.git-helper :as git-helper]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.git-helper-settings :as helper-settings]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.image :as oci-img]
@@ -45,6 +53,12 @@
 (def ^{:stratum 0} podman (descriptor/make-descriptor {:runtime-kind :podman}))
 
 (def ^{:stratum 0} runtime-timeout-ms 60000)
+
+(def ^{:stratum 0} offline-message
+  "Why a launch whose build failed offline failed, and the remedy."
+  (str "the helper image's build could not finish with --network=none --pull=never: the local image's base or "
+       "build layers are gone. "
+       "Rebuild the helper image with network, then rerun this test: "))
 
 (def ^{:stratum 0} confinement
   "A `podman inspect --format` template for a running helper's user, root,
@@ -114,6 +128,18 @@
                  :let [[branch exit ids refs] (str/split (str/trim line) #" " 4)]]
              [branch [exit ids (str refs)]])))
 
+(defn- ^{:stratum 0} offline-build
+  "`run-runtime-timed` RUN with `--network=none` and `--pull=never` added
+   to a `build`, so neither a RUN step nor the base image reaches the
+   network. Each build's argv, as run, is added to BUILDS."
+  [run builds]
+  (fn [timeout-ms descriptor & [command & more :as argv]]
+    (if (= "build" command)
+      (let [offline (into ["build" "--network=none" "--pull=never"] more)]
+        (swap! builds conj offline)
+        (apply run timeout-ms descriptor offline))
+      (apply run timeout-ms descriptor argv))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} kernel-mount?
@@ -131,16 +157,36 @@
   (when (and (zero? (:exit (runtime "image" "exists" (images/image :git-helper))))
              (result/ok? (network/check-isolated podman (network/runtime-facts podman))))
     (let [attempt  (str (random-uuid))
-          launched (git-helper/launch! podman (str "mf-helper-it-" (subs attempt 0 8)) attempt
-                                       (+ (System/currentTimeMillis) 600000)
-                                       (config/load-config-resource helper-settings/resource-path))
+          builds   (atom [])
+          kept     (atom {})
+          launched (with-redefs [oci-run/run-runtime-timed (offline-build oci-run/run-runtime-timed builds)
+                                 gateway-image/built-ids   kept
+                                 gateway-image/builds      (atom {})]
+                     (git-helper/launch! podman (str "mf-helper-it-" (subs attempt 0 8)) attempt
+                                         (+ (System/currentTimeMillis) 600000)
+                                         (config/load-config-resource helper-settings/resource-path)))
           helper   (:data launched)
           exec     (fn [& argv] (apply runtime "exec" (:container helper) argv))]
       (try
-        (is (result/ok? launched) (pr-str (:error launched)))
+        (is (result/ok? launched)
+            (cond->> (pr-str (:error launched))
+              (= :git-helper/image-build-failed (get-in launched [:error :code])) (str offline-message)))
+        (testing "given the launch → it built the image once, with --network=none and --pull=never"
+          (is (= [true] (map #(every? (set %) ["--network=none" "--pull=never"]) @builds)) (pr-str @builds)))
         (testing "given the built helper image → its inspect shows the sidecar label"
           (is (= "git-helper" (:sidecar (oci-img/image-identity podman (images/image :git-helper))))))
         (when (result/ok? launched)
+          (testing "given the running helper → it runs the image id this process's build wrote, which carries the
+                    helper's tag"
+            (let [built (some (fn [[[image-key kind executable] v]]
+                                (when (= [:git-helper :podman (descriptor/executable podman)] [image-key kind executable])
+                                  (:image v)))
+                              @kept)]
+              (is (some? built))
+              (is (= (str/replace (str built) #"^sha256:" "")
+                     (str/replace (str/trim (:out (runtime "inspect" "--format" "{{.Image}}" (:container helper))))
+                                  #"^sha256:" "")))
+              (is (= built (:digest (oci-img/image-identity podman (images/image :git-helper)))))))
           (testing "given the running helper → uid 10001, no capability, a read-only root, no ipc, a private
                     pid namespace, no-new-privileges, no mount, and only its own network"
             (is (= (str "user=10001:10001 ro=true ipc=none pid=private caps=[] opts=[no-new-privileges] "

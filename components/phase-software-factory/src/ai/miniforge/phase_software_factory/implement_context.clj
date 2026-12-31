@@ -210,6 +210,15 @@
         errors (mapv second run)]
     {:gate gate :errors errors}))
 
+(defn ^{:stratum 0} test-failure-evidence?
+  "A gate can deny after tests passed or without a test result. Preserve
+   runner errors even when a command failed before it counted any tests."
+  [verify-result]
+  (let [{:keys [status metrics]} (:result verify-result)]
+    (or (= :error status)
+        (seq (:failures metrics))
+        (some pos-int? [(:fail-count metrics) (:error-count metrics)]))))
+
 (defn ^{:stratum 0} build-verify-failures
   "Extract lean verify-failure data from phase results.
    In the environment model, test metrics are in :result :metrics."
@@ -219,6 +228,7 @@
     {:test-results (cond-> {:pass-count (get metrics :pass-count 0)
                             :fail-count (get metrics :fail-count 0)
                             :summary    (get-in verify-result [:result :summary])}
+                     (pos-int? (:error-count metrics)) (assoc :error-count (:error-count metrics))
                      (seq failures) (assoc :failing-tests (mapv :test failures)))
      :test-output (verify-output/failure-focused-output failures (get metrics :test-output))}))
 

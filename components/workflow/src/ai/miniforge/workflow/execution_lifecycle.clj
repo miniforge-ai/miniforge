@@ -23,6 +23,7 @@
    Split out of `execution` (rule 210). The gates themselves run in
    `execution-transition`."
   (:require [ai.miniforge.phase.interface :as phase]
+            [ai.miniforge.phase.interface.repair-memory :as memory]
             [ai.miniforge.response.interface :as response]
             [ai.miniforge.workflow.context :as context]
             [ai.miniforge.workflow.execution-error-handler :as error-handler]
@@ -234,6 +235,7 @@
       (update-response-chain phase-name phase-result)
       (assoc-in [:execution/phase-results phase-name] phase-result)
       (record-gate-failures phase-name phase-result)
+      (memory/record-result phase-name phase-result)
       (record-phase-evidence phase-result)
       (record-phase-metrics phase-result merge-metrics-fn)
       (record-phase-artifacts phase-result)

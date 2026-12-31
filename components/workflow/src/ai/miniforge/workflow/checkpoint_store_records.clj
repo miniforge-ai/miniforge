@@ -75,6 +75,7 @@
    :execution/phase-error-offset
    :execution/attempt-phase
    :execution/phase-handoffs
+   :execution/repair-memory
    :execution/artifacts
    :execution/dag-result
    :execution/dag-pr-infos

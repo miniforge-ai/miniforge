@@ -252,7 +252,8 @@
                   (when logger
                     (log/warn logger :pr-monitor :handler/fix-failed
                               {:message (str "Fix failed for comment on PR #" pr-number)
-                               :data {:reason (:reason fix-result) :attempt attempt}}))
+                               :data {:reason (:reason fix-result) :attempt attempt
+                                      :pr-number pr-number :comment-id comment-id}}))
                   {:success? false :reason (:reason fix-result) :attempt attempt})))))))))
 
 ;------------------------------------------------------------------------------ Layer 2

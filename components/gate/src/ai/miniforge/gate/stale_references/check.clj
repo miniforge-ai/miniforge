@@ -65,38 +65,33 @@
 (defn ^{:stratum 1} check-stale-references
   "The gate's check of `artifact`, the implement phase output: its changed
    files are :code/files ({:path :content :action}), else :code/file-paths,
-   and every path the worktree has changed against the base. Passes with a
-   warning when there is no worktree or no changed file has content before
-   or after the change: a deleted producer has lost every name. A git
-   read that gives no answer, one in a worktree that is not a git
-   repository included, denies (`git-change/failing-closed`). The worktree
-   is read on the host by `git -C`, which in a governed run is not the
-   capsule checkout `git-change/checked` probes, so the check probes the
-   worktree itself: one below its repository's top is refused
-   (`git-change/below-top-denial`)."
+   and every path the checkout has changed against the base. Passes with
+   a warning when CTX names no checkout or no changed file has content
+   before or after the change: a deleted producer has lost every name.
+   Every read is of CTX's checkout (`repo`): the capsule's in a governed
+   run, else the worktree. A git read that gives no answer, one in a
+   checkout that is not a git repository included, denies, and one below
+   its repository's top is refused, both by `git-change/failing-closed`,
+   which probes that same checkout first."
   [artifact ctx]
-  (let [worktree (get ctx :execution/worktree-path)
+  (let [git-ok? (git-change/checkout? ctx)
         files (:code/files artifact)
-        ;; After a probe that gives no answer no other read runs; the
-        ;; check's result is then replaced by `failing-closed`'s denial.
-        prefix (when worktree (some-> (repo/git ctx worktree #{0} "rev-parse" "--show-prefix") str/trim-newline))
-        git-ok? (= "" prefix)
         artifact-paths (or (seq (keep :path files)) (:code/file-paths artifact))
-        base (when git-ok? (repo/change-base worktree artifact ctx))
+        base (when git-ok? (repo/change-base artifact ctx))
         ;; CUMULATIVE: the attempt's artifact plus everything the worktree
         ;; already carries against the base — see repo/worktree-changed-paths.
         paths (vec (distinct (concat artifact-paths
-                                     (when git-ok? (repo/worktree-changed-paths ctx worktree base)))))
+                                     (when git-ok? (repo/worktree-changed-paths ctx base)))))
         artifact-content (into {} (map (juxt :path :content)) files)
         before-of (when (and git-ok? (seq paths))
                     (into {} (keep (fn [path]
-                                     (when-let [b (repo/before-content ctx worktree base path)]
+                                     (when-let [b (repo/before-content ctx base path)]
                                        [path b])))
                           paths))
         after-of (when (and git-ok? (seq paths))
                    (into {} (keep (fn [path]
                                     (when-let [a (or (get artifact-content path)
-                                                     (repo/after-content ctx worktree path))]
+                                                     (repo/after-content ctx path))]
                                       [path a])))
                          paths))
         before-code (update-vals before-of refs/code-text)
@@ -108,7 +103,7 @@
                           ;; so its bare tokens match nothing.
                           :let [own-component (some refs/component-dir producer-paths)
                                 consumers (delay (into #{}
-                                                       (comp (mapcat #(repo/referencing-files ctx worktree paths %))
+                                                       (comp (mapcat #(repo/referencing-files ctx paths %))
                                                              (remove refs/test-path?)
                                                              (remove #(and own-component
                                                                            (str/starts-with? % own-component))))
@@ -118,9 +113,9 @@
                                             (constantly true)
                                             @consumers)
                                 hits (into [] (comp (filter in-scope?)
-                                                    (keep #(repo/first-hit ctx worktree token %))
+                                                    (keep #(repo/first-hit ctx token %))
                                                     (take refs/max-files-per-token))
-                                           (repo/referencing-files ctx worktree paths token))
+                                           (repo/referencing-files ctx paths token))
                                 files (mapv :file hits)
                                 survives-in (->> after-code
                                                  (keep (fn [[path a]]
@@ -140,13 +135,10 @@
                        :message (stale-message token files survives-in hits)}))
         {warned true denied false} (group-by (comp refs/keyword-token? :token) stale)]
     (cond
-      (seq prefix)
-      (git-change/below-top-denial worktree prefix)
-
       (empty? paths)
       {:passed? true}
 
-      (nil? worktree)
+      (not git-ok?)
       {:passed? true
        :warnings [{:type :stale-references-skipped
                    :message (messages/t :stale-references/no-worktree)}]}

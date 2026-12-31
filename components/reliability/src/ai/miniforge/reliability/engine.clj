@@ -18,16 +18,17 @@
 (ns ai.miniforge.reliability.engine
   "ReliabilityEngine — periodic SLI computation, SLO checking, and budget tracking.
 
-   Layer 0: Engine record and creation
-   Layer 1: Compute cycle (stateful, emits events)"
+   Layer 0: Engine state and budget calculations
+   Layer 1: Configuration and cycle calculation
+   Layer 2: Construction and publication"
   (:require
    [ai.miniforge.reliability.degradation :as degradation]
    [ai.miniforge.reliability.dependency-health :as dependency-health]
    [ai.miniforge.reliability.sli :as sli]
    [ai.miniforge.reliability.slo :as slo]
    [ai.miniforge.reliability.budget :as budget]
-   [ai.miniforge.event-stream.interface.stream :as stream]
-   [ai.miniforge.event-stream.interface.events :as events]
+   [ai.miniforge.reliability.dependency-batch :as batch]
+   [ai.miniforge.reliability.cycle-events :as cycle-events]
    [clojure.edn :as edn]
    [clojure.java.io :as io]))
 
@@ -67,25 +68,6 @@
           [[name tier window]
            (budget/error-budget remaining burn-rate tier name window)])))
 
-(defn- ^{:stratum 0} dependency-health-delta
-  [prior-projection current-projection]
-  (keep (fn [[dependency-id projection]]
-          (let [prior (get prior-projection dependency-id)]
-            (when (not= prior projection)
-              {:dependency/id dependency-id
-               :previous prior
-               :current projection})))
-        current-projection))
-
-(defn- ^{:stratum 0} recovered-from-unhealthy?
-  "True when `previous-status` was a non-nil non-healthy state and
-   `current-status` is `:healthy`. The first observation of a
-   dependency (no prior status) is not a recovery."
-  [previous-status current-status]
-  (and previous-status
-       (not= :healthy previous-status)
-       (= :healthy current-status)))
-
 (defn ^{:stratum 0} current-state
   [engine]
   @(:state engine))
@@ -112,12 +94,21 @@
            (merge (:dependency-health base-config)
                   (:dependency-health config)))))
 
-(defn- ^{:stratum 1} dependency-health-event
-  "Pick the right event constructor for a transition."
-  [event-stream current previous-status]
-  (if (recovered-from-unhealthy? previous-status (:dependency/status current))
-    (events/dependency-recovered event-stream current previous-status)
-    (events/dependency-health-updated event-stream current previous-status)))
+(defn- ^{:stratum 1} calculate [prior metrics config now]
+  (let [{:keys [windows tiers slo-targets dependency-health degradation-policy]} config
+        slis (vec (mapcat #(sli/compute-all-slis metrics %) windows))
+        checks (check-all-slos-across-tiers slis tiers windows slo-targets)
+        budgets (compute-budgets checks)
+        [rolling cutoffs] (batch/advance prior metrics dependency-health now)
+        health (dependency-health/project-health rolling dependency-health)]
+    {:slis slis
+     :slo-checks checks
+     :budgets budgets
+     :dependency-health health
+     :dependency-health-state rolling
+     :dependency-probe-cutoffs cutoffs
+     :mode (:mode (degradation/recommendation budgets health degradation-policy))
+     :last-computed-at now}))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -138,104 +129,33 @@
           :budgets {}
           :dependency-health {}
           :dependency-health-state {}
+          :dependency-probe-cutoffs {}
           :mode :nominal
           :last-computed-at nil})
    (merge-engine-config config)))
 
-(defn- ^{:stratum 2} emit-dependency-health-events!
-  [event-stream prior-projection current-projection]
-  (doseq [{:keys [previous current]} (dependency-health-delta prior-projection current-projection)]
-    (let [previous-status (:dependency/status previous)]
-      (stream/publish! event-stream
-                       (dependency-health-event event-stream current previous-status)))))
-
-;------------------------------------------------------------------------------ Layer 3
-
-;; Compute cycle
-(defn ^{:stratum 3} compute-cycle!
-  "Execute one reliability computation cycle.
-
-   1. Compute all SLIs for each configured window
-   2. Check SLOs for each configured tier
-   3. Compute error budgets
-   4. Emit reliability events to event stream
-   5. Return degradation recommendation
-
-   Arguments:
-     engine  - ReliabilityEngine
-     metrics - map of collected metrics (see sli/compute-all-slis)
-
-   Returns:
-     {:slis [...]
-      :slo-checks [...]
-      :budgets {...}
-      :dependency-health {...}
-      :breaches [...]
-      :recommendation :nominal | :degraded | :safe-mode}"
-  [engine metrics]
-  (let [{:keys [event-stream state config]} engine
-        {:keys [windows tiers slo-targets dependency-health degradation-policy]} config
-        prior-dependency-state (:dependency-health-state @state)
-        prior-dependency-health (:dependency-health @state)
-        dependency-incidents (:dependency/incidents metrics)
-        dependency-recoveries (:dependency/recoveries metrics)
-        computed-at (java.util.Date.)
-        all-slis (vec (mapcat #(sli/compute-all-slis metrics %) windows))
-        all-slo-checks (check-all-slos-across-tiers all-slis tiers windows slo-targets)
-        breaches (slo/breached-slos all-slo-checks)
-        budgets (compute-budgets all-slo-checks)
-        next-dependency-state (dependency-health/apply-signals
-                               prior-dependency-state
-                               dependency-incidents
-                               dependency-recoveries
-                               dependency-health
-                               computed-at)
-        dependency-health-projection (dependency-health/project-health
-                                      next-dependency-state
-                                      dependency-health)
-        recommendation (:mode (degradation/recommendation
-                               budgets
-                               dependency-health-projection
-                               degradation-policy))]
-    (when event-stream
-      (doseq [sli-result all-slis]
-        (stream/publish! event-stream
-                         (events/sli-computed event-stream
-                                              (:sli/name sli-result)
-                                              (:sli/value sli-result)
-                                              (:sli/window sli-result))))
-      (doseq [{:keys [sli/name slo/target slo/actual slo/tier slo/window]} breaches]
-        (stream/publish! event-stream
-                         (events/slo-breach event-stream name target actual tier window)))
-      (doseq [[_ b] budgets]
-        (stream/publish! event-stream
-                         (events/error-budget-update event-stream
-                                                     (:error-budget/tier b)
-                                                     (:error-budget/sli b)
-                                                     (:error-budget/remaining b)
-                                                     (:error-budget/burn-rate b)
-                                                     (:error-budget/window b))))
-      (emit-dependency-health-events! event-stream
-                                      prior-dependency-health
-                                      dependency-health-projection))
-    (reset! state {:slis all-slis
-                   :slo-checks all-slo-checks
-                   :budgets budgets
-                   :dependency-health dependency-health-projection
-                   :dependency-health-state next-dependency-state
-                   :mode recommendation
-                   :last-computed-at computed-at})
-    {:slis all-slis
-     :slo-checks all-slo-checks
-     :budgets budgets
-     :dependency-health dependency-health-projection
-     :breaches breaches
-     :recommendation recommendation}))
+(defn ^{:stratum 2} compute-cycle!
+  "Compute SLIs over retained windows and apply only new dependency signals.
+   Publish changed projections before committing the new rolling state."
+  [{:keys [event-stream state config]} metrics]
+  ;; A timed-out CLI future can still be publishing. A subscriber on this
+  ;; thread must defer its own cycle instead of replacing the in-flight one.
+  (when-not (Thread/holdsLock state)
+    (locking state
+      (let [prior @state
+            computed (calculate prior metrics config (java.util.Date.))
+            result (-> computed
+                       (select-keys [:slis :slo-checks :budgets :dependency-health])
+                       (assoc :breaches (slo/breached-slos (:slo-checks computed))
+                              :recommendation (:mode computed)))]
+        (when event-stream
+          (cycle-events/publish! event-stream (:dependency-health prior) result))
+        (reset! state computed)
+        result))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
-  (def stream (stream/create-event-stream {:sinks []}))
-  (def eng (create-engine stream))
+  (def eng (create-engine nil))
 
   (def now (java.util.Date.))
   (def sample-metrics

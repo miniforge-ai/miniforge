@@ -41,7 +41,9 @@
    it applies to, a bare program name, the prefix \"\" or \"!\", its args
    and optional absolute :paths. An exempt key gives its reason, and a
    :pinned one, under :by, what pins it on every guarded git command: a
-   -c key (:config), a variable (:env) or a global option (:arg)."
+   -c key (:config), a variable (:env) or a global option (:arg). A
+   :never-read one may name the :directions (:fetch, :push, :local) of
+   the commands that never read it; with none, no command reads it."
   (let [word [:re #"\A\S+\z"]]
     [:map {:closed true}
      [:fix-helpers/max-links [:int {:min 1}]]
@@ -61,7 +63,16 @@
                   [:by [:or [:map {:closed true} [:config word]] [:map {:closed true} [:env word]]
                         [:map {:closed true} [:arg word]]]]]]
         [:expanded [:map {:closed true} [:key word] [:reason [:= :expanded]]]]
-        [:never-read [:map {:closed true} [:key word] [:reason [:= :never-read]]]]]]]]))
+        [:never-read [:map {:closed true} [:key word] [:reason [:= :never-read]]
+                      [:directions {:optional true} [:vector {:min 1} [:enum :fetch :push :local]]]]]]]]]))
+
+(defn ^{:stratum 0} for-direction
+  "`rules` with only the exempt keys that hold for a git command of
+   `direction` (:fetch, :push or :local): each with no :directions, and
+   each whose :directions names it."
+  [rules direction]
+  (update rules :fix-helpers/exempt
+          (partial filterv #(or (nil? (:directions %)) (some #{direction} (:directions %))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

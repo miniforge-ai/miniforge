@@ -59,10 +59,9 @@
   ["git" "branch" "--show-current"])
 
 (def ^{:stratum 0} push-url-argv
-  "git command printing every URL a push to origin goes to, one per line:
-   where release pushes its branch, so the PR's head is in the repository
-   they name."
-  ["git" "remote" "get-url" "--push" "--all" "origin"])
+  "Alias of `push-auth/push-url-argv`: where release pushes its branch,
+   so the PR's head is in the repository those URLs name."
+  push-auth/push-url-argv)
 
 (defn ^{:stratum 0} pinned-argv
   "ARGV, a `gh pr <command> ...`, with `-R REPOSITORY` after the command,

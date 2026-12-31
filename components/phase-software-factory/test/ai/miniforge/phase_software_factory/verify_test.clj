@@ -100,12 +100,11 @@
 
 (deftest ^{:stratum 0} run-tests-honours-default-timeout-when-not-supplied-test
   (testing "run-tests! falls back to default-test-timeout-ms when no :timeout-ms arg given"
-    ;; Pin the default to a positive number — protects against a refactor
-    ;; that nils the default and silently restores the unbounded behaviour
-    ;; that caused the 2026-05-18 verify hang.
-    (is (pos-int? verify/default-test-timeout-ms))
-    (is (<= verify/default-test-timeout-ms (* 60 60 1000))
-        "default must stay under 1 hour — otherwise a hang still freezes the workflow for too long")))
+    ;; Pin the default to its measured value. This also protects against a
+    ;; refactor that nils the default and silently restores the unbounded
+    ;; behaviour that caused the 2026-05-18 verify hang.
+    (is (= (* 60 60 1000) verify/default-test-timeout-ms)
+        "default is 60 minutes — a full bb test fits, and a hung test process still ends within the hour")))
 
 (deftest ^{:stratum 0} run-tests-kills-child-process-not-just-shell-test
   (testing "destroy-process-tree! kills `sh -c <cmd>` AND its descendant test runner"

@@ -124,3 +124,42 @@
     (is (= lease (:environment/lease (lookup row))))
     (is (= (repeat 4 [key row]) @seen))
     (is (= [:outcome/applied] (fx/outcomes w :environment/acquire)))))
+
+(deftest ^{:stratum 1} test-observe-without-restoring-authority
+  (let [{:keys [a b c grant grants request] :as w} (example)
+        id (:grant/id grant)
+        observe #(env/observe-initial-acquisition c a id request)
+        {:environment/keys [lease namespace]} (env/acquire! c a grant request)
+        state (:state (:controller/provider c))]
+    (is (some? lease))
+    (is (nil? (env/observe-initial-acquisition c b id request)))
+    (is (nil? (env/observe-initial-acquisition c a (random-uuid) request)))
+    (is (nil? (env/observe-initial-acquisition c a id (update-in request [:environment/limits :limits/memory-mib] inc))))
+    (let [expired (assoc c :controller/clock (constantly (:environment/expires-at request)))]
+      (is (nil? (:environment/lease (env/initial-acquisition expired a id request))))
+      (is (= lease (:environment/lease (env/observe-initial-acquisition expired a id request)))))
+    (swap! state assoc-in [namespace :ready?] false)
+    (is (nil? (:environment/lease (env/initial-acquisition c a id request))))
+    (is (= lease (:environment/lease (observe))))
+    (swap! grants dissoc id)
+    (swap! state assoc-in [namespace :ready?] true)
+    (is (= lease (:environment/lease (observe))))
+    (is (nil? (env/initial-acquisition c a id request)))
+    (swap! state assoc-in [namespace :generation] 2)
+    (is (nil? (observe)))
+    (swap! state update namespace assoc :generation 1 :uid (str (random-uuid)))
+    (is (nil? (observe)))
+    (is (= [:outcome/applied] (fx/outcomes w :environment/acquire)))))
+
+(deftest ^{:stratum 1} test-reread-original-record-after-provider-observation
+  (let [{:keys [a c grant request]} (example)
+        lease (:environment/lease (env/acquire! c a grant request))
+        db (:controller/ledger c)
+        read! (fn [confirm!]
+                (let [controller (assoc c :controller/ledger (reopened db confirm!))]
+                  (env/observe-initial-acquisition controller a (:grant/id grant) request)))]
+    (is (some? lease))
+    (is (= lease (:environment/lease (read! (fn [_ row] row)))))
+    (is (nil? (read! (fn [_ row] (update row :ledger/revision inc)))))
+    (is (nil? (read! (fn [_ row] (assoc-in row [:ledger/entry :entry/state] :state/released)))))
+    (is (= faults/down (read! (constantly faults/down))))))

@@ -24,6 +24,7 @@
    [ai.miniforge.agent.implementer.code :as impl-code]
    [ai.miniforge.agent.implementer.collect :as impl-collect]
    [ai.miniforge.agent.implementer.prompt :as impl-prompt]
+   [ai.miniforge.agent.implementer.repair-history :as history]
    [ai.miniforge.agent.implementer.repair :as impl-repair]
    [ai.miniforge.agent.implementer.response :as impl-response]
    [ai.miniforge.agent.implementer.session :as impl-session]
@@ -78,13 +79,17 @@
   (log/info logger :implementer :implementer/submission-retry
             {:data {:llm-success? (llm/success? (:response normalized))
                     :content-length (count (:content normalized))}})
-  (let [raw (submission-recovery/run-recovery-session
+  (let [[_ retry-prompt] (history/admit
+                          input effective-system-prompt
+                          (when (:task/repair-history input) (llm/client-model llm-client))
+                          #(impl-prompt/submission-retry-prompt
+                            (impl-prompt/task->text %) (:content normalized)))
+        raw (submission-recovery/run-recovery-session
              {:context          context
               :llm-client       llm-client
               :on-chunk         on-chunk
               :effective-system effective-system-prompt
-              :retry-prompt     (impl-prompt/submission-retry-prompt (impl-prompt/task->text input)
-                                                                     (:content normalized))
+              :retry-prompt     retry-prompt
               :mcp-opts-fn      (fn [session]
                                   (let [budget-usd      (budget/resolve-cost-budget-usd
                                                          :implementer config context)
@@ -491,9 +496,11 @@
                           :implementer
                           (get opts :llm-backend (:llm-backend context)))
               on-chunk (:on-chunk context)
-              task-text (impl-prompt/task->text input)
               effective-system-prompt (impl-prompt/build-effective-system-prompt input)
-              user-prompt (impl-prompt/build-user-prompt task-text input)]
+              [input user-prompt] (history/admit
+                                   input effective-system-prompt
+                                   (when (:task/repair-history input) (llm/client-model llm-client))
+                                   #(impl-prompt/build-user-prompt (impl-prompt/task->text %) %))]
           ;; Ground truth for which evidence sections this prompt carried —
           ;; stream dumps record the model's OUTPUT, not its input, so a
           ;; retry's prompt contents were unverifiable from the record.

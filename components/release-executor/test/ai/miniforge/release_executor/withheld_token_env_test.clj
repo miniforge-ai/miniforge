@@ -24,6 +24,7 @@
   (:require
    [ai.miniforge.release-executor.core :as core]
    [ai.miniforge.release-executor.git :as git]
+   [ai.miniforge.release-executor.origin-read :as origin-read]
    [ai.miniforge.release-executor.push-auth :as push-auth]
    [ai.miniforge.release-executor.shell :as shell]
    [babashka.fs :as fs]
@@ -52,10 +53,13 @@
    ["git ls-remote" #(git/remote-branch-sha! "/tmp/wt" "b" %)]])
 
 (defn- ^{:stratum 0} reply
-  "What git or gh prints for ARGV: origin at https://github.com/o/r.git, a PR at #1, and PUSH-EXIT
-   for a push."
+  "What git or gh prints for ARGV: origin at https://github.com/o/r.git, with no remote group, a PR at
+   #1, and PUSH-EXIT for a push."
   [argv push-exit]
   (cond
+    (= (rest push-auth/origin-target-argv) (take-last (dec (count push-auth/origin-target-argv)) argv))
+    (origin-read/host-reply "https://github.com/o/r.git")
+
     (some #{"push"} argv)          {:exit push-exit :out "" :err "denied"}
     (some #{"get-url" "-v"} argv)  {:exit 0 :out "https://github.com/o/r.git\n" :err ""}
     (= "gh" (first argv))          {:exit 0 :out "https://github.com/o/r/pull/1\n" :err ""}

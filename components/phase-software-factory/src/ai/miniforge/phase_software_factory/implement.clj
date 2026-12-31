@@ -25,6 +25,7 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.phase.interface :as phase]
    [ai.miniforge.phase.interface.gate :as phase-gate]
+   [ai.miniforge.phase.interface.repair-memory :as memory]
    [ai.miniforge.phase-software-factory.capsule-checkout :as capsule-checkout]
    [ai.miniforge.phase-software-factory.messages :as messages]
    [ai.miniforge.phase-software-factory.phase-config :as phase-config]
@@ -63,7 +64,7 @@
   [ctx]
   (let [input (get-in ctx [:execution/input])
         plan-result (get-in ctx [:execution/phase-results :plan :result :output])
-        verify-failure (get-in ctx [:execution/phase-results :verify])
+        verify-result (get-in ctx [:execution/phase-results :verify])
         worktree-path (impl-context/resolve-worktree-path ctx)
         files-in-scope (impl-context/resolve-files-in-scope input)
         governed? (some? (capsule-checkout/capsule-target ctx worktree-path))
@@ -106,6 +107,7 @@
         ;; a wall into a repair instruction — deny, retry with the
         ;; evidence, fix, pass.
         gate-failures (impl-context/prior-gate-failures ctx)
+        repair-history (memory/recent ctx)
         earlier-gate-failures (impl-context/earlier-gate-failures ctx gate-failures)
         gate-warnings (impl-context/prior-gate-warnings ctx)
         {:keys [formatted manifest]} (kb-helpers/inject-with-manifest
@@ -137,12 +139,14 @@
                (assoc :task/files-in-scope task-paths)
                criteria
                (assoc :task/acceptance-criteria criteria)
-               verify-failure
-               (assoc :task/verify-failures (impl-context/build-verify-failures verify-failure))
+               (impl-context/test-failure-evidence? verify-result)
+               (assoc :task/verify-failures (impl-context/build-verify-failures verify-result))
                gate-failures
                (assoc :task/gate-failures (vec gate-failures))
                earlier-gate-failures
                (assoc :task/earlier-gate-failures (vec earlier-gate-failures))
+               repair-history
+               (assoc :task/repair-history repair-history)
                gate-warnings
                (assoc :task/gate-warnings (vec gate-warnings))
                review-feedback

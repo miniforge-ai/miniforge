@@ -67,24 +67,25 @@
         (spit (at "global.gitconfig") "")
         (git! worktree "config" "credential.helper" "!gh auth git-credential")
         (git! worktree "config" "filter.lfs.process" "git-lfs filter-process")
-        (is (dag/ok? (sut/check worktree env)))
+        (is (dag/ok? (sut/check worktree env :local)))
         (testing "given a credential helper's short name → accepted when git's exec path holds git, else refused as such"
           (git! worktree "config" "--add" "credential.helper" "store")
           (is (= (if (fs/exists? (fs/path exec-path "git")) nil [:git-not-in-exec-path])
-                 (some->> (sut/check worktree env) :error :data :refused (mapv :reason))))
+                 (some->> (sut/check worktree env :local) :error :data :refused (mapv :reason))))
           (git! worktree "config" "--unset" "credential.helper" "store"))
         (spit (at "global.gitconfig") "[core]\n\tsshCommand = ssh-x\n")
         (spit (at "extra.inc") "[filter \"x\"]\n\tclean = cat\n")
         (git! worktree "config" "include.path" (at "extra.inc"))
         (let [r (sut/check worktree (assoc env "GIT_CONFIG_COUNT" "1" "GIT_CONFIG_KEY_0" "diff.external"
-                                           "GIT_CONFIG_VALUE_0" "difft"))
+                                           "GIT_CONFIG_VALUE_0" "difft")
+                           :local)
               refused (get-in r [:error :data :refused])]
           (is (= :fix-helper-refused (get-in r [:error :code])))
           (is (= #{["core.sshcommand" "global" :not-allowed] ["filter.x.clean" "local" :not-allowed]
                    ["diff.external" "command" :not-allowed]}
                  (set (map (juxt :key :scope :reason) refused))))
           (is (str/ends-with? (:origin (first (filter #(= "filter.x.clean" (:key %)) refused))) "extra.inc")))
-        (is (= :fix-helper-unreadable (get-in (sut/check (at "bin") env) [:error :code])))
+        (is (= :fix-helper-unreadable (get-in (sut/check (at "bin") env :local) [:error :code])))
         (is (not (fs/exists? (at "ran"))))
         (finally (fs/delete-tree base))))))
 
@@ -99,12 +100,13 @@
         (spit (str (fs/path base "global.gitconfig")) "")
         (doseq [k set-keys] (git! worktree "config" k "./run.sh"))
         (is (= (set (cons "lfs.extension.x.clean" (rest set-keys)))
-               (set (map :key (get-in (sut/check worktree (check-env base)) [:error :data :refused])))))
+               (set (map :key (get-in (sut/check worktree (check-env base) :local) [:error :data :refused])))))
         (finally (fs/delete-tree base))))))
 
 (def ^{:stratum 1} never-read-keys
-  "A key for each never-read exemption of the shipped allowlist, and an
-   alias named for each subcommand of `guarded-runs`."
+  "A key for each never-read exemption of the shipped allowlist that
+   names no directions, and an alias named for each subcommand of
+   `guarded-runs`."
   (concat ["alias.st" "interactive.difffilter" "difftool.x.cmd" "difftool.x.path" "mergetool.x.cmd"
            "mergetool.x.path" "tar.tgz.command" "man.viewer" "man.x.cmd" "man.x.path" "browser.x.cmd"
            "browser.x.path" "web.browser" "help.browser" "instaweb.browser" "instaweb.httpd" "guitool.x.cmd"
@@ -115,11 +117,12 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-a-never-read-key-runs-nothing-on-the-fix-loop-subcommands
-  (testing "given each never-read key set to a script that leaves a marker, and an alias named for each subcommand → each subcommand the fix loop runs succeeds and leaves no marker; given the script as an alias run by its name → the marker"
+  (testing "given each never-read key for every direction set to a script that leaves a marker, and an alias named for each subcommand → each subcommand the fix loop runs succeeds and leaves no marker; given the script as an alias run by its name → the marker"
     (let [{:keys [base worktree]} (pushed-repo! "fix-helpers-never-read-")
           script (str (fs/path base "marker.sh"))
           marker (str (fs/path base "marker"))
-          never-read (map :key (filter #(= :never-read (:reason %)) (:fix-helpers/exempt rules/rules)))]
+          never-read (map :key (filter #(and (= :never-read (:reason %)) (nil? (:directions %)))
+                                       (:fix-helpers/exempt rules/rules)))]
       (try
         (marker-script! script marker)
         (doseq [r never-read] (is (some #(re-matches (re-pattern r) %) never-read-keys) r))

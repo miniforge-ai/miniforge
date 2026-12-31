@@ -22,6 +22,7 @@
    wait for a slot and bounds the test command (N11 §2.2)."
   (:require
    [ai.miniforge.clock.interface :as clock]
+   [ai.miniforge.logging.interface :as log]
    [clojure.test :refer [deftest is testing]]
    [ai.miniforge.phase-software-factory.messages :as messages]
    [ai.miniforge.phase-software-factory.verify :as verify]
@@ -34,6 +35,11 @@
   "How long a test waits for another thread to reach a point: far longer
    than a thread takes to start under load."
   10000)
+
+(def ^{:stratum 0} ^:private slot-held-ms
+  "How far a test moves its clock while it holds the only slot that a
+   queued verify waits for: the wait that verify must then log."
+  (* 45 1000))
 
 (def ^{:stratum 0} ^:private passing-run
   "A test run's result with one passing test."
@@ -60,6 +66,13 @@
   (let [result (verify/with-test-run-slot slots nil run-tests)]
     {:result result
      :interrupted? (.isInterrupted (Thread/currentThread))}))
+
+(defn- ^{:stratum 0} slot-waits
+  [log-entries]
+  (into []
+        (comp (filter #(= :verify/test-slot-waited (:log/event %)))
+              (map (juxt :log/level :data)))
+        log-entries))
 
 (deftest ^{:stratum 0} the-slot-is-returned-when-the-tests-throw-test
   (testing "given a test command that throws → the exception reaches the
@@ -115,8 +128,8 @@
 
 (deftest ^{:stratum 1} test-the-test-timeout-is-cut-to-the-time-left
   (testing "given a minute left before the run's deadline → the test
-            command's timeout is at most that minute, not the 30-minute
-            default; with no deadline it is the default"
+            command's timeout is at most that minute, not the default;
+            with no deadline it is the default"
     (let [seen    (atom [])
           timeout (fn [ctx]
                     (with-redefs [verify/run-tests! (fn [_ & {:keys [timeout-ms]}]
@@ -161,17 +174,19 @@
             cancel and frees the slot"
     (let [slots (Semaphore. 1 true)
           control-state (atom {:stopped false})
-          ran (atom false)]
+          ran (atom false)
+          [logger entries] (log/collecting-logger)
+          ctx (assoc (verify-ctx slots :control-state control-state) :execution/logger logger)]
       (.acquire slots)
       (with-redefs [verify/run-tests! (flag-setting-run ran)]
-        (let [task (start-thread #(verify/enter-verify
-                                   (verify-ctx slots :control-state control-state)))]
+        (let [task (start-thread #(verify/enter-verify ctx))]
           (is (await-queued slots))
           (swap! control-state assoc :stopped true)
           (.release slots)
           (let [result (get-in (deref (:value task) wait-ms nil) [:phase :result])]
             (is (= (messages/t :verify/run-stopped) (get-in result [:metrics :test-output]))))))
       (is (false? @ran))
+      (is (empty? (slot-waits @entries)) "a verify that starts no tests logs no wait")
       (is (= 1 (.availablePermits slots))))))
 
 (deftest ^{:stratum 2} one-slot-runs-two-tasks-tests-one-after-the-other-test
@@ -224,15 +239,18 @@
   (testing "given a run whose deadline has passed → verify takes the free
             slot, runs no tests, reports the deadline and frees the slot"
     (let [slots (Semaphore. 1 true)
-          ran   (atom false)]
+          ran   (atom false)
+          [logger entries] (log/collecting-logger)]
       (with-redefs [verify/run-tests! (flag-setting-run ran)]
         (let [result (get-in (verify/enter-verify (assoc (verify-ctx slots)
-                                                         :execution/time-limit {:deadline-ms 1}))
+                                                         :execution/time-limit {:deadline-ms 1}
+                                                         :execution/logger logger))
                              [:phase :result])]
           (is (= (messages/t :verify/deadline-passed) (get-in result [:metrics :test-output])))
           (is (= (messages/t :verify/deadline-passed) (get-in result [:error :message]))
               "the phase's error names the deadline, not a count of failed tests")))
       (is (false? @ran))
+      (is (empty? (slot-waits @entries)) "a verify that starts no tests logs no wait")
       (is (= 1 (.availablePermits slots))))))
 
 (deftest ^{:stratum 2} test-verify-whose-slot-wait-meets-the-deadline-reports-it
@@ -267,6 +285,29 @@
       (is (false? @ran))
       (verify! (verify-ctx nil))
       (is (= [true "inferred-cmd"] [@ran @seen-cmd])))))
+
+(deftest ^{:stratum 2} test-verify-logs-how-long-it-waited-for-a-slot
+  (testing "given the clock moving on while verify waits for the only slot → verify logs
+            that wait once, at info level, with its task and execution; a run with no
+            slots logs none"
+    (let [slots (Semaphore. 1 true)
+          now (atom (clock/now-ms))
+          task-id (random-uuid)
+          [logger entries] (log/collecting-logger)
+          ctx (-> (verify-ctx slots) (assoc :execution/logger logger) (assoc-in [:execution/input :task/id] task-id))
+          logged {:verify/slot-wait-ms slot-held-ms :task/id task-id :execution/id (:execution/id ctx)}]
+      (.acquire slots)
+      (with-redefs [clock/now-ms (fn [] @now)
+                    verify/run-tests! (fn [& _] passing-run)]
+        (let [task (start-thread #(verify/enter-verify ctx))]
+          (is (await-queued slots))
+          (swap! now + slot-held-ms)
+          (.release slots)
+          (deref (:value task) wait-ms nil))
+        (is (= [[:info logged]] (slot-waits @entries)))
+        (reset! entries [])
+        (verify/enter-verify (assoc (verify-ctx nil) :execution/logger logger))
+        (is (empty? (slot-waits @entries)))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

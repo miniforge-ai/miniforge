@@ -67,6 +67,12 @@
    (empty when none)."
   core/extract-completed-dag-artifacts)
 
+(def ^{:stratum 0} extract-completed-dag-branches
+  "The branch-registry entries of tasks with `:dag/task-completed` events.
+   Arg: a sequence of events. Returns {task-id {:branch :pr-branch
+   :commit-sha}}, with `{}` for a task that persisted no branch."
+  core/extract-completed-dag-branches)
+
 (def ^{:stratum 0} extract-workspace-checkpoints
   "Workspace persistence records emitted at phase boundaries, used so a
    failed repair loop can resume from the last persisted branch/bundle

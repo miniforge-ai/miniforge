@@ -212,6 +212,7 @@
                            :dag/id (:dag/id @controller)
                            :run/id (:run/id @controller)})]
           (add-history! controller :ci-fix-completed (state/fix-completion-data fix-result))
+          (state/record-head! controller (when (schema/succeeded? fix-result) (:commit-sha fix-result)))
           fix-result)))))
 
 (defn ^{:stratum 0} handle-review-feedback!
@@ -245,6 +246,7 @@
                            :run/id (:run/id @controller)
                            :auto-resolve-comments auto-resolve-comments})]
           (add-history! controller :review-fix-completed (state/fix-completion-data fix-result))
+          (state/record-head! controller (when (schema/succeeded? fix-result) (:commit-sha fix-result)))
           fix-result)))))
 
 ;; Merge
@@ -277,6 +279,7 @@
                                  :event-bus event-bus
                                  :logger logger}
                           resolve-fn (assoc :resolve-fn resolve-fn)))]
+      (state/record-head! controller (state/pushed-head merge-result))
       (if (and (dag/ok? merge-result) (:merged? (:data merge-result)))
         (do
           (update-status! controller :merged)

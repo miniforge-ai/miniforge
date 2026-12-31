@@ -448,8 +448,8 @@
   (doseq [[given address] [["a path" identity] ["a file:// address" #(str "file://" %)]]
           [says config expected] [["does not allow it → its hook does not run" {} [:rebase-failed false]]
                                   ["allows it → its hook runs" {"protocol.file.allow" "user"} [:push-failed true]]
-                                  ["allows it, and gives a group its name → its hook does not run"
-                                   {"protocol.file.allow" "user" "remotes.origin" "origin"} [:rebase-failed false]]]]
+                                  ["allows it, and gives a group its name → the read of origin's tip is refused, and its hook does not run"
+                                   {"protocol.file.allow" "user" "remotes.origin" "origin"} [:remote-tip-unavailable false]]]]
     (testing (str "given an origin that is " given " on this machine, and a global config that " says)
       (with-stale-repo "b.txt"
         (fn [{:keys [base worktree remote] :as repo}]

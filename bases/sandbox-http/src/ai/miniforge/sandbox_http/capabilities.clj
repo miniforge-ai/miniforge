@@ -27,7 +27,7 @@
 
 (defn- ^{:stratum 0} registered? [routes profiles]
   (and (response/plain? routes)
-       (every? #{:create :status :events} (keys routes))
+       (every? #{:catalog :create :status :events} (keys routes))
        (every? fn? (vals routes))
        (vector? profiles) (<= (count profiles) 2)
        (every? #{:isolation/shared-kernel :isolation/dedicated-kernel} profiles)
@@ -52,6 +52,7 @@
 
 (defn- ^{:stratum 0} operation [{:keys [read mutation]}]
   (cond
+    (or (= read {:path "/v1/definitions"}) (= read {:path "/v1/definitions" :version "1.0"})) :catalog
     (= "/v1/environments" (:path mutation)) :create
     (and (string? (:path read)) (= "1.0" (:version read)))
     (when-let [[_ suffix] (re-matches #"/v1/operations/[a-f0-9-]{36}(/events)?" (:path read))]

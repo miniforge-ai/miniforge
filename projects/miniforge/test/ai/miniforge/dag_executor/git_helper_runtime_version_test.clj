@@ -28,8 +28,9 @@
 
 (defn- ^{:stratum 0} with-fake-runtime
   "Runs (f descriptor calls) against a stand-in CLI for runtime KIND that
-   prints INFO for `info` and a fake id for anything else, and logs each
-   call's first two arguments. `calls` returns them as strings."
+   prints INFO for `info`, writes a fake image id to a `build`'s
+   `--iidfile`, prints that id for anything else, and logs each call's
+   first two arguments. `calls` returns them as strings."
   [kind info f]
   (let [dir    (.toFile (java.nio.file.Files/createTempDirectory
                          "fake-helper-runtime" (make-array java.nio.file.attribute.FileAttribute 0)))
@@ -39,7 +40,8 @@
       (spit script (str "#!/bin/sh
 "
                         "echo \"$1 $2\" >> '" log "'\n"
-                        "if [ \"$1\" = info ]; then printf '%s\\n' '" info "'; else echo abc123; fi\n"))
+                        "if [ \"$1\" = build ]; then printf 'sha256:" (apply str (repeat 64 "a")) "' > \"$3\"; exit 0; fi\n"
+                        "if [ \"$1\" = info ]; then printf '%s\\n' '" info "'; else echo " (apply str (repeat 64 "a")) "; fi\n"))
       (.setExecutable script true)
       (f (rt-descriptor/make-descriptor {:runtime-kind kind :executable (str script)})
          #(if (.exists log) (str/split-lines (slurp log)) []))
@@ -65,13 +67,14 @@
             (is (= :egress/runtime-unqualified (get-in r [:error :code])) info)
             (is (= fact (get-in r [:error :data :fact])) info)
             (is (= ["info --format"] (calls))))))))
-  (testing "given Podman 5.8.3 with the qualified facts → past the check to the image's two inspections, where
-            the stand-in's image, an id with no sidecar label, is refused as unmarked; no network or container"
+  (testing "given Podman 5.8.3 with the qualified facts → past the check to the image's build and its two
+            inspections, where the stand-in's image, an id with no sidecar label, is refused as unmarked; no network
+            or container"
     (with-fake-runtime :podman (podman-facts "5.8.3")
       (fn [d calls]
         (let [r (git-helper/launch! d "c1" "a1" (+ (System/currentTimeMillis) 90000) nil)]
           (is (= :git-helper/image-unmarked (get-in r [:error :code])))
-          (is (= ["info --format" "image inspect" "image inspect"] (calls)))))))
+          (is (= ["info --format" "build --iidfile" "image inspect" "image inspect"] (calls)))))))
   (testing "given Docker, which passes no options for the network → no version is read"
     (with-fake-runtime :docker "unused"
       (fn [d calls]

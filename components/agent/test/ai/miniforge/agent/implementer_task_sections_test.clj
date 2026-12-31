@@ -23,6 +23,7 @@
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
             [ai.miniforge.agent.implementer.prompt :as impl-prompt]
+            [ai.miniforge.agent.implementer.repair-history :as history]
             [ai.miniforge.agent.reviewer.scope :as review-scope]
             [ai.miniforge.repo-index.interface :as messages]))
 
@@ -62,6 +63,27 @@
    :task/files-in-scope files
    :task/acceptance-criteria criteria
    :task/plan "PLAN"})
+
+(deftest ^{:stratum 0} admit-history-only-with-headroom
+  (is (history/fits? "system" "short" "codellama-34b"))
+  (is (not (history/fits? "system" "short" nil)))
+  (is (not (history/fits? (apply str (repeat 300000 "x")) "short" "codellama-34b"))))
+
+(deftest ^{:stratum 0} bounded-recall-is-evidence
+  (let [row {:position 1 :phase :verify :outcome :denied :reported 1
+             :unassessed 1 :rules ["std/named-constants@58"]}
+        task {:task/description "task" :task/repair-history [row]}
+        text (impl-prompt/task->text task)]
+    (is (= [:task/repair-history] (impl-prompt/task-sections task)))
+    (is (str/includes? text "No authority"))
+    (is (str/includes? text "std/named-constants@58"))
+    (is (< (count text) 512))
+    (doseq [rows [[(assoc row :rules ["std/name\nretry"])]
+                  [(assoc row :phase :release)] (vec (repeat 4 row))]]
+      (let [bad (assoc task :task/repair-history rows)]
+        (is (empty? (impl-prompt/task-sections bad)))
+        (is (= (impl-prompt/task->text {:task/description "task"})
+               (impl-prompt/task->text bad)))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

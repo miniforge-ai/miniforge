@@ -24,6 +24,7 @@
    Default gates: [:lint :tests-pass :policy-verify]"
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.clock.interface :as clock]
+            [ai.miniforge.logging.interface :as log]
             [ai.miniforge.phase.interface :as phase]
             [ai.miniforge.phase.interface.gate :as phase-gate]
             [ai.miniforge.workspace.interface :as workspace]
@@ -72,11 +73,12 @@
 
 (def ^{:stratum 0} default-test-timeout-ms
   "Default wall-clock budget for `run-tests!` before the test process is
-   destroyed. Picked so an absent override still bounds the verify phase:
-   30 min covers slow Polylith suites + CI cold cache, but stops the
-   ~indefinite hangs seen when bb test blocks on Docker acquire or stdin.
+   destroyed, so an absent override still bounds the verify phase. A full
+   `bb test` of every project takes about 29 min on its own and longer
+   beside running agents; 60 min fits it, and still ends a hung test
+   process, such as `bb test` blocked on a Docker acquire, within the hour.
    Override per spec via :spec/test-timeout-ms or per phase-config."
-  (* 30 60 1000))
+  (* 60 60 1000))
 
 (def ^{:stratum 0} ^:private output-settle-ms
   "How long a finished test process's output readers get to reach
@@ -166,6 +168,19 @@
   (try
     (run-tests)
     (finally (.release slots))))
+
+(defn- ^{:stratum 0} after-slot-wait
+  "Log the time since WAIT-START-MS as the wait for a test-run slot of the
+   task and execution in CTX, then call RUN-TESTS with TIMEOUT-MS. Call it
+   only as the tests start, as `unless-run-ended` does."
+  [ctx wait-start-ms run-tests timeout-ms]
+  (let [wait-ms (clock/elapsed-since wait-start-ms)]
+    (log/info (get ctx :execution/logger) :verify :verify/test-slot-waited
+              {:message (messages/ts :verify/test-slot-waited {:wait-ms wait-ms})
+               :data {:verify/slot-wait-ms wait-ms
+                      :task/id (get-in ctx [:execution/input :task/id])
+                      :execution/id (get ctx :execution/id)}})
+    (run-tests timeout-ms)))
 
 (defn ^{:stratum 0} infer-test-command
   "Infer the test command from the repo structure.
@@ -300,11 +315,11 @@
         unfinished-reason (when-not (= :error agent-status)
                             (phase-gate/unfinished-reason (:phase ctx)))
         ;; A parse-error or output-capture failure's message carries
-        ;; test output, as does an uncounted run's list of compile errors,
-        ;; which can hold any text: it is never read as a timeout or a
-        ;; rate limit.
+        ;; test output, as does an uncounted run's list of compile or
+        ;; workspace errors, which can hold any text: it is never read as a
+        ;; timeout or a rate limit.
         output-text? (some #(true? (get-in result [:metrics %]))
-                           [:parse-error? :output-limit? :output-unsettled? :compile-errors?])
+                           [:parse-error? :output-limit? :output-unsettled? :compile-errors? :workspace-errors?])
         ;; A run that counted failing tests reports their names and
         ;; counts, never a provider's reply: a test named for rate limits,
         ;; or 429 failures, is not a rate limit. The timeout check stays
@@ -595,9 +610,11 @@
                              :test-cmd (or test-cmd (infer-test-command worktree-path))
                              :deadline-ms (run-control/run-deadline-ms ctx)
                              :timeout-ms))
-        test-results (with-test-run-slot (get-in ctx [:execution/opts :dag/test-run-slots])
+        slots (get-in ctx [:execution/opts :dag/test-run-slots])
+        start-tests (if slots (partial after-slot-wait ctx (clock/now-ms) run-tests) run-tests)
+        test-results (with-test-run-slot slots
                        (run-control/time-left-ms ctx)
-                       (partial unless-run-ended ctx timeout-ms run-tests))
+                       (partial unless-run-ended ctx timeout-ms start-tests))
 
         ;; Phase result carries environment reference and test metrics (N6 environment model).
         ;; No serialized code — changes live in the environment's worktree.
@@ -635,6 +652,10 @@
                      (and (seq (:compile-errors test-results))
                           (not (:timed-out? test-results)))
                      (assoc :compile-errors? true)
+                     ;; So does its list of workspace errors.
+                     (and (seq (:workspace-errors test-results))
+                          (not (:timed-out? test-results)))
+                     (assoc :workspace-errors? true)
                      (seq (:failures test-results))
                      (assoc :failures (:failures test-results)))
         summary    (if passed?

@@ -28,6 +28,7 @@
    [ai.miniforge.phase-software-factory.implement-result :as implement-result]
    [ai.miniforge.phase-software-factory.messages :as messages]
    [ai.miniforge.phase.interface :as phase]
+   [ai.miniforge.phase.interface.repair-memory :as memory]
    [ai.miniforge.phase.loader :as loader]
    [ai.miniforge.agent.interface :as agent]
    [ai.miniforge.event-stream.interface :as es]
@@ -1128,6 +1129,22 @@
         (is (true? (get-in final-result [:phase :error :rate-limited?]))
             "rate-limit classifier reads through the normalized shape")))))
 
+(deftest ^{:stratum 2} verify-denial-does-not-imply-failed-tests
+  (let [gate [{:gate :policy-verify :errors [{:message "policy denial"}]}]
+        task-for (fn [result]
+                   (let [verify {:phase/gate-failures gate :result result}
+                         ctx (assoc-in (create-base-context) [:execution/phase-results :verify] verify)]
+                     (:task (implement/build-implement-task ctx))))]
+    (doseq [result [nil {:status :success :metrics {:pass-count 3 :fail-count 0}}]]
+      (let [task (task-for result)]
+        (is (= gate (:task/gate-failures task)))
+        (is (not (contains? task :task/verify-failures)))
+        (is (not (str/includes? (agent/implementer-task->text task) "Test Failures")))))
+    (doseq [result [{:status :error :metrics {:fail-count 0 :test-output "build failed"}}
+                    {:metrics {:error-count 1}}
+                    {:metrics {:failures [{:test "example"}]}}]]
+      (is (some? (:task/verify-failures (task-for result)))))))
+
 (deftest ^{:stratum 2} build-implement-task-threads-gate-failures-test
   (testing "a prior denied attempt's structured gate errors reach the new
             task via :execution/phase-results (the [:phase ...] channel is
@@ -1267,6 +1284,28 @@
   (testing "given no prior warnings → no :task/gate-warnings"
     (is (not (contains? (:task (implement/build-implement-task (create-base-context)))
                         :task/gate-warnings)))))
+
+(deftest ^{:stratum 2} recent-evidence-reaches-only-the-implementer-prompt
+  (let [outage {:gate :policy-verify
+                :errors [{:code :std/named-constants :message "outage detail"
+                          :location {:matches [{:semantic/judge-failure true}]}}]}
+        denial {:status :failed :phase/gate-failures [outage]}
+        ctx (-> (create-base-context)
+                (assoc :execution/opts {:repair-memory/read? (constantly true)}
+                       :execution/origin-id (random-uuid) :execution/mode :local
+                       :execution/current-phase :implement :execution/workflow-id :factory)
+                (assoc-in [:execution/phase-results :verify] denial)
+                (memory/record-result :implement {:status :completed})
+                (memory/record-result :verify denial))
+        task (:task (implement/build-implement-task ctx))
+        control (:task (implement/build-implement-task
+                        (dissoc ctx :execution/opts)))
+        text (agent/implementer-task->text task)]
+    (is (= (dissoc task :task/id :task/repair-history) (dissoc control :task/id)))
+    (is (str/includes? text "#1 implement completed"))
+    (is (str/includes? text "#2 verify denied unassessed=1"))
+    (is (not (str/includes? text "outage detail")))
+    (is (not (contains? control :task/repair-history)))))
 
 (deftest ^{:stratum 2} earlier-gate-denials-reach-the-rendered-prompt-test
   ;; Linux dogfood finding 40: policy-verify denied a throw at namespace

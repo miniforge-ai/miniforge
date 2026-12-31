@@ -31,10 +31,15 @@
 (def ^{:stratum 0} pinned-args
   "`fix-stage/fix-git-args`, then: no pager, whatever core.pager and
    pager.<cmd> say; no submodule recursion for any subcommand, push or
-   fetch; and no automatic gc or maintenance after a write."
+   fetch; no automatic gc or maintenance after a write; and no signed
+   push, whatever push.gpgSign says, so a push starts no signing program.
+   A --signed or --signed=if-asked option on the command line wins over
+   push.gpgSign=false, so the caller of the gate's triple adds no signing
+   option to its push."
   (into fix-stage/fix-git-args
         ["--no-pager" "-c" "submodule.recurse=false" "-c" "push.recurseSubmodules=no"
-         "-c" "fetch.recurseSubmodules=false" "-c" "gc.auto=0" "-c" "maintenance.auto=false"]))
+         "-c" "fetch.recurseSubmodules=false" "-c" "gc.auto=0" "-c" "maintenance.auto=false"
+         "-c" "push.gpgSign=false"]))
 
 (def ^{:stratum 0} program-env
   "The variables that replace a program core.askPass, core.editor,

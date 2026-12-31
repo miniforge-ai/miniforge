@@ -47,15 +47,13 @@
               (ended :timed-out)
               (exited 0 out)))))
 
-(defn- ^{:stratum 0} stale-probing
-  "A stand-in for `subprocess/run-bounded` under which the stale-references
-   gate's own read of its worktree's prefix, by `git -C`, gives RESULT, and
-   every other command exits 0 printing nothing, the checkout at its
-   repository's top."
+(defn- ^{:stratum 0} prefix-probing
+  "A stand-in for `subprocess/run-bounded` under which the read of the
+   checkout's prefix gives RESULT, and every other command exits 0
+   printing nothing."
   [result]
-  (let [others (at-top (constantly (exited 0 "")))]
-    (fn [argv opts]
-      (if (every? (set argv) ["-C" "--show-prefix"]) result (others argv opts)))))
+  (fn [argv _opts]
+    (if (some #{"--show-prefix"} argv) result (exited 0 ""))))
 
 (defn- ^{:stratum 0} declaring
   "A stand-in for `subprocess/run-bounded` under which a command whose argv
@@ -109,13 +107,13 @@
     (testing "given git exits 128 → denied, marked unfinished"
       (with-redefs [subprocess/run-bounded (constantly git-failed)]
         (is (= [[:stale-references-git-unfinished true]] (unfinished-errors (gate-check :stale-references artifact))))))
-    (testing "given its own probe of the worktree's prefix times out → denied, marked unfinished"
-      (with-redefs [subprocess/run-bounded (stale-probing (ended :timed-out))]
+    (testing "given the probe of the worktree's prefix times out → denied, marked unfinished"
+      (with-redefs [subprocess/run-bounded (prefix-probing (ended :timed-out))]
         (is (= [[:stale-references-git-unfinished true]]
                (unfinished-errors (gate-check :stale-references artifact))))))
-    (testing "given that probe gives a prefix while the checkout's own probe gives none → refused as below the top, marked"
-      (with-redefs [subprocess/run-bounded (stale-probing (exited 0 "src/\n"))]
-        (is (= [[:checkout-below-top true]] (unfinished-errors (gate-check :stale-references artifact))))))
+    (testing "given a host worktree below its repository's top → refused as below the top by that probe"
+      (with-redefs [subprocess/run-bounded (prefix-probing (exited 0 "src/\n"))]
+        (is (= [:checkout-below-top] (mapv :type (:errors (gate-check :stale-references artifact)))))))
     (testing "given only the base resolution times out → denied"
       (with-redefs [subprocess/run-bounded (answering "--verify" "")]
         (is (= [[:stale-references-git-unfinished true]]
@@ -140,17 +138,18 @@
 
 (deftest ^{:stratum 1} test-an-executor-error-or-a-bare-exit-1-denies
   (let [artifact {:code/base-refs ["base"]}
-        gates    [[:lint :lint-git-unfinished] [:format :format-git-unfinished]]]
-    (testing "given an executor's error with no exit code → lint and format denied, marked unfinished, the read named as not started"
+        gates    [[:lint :lint-git-unfinished] [:format :format-git-unfinished]
+                  [:stale-references :stale-references-git-unfinished]]]
+    (testing "given an executor's error with no exit code → lint, format and stale-references denied, marked unfinished, the read named as not started"
       (doseq [[gate type] gates
               :let [r (gate-check gate artifact (answering-capsule {:ok? false :error {:code :exec-failed :message "exec failed"}}))]]
         (is (= [[type true]] (unfinished-errors r)) gate)
         (is (str/includes? (-> r :errors first :check/unfinished) (messages/t :git-change/not-started)) gate)))
-    (testing "given an executor answering exit 1 → lint and format denied, marked unfinished"
+    (testing "given an executor answering exit 1 → lint, format and stale-references denied, marked unfinished"
       (doseq [[gate type] gates]
         (is (= [[type true]] (unfinished-errors (gate-check gate artifact (answering-capsule {:ok? true :data {:exit-code 1 :stdout ""}}))))
             gate)))
-    (testing "given stale-references, whose reads run on the host, with every read there exiting 1 → denied, marked unfinished"
+    (testing "given stale-references on a local run, with every read in the worktree exiting 1 → denied, marked unfinished"
       (with-redefs [subprocess/run-bounded (constantly (exited 1 ""))]
         (is (= [[:stale-references-git-unfinished true]]
                (unfinished-errors (gate-check :stale-references (assoc artifact :code/files [{:path "src/a.clj" :content "(ns a)"}])))))))))

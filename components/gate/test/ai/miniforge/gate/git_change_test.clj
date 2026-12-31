@@ -94,14 +94,15 @@
     (is (= "/host/worktree" (git-change/checkout-path {:execution/worktree-path "/host/worktree"})))))
 
 (deftest ^{:stratum 0} file-text-reads-only-regular-files-test
-  (let [dir  (temp-git-repo {"a file.clj" "(ns a)\n"})
+  (let [dir  (temp-git-repo {"a file.clj" "(ns a)\n" "-" "(ns dash)\n"})
         fifo (fifo-link! dir "pipe.clj")]
     (fs/create-sym-link (fs/path dir "link.clj") (fs/path dir "a file.clj"))
     (doseq [ctx [{:execution/worktree-path dir} (capsule-ctx dir)]]
       (is (= "(ns a)\n" (git-change/file-text ctx "a file.clj")))
       (is (= "(ns a)\n" (git-change/file-text ctx "link.clj")) "a link to a regular file is read through")
       (is (nil? (without-blocking fifo #(git-change/file-text ctx "pipe.clj"))) "a link to a FIFO is not opened")
-      (is (nil? (git-change/file-text ctx "missing.clj"))))))
+      (is (nil? (git-change/file-text ctx "missing.clj")))
+      (is (= "(ns dash)\n" (git-change/file-text ctx "-")) "a file named - is read, not standard input"))))
 
 (deftest ^{:stratum 0} test-a-checkout-file-script-runs-its-read-only-after-the-checks
   (testing "given cat → #3275's checkout-file-cat, character for character"

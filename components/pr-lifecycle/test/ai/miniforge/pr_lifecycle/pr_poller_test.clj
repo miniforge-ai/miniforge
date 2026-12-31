@@ -55,7 +55,7 @@
   [pr-number state]
   {:number pr-number :url (str "https://github.com/acme/app/pull/" pr-number)
    :title "Add a poller" :headRefName "feat/poller" :headRefOid "abc123"
-   :updatedAt "2026-12-01T00:00:00Z" :state state})
+   :updatedAt "2026-12-01T00:00:00Z" :isCrossRepository false :state state})
 
 (defn- ^{:stratum 0} gh-viewing
   "A `run-gh` stand-in for `gh pr view <number> --json <fields>`: answers
@@ -101,6 +101,30 @@
             (is (= 2 (get-in result [:error :data :pr-number])))
             (is (empty? (dissoc (get-in result [:error :data])
                                 :pr-number :bytes :line :column :found)))))))))
+
+(deftest ^{:stratum 1} test-a-polled-pr-says-where-its-head-is
+  (doseq [[given pr expected] [["a head in the repository" (gh-pr 1 "OPEN") false]
+                               ["a head in a fork" (assoc (gh-pr 1 "OPEN") :isCrossRepository true) true]
+                               ["no answer to it" (dissoc (gh-pr 1 "OPEN") :isCrossRepository) nil]]]
+    (testing (str "given " given " → :pr/cross-repository? " expected ", from the lookup that gives :pr/url")
+      (let [listed (with-redefs [sut/run-gh (fn [_ _] (dag/ok {:output (json/generate-string [pr])}))]
+                     (sut/poll-open-prs "/tmp/repo" "octocat"))
+            looked (with-redefs [sut/run-gh (gh-viewing {"1" pr})]
+                     (sut/poll-prs "/tmp/repo" #{1}))]
+        (doseq [result [listed looked]
+                :let [{:pr/keys [url] :as record} (first (:prs (:data result)))]]
+          (is (= ["https://github.com/acme/app/pull/1" expected] [url (:pr/cross-repository? record)]))
+          (is (contains? record :pr/cross-repository?)))))))
+
+(deftest ^{:stratum 1} test-a-pr-whose-head-place-is-not-a-boolean-fails-the-poll
+  (testing "given gh's isCrossRepository as \"no\" → both the list and the lookup fail as gh output unparseable"
+    (let [pr     (assoc (gh-pr 1 "OPEN") :isCrossRepository "no")
+          listed (with-redefs [sut/run-gh (fn [_ _] (dag/ok {:output (json/generate-string [pr])}))]
+                   (sut/poll-open-prs "/tmp/repo" "octocat"))
+          looked (with-redefs [sut/run-gh (gh-viewing {"1" pr})]
+                   (sut/poll-prs "/tmp/repo" #{1}))]
+      (is (= [:gh-output-unparseable :gh-output-unparseable]
+             (map (comp :code :error) [listed looked]))))))
 
 (deftest ^{:stratum 1} test-a-poll-reads-both-comment-lists-or-fails
   (let [watermarks (sut/empty-watermarks "acme/app")

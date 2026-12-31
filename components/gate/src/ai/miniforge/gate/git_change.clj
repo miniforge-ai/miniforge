@@ -74,8 +74,9 @@
    searchable directory refuses for another reason, such as an I/O error,
    reads as not there. A read that fails exits as cat does. A FIFO blocks
    its reader until a writer comes, and a device such as /dev/zero never
-   ends."
-  (str "f=$1; [ -f \"$f\" ] && exec cat -- \"$f\"; "
+   ends. A relative $1 is read as ./$1, so a file named `-` is that file,
+   not cat's standard input."
+  (str "f=$1; case $f in /*) ;; *) f=./$f ;; esac; [ -f \"$f\" ] && exec cat -- \"$f\"; "
        "[ -e \"$f\" ] && exit 3; [ -L \"$f\" ] && exit 4; "
        "d=$f; while :; do case $d in */*) d=${d%/*}; d=${d:-/} ;; *) d=. ;; esac; "
        "[ -e \"$d\" ] || [ -L \"$d\" ] || [ \"$d\" = . ] || [ \"$d\" = / ] && break; done; "

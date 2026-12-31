@@ -25,7 +25,13 @@
    sha256 of the context, the Dockerfile alone. A later acquisition reuses
    it once `image inspect` finds it in the store the runtime reaches then;
    the runtime's layer cache makes a repeat build fast, and no id outlives
-   the process."
+   the process.
+
+   The git helper's image is built and kept the same way under its own
+   image key (the image-key arities of `build!` and `ensure-image!`), so
+   this namespace now covers two images; its name stays until the
+   gateway's open changes land. The gateway's calls name no key and keep
+   their codes and messages."
   (:require
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
    [ai.miniforge.dag-executor.protocols.impl.runtime.images :as images]
@@ -47,7 +53,7 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} built-ids
-  "{[runtime-kind executable context-sha256] {:image id}} for the builds
+  "{[image-key runtime-kind executable context-sha256] {:image id}} for the builds
    this process made. Each build stores a new map, so a caller can tell an
    entry another build stored from the one it found missing, even when the
    two ids are equal."
@@ -100,11 +106,23 @@
               {:reason reason}))
 
 (defn- ^{:stratum 0} still-building
-  [wait-ms]
-  (let [params {:image (images/image :gateway) :ms wait-ms}]
+  [image-key wait-ms]
+  (let [params {:image (images/image image-key) :ms wait-ms}]
     (result/err :egress/gateway-image-building (messages/t :gateway/image-building params) params)))
 
+(def ^{:stratum 0} not-in-store-code
+  "The `:reason-code` in the data of the failure `ensure-image!` gives for a
+   build whose id the store the runtime reaches now does not hold."
+  ::image-not-in-store)
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} not-in-store?
+  "True when `r`, an `ensure-image!` failure, is the one for a build whose
+   id the store the runtime reaches now does not hold, by its
+   `:reason-code`, not its message."
+  [r]
+  (= not-in-store-code (get-in r [:error :data :reason-code])))
 
 (defn ^{:stratum 1} present?
   "True when the store the runtime reaches now holds image `id`. A kept id
@@ -117,45 +135,47 @@
 (defn ^{:stratum 1} build!
   "Builds `dockerfile` (its bytes) with `descriptor`'s runtime, for at most
    `timeout-ms`, from a new directory holding only that file as the
-   context, and returns the id the runtime wrote to its `--iidfile`, or a
-   failure. Then it removes the
+   context, tagged as `image-key`'s image (the gateway's when not given),
+   and returns the id the runtime wrote to its `--iidfile`, or a failure.
+   Then it removes the
    directory. A build an interrupt ended throws (`unless-interrupted`) and
    is no build failure. A throw before that removes it through
    `cleanup/after-failure!` and propagates. A removal that fails after the
    build returned keeps the build's result, with the removal's message
    under `:cleanup`; an Error or interrupt from it propagates."
-  [descriptor dockerfile timeout-ms]
-  (let [dir     (.toFile (Files/createTempDirectory "miniforge-gateway-image-" (make-array FileAttribute 0)))
-        ctx     (io/file dir "context")
-        iid     (io/file dir "iid")
-        built   (try+
-                  (.mkdir ctx)
-                  (io/copy dockerfile (io/file ctx "Dockerfile"))
-                  (let [r  (unless-interrupted
-                            (run-runtime-timed timeout-ms descriptor "build"
-                                               "--iidfile" (str iid)
-                                               "-t" (images/image :gateway)
-                                               "-f" (str (io/file ctx "Dockerfile"))
-                                               (str ctx)))
-                        id (when (and (zero? (:exit r)) (.exists ^File iid)) (image-id (slurp iid)))]
-                    (cond
-                      (not (zero? (:exit r))) (failed (str/trim (str (:err r))))
-                      (nil? id)               (failed (messages/t :gateway/image-no-id))
-                      :else                   (result/ok {:image id})))
-                  (catch Object _
-                    (cleanup/after-failure! (:throwable &throw-context) (partial session-files/delete-tree! dir))))
-        removal (try+
-                  (session-files/delete-tree! dir)
-                  nil
-                  (catch Object _
-                    (let [t (:throwable &throw-context)]
-                      (if (cleanup/fatal-cause t)
-                        (cleanup/propagate! t)
-                        (or (ex-message t) (.getName (class t)))))))]
-    (cond
-      (nil? removal)       built
-      (result/ok? built)   (assoc-in built [:data :cleanup] removal)
-      :else                (assoc-in built [:error :data :cleanup] removal))))
+  ([descriptor dockerfile timeout-ms] (build! descriptor :gateway dockerfile timeout-ms))
+  ([descriptor image-key dockerfile timeout-ms]
+   (let [dir     (.toFile (Files/createTempDirectory "miniforge-gateway-image-" (make-array FileAttribute 0)))
+         ctx     (io/file dir "context")
+         iid     (io/file dir "iid")
+         built   (try+
+                   (.mkdir ctx)
+                   (io/copy dockerfile (io/file ctx "Dockerfile"))
+                   (let [r  (unless-interrupted
+                             (run-runtime-timed timeout-ms descriptor "build"
+                                                "--iidfile" (str iid)
+                                                "-t" (images/image image-key)
+                                                "-f" (str (io/file ctx "Dockerfile"))
+                                                (str ctx)))
+                         id (when (and (zero? (:exit r)) (.exists ^File iid)) (image-id (slurp iid)))]
+                     (cond
+                       (not (zero? (:exit r))) (failed (str/trim (str (:err r))))
+                       (nil? id)               (failed (messages/t :gateway/image-no-id))
+                       :else                   (result/ok {:image id})))
+                   (catch Object _
+                     (cleanup/after-failure! (:throwable &throw-context) (partial session-files/delete-tree! dir))))
+         removal (try+
+                   (session-files/delete-tree! dir)
+                   nil
+                   (catch Object _
+                     (let [t (:throwable &throw-context)]
+                       (if (cleanup/fatal-cause t)
+                         (cleanup/propagate! t)
+                         (or (ex-message t) (.getName (class t)))))))]
+     (cond
+       (nil? removal)       built
+       (result/ok? built)   (assoc-in built [:data :cleanup] removal)
+       :else                (assoc-in built [:error :data :cleanup] removal)))))
 
 (defn ^{:stratum 1} claim!
   "The future of key `k`'s build: the one running, or a new one of `build`
@@ -209,23 +229,28 @@
    `present?` finds it in the store the runtime reaches now, since the
    runtime can reach another store than the one the build ran in, as the
    cached id is; otherwise the acquisition is refused, and the next one
-   finds the kept id missing and builds again."
-  [descriptor wait-ms build-ms]
-  (let [dockerfile (resource-bytes (images/dockerfile :gateway))
-        k          [(descriptor/kind descriptor) (descriptor/executable descriptor) (some-> dockerfile sha256-hex)]]
-    (loop []
-      (let [kept    (get @built-ids k)
-            hit?    (boolean (and dockerfile kept (present? descriptor (:image kept))))
-            running (when (and dockerfile (not hit?)) (claim! k kept (partial build! descriptor dockerfile build-ms)))
-            r       (when (future? running) (deref running wait-ms ::building))]
-        (cond
-          (nil? dockerfile)     (failed (messages/t :gateway/image-no-dockerfile {:path (images/dockerfile :gateway)}))
-          hit?                  (result/ok {:image (:image kept) :built? false})
-          (= ::changed running) (recur)
-          (= ::building r)      (still-building wait-ms)
-          (not (result/ok? r))  r
+   finds the kept id missing and builds again. With `image-key`, the same
+   for that key's image and Dockerfile, its ids kept apart from the
+   gateway's; without one, the gateway's."
+  ([descriptor wait-ms build-ms] (ensure-image! descriptor :gateway wait-ms build-ms))
+  ([descriptor image-key wait-ms build-ms]
+   (let [dockerfile (resource-bytes (images/dockerfile image-key))
+         k          [image-key (descriptor/kind descriptor) (descriptor/executable descriptor)
+                     (some-> dockerfile sha256-hex)]]
+     (loop []
+       (let [kept    (get @built-ids k)
+             hit?    (boolean (and dockerfile kept (present? descriptor (:image kept))))
+             running (when (and dockerfile (not hit?)) (claim! k kept (partial build! descriptor image-key dockerfile build-ms)))
+             r       (when (future? running) (deref running wait-ms ::building))]
+         (cond
+           (nil? dockerfile)     (failed (messages/t :gateway/image-no-dockerfile {:path (images/dockerfile image-key)}))
+           hit?                  (result/ok {:image (:image kept) :built? false})
+           (= ::changed running) (recur)
+           (= ::building r)      (still-building image-key wait-ms)
+           (not (result/ok? r))  r
 
-          (present? descriptor (get-in r [:data :image]))
-          (assoc-in r [:data :built?] true)
+           (present? descriptor (get-in r [:data :image]))
+           (assoc-in r [:data :built?] true)
 
-          :else (failed (messages/t :gateway/image-not-in-store)))))))
+           :else (assoc-in (failed (messages/t :gateway/image-not-in-store))
+                           [:error :data :reason-code] not-in-store-code)))))))

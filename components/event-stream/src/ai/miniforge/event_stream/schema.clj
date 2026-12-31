@@ -31,9 +31,15 @@
    constructor accepts them via an optional options map (5-arg
    arity) and stamps them onto the envelope when present."
   (:require
-   [ai.miniforge.event-stream.digest :as digest]))
+   [ai.miniforge.event-stream.digest :as digest]
+   [ai.miniforge.failure-classifier.interface :as failure]
+   [malli.util :as mu]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} TerminalAttribution
+  "A dependency cause without diagnostics or internal failure sources."
+  [:and (mu/closed-schema failure/DependencyAttribution) [:fn failure/dependency-failure?]])
 
 ;; Shared payload schemas
 (def ^{:stratum 0} TransitionRequest
@@ -452,6 +458,7 @@
      [:event/version string?]
      [:event/sequence-number int?]
      [:workflow/id uuid?]
+     [:failure/attribution {:optional true} TerminalAttribution]
      [:workflow/failure-phase {:optional true} keyword?]
      [:workflow/failure-reason {:optional true} string?]
      [:workflow/error-details {:optional true} map?]

@@ -76,9 +76,9 @@
         (fs/create-dirs (at "opt/exec"))
         (fs/create-sym-link (fs/path (at "opt/exec ")) (fs/path (at "repo/exec")))
         (with-redefs [sut/git-out (answers (str (at "opt/exec ") "\n"))]
-          (is (= [:program-unresolved] (mapv :reason (get-in (sut/check (at "repo") env) [:error :data :refused])))))
+          (is (= [:program-unresolved] (mapv :reason (get-in (sut/check (at "repo") env :local) [:error :data :refused])))))
         (with-redefs [sut/git-out (answers (str (at "opt/exec") "\n"))]
-          (is (dag/ok? (sut/check (at "repo") env))))
+          (is (dag/ok? (sut/check (at "repo") env :local))))
         (finally (fs/delete-tree base))))))
 
 (deftest ^{:stratum 0} test-a-root-keeps-a-carriage-return-git-prints
@@ -96,7 +96,7 @@
         (fs/create-dirs (at "exec"))
         (with-redefs [sut/git-out (fn [_ _ args] (case (first args) "--exec-path" (str (at "exec") "\n") "rev-parse" roots "config" listing))]
           (is (= [:program-unresolved]
-                 (mapv :reason (get-in (sut/check (at "repo") {"PATH" (at "gd\r/bin")}) [:error :data :refused])))))
+                 (mapv :reason (get-in (sut/check (at "repo") {"PATH" (at "gd\r/bin")} :local) [:error :data :refused])))))
         (finally (fs/delete-tree base))))))
 
 (deftest ^{:stratum 0} test-a-relative-worktree-path-is-judged-from-where-it-points
@@ -113,7 +113,7 @@
         (fs/create-dirs (at "exec"))
         (with-redefs [sut/git-out (fn [_ _ args]
                                     (case (first args) "--exec-path" (str (at "exec") "\n") "rev-parse" roots "config" listing))]
-          (is (dag/ok? (sut/check "." {"PATH" (at "bin")}))))
+          (is (dag/ok? (sut/check "." {"PATH" (at "bin")} :local))))
         (finally (fs/delete-tree base))))))
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -133,16 +133,16 @@
         (fs/create-dirs (at "repo"))
         (fs/create-dirs (at "exec"))
         (with-redefs [sut/git-out (answers (str (at "exec") "\n") (str (at "repo") "\n" (at "gitdir") "\n" (at "gitdir") "\n") listing)]
-          (is (= [:program-unresolved] (mapv :reason (get-in (sut/check (at "repo") env) [:error :data :refused])))))
+          (is (= [:program-unresolved] (mapv :reason (get-in (sut/check (at "repo") env :local) [:error :data :refused])))))
         (with-redefs [sut/git-out (answers (str (at "exec") "\n") (str (at "repo") "\n" (at "repo") "\n" (at "repo") "\n") listing)]
-          (let [{parsed :listing :keys [context exec-path]} (:data (sut/check (at "repo") env))]
+          (let [{parsed :listing :keys [context exec-path]} (:data (sut/check (at "repo") env :local))]
             (is (= [(entry "local" "file:.git/config" "filter.lfs.process" "git-lfs filter-process")] parsed))
             (is (= [[(at "gitdir/bin")] (at "exec")] [(:path context) exec-path]))))
         (doseq [[exec roots out] [[nil (str (at "repo") "\n" (at "repo") "\n" (at "repo") "\n") listing]
                                   [(at "exec") (str (at "repo") "\n" (at "repo") "\n") listing]
                                   [(at "exec") (str (at "repo") "\n" (at "repo") "\n" (at "repo") "\n") nil]]]
           (with-redefs [sut/git-out (answers exec roots out)]
-            (is (= :fix-helper-unreadable (get-in (sut/check (at "repo") env) [:error :code])) (pr-str [exec roots out]))))
+            (is (= :fix-helper-unreadable (get-in (sut/check (at "repo") env :local) [:error :code])) (pr-str [exec roots out]))))
         (finally (fs/delete-tree base))))))
 
 (deftest ^{:stratum 1} test-an-interrupt-of-a-git-read-is-rethrown-with-the-flag-set
@@ -151,11 +151,11 @@
                  (fn [& _] (ended-run :timed-out? true))
                  (fn [& _] (throw (ex-info "exec stopped" {} (InterruptedException. "cancelled"))))]]
       (let [[thrown flag] (with-redefs [bounded-git/run run]
-                            [(try+ (sut/check "/w" {}) (catch InterruptedException e e)) (Thread/interrupted)])]
+                            [(try+ (sut/check "/w" {} :local) (catch InterruptedException e e)) (Thread/interrupted)])]
         (is (instance? InterruptedException thrown))
         (is (true? flag))))
     (with-redefs [bounded-git/run (fn [& _] (throw (AssertionError. "fatal")))]
-      (is (thrown? AssertionError (sut/check "/w" {}))))))
+      (is (thrown? AssertionError (sut/check "/w" {} :local))))))
 
 (deftest ^{:stratum 1} test-a-listing-is-read-as-scope-origin-key-and-value
   (testing "given -z output with a value holding a newline, an empty value and a key without one → each entry; given nothing → none; given fields not in threes or not ended → nil"

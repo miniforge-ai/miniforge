@@ -38,6 +38,8 @@
    [ai.miniforge.workflow.dag-merge-capsule-anomaly :as capsule-anomaly]
    [ai.miniforge.workflow.dag-merge-git :as merge-git]
    [ai.miniforge.workflow.dag-plan :as dag-plan]
+   [ai.miniforge.workflow.dag-resume-branches :as resume-branches]
+   [ai.miniforge.workflow.definition :as definition]
    [ai.miniforge.workflow.stop-signal :as stop-signal]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -71,6 +73,23 @@
             ;; The merge's own failure, if any, is kept for the operator.
             (cond-> stop (merge-anomaly/merge-error? merged) (assoc :merge/failure merged))
             merged)))))
+
+(defn- ^{:stratum 0} unrecorded-parent
+  "`parent-not-recorded-anomaly` for the first of task-def's deps that
+   finished in an earlier attempt (CONTEXT's :pre-completed-ids) with no
+   record the resume uses (`resume-branches/resume-records`) and no entry in the run's
+   branch registry, or nil. A dep recorded with no branch (`{}`) is
+   handled as a fresh run handles a parent with no branch."
+  [context task-def]
+  (let [registry (or (some-> (get context :dag/branch-registry) deref) (dag/create-branch-registry))
+        earlier (get context :pre-completed-ids #{})
+        recorded (resume-branches/resume-records context)]
+    (when-let [dep (some #(when (and (contains? earlier %)
+                                     (not (contains? recorded %))
+                                     (nil? (dag/lookup-branch registry %)))
+                            %)
+                         (:task/deps task-def))]
+      (merge-anomaly/parent-not-recorded-anomaly (:task/id task-def) dep))))
 
 (defn- ^{:stratum 0} governed-task?
   "True when a task of the run in CONTEXT acquires a governed capsule: its
@@ -176,6 +195,11 @@
   [context]
   (not (false? (get-in context [:execution/opts :create-pr?]))))
 
+(defn- ^{:stratum 0} run-has-review-phase?
+  [context]
+  (boolean (some #(= :review (:phase %))
+                 (definition/execution-pipeline (:execution/workflow context)))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} task-sub-input
@@ -209,6 +233,15 @@
      (assoc :files-in-scope (task-files-in-scope task-def context))
      (:task/component task-def)
      (assoc :task/component (:task/component task-def))
+     ;; The plan's tasks that build on this one: the review phase reads
+     ;; them to tell a caller still to come from a missing one. The run
+     ;; must review its whole change before any of it ships, so the gap
+     ;; still blocks there. When the tasks open pull requests, their work
+     ;; ships first (and the canonical workflow skips that review).
+     (and (seq (:task/dependent-tasks task-def))
+          (not (run-opens-prs? context))
+          (run-has-review-phase? context))
+     (assoc :task/dependent-tasks (:task/dependent-tasks task-def))
      ;; PR provenance: parent run id + source spec, shared across the DAG's
      ;; PRs; :task/id (above) distinguishes them.
      (get-in context [:execution/input :spec/path])
@@ -278,6 +311,9 @@
      `:branch` set).
    - Multi-dep (v2), merge succeeds → the merged ref produced by
      `merge-parent-branches!` (`:branch` set).
+   - A dep that finished in an earlier attempt of a resumed run and has
+     no registry entry (`unrecorded-parent`) → `:dag/merge-anomaly`,
+     whatever the task's deps and mode: its base is unknown.
    - Multi-dep in a governed run (`governed-task?`) → no host merge:
      `:branch` is the first parent's and `:workspace/merge-parents` lists
      every parent with the commit its task pushed, which the task's
@@ -310,14 +346,21 @@
    environment is of the run's execution mode and runtime config, and a
    governed task's capsule clones the run's repository. A run whose opts
    carry no `:repo-url` cloned from its input's
-   (`runner-preparation/acquire-environment`), so its task takes that one."
+   (`runner-preparation/acquire-environment`), so its task takes that one.
+   A governed task's host worktree is cut from the run's spec branch
+   (`dag-plan/default-spec-branch`), given as `:host-base-branch`: its
+   parents' branches live in their capsules (`governed-environment`)."
   ([context]
    (task-sub-opts context nil))
   ([context task-def]
    (let [deps (vec (or (:task/deps task-def) []))
+         unrecorded (when task-def (unrecorded-parent context task-def))
          base-result (cond
                        (nil? task-def)
                        nil
+
+                       unrecorded
+                       unrecorded
 
                        (and (dag/multi-parent? deps) (governed-task? context))
                        (governed-parents context task-def)
@@ -350,12 +393,19 @@
          input-repo-url (when-not (contains? (:execution/opts context) :repo-url)
                           (get-in context [:execution/input :repo-url]))
          merge-anomaly (when (merge-anomaly/merge-error? base-result) base-result)
+         task-reader (get-in context [:execution/opts :repair-memory/task-read?])
          base-opts (merge (select-keys (:execution/opts context) run-environment-option-keys)
                           {:disable-dag-execution true
                            :skip-lifecycle-events true
                            :quiet (boolean (get-in context [:execution/opts :quiet]))
                            :create-pr? (run-opens-prs? context)})]
      (cond-> base-opts
+       ;; A local task starts a separate history. Its reader must check
+       ;; that task's own scope on each request, including the attempt ID.
+       (and (= :local (:execution/mode context))
+            (= :local (get base-opts :execution-mode :local))
+            (some? (:task/id task-def)) (fn? task-reader))
+       (assoc :repair-memory/read? task-reader)
        ;; Child runs checkpoint under the parent's root, not whatever the
        ;; merged config resolves in the child process — one run tree, one
        ;; root, so per-run tooling (gap ledger aggregation, bench arm
@@ -377,5 +427,7 @@
        input-repo-url  (assoc :repo-url input-repo-url)
        resolved-branch (assoc :branch resolved-branch)
        merge-parents   (assoc :workspace/merge-parents merge-parents)
+       (and task-def (governed-task? context))
+       (assoc :host-base-branch (dag-plan/default-spec-branch context))
        pr-base-branch  (assoc :release/base-branch pr-base-branch)
        merge-anomaly  (assoc :dag/merge-anomaly merge-anomaly)))))

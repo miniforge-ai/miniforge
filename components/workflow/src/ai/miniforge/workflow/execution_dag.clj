@@ -105,6 +105,7 @@
   (assoc ctx
          :workflow-id (:execution/id ctx)
          :pre-completed-ids (get-in ctx [:execution/opts :pre-completed-dag-tasks] #{})
+         :pre-completed-branches (get-in ctx [:execution/opts :pre-completed-dag-branches] {})
          :dag/combine-output? true))
 
 (defn ^{:stratum 0} redirected-after-delivery?

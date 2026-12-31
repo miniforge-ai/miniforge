@@ -19,8 +19,10 @@
   "Negotiated operations with the enrolled local Sandbox service."
   (:require
    [ai.miniforge.sandbox-client.completion :as completion]
+   [ai.miniforge.sandbox-lifecycle.interface.catalog :as catalog]
    [ai.miniforge.sandbox-lifecycle.interface.discovery :as discovery]
    [ai.miniforge.sandbox-lifecycle.interface.page :as page]
+   [ai.miniforge.sandbox-lifecycle.interface.plan :as plan]
    [ai.miniforge.sandbox-lifecycle.interface.polling :as poll]
    [ai.miniforge.sandbox-lifecycle.interface.verification :as verification])
   (:import (java.time Instant)))
@@ -77,34 +79,49 @@
         {:outcome :resync :operation-id id}
         {:outcome :unavailable}))))
 
+(defn- ^{:stratum 0} review [{:keys [limit profiles]} [_ key raw] status body]
+  (if-let [value (when (= 200 status) (plan/decode key raw profiles limit body))]
+    {:outcome :read :value value}
+    {:outcome (if (= 422 status) :failed :uncertain)}))
+
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} interpret [{:keys [limit pins] :as settings} [verb id _ after] {:keys [status body]}]
+(defn- ^{:stratum 1} interpret [{:keys [limit pins] :as settings} [verb id _ after :as command] {:keys [status body]}]
   (cond
     (#{400 413 415} status) {:outcome :invalid}
     (= 401 status) {:outcome :unauthenticated}
     (= 403 status) {:outcome :refused}
     (= 404 status) {:outcome :missing}
     (= 409 status) {:outcome :conflict}
+    (and (= :catalog verb) (= 200 status))
+    (if-let [value (catalog/decode limit body)] {:outcome :read :value value} {:outcome :unavailable})
     (= :create verb) (accepted status limit body)
     (and (= :status verb) (= 200 status))
     (snapshot settings #(exchange! settings % identity) id (aclone ^bytes body))
     (and (= :events verb) (#{200 410} status)) (events (:tenant pins) id (or after 0) status limit body)
+    (= :plan verb) (review settings command status body)
     :else {:outcome :unavailable}))
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} invoke! [{:keys [pins limit profile] :as settings} command request]
-  (let [{:keys [status body]} (exchange! settings [:capabilities] identity)
+(defn ^{:stratum 2} invoke! [client command request]
+  ;; A read can outlive the profile that provisioned the environment.
+  (let [{:keys [pins limit profile] :as settings} (if (#{:capabilities :status :events} (first request))
+                                                    (dissoc client :profile)
+                                                    client)
+        {:keys [status body]} (exchange! settings [:capabilities] identity)
         offer (when (= 200 status) (discovery/negotiate pins (first request) profile limit body))]
     (cond
       (= 401 status) {:outcome :unauthenticated}
       (= 403 status) {:outcome :refused}
       (nil? offer) {:outcome :unavailable}
+      (and (= :plan (first request)) (empty? (get offer "isolationProfiles"))) {:outcome :unavailable}
       (= [:capabilities] request) {:outcome :read :value offer}
       :else
-      (let [result (exchange! settings request (partial interpret settings command))]
+      (let [chosen (if profile [(name profile)] (get offer "isolationProfiles"))
+            frozen (if (= :plan (first request)) request command)
+            result (exchange! settings request (partial interpret (assoc settings :profiles chosen) frozen))]
         (case result
           nil {:outcome :unavailable}
-          :lost {:outcome (if (= :create (first request)) :uncertain :unavailable)}
+          :lost {:outcome (if (#{:create :plan} (first request)) :uncertain :unavailable)}
           result)))))

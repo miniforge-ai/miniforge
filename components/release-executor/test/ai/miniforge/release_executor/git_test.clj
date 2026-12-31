@@ -27,6 +27,7 @@
    [clojure.test :refer [deftest is testing use-fixtures]]
    [ai.miniforge.release-executor.core :as core]
    [ai.miniforge.release-executor.git :as git]
+   [ai.miniforge.release-executor.origin-read :as origin-read]
    [ai.miniforge.release-executor.pr-lookup :as pr-lookup]
    [ai.miniforge.release-executor.push-auth :as push-auth]
    [ai.miniforge.release-executor.shell :as shell]))
@@ -74,7 +75,8 @@
   (testing "given an origin on github.com → force-push! passes GH_TOKEN via :extra-env"
     (let [seen (atom nil)]
       (with-redefs [shell/parent-env (constantly {})
-                    shell/run-bounded (fn [args opts] (apply process/shell opts args))
+                    shell/run-bounded (origin-read/answering "git@github.com:o/r.git"
+                                                             (fn [args opts] (apply process/shell opts args)))
                     process/shell (fn [opts & args]
                                     (reset! seen opts)
                                     (if (= "remote.origin.pushurl" (last args))
@@ -177,13 +179,15 @@
                        {:exit 0 :out "git@github.com:o/r.git\n" :err ""}))
             r      (with-redefs [shell/parent-env (constantly {})
                                  shell/run-bounded
-                                 (fn [args opts]
-                                   (if (some #{"push"} args)
-                                     (do (swap! pushes conj {:args args :opts opts})
-                                         (if (= 1 (count @pushes))
-                                           {:exit 1 :out "" :err "ssh: permission denied (publickey)"}
-                                           {:exit 0 :out "pushed" :err ""}))
-                                     (read args)))
+                                 (origin-read/answering
+                                  "git@github.com:o/r.git"
+                                  (fn [args opts]
+                                    (if (some #{"push"} args)
+                                      (do (swap! pushes conj {:args args :opts opts})
+                                          (if (= 1 (count @pushes))
+                                            {:exit 1 :out "" :err "ssh: permission denied (publickey)"}
+                                            {:exit 0 :out "pushed" :err ""}))
+                                      (read args))))
                                  process/shell (fn [_opts & args] (read args))]
                      (push!))
             [first-push retry] @pushes
@@ -229,14 +233,16 @@
   (let [retry-env (fn [origin token]
                     (let [pushes (atom [])]
                       (with-redefs [shell/parent-env (constantly {})
-                                    shell/run-bounded (fn [args opts]
-                                                        (cond
-                                                          (some #{"push"} args)
-                                                          (do (swap! pushes conj opts)
-                                                              {:exit 1 :out "" :err "denied"})
-                                                          (= "remote.origin.pushurl" (last args))
-                                                          {:exit 1 :out "" :err ""}
-                                                          :else {:exit 0 :out origin :err ""}))]
+                                    shell/run-bounded (origin-read/answering
+                                                       origin
+                                                       (fn [args opts]
+                                                         (cond
+                                                           (some #{"push"} args)
+                                                           (do (swap! pushes conj opts)
+                                                               {:exit 1 :out "" :err "denied"})
+                                                           (= "remote.origin.pushurl" (last args))
+                                                           {:exit 1 :out "" :err ""}
+                                                           :else {:exit 0 :out origin :err ""})))]
                         (git/push-branch! "/tmp/wt" "b" token))
                       {:pushes (count @pushes)
                        :env    (get-in (second @pushes) [:extra-env])}))]
@@ -251,11 +257,13 @@
   (testing "git config already in the environment: no retry, reason given"
     (let [pushes (atom 0)
           r      (with-redefs [shell/parent-env (constantly {"GIT_CONFIG_COUNT" "1"})
-                               shell/run-bounded (fn [args _opts]
-                                                   (if (some #{"push"} args)
-                                                     (do (swap! pushes inc)
-                                                         {:exit 1 :out "" :err "denied"})
-                                                     {:exit 0 :out "git@github.com:o/r.git" :err ""}))]
+                               shell/run-bounded (origin-read/answering
+                                                  "git@github.com:o/r.git"
+                                                  (fn [args _opts]
+                                                    (if (some #{"push"} args)
+                                                      (do (swap! pushes inc)
+                                                          {:exit 1 :out "" :err "denied"})
+                                                      {:exit 0 :out "git@github.com:o/r.git" :err ""})))]
                    (git/push-branch! "/tmp/wt" "b" "tok"))]
       (is (= 1 @pushes))
       (is (= :push/token-retry-env-config (:token-retry-skipped r))))))
@@ -374,23 +382,27 @@
     {:exit 0 :out "" :err ""}))
 
 (deftest ^{:stratum 0} remote-branch-sha-stops-at-a-stopped-get-url-test
-  (testing "a get-url call stopped at its deadline is the lookup's result: the second get-url and the ls-remote do not run"
+  (testing "given the check's first read stopped at its deadline → it is the lookup's result, and nothing else runs"
     (let [calls (atom [])]
       (with-redefs [shell/run-bounded (fn [args opts]
-                                        (swap! calls conj [args (:timeout-ms opts)])
+                                        (swap! calls conj [(vec args) (:timeout-ms opts)])
                                         {:exit shell/timeout-exit-code :out "" :err "timed out" :timed-out? true})]
         (let [r (git/remote-branch-sha! "/tmp/wt" "fix/x" nil)]
           (is (:timed-out? r))
-          (is (= [[["git" "remote" "get-url" "origin"] git/config-list-timeout-ms]] @calls))))))
-  (testing "a second get-url stopped at its deadline is the result, and the ls-remote does not run"
+          (is (= [[push-auth/origin-target-argv git/config-list-timeout-ms]] @calls))))))
+  (testing "given the check allows and the get-url of origin stopped at its deadline → it is the result, and the ls-remote
+            does not run"
     (let [calls (atom [])]
-      (with-redefs [shell/run-bounded (fn [args _]
-                                        (if (= 1 (count (swap! calls conj args)))
-                                          {:exit 0 :out "git@github.com:o/r.git\n" :err ""}
-                                          {:exit shell/timeout-exit-code :out "" :err "timed out" :timed-out? true}))]
+      (with-redefs [shell/run-bounded (origin-read/answering "git@github.com:o/r.git"
+                                                             (fn [args _]
+                                                               (swap! calls conj (vec args))
+                                                               (if (= push-auth/push-url-argv (vec args))
+                                                                 {:exit 0 :out "git@github.com:o/r.git\n" :err ""}
+                                                                 {:exit shell/timeout-exit-code :out "" :err "timed out"
+                                                                  :timed-out? true})))]
         (let [r (git/remote-branch-sha! "/tmp/wt" "fix/x" nil)]
           (is (:timed-out? r))
-          (is (= 2 (count @calls))))))))
+          (is (= [push-auth/push-url-argv ["git" "remote" "get-url" "origin"]] @calls)))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -452,14 +464,16 @@
   (testing "an interrupt during a host push or PR create may have taken effect:
             the result says so, no HTTPS retry follows, and the flag is kept"
     (let [calls (atom [])]
-      (with-redefs [shell/run-bounded (fn [args _opts]
-                                        (if (or (some #{"push"} args) (= ["gh" "pr" "create"] (take 3 args)))
-                                          ;; run-bounded's interrupt data, the flag set
-                                          (do (swap! calls conj args)
-                                              (.interrupt (Thread/currentThread))
-                                              {:exit shell/interrupted-exit-code :out "" :err "cancelled" :interrupted? true})
-                                          ;; The head lookups and the config reads before a push answer.
-                                          (git-out "")))]
+      (with-redefs [shell/run-bounded (origin-read/answering
+                                       "git@github.com:o/r.git"
+                                       (fn [args _opts]
+                                         (if (or (some #{"push"} args) (= ["gh" "pr" "create"] (take 3 args)))
+                                           ;; run-bounded's interrupt data, the flag set
+                                           (do (swap! calls conj args)
+                                               (.interrupt (Thread/currentThread))
+                                               {:exit shell/interrupted-exit-code :out "" :err "cancelled" :interrupted? true})
+                                           ;; The head lookups and the config reads before a push answer.
+                                           (git-out ""))))]
         (let [pushed (git/push-branch! "/tmp/wt" "feat/x" "token")
               push-flag (Thread/interrupted)
               forced (git/force-push! "/tmp/wt" "feat/x" "token")

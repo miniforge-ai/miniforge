@@ -87,36 +87,36 @@
 
 (deftest ^{:stratum 1} test-stale-references-reads-take-their-answers
   (testing "given a file the base does not hold → no base content, git show not run, and no failed read"
-    (let [[content endings argvs] (stubbed [["show" (exited 128 "")]] #(repo/before-content % "/w" "base" "src/new.clj"))]
+    (let [[content endings argvs] (stubbed [["show" (exited 128 "")]] #(repo/before-content % "base" "src/new.clj"))]
       (is (= [nil #{}] [content endings]))
       (is (not-any? #(some #{"show"} %) argvs))))
   (testing "given a file the base holds → its content"
     (is (= "(ns a)\n"
            (first (stubbed [["ls-tree" (exited 0 "100644 blob 0123abcd\tsrc/a.clj\u0000")] ["show" (exited 0 "(ns a)\n")]]
-                           #(repo/before-content % "/w" "base" "src/a.clj"))))))
+                           #(repo/before-content % "base" "src/a.clj"))))))
   (testing "given a path spelled with ./ or // → the blob git prints as src/a.clj, read by that name"
     (doseq [path ["./src/a.clj" "src//a.clj"]]
       (let [[content endings argvs] (stubbed [["ls-tree" (exited 0 "100644 blob 0123abcd\tsrc/a.clj\u0000")]
                                               ["show base:src/a.clj" (exited 0 "(ns a)\n")] ["show" (exited 128 "")]]
-                                             #(repo/before-content % "/w" "base" path))]
+                                             #(repo/before-content % "base" path))]
         (is (= ["(ns a)\n" #{}] [content endings]) path)
-        (is (= ["git" "-C" "/w" "show" "base:src/a.clj"] (take-last 5 (last argvs)))))))
+        (is (= ["show" "base:src/a.clj"] (take-last 2 (last argvs)))))))
   (testing "given a name holding a carriage return or a line feed → the blob git lists by that name, read by it"
     (doseq [path ["src/producer\r.clj" "src/producer\n.clj"]]
       (let [[content endings argvs] (stubbed [["ls-tree" (exited 0 (str "100644 blob 0123abcd\t" path "\u0000"))]
                                               ["show" (exited 0 "(ns producer)\n")]]
-                                             #(repo/before-content % "/w" "base" path))]
+                                             #(repo/before-content % "base" path))]
         (is (= ["(ns producer)\n" #{}] [content endings]) path)
-        (is (= ["git" "-C" "/w" "show" (str "base:" path)] (take-last 5 (last argvs))) path))))
+        (is (= ["show" (str "base:" path)] (take-last 2 (last argvs))) path))))
   (testing "given an absolute path, a path with a .. segment and a blank path → nil, nothing noted, no git run; given src/ → src's children are not the file"
     (doseq [path ["/w/src/a.clj" "src/../../a.clj" " "]]
-      (is (= [nil #{} []] (stubbed [] #(repo/before-content % "/w" "base" path))) path))
+      (is (= [nil #{} []] (stubbed [] #(repo/before-content % "base" path))) path))
     (is (= [nil #{}] (take 2 (stubbed [["ls-tree" (exited 0 "100644 blob 0123abcd\tsrc/a.clj\u0000")]]
-                                      #(repo/before-content % "/w" "base" "src/"))))))
+                                      #(repo/before-content % "base" "src/"))))))
   (testing "given a search that matches no file (git grep's exit 1) → nothing found, with no failed read"
-    (is (= [[] #{}] (take 2 (stubbed [["grep" (exited 3 "")]] #(repo/referencing-files % "/w" [] "a.core")))))
-    (is (= [nil #{}] (take 2 (stubbed [["grep" (exited 3 "")]] #(repo/first-hit % "/w" "a.core" "src/b.clj"))))))
+    (is (= [[] #{}] (take 2 (stubbed [["grep" (exited 3 "")]] #(repo/referencing-files % [] "a.core")))))
+    (is (= [nil #{}] (take 2 (stubbed [["grep" (exited 3 "")]] #(repo/first-hit % "a.core" "src/b.clj"))))))
   (testing "given a search git cannot run (exit 128), or a bare exit 1 → noted as a failed read"
     (doseq [exit [128 1]]
-      (is (= #{[:exited exit]} (second (stubbed [["grep" (exited exit "")]] #(repo/referencing-files % "/w" [] "a.core")))))
-      (is (= #{[:exited exit]} (second (stubbed [["grep" (exited exit "")]] #(repo/first-hit % "/w" "a.core" "src/b.clj"))))))))
+      (is (= #{[:exited exit]} (second (stubbed [["grep" (exited exit "")]] #(repo/referencing-files % [] "a.core")))))
+      (is (= #{[:exited exit]} (second (stubbed [["grep" (exited exit "")]] #(repo/first-hit % "a.core" "src/b.clj"))))))))

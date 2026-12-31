@@ -22,7 +22,8 @@
    [ai.miniforge.workflow.checkpoint-recovery :as recovery]
    [ai.miniforge.workflow.checkpoint-store :as checkpoint-store]
    [ai.miniforge.workflow.checkpoint-store-gc :as gc]
-   [ai.miniforge.workflow.schemas :as schemas]))
+   [ai.miniforge.workflow.schemas :as schemas]
+   [ai.miniforge.workflow.task-id :as task-id]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -49,6 +50,11 @@
      (if (anomaly/anomaly? loaded)
        loaded
        (some-> loaded schemas/validate-checkpoint-data!)))))
+
+(def ^{:stratum 0} normalize-task-id
+  "A recorded DAG task id in the form the DAG keys its tasks by: a UUID
+   string as its UUID, anything else as it is."
+  task-id/normalize-task-id)
 
 (def ^{:stratum 0} pin-checkpoint!
   "Pin a run's checkpoint so the checkpoint GC keeps it."

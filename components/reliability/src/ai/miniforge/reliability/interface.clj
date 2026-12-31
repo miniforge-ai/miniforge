@@ -232,6 +232,10 @@
 (def ^{:stratum 0} compute-cycle!
   "Execute one reliability computation cycle.
    Computes SLIs, checks SLOs, updates budgets, emits events.
+   Pass retained SLI history and only new dependency incidents and recoveries.
+   The engine owns the rolling dependency observations. Calls serialize
+   per engine. A recursive call from a synchronous subscriber returns nil
+   without consuming its inputs. Retry those inputs after publication.
 
    Returns:
    {:slis

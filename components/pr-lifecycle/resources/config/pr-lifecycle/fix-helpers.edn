@@ -18,7 +18,8 @@
 ;; (:config), a variable git reads before that key (:env) or a global
 ;; option (:arg); :expanded, an include, whose entries the listing (`git
 ;; config --includes`) shows and judges; :never-read, read by none of the
-;; git subcommands the fix loop runs.
+;; git subcommands the fix loop runs or, with :directions, by none of the
+;; commands of those directions (`fix-gate/gate`'s direction).
 {:fix-helpers/max-links 40
  :fix-helpers/credential-helper-key "credential\\.(.*\\.)?helper"
  :fix-helpers/entries
@@ -57,4 +58,11 @@
   {:key "guitool\\..*\\.cmd" :reason :never-read}
   {:key "trailer\\..*\\.(command|cmd)" :reason :never-read}
   {:key "imap\\.tunnel" :reason :never-read}
-  {:key "sendemail\\.(.*\\.)?(tocmd|cccmd|headercmd|sendmailcmd|smtpserver)" :reason :never-read}]}
+  {:key "sendemail\\.(.*\\.)?(tocmd|cccmd|headercmd|sendmailcmd|smtpserver)" :reason :never-read}
+  ;; The signer keys: an ls-remote or a fetch starts no signer, and a
+  ;; push under the gate's triple signs nothing, by the push.gpgSign=false
+  ;; pin of fix-git-pins/pinned-args. Keep that pin with these entries. A
+  ;; :local command can sign, so it judges them.
+  {:key "gpg\\.program" :reason :never-read :directions [:fetch :push]}
+  {:key "gpg\\.(openpgp|x509|ssh)\\.program" :reason :never-read :directions [:fetch :push]}
+  {:key "gpg\\.ssh\\.defaultkeycommand" :reason :never-read :directions [:fetch :push]}]}

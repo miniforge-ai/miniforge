@@ -251,6 +251,27 @@
     (let [{:keys [unknown]} (detection/classify-violations [{:rule {}}])]
       (is (= 1 (count unknown))))))
 
+(deftest ^{:stratum 0} preserve-judgement-availability-per-site
+  (let [hits [{:file "a" :line 10} {:file "b" :semantic/judge-failure :call-failed}]
+        error (detection/violation->error {:rule {:rule/id :std/example}
+                                           :violation {:type :semantic :violations hits}})]
+    (is (= [nil true] (mapv :semantic/judge-failure (get-in error [:location :matches]))))
+    (is (not (contains? error :check/unfinished)))
+    (is (true? (:semantic/judge-failure
+                (detection/violation->error {:violation {:type :semantic-error}}))))))
+
+(deftest ^{:stratum 0} mixed-message-preserves-the-gate-record
+  (let [ok {:file "a.clj" :line 11 :rationale "actual finding"}
+        timeout {:file "b.clj" :check/unfinished "timeout"}
+        failed {:file "c.clj" :semantic/judge-failure true :rationale "no verdict"}
+        error #(detection/violation->error {:violation {:message "rule" :violations %}})
+        mixed (error [timeout ok failed])]
+    (is (= (:message (error [ok])) (:repair/message mixed)))
+    (is (clojure.string/includes? (:message mixed) "no verdict"))
+    (is (true? (get-in mixed [:location :matches 0 :check/unfinished])))
+    (is (not (contains? (error [ok]) :repair/message)))
+    (is (not (contains? (error [timeout failed]) :repair/message)))))
+
 (deftest ^{:stratum 0} violation-conversion-test
   (testing "Converts violation to error"
     (let [violation {:rule {:rule/id :test-rule

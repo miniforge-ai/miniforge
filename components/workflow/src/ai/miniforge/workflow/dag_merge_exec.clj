@@ -30,6 +30,11 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(def ^{:stratum 0} ^:private strategy-failed-exit
+  "`git merge`'s exit code when its strategy gives up and git restores
+   the worktree, as octopus does on a content conflict."
+  2)
+
 (defn ^{:stratum 0} enumerate-conflicts
   "Parse `git ls-files --unmerged -z` output into a per-path summary
    `[{:path <path> :stages [<stage>...]}]`.
@@ -90,6 +95,15 @@
           (anomaly/conflict-anomaly task-id strategy parents conflicts input-key git-result)
           (anomaly/merge-fatal-anomaly task-id strategy parents input-key git-result)))))
 
+(defn ^{:stratum 1} octopus-refused?
+  "True when OUTCOME, the :git-merge result over PARENTS, is octopus
+   giving up: git exits 2 and puts the worktree back, which leaves no
+   conflict markers to resolve."
+  [parents outcome]
+  (and (anomaly/needs-octopus-strategy? parents)
+       (= :anomalies/dag-multi-parent-merge-failed (:anomaly/category outcome))
+       (= strategy-failed-exit (:git/exit-code outcome))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} run-git-merge!
@@ -117,8 +131,9 @@
    merged, or the anomaly of the first step that fails, with that step
    as `:merge/step`. Once a conflict at step k is resolved and
    committed, a call from step k+1 merges the remaining parents onto
-   the resolution commit. The anomaly's :merge/strategy stays
-   :sequential-merge so downstream consumers see what was attempted."
+   the resolution commit. The anomaly's :merge/strategy is STRATEGY,
+   which is :git-merge when octopus refused, so downstream consumers
+   see what the plan asked for."
   [worktree-path task-id parents input-key strategy first-step]
   (let [total-steps (dec (count parents))]
     (loop [step first-step]
