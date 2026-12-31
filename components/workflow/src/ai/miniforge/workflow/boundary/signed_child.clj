@@ -52,23 +52,23 @@
         request (request-for step index opts)]
     (if (outcome/failed? report)
       (assoc report :execution/id id)
-      (try+
-        (let [version (pinned-version request)
-              coordinates (assoc request :step/workflow-version version)
-              inputs (:inputs report)
-              digest (identity/declaration-digest {:chain/step coordinates :chain/inputs inputs})
-              intent {:chain/declaration-digest digest}
-              expected (identity/declaration-digest intent)
-              result (when (and (identity/resolved-version? version)
-                                (identity/qualified-controller? controller)
-                                (true? (launch-child! coordinates inputs intent)))
-                       (completed host coordinates expected))]
-          (assoc (or result (failed id)) :execution/bindings (:bindings report)
-                 :execution/edges (get report :edges [])))
-        (catch InterruptedException _
-          (.interrupt (Thread/currentThread))
-          (failed id))
-        (catch map? _ (failed id))
-        (catch Exception _ (failed id))))))
+      (let [result (try+
+                     (let [version (pinned-version request)
+                           coordinates (assoc request :step/workflow-version version)
+                           inputs (:inputs report)
+                           digest (identity/declaration-digest {:chain/step coordinates :chain/inputs inputs})
+                           intent {:chain/declaration-digest digest}
+                           expected (identity/declaration-digest intent)]
+                       (when (and (identity/resolved-version? version)
+                                  (identity/qualified-controller? controller)
+                                  (true? (launch-child! coordinates inputs intent)))
+                         (completed host coordinates expected)))
+                     (catch InterruptedException _
+                       (.interrupt (Thread/currentThread))
+                       nil)
+                     (catch map? _ nil)
+                     (catch Exception _ nil))]
+        (assoc (or result (failed id)) :execution/bindings (:bindings report)
+               :execution/edges (get report :edges []))))))
 
 (comment ::verified-completion)

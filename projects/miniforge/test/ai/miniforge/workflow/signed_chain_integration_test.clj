@@ -14,7 +14,7 @@
             [ai.miniforge.workflow.runner :as runner]
             [babashka.fs :as fs]
             [clojure.test :refer [deftest is]]
-            [slingshot.slingshot :refer [try+]]))
+            [slingshot.slingshot :refer [throw+ try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -39,6 +39,8 @@
       result)))
 
 (defn- ^{:stratum 0} dispatch! [{:keys [host] :as sample} dir fault launched results request inputs intent]
+  (when (and (= :throws fault) (= :second (:step/id request)))
+    (throw+ {:cause :launcher-failed}))
   (let [id (:workflow/id request)
         directory (support/directory dir (str id))
         approved (if (= :intent fault) {:chain/declaration-digest "different"} intent)
@@ -48,6 +50,24 @@
       (swap! launched conj [request inputs])
       (swap! results assoc request (delegated/complete! directory (:controller host) owner))
       (if (= :ack fault) :unknown true))))
+
+(defn- ^{:stratum 0} verify-throw! [result launched outputs events]
+  (let [steps (:chain/step-results result)
+        edge (first (:chain/edges result))]
+    (is (= :failed (:chain/status result)))
+    (is (= 1 (count launched) (count outputs)))
+    (is (= [:chain/started :chain/step-started :chain/step-completed :chain/step-started
+            :chain.edge/started :chain.edge/completed :chain/step-failed :chain/failed]
+           (mapv :event/type events)))
+    (is (= :completed (:edge/status edge)))
+    (is (= (mapv :step/execution-id steps) [(:edge/from-workflow-id edge) (:edge/to-workflow-id edge)]))
+    (is (= [edge] (:step/edges (second steps))))
+    (is (= 1 (count (:step/bindings (second steps)))))
+    (let [binding (first (:step/bindings (second steps)))]
+      (is (= "verified" (:binding/value binding)))
+      (is (= [(assoc binding :binding/source-workflow-id (:edge/from-workflow-id edge)
+                     :binding/source-output-path "[:prev/last-phase-result :value]")]
+             (:edge/bindings edge))))))
 
 (defn- ^{:stratum 0} verify-result! [fault result launched outputs events]
   (let [ids (mapv (comp :workflow/id first) launched)]
@@ -81,7 +101,7 @@
          (try+
            (with-redefs [runner/run-pipeline (partial support/unexpected legacy)
                          loader/load-workflow (partial support/unexpected legacy)]
-             (doseq [fault [nil :ack :intent :receipt :owner :output :missing :version]]
+             (doseq [fault [nil :ack :intent :receipt :owner :output :missing :version :throws]]
                (let [launched (atom [])
                      outputs (atom [])
                      results (atom {})
@@ -101,7 +121,9 @@
                    (is (empty? @launched)))
                  (let [result (run! ports)
                        history (events/get-events stream {:scope (support/scope result)})]
-                   (verify-result! fault result @launched @outputs history))))
+                   (if (= :throws fault)
+                     (verify-throw! result @launched @outputs history)
+                     (verify-result! fault result @launched @outputs history)))))
              (is (empty? @legacy)))
            (finally (events/close-current-event-stream! stream))))))))
 
