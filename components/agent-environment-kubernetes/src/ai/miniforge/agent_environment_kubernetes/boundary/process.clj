@@ -22,7 +22,7 @@
    The outcome is data for the caller to translate."
   (:require
    [ai.miniforge.subprocess.interface :as subprocess]
-   [slingshot.slingshot :refer [try+]])
+   [slingshot.slingshot :refer [throw+ try+]])
   (:import
    (java.io IOException)
    (java.nio.charset StandardCharsets)
@@ -43,11 +43,12 @@
   "Write `stdin` to the process on a daemon thread, then close it, so a
    command that never reads its input cannot hold the caller past the
    deadline. A process gone before it reads is not an error here."
-  [^Process process stdin]
+  [^Process process stdin deadline]
   (doto (Thread. ^Runnable (fn []
                              (try+
                                (with-open [in (.getOutputStream process)]
-                                 (.write in (.getBytes (str stdin) StandardCharsets/UTF_8)))
+                                 (when (or (nil? deadline) (< (System/nanoTime) deadline))
+                                   (.write in (.getBytes (str stdin) StandardCharsets/UTF_8))))
                                (catch IOException _ nil))))
     (.setDaemon true)
     (.start)))
@@ -84,6 +85,26 @@
 
 (defn- ^{:stratum 1} deadline-after [ms] (+ (System/nanoTime) (* nanos-per-ms ms)))
 
+(defn- ^{:stratum 1} input! [^Process process {:keys [confirm! supply!]} deadline]
+  ;; Consume the marker from this connection before the final identity read.
+  ;; The remote command waits for the acknowledgement before starting.
+  (try+
+    (let [out (.getInputStream process)]
+      (loop []
+        (cond
+          (or (not (.isAlive process)) (zero? (left-ns deadline))) :unconfirmed
+          (zero? (.available out)) (do (Thread/sleep 2) (recur))
+          (not= 33 (.read out)) :unconfirmed
+          (not (true? (confirm!))) :unconfirmed
+          (or (zero? (left-ns deadline)) (.isInterrupted (Thread/currentThread))) :unconfirmed
+          :else (str "ok\n" (supply!)))))
+    (catch InterruptedException _ :interrupted)
+    (catch Object _
+      (let [cause (:throwable &throw-context)]
+        (if (instance? Error cause)
+          (do (subprocess/stop-tree! process 0) (throw+))
+          :unconfirmed)))))
+
 (defn- ^{:stratum 1} ending
   "How the call ended by `deadline`: `:exited` once the process exited and
    both streams were read to their end, `:timed-out` when either is still
@@ -106,11 +127,15 @@
    giving it `:grace-ms` per signal."
   [^Process process stdin {:keys [deadline-ms max-bytes grace-ms]}]
   (let [deadline (deadline-after deadline-ms)
-        limits {:max-bytes max-bytes :on-overflow #(subprocess/stop-tree! process grace-ms)}
-        drains [(subprocess/drain-stream (.getInputStream process) limits)
-                (subprocess/drain-stream (.getErrorStream process) limits)]
-        _ (fed! process stdin)
-        ended (overflow-kept (ending process drains deadline) drains)]
-    (if (= :exited ended)
-      (exited process drains)
-      (stopped process drains grace-ms ended))))
+        guarded? (map? stdin)
+        input (if guarded? (input! process stdin deadline) stdin)]
+    (if (keyword? input)
+      (stopped process [] grace-ms input)
+      (let [limits {:max-bytes max-bytes :on-overflow #(subprocess/stop-tree! process grace-ms)}
+            drains [(subprocess/drain-stream (.getInputStream process) limits)
+                    (subprocess/drain-stream (.getErrorStream process) limits)]
+            _ (fed! process input (when guarded? deadline))
+            ended (overflow-kept (ending process drains deadline) drains)]
+        (if (= :exited ended)
+          (exited process drains)
+          (stopped process drains grace-ms ended))))))
