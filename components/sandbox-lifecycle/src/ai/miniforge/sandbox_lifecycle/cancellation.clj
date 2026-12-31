@@ -56,7 +56,7 @@
 (defn ^{:stratum 0} lookup [target _ requests]
   (if (some #(= target (:target %)) requests) :requested :clear))
 
-(defn- ^{:stratum 0} visible [ports actor target record]
+(defn ^{:stratum 0} visible [ports actor target record]
   (let [answer ((:read! actor) target record)]
     (cond
       (not (log/held? ports)) :unavailable
@@ -89,7 +89,7 @@
           (= :requested (lookup target ports requests))) :conflict
       (or (>= (count requests) capacity) (not (timely? now state projection))) :unavailable
       (not= row (recording/load! db custody (subject ports target))) :unavailable
-      (log/publish! ports (conj requests record)) (:operation record)
+      (log/publish! ports (conj requests record)) record
       :else :unavailable)))
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -103,7 +103,7 @@
               (recording/load! db custody (subject ports target)))]
     (cond
       (not= :allow permission) permission
-      prior (if (= intent (select-keys prior (keys intent))) (:operation prior) :conflict)
+      prior (if (= intent (select-keys prior (keys intent))) prior :conflict)
       ;; The register can outlive the reply or precede event publication.
       nested :conflict
       (= store/absent row) :not-found

@@ -21,9 +21,11 @@
    [ai.miniforge.ledger-store.interface.protocol :as store]
    [ai.miniforge.runtime-signing.interface :as signing]
    [ai.miniforge.sandbox-lifecycle.cancellation-log :as log]
+   [ai.miniforge.sandbox-lifecycle.cursor-test :refer [context]]
    [ai.miniforge.sandbox-lifecycle.fixtures :as event]
    [ai.miniforge.sandbox-lifecycle.interface.cancellation :as cancel]
    [ai.miniforge.sandbox-lifecycle.interface.operation :as op]
+   [ai.miniforge.sandbox-lifecycle.recording :as recording]
    [ai.miniforge.sandbox-lifecycle.service-test :as fx]
    [cheshire.core :as json]
    [clojure.test :refer [deftest is]])
@@ -174,5 +176,81 @@
                                                            (update (:ledger/entry row) :requests conj {}))))
          (is (= :unavailable (cancel/state! restart target)))
          (is (= :unavailable (cancel/request! restart actor request))))))))
+
+(deftest ^{:stratum 2} cancellation-has-its-own-replay
+  (exercise!
+   (fn [{:keys [journal] :as ports} actor _]
+     (is (true? (cancel/initialize! ports)))
+     (record! ports "create" "admitted")
+     (let [id (cancel/request! ports actor request)
+           scope (assoc-in context [:stream "operationId"] (str id))
+           read! #(op/read! journal scope % (constantly true))
+           snapshot (read! :snapshot)
+           events (:events (read! {:cursor nil}))]
+       (is (uuid? id))
+       (is (= id (cancel/readable! ports actor id)))
+       (is (= id (cancel/readable! ports (dissoc actor :control! :clock) id)))
+       (is (= :unavailable (cancel/readable! ports (dissoc actor :read!) id)))
+       (is (= :not-found (cancel/readable! ports actor (random-uuid))))
+       (is (= :not-found (cancel/readable! ports (assoc actor :read! (constantly :deny)) id)))
+       (is (= :unavailable (cancel/readable! ports (assoc actor :tenant (random-uuid)) id)))
+       (is (= ["cancel" "admitted" 1 2 false] ((juxt :action :state :operationRevision :position :cancellable) snapshot)))
+       (is (= ["sandbox.requested" "sandbox.decided"] (mapv #(get % "type") events)))
+       (is (= ["cancel" "allow"] [(get-in events [0 "payload" "action"]) (get-in events [1 "payload" "decision"])]))
+       (is (= (str id) (get-in events [0 "operationId"])))
+       (is (not-any? #(= (str target) %) (tree-seq coll? seq events)))
+       (is (= id (cancel/request! ports actor request)))
+       (is (= events (:events (read! {:cursor nil}))))
+       (is (= "admitted" (:state (op/read! journal context :snapshot (constantly true)))))))))
+
+(deftest ^{:stratum 2} resume-partial-publication
+  (doseq [position [1 2]]
+    (exercise!
+     (fn [{:keys [journal tenant] :as ports} actor db]
+       (is (true? (cancel/initialize! ports)))
+       (record! ports "create" "admitted")
+       (let [save! recording/save!
+             drop-reply! (fn [db custody scope row event view]
+                           (let [result (save! db custody scope row event view)]
+                             (when-not (= position (get event "position")) result)))
+             restart (assoc-in ports [:journal :gate] (Semaphore. 1))]
+         (with-redefs [recording/save! drop-reply!]
+           (is (= :unavailable (cancel/request! ports actor request))))
+         (is (= :requested (cancel/state! restart target)))
+         (let [register (store/read-entry db [:sandbox/cancellations-v1 tenant])
+               id (get-in register [:ledger/entry :requests 0 :operation])
+               scope (assoc-in context [:stream "operationId"] (str id))
+               events! #(:events (op/read! journal scope {:cursor nil} (constantly true)))
+               before (events!)
+               hidden (assoc actor :read! (constantly :deny))
+               retry (assoc actor :control! (fn [& _] (is false "repeated control")))]
+           (is (= position (count before)))
+           (is (= (if (= position 2) id :unavailable) (cancel/readable! restart actor id)))
+           (is (= before (events!)))
+           (is (= :not-found (cancel/request! restart hidden request)))
+           (is (= before (events!)))
+           (is (= id (cancel/request! restart retry request)))
+           (is (= [1 2] (mapv #(get % "position") (events!))))
+           (is (= before (subvec (events!) 0 position)))
+           (is (= register (store/read-entry db [:sandbox/cancellations-v1 tenant])))))))))
+
+(deftest ^{:stratum 2} require-confirmed-admission
+  (exercise!
+   (fn [{:keys [tenant] :as ports} actor db]
+     (is (true? (cancel/initialize! ports)))
+     (record! ports "create" "admitted")
+     (let [save! recording/save!
+           missing! (fn [db custody scope row event view]
+                      (if (= 2 (get event "position"))
+                        {:ledger/revision 2}
+                        (save! db custody scope row event view)))]
+       (with-redefs [recording/save! missing!]
+         (is (= :unavailable (cancel/request! ports actor request))))
+       (let [register (store/read-entry db [:sandbox/cancellations-v1 tenant])
+             id (get-in register [:ledger/entry :requests 0 :operation])]
+         (is (= :requested (cancel/state! ports target)))
+         (is (= :unavailable (cancel/readable! ports actor id)))
+         (is (= id (cancel/request! ports actor request)))
+         (is (= id (cancel/readable! ports actor id))))))))
 
 (comment (durable-request-before-allocation))
