@@ -67,6 +67,32 @@
       (do (retained! sample @stored) (reopen! directory (:controller target) prior @stream))
       (is (nil? @stored)))))
 
+(deftest ^{:stratum 1} ^:integration changed-spec-at-the-final-check-is-reported-before-transfer
+  (native/call-with-root
+   (fn [root]
+     (support/with-directory
+       (fn [directory]
+         (let [{:keys [target disk actor subject prior stream consumed launched] :as sample}
+               (fixture/scenario! root directory :governed :paused)
+               current (assoc-in disk [:files "spec"] (byte-array 0))
+               reads (atom 0)
+               stored (atom nil)
+               host (assoc target
+                           :read-checkpoint! (fn [_] (if (= 1 (swap! reads inc)) disk current))
+                           :retain-drift! (fn [o e r] (reset! stored r) (swap! stream conj [o e]) true))
+               result ((continuation/resumer host) subject actor)
+               active (grant/read-identified-run-authority root (:workflow/id prior) (:workflow/identity-digest prior))]
+           (is (= :unauthorized (:anomaly/type result)))
+           (is (false? @consumed))
+           (is (empty? @launched))
+           (is (= (select-keys prior [:workflow/attempt-id :authority/fence-generation])
+                  (:authority/attempt active)))
+           (is (= 4 @reads))
+           (is (some? @stored))
+           (when @stored
+             (retained! sample @stored)
+             (reopen! directory (:controller target) prior @stream))))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2 :integration true} report-drift-without-consuming-the-resume

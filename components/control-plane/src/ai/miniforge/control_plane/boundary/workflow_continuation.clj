@@ -4,6 +4,7 @@
 (ns ai.miniforge.control-plane.boundary.workflow-continuation
   "Transfer nonterminal work only after reconstructing the committed generation."
   (:require [ai.miniforge.anomaly.interface :as anomaly]
+            [ai.miniforge.control-plane.boundary.spec-drift :as drift]
             [ai.miniforge.control-plane.continuation :as continuation]
             [ai.miniforge.control-plane.continuation-journal :as history]
             [ai.miniforge.control-plane.full-stop-failure :as failure]
@@ -30,9 +31,10 @@
     (let [id (:workflow/id owner)
           event (history/draft clock id context selection)]
       (when (and (journal/portable-draft? (:controller host) event)
-                 (true? (authorize-resume? actor claims owner selection))
-                 (continuation/unchanged? host request selection))
-        (assoc resumable :actor actor :request request :event event)))))
+                 (true? (authorize-resume? actor claims owner selection)))
+        (if (continuation/unchanged? host request selection)
+          (assoc resumable :actor actor :request request :event event)
+          (do (drift/report! host owner claims actor) nil))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
