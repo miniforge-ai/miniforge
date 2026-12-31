@@ -72,6 +72,9 @@
       (is (= 5 (:position pending)))
       (is (string? (:cursor pending)))
       (is (= pending (client/invoke! (assoc settings :send! unavailable!) [:status op]))))
+    (let [offline! (fn [_ _] (throw (java.io.IOException. "offline")))
+          result (client/invoke! (assoc settings :action-receipt! offline!) [:status op])]
+      (is (= (call! [:status op]) result)))
     (let [interrupt! (fn [_ _] (.interrupt (Thread/currentThread)) receipt)
           result (client/invoke! (assoc settings :action-receipt! interrupt!) [:status op])
           interrupted? (Thread/interrupted)]

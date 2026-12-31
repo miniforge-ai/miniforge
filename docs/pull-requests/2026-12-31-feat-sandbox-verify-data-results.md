@@ -48,8 +48,16 @@ independent confirmation of the original action. Reset and clone
 also require the independently authenticated final observation.
 Never derive this record from the replay being checked. Without it
 the client reports uncertainty and preserves cursor and position.
-This includes create on installations without a lookup. Install the
-trusted lookup before relying on verified results from the CLI.
+The installed CLI records a validated create acceptance in a new
+owner-only file under the protected installation root. It binds the
+operation to the operator, tenant, target, caller and credential file.
+Keep that root private and stable for the whole command. Reopening
+the receipt selects the create verifier. A complete seven-event
+history is still required. A missing, altered or unreadable receipt
+keeps the operation uncertain. Never replace a conflicting record.
+For an older create without a receipt, recover the original acceptance
+with the same authorized idempotency key and unchanged request.
+The CLI still needs independent observations for reset and clone.
 An incomplete history requires resynchronization or reconciliation.
 Never resubmit a mutation while verifying a result. To roll back,
 restore the previous client and retain all operation records.

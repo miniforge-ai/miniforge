@@ -56,7 +56,9 @@
        :frames (conj frames {:cursor cursor :body data}) :cursor nextCursor})))
 
 (defn- ^{:stratum 0} admitted! [{:keys [pins action-receipt!]} id view]
-  (let [receipt (when (fn? action-receipt!) (action-receipt! pins id))]
+  (let [receipt (try
+                  (when (fn? action-receipt!) (action-receipt! pins id))
+                  (catch java.io.IOException _ nil))]
     (when (.isInterrupted (Thread/currentThread)) (throw (InterruptedException.)))
     (when (and (map? receipt) (not (record? receipt)) (not (sorted? receipt))
                (= pins (:pins receipt)) (= id (:operation receipt))

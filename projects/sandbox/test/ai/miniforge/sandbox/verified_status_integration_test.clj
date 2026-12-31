@@ -21,7 +21,9 @@
    [ai.miniforge.ledger-store.interface.protocol :as store]
    [ai.miniforge.runtime-signing.interface :as signing]
    [ai.miniforge.sandbox-cli.application :as cli]
+   [ai.miniforge.sandbox-cli.main :as main]
    [ai.miniforge.sandbox-client.interface.operations :as client]
+   [ai.miniforge.sandbox-client.interface.socket :as socket]
    [ai.miniforge.sandbox-http.capabilities :as capabilities]
    [ai.miniforge.sandbox-http.handler :as handler]
    [ai.miniforge.sandbox-lifecycle.interface.acquisition :as acquisition]
@@ -187,3 +189,50 @@
          (is (= 130 code))
          (is (= "interrupted" (get-in body ["error" "code"])))
          (is (= 4 n)))))))
+
+(deftest ^{:stratum 2} installed-create-survives-a-new-command
+  (exercise!
+   (fn [{:keys [path pins] :as settings} ports]
+     (let [dir (.toRealPath (.getParent path) (make-array java.nio.file.LinkOption 0))
+           profile (merge pins {:schema 1 :caller "operator" :created-ms 1700000000000
+                                :operator-name "Owner" :tenant-name "Example" :target-name "Local"
+                                :profile :isolation/shared-kernel :limit 8192 :timeout-ms 3000})
+           config (.resolve dir "local.edn")
+           secret (.resolve dir "operator.key")
+           id (random-uuid)
+           {:keys [snapshot all]} (history! ports settings id)
+           send! (transport (assoc settings :limit 8192 :path secret)
+                            {:create (constantly {:status 202 :operation-id id})
+                             :status (constantly {:status 200 :projection snapshot})
+                             :events (constantly {:status 200 :projection all})})
+           body {"version" "1.0" "arguments" {"planRef" "orders" "planDigest" (apply str (repeat 64 "f"))}}
+           run! (fn [args value]
+                  (let [bytes (.getBytes ^String value "UTF-8")
+                        result (main/execute! dir args (ByteArrayInputStream. bytes))]
+                    (get (json/parse-string (:stdout result)) "outcome")))
+           status! #(run! ["status" (str id)] "")
+           submit! #(run! ["create" "--key" "intent"] (json/generate-string body))]
+       (doseq [[file content] [[secret (apply str (repeat 64 "b"))] [config (pr-str profile)]]]
+         (Files/createFile file (into-array FileAttribute
+                                            [(PosixFilePermissions/asFileAttribute (PosixFilePermissions/fromString "rw-------"))]))
+         (spit (.toFile file) content))
+       (with-redefs [socket/exchange! (fn [_ _ _ req] (send! req))]
+         (is (not= "verified" (status!)))
+         (is (= "accepted" (submit!)))
+         (is (= "verified" (status!)))
+         (is (= "accepted" (submit!)))
+         (is (= "verified" (status!)))
+         (let [receipt (.resolve dir (str "create-" id ".receipt"))
+               copy (.resolve dir "another")
+               private! #(Files/setPosixFilePermissions receipt (PosixFilePermissions/fromString %))]
+           (private! "rw-r-----")
+           (is (not= "verified" (status!)))
+           (private! "rw-------")
+           (Files/createLink copy receipt)
+           (is (not= "verified" (status!)))
+           (Files/delete copy)
+           (is (= "verified" (status!)))
+           (spit (.toFile receipt) "foreign")
+           (is (not= "verified" (status!)))
+           (is (not= "accepted" (submit!)))
+           (is (= "foreign" (slurp (.toFile receipt))))))))))
