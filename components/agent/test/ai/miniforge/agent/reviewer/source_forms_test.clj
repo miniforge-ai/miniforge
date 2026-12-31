@@ -54,4 +54,20 @@
     (is (= [[1 2] [1 13]] (places "(a/run! x) (b/run! x)" "run!"))))
   (testing "a keyword is used whole, namespace and all, and only a keyword uses it"
     (is (= [[1 8]] (places "(get m :config/key :config/key-id ::config/key)" ":config/key")))
-    (is (empty? (places "(get m :config/key)" "key")))))
+    (is (empty? (places "(get m :config/key)" "key"))))
+  (testing "a quote holds no symbol use, though a keyword in it counts and a syntax-quote's template is code"
+    (is (empty? (places "(def a '(run ctx)) (def b (quote (run ctx)))" "run")))
+    (is (= [[1 10]] (places "(def a '[:config/key])" ":config/key")))
+    (is (= [[1 19]] (places "(defmacro m [x] `(run ~x))" "run"))))
+  (testing "a skipped head may be qualified, and a definition holds no use wherever it sits"
+    (is (empty? (places "(clojure.core/comment (run ctx)) (do (defn run [ctx] (run ctx)))" "run"))))
+  (testing "a qualified name is used inside a definition of its bare name"
+    (is (= [[1 19]] (places "(defn run! [ctx] (core/run! ctx))" "core/run!"))))
+  (testing "a binding is no use, and a local hides the name in its scope but not before it"
+    (is (empty? (places "(defn f [run] (run 1)) (fn [{:keys [run]}] (run)) (catch E run (run))" "run")))
+    (is (empty? (places "(letfn [(run [x] (run x))] (run 1)) (defrecord R [run] P (m [_] (run)))" "run")))
+    (is (empty? (places "(reify P (m [run] (run))) (defmethod mm :k [run] (run)) (as-> 1 run (run))" "run")))
+    (is (= [[1 12]] (places "(let [run (run cfg)] (run 2))" "run")))
+    (is (= [[1 23]] (places "(let [{v :ns/run} m] (run v))" "run")))
+    (is (= [[1 23]] (places "(for [x xs :let [run (run x)]] (run x))" "run")))
+    (is (= [[1 15]] (places "(defn f ([x] (run x)) ([x run] (run x)))" "run")))))

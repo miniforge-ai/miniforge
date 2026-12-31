@@ -16,10 +16,11 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.agent.reviewer.source-forms
-  "Reads Clojure source as forms, so a comment, a string, a `#_` form or a
-   rich comment block never counts as code: the tests a file defines, and
-   where its live code uses a name."
-  (:require [clojure.string :as str]
+  "Reads Clojure source as forms, so a comment, a string, a `#_` form, a
+   quote or a rich comment block never counts as code: the tests a file
+   defines, and where its live code uses a name."
+  (:require [ai.miniforge.agent.reviewer.source-scope :as scope]
+            [clojure.string :as str]
             [edamame.core :as edamame]
             [slingshot.slingshot :refer [try+]]))
 
@@ -33,13 +34,32 @@
 (def ^{:stratum 0} ^:private skipped-heads
   "Heads of forms that name code without running it: a namespace's
    requires, a forward declaration, a rich comment block."
-  #{'comment 'declare 'ns})
+  #{"comment" "declare" "ns"})
+
+(def ^{:stratum 0} ^:private let-heads
+  "Heads of forms that bind locals in a binding vector."
+  #{"let" "loop" "when-let" "if-let" "when-some" "if-some" "when-first" "for" "doseq" "dotimes" "with-open"})
+
+(def ^{:stratum 0} ^:private fn-heads
+  "Heads of forms that bind locals in parameter vectors."
+  #{"fn" "fn*" "defn" "defn-" "defmacro"})
+
+(def ^{:stratum 0} ^:private local-heads
+  "Heads of forms that bind one local after a value."
+  #{"catch" "as->"})
+
+(def ^{:stratum 0} ^:private type-heads
+  "Heads of forms whose method bodies bind their parameters."
+  #{"reify" "defrecord" "deftype" "defprotocol" "extend-type" "extend-protocol" "proxy"})
 
 (defn- ^{:stratum 0} located [{:keys [obj loc]}]
   (cond
     (symbol? obj)  (with-meta obj loc)
     (keyword? obj) (with-meta (symbol (str obj)) loc)
     :else          obj))
+
+(defn- ^{:stratum 0} literal-quote [form]
+  (list (with-meta 'quote {:quoted true}) form))
 
 (defn ^{:stratum 0} definition
   "`[head bound]` symbols when FORM is a definition, `(defn f ...)` or any
@@ -53,13 +73,28 @@
   (let [chosen (take-nth 2 (rest (:form conditional)))]
     (if (:splicing? conditional) (apply concat chosen) chosen)))
 
-(defn- ^{:stratum 0} elements [form]
-  (if (coll? form) (seq form) [(:form form)]))
+(defn- ^{:stratum 0} keyword-name? [sym]
+  (str/starts-with? (str sym) ":"))
 
-(defn- ^{:stratum 0} same-name? [sym cited]
-  (and (= (name sym) (name cited))
-       (= (str/starts-with? (str sym) ":") (str/starts-with? (str cited) ":"))
-       (or (nil? (namespace cited)) (= (namespace sym) (namespace cited)))))
+(defn- ^{:stratum 0} core-form? [heads form]
+  (let [head (when (seq? form) (first form))]
+    (and (symbol? head) (contains? heads (name head)) (contains? #{nil "clojure.core"} (namespace head)))))
+
+(defn- ^{:stratum 0} quoted? [form]
+  (and (seq? form) (= 'quote (first form)) (some? (meta (first form)))))
+
+(defn- ^{:stratum 0} letfn-walks [local [_ specs & body]]
+  (let [specs (filter seq? specs)]
+    (when-not (scope/shadows? local (map first specs))
+      (concat (mapcat #(scope/fn-walks local (cons 'fn %)) specs) (scope/walks :code body)))))
+
+(defn- ^{:stratum 0} method-walks [local [_ multi dispatch & tail]]
+  (concat (scope/walks :code [dispatch]) (scope/fn-walks local (list* 'fn multi tail))))
+
+(defn- ^{:stratum 0} type-walks [local [head & parts]]
+  (let [fields (when (contains? #{"defrecord" "deftype"} (name head)) (second parts))]
+    (when-not (scope/shadows? local [fields])
+      (mapcat #(if (scope/method-spec? %) (scope/fn-walks local (cons 'fn %)) (scope/walks :code [%])) parts))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -68,11 +103,13 @@
    conditionals kept, aliases and tagged literals left unresolved, and each
    symbol given its place as `{:row :col :end-row :end-col}` metadata. A
    keyword reads as the symbol of its text, `:a/b` as `:a/b`, so it has a
-   place too."
+   place too. A quote's head carries metadata, which the `quote` a
+   syntax-quote expands to lacks."
   {:all          true
    :read-cond    :preserve
    :auto-resolve #(symbol (str "::" %))
    :readers      (fn [tag] #(tagged-literal tag %))
+   :quote        literal-quote
    :postprocess  located})
 
 (defn ^{:stratum 1} clojure-path?
@@ -83,14 +120,32 @@
 (defn- ^{:stratum 1} top-level [form]
   (if (reader-conditional? form) (mapcat top-level (branches form)) [form]))
 
-(defn- ^{:stratum 1} walked? [form]
-  (and (or (coll? form) (reader-conditional? form) (tagged-literal? form))
-       (not (and (seq? form) (contains? skipped-heads (first form))))))
+(defn- ^{:stratum 1} same-name? [sym cited]
+  (and (= (name sym) (name cited))
+       (= (keyword-name? sym) (keyword-name? cited))
+       (or (nil? (namespace cited)) (= (namespace sym) (namespace cited)))))
 
 (defn ^{:stratum 1} test-names
   "The names of the `deftest` forms among FORMS, a file's top-level forms."
   [forms]
   (set (for [[head bound] (keep definition forms) :when (= "deftest" (name head))] (name bound))))
+
+(defn- ^{:stratum 1} children [local mode form]
+  (cond
+    (reader-conditional? form)                                 (scope/walks mode (branches form))
+    (tagged-literal? form)                                     (scope/walks mode [(:form form)])
+    (not (seq? form))                                          (when (coll? form) (scope/walks mode form))
+    (= :data mode)                                             (scope/walks :data form)
+    (core-form? skipped-heads form)                            nil
+    (quoted? form)                                             (scope/walks :data (rest form))
+    (scope/shadows? local [(second (definition form))])        nil
+    (and (core-form? let-heads form) (vector? (second form)))  (scope/binding-walks local form)
+    (core-form? fn-heads form)                                 (scope/fn-walks local form)
+    (and (core-form? #{"letfn"} form) (vector? (second form))) (letfn-walks local form)
+    (core-form? #{"defmethod"} form)                           (method-walks local form)
+    (core-form? local-heads form)                              (scope/local-walks local form)
+    (core-form? type-heads form)                               (type-walks local form)
+    :else                                                      (scope/walks :code form)))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -111,17 +166,22 @@
   "Each place, `{:row :col :end-row :end-col}`, where FORMS' live code uses
    CITED, a symbol: a symbol of its name, and of its namespace or alias when
    it has one, or the keyword it names. A rich comment block, a namespace's
-   requires, a `declare` and any definition of CITED's name hold no use, so
-   neither its binding nor a call to itself counts."
+   requires, a `declare` and a quote hold no symbol use. A binding is no
+   use, and a local of CITED's name hides it in its scope, as a definition
+   of an unqualified CITED's name hides it in that definition."
   [forms cited]
-  (for [form  forms
-        :when (not= (name cited) (some-> (definition form) second name))
-        sym   (tree-seq walked? elements form)
-        :when (and (symbol? sym) (:row (meta sym)) (same-name? sym cited))]
-    (meta sym)))
+  (let [local (when-not (or (namespace cited) (keyword-name? cited)) (name cited))]
+    (loop [todo (apply list (scope/walks :code forms)) found []]
+      (let [[mode form] (peek todo)
+            use?        (and (symbol? form) (:row (meta form)) (same-name? form cited) (or (= :code mode) (keyword-name? form)))]
+        (cond
+          (empty? todo) found
+          use?          (recur (pop todo) (conj found (meta form)))
+          :else         (recur (into (pop todo) (reverse (children local mode form))) found))))))
 
 ;; Rich comment
 (comment
   (test-names (read-forms "(deftest a) ;; (deftest b)"))   ; => #{"a"}
-  (uses (read-forms "(f x) (comment (f y))") 'f)          ; => ({:row 1 :col 2 :end-row 1 :end-col 3})
+  (uses (read-forms "(f x) (comment (f y))") 'f)          ; => [{:row 1 :col 2 :end-row 1 :end-col 3}]
+  (uses (read-forms "(let [f 1] (inc f))") 'f)            ; => []
   (read-forms "(f"))  ; => nil
