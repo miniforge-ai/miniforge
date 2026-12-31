@@ -20,12 +20,41 @@
    [ai.miniforge.ledger-store.interface :as ledger]
    [ai.miniforge.ledger-store.interface.protocol :as store]
    [ai.miniforge.runtime-signing.interface :as signing]
+   [ai.miniforge.sandbox-lifecycle.action-result-checks :as results]
    [ai.miniforge.sandbox-lifecycle.interface.action-record :as request]
    [ai.miniforge.sandbox-lifecycle.interface.operation :as operation]
    [clojure.test :refer [is]])
   (:import (java.util.concurrent.locks ReentrantLock)))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} check-current! [config journal op row]
+  (let [lookup #(request/pending! % journal %2 op)
+        authorize (fn [ports] (lookup ports row))
+        original (authorize config)]
+    (is (= op (:operation-id original)))
+    (is (= (:lease row) (:lease original)))
+    (is (= :sandbox/reset (:action original)))
+    (doseq [candidate [nil (update row :revision inc) (assoc row :lease-id "different")
+                       (assoc-in row [:object :id] (random-uuid))
+                       (assoc-in row [:object :project] (random-uuid))
+                       (update-in row [:lease :lease/generation] inc)]]
+      (is (nil? (lookup config candidate))))
+    (doseq [[path value] [[[:fence] (ReentrantLock.)]
+                          [[:actor :session] (random-uuid)]
+                          [[:actor :snapshot :revision] 8]
+                          [[:actor :confirm!] (constantly nil)]
+                          [[:actor :clock] (constantly (java.time.Instant/parse "2027-01-01T00:00:00Z"))]
+                          [[:actor :checker] (constantly :deny)]
+                          [[:read!] (constantly :deny)]
+                          [[:approve!] (constantly :indeterminate)]
+                          [[:plan-digest] (apply str (repeat 64 "a"))]]]
+      (is (nil? (authorize (assoc-in config path value)))))
+    (let [start (get-in config [:actor :clock])
+          calls (atom 0)
+          regress #(if (= 1 (swap! calls inc)) (start) (.minusSeconds (start) 1))]
+      (is (nil? (authorize (assoc-in config [:actor :clock] regress)))))
+    (is (= original (authorize config)))))
 
 (defn- ^{:stratum 0} visibility! [{:keys [^ReentrantLock fence] :as config} journal op]
   (let [read! (fn [f] (request/readable! (assoc config :read! f) journal op))]
@@ -40,7 +69,7 @@
       (is (= :unavailable (read! (fn [& _] (.unlock fence) :allow))))
       (finally (.lock fence)))))
 
-(defn- ^{:stratum 0} check-page! [{:keys [actor] :as config} journal id [item field other]]
+(defn- ^{:stratum 0} check-page! [{:keys [actor] :as config} journal id row [item field other]]
   (let [run! (fn [cfg] (request/admit! cfg journal id nil item))
         op (run! config)
         stream {"tenantId" (str (get-in actor [:snapshot :tenant])) "operationId" (str op) "version" "1.0"}
@@ -59,29 +88,57 @@
     (is (= op (run! config)))
     (is (= [event] (:events (page!))))
     (is (= 1 (:position (operation/read! journal context :snapshot (constantly true)))))
-    (is (= {:ledger/revision 2} (operation/expire! journal stream later controls)))
-    (is (= {:expired 2} (page!)))
+    (let [ports (assoc-in config [:actor :clock] (constantly (java.time.Instant/parse "2026-01-01T00:00:02Z")))
+          claim! #(request/claim! % journal row op)
+          _ (is (nil? (claim! (assoc ports :approve! (constantly :deny)))))
+          _ (is (nil? (request/claimed! ports journal row op)))
+          prior (request/pending! ports journal row op)
+          claimed (claim! ports)
+          decision (second (:events (page!)))]
+      (is (= (if (= field "environmentId") :sandbox/reset :sandbox/clone) (:action prior)))
+      (is (= prior claimed))
+      (is (= prior (request/claimed! ports journal row op)))
+      (is (nil? (request/claimed! (assoc ports :read! (constantly :deny)) journal row op)))
+      (is (nil? (request/claimed! ports journal (update row :revision inc) op)))
+      (is (= "sandbox.decided" (get decision "type")))
+      (is (= "allow" (get-in decision ["payload" "decision"])))
+      (is (= id (get decision field)))
+      (is (not (contains? decision other)))
+      (is (= op (run! ports)))
+      (is (nil? (claim! ports)))
+      (is (nil? (request/pending! ports journal row op)))
+      (is (= [event decision] (:events (page!))))
+      (results/complete! ports journal row claimed page!)
+      (is (= op (run! ports))))
+    (is (= {:ledger/revision 6} (operation/expire! journal stream later controls)))
+    (is (nil? (request/claim! config journal row op)))
+    (is (nil? (request/claimed! config journal row op)))
+    (is (= {:expired 6} (page!)))
     (is (= op (run! (assoc-in config [:actor :clock] (constantly later)))))
-    (is (= {:expired 2} (page!)))))
+    (is (= {:expired 6} (page!)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} check-journal! [config id first-id reset clone]
+(defn ^{:stratum 1} check-journal! [config id first-id reset clone row]
   (let [gate (java.util.concurrent.Semaphore. 0)
         journal (assoc (select-keys config [:directory :expected :custody]) :gate gate)
-        delayed (assoc-in config [:actor :clock] (constantly (java.time.Instant/parse "2026-01-01T00:00:09Z")))
+        delayed (assoc-in config [:actor :clock] (constantly (java.time.Instant/parse "2026-01-01T00:00:02Z")))
         run! (fn [ports] (request/admit! delayed ports id nil reset))
         other (.getAbsolutePath (java.io.File. (:directory config) "second"))
         elsewhere (assoc journal :directory other :expected (store/store-identity! (ledger/file-ledger other) true))]
     (is (= :unavailable (run! journal)))
+    (is (nil? (request/pending! config journal row first-id)))
     (.release gate)
     (is (= first-id (run! journal)))
     (is (= :unavailable (run! elsewhere)))
     (is (= :unavailable (request/readable! config elsewhere first-id)))
     (is (empty? (store/entries (ledger/file-ledger other))))
     (visibility! config journal first-id)
+    (is (nil? (request/pending! config journal row first-id)))
+    (check-current! delayed journal first-id row)
     (doseq [args [[reset "environmentId" "sourceEnvironmentId"]
                   [clone "sourceEnvironmentId" "environmentId"]]]
-      (check-page! config journal id args))))
+      (check-page! config journal id row args))
+    (is (nil? (request/pending! config journal row first-id)))))
 
-(comment (check-journal! {} nil nil nil nil))
+(comment (check-journal! {} nil nil nil nil nil))
