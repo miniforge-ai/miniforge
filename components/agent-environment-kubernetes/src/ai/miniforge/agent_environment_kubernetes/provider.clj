@@ -41,6 +41,7 @@
    [ai.miniforge.agent-environment-kubernetes.termination :as termination]
    [ai.miniforge.agent-environment-kubernetes.worker-guard :as guard]
    [ai.miniforge.agent-environment-kubernetes.workload :as workload]
+   [ai.miniforge.agent-environment-kubernetes.workload-input :as input]
    [ai.miniforge.agent-environment.interface :as env]
    [ai.miniforge.agent-environment.interface.protocol :as protocol]
    [ai.miniforge.anomaly.interface :as anomaly])
@@ -349,6 +350,12 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defrecord ^{:stratum 2} KubernetesProvider [settings runner clock]
+  protocol/WorkloadInput
+  (exec-on-workload! [this target command until]
+    (input/execute! {:clock clock :open! #(runner-for this % :operation)
+                     :guard! #(guarded this target %1 :checks/profile %2)
+                     :send! #(exec-result (workload-exec %1 %2 %3 %4))}
+                    target command until))
   protocol/StagedProvision
   (start-provision! [this target request]
     (cond

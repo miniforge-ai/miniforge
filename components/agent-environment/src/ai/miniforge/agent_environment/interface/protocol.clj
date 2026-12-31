@@ -66,6 +66,13 @@
     "Submit all creates synchronously. Return a delay that observes readiness
      and produces the same report as provision! without further creation."))
 
+(defprotocol ^{:stratum 0} WorkloadInput
+  "Optional delivery to a single workload under one deadline."
+  (exec-on-workload! [provider target command until]
+    "Withhold stdin until the open channel and original workload UID
+     are confirmed. Bound all setup and execution by the earlier of
+     until and the command timeout. No fallback to ordinary exec."))
+
 (defprotocol ^{:stratum 0} ModelObservationProvider
   "Read-only hosted model readiness with one overall timeout."
   (observe-model-target [provider target timeout-ms]
