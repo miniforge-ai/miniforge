@@ -5,6 +5,7 @@
   :initial-attempt/unavailable "Workflow ownership is uncertain. Reconcile authority before retrying."
 
   :workflow-continuation/resumed "Workflow resumed from checkpoint {generation} {digest}"
+  :workflow-continuation/drift "The workflow spec changed. Restore the admitted spec before resuming."
   :workflow-continuation/refused "The controller could not authorize workflow continuation."
   :workflow-continuation/uncertain "Reconcile workflow ownership and the journal before retrying."
 

@@ -13,6 +13,8 @@
    assertion and an authenticated actor. Use the start host's :controller, :pin, :clock,
    :directory and :stop-flag. :read-history! returns independent [owner receipt] pairs
    by UUID. :read-checkpoint! loads the selected physical generation and current spec.
+   :retain-drift! stores owner, signed mismatch receipt and checkpoint reference
+   together on a verified spec change. Reconcile a missing acknowledgment.
    :restore takes claims, retained snapshots, manifest and verified files. It must check
    the machine and contract, strip runtime capabilities throughout and return only
    :execution/id, :execution/mode, :workflow/identity-digest, :execution/machine-snapshot,
