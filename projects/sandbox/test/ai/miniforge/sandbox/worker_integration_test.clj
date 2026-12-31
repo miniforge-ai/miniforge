@@ -18,6 +18,8 @@
 (ns ai.miniforge.sandbox.worker-integration-test
   (:require
    [ai.miniforge.effect-transaction.interface :as effect]
+   [ai.miniforge.execution-grant.interface :as grant]
+   [ai.miniforge.ledger-store.interface.protocol :as store]
    [ai.miniforge.sandbox-admission.interface :as admission]
    [ai.miniforge.sandbox-http.worker :as worker]
    [ai.miniforge.sandbox.service-fixtures :as fx]
@@ -70,6 +72,11 @@
     (is (= :blocked (worker/acquire! (dissoc settings :observe!) id)))
     (is (= :blocked (worker/acquire! (assoc settings :tenant (random-uuid)) id)))
     (is (= :blocked (worker/acquire! (assoc settings :target (random-uuid)) id)))
+    (when (= :success scenario)
+      (is (= :blocked (grant/with-admission! (:directory ports) [id] run!)))
+      (doseq [kind [:sandbox/root :sandbox/worker]]
+        (is (= store/absent (store/read-entry (:ledger ports) [kind id]))))
+      (is (empty? @launched)))
     (reset! calls 0)
     (let [prepare! admission/prepare-provision!
           compete! (fn [ports live worker]

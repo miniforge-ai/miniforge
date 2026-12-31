@@ -45,9 +45,7 @@
                      _ (store/write-entry! ledger key nil pin)
                      ;; Only the winner of the root insertion may choose a dispatch mode.
                      ;; Confirm it before publishing a claimable proposal.
-                     _ (when worker
-                         (grant/with-admission! directory [op]
-                           #(store/write-entry! ledger [:sandbox/worker op] nil (assoc worker :grant-id id))))
+                     _ (when worker (store/write-entry! ledger [:sandbox/worker op] nil (assoc worker :grant-id id)))
                      _ (when-not (acquisition/claimable? ledger op id worker) (denied))
                      envelope (effect/sign-envelope {:envelope/id op :envelope/decision :allow :sandbox/basis payload})
                      _ (effect/save-signed-proposal! (str directory "/effects") nil
@@ -71,7 +69,8 @@
                      stored (registry/confirmed-read! ledger key)
                      _ (when-not (or (= store/absent stored) (= 1 (:ledger/revision stored))) (denied))
                      pin (if (= stored store/absent)
-                           (issue! ports key r live now)
+                           ;; A busy recovery must leave both allocation slots unused.
+                           (grant/with-admission! directory [operation-id] #(issue! ports key r live now))
                            (:ledger/entry stored))
                      id (:grant-id pin)
                      _ (when-not (and (uuid? id) (= (:proposal pin) (provision/proposal r live))) (denied))
