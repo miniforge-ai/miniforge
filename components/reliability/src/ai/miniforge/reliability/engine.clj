@@ -26,8 +26,7 @@
    [ai.miniforge.reliability.sli :as sli]
    [ai.miniforge.reliability.slo :as slo]
    [ai.miniforge.reliability.budget :as budget]
-   [ai.miniforge.event-stream.interface.stream :as stream]
-   [ai.miniforge.event-stream.interface.events :as events]
+   [ai.miniforge.reliability.cycle-events :as cycle-events]
    [clojure.edn :as edn]
    [clojure.java.io :as io]))
 
@@ -67,25 +66,6 @@
           [[name tier window]
            (budget/error-budget remaining burn-rate tier name window)])))
 
-(defn- ^{:stratum 0} dependency-health-delta
-  [prior-projection current-projection]
-  (keep (fn [[dependency-id projection]]
-          (let [prior (get prior-projection dependency-id)]
-            (when (not= prior projection)
-              {:dependency/id dependency-id
-               :previous prior
-               :current projection})))
-        current-projection))
-
-(defn- ^{:stratum 0} recovered-from-unhealthy?
-  "True when `previous-status` was a non-nil non-healthy state and
-   `current-status` is `:healthy`. The first observation of a
-   dependency (no prior status) is not a recovery."
-  [previous-status current-status]
-  (and previous-status
-       (not= :healthy previous-status)
-       (= :healthy current-status)))
-
 (defn ^{:stratum 0} current-state
   [engine]
   @(:state engine))
@@ -112,47 +92,8 @@
            (merge (:dependency-health base-config)
                   (:dependency-health config)))))
 
-(defn- ^{:stratum 1} dependency-health-event
-  "Pick the right event constructor for a transition."
-  [event-stream current previous-status]
-  (if (recovered-from-unhealthy? previous-status (:dependency/status current))
-    (events/dependency-recovered event-stream current previous-status)
-    (events/dependency-health-updated event-stream current previous-status)))
-
-;------------------------------------------------------------------------------ Layer 2
-
-(defn ^{:stratum 2} create-engine
-  "Create a ReliabilityEngine.
-
-   Arguments:
-     event-stream - event stream atom (from event-stream/create-event-stream)
-     config       - optional map:
-       :windows - vector of windows to compute (default [:7d])
-       :tiers   - vector of tiers to check (default [:standard :critical])
-       :slo-targets - custom SLO targets (default: slo/default-targets)"
-  [event-stream & [config]]
-  (->ReliabilityEngine
-   event-stream
-   (atom {:slis []
-          :slo-checks []
-          :budgets {}
-          :dependency-health {}
-          :dependency-health-state {}
-          :mode :nominal
-          :last-computed-at nil})
-   (merge-engine-config config)))
-
-(defn- ^{:stratum 2} emit-dependency-health-events!
-  [event-stream prior-projection current-projection]
-  (doseq [{:keys [previous current]} (dependency-health-delta prior-projection current-projection)]
-    (let [previous-status (:dependency/status previous)]
-      (stream/publish! event-stream
-                       (dependency-health-event event-stream current previous-status)))))
-
-;------------------------------------------------------------------------------ Layer 3
-
 ;; Compute cycle
-(defn ^{:stratum 3} compute-cycle!
+(defn ^{:stratum 1} compute-cycle!
   "Execute one reliability computation cycle.
 
    1. Compute all SLIs for each configured window
@@ -198,26 +139,9 @@
                                dependency-health-projection
                                degradation-policy))]
     (when event-stream
-      (doseq [sli-result all-slis]
-        (stream/publish! event-stream
-                         (events/sli-computed event-stream
-                                              (:sli/name sli-result)
-                                              (:sli/value sli-result)
-                                              (:sli/window sli-result))))
-      (doseq [{:keys [sli/name slo/target slo/actual slo/tier slo/window]} breaches]
-        (stream/publish! event-stream
-                         (events/slo-breach event-stream name target actual tier window)))
-      (doseq [[_ b] budgets]
-        (stream/publish! event-stream
-                         (events/error-budget-update event-stream
-                                                     (:error-budget/tier b)
-                                                     (:error-budget/sli b)
-                                                     (:error-budget/remaining b)
-                                                     (:error-budget/burn-rate b)
-                                                     (:error-budget/window b))))
-      (emit-dependency-health-events! event-stream
-                                      prior-dependency-health
-                                      dependency-health-projection))
+      (cycle-events/publish! event-stream prior-dependency-health
+                             {:slis all-slis :breaches breaches :budgets budgets
+                              :dependency-health dependency-health-projection}))
     (reset! state {:slis all-slis
                    :slo-checks all-slo-checks
                    :budgets budgets
@@ -232,10 +156,32 @@
      :breaches breaches
      :recommendation recommendation}))
 
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} create-engine
+  "Create a ReliabilityEngine.
+
+   Arguments:
+     event-stream - event stream atom (from event-stream/create-event-stream)
+     config       - optional map:
+       :windows - vector of windows to compute (default [:7d])
+       :tiers   - vector of tiers to check (default [:standard :critical])
+       :slo-targets - custom SLO targets (default: slo/default-targets)"
+  [event-stream & [config]]
+  (->ReliabilityEngine
+   event-stream
+   (atom {:slis []
+          :slo-checks []
+          :budgets {}
+          :dependency-health {}
+          :dependency-health-state {}
+          :mode :nominal
+          :last-computed-at nil})
+   (merge-engine-config config)))
+
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
-  (def stream (stream/create-event-stream {:sinks []}))
-  (def eng (create-engine stream))
+  (def eng (create-engine nil))
 
   (def now (java.util.Date.))
   (def sample-metrics
