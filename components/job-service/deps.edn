@@ -7,6 +7,8 @@
         ai.miniforge/job-runner {:local/root "../job-runner"}
         ai.miniforge/job-store {:local/root "../job-store"}
         ai.miniforge/messages {:local/root "../messages"}
+        ai.miniforge/runtime-signing {:local/root "../runtime-signing"}
+        ai.miniforge/workflow-identity {:local/root "../workflow-identity"}
         ai.miniforge/tenancy {:local/root "../tenancy"}
         metosin/malli {:mvn/version "0.16.4"}
         slingshot/slingshot {:mvn/version "0.12.2"}}

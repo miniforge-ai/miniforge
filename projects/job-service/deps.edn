@@ -7,6 +7,7 @@
  :deps {org.clojure/clojure {:mvn/version "1.12.0"}
         ai.miniforge/anomaly {:local/root "../../components/anomaly"}
         ai.miniforge/caller-identity {:local/root "../../components/caller-identity"}
+        ai.miniforge/config {:local/root "../../components/config"}
         ai.miniforge/conformance {:local/root "../../components/conformance"}
         ai.miniforge/content-hash {:local/root "../../components/content-hash"}
         ai.miniforge/file-durability {:local/root "../../components/file-durability"}
@@ -20,6 +21,8 @@
         ai.miniforge/ledger-store {:local/root "../../components/ledger-store"}
         ai.miniforge/messages {:local/root "../../components/messages"}
         ai.miniforge/resource-cleanup {:local/root "../../components/resource-cleanup"}
+        ai.miniforge/runtime-signing {:local/root "../../components/runtime-signing"}
+        ai.miniforge/workflow-identity {:local/root "../../components/workflow-identity"}
         ai.miniforge/tenancy {:local/root "../../components/tenancy"}}
 
  :aliases {:serve {:main-opts ["-m" "ai.miniforge.job-service-http.main"]}
@@ -35,5 +38,4 @@
                                 ai.miniforge/registry-admission {:local/root "../../components/registry-admission"}
                                 ai.miniforge/registry-scope {:local/root "../../components/registry-scope"}
                                 ai.miniforge/response {:local/root "../../components/response"}
-                                ai.miniforge/runtime-signing {:local/root "../../components/runtime-signing"}
                                 ai.miniforge/worker-model-http {:local/root "../../bases/worker-model-http"}}}}}

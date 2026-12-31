@@ -20,6 +20,7 @@
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.job-service.injected :as injected]
+   [ai.miniforge.job-service.signed-job :as signed]
    [ai.miniforge.job-service.write :as write]
    [ai.miniforge.job-store.interface :as store]))
 
@@ -50,11 +51,12 @@
 (defn ^{:stratum 1} claim!
   "Refresh a launch revision across control-only changes. The new append
    still requires the store's exact revision and a valid execution transition."
-  [svc run-id admitted-revision]
-  (loop [revision admitted-revision remaining outcome-write-attempts]
-    (let [answer (or (write/require-ready svc) (write/commit! svc #(append! svc run-id revision :running)))]
+  [svc {:run/keys [id] :as run} request]
+  (loop [revision (:run/revision run) remaining outcome-write-attempts]
+    (let [answer (or (write/require-ready svc) (write/commit! svc #(or (signed/refusal-for svc :claim nil run request)
+                                                                       (append! svc id revision :running))))]
       (if (and (> remaining 1) (= :anomalies.job-store/stale-revision (anomaly/subtype answer)))
-        (let [fresh (control-history-revision svc run-id revision answer)]
+        (let [fresh (control-history-revision svc id revision answer)]
           (if (integer? fresh) (recur fresh (dec remaining)) fresh))
         answer))))
 
