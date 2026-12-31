@@ -53,6 +53,18 @@
     (.setDaemon true)
     (.start)))
 
+(defn- ^{:stratum 0} release! [^Process process payload deadline]
+  ;; One write into the new, empty stdin pipe. The acknowledgement and
+  ;; payload together must fit even the POSIX minimum atomic pipe write.
+  ;; No private writer can remain active during termination grace.
+  (let [frame (.getBytes (str "ok\n" payload) StandardCharsets/UTF_8)
+        pipe-min 512]
+    (with-open [in (.getOutputStream process)]
+      (if (and (<= (alength frame) pipe-min) (not (.isInterrupted (Thread/currentThread)))
+               (< (System/nanoTime) deadline))
+        (do (.write in frame) (.flush in) true)
+        :unconfirmed))))
+
 (defn- ^{:stratum 0} stopped
   "Stop the process tree and its drains, set the caller's interrupt again
    when that is how the call ended (catching it cleared the flag), and
@@ -97,7 +109,7 @@
           (not= 33 (.read out)) :unconfirmed
           (not (true? (confirm!))) :unconfirmed
           (or (zero? (left-ns deadline)) (.isInterrupted (Thread/currentThread))) :unconfirmed
-          :else (str "ok\n" (supply!)))))
+          :else (release! process (supply!) deadline))))
     (catch InterruptedException _ :interrupted)
     (catch Object _
       (let [cause (:throwable &throw-context)]
@@ -141,7 +153,7 @@
     (if (keyword? input)
       (stopped process [err] grace-ms (overflow-kept input [err]))
       (let [drains [(subprocess/drain-stream (.getInputStream process) limits) err]
-            _ (fed! process input (when (or guarded? deadline-nanos) deadline))
+            _ (when-not guarded? (fed! process input (when deadline-nanos deadline)))
             ended (overflow-kept (ending process drains deadline) drains)]
         (if (= :exited ended)
           (exited process drains)

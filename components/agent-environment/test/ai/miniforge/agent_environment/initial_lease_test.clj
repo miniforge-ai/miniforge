@@ -20,6 +20,7 @@
    [ai.miniforge.agent-environment.conformance.fixtures :as fx]
    [ai.miniforge.agent-environment.fake :as fake]
    [ai.miniforge.agent-environment.interface :as env]
+   [ai.miniforge.agent-environment.interface.protocol :as protocol]
    [ai.miniforge.agent-environment.ledger-faults :as faults]
    [ai.miniforge.agent-environment.lifecycle.active-lease :as active]
    [ai.miniforge.anomaly.interface :as anomaly]
@@ -67,6 +68,26 @@
     (swap! grants dissoc (:grant/id grant))
     (is (anomaly/anomaly? (invoke! a "original" until)))
     (is (= ["sample"] @dispatched))))
+
+(deftest ^{:stratum 0} test-fake-input-obeys-both-deadlines
+  (let [now (java.time.Instant/parse "2026-01-01T00:00:00Z")
+        seen (atom [])
+        stopped (promise)
+        driver (fn [cmd]
+                 (swap! seen conj (:exec/stdin cmd))
+                 (try (Thread/sleep 1000) (finally (deliver stopped true)))
+                 {:exec/exit 0 :exec/stdout "late" :exec/stderr ""})
+        provider (env/fake-provider {:fake/workload-uid "pod" :fake/exec-fn driver :fake/clock (constantly now)})
+        target {:target/namespace "test" :target/uid "lease" :target/workload-uid "pod"}
+        run! (fn [until ms]
+               (protocol/exec-on-workload! provider target {:exec/stdin "sample" :exec/timeout-ms ms :exec/argv ["cat"]} until))]
+    (reset! (:state provider) {"test" {:uid "lease"}})
+    (is (anomaly/anomaly? (run! now 5000)))
+    (is (empty? @seen))
+    (is (anomaly/anomaly? (run! (.plusSeconds now 5) 150)))
+    (is (true? (deref stopped 500 false)))
+    (is (anomaly/anomaly? (run! (.plusMillis now 150) 5000)))
+    (is (= ["sample" "sample"] @seen))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

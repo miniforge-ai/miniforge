@@ -49,6 +49,19 @@
                [(:outcome result) (:exit result) (:out result) (count (:err result))])))
       (is (not (.isAlive child))))))
 
+(deftest ^{:stratum 0} test-no-pending-private-write-for-a-stalled-reader
+  (let [script "printf '!'; sleep 2; cat"
+        child (.start (ProcessBuilder. ^java.util.List ["sh" "-c" script]))
+        input {:confirm! (constantly true) :supply! (constantly (.repeat "x" 262144))}
+        limits {:max-bytes 100 :deadline-ms 500 :grace-ms 100}]
+    (is (= :unconfirmed (:outcome (process/awaited child input limits))))
+    (is (not (.isAlive child))))
+  (doseq [[size expected] [[509 :exited] [510 :unconfirmed]]]
+    (let [child (.start (ProcessBuilder. ^java.util.List ["sh" "-c" "printf '!'; cat"]))
+          input {:confirm! (constantly true) :supply! (constantly (.repeat "x" size))}
+          limits {:max-bytes 512 :deadline-ms 1500 :grace-ms 100}]
+      (is (= expected (:outcome (process/awaited child input limits)))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} test-hold-input-until-the-open-channel-is-confirmed

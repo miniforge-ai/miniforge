@@ -21,7 +21,8 @@
    the earlier ones apply, `:fake/uncertain-deletes?` leaves deletes
    unconfirmed, `:fake/probe-failures` fails the live probe, which first
    calls `:fake/probe-fn` with the request when given, `:fake/exec-fn`
-   scripts exec results, `:fake/omit-uid?` creates the namespace but never
+   scripts exec results, `:fake/clock` supplies the current Instant for
+   private input (default: system time), `:fake/omit-uid?` creates the namespace but never
    reports its UID, `:fake/workload-uid` supplies a workload create receipt,
    `:fake/uncertain-steps?` reports the steps it applied as
    uncertain, and `:fake/recreated-after-provision?` has an outside actor
@@ -40,15 +41,66 @@
   (:require
    [ai.miniforge.agent-environment.fake.world :as world]
    [ai.miniforge.agent-environment.interface.protocol :as protocol]
-   [ai.miniforge.agent-environment.refusal :as refusal]))
+   [ai.miniforge.agent-environment.refusal :as refusal])
+  (:import (java.time Duration Instant)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defrecord ^{:stratum 0} FakeProvider [state opts]
+(defn- ^{:stratum 0} private-input! [state target command ^Instant until opts]
+  (let [clock (get opts :fake/clock #(Instant/now))
+        start (System/nanoTime)
+        ms (min (:exec/timeout-ms command) (.toMillis (Duration/between (clock) until)))
+        end (+ start (* ms 1000000))
+        active? #(and (not (.isInterrupted (Thread/currentThread))) (< (System/nanoTime) end)
+                      (.isBefore ^Instant (clock) until))
+        refused (refusal/reason-anomaly :anomalies.agent-environment/environment-not-ready {})
+        run! (get opts :fake/exec-fn world/echo)]
+    (if (active?)
+      (let [job (future (when (active?) (world/running! state target command run!)))]
+        (try
+          (let [answer (deref job (max 0 (quot (- end (System/nanoTime)) 1000000)) nil)]
+            (if (and answer (active?)) answer refused))
+          (catch InterruptedException _
+            (.interrupt (Thread/currentThread))
+            refused)
+          (finally (future-cancel job))))
+      refused)))
+
+(defn ^{:stratum 0} replace-uid!
+  "Recreate `namespace` under a new UID and without this controller's
+   generation, as an outside actor reusing the name would."
+  [provider namespace]
+  (swap! (:state provider) world/recreated namespace))
+
+(defn ^{:stratum 0} key-revoked? [provider namespace]
+  (true? (get-in @(:state provider) [namespace :key-revoked?])))
+
+(defn ^{:stratum 0} commands
+  "Every command exec'd in `namespace`, in order."
+  [provider namespace]
+  (get-in @(:state provider) [namespace :commands] []))
+
+(defn ^{:stratum 0} checks
+  "Every readiness check run in `namespace`, in order."
+  [provider namespace]
+  (get-in @(:state provider) [namespace :checks] []))
+
+(defn ^{:stratum 0} forget-namespace!
+  "Delete `namespace` behind the controller's back, as an outside actor would."
+  [provider namespace]
+  (swap! (:state provider) dissoc namespace))
+
+(defn ^{:stratum 0} live-namespaces
+  [provider]
+  (set (keys @(:state provider))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defrecord ^{:stratum 1} FakeProvider [state opts]
   protocol/WorkloadInput
-  (exec-on-workload! [_ target command _]
+  (exec-on-workload! [_ target command until]
     (if (and (some? (:fake/workload-uid opts)) (= (:fake/workload-uid opts) (:target/workload-uid target)))
-      (world/running! state target command (get opts :fake/exec-fn world/echo))
+      (private-input! state target command until opts)
       (world/missing target)))
   protocol/EnvironmentProvider
   (capabilities [_] (get opts :fake/capabilities world/default-capabilities))
@@ -123,36 +175,8 @@
       (catch InterruptedException _
         (world/interrupted :anomalies.agent-environment/check-interrupted {:call/may-still-run? true})))))
 
-(defn ^{:stratum 0} replace-uid!
-  "Recreate `namespace` under a new UID and without this controller's
-   generation, as an outside actor reusing the name would."
-  [provider namespace]
-  (swap! (:state provider) world/recreated namespace))
+;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 0} key-revoked? [provider namespace]
-  (true? (get-in @(:state provider) [namespace :key-revoked?])))
-
-(defn ^{:stratum 0} commands
-  "Every command exec'd in `namespace`, in order."
-  [provider namespace]
-  (get-in @(:state provider) [namespace :commands] []))
-
-(defn ^{:stratum 0} checks
-  "Every readiness check run in `namespace`, in order."
-  [provider namespace]
-  (get-in @(:state provider) [namespace :checks] []))
-
-(defn ^{:stratum 0} forget-namespace!
-  "Delete `namespace` behind the controller's back, as an outside actor would."
-  [provider namespace]
-  (swap! (:state provider) dissoc namespace))
-
-(defn ^{:stratum 0} live-namespaces
-  [provider]
-  (set (keys @(:state provider))))
-
-;------------------------------------------------------------------------------ Layer 1
-
-(defn ^{:stratum 1} create
+(defn ^{:stratum 2} create
   [opts]
   (->FakeProvider (atom {}) opts))

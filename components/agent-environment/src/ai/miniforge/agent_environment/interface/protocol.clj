@@ -71,7 +71,8 @@
   (exec-on-workload! [provider target command until]
     "Withhold stdin until the open channel and original workload UID
      are confirmed. Bound all setup and execution by the earlier of
-     until and the command timeout. No fallback to ordinary exec."))
+     until and the command timeout. Refuse input exceeding the
+     provider limit. No fallback to ordinary exec."))
 
 (defprotocol ^{:stratum 0} ModelObservationProvider
   "Read-only hosted model readiness with one overall timeout."

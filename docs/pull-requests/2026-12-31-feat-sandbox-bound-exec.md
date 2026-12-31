@@ -30,6 +30,10 @@ Before opening the channel, verify the pod and namespace. The remote
 process signals readiness and waits for an acknowledgment. Check both
 identities again through the pinned endpoint while that channel is
 open. Only then release the acknowledgment and application input.
+Write one frame to an empty process pipe. Limit the acknowledgement
+and payload together to 512 bytes so even a stalled reader needs no
+second write. Larger requests fail before any input is written. The
+fake provider supports an injected clock and cancels a blocked callback.
 A failed check stops the exchange. Treat an unknown end conservatively.
 
 ## Testing Plan
@@ -39,7 +43,8 @@ expiry after channel establishment and a replacement pod. Check that
 the approval callback refuses a malformed greeting, a failed check and
 an exception. Write 256 KiB of diagnostics before the greeting. Verify
 that the exchange completes under the limit and stops on overflow.
-Verify a valid exchange and withdrawal before retry.
+Check both sides of the 509-byte payload limit, a stalled reader,
+an expired fake call and a blocked fake driver. Verify a valid exchange and withdrawal before retry.
 
 ## Deployment Plan
 
