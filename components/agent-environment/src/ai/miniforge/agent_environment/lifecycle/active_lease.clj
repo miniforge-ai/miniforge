@@ -52,9 +52,9 @@
        (= (:acting/tenant-id acting) (:environment/tenant-id request))
        (= (:acting/principal-id acting) (:environment/principal-id request))))
 
-(defn- ^{:stratum 0} original-token [{:ledger/keys [entry revision]} grant-id request]
+(defn- ^{:stratum 0} original-token [{:ledger/keys [entry revision]} grant-id request states]
   (let [token (lease/current-lease entry)]
-    (when (and (pos-int? revision) (= :state/provisioned (:entry/state entry))
+    (when (and (pos-int? revision) (contains? states (:entry/state entry))
                (= 1 (:entry/generation entry) (:lease/generation token))
                (= grant-id (:entry/grant-id entry))
                (= request (:entry/request entry)) (lease/same-request? entry request)
@@ -100,7 +100,7 @@
     (let [k (lease/request-key request)
           db (:controller/ledger c)]
       (anomaly/let-ok [row (checked k (store/read-entry db k))
-                       token (original-token row grant-id request)
+                       token (original-token row grant-id request #{:state/provisioned :state/cancelled})
                        found? (when token (observed? c row token request))]
         (when found? (confirmed-binding! db k row))))))
 
@@ -109,7 +109,7 @@
     (let [k (lease/request-key request)
           db (:controller/ledger c)]
       (anomaly/let-ok [row (checked k (store/read-entry db k))
-                       token (original-token row grant-id request)
+                       token (original-token row grant-id request #{:state/provisioned})
                        live (when token (active-lease c acting token))]
         (when (and token (= token (:environment/lease live)))
           (confirmed-binding! db k row))))))

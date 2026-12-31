@@ -111,6 +111,23 @@
             (race/resume! gate)
             (future-cancel pending)))))))
 
+(deftest ^{:stratum 1} test-observe-the-retained-lease-after-enforced-withdrawal
+  (fs/with-temp-dir [path {}]
+    (let [{:keys [c a run-id] :as w} (stored-world path)
+          record (registered! w {:environment/tenant-id (:acting/tenant-id a) :environment/run-id run-id})
+          id (:grant/id record)
+          request (fx/request w a)
+          lease (:environment/lease (env/acquire! c a record request))
+          lookup #(env/observe-initial-acquisition c a id request)]
+      (is (some? lease))
+      (is (= :outcome/applied (:revocation/outcome (env/revoke-provision-grant! c a id))))
+      (is (= :state/cancelled (:entry/state (retained c lease))))
+      (is (nil? (:environment/lease (env/initial-acquisition c a id request))))
+      (is (= lease (:environment/lease (lookup))))
+      (is (nil? (env/observe-initial-acquisition c a (random-uuid) request)))
+      (is (= :outcome/applied (:call/outcome (env/release! c a lease))))
+      (is (nil? (lookup))))))
+
 (deftest ^{:stratum 1} test-revocation-supports-provision-grants-without-a-run-binding
   (fs/with-temp-dir [path {}]
     (let [{:keys [c a] :as w} (stored-world path)]
