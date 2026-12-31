@@ -21,6 +21,8 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.effect-transaction.interface :as effect]
    [ai.miniforge.execution-grant.interface :as grant]
+   [ai.miniforge.ledger-store.interface :as ledger]
+   [ai.miniforge.ledger-store.interface.protocol :as store]
    [ai.miniforge.sandbox-admission.interface :as admission]
    [ai.miniforge.sandbox-http.acquisition :as acquisition]
    [ai.miniforge.sandbox-http.worker :as worker]
@@ -28,9 +30,17 @@
    [ai.miniforge.sandbox.controller-checks :as checks]
    [ai.miniforge.sandbox.worker-fixtures :as w]
    [clojure.test :refer [deftest is]])
-  (:import (java.util.concurrent Semaphore)))
+  (:import (java.nio.file Files)
+           (java.util.concurrent Semaphore)))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} swap-store! [calls leases directory original _]
+  (when (= 3 (swap! calls inc))
+    (Files/move (.toPath (java.io.File. leases)) (.toPath (java.io.File. directory "original"))
+                (make-array java.nio.file.CopyOption 0))
+    (is (not= original (store/store-identity! (ledger/file-ledger leases) true))))
+  fx/context)
 
 (defn- ^{:stratum 0} lost-reply! [inspect! fence handle]
   (is (not (.isHeldByCurrentThread fence)))
@@ -41,6 +51,22 @@
   (let [dir (:directory ports)
         tx (effect/read-record (str dir "/effects") id)]
     (is (not (anomaly/anomaly? (grant/revoke-stored! dir (:effect/grant-id tx) :revocation/operator w/epoch))))))
+
+(defn- ^{:stratum 0} refuse! [result {:keys [ports target] :as config} id events]
+  (let [leases (str (:directory ports) "/leases")
+        runtime (checks/controller target leases (atom []))
+        settings (acquisition/attach (assoc config :current! (constantly fx/context) :resolve! (partial w/plan target)) runtime)
+        preflight? (= :refused result)
+        data {:environment/pre-reservation? (not= :uncertain result)}
+        deny! (fn [& _]
+                (case result
+                  :malformed {:anomaly/data data}
+                  :missing nil
+                  (anomaly/anomaly :unavailable "controller" data)))]
+    (with-redefs [environment/start-initial-acquisition! deny!]
+      (is (= (if preflight? :failed :unconfirmed) (worker/acquire! settings id))))
+    (is (= (if preflight? 4 3) (count (events))))
+    (is (empty? (store/entries (ledger/file-ledger leases))))))
 
 (defn- ^{:stratum 0} check-fence! [start! fence & args]
   (is (.isHeldByCurrentThread fence))
@@ -80,10 +106,29 @@
       (is (= 1 (get-in settled [:observation :lease :lease/generation])))
       (is (= :blocked (worker/acquire! (attach runtime) id))))))
 
+(defn- ^{:stratum 1} replace-store! [{:keys [ports target] :as config} id _]
+  (let [calls (atom 0)
+        receipts (atom [])
+        directory (:directory ports)
+        leases (str directory "/leases")
+        runtime (checks/controller target leases receipts)
+        current! (partial swap-store! calls leases directory (:expected runtime))
+        settings (acquisition/attach (assoc config :current! current! :resolve! (partial w/plan target)) runtime)]
+    (is (= :failed (worker/acquire! settings id)))
+    (is (= 3 @calls))
+    (is (empty? @receipts))
+    (is (empty? (store/entries (ledger/file-ledger leases))))))
+
+(deftest ^{:stratum 1} test-require-positive-evidence-of-non-submission
+  (doseq [result [:malformed :missing :uncertain :refused]] (w/exercise! (partial refuse! result))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-acquire-and-reopen-the-first-controller-lease
   (doseq [lost? [false true]]
     (w/exercise! (partial reopen! lost?))))
+
+(deftest ^{:stratum 2} test-replaced-lease-store-stops-the-handoff
+  (w/exercise! replace-store!))
 
 (comment (test-acquire-and-reopen-the-first-controller-lease))
