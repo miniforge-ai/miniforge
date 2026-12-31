@@ -29,6 +29,13 @@
         limits {:max-bytes 128 :deadline-ms 1500 :grace-ms 100}]
     (process/awaited child input limits)))
 
+(deftest ^{:stratum 0} test-setup-cannot-restart-an-expired-operation
+  (doseq [input [nil "sample" {:confirm! (constantly true) :supply! (constantly "sample")}]]
+    (let [child (.start (ProcessBuilder. ^java.util.List ["sh" "-c" "printf '!'; cat"]))
+          limits {:max-bytes 128 :deadline-ms 1500 :deadline-nanos (dec (System/nanoTime)) :grace-ms 100}]
+      (is (= :timed-out (:outcome (process/awaited child input limits))))
+      (is (not (.isAlive child))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} test-hold-input-until-the-open-channel-is-confirmed

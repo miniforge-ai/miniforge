@@ -121,20 +121,26 @@
 
 (defn ^{:stratum 2} awaited
   "Feed `stdin` to the started `process` and await it under `:deadline-ms`,
+   capped by the optional absolute `:deadline-nanos` from before startup,
    keeping at most `:max-bytes` of each stream: `{:outcome :exited :exit n
    :out s :err s}`, or `{:outcome o}` for `:timed-out`, `:overflowed` or
-   `:interrupted`. Every outcome but `:exited` has stopped the process tree,
+   `:interrupted`. Guarded input requires the marker and a successful
+   identity check, otherwise the outcome is `:unconfirmed`. Every outcome but `:exited` has stopped the process tree,
    giving it `:grace-ms` per signal."
-  [^Process process stdin {:keys [deadline-ms max-bytes grace-ms]}]
-  (let [deadline (deadline-after deadline-ms)
+  [^Process process stdin {:keys [deadline-ms deadline-nanos max-bytes grace-ms]}]
+  (let [relative (deadline-after deadline-ms)
+        deadline (min relative (or deadline-nanos relative))
         guarded? (map? stdin)
-        input (if guarded? (input! process stdin deadline) stdin)]
+        input (cond
+                (zero? (left-ns deadline)) :timed-out
+                guarded? (input! process stdin deadline)
+                :else stdin)]
     (if (keyword? input)
       (stopped process [] grace-ms input)
       (let [limits {:max-bytes max-bytes :on-overflow #(subprocess/stop-tree! process grace-ms)}
             drains [(subprocess/drain-stream (.getInputStream process) limits)
                     (subprocess/drain-stream (.getErrorStream process) limits)]
-            _ (fed! process input (when guarded? deadline))
+            _ (fed! process input (when (or guarded? deadline-nanos) deadline))
             ended (overflow-kept (ending process drains deadline) drains)]
         (if (= :exited ended)
           (exited process drains)

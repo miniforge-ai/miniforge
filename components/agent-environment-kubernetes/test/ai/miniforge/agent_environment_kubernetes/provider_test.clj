@@ -18,6 +18,7 @@
 (ns ai.miniforge.agent-environment-kubernetes.provider-test
   (:require
    [ai.miniforge.agent-environment-kubernetes.boundary.kubectl :as kubectl]
+   [ai.miniforge.agent-environment-kubernetes.boundary.process :as process]
    [ai.miniforge.agent-environment-kubernetes.cluster :as cluster]
    [ai.miniforge.agent-environment-kubernetes.fixtures :as fx]
    [ai.miniforge.agent-environment-kubernetes.handle :as handle]
@@ -501,15 +502,19 @@
                   (do
                     (reset! opened true)
                     (when (= mode :expired) (reset! clock expires))
-                    (if (true? ((:confirm! data)))
-                      (do (reset! input ((:supply! data))) (fx/result 0 "ok"))
-                      lost))
+                    (let [argv (vec (rest (drop-while #(not= "--" %) args)))
+                          child (.start (ProcessBuilder. ^java.util.List argv))
+                          limits {:max-bytes 128 :deadline-ms 1500 :grace-ms 100}
+                          result (process/awaited child data limits)]
+                      (if (= 0 (:exit result))
+                        (do (reset! input (:out result)) (fx/result 0 "ok"))
+                        lost)))
                   (do
                     (when (= mode :slow) (reset! clock expires))
                     (scripts settings args data))))
           p (assoc (kubernetes/create-provider (fx/settings) run) :clock #(deref clock))
           target (assoc fx/target :target/workload-uid (when-not (= mode :missing) "original"))
-          command (assoc probe-command :exec/stdin "sample")
+          command (assoc probe-command :exec/argv ["cat"] :exec/stdin "sample")
           result (protocol/exec-on-workload! p target command expires)]
       (is (= (when (= mode :ok) "sample") @input))
       (is (= (contains? #{:changed :expired :ok} mode) @opened))

@@ -102,8 +102,10 @@
    started and the call is `operation-deadline-passed`."
   [settings args stdin]
   (let [deadline-ms (call-deadline-ms settings)
+        expires (when-let [end (:kubernetes/deadline-nanos settings)]
+                  (min end (deadline-in deadline-ms)))
         proc (when (pos? deadline-ms) (started (argv settings args) args))
-        limits {:deadline-ms (if (map? stdin) (min deadline-ms (call-deadline-ms settings)) deadline-ms)
+        limits {:deadline-ms deadline-ms :deadline-nanos expires
                 :max-bytes (:kubernetes/max-output-bytes settings)
                 :grace-ms (:kubernetes/stop-grace-ms settings)}]
     (cond
