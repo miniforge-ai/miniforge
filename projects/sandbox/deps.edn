@@ -1,4 +1,4 @@
-;; Opt-in Sandbox service contracts. No executable entry point yet.
+;; Opt-in Sandbox service contracts and local operator command.
 {:paths []
  :deps {org.clojure/clojure {:mvn/version "1.12.0"}
         ai.miniforge/anomaly {:local/root "../../components/anomaly"}
@@ -26,4 +26,5 @@
         ai.miniforge/sandbox-cli {:local/root "../../bases/sandbox-cli"}
         ai.miniforge/sandbox-http {:local/root "../../bases/sandbox-http"}
         ai.miniforge/sandbox-lifecycle {:local/root "../../components/sandbox-lifecycle"}}
- :aliases {:integration {:extra-paths ["test"]}}}
+ :aliases {:mfs {:main-opts ["-m" "ai.miniforge.sandbox-cli.main"]}
+           :integration {:extra-paths ["test"]}}}
