@@ -45,6 +45,11 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defrecord ^{:stratum 0} FakeProvider [state opts]
+  protocol/WorkloadInput
+  (exec-on-workload! [_ target command _]
+    (if (and (some? (:fake/workload-uid opts)) (= (:fake/workload-uid opts) (:target/workload-uid target)))
+      (world/running! state target command (get opts :fake/exec-fn world/echo))
+      (world/missing target)))
   protocol/EnvironmentProvider
   (capabilities [_] (get opts :fake/capabilities world/default-capabilities))
   (probe [_ request]

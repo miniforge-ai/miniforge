@@ -1,0 +1,60 @@
+<!--
+  Title: Miniforge.ai
+  Author: Christopher Lester (christopher@miniforge.ai)
+  Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+-->
+
+# feat(sandbox) — Confirm private input on the original workload
+
+## Overview
+
+Add an opt-in execution method to the class 1 agent environment API.
+Require the original workload UID, a live lease, current execution
+authority and an absolute expiry. Keep ordinary execution unchanged.
+
+## Motivation
+
+The orders adapter supplies a private proof with each request.
+Kubernetes opens an execution channel by name. That name can refer to
+a replacement pod after an earlier inventory read. Setup can also use
+up the time available for a write.
+
+## Changes in Detail
+
+Compare the caller's pin with the UID recorded at acquisition. Use the
+earlier of the caller's deadline and the lease expiry. Carry a single
+monotonic budget through endpoint discovery, namespace and pod reads,
+channel setup and execution.
+
+Before opening the channel, verify the pod and namespace. The remote
+process signals readiness and waits for an acknowledgment. Check both
+identities again through the pinned endpoint while that channel is
+open. Only then release the acknowledgment and application input.
+A failed check stops the exchange. Treat an unknown end conservatively.
+
+## Testing Plan
+
+Exercise wrong or missing UID, another principal, time spent in setup,
+expiry after channel establishment and a replacement pod. Check that
+the approval callback refuses a malformed greeting, a failed check and
+an exception. Verify a valid exchange and withdrawal before retry.
+
+## Deployment Plan
+
+Only the private adapter opts in. Use the built-in runner or a trusted
+runner implementing the same input protocol. Require a POSIX shell in
+the workload. A provider without the protocol cannot receive the input.
+On rollback stop private delivery and reconcile outstanding attempts
+before reverting the adapter and then the provider. Never retry an
+uncertain write through ordinary execution.
+
+## Related Issues/PRs
+
+- [Local Sandbox lifecycle](https://github.com/miniforge-ai/miniforge/issues/3167)
+- [Orders application delivery](https://github.com/miniforge-ai/miniforge/pull/3793)
+
+## Checklist
+
+- [x] Check the UID on the established channel.
+- [x] Bound setup and execution by the same deadline.
+- [x] Preserve the existing execution path and provider interface.

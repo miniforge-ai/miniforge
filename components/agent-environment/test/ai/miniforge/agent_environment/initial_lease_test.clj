@@ -44,6 +44,30 @@
   (let [{:keys [a] :as w} (fx/world (env/fake-provider) :isolation/shared-kernel)]
     (assoc w :request (fx/request w a) :grant (fx/provision-grant w a))))
 
+(deftest ^{:stratum 0} test-only-the-original-workload-receives-input
+  (let [dispatched (atom [])
+        send! (fn [cmd]
+                (swap! dispatched conj (:exec/stdin cmd))
+                {:exec/exit 0 :exec/stdout "ok" :exec/stderr ""})
+        provider (env/fake-provider {:fake/workload-uid "original" :fake/exec-fn send!})
+        {:keys [a b c now grants] :as world} (fx/world provider :isolation/shared-kernel)
+        grant (fx/provision-grant world a)
+        request (fx/request world a)
+        lease (:environment/lease (env/acquire! c a grant request))
+        until (.plusSeconds now 60)
+        command {:exec/argv ["cat"] :exec/stdin "sample" :exec/timeout-ms 5000}
+        invoke! #(env/exec-on-workload! c %1 lease command %2 %3)]
+    (is (map? lease))
+    (is (anomaly/anomaly? (invoke! a "replacement" until)))
+    (is (anomaly/anomaly? (invoke! a "original" now)))
+    (is (anomaly/anomaly? (invoke! b "original" until)))
+    (is (anomaly/anomaly? (invoke! a nil until)))
+    (is (empty? @dispatched))
+    (is (= "ok" (:exec/stdout (invoke! a "original" until))))
+    (swap! grants dissoc (:grant/id grant))
+    (is (anomaly/anomaly? (invoke! a "original" until)))
+    (is (= ["sample"] @dispatched))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} test-recover-only-the-original-live-request
