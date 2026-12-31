@@ -20,7 +20,8 @@
   (:require
    [ai.miniforge.sandbox-lifecycle.document :as document]
    [clojure.string :as str]
-   [malli.core :as m]))
+   [malli.core :as m]
+   [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -48,7 +49,7 @@
 (defn ^{:stratum 1} checked
   "Check the complete local page before returning any summary."
   [value]
-  (try
+  (try+
     (when (and (map? value) (vector? (get value "definitions"))
                (<= (count (get value "definitions")) page-size) (valid? value))
       (let [items (get value "definitions")]
@@ -58,7 +59,7 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} decode [limit data]
-  (try
+  (try+
     (when (and (pos-int? limit) (bytes? data) (<= (alength ^bytes data) limit))
       ;; Envelope and list, then summary, project and data per entry.
       (checked (document/read-object data (+ 2 (* 3 page-size)))))
