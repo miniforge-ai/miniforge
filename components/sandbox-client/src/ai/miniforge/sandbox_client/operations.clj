@@ -101,8 +101,12 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} invoke! [{:keys [pins limit profile] :as settings} command request]
-  (let [{:keys [status body]} (exchange! settings [:capabilities] identity)
+(defn ^{:stratum 2} invoke! [client command request]
+  ;; A read can outlive the profile that provisioned the environment.
+  (let [{:keys [pins limit profile] :as settings} (if (#{:capabilities :status :events} (first request))
+                                                    (dissoc client :profile)
+                                                    client)
+        {:keys [status body]} (exchange! settings [:capabilities] identity)
         offer (when (= 200 status) (discovery/negotiate pins (first request) profile limit body))]
     (cond
       (= 401 status) {:outcome :unauthenticated}

@@ -18,6 +18,7 @@
 (ns ai.miniforge.sandbox.registered-listener-integration-test
   (:require
    [ai.miniforge.runtime-signing.interface :as signing]
+   [ai.miniforge.sandbox-cli.main :as cli]
    [ai.miniforge.sandbox-client.interface :as client]
    [ai.miniforge.sandbox-client.interface.installation :as installation]
    [ai.miniforge.sandbox-client.interface.socket :as socket]
@@ -26,6 +27,7 @@
    [ai.miniforge.sandbox.worker-fixtures :as w]
    [clojure.test :refer [deftest is]])
   (:import
+   (java.io ByteArrayInputStream)
    (java.nio.file Files LinkOption)
    (java.nio.file.attribute FileAttribute PosixFilePermissions)
    (java.time Instant)
@@ -88,7 +90,7 @@
             ports {:fence fence :root root :approved (dissoc installed :endpoint :path :pins)
                    :clock #(Instant/now) :registration (random-uuid) :custody (signing/memory-custody)
                    :registry (select-keys db [:directory :expected]) :profiles [:isolation/shared-kernel]
-                   :routes {:status (fn [sid _] (swap! calls conj sid) {:status 404})}
+                   :routes (zipmap [:status :events] (repeat (fn [sid _] (swap! calls conj sid) {:status 404})))
                    :current? (fn [_] (.isHeldByCurrentThread fence))}
             _ (refuse! ports installed)
             id (under! fence #(registry/start! ports (.plusSeconds (Instant/now) 120)))]
@@ -98,14 +100,20 @@
                      (assoc ports :current? (constantly false))
                      (assoc-in ports [:approved :limit] 16384)]]
           (refuse! bad installed))
-        (listen! (assoc ports :profiles []) installed #(is (= 404 (request! installed))))
+        (listen! (assoc ports :profiles []) installed
+                 (fn []
+                   (let [run! (fn [args] (:exit (cli/execute! root args (ByteArrayInputStream. (byte-array 0)))))
+                         op (str (random-uuid))]
+                     (is (zero? (run! ["capabilities"])))
+                     (is (= 5 (run! ["status" op])))
+                     (is (= 5 (run! ["events" op]))))))
         (under! fence #(refuse! ports installed))
         (listen! ports installed
                  (fn []
                    (is (= 404 (request! installed)))
                    (is (true? (under! fence #(registry/withdraw! ports id))))
                    (is (not= 404 (request! installed)))))
-        (is (= [id id] @calls))
+        (is (= [id id id] @calls))
         (refuse! ports installed))
       (finally
         (doseq [file (reverse (file-seq (.toFile root)))] (Files/deleteIfExists (.toPath file)))))))
