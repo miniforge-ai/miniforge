@@ -109,6 +109,8 @@
     (doseq [bad [nil {} (assoc scope :extra true) (dissoc scope :caller)]]
       (is (= :unavailable (activity/read! ports bad nil 1))))
     (is (= :unavailable (read! (dissoc ports :custody))))
+    (is (= :unavailable (read! (sorted-map "wrong" true))))
+    (is (= :unavailable (read! (into (sorted-map) ports))))
     (is (= :unavailable (read! (assoc ports :custody down))))
     (is (= :unavailable (activity/read! (assoc ports :custody down) scope token 1)))
     (is (= :unavailable (read! (assoc ports :load! (fn [_] (throw (java.io.IOException.)))))))))
