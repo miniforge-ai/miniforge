@@ -19,6 +19,7 @@
   "API surface class 1. Check the initial shared-kernel orders placement and limits."
   (:require
    [ai.miniforge.sandbox-lifecycle.interface.applied :as applied]
+   [ai.miniforge.sandbox-lifecycle.process-restrictions :as process]
    [ai.miniforge.sandbox-lifecycle.runtime-placement :as placement]
    [malli.core :as m]
    [slingshot.slingshot :refer [try+]]))
@@ -47,5 +48,18 @@
   (try+
     (boolean (and (valid? [expected capture])
                   (applied/matches? (:budget expected) (placement/observation expected capture))))
+    (catch IllegalArgumentException _ false)
+    (catch ClassCastException _ false)))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} processes-match?
+  "Require the same authenticated capture as matches?. Check the local
+   provider's declared process settings and all three OCI specifications.
+   Check image, mounts, kernel enforcement, network policy and current
+   authority independently. This observation alone grants no access."
+  [expected capture]
+  (try+
+    (and (matches? expected capture) (process/restricted? capture))
     (catch IllegalArgumentException _ false)
     (catch ClassCastException _ false)))

@@ -51,6 +51,20 @@
    "miniforge.ai/run-id" (str run) "miniforge.ai/lease-generation" "1"
    "miniforge.ai/isolation" "shared-kernel"})
 
+(defn- ^{:stratum 0} restricted [capture]
+  (let [policy {"runAsNonRoot" true "runAsUser" 65534 "runAsGroup" 65534 "fsGroup" 65534
+                "seccompProfile" {"type" "RuntimeDefault"}}
+        container {"allowPrivilegeEscalation" false "readOnlyRootFilesystem" true "capabilities" {"drop" ["ALL"]}}
+        process {"user" {"uid" 65534 "gid" 65534 "additionalGids" [65534]}
+                 "noNewPrivileges" true "capabilities" {}}
+        secure {"process" process "root" {"readonly" true}}]
+    (-> capture
+        (update-in [:namespace "metadata" "labels"] assoc "pod-security.kubernetes.io/enforce" "restricted"
+                   "pod-security.kubernetes.io/enforce-version" "latest")
+        (update-in [:pod "spec"] assoc "securityContext" policy "automountServiceAccountToken" false "enableServiceLinks" false)
+        (update-in [:pod "spec" "containers"] (partial mapv #(assoc % "securityContext" container)))
+        (update :runtime (partial mapv #(update-in % ["info" "runtimeSpec"] merge secure))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} example []
@@ -122,5 +136,39 @@
     (is (false? (ok? (update capture :runtime conj (first (:runtime capture))))))
     (doseq [bad [nil {} (sorted-map "x" 1) (dissoc capture :pod) (assoc capture :other true)]]
       (is (false? (ok? bad))))
+    (is (true? (ok? capture)))
+    (is (true? (ok? (update capture :runtime #(vec (reverse %))))))))
+
+(deftest ^{:stratum 2} test-reject-changed-process-controls
+  (let [[expected original] (example)
+        capture (restricted original)
+        ok? (partial inventory/processes-match? expected)]
+    (is (false? (ok? original)))
+    (doseq [bad [nil {} (sorted-map "x" 0) (dissoc capture :runtime)
+                 (update capture :runtime pop) (update capture :runtime conj (first (:runtime capture)))
+                 (assoc-in capture [:runtime 0 "status" "id"] (get-in capture [:runtime 1 "status" "id"]))]]
+      (is (false? (ok? bad))))
+    (doseq [[path value] [[[:challenge] (random-uuid)]
+                          [[:namespace "metadata" "labels" "pod-security.kubernetes.io/enforce"] "baseline"]
+                          [[:namespace "metadata" "labels" "pod-security.kubernetes.io/enforce-version"] "v1.21"]
+                          [[:pod "spec" "securityContext" "runAsUser"] 0]
+                          [[:pod "spec" "securityContext" "seccompProfile" "type"] "Unconfined"]
+                          [[:pod "spec" "automountServiceAccountToken"] true]
+                          [[:pod "spec" "enableServiceLinks"] true]]]
+      (is (false? (ok? (assoc-in capture path value))) (str path)))
+    (doseq [flag ["hostPID" "hostIPC" "hostNetwork" "shareProcessNamespace"]]
+      (is (false? (ok? (assoc-in capture [:pod "spec" flag] true))) flag))
+    (doseq [i (range 3)]
+      (doseq [[path v] [[["privileged"] true] [["readOnlyRootFilesystem"] false] [["allowPrivilegeEscalation"] true]
+                        [["capabilities" "add"] ["NET_ADMIN"]] [["runAsUser"] 0]]]
+        (is (false? (ok? (assoc-in capture (into [:pod "spec" "containers" i "securityContext"] path) v))) (str path)))
+      (doseq [[path v] [[["root" "readonly"] false] [["process" "user" "uid"] 0] [["process" "user" "gid"] 0]
+                        [["process" "user" "additionalGids"] [0]] [["process" "noNewPrivileges"] false]
+                        [["process" "capabilities"] nil] [["process" "capabilities" "effective"] nil]
+                        [["process" "user" "additionalGids"] false] [["process" "capabilities" "future"] []]
+                        [["process" "capabilities" "effective"] ["CAP_NET_RAW"]]
+                        [["process" "capabilities" "ambient"] ["CAP_CHOWN"]]]]
+        (is (false? (ok? (assoc-in capture (into [:runtime i "info" "runtimeSpec"] path) v))) (str path))))
+    (is (true? (ok? (assoc-in capture [:runtime 2 "info" "runtimeSpec" "process" "capabilities"] {"effective" []}))))
     (is (true? (ok? capture)))
     (is (true? (ok? (update capture :runtime #(vec (reverse %))))))))
