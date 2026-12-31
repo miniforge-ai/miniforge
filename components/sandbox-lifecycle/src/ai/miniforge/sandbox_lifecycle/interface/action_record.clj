@@ -1,0 +1,64 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.sandbox-lifecycle.interface.action-record
+  "API surface class 1. Private orders reset and clone intent records."
+  (:require
+   [ai.miniforge.runtime-signing.interface.protocol :as protocol]
+   [ai.miniforge.sandbox-lifecycle.action-record :as record]
+   [ai.miniforge.sandbox-lifecycle.inspection-schema :as schema])
+  (:import (java.util.concurrent.locks ReentrantLock)))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} plain? [x]
+  (and (map? x) (not (record? x)) (not (sorted? x))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} ready? [{:keys [actor expected directory policy-revision custody fence read! approve! plan-digest]}]
+  (let [{:keys [session caller principal snapshot]} (when (plain? actor) actor)]
+    (and (instance? ReentrantLock fence) (.isHeldByCurrentThread ^ReentrantLock fence)
+         (not (.isInterrupted (Thread/currentThread)))
+         (string? directory) (.isAbsolute (java.io.File. ^String directory))
+         (plain? expected) (= :file (:ledger/kind expected)) (satisfies? protocol/KeyCustody custody)
+         (fn? read!) (fn? approve!) (fn? (:clock actor)) (fn? (:checker actor))
+         (uuid? session) (string? caller) (re-matches #"[A-Za-z0-9_-]{1,256}" caller)
+         (plain? principal) (= :human (:principal/kind principal)) (uuid? (:principal/id principal))
+         (plain? snapshot) (uuid? (:tenant snapshot)) (= (:tenant snapshot) (:principal/tenant-id principal))
+         (plain? (:controllers snapshot)) (uuid? (get-in snapshot [:controllers (:principal/id principal)]))
+         (pos-int? (:revision snapshot)) (pos-int? policy-revision) (= policy-revision (:mapping-revision snapshot))
+         (string? plan-digest) (re-matches #"[a-f0-9]{64}" plan-digest))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} record!
+  "Under one service fence supply authenticated local authority, the
+   original plan digest and the decoded request. For new intents approve!
+   must check all additional rights including data and destination access.
+   On every call read! must authorize the operation and referenced objects.
+   Each takes the live actor and internal record. A UUID identifies a saved
+   request only. Publish its journal before acceptance and reauthorize
+   separately before any effect. A retry cannot claim dispatch."
+  [ports id row request]
+  (let [action (schema/resolve-action id request)]
+    (cond
+      (not (#{:sandbox/reset :sandbox/clone} action)) :invalid
+      (not (and (plain? ports) (ready? ports))) :unavailable
+      :else (record/submit! ports id row request action))))
+
+(comment (record! {} nil nil nil))
