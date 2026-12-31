@@ -20,10 +20,12 @@
   (:require
    [ai.miniforge.sandbox-http.capabilities :as capabilities]
    [ai.miniforge.sandbox-http.catalog :as catalog]
+   [ai.miniforge.sandbox-http.data-actions :as data]
    [ai.miniforge.sandbox-http.inventory :as inventory]
    [ai.miniforge.sandbox-http.operations :as operations]
    [ai.miniforge.sandbox-http.plan :as plan]
    [ai.miniforge.sandbox-http.response :as response]
+   [ai.miniforge.sandbox-http.timeline :as timeline]
    [slingshot.slingshot :refer [throw+ try+]])
   (:import (java.util.concurrent.locks ReentrantLock)))
 
@@ -77,23 +79,33 @@
         guard (partial guarded #(held? fence))
         context (when (response/plain? (:context live)) (update (:context live) :checker guard))
         policy-project (get live :policy-project (get-in context [:targets :project]))
-        clock (guard (:clock service))]
+        clock (guard (:clock service))
+        actor (assoc context :clock clock :confirm! (guard confirm!))
+        actions (data/ports service actor (:actions live) guard)
+        activity (when (response/plain? (:timeline live))
+                   (-> (:timeline live)
+                       (update :environment! guard)
+                       (update :load! guard)
+                       (update :event! guard)))]
     (cond
       (not (and (held? fence) (response/plain? context) (response/plain? command))) {:status 503}
       (not (matches? owner sid context command)) {:status 401}
       (not (and (= 4 (count command)) (= route (capabilities/operation command)))) {:status 400}
       (not (and (= target (:target live)) (ready? (:tenant command) policy-revision context))) {:status 503}
       (= :catalog route) (catalog/list! (constantly definitions) (partial visible? context) command)
+      (= :activity route) (timeline/page! (:epoch service) context activity command)
+      (#{:reset :clone} route) (data/admit! actions (:journal service) rows (:mutation command))
       (= :plan route)
       (if (and (response/plain? review) (= target (:target review)))
         (plan/review! (assoc review :context context :policy-revision policy-revision) command)
         {:status 503})
       (#{:list :inspect} route)
-      (inventory/perform! {:actor (assoc context :confirm! (guard confirm!) :clock clock) :request-session sid
+      (inventory/perform! {:actor actor :request-session sid
                            :rows rows :policy-revision policy-revision :policy-project policy-project} command)
       (#{:create :events :status} route)
       (operations/perform! (assoc service :context context :policy-project policy-project
-                                  :clock clock :allow? (guard allow?)) command)
+                                  :clock clock :allow? (guard allow?)
+                                  :read-action! (when actions (partial data/read! actions (:journal service)))) command)
       :else {:status 404})))
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -107,7 +119,7 @@
   [service enabled]
   (when (and (response/plain? service) (fn? (:resolve! service)) (fn? (:clock service))
              (response/plain? (:owner service)) (uuid? (:target service))
-             (set? enabled) (every? #{:catalog :plan :list :inspect :create :status :events} enabled))
+             (set? enabled) (every? #{:catalog :plan :list :inspect :reset :clone :activity :create :status :events} enabled))
     (let [route (fn [action]
                   (fn [sid command]
                     (try+
