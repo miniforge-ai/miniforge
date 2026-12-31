@@ -20,7 +20,8 @@ resource. Keep observed containment separate from the audit result.
 ## Changes in Detail
 
 Use a stable tenant, operation and event address for each report. Sign the
-binding, trigger, original time and both attempted stop outcomes. Confirm
+store identity, revision, binding, trigger, original time and both
+attempted stop outcomes. Confirm
 the exact row under the pinned store identity before retrying publication.
 
 The audit writer must authorize the append, deduplicate the event and
@@ -33,6 +34,8 @@ No provider or preview control is supplied to the retry.
 Exercise both stop paths and a lost acknowledgment. Reopen the ledger and
 inspect the two identical audit submissions. Refuse changed scope, altered
 content, stale revisions, a different signing key and a replaced store.
+Copy both pending and acknowledged rows into a second pinned ledger with
+the same signing key. Require refusal before publication or acknowledgment.
 Check interruption and fatal failures.
 
 ## Deployment Plan

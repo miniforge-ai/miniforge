@@ -40,25 +40,25 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} confirm! [{:keys [db key custody]} evidence? address {:ledger/keys [revision entry] :as row}]
+(defn ^{:stratum 1} confirm! [{:keys [db key custody expected]} evidence? address {:ledger/keys [revision entry] :as row}]
   (let [{:keys [report signature]} entry]
     (when (and (#{1 2} revision) (signature? signature) (= #{:report :signature} (set (keys entry)))
                (= address (:address report)) (valid? evidence? report)
-               (signing/signed? custody [key revision report] signature)
+               (signing/signed? custody [expected key revision report] signature)
                (= row (store/confirm-entry! db key row)))
       (if (= 1 revision) :pending :recorded))))
 
-(defn ^{:stratum 1} write! [{:keys [db key custody]} row report revision result]
-  (let [signature (signing/sign custody [key revision report])
+(defn ^{:stratum 1} write! [{:keys [db key custody expected]} row report revision result]
+  (let [signature (signing/sign custody [expected key revision report])
         entry {:report report :signature signature}
-        expected {:ledger/revision revision :ledger/entry entry}]
+        written {:ledger/revision revision :ledger/entry entry}]
     (when (and (signature? signature)
-               (signing/signed? custody [key revision report] signature)
+               (signing/signed? custody [expected key revision report] signature)
                (= {:ledger/revision revision}
                   (if (= 1 revision)
                     (store/write-entry! db key nil entry)
                     (store/replace-entry! db key row entry)))
-               (= expected (store/confirm-entry! db key expected)))
+               (= written (store/confirm-entry! db key written)))
       result)))
 
 (comment (valid? (constantly false) {}))

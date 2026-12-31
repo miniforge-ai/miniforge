@@ -55,7 +55,7 @@
                 key [:sandbox/withdrawal-v1 (:tenant address) (:operation address) (:event address)]]
             (when (and (= :file (:ledger/kind expected)) (ledger/durable? db)
                        (satisfies? store/ConfirmEntry db) (satisfies? store/ReplaceEntry db))
-              (act! {:db db :key key :custody custody} (store/read-entry db key)))))
+              (act! {:db db :key key :custody custody :expected expected} (store/read-entry db key)))))
         :unknown)
     (catch Exception e (failure e))))
 

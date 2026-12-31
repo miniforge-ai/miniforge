@@ -104,6 +104,26 @@
       (is (= {:ledger/revision 2} (store/write-entry! db key 1 entry)))
       (is (= :unknown (retry! (open)))))))
 
+(defn- ^{:stratum 1} copy-between-stores! [source destination {:keys [tenant] :as address}]
+  (let [original (source)
+        other (assoc (destination) :custody (:custody original))
+        stop (withdraw! start tenant (atom []))
+        published (atom 0)
+        publish! (fn [report] (swap! published inc) {:confirmed report})
+        copy! (fn [prior]
+                (let [{:ledger/keys [key entry]} (first (store/entries (:ledger original)))]
+                  (store/write-entry! (:ledger other) key prior entry)))]
+    (is (not= (:expected original) (:expected other)))
+    (is (= :pending (access/retain! original address start stop)))
+    (is (= {:ledger/revision 1} (copy! nil)))
+    (is (= :unknown (access/retain! other address start stop)))
+    (is (= :unknown (access/retry-audit! other address (fn [_] (swap! published inc) nil))))
+    (is (zero? @published))
+    (is (= :recorded (access/retry-audit! (source) address publish!)))
+    (is (= {:ledger/revision 2} (copy! 1)))
+    (is (= :unknown (access/retry-audit! other address publish!)))
+    (is (= 1 @published))))
+
 (defn- ^{:stratum 1} audit-failures! [open {:keys [tenant] :as address}]
   (let [report (withdraw! start tenant (atom []))
         fail! (partial publish-error! open address)]
@@ -129,5 +149,9 @@
 (deftest ^{:stratum 2} test-preserve-critical-audit-failures
   (exercise!
    audit-failures!))
+
+(deftest ^{:stratum 2} test-reject-report-and-acknowledgment-copied-between-stores
+  (exercise! (fn [source address]
+               (exercise! (fn [other _] (copy-between-stores! source other address))))))
 
 (comment (test-require-the-original-scope-and-protected-record))
