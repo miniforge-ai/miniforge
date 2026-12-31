@@ -21,7 +21,7 @@
    [ai.miniforge.resource-cleanup.interface :as cleanup]
    [ai.miniforge.sandbox-admission.interface :as admission]
    [ai.miniforge.sandbox-http.handoff :as handoff]
-   [slingshot.slingshot :refer [try+]]))
+   [slingshot.slingshot :refer [throw+ try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -34,7 +34,7 @@
     (catch Object _
       (let [error (:throwable &throw-context)]
         (when-let [cause (cleanup/fatal-cause error)] (vreset! failure cause))
-        (throw error)))))
+        (throw+)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
