@@ -60,7 +60,7 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} publish! [{:keys [db custody tenant] :as state} {:keys [operation at] :as record}]
+(defn ^{:stratum 1} publish! [{:keys [db custody tenant] :as state} {:keys [operation at] :as record}]
   (let [scope {"tenantId" (str tenant) "operationId" (str operation) "version" "1.0"}
         view {:state "admitted" :action "cancel" :requestedAt at :changedAt at}
         [requested allowed] (events scope record)

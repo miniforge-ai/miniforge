@@ -74,6 +74,11 @@
             (is (empty? @launches))))
       (is (= (if (#{:before-start :after-start} when-stop) "provisioning" "admitted")
              (:state (snapshot! id))))
+      (let [result (handoff/under-fence! fence #(cancel/settle-unstarted! settings id))]
+        (is (= (if (= :before-claim when-stop) :cancelled :unavailable) result))
+        (when (= :before-claim when-stop)
+          (is (= "cancelled" (:state (snapshot! id))))
+          (is (= 2 (count (events))))))
       (is (= :blocked (worker/acquire! settings id)))
       (is (= (if (= :after-start when-stop) 1 0) (count @launches))))))
 

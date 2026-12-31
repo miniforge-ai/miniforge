@@ -20,7 +20,8 @@
   (:require
    [ai.miniforge.sandbox-lifecycle.cancellation :as cancellation]
    [ai.miniforge.sandbox-lifecycle.cancellation-journal :as journal]
-   [ai.miniforge.sandbox-lifecycle.cancellation-log :as log]))
+   [ai.miniforge.sandbox-lifecycle.cancellation-log :as log]
+   [ai.miniforge.sandbox-lifecycle.early-stop :as stop]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -74,4 +75,13 @@
   [ports actor id]
   (if (and (ready? ports) (uuid? id) (authenticated? actor (:tenant ports)))
     (log/access! ports (partial journal/readable! actor id))
+    :unavailable))
+
+(defn ^{:stratum 2} settle-unstarted!
+  "Internal controller only. Close a cancelled create before any claim.
+   Hold the shared service fence. Require a signed one-event admission.
+   Any later position needs separate effect reconciliation."
+  [ports target]
+  (if (and (ready? ports) (uuid? target))
+    (log/access! ports (partial stop/settle! target))
     :unavailable))

@@ -58,7 +58,9 @@
         (doseq [file (reverse (file-seq (.toFile path)))] (Files/delete (.toPath file)))))))
 
 (defn- ^{:stratum 0} record! [{:keys [journal]} action state]
-  (let [data (assoc-in (event/sample "sandbox.requested") ["payload" "action"] action)
+  (let [data (-> (event/sample "sandbox.requested")
+                 (assoc-in ["payload" "action"] action)
+                 (assoc-in ["payload" "requestRef"] (str (random-uuid))))
         projection (assoc fx/initial :action action :state state)]
     (is (= {:ledger/revision 1}
            (op/append! journal fx/expected 8192 (.getBytes (json/generate-string data) "UTF-8") projection)))))
@@ -143,7 +145,8 @@
               (op/append! journal fx/expected 8192 (.getBytes (json/generate-string later) "UTF-8") fx/initial)))
        (is (= :unavailable (invoke! actor)))
        (is (= :clear (cancel/state! ports target)))
-       (is (uuid? (invoke! (assoc actor :clock #(Instant/parse (get later "recordedAt"))))))))))
+       (is (uuid? (invoke! (assoc actor :clock #(Instant/parse (get later "recordedAt"))))))
+       (is (= :unavailable (cancel/settle-unstarted! ports target)))))))
 
 (deftest ^{:stratum 2} restart-after-lost-reply
   (exercise!
@@ -252,5 +255,58 @@
          (is (= :unavailable (cancel/readable! ports actor id)))
          (is (= id (cancel/request! ports actor request)))
          (is (= id (cancel/readable! ports actor id))))))))
+
+(deftest ^{:stratum 2} stop-before-claim
+  (doseq [lost [2 3]]
+    (exercise!
+     (fn [{:keys [journal] :as ports} actor _]
+       (is (true? (cancel/initialize! ports)))
+       (record! ports "create" "admitted")
+       (is (= :unavailable (cancel/settle-unstarted! ports target)))
+       (let [id (cancel/request! ports actor request)
+             scope (assoc-in context [:stream "operationId"] (str id))
+             snapshot #(op/read! journal % :snapshot (constantly true))
+             restart (assoc-in ports [:journal :gate] (Semaphore. 1))
+             save! recording/save!
+             save-lost! (fn [db custody key row event view]
+                          (let [written (save! db custody key row event view)]
+                            (when-not (= lost (get event "position")) written)))]
+         (is (uuid? id))
+         (is (= :unavailable (cancel/settle-unstarted! ports (random-uuid))))
+         (with-redefs [recording/save! save-lost!]
+           (is (= :unavailable (cancel/settle-unstarted! ports target))))
+         (is (= "cancelled" (:state (snapshot context))))
+         (is (= (if (= lost 2) "admitted" "succeeded") (:state (snapshot scope))))
+         (is (= :cancelled (cancel/settle-unstarted! restart target)))
+         (is (= :cancelled (cancel/settle-unstarted! restart target)))
+         (is (= id (cancel/request! restart actor request)))
+         (is (= :requested (cancel/state! restart target)))
+         (is (= ["cancelled" 2 2] ((juxt :state :position :operationRevision) (snapshot context))))
+         (is (= ["succeeded" 3 2] ((juxt :state :position :operationRevision) (snapshot scope)))))))))
+
+(deftest ^{:stratum 2} refuse-later-work
+  (doseq [[action state] [["create" "provisioning"] ["create" "seeding"] ["reset" "admitted"] ["clone" "admitted"]]]
+    (exercise!
+     (fn [{:keys [journal] :as ports} actor _]
+       (is (true? (cancel/initialize! ports)))
+       (record! ports action state)
+       (is (uuid? (cancel/request! ports actor request)))
+       (is (= :unavailable (cancel/settle-unstarted! ports target)))
+       (is (= state (:state (op/read! journal context :snapshot (constantly true)))))))))
+
+(deftest ^{:stratum 2} require-an-unbound-create-request
+  (doseq [extra [{"sourceEnvironmentId" "original"} {}]]
+    (exercise!
+     (fn [{:keys [journal] :as ports} actor _]
+       (let [request-event (event/sample "sandbox.requested")
+             data (if (empty? extra) request-event
+                      (assoc-in (merge request-event extra) ["payload" "requestRef"] (str (random-uuid))))
+             scope (assoc fx/expected :source (get extra "sourceEnvironmentId"))
+             bytes (.getBytes (json/generate-string data) "UTF-8")]
+         (is (true? (cancel/initialize! ports)))
+         (is (= {:ledger/revision 1} (op/append! journal scope 8192 bytes fx/initial)))
+         (is (uuid? (cancel/request! ports actor request)))
+         (is (= :unavailable (cancel/settle-unstarted! ports target)))
+         (is (= "admitted" (:state (op/read! journal context :snapshot (constantly true))))))))))
 
 (comment (durable-request-before-allocation))
