@@ -126,6 +126,17 @@
   (or (v/check v/Acting acting v/MaybeGrant grant schema/Request request)
       (lifecycle/acquire! c acting grant request)))
 
+(defn ^{:stratum 0} start-initial-acquisition!
+  "Submit the first standalone shared-kernel allocation under the current
+   authority fence. Requires a staged provider and an unused request key.
+   After releasing the fence dereference the returned delay to finish
+   readiness, settlement and any failure cleanup. An anomaly carrying
+   :environment/pre-reservation? true confirms no submission by this call.
+   Reconcile any uncertain result without retrying the launch."
+  [c acting grant request]
+  (or (v/check v/Controller c v/Acting acting v/MaybeGrant grant schema/Request request)
+      (lifecycle/acquire! c acting grant request true)))
+
 (defn ^{:stratum 0} readiness
   "`{:readiness/ready? bool}` for the leased environment; refused when its
    namespace now carries another UID."

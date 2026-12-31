@@ -393,6 +393,17 @@
         (is (= [:outcome/failed] (deprovisioned calls [[["get" "namespace"] elsewhere]] fx/target)))
         (is (not (contains? (verbs calls) "delete")))))))
 
+(deftest ^{:stratum 1} test-submit-before-returning-the-owned-readiness-wait
+  (let [calls (atom [])
+        runtime (provider calls (into [[["get" "namespace"] fx/absent-read]] healthy))
+        verbs #(mapv (comp first :args) @calls)
+        handle (protocol/start-provision! runtime fx/target fx/request)]
+    (is (= ["config" "get" "create" "create" "create"] (verbs)))
+    (is (not (realized? handle)))
+    (is (= (:target/uid fx/target) (:provision/uid @handle)))
+    (is (identical? @handle @handle))
+    (is (= ["config" "get" "create" "create" "create" "wait" "get"] (verbs)))))
+
 (deftest ^{:stratum 1} test-provision-binds-the-uid-to-the-cluster-and-records-the-profile
   (let [calls (atom [])
         runtime (provider calls (into [[["get" "namespace"] fx/absent-read]] healthy))

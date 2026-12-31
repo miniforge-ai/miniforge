@@ -91,7 +91,7 @@
    holds it and the retained grant still admits the request. The claim
    exists before the fresh grant read, so a concurrent revocation either
    denies this call or can see the in-flight claim in the ledger."
-  [c acting subject request generation]
+  [c acting subject request generation staged?]
   (let [entry (controller/entry c (lease/request-key request))
         refused (when-not (anomaly/anomaly? entry)
                   (support/grant-record-refusal c (:entry/grant-id entry) acting request))]
@@ -99,6 +99,7 @@
       (anomaly/anomaly? entry) (controller/refuse-anomaly! c subject :environment/acquire entry)
       (not (lease/claim-held? entry (:controller/id c) generation (support/now c))) (controller/refuse! c subject :environment/acquire :anomalies.agent-environment/claim-lost [])
       refused (provisioning/refuse-before-dispatch! c subject request generation refused)
+      staged? (provisioning/provision c acting request generation true)
       :else (provisioning/provision c acting request generation))))
 
 (defn- ^{:stratum 0} once
@@ -164,13 +165,13 @@
   "Act on a claim decision: provision the new generation, return the
    duplicate, or refuse. A `:reconcile` decision settles the stale
    reservation first and acts on the fresh decision."
-  [c acting subject request grant-id decision]
+  [c acting subject request grant-id decision staged?]
   (cond
     (anomaly/anomaly? decision) (controller/refuse-anomaly! c subject :environment/acquire decision)
-    (= :new (:decision/kind decision)) (provisioned c acting subject request (:decision/generation decision))
+    (= :new (:decision/kind decision)) (provisioned c acting subject request (:decision/generation decision) staged?)
     (= :duplicate (:decision/kind decision)) (duplicate c acting request decision)
     (= :reconcile (:decision/kind decision)) (acquisition c acting subject request grant-id
-                                                          (once (reconcile/reconcile! c acting request grant-id decision)))
+                                                          (once (reconcile/reconcile! c acting request grant-id decision)) false)
     :else (controller/refuse! c subject :environment/acquire (:decision/reason decision) [])))
 
 (defn- ^{:stratum 1} leased
@@ -210,15 +211,21 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} acquire!
-  [c acting grant request]
+  [c acting grant request & [staged?]]
   (let [subject (receipt/request-subject acting request)
         at (support/now c)
         grant-id (:grant/id grant)
         refused (or (admission/identity-refusal acting request)
+                    (when (and staged?
+                               (or (not (satisfies? protocol/StagedProvision (support/provider c)))
+                                   (not= :isolation/shared-kernel (:environment/isolation request))
+                                   (contains? request :environment/namespace-key?)
+                                   (contains? request :environment/placement-id)))
+                      :anomalies.agent-environment/preflight-failed)
                     (admission/expiry-refusal request at)
                     (support/grant-record-refusal c grant-id acting request))
         failures (when-not refused (support/preflight-failures c request))
-        decision (when-not (or refused (seq failures)) (controller/claim! c request grant-id))]
+        decision (when-not (or refused (seq failures)) (controller/claim! c request grant-id staged?))]
     (cond
       (anomaly/anomaly? refused) (assoc-in (controller/refuse-anomaly! c subject :environment/acquire refused)
                                            [:anomaly/data :environment/pre-reservation?] true)
@@ -228,7 +235,7 @@
                                                    :anomalies.agent-environment/preflight-failed
                                                    (mapv support/failure-step failures))
                                [:anomaly/data :environment/pre-reservation?] true)
-      :else (acquisition c acting subject request grant-id decision))))
+      :else (acquisition c acting subject request grant-id decision staged?))))
 
 (defn ^{:stratum 2} readiness
   [c acting lease & [hosted?]]

@@ -74,7 +74,7 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} provision!
+(defn ^{:stratum 2} start!
   "Attach only the identity from create, independent of the later readiness check.
    Read the deadline clock after room setup and do not send an expired workload."
   [settings run isolation placed request clock]
@@ -92,7 +92,9 @@
         steps (cond-> setup
                 ended? (conj (step/named :step/workload :outcome/failed))
                 pod (conj (step/named :step/workload (cluster/created-outcome pod)))
-                (and pod (:target/placement-id placed)) (conj (step/checked :step/workload-identity uid))
-                (and pod (cluster/ok? pod)) (into (ready-steps settings run runtime isolation (:metadata manifest) uid)))]
-    (cond-> {:provision/steps steps}
-      uid (assoc :provision/workload-uid uid))))
+                (and pod (:target/placement-id placed)) (conj (step/checked :step/workload-identity uid)))]
+    (delay
+      (cond-> {:provision/steps steps}
+        uid (assoc :provision/workload-uid uid)
+        (and pod (cluster/ok? pod))
+        (update :provision/steps into (ready-steps settings run runtime isolation (:metadata manifest) uid))))))
