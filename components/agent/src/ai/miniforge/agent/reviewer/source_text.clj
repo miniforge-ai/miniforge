@@ -18,7 +18,8 @@
 (ns ai.miniforge.agent.reviewer.source-text
   "Reads Clojure source as text: the names its definition forms bind,
    whether it uses a name, and whether it holds a quoted line."
-  (:require [clojure.string :as str]))
+  (:require [clojure.string :as str])
+  (:import (java.util.regex Pattern)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -30,7 +31,16 @@
        (re-seq #"\(\s*(?:[\w.-]+/)?(def[\w-]*)\s+(?:\^(?:\{[^{}]*\}|:\S+)\s+)*([^\s()\[\]{}\"]+)"
                (str text))))
 
-(defn ^{:stratum 0} squeeze [text]
+(def ^{:stratum 0} ^:private symbol-chars
+  "Regex class body: the characters that can sit inside a symbol or
+   keyword, so a name next to one is part of a longer name. Callers add
+   `.`, `/` and `:` per side, since each means something different at a
+   name's start than at its end."
+  "\\w\\-?!*'<>=")
+
+(defn ^{:stratum 0} squeeze
+  "TEXT with each run of whitespace made one space, trimmed."
+  [text]
   (str/trim (str/replace (str text) #"\s+" " ")))
 
 (defn ^{:stratum 0} bare-name
@@ -40,19 +50,10 @@
   (let [token (str/trim token)]
     (if (str/starts-with? token ":") token (last (str/split token #"/")))))
 
-(defn- ^{:stratum 0} token-pattern [token]
-  (re-pattern (str "(?<![\\w\\-?!*'<>=.:])"
-                   (java.util.regex.Pattern/quote token)
-                   "(?![\\w\\-?!*'<>=/:])")))
-
 (defn- ^{:stratum 0} line-parts [line]
   (->> (str/split line #"\s*(?:\.\.\.|…)\s*")
        (map #(str/replace % #"[\s)]+$" ""))
        (remove str/blank?)))
-
-(defn- ^{:stratum 0} part-pattern [part]
-  (let [edge "(?:(?<![\\w\\-?!*'<>=:])|(?![\\w\\-?!*'<>=:]))"]
-    (re-pattern (str edge (java.util.regex.Pattern/quote part) edge))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -60,10 +61,12 @@
   "True when TEXT holds TOKEN whole, not inside a longer symbol or keyword.
    An alias may come before it: `(alias/f x)` uses `f`."
   [text token]
-  (boolean (re-find (token-pattern token) text)))
+  (let [pattern (str "(?<![" symbol-chars ".:])" (Pattern/quote token) "(?![" symbol-chars "/:])")]
+    (boolean (re-find (re-pattern pattern) text))))
 
 (defn- ^{:stratum 1} index-after [text from part]
-  (let [matcher (re-matcher (part-pattern part) text)]
+  (let [edge    (str "(?:(?<![" symbol-chars ":])|(?![" symbol-chars ":]))")
+        matcher (re-matcher (re-pattern (str edge (Pattern/quote part) edge)) text)]
     (when (.find matcher (int from)) (.end matcher))))
 
 ;------------------------------------------------------------------------------ Layer 2
