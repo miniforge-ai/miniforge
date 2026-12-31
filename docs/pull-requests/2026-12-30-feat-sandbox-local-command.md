@@ -49,7 +49,7 @@ Replace these examples with values from the trusted enrollment.
  :limit 8192 :timeout-ms 3000}
 ```
 
-Use letters, numbers, spaces or simple punctuation in display names.
+Quote display names as EDN strings. Escape embedded quotes and backslashes.
 Keep the byte limit at most 8 MiB and the deadline at most 30 seconds.
 The command neither enrolls an operator nor starts a service.
 To roll back, stop invoking this build and preserve the installation

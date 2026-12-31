@@ -52,6 +52,16 @@
                  (pr-str (assoc input :limit Long/MAX_VALUE)) (pr-str (dissoc input :tenant))]]
       (spit (.toFile path) bad)
       (is (nil? (installation/read! dir))))
+    (doseq [name ["O'Connor" "R&D" "Lea \"Lee\" \\" "東京 {#_[]} ;" "A.B. + Co."]]
+      (spit (.toFile path) (pr-str (assoc input :operator-name name)))
+      (is (= name (get-in (installation/read! dir) [:owner :identity/principal :principal/display-name]))))
+    (doseq [value ["{}" "[]" "#_1 7" ";comment\n 7" "#inst \"2026\"" (apply str (repeat 3000 "[]"))]]
+      (spit (.toFile path) (str/replace valid ":timeout-ms 3000" (str ":timeout-ms " value)))
+      (is (nil? (installation/read! dir))))
+    (let [data (.getBytes valid "UTF-8")]
+      (aset-byte data (.indexOf valid "Example") (byte -1))
+      (Files/write path data (make-array java.nio.file.OpenOption 0))
+      (is (nil? (installation/read! dir))))
     (spit (.toFile path) valid)
     (Files/setPosixFilePermissions path (PosixFilePermissions/fromString "rw-r-----"))
     (is (nil? (installation/read! dir)))

@@ -26,7 +26,7 @@
   (:import
    (java.nio.file Files LinkOption OpenOption Path)
    (java.nio.file.attribute PosixFilePermissions)
-   (java.util Date)))
+   (java.util Arrays Date)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -42,6 +42,11 @@
       [:profile [:enum :isolation/shared-kernel :isolation/dedicated-kernel]]
       [:limit [:int {:min 1 :max 8388608}]]
       [:timeout-ms [:int {:min 1 :max 30000}]]])))
+
+(defn- ^{:stratum 0} flat-map? [text]
+  ;; Outside quoted strings allow only scalar tokens and one pair of braces.
+  ;; Consume whole runs without backtracking, even for a long escaped label.
+  (boolean (re-matches #"\s*\{(?:[\sa-zA-Z0-9_,:/-]++|\x22(?:[^\x22\\]++|\\[\x22\\])*+\x22)*+\}\s*" text)))
 
 (defn- ^{:stratum 0} private? [^Path dir path]
   (let [links (into-array LinkOption [LinkOption/NOFOLLOW_LINKS])
@@ -71,7 +76,7 @@
           text (String. data "UTF-8")]
       ;; The local v1 format is one flat map. Exclude nesting, tags, comments,
       ;; reader macros and trailing forms before invoking the EDN reader.
-      (when (and (<= (alength data) 8192) (re-matches #"\s*\{[\p{L}\p{N}\s\x22_.,:/-]*\}\s*" text))
+      (when (and (<= (alength data) 8192) (Arrays/equals ^bytes data (.getBytes text "UTF-8")) (flat-map? text))
         (let [settings (binding [*read-eval* false] (edn/read-string text))]
           (when (valid? settings) settings))))))
 
