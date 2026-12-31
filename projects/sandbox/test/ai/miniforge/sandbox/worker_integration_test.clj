@@ -71,7 +71,17 @@
     (is (= :blocked (worker/acquire! (assoc settings :tenant (random-uuid)) id)))
     (is (= :blocked (worker/acquire! (assoc settings :target (random-uuid)) id)))
     (reset! calls 0)
-    (let [result (if (= :crash-after scenario) (checks/crash! true run!) (run!))]
+    (let [prepare! admission/prepare-provision!
+          compete! (fn [ports live worker]
+                     (let [ready (prepare! ports live worker)]
+                       (is (= id (:operation-id ready)))
+                       (is (= :unauthorized (:anomaly/type (prepare! ports live nil))))
+                       (checks/legacy! config id)
+                       ready))
+          result (case scenario
+                   :replaced (with-redefs [admission/prepare-provision! compete!] (run!))
+                   :crash-after (checks/crash! true run!)
+                   (run!))]
       (case scenario
         :stopped (is (= :blocked result))
         :replaced (do

@@ -75,7 +75,7 @@
                (= :effect/provision (:effect/class tx))
                (provision/bound-decision? tx)
                (= (:proposal pin) (:effect/proposal tx))
-               (acquisition/claimable? ledger tx worker))
+               (acquisition/claimable? ledger operation-id grant-id worker))
         (let [locked! (partial under-lock! ports tx)
               admit! (fn [claim!] (locked! inspect! (fn [g until] (claim! g (constantly {:admission/expires-at until})))))
               launch! (fn [go!]

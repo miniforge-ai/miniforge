@@ -29,17 +29,11 @@
   (m/validator [:and [:fn #(and (map? %) (not (sorted? %)) (not (sorted? (:lease %))))]
                 [:map {:closed true} [:lease environment/Lease] [:target :uuid] [:correlation :uuid]]]))
 
-(defn ^{:stratum 0} claimable? [db tx worker]
-  (let [key [:sandbox/worker (:effect/id tx)]
-        row (registry/confirmed-read! db key)
-        entry (when worker (assoc worker :grant-id (:effect/grant-id tx)))
-        exact? #(= {:ledger/revision 1 :ledger/entry entry} %)]
-    (cond
-      (nil? worker) (= store/absent row)
-      (not= :proposed (:effect/state tx)) false
-      (= store/absent row) (and (= {:ledger/revision 1} (store/write-entry! db key nil entry))
-                                (exact? (registry/confirmed-read! db key)))
-      :else (exact? row))))
+(defn ^{:stratum 0} claimable? [db op grant-id worker]
+  (let [row (registry/confirmed-read! db [:sandbox/worker op])]
+    (if worker
+      (= {:ledger/revision 1 :ledger/entry (assoc worker :grant-id grant-id)} row)
+      (= store/absent row))))
 
 (defn ^{:stratum 0} unsent? [tx]
   (and (= :reconciled (:effect/state tx)) (false? (:effect/matched? tx))

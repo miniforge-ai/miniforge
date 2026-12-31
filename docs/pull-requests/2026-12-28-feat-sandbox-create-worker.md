@@ -29,7 +29,8 @@ original identifier mapping while the issuer confirms the stored intent
 and current permissions. This allows dispatch with one store permit.
 
 Under operation ownership retain the original facts, grant ID and journal
-identity in protected admission storage before claim. Only the matching
+identity in protected admission storage before publishing the proposal.
+Retries cannot switch between legacy and worker dispatch. Only the matching
 worker can use that marker. On restart supply the operation ID. Recheck the
 confirmed marker, root, proposal and grant ID under operation ownership.
 A committing effect with an intact signed two-event journal prefix could

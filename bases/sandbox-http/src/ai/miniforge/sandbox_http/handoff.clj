@@ -52,7 +52,8 @@
         {:keys [facts requested-at]} (admission/create-observation! ports context request operation-id)
         attempt (:request facts)
         revision (when (= operation-id (:operation facts)) (initial-revision! journal facts requested-at clock))
-        prepared (when (#{1 2} revision) (admission/prepare-provision! ports live))]
+        prepared (when (#{1 2} revision)
+                   (admission/prepare-provision! ports live {:facts facts :journal (:expected journal)}))]
     ;; Refusal before claim leaves the original operation admitted.
     (when (and (= operation-id (:operation-id prepared))
                (= {:ledger/revision 2} (operation/record-provision-allow! journal facts attempt (clock))))

@@ -49,6 +49,12 @@
   (let [valid (m/validator intent/Context)]
     (fn [value] (try (valid value) (catch ClassCastException _ false)))))
 
+(defn- ^{:stratum 0} worker-for? [worker id]
+  (or (nil? worker)
+      (and (intent/plain? worker) (= #{:journal :facts} (set (keys worker)))
+           (intent/plain? (:journal worker)) (= :file (:ledger/kind (:journal worker)))
+           (intent/plain? (:facts worker)) (= id (:operation (:facts worker))))))
+
 (defn- ^{:stratum 0} with-store! [{:keys [ledger expected gate]} run!]
   (if (and (satisfies? store/LedgerStore ledger) (ledger/durable? ledger)
            (satisfies? store/ConfirmEntry ledger) (= :file (:ledger/kind expected))
@@ -132,11 +138,13 @@
 
 (defn ^{:stratum 1} prepare-provision!
   "Trusted standalone issuer only. No workflow or delegated requests.
-   Supply the authenticated current policy, plan and session from the service."
-  [ports live]
-  (if (authority/valid? [ports live])
-    (with-store! ports #(issuer/prepare! (assoc ports :ledger %) live))
-    (registry/refusal :invalid-input :invalid)))
+   Supply current policy, plan and session. Bind the worker journal
+   and facts at first preparation. Retries cannot switch dispatch mode."
+  ([ports live] (prepare-provision! ports live nil))
+  ([ports live worker]
+   (if (and (authority/valid? [ports live]) (worker-for? worker (:operation-id live)))
+     (with-store! ports #(issuer/prepare! (assoc ports :ledger % :worker worker) live))
+     (registry/refusal :invalid-input :invalid))))
 
 (defn ^{:stratum 1} commit-provision!
   "Commit one prepared operation. Trusted inspect! must hold current service
@@ -151,10 +159,7 @@
   ([ports prepared worker inspect! final! start! observe!]
    (if (and (m/validate [:tuple authority/Ports authority/Prepared fn? fn? fn? fn?]
                         [ports prepared inspect! final! start! observe!])
-            (or (nil? worker)
-                (and (intent/plain? worker) (= #{:journal :facts} (set (keys worker)))
-                     (intent/plain? (:journal worker)) (= :file (:ledger/kind (:journal worker)))
-                     (intent/plain? (:facts worker)) (= (:operation-id prepared) (:operation (:facts worker))))))
+            (worker-for? worker (:operation-id prepared)))
      (with-store! ports #(dispatch/commit! (assoc ports :ledger %) (assoc prepared :worker worker) inspect! final! start! observe!))
      (registry/refusal :invalid-input :invalid))))
 
