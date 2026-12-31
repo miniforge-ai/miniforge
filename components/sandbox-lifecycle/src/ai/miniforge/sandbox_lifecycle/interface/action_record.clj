@@ -20,6 +20,7 @@
   (:require
    [ai.miniforge.runtime-signing.interface.protocol :as protocol]
    [ai.miniforge.sandbox-lifecycle.action-record :as record]
+   [ai.miniforge.sandbox-lifecycle.action-result :as result]
    [ai.miniforge.sandbox-lifecycle.inspection-schema :as schema])
   (:import (java.util.concurrent.locks ReentrantLock)))
 
@@ -109,5 +110,15 @@
   [ports journal row op]
   (when (and (uuid? op) (plain? row) (plain? (:object row)) (journal? journal) (plain? ports) (ready? ports))
     (record/confirm! ports journal row op :claimed)))
+
+(defn ^{:stratum 2} complete!
+  "Under exclusive ownership and the service lock, supply a trusted
+   independent observer. Reconfirm the immutable result, both objects
+   and permissions on every step. No access or dispatch is granted."
+  [ports journal row op step]
+  (when (and (#{:begin :observe :finish} step) (uuid? op) (plain? row) (plain? (:object row))
+             (journal? journal) (plain? ports) (ready? ports) (fn? (get-in ports [:actor :confirm!]))
+             (fn? (:observe-result! ports)))
+    (result/complete! ports journal row op step)))
 
 (comment (record! {} nil nil nil))

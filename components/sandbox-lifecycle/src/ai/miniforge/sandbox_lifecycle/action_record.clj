@@ -139,7 +139,10 @@
                   (let [after (clock)]
                     (when (and (instance? Instant after) (not (.isBefore ^Instant after before))) after)))]
     (and (instance? Instant before) (held? config)
-         (journal/matches? journal id item before (= mode :claimed)) (held? config)
+         (if (= :settle mode)
+           (journal/settling? journal id item before)
+           (journal/matches? journal id item before (= mode :claimed)))
+         (held? config)
          (= :matched (fence/check-fence action (assoc actor :clock ordered) row request))
          (held? config)
          (or (not= mode :claim) (journal/claim! journal id item before))
@@ -170,7 +173,7 @@
     (let [id (str (get-in row [:object :id]))
           checked (schema/checked-row id actor row)
           {:keys [action request] :as item} (when checked (recorded! config journal op))]
-      (when (and (#{:inspect :claim :claimed} mode) item (= (:project item) (get-in checked [:object :project]))
+      (when (and (#{:inspect :claim :claimed :settle} mode) item (= (:project item) (get-in checked [:object :project]))
                  (= (:lease item) (:lease checked))
                  (= action (schema/resolve-action id request))
                  (= op (decision actor read! item)) (held? config)
