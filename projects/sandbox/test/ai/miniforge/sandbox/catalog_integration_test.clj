@@ -79,6 +79,13 @@
     (is (= {:outcome :read :value {"definitions" []}} (run!)))
     (reset! scope :allow)
     (is (= {:outcome :read :value {"definitions" [summary]}} (run!)))
+    (let [extended (-> summary (assoc "id" "example/orders+returns")
+                       (assoc-in ["data" "profile"] "example/overdue+returns"))]
+      (reset! entries [(assoc visible :summary extended)])
+      (is (= {:outcome :read :value {"definitions" [extended]}} (run!))))
+    (doseq [id ["example/.." "a/./b" "example/." "a/../b" "example/a:b" "example/a b" "example/a\\b"]]
+      (reset! entries [(assoc-in visible [:summary "id"] id)])
+      (is (= {:outcome :unavailable} (run!))))
     (reset! entries [visible (assoc-in hidden [:summary "unexpected"] "must stay hidden")])
     (is (= {:outcome :read :value {"definitions" [summary]}} (run!)))
     (reset! scope nil)

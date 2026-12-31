@@ -33,7 +33,7 @@
 (def ^{:private true :stratum 0} valid?
   (let [ref [:and :string [:re #"\A[A-Za-z0-9_-]{1,256}\z"]]
         label [:and [:string {:max 256}] [:fn #(not (str/blank? %))] [:re #"\A[^\p{C}\p{Zl}\p{Zp}]+\z"]]
-        id [:and label [:re #"\A[A-Za-z0-9_-][A-Za-z0-9_.-]*/[A-Za-z0-9_-][A-Za-z0-9_.-]*\z"]]
+        id [:and label [:re #"\A[^\s:/.\\][^\s:/\\]*/[^\s:/.\\][^\s:/\\]*\z"]]
         data [:or [:map {:closed true} ["kind" [:enum "empty" "static"]]]
               [:map {:closed true} ["kind" [:= "synthetic"]] ["profile" id]
                ["seed" [:int {:min -9007199254740991 :max 9007199254740991}]]]]
@@ -50,10 +50,10 @@
   "Check the complete local page before returning any summary."
   [value]
   (try+
-    (when (and (map? value) (vector? (get value "definitions"))
-               (<= (count (get value "definitions")) page-size) (valid? value))
-      (let [items (get value "definitions")]
-        (when (= (count items) (count (into #{} (map identity-of) items))) value)))
+    (let [items (get value "definitions")]
+      (when (and (map? value) (vector? items) (<= (count items) page-size) (valid? value)
+                 (= (count items) (count (into #{} (map identity-of) items))))
+        value))
     (catch Exception _ nil)))
 
 ;------------------------------------------------------------------------------ Layer 2
