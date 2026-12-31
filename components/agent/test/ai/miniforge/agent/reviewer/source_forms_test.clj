@@ -71,9 +71,10 @@
     (is (= [[1 23]] (places "(let [{v :ns/run} m] (run v))" "run")))
     (is (= [[1 23]] (places "(for [x xs :let [run (run x)]] (run x))" "run")))
     (is (= [[1 15]] (places "(defn f ([x] (run x)) ([x run] (run x)))" "run"))))
-  (testing "a primitive let, a reader conditional and a map pattern's symbol key bind too, but a quoted lookup key binds nothing"
+  (testing "a primitive let, a reader conditional, a map pattern's symbol key and a namespaced map pattern bind too, but a quoted lookup key binds nothing"
     (is (empty? (places "(let* [run f] (run 1)) (loop* [run 1] (run 1)) (defn f [#?(:clj run :cljs x)] (run 1))" "run")))
     (is (empty? (places "(let [{run :k} m] (run 1))" "run")))
+    (is (empty? (places "(let [#:api{:keys [run]} m] (run 1)) (let [#:api{:as run} m] (run 1))" "run")))
     (is (= [[1 20]] (places "(let [{x 'run} m] (run x))" "run"))))
   (testing "a qualified name stays a use in a local's scope and in a definition of its bare name"
     (is (= [[1 16] [1 41]] (places "(defn f [run] (a/run 1)) (defn run [x] (a/run x))" "run")))

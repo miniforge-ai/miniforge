@@ -29,9 +29,11 @@
 
 (defn ^{:stratum 0} keyword-symbol?
   "True when FORM is a keyword as `source-forms` reads one: a symbol whose
-   text starts with `:`."
+   text starts with `:`, or whose name does. The reader gives a namespaced
+   map's bare keyword key, `:keys` in `#:a{:keys [x]}`, as `a/:keys`."
   [form]
-  (str/starts-with? (str form) ":"))
+  (or (str/starts-with? (str form) ":")
+      (and (symbol? form) (str/starts-with? (name form) ":"))))
 
 (defn- ^{:stratum 0} key-name [form]
   (last (str/split (str form) #"[:/]")))

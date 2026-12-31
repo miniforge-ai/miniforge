@@ -55,7 +55,7 @@ that predates the change shows nothing new.
 | `components/agent/src/ai/miniforge/agent/reviewer/criteria_evidence.clj` | New. `findings` returns one finding for each criterion no citation shows met |
 | `components/agent/src/ai/miniforge/agent/reviewer/source_forms.clj` | New. Reads Clojure source as forms: the live `deftest` names, and where live code uses a symbol or keyword |
 | `components/agent/src/ai/miniforge/agent/reviewer/source_scope.clj` | New. How a form that binds locals reads: which parts are bindings and which are code, and where a local hides a cited name |
-| `components/agent/src/ai/miniforge/agent/reviewer/source_bindings.clj` | New. Whether a binding form binds a name: a symbol in it, a map pattern's `:keys`, `:syms`, `:strs` and `:as` names, in either branch of a reader conditional |
+| `components/agent/src/ai/miniforge/agent/reviewer/source_bindings.clj` | New. Whether a binding form binds a name: a symbol in it, a map pattern's `:keys`, `:syms`, `:strs` and `:as` names, a namespaced map's too, in either branch of a reader conditional |
 | `components/agent/src/ai/miniforge/agent/reviewer/source_text.clj` | New. The stretches of a file a quote matches, and whether a reader's position falls inside one |
 | `components/agent/deps.edn` | Adds `borkdude/edamame` 1.6.42, the version the gate component already uses |
 | `components/agent/src/ai/miniforge/agent/scope_paths.clj` | Gains `test-path?`, moved from the curator, so the reviewer and the curator share one definition of a test path. It now also counts a path under a `tests/` directory as test code, so the curator's check for added tests counts such a file too |
@@ -84,7 +84,8 @@ a use. An `if-let` local hides the name's unqualified uses in the else
 branch too. A use inside a destructuring default reads as data. A binding
 in one branch of a reader conditional hides the name in both. A call other
 than `defmethod` whose head starts with `def` and whose second element is
-the cited name reads as its definition.
+the cited name reads as its definition. A keyword written as a namespaced
+map's key, `:k` in `#:a{:k 1}`, has no place, so it is not a use of `:a/k`.
 
 It also does not catch new code whose only caller is itself called only by
 tests. Nor does it catch tests that stub a call so that the property under
