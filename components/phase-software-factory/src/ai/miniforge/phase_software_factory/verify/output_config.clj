@@ -107,6 +107,26 @@
    five shows the pattern without flooding the implementer prompt."
   5)
 
+(def ^{:stratum 0} workspace-error-pattern
+  "A workspace error `poly test` prints, its colors removed, when it refuses
+   to run any test: `  Error 107: Missing components in the core project for
+   these interfaces: parser`. Group 1 is the error from its number on. Poly
+   numbers its errors from 101 and its warnings, which stop no test, from 201."
+  #"^\s*(Error 1\d\d: \S.*)$")
+
+(def ^{:stratum 0} max-workspace-errors
+  "Workspace errors named when a run fails outside any test. Poly reports a
+   missing brick once for each project that lacks it; five shows which brick
+   and where without flooding the implementer prompt."
+  5)
+
+(def ^{:stratum 0} uncounted-error-listings
+  "The error lists a run that failed outside any test names in its summary,
+   each under its message heading. Workspace errors come first: while they
+   stand, poly runs no test, so they are the cause."
+  [[:workspace-errors :verify/workspace-errors]
+   [:compile-errors :verify/compile-errors]])
+
 (def ^{:stratum 0} clojure-summary-pattern
   "The whole summary of a clojure.test namespace, or of several printed at once."
   #"(?m)^(?:Ran \d+ tests? containing \d+ assertions?\.\s+){1,51}(?:\d+ failures?, \d+ errors?\.\s+){0,50}\d+ failures?, \d+ errors?\.[ \t]*$")

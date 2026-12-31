@@ -226,7 +226,24 @@
   (str "Syntax error compiling at (demo/broken_test.clj:196:14). "
        "java.lang.RuntimeException: Unable to resolve symbol: thrown? in this context"))
 
+(defn- ^{:stratum 0} poly-missing-component-error [project interface]
+  (str "\u001b[31m  Error 107: \u001b[0mMissing components in the \u001b[35m" project
+       "\u001b[0m project for these interfaces: \u001b[33m" interface "\u001b[0m\n"))
+
+(def ^{:stratum 0} ^:private poly-unnecessary-component-warning
+  "A warning `poly test` prints in color. Warnings stop no test."
+  "\u001b[33m  Warning 207: \u001b[0mUnnecessary components were found in the core project\n")
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} poly-workspace-errors
+  "What `poly test` prints when it refuses to run any test because the `core`
+   and `tui` projects lack the component for `interface`: an error for each,
+   with a warning between."
+  [interface]
+  (str (poly-missing-component-error "core" interface)
+       poly-unnecessary-component-warning
+       (poly-missing-component-error "tui" interface)))
 
 (def ^{:stratum 1} ^:private uncompiled-namespace-run
   "A poly run with one clean namespace and one that did not compile. Poly
@@ -593,6 +610,19 @@
                 (messages/t :verify/compile-errors) "\n"
                 poly-compile-error-cause)
            (:summary (entered-result (verify/parse-test-output uncompiled-namespace-run 1)))))))
+
+(deftest ^{:stratum 2} verify-names-the-workspace-errors-of-an-uncounted-run-test
+  (testing "given poly's workspace errors before a clean run of other tests → the summary names each error, without colors, and no warning"
+    (is (= (str (messages/t :verify/exited-without-failure {:exit-code 1}) "\n"
+                (messages/t :verify/workspace-errors) "\n"
+                "Error 107: Missing components in the core project for these interfaces: parser\n"
+                "Error 107: Missing components in the tui project for these interfaces: parser")
+           (:summary (entered-result (verify/parse-test-output (str (poly-workspace-errors "parser") clean-counts) 1))))))
+  (testing "given a workspace error that names a rate-limit interface → the run redirects to implement"
+    (let [entered (entered-result (verify/parse-test-output (str (poly-workspace-errors "rate-limit") clean-counts) 1))
+          left    (verify/leave-verify (make-leave-ctx entered :implement))]
+      (is (str/includes? (get-in entered [:error :message]) "interfaces: rate-limit"))
+      (is (= :repair-requested (get-in left [:phase :verdict]))))))
 
 (deftest ^{:stratum 2} verify-lists-each-compile-error-with-its-whole-cause-test
   (let [exited (str (messages/t :verify/exited-without-failure {:exit-code 1}) "\n"
