@@ -29,14 +29,14 @@
                        :workflow/id id :workflow/identity-digest (:identity/digest signed))
        :envelope signed :snapshots snapshots})))
 
-(defn- ^{:stratum 0} matched? [snapshots payload]
+(defn ^{:stratum 0} matched? [snapshots payload]
   (every? (fn [key]
             (let [value (key payload)]
               (and (map? value)
                    (Arrays/equals ^bytes (key snapshots) ^bytes (signing/canonical-bytes value)))))
           [:workflow/spec :workflow/intent]))
 
-(defn- ^{:stratum 0} start-draft [controller id inputs clock]
+(defn ^{:stratum 0} start-draft [controller id inputs clock]
   (let [payload (select-keys inputs [:workflow/spec :workflow/intent])
         event (assoc payload :event/id (random-uuid) :event/type :workflow/started
                      :event/version "1.0.0" :event/timestamp (Date/from (clock))
@@ -65,8 +65,8 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} prepare! [{:keys [controller retain-start! prepare-launch! authorize-start?] :as host}
-                               signed payload owner]
+(defn ^{:stratum 1} prepare! [{:keys [controller retain-start! prepare-launch! authorize-start?] :as host}
+                              signed payload owner]
   (let [{:keys [snapshots subject]} (admission controller signed (:workflow/id owner))
         claims (:identity/claims signed)]
     (if (and subject (= (:identity/digest signed) (:workflow/identity-digest owner))
