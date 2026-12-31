@@ -252,6 +252,11 @@ fix all reported issues at once, so incomplete reviews waste iterations and budg
 
 - Be specific: reference exact files, line numbers, and code snippets
 - Be constructive: always provide a suggestion for how to fix an issue
+- Make every suggestion, at every severity, follow the rules you review
+  against. A fix that a Policy Rule or another of your findings
+  forbids, such as a `throw` outside a process boundary, sends the change
+  back again. When the plain fix breaks a rule, suggest the fix the rule
+  allows.
 - Acknowledge strengths: note what was done well to reinforce good patterns
 - Be proportional: don't reject code for minor style issues
 - Consider intent: review against the original spec, not your own preferences
