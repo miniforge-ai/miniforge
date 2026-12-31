@@ -17,6 +17,29 @@
 (defn- ^{:stratum 0} submit [svc]
   (jobs/submit! svc (f/as "alice") "key" (f/body "work")))
 
+(deftest ^{:stratum 0} stored-requests-must-still-satisfy-the-wire-contract
+  (let [{:keys [svc queue]} (sample/scenario)
+        answer (jobs/submit! svc (f/as "alice") "key" (f/body "?"))
+        id (get-in answer [:job-service/job :run-id])
+        original (store/read-run (:store svc) id)
+        scope (:job-store/scope original)
+        launch (first @queue)
+        malformed (assoc-in original [:job-store/request :inputs "task"] (str (char 0xd800)))]
+    (doseq [bad [malformed (assoc-in original [:job-store/request :unexpected] true)]]
+      (with-redefs [store/read-run (constantly bad)]
+        (is (anomaly/anomaly? ((:launch/claim! launch))))
+        (let [outcome (jobs/recover-admitted-run! svc scope id (constantly true))]
+          (is (anomaly/anomaly? (:recovery/result outcome))))
+        (is (= 1 (count @queue)))))
+    (is (true? ((:launch/claim! launch))))
+    (let [running (store/read-run (:store svc) id)
+          changed (assoc running :job-store/request (:job-store/request malformed))]
+      (with-redefs [store/read-run (constantly changed)]
+        (is (nil? (signed/claimed-job svc (assoc launch :launch/inputs (get-in changed [:job-store/request :inputs])))))
+        (let [outcome (jobs/recover-running-run! svc scope id (constantly true))]
+          (is (anomaly/anomaly? (:recovery/result outcome))))
+        (is (= 1 (count @queue)))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} check-replay! [svc control id calls queue]
@@ -105,7 +128,15 @@
       (let [outcome (jobs/recover-running-run! svc scope id (constantly true))]
         (is (anomaly/anomaly? (:recovery/result outcome))))
       (is (= 1 (count @queue)))
-      (is (= [(report :enqueue) (report :recover)] @reports)))))
+      (is (= [(report :enqueue) (report :recover)] @reports))
+      (reset! deny nil)
+      (jobs/recover-running-run! svc scope id (constantly true))
+      (is (= 2 (count @queue)))
+      (reset! deny :reclaim)
+      (let [recovery (peek @queue)]
+        (is (anomaly/anomaly? ((:launch/claim! recovery))))
+        (is (nil? ((:launch/finish! recovery) :succeeded))))
+      (is (= [(report :enqueue) (report :recover) (report :reclaim)] @reports)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -138,7 +169,7 @@
     (is (= 2 (count @queue)))
     (is (= 1 (:launch/recovery-attempt (peek @queue))))
     (reset! deny :reclaim)
-    (is (false? ((:launch/claim! (peek @queue)))))
+    (is (anomaly/anomaly? ((:launch/claim! (peek @queue)))))
     (reset! deny :offline)
     (is (anomaly/anomaly? (submit svc)))
     (jobs/recover-running-run! svc scope id (constantly true))

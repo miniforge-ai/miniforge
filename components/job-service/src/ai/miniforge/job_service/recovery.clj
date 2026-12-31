@@ -55,8 +55,8 @@
                         (let [run (:job-store/run stored)]
                           (and (= scope (:job-store/scope stored)) (= run-id (:run/id run))
                                (= attempt (:run/attempt run)) (running? run)
-                               (nil? (signed/refusal-for svc :reclaim nil run request))
-                               (true? (injected/called :recovery-authorizer authorize! (authority-context stored)))))))))
+                               (or (signed/refusal-for svc :reclaim nil run request)
+                                   (true? (injected/called :recovery-authorizer authorize! (authority-context stored))))))))))
 
 (defn- ^{:stratum 1} recover-one!
   [svc matches-scope? authorize! id]

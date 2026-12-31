@@ -62,7 +62,7 @@
         launch (cond-> {:launch/run-id id :launch/workflow workflow
                         :launch/inputs inputs :launch/recovery-attempt attempt
                         :launch/claim! (fn []
-                                         (let [answer (claim!)]
+                                         (let [answer (report-failure! svc id :reclaim (claim!))]
                                            (when (true? answer) (reset! claimed? true))
                                            answer))
                         :launch/finish! (fn [target]
