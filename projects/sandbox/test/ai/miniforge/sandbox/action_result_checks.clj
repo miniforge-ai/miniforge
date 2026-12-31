@@ -60,12 +60,25 @@
                      :digest (:digest item) :evidence (random-uuid) :verifier (random-uuid) :status :passed}
         ports (assoc config :observe-result! (constantly observation))
         receipt (assoc (select-keys observation [:operation :attempt :source :target :digest :evidence :verifier :status])
-                       :action (:action item) :request (:task-id item) :pins (:pins settings))
+                       :action (:action item) :request (:task-id item) :pins (:pins settings)
+                       :mapping-revision (:mapping-revision item) :revision (:revision item))
         trusted (assoc settings :action-receipt! (fn [pins id] (when (and (= (:pins settings) pins) (= op id)) receipt)))]
     (is (= op (:operation-id item)))
     (is (= [3 4 5] (mapv #(action/complete! ports journal row op %) [:begin :observe :finish])))
-    (is (= :uncertain (:outcome (call! [:status op]))))
-    (doseq [wrong [(assoc receipt :operation (random-uuid)) (assoc-in receipt [:pins :target] "other")
+    (let [send! (:send! settings)
+          unavailable! (fn [req] (if (.contains ^String (:target req) "/events") {:status 404 :body (byte-array 0)} (send! req)))
+          pending (call! [:status op])]
+      (is (= :uncertain (:outcome pending)))
+      (is (= 5 (:position pending)))
+      (is (string? (:cursor pending)))
+      (is (= pending (client/invoke! (assoc settings :send! unavailable!) [:status op]))))
+    (let [interrupt! (fn [_ _] (.interrupt (Thread/currentThread)) receipt)
+          result (client/invoke! (assoc settings :action-receipt! interrupt!) [:status op])
+          interrupted? (Thread/interrupted)]
+      (is interrupted?)
+      (is (= :interrupted (:outcome result))))
+    (doseq [wrong [(update receipt :revision inc) (update receipt :mapping-revision inc)
+                   (assoc receipt :operation (random-uuid)) (assoc-in receipt [:pins :target] "other")
                    (assoc receipt :source (str (random-uuid))) (assoc receipt :status :failed)
                    (assoc receipt :attempt (random-uuid)) (assoc receipt :evidence (random-uuid))]]
       (let [changed (assoc settings :action-receipt! (constantly wrong))]
@@ -74,7 +87,8 @@
       (is (= :verified (:outcome result)))
       (is (= (:target observation) (get-in result [:value "environmentId"]))))
     (when copy? (substitute! trusted op :source (str (random-uuid))))
-    (doseq [[path value] [[["events" 0 "payload" "intentDigest"] (apply str (repeat 64 "a"))]
+    (doseq [[path value] [[["events" 0 "payload" "policyRevision"] "policy-937-relations-459"]
+                          [["events" 0 "payload" "intentDigest"] (apply str (repeat 64 "a"))]
                           [["events" 0 "payload" "requestRef"] (str (random-uuid))]
                           [["events" 3 "payload" "verifierRef"] (str (random-uuid))]
                           [["events" 3 "payload" "evidenceRef"] (str (random-uuid))]

@@ -16,7 +16,7 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.sandbox-client.completion
-  "Check an initial ready create against its authorized history before displaying success."
+  "Choose the replay from trusted admission before displaying a ready result."
   (:require
    [ai.miniforge.sandbox-lifecycle.interface.discovery :as discovery]
    [ai.miniforge.sandbox-lifecycle.interface.page :as page]
@@ -55,6 +55,20 @@
       {:after through :seen (conj seen nextCursor) :ids distinct-ids
        :frames (conj frames {:cursor cursor :body data}) :cursor nextCursor})))
 
+(defn- ^{:stratum 0} admitted! [{:keys [pins action-receipt!]} id view]
+  (let [receipt (when (fn? action-receipt!) (action-receipt! pins id))]
+    (when (.isInterrupted (Thread/currentThread)) (throw (InterruptedException.)))
+    (when (and (map? receipt) (not (record? receipt)) (not (sorted? receipt))
+               (= pins (:pins receipt)) (= id (:operation receipt))
+               (get view "environmentId")
+               (= (case (:action receipt)
+                    :sandbox/create ["create" verification/create-length]
+                    :sandbox/reset ["reset" verification/action-length]
+                    :sandbox/clone ["clone" verification/action-length]
+                    nil)
+                  [(get view "action") (get view "position")]))
+      receipt)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} collect! [{:keys [pins limit] :as settings} fetch! id length]
@@ -69,18 +83,17 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} verify! [{:keys [limit pins] :as settings} fetch! id view snapshot]
-  (let [create? (= "create" (get view "action"))
-        length (if create? verification/create-length verification/action-length)
-        history (collect! settings fetch! id length)
-        tenant (parse-uuid (:tenant pins))
-        lookup (:action-receipt! settings)
-        receipt (when (and (not create?) (vector? history) (fn? lookup)) (lookup pins id))]
-    (cond
-      (map? history) history
-      (if create?
-        (verification/confirmed? tenant id limit snapshot history)
-        (and (= pins (:pins receipt))
-             (verification/confirmed-action? tenant id limit snapshot history receipt)))
-      {:outcome :verified :value view}
-      :else {:outcome :uncertain :operation-id id})))
+(defn ^{:stratum 2} verify! [{:keys [limit pins] :as settings} fetch! id view snapshot recovery]
+  (if-let [receipt (admitted! settings id view)]
+    (let [create? (= :sandbox/create (:action receipt))
+          length (if create? verification/create-length verification/action-length)
+          history (collect! settings fetch! id length)
+          tenant (parse-uuid (:tenant pins))]
+      (cond
+        (map? history) history
+        (if create?
+          (verification/confirmed? tenant id limit snapshot history)
+          (verification/confirmed-action? tenant id limit snapshot history receipt))
+        {:outcome :verified :value view}
+        :else {:outcome :uncertain :operation-id id}))
+    (assoc recovery :outcome :uncertain)))

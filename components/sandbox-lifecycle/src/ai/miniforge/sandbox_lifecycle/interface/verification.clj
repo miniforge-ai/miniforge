@@ -61,7 +61,8 @@
    authenticated responses and a separately trusted receipt for this
    tenant and operation. Never construct the receipt from replay data.
    Supply the request and proof UUIDs, original attempt, intent digest,
-   action, source, target and final verdict. Confer no access."
+   action, :mapping-revision, relation :revision, source, target and
+   final verdict. Confer no access."
   [tenant operation limit snapshot-data page-data receipt]
   (let [snapshot (polling/decode limit snapshot-data)]
     (boolean

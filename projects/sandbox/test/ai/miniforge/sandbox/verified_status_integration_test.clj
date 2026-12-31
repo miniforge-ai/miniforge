@@ -127,12 +127,23 @@
    (fn [settings ports]
      (let [id (random-uuid)
            {:keys [snapshot pages all]} (history! ports settings id)
+           original settings
+           admit! (fn [pins operation]
+                    (when (= id operation) {:pins pins :operation operation :action :sandbox/create}))
+           settings (assoc settings :action-receipt! admit!)
            run! (partial status! (assoc settings :limit small-limit) id snapshot)
            page #(hash-map :status 200 :projection %)
            first-page (pages nil)
            next-page (pages (:nextCursor first-page))
            reused (assoc-in next-page [:events 0 "eventId"] (get-in first-page [:events 0 "eventId"]))
            expected {"outcome" "verified" "result" (json/parse-string (json/generate-string snapshot))}]
+       (doseq [lookup [nil (constantly nil)
+                       (fn [pins op] (assoc (admit! pins op) :operation (random-uuid)))
+                       (fn [pins op] (assoc (admit! pins op) :action :sandbox/clone))
+                       (fn [pins op] (assoc (admit! pins op) :action :sandbox/reset))]]
+         (let [opts (assoc original :limit small-limit :action-receipt! lookup)
+               [exit failure n] (status! opts id snapshot (comp page pages))]
+           (is (= [1 "uncertain" 2] [exit (get-in failure ["error" "code"]) n]))))
        (is (= [0 expected 16 false] (run! (comp page pages))))
        (is (= [0 expected 4 false] (status! (assoc settings :limit 8192) id snapshot (constantly (page all)))))
        (doseq [[reply code] [[{:status 401} "unauthenticated"] [{:status 404} "missing"]
@@ -161,7 +172,8 @@
            {:keys [snapshot pages]} (history! ports settings id)
            first-reply {:status 200 :projection (pages nil)}
            offer? (atom true)
-           opts (assoc settings :limit small-limit :offer-events? #(deref offer?))
+           opts (assoc settings :limit small-limit :offer-events? #(deref offer?)
+                       :action-receipt! (fn [pins op] (when (= op id) {:pins pins :operation id :action :sandbox/create})))
            withdraw! (fn [_] (reset! offer? false) first-reply)
            [exit failure calls] (status! opts id snapshot withdraw!)]
        (is (= [1 "uncertain" 5] [exit (get-in failure ["error" "code"]) calls]))

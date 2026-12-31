@@ -19,12 +19,14 @@ target to confirm which operation succeeded.
 
 ## Changes in Detail
 
+Select the action from the trusted admission before replay.
 Use the negotiated event limit and the expected history length for each
 action. Confirm the state changes in order. Require the same attempt
 and a successful observation for the installed orders check. For a
 clone, distinguish the source from the assigned environment. For a
 reset, require the original target throughout. Compare the source,
-target, request, digest, attempt, evidence and verifier against a
+target, request, digest, policy and relation revisions, attempt,
+evidence and verifier against a
 separately authenticated receipt for this operation and service.
 
 ## Testing Plan
@@ -33,16 +35,21 @@ Resume both operations through the enrolled client. Replace the result,
 check identifier, action, source, target, decision, attempt and final
 cursor in turn. Substitute the same incorrect source on every clone
 event. Replace the evidence and verifier with well-formed UUIDs. Check that every substitution prevents verification.
+Report a create in place of a reset or clone. Interrupt receipt lookup
+and change a well-formed revision. Check recovery without a lookup.
 Repeat the verified create cases and the read-only inventory checks.
 
 ## Deployment Plan
 
 Use the existing read routes and keep live access checks independent.
 Supply the protected receipt lookup through `:action-receipt!`, keyed
-by the service pins and operation UUID. It must combine the trusted
-admission and the independently authenticated final observation.
+by the service pins and operation UUID. All three actions require
+independent confirmation of the original action. Reset and clone
+also require the independently authenticated final observation.
 Never derive this record from the replay being checked. Without it
-the client reports uncertainty.
+the client reports uncertainty and preserves cursor and position.
+This includes create on installations without a lookup. Install the
+trusted lookup before relying on verified results from the CLI.
 An incomplete history requires resynchronization or reconciliation.
 Never resubmit a mutation while verifying a result. To roll back,
 restore the previous client and retain all operation records.
