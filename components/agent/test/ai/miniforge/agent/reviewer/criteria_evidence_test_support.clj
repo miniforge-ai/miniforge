@@ -16,8 +16,8 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.agent.reviewer.criteria-evidence-test-support
-  "A change to check criteria evidence against: a source file, its test and
-   a doc, with the names the change defines anew.")
+  "A change to check criteria evidence against: a source file, its test, a
+   doc, a script and a Clojure file that does not read.")
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -29,15 +29,23 @@
 
 (def ^{:stratum 0} doc-path "docs/x.md")
 
+(def ^{:stratum 0} script-path "scripts/check.py")
+
+(def ^{:stratum 0} broken-path "components/x/src/ai/x/broken.clj")
+
 (def ^{:stratum 0} new-fn "run-checks")
+
+(def ^{:stratum 0} live-call "(run-checks ctx :strict)")
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} changed
-  {source-path (str "(ns ai.x.core)\n\n"
+  {source-path (str "(ns ai.x.core\n  (:require [ai.x.check :as check]))\n\n"
+                    ";; (run-checks ctx :loose)\n"
                     "(defn- ^{:stratum 0} run-checks [ctx]\n  (check/all ctx))\n\n"
-                    "(defn run! [ctx]\n  (run-checks\n    ctx\n    :strict))\n")
-   test-path   "(ns ai.x.core-test)\n\n(deftest run-checks-test\n  (is (core/run! {})))\n"
-   doc-path    "# X\n"})
-
-(def ^{:stratum 1} new-names #{new-fn "run!"})
+                    "(defn run! [ctx]\n  (run-checks\n    ctx\n    :strict))\n\n"
+                    "(comment (run-checks {} :strict))\n")
+   test-path   "(ns ai.x.core-test)\n\n(deftest run-checks-test\n  (is (core/run! {})))\n;; (deftest ghost-test)\n"
+   doc-path    "# X\n"
+   script-path "def run_checks(ctx):\n    return check_all(ctx)\n"
+   broken-path "(defn f ["})

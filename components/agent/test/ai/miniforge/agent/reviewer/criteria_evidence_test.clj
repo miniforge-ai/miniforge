@@ -25,75 +25,68 @@
 
 (defn- ^{:stratum 0} problem [entry]
   (let [entries [(assoc entry :criterion 1)]]
-    (:problem (first (evidence/findings 1 entries change/changed change/new-names)))))
+    (:problem (first (evidence/findings 1 entries change/changed)))))
 
 (defn- ^{:stratum 0} caller [line cited & {:as more}]
   (merge {:met? true :file change/source-path :quote line :name cited} more))
 
-(deftest ^{:stratum 0} defined-names-test
-  (testing "a created file's definitions are new, past their metadata"
-    (is (= #{"f" "g"}
-           (evidence/defined-names
-             [{:path change/source-path :action :create
-               :content "(defn- ^{:stratum 0} f [])\n(def ^:private g 1)\n(defmethod h :x [_])"}]
-             nil))))
-  (testing "a definition an added line binds is new; one the change only edits is not"
-    (is (= #{"added"}
-           (evidence/defined-names
-             [{:path change/source-path :action :modify :content ""}]
-             "--- a/x\n+++ b/x\n-(defn edited [a]\n+(defn edited [a b]\n+(defn added [])\n"))))
-  (testing "a definition moved into a created file is not new"
-    (is (empty? (evidence/defined-names
-                  [{:path change/source-path :action :create :content "(defn moved [])"}]
-                  "--- a/x\n+++ b/x\n-(defn moved [])\n")))))
-
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} criterion-without-evidence-test
-  (let [entries [(assoc (caller "(run-checks" change/new-fn) :criterion 1)]]
+  (let [entries [(assoc (caller change/live-call change/new-fn) :criterion 1)]]
     (is (= [{:criterion 2 :problem :criterion/no-evidence}]
-           (evidence/findings 2 entries change/changed change/new-names)))))
+           (evidence/findings 2 entries change/changed)))))
 
 (deftest ^{:stratum 1} behavior-evidence-test
-  (testing "a changed source line that calls the code meets the criterion"
-    (is (nil? (problem (caller "(run-checks ctx :strict)" change/new-fn)))))
+  (testing "live code that calls the name meets the criterion, though a comment also matches the quote"
+    (is (nil? (problem (caller change/live-call change/new-fn)))))
   (testing "an alias before the name, and an elided or unclosed quote, still match"
     (is (nil? (problem (caller "(check/all ...)" "check/all"))))
+    (is (nil? (problem (caller "(check/all ctx" "all"))))
     (is (nil? (problem (caller "(run-checks … :strict" change/new-fn)))))
   (testing "each way a citation fails names its problem"
-    (is (= :criterion/unmet (problem (caller "(run-checks ctx" change/new-fn :met? false))))
+    (is (= :criterion/unmet (problem (caller change/live-call change/new-fn :met? false))))
     (is (= :evidence/test-caller (problem (caller "(core/run! {})" "run!" :file change/test-path))))
     (is (= :evidence/quote-not-in-file (problem (caller "(run-checks other)" change/new-fn))))
-    (is (= :evidence/name-not-in-quote (problem (caller "(run-checks ctx" "run"))))
-    (is (= :evidence/definition-quoted (problem (caller "(defn- ^{:stratum 0} run-checks [ctx]" change/new-fn))))
-    (is (= :evidence/incomplete (problem (dissoc (caller "(run-checks" change/new-fn) :quote))))
-    (is (= :evidence/unknown-kind (problem (caller "(run-checks" change/new-fn :kind :test))))))
+    (is (= :evidence/incomplete (problem (dissoc (caller change/live-call change/new-fn) :quote))))
+    (is (= :evidence/unknown-kind (problem (caller change/live-call change/new-fn :kind :test))))
+    (is (= :evidence/unreadable (problem (caller "(defn f" "f" :file change/broken-path))))))
 
-(deftest ^{:stratum 1} unchanged-caller-test
-  (testing "a file the change left alone is not read"
-    (is (nil? (problem (caller "(old-fn x)" "old-fn" :file change/unchanged-path)))))
-  (testing "but nothing unchanged can call code the change defines"
-    (is (= :evidence/unchanged-caller
-           (problem (caller "(run-checks x)" change/new-fn :file change/unchanged-path))))))
+(deftest ^{:stratum 1} quote-must-match-live-code-test
+  (testing "a quote that matches only a comment, a definition or a rich comment block shows no use"
+    (is (= :evidence/no-live-use (problem (caller "(run-checks ctx :loose)" change/new-fn))))
+    (is (= :evidence/no-live-use (problem (caller "(defn- ^{:stratum 0} run-checks [ctx]" change/new-fn))))
+    (is (= :evidence/no-live-use (problem (caller "run-checks [ctx]" change/new-fn))))
+    (is (= :evidence/no-live-use (problem (caller "(run-checks {} :strict" change/new-fn)))))
+  (testing "the name must be a symbol the quote holds, of the alias given, outside the ns form"
+    (is (= :evidence/no-live-use (problem (caller change/live-call "run"))))
+    (is (= :evidence/no-live-use (problem (caller "(check/all ctx" "other/all"))))
+    (is (= :evidence/no-live-use (problem (caller "[ai.x.check :as check]" "check"))))))
+
+(deftest ^{:stratum 1} unchanged-file-test
+  (testing "no kind of evidence may cite a file the change left alone"
+    (is (= :evidence/file-not-in-change (problem (caller "(old-fn x)" "old-fn" :file change/unchanged-path))))
+    (is (= :evidence/file-not-in-change (problem {:met? true :kind :file :file change/unchanged-path})))))
 
 (deftest ^{:stratum 1} code-and-file-evidence-test
-  (testing "a deftest in a changed test file shows a :code criterion met"
+  (testing "a live deftest in a changed test file shows a :code criterion met"
     (is (nil? (problem {:met? true :kind :code :file change/test-path :name "run-checks-test"}))))
-  (testing "a :code citation names a test that is there, in a test file"
-    (is (= :evidence/test-not-in-file
-           (problem {:met? true :kind :code :file change/test-path :name "other-test"})))
-    (is (= :evidence/not-a-test
-           (problem {:met? true :kind :code :file change/source-path :name "run-checks-test"}))))
+  (testing "a :code citation names a live test, in a test file"
+    (is (= :evidence/test-not-in-file (problem {:met? true :kind :code :file change/test-path :name "ghost-test"})))
+    (is (= :evidence/not-a-test (problem {:met? true :kind :code :file change/source-path :name "run-checks-test"}))))
   (testing "a :file citation names a file the change touched"
-    (is (nil? (problem {:met? true :kind :file :file change/doc-path})))
-    (is (= :evidence/file-not-in-change
-           (problem {:met? true :kind :file :file change/unchanged-path})))))
+    (is (nil? (problem {:met? true :kind :file :file change/doc-path})))))
+
+(deftest ^{:stratum 1} text-file-evidence-test
+  (testing "a file that is not Clojure is matched as text, the name a whole word of the quote"
+    (is (nil? (problem (caller "check_all(ctx)" "check_all" :file change/script-path))))
+    (is (= :evidence/no-live-use (problem (caller "check_all(ctx)" "check" :file change/script-path))))))
 
 (deftest ^{:stratum 1} any-entry-meets-its-criterion-test
   (let [missed (assoc (caller "(run-checks nope" change/new-fn) :criterion 1)
-        shown  (assoc (caller "(run-checks ctx" change/new-fn) :criterion 1)]
+        shown  (assoc (caller change/live-call change/new-fn) :criterion 1)]
     (testing "a criterion cited twice, as split sessions cite it, is met by either entry"
-      (is (empty? (evidence/findings 1 [missed shown] change/changed change/new-names))))
+      (is (empty? (evidence/findings 1 [missed shown] change/changed))))
     (testing "when none shows it, the first entry and its problem are reported"
       (is (= [{:criterion 1 :problem :evidence/quote-not-in-file :entry missed}]
-             (evidence/findings 1 [missed] change/changed change/new-names))))))
+             (evidence/findings 1 [missed] change/changed))))))
