@@ -9,7 +9,7 @@
 # Build: podman build -t docker.io/miniforge/task-runner:latest -f Dockerfile.task-runner .
 #   (or docker build; the name is the :minimal entry of runtime/images.edn)
 #
-# The base is pinned by digest (the multi-arch index of alpine:3.19). The
+# The base is pinned by digest (the multi-arch index for the Alpine tag below). The
 # packages come from Alpine's signed APK repositories.
 
 FROM docker.io/library/alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
