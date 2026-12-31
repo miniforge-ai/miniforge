@@ -48,6 +48,9 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-catalog-rejects-partial-matches
+  (doseq [separator ["\r" "\n" "\u0085" "\u2028" "\u2029"]]
+    (let [invalid (assoc texts "101.rule" (str "One" separator "instruction."))]
+      (is (= :invalid-catalog (:refusal (sut/read-catalog manifest invalid))))))
   (doseq [invalid [{"101.rule" "two\nlines"} {"prefix-101.rule" "one"} {"101.rule" " "}]]
     (is (= :invalid-catalog (:refusal (sut/read-catalog (manifest-for source invalid) invalid)))))
   (let [path [:sample/lang :pins "101.rule"]
@@ -84,7 +87,7 @@
 (deftest ^{:stratum 2} test-selection
   (doseq [paths [nil [] :invalid ["src"] ["src/**"] ["src/x.clj"] ["vendor/x.clj" "src/y.clj"]]]
     (is (= texts (select-text paths)) (pr-str paths)))
-  (doseq [ambiguous ["../file.md" "foo/./x.md" "foo//x.md" "C:/file.md" "foo.md "]]
+  (doseq [ambiguous ["." ".." "src/." "src/.." "../file.md" "foo/./x.md" "foo//x.md" "C:/file.md" "foo.md "]]
     (is (= texts (select-text [ambiguous]))))
   (doseq [paths [["README.md"] ["vendor/x.clj"]]]
     (is (= {} (select-text paths))))

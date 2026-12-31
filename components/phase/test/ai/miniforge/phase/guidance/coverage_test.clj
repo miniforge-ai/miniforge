@@ -75,6 +75,16 @@
     (is (:covered? (coverage/assess {} nil 0)))
     (is (= (set (keys pins)) (:missing (coverage/assess pins nil (count exact)))))))
 
+(deftest ^{:stratum 2} test-altered-rendering
+  (doseq [extra ["  2. [310.runtime] Changed threshold."
+                 "  Except tests." "Except tests." "3. [310.runtime]Changed"
+                 "3. [999.other] Extra." "3.  [310.runtime] Changed" "3. Except tests."]]
+    (let [block (str exact extra "\n")
+          receipt (coverage/assess pins block (count block))
+          result (coverage/assemble (constantly block) (count block) pins approved [])]
+      (is (false? (:covered? receipt)) extra)
+      (is (nil? (:addendum result)) extra))))
+
 (deftest ^{:stratum 2} test-renderer-loss
   (let [broken (constantly (format-block [runtime-line]))
         result (coverage/assemble broken (count exact) pins approved [])]

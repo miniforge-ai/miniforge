@@ -32,7 +32,7 @@
 (defn- ^{:stratum 0} uncertain-path? [path]
   (or (not (string? path)) (str/blank? path)
       (not= path (str/trim path))
-      (re-find #"[?*{\[\\]|^/|//|/$|(?:^|/)\.{1,2}/|^[A-Za-z]:/" path)
+      (re-find #"[?*{\[\\]|^/|//|/$|(?:^|/)\.{1,2}(?:/|$)|^[A-Za-z]:/" path)
       (not (re-find #"\.[^/]+$" path))))
 
 (defn- ^{:stratum 0} source-error [rules {:keys [sources]}]
@@ -57,7 +57,7 @@
     [:pins [:map-of {:min 1} ClauseId Digest]]]])
 
 (def ^{:stratum 1} ^:private Instructions
-  [:map-of {:min 1} ClauseId [:re #"\A\S(?:[^\r\n]*\S)?\z"]])
+  [:map-of {:min 1} ClauseId [:re #"(?U)\A\S(?:.*\S)?\z"]])
 
 (defn- ^{:stratum 1} source-problem [by-id [id entry]]
   (when-let [cause (source-error (by-id id) entry)]

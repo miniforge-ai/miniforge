@@ -25,6 +25,8 @@ An incomplete or ambiguous rendering produces a refusal with the missing IDs.
 A digest identifies the exact rendered block, so a retry can distinguish another rendering.
 The selector checks each enabled source against reviewed versions and matches the declared paths.
 Uncertain scope reserves all enrolled instructions. Disabled packs contribute none.
+The checker requires the numbered lines in order and rejects continuations and indented duplicates.
+Catalog entries must fit on one line. Paths ending in parent directory segments count as uncertain.
 
 ## Testing Plan
 
