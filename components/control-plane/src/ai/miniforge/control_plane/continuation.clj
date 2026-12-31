@@ -4,6 +4,7 @@
 (ns ai.miniforge.control-plane.continuation
   "Confirm a resumable generation and its current producer before a change of ownership."
   (:require [ai.miniforge.anomaly.interface :as anomaly]
+            [ai.miniforge.control-plane.boundary.spec-drift :as drift]
             [ai.miniforge.control-plane.continuation-journal :as history]
             [ai.miniforge.execution-grant.interface :as grant]
             [ai.miniforge.workflow-identity.interface :as identity]
@@ -61,7 +62,10 @@
         id (:workflow/id request)
         claims (:identity/claims identity)
         owner (when identity (active-owner (:root pin) id (:identity/digest identity)))
-        {:keys [manifest files selection]} (when owner (generations/load-current controller id read-checkpoint!))]
+        verified (when owner (generations/load-current controller id read-checkpoint!))
+        {:keys [manifest files selection]} verified]
+    (when (and owner (nil? verified))
+      (drift/report! host owner claims actor))
     (when (and owner (contains? #{:running :paused :blocked} (:workflow/status manifest)) (= owner (:producer selection))
                (true? (authorize-resume? actor claims owner selection)))
       (let [stream (read-history! id)
