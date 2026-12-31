@@ -41,12 +41,17 @@
           (operation/begin-provision! journal facts (:request facts) ((:clock ports))))
        (not (.isInterrupted (Thread/currentThread)))))
 
-(defn- ^{:stratum 0} prepare! [{:keys [ports journal]} {:keys [operation-id context request] :as live}]
+(defn- ^{:stratum 0} initial-revision! [journal facts requested-at clock]
+  (let [at (some-> requested-at Instant/parse)]
+    (:ledger/revision (operation/start-create! journal facts at (clock)))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} prepare! [{:keys [ports journal]} {:keys [operation-id context request] :as live}]
   (let [clock (:clock ports)
         {:keys [facts requested-at]} (admission/create-observation! ports context request operation-id)
         attempt (:request facts)
-        revision (when (= operation-id (:operation facts))
-                   (:ledger/revision (operation/start-create! journal facts (some-> requested-at Instant/parse) (clock))))
+        revision (when (= operation-id (:operation facts)) (initial-revision! journal facts requested-at clock))
         prepared (when (#{1 2 3} revision) (admission/prepare-provision! ports live))]
     ;; The first observation, decision and transition occupy three journal
     ;; writes. A later write, including retention, cannot renew this handoff.
@@ -55,8 +60,6 @@
                    (= {:ledger/revision 2} (operation/record-provision-allow! journal facts attempt (clock))))
                (= {:ledger/revision 3} (operation/begin-provision! journal facts attempt (clock))))
       {:prepared prepared :facts facts})))
-
-;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} candidate! [{:keys [ports tenant target current! resolve!]} id original]
   (let [context (current! id)]

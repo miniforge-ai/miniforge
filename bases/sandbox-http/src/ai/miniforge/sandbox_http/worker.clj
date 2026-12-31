@@ -35,36 +35,44 @@
       (instance? InterruptedException fatal) (.interrupt (Thread/currentThread))))
   :unconfirmed)
 
-(defn- ^{:stratum 0} publish! [{:keys [journal ports tenant target fence]} facts probe!]
+(defn- ^{:stratum 0} receipt-for [result]
+  (let [lease (get-in result [:observation :lease])
+        receipt (select-keys result [:operation-id :outcome])]
+    (cond-> receipt
+      lease (assoc :environment-id (:lease/task-id lease) :generation (:lease/generation lease)))))
+
+(defn- ^{:stratum 0} inspect! [config id initial check!]
+  (handoff/under-fence! (:fence config) #(handoff/inspect! config id initial check!)))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} publish! [{:keys [journal ports tenant target fence]} facts probe!]
   (let [id (:operation facts)
         locator {:operation-id id :tenant tenant :target target}
         ;; Dispatch takes operation ownership before entering the service
         ;; fence. Release that ownership before locking for publication.
         result (admission/recover-acquisition! ports locator probe!)
-        lease (get-in result [:observation :lease])
-        receipt (cond-> (select-keys result [:operation-id :outcome])
-                  lease (assoc :environment-id (:lease/task-id lease) :generation (:lease/generation lease)))]
+        receipt (receipt-for result)]
     (if (and (= id (:operation-id result))
              (= {:ledger/revision 4}
                 (handoff/under-fence! fence #(settlement/record! journal facts (:request facts) receipt ((:clock ports))))))
       (:outcome result)
       :unconfirmed)))
 
-(defn- ^{:stratum 0} dispatch! [{:keys [ports fence start! observe!] :as config} id]
+(defn- ^{:stratum 1} dispatch! [{:keys [ports fence start! observe!] :as config} id]
   (let [initial (handoff/under-fence! fence #(handoff/initialize! config id))]
     (if-let [prepared (:prepared initial)]
-      (let [inspect! (fn [check!]
-                       (handoff/under-fence! fence #(handoff/inspect! config id initial check!)))
+      (let [inspect (partial inspect! config id initial)
             start (partial start! (:grant-id prepared))
-            result (admission/commit-provision! ports prepared inspect! start observe!)]
+            result (admission/commit-provision! ports prepared inspect start observe!)]
         (if (#{:succeeded :failed} (:effect/state result))
           (:facts initial)
           :unconfirmed))
       :blocked)))
 
-;------------------------------------------------------------------------------ Layer 1
+;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 1} recover!
+(defn ^{:stratum 2} recover!
   "Reconcile an earlier submission using the original protected admission
    facts and an independent read-only observer. Never perform a new launch."
   [config facts]
@@ -77,7 +85,7 @@
         :unconfirmed))
     (catch Object _ (unconfirmed (:throwable &throw-context)))))
 
-(defn ^{:stratum 1} acquire!
+(defn ^{:stratum 2} acquire!
   "Run outside the local service lock. Supply the same authority fence as
    request handling. current! returns the live context only for an active
    session and unstopped operation. resolve! must revalidate the pinned plan
@@ -96,3 +104,5 @@
           (if (map? result) (publish! config result (constantly nil)) result))
         :blocked))
     (catch Object _ (unconfirmed (:throwable &throw-context)))))
+
+(comment (acquire! {} nil))
