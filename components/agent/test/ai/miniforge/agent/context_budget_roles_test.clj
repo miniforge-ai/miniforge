@@ -83,6 +83,16 @@
   (testing "given no stream → nothing is published"
     (is (nil? (sut/emit-prompt-size! {:workflow/id (random-uuid)} :planner budget)))))
 
+(deftest ^{:stratum 1} test-a-failing-sink-or-subscriber-does-not-fail-the-emitter
+  (testing "given a sink and a subscriber that throw → the event is returned and recorded"
+    (let [stream (es/create-event-stream {:sinks [(fn [_] (throw (ex-info "sink down" {})))]})
+          wf-id (random-uuid)
+          _ (es/subscribe! stream :failing (fn [_] (throw (ex-info "subscriber down" {}))))
+          event (sut/emit-prompt-size! {:event-stream stream :workflow/id wf-id} :planner budget)]
+      (is (= :planner (:agent/id event)))
+      (is (= [(:event/id event)]
+             (mapv :event/id (es/get-events stream {:event-type :agent/prompt-size})))))))
+
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
   (clojure.test/run-tests)
