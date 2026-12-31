@@ -75,7 +75,7 @@
   (let [attempt (swap! attempts inc)]
     (cond
       (= :return mode) failure
-      (= 1 attempt) (throw (java.io.IOException.))
+      (= 1 attempt) (throw (ex-info (:anomaly/message failure) (:anomaly/data failure)))
       (= :retry-success mode) (apply original args)
       (= :retry-return mode) failure
       :else (throw (java.io.IOException.)))))
@@ -135,7 +135,7 @@
     (when interrupted
       (is (identical? interrupted (peek errors)))
       (is (empty? (.getSuppressed interrupted))))
-    (is (= (if (= :return mode) 1 2) @attempts))
+    (is (= (if (or interrupted (= :return mode)) 1 2) @attempts))
     (is (= (mapv #(hash-map % :unconfirmed) keys) (mapv ex-data suppressed)))
     (when audit? (is (= (msg/ts :effect/audit-unconfirmed) (some-> suppressed first ex-message))))
     (when-not revoked? (is (= (msg/ts :effect/revocation-unconfirmed) (some-> suppressed last ex-message))))
@@ -192,13 +192,12 @@
 (deftest ^{:stratum 2} test-returned-revocation-failure-survives-fatal-release-without-provider-data
   (doseq [mode [:return :retry-throw :retry-return :retry-success] audit [nil :return]]
     (creation/with-creatable (partial failed-revocation! mode audit)))
-  (creation/with-creatable (partial failed-revocation! :return :interrupt)))
+  (doseq [mode [:return :retry-throw]]
+    (creation/with-creatable (partial failed-revocation! mode :interrupt))))
 
-(deftest ^{:stratum 2} test-expired-start-stays-unsubmitted-when-permit-release-fails
-  (creation/with-creatable (partial release-io-failure! true)))
-
-(deftest ^{:stratum 2} test-permit-close-disposes-of-pending-post-without-replay
-  (creation/with-creatable (partial release-io-failure! false)))
+(deftest ^{:stratum 2} test-permit-exit-disposes-only-submitted-posts-without-replay
+  (doseq [expired? [true false]]
+    (creation/with-creatable (partial release-io-failure! expired?))))
 
 (deftest ^{:stratum 2} authority-loss-during-preparation-refuses-pod-creation
   (doseq [change [:stop :expiry :revoke :policy]]

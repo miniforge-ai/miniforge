@@ -22,7 +22,9 @@
 
 (defn- ^{:stratum 0} revoke! [runtime issued now unconfirmed!]
   (let [revoked (try+ (grant/revoke-stored! (:authority-directory runtime) (:grant/id issued) :revocation/superseded now)
-                      (catch Object _ (unconfirmed! :grant/revocation-failure) (throw+)))]
+                      (catch Object _
+                        (let [reported? (unconfirmed! :grant/revocation-failure)]
+                          (when (or (not reported?) (cleanup/fatal-cause (:throwable &throw-context))) (throw+)))))]
     (when (and (anomaly/anomaly? revoked) (not (unconfirmed! :grant/revocation-failure)))
       (throw+ revoked))))
 
