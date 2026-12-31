@@ -52,6 +52,11 @@
           (let [proof (subs text (count prefix))]
             (when (shape/digest? proof) proof)))))))
 
+(defn- ^{:stratum 0} identity-of [^Path path]
+  (let [links (into-array LinkOption [LinkOption/NOFOLLOW_LINKS])
+        attrs (Files/readAttributes path "unix:dev,ino" links)]
+    {:device (get attrs "dev") :inode (get attrs "ino")}))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} location [^Path root scope]
@@ -64,8 +69,10 @@
   (let [mode (PosixFilePermissions/asFileAttribute (PosixFilePermissions/fromString "rw-------"))
         file (.toFile path)]
     (Files/createFile path (into-array FileAttribute [mode]))
-    (and (owned? path "rw-------")
-         (= file (disk/write-temporary-bytes! file (.getBytes (str prefix proof) StandardCharsets/US_ASCII))))))
+    (let [original (identity-of path)
+          bytes (.getBytes (str prefix proof) StandardCharsets/US_ASCII)]
+      (when (and (owned? path "rw-------") (= file (disk/write-temporary-bytes! file bytes)))
+        original))))
 
 (defn- ^{:stratum 1} snapshot [^Path path]
   (let [links (into-array LinkOption [LinkOption/NOFOLLOW_LINKS])
@@ -82,6 +89,8 @@
         before (snapshot path)]
     (when (and before (= file (disk/confirm! file)) (= before (snapshot path)))
       (let [proof (read-proof path prefix)]
-        (when (= before (snapshot path)) proof)))))
+        (when (and proof (= before (snapshot path)))
+          {:proof proof :device (get before "dev") :inode (get before "ino")
+           :changed (str (get before "ctime"))})))))
 
 (comment (location nil {}))

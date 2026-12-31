@@ -19,6 +19,7 @@
   (:require
    [ai.miniforge.file-durability.interface :as disk]
    [ai.miniforge.sandbox-http.orders-credential :as credential]
+   [clojure.edn :as edn]
    [clojure.test :refer [deftest is]])
   (:import
    (java.nio.file Files LinkOption Path)
@@ -72,12 +73,15 @@
         first-pin (credential/issue! root original)
         second-pin (credential/issue! root clone)
         read! #(credential/invoke! root %1 %2 digest)]
-    (is (string? first-pin))
-    (is (string? second-pin))
-    (is (not= first-pin second-pin))
+    (is (string? (:verifier first-pin)))
+    (is (string? (:verifier second-pin)))
+    (is (not= (:verifier first-pin) (:verifier second-pin)))
+    (is (= #{:device :inode :changed :verifier} (set (keys first-pin))))
+    (is (nil? (read! original (:verifier first-pin))))
+    (doseq [k (keys first-pin)] (is (nil? (read! original (dissoc first-pin k)))))
     (is (nil? (credential/issue! root original)))
-    (is (= first-pin (read! original first-pin)))
-    (is (= second-pin (read! clone second-pin)))
+    (is (= (:verifier first-pin) (read! original first-pin)))
+    (is (= (:verifier second-pin) (read! clone second-pin)))
     (is (nil? (read! original second-pin)))
     (is (nil? (read! clone first-pin)))
     (doseq [k (keys original)]
@@ -97,34 +101,29 @@
     (is (empty? (.listFiles (.toFile root))))
     (Files/setPosixFilePermissions root (PosixFilePermissions/fromString "rwx------"))
     (with-redefs [disk/write-temporary-bytes! observe!]
-      (is (string? (credential/issue! root id))))
+      (is (string? (:verifier (credential/issue! root id)))))
     (is (= (PosixFilePermissions/fromString "rw-------") @mode))))
 
-(defn- ^{:stratum 1} check-files! [^Path root]
+(defn- ^{:stratum 1} check-files! [mutation ^Path root]
   (let [id (scope)
         pin (credential/issue! root id)
         path (.toPath (first (.listFiles (.toFile root))))
         alias (.resolve root "alias")
-        use! #(credential/invoke! root id pin (constantly :sent))]
+        use! #(credential/invoke! root id pin (constantly :sent))
+        open! (partial expose! path disk/confirm!)]
     (is (= :sent (use!)))
-    (let [confirm! disk/confirm!
-          open! (partial expose! path confirm!)]
-      (with-redefs [disk/confirm! open!]
-        (is (nil? (use!))))
-      (Files/setPosixFilePermissions path (PosixFilePermissions/fromString "rw-------")))
-    (Files/createLink alias path)
+    (case mutation
+      :during (with-redefs [disk/confirm! open!] (is (nil? (use!))))
+      :link (Files/createLink alias path)
+      :mode (Files/setPosixFilePermissions path (PosixFilePermissions/fromString "rw-r-----"))
+      :root (Files/setPosixFilePermissions root (PosixFilePermissions/fromString "rwxr-x---"))
+      :trailing (spit (.toFile path) "0" :append true)
+      :alias (check-alias! root path alias id use!))
     (is (nil? (use!)))
-    (Files/delete alias)
-    (Files/setPosixFilePermissions path (PosixFilePermissions/fromString "rw-r-----"))
-    (is (nil? (use!)))
-    (Files/setPosixFilePermissions path (PosixFilePermissions/fromString "rw-------"))
-    (is (= :sent (use!)))
-    (Files/setPosixFilePermissions root (PosixFilePermissions/fromString "rwxr-x---"))
-    (is (nil? (use!)))
-    (is (nil? (credential/issue! root (scope))))
-    (Files/setPosixFilePermissions root (PosixFilePermissions/fromString "rwx------"))
-    (is (= :sent (use!)))
-    (check-alias! root path alias id use!)))
+    (when (= :root mutation)
+      (is (nil? (credential/issue! root (scope))))
+      (Files/setPosixFilePermissions root (PosixFilePermissions/fromString "rwx------"))
+      (is (= :sent (use!))))))
 
 (defn- ^{:stratum 1} check-publication! [root]
   (let [id (scope)]
@@ -135,7 +134,24 @@
       (is (nil? (credential/issue! root id))))
     (is (nil? (credential/issue! root id)))))
 
+(defn- ^{:stratum 1} check-replacement! [^Path root]
+  (let [id (scope)
+        pin (credential/issue! root id)
+        path (.toPath (first (.listFiles (.toFile root))))
+        original (.resolve root "original")
+        saved (pr-str pin)
+        deliver! #(credential/invoke! root id (edn/read-string saved) (constantly :sent))]
+    (is (= :sent (deliver!)))
+    (Files/move path original (make-array java.nio.file.CopyOption 0))
+    (Files/copy original path (make-array java.nio.file.CopyOption 0))
+    (Files/setPosixFilePermissions path (PosixFilePermissions/fromString "rw-------"))
+    (is (= -1 (Files/mismatch original path)))
+    (is (nil? (deliver!)))))
+
 ;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-withhold-identical-replacement
+  (isolated! check-replacement!))
 
 (deftest ^{:stratum 2} test-reopen-only-the-approved-installation
   (isolated!
@@ -146,8 +162,8 @@
    check-first-write!))
 
 (deftest ^{:stratum 2} test-withhold-on-unsafe-files
-  (isolated!
-   check-files!))
+  (doseq [mutation [:during :link :mode :root :trailing :alias]]
+    (isolated! (partial check-files! mutation))))
 
 (deftest ^{:stratum 2} test-fail-closed-on-uncertain-publication
   (isolated!

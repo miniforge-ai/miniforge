@@ -40,14 +40,17 @@
       (instance? InterruptedException fatal) (.interrupt (Thread/currentThread)))))
 
 (defn- ^{:stratum 0} publish! [path prefix]
-  (let [proof (custody/fresh)]
-    (when (and (custody/publish! path prefix proof) (= proof (custody/confirmed! path prefix)))
-      (custody/verifier proof))))
+  (let [proof (custody/fresh)
+        original (custody/publish! path prefix proof)
+        result (when original (custody/confirmed! path prefix))]
+    (when (and (= proof (:proof result)) (= original (select-keys result [:device :inode])))
+      (assoc (dissoc result :proof) :verifier (custody/verifier proof)))))
 
 (defn- ^{:stratum 0} deliver! [pin driver! path prefix]
-  (when-let [proof (custody/confirmed! path prefix)]
-    (when (and (= pin (custody/verifier proof)) (not (.isInterrupted (Thread/currentThread))))
-      (driver! proof))))
+  (when-let [{:keys [proof] :as result} (custody/confirmed! path prefix)]
+    (let [observed (assoc (dissoc result :proof) :verifier (custody/verifier proof))]
+      (when (and (= pin observed) (not (.isInterrupted (Thread/currentThread))))
+        (driver! proof)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -65,17 +68,18 @@
   "Before first allocation, under the local service fence, supply the
    dedicated private root and authenticated allocation scope. Protect the
    root, ancestors and ACLs against replacement or access by other actors.
-   Return only the private fixture verifier. Retain it in protected state.
+   Persist the returned file identity and verifier together in protected
+   allocation state. Give only :verifier to the private fixture.
    A lost result withholds allocation. Never replace an existing file."
   [root scope]
   (access! root scope publish!))
 
 (defn ^{:stratum 2} invoke!
-  "Supply the same protected root, scope and pinned verifier. Pass the
+  "Supply the same protected root, scope and complete persisted pin. Pass the
    proof only to the trusted synchronous driver under the service fence.
    The driver must authorize the handoff and return only its safe result."
   [root scope pin driver!]
-  (when (and (shape/digest? pin) (fn? driver!))
+  (when (and (response/plain? pin) (shape/digest? (:verifier pin)) (fn? driver!))
     (access! root scope (partial deliver! pin driver!))))
 
 (comment (header {}))
