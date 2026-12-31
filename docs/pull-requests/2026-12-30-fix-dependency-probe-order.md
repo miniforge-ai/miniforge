@@ -11,7 +11,7 @@
 ## Overview
 
 The reliability engine calculates the next state once. A separate namespace
-publishes events in the original order using the existing transition rules.
+publishes events in the original order.
 
 ## Motivation
 
@@ -22,11 +22,14 @@ a failure that ended the same run.
 
 Probe start is the conservative cutoff. Only earlier, retryable observations
 of the matching provider may clear. First success creates no row. Untagged
-direct recovery calls retain their former behavior. The existing projector
-owns thresholds, rolling windows and status precedence.
+direct recovery calls retain their former behavior. Across cycles, the engine
+retains the newest observations up to the configured window size. The
+projector owns thresholds and status precedence.
 
 The engine ignores checks with invalid start or completion times. When
 an incident has no usable observation time, the cycle clock supplies one.
+An update carries the full projection when failures remain below threshold.
+A recovery event resets the operator count, so it requires a cleared window.
 
 ## Testing Plan
 

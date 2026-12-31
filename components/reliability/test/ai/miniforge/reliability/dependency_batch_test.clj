@@ -1,7 +1,8 @@
 ;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
 (ns ai.miniforge.reliability.dependency-batch-test
   "Exercise probe ordering at the public engine boundary."
-  (:require [ai.miniforge.failure-classifier.interface :as failure]
+  (:require [ai.miniforge.event-stream.interface :as es]
+            [ai.miniforge.failure-classifier.interface :as failure]
             [ai.miniforge.reliability.interface :as rel]
             [clojure.test :refer [deftest is]]))
 
@@ -21,6 +22,9 @@
           [:dependency-health :anthropic]))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} outage [at]
+  (assoc (incident at) :dependency/class :outage))
 
 (deftest ^{:stratum 1} a-probe-may-only-clear-an-earlier-incident
   (let [engine (rel/create-engine nil)
@@ -57,7 +61,7 @@
     (is (= row (compute! engine [] [(assoc check :dependency/id :openai)])))
     (let [blocked (assoc earlier :dependency/retryability :operator-action)
           current (compute! engine [blocked] [check])]
-      (is (= 2 (:dependency/failure-count current)))
+      (is (= 1 (:dependency/failure-count current)))
       (is (= :operator-action-required (:dependency/status current)))
       (is (= current (compute! engine [] [check]))))))
 
@@ -69,5 +73,55 @@
     (is (inst? (:dependency/last-observed-at row)))
     (is (= :degraded (:dependency/status row)))
     (is (= row (compute! engine [] [check])))))
+
+(deftest ^{:stratum 1} test-a-late-delivery-cannot-evict-a-newer-failure
+  (let [engine (rel/create-engine nil {:dependency-health {:window-size 1}})
+        early #inst "2026-12-28T10:00:00Z"
+        start #inst "2026-12-28T10:01:00Z"
+        late #inst "2026-12-28T10:02:00Z"
+        row (compute! engine [(incident late)] [])]
+    (is (= row (compute! engine [(incident early)] [])))
+    (is (= row (compute! engine [(incident early)] [(probe start late)])))))
+
+(deftest ^{:stratum 1} test-overflowing-times-cannot-clear-an-incident
+  (let [engine (rel/create-engine nil)
+        at #inst "2000-01-01T10:00:00Z"
+        bad java.time.Instant/MAX
+        row (compute! engine [(incident at)] [])]
+    (is (= row (compute! engine [] [(probe bad bad) (probe at bad)])))
+    (let [current (compute! engine [(incident bad)] [(probe at at)])]
+      (is (= 2 (:dependency/failure-count current)))
+      (is (instance? java.util.Date (:dependency/last-observed-at current))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-delayed-check-retains-just-the-later-outage
+  (let [engine (rel/create-engine nil)
+        early #inst "2026-12-28T10:00:00Z"
+        start #inst "2026-12-28T10:01:00Z"
+        late #inst "2026-12-28T10:02:00Z"
+        incidents [(outage early) (outage early) (outage late)]
+        checks [(probe start late)]
+        together (compute! (rel/create-engine nil) incidents checks)]
+    (is (= 1 (:dependency/failure-count together)))
+    (is (= :unavailable (:dependency/status (compute! engine incidents []))))
+    (is (= together (compute! engine [] checks)))
+    (is (= together (compute! engine [(outage early)] [])))))
+
+(deftest ^{:stratum 2} test-a-below-threshold-outage-is-still-an-observation
+  (let [stream (es/create-event-stream {:sinks []})
+        engine (rel/create-engine stream)
+        early #inst "2026-12-28T10:00:00Z"
+        start #inst "2026-12-28T10:01:00Z"
+        late #inst "2026-12-28T10:02:00Z"]
+    (compute! engine [(incident early)] [])
+    (let [row (compute! engine [(outage late)] [(probe start late)])
+          updates (es/get-events stream {:event-type :dependency/health-updated})]
+      (is (= :healthy (:dependency/status row)))
+      (is (= 1 (:dependency/failure-count row)))
+      (is (= late (:dependency/last-observed-at row)))
+      (is (= 2 (count updates)))
+      (is (= row (select-keys (last updates) (keys row))))
+      (is (empty? (es/get-events stream {:event-type :dependency/recovered}))))))
 
 (comment ::dependency-batch-test)

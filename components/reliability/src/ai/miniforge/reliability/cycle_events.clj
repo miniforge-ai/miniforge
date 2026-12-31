@@ -30,7 +30,10 @@
 (defn- ^{:stratum 1} dependency-health-event
   "Pick the right event constructor for a transition."
   [event-stream current previous-status]
-  (if (recovered-from-unhealthy? previous-status (:dependency/status current))
+  ;; A below-threshold failure still belongs in the operator table.
+  ;; Recovery resets that table's count, so only emit it for a cleared window.
+  (if (and (zero? (:dependency/failure-count current))
+           (recovered-from-unhealthy? previous-status (:dependency/status current)))
     (events/dependency-recovered event-stream current previous-status)
     (events/dependency-health-updated event-stream current previous-status)))
 
