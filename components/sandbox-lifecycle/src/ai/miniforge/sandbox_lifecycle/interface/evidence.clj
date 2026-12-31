@@ -16,11 +16,12 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.sandbox-lifecycle.interface.evidence
-  "API surface class 1. Verify the N6 Sandbox report and a trusted internal EDN receipt."
+  "API surface class 1. Render and verify N6 Sandbox reports against trusted records."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.messages.interface :as messages]
-   [ai.miniforge.sandbox-lifecycle.receipt :as receipt]))
+   [ai.miniforge.sandbox-lifecycle.receipt :as receipt]
+   [ai.miniforge.sandbox-lifecycle.render :as writer]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -39,4 +40,13 @@
    inventory only. Release qualification still requires independent coverage."
   [limit data protected]
   (or (receipt/compare-report limit data protected)
+      (anomaly/anomaly :invalid-input (translate :invalid) {})))
+
+(defn ^{:stratum 1} render
+  "Supply a byte limit, a trusted run, inventory and resolved records as in
+   verify (without :sha256), and a vector of explicit failed or unrun rows
+   with a missing reason. All inputs must already be redacted. Returns
+   {:data bytes :sha256 digest} or an anomaly. Protect the digest separately."
+  [limit protected gaps]
+  (or (writer/assemble limit protected gaps)
       (anomaly/anomaly :invalid-input (translate :invalid) {})))
