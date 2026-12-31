@@ -113,6 +113,17 @@
       (.interrupt (Thread/currentThread)))
     (catch Exception _failed nil)))
 
+(defn- ^{:stratum 0} record-verified-probe!
+  "Only a completed provider round trip supplies a stamp. A skipped
+   preflight supplies nil. Telemetry cannot change the run outcome."
+  [stamp started-at]
+  (when-let [vendor (get {:claude :anthropic :codex :openai} (:backend stamp))]
+    (try+
+      (agent/record-probe! (control/meta-loop-context!) vendor started-at)
+      (catch InterruptedException _ (.interrupt (Thread/currentThread)))
+      (catch map? _ nil)
+      (catch Exception _ nil))))
+
 (defn- ^{:stratum 0} attach-meta-loop-feed!
   "Feed this run's events on EVENT-STREAM to the meta loop's SLI metrics
    under SUBSCRIBER-ID. Failures are swallowed — the meta-loop must never
@@ -361,7 +372,9 @@
         (dashboard/print-dashboard-status! quiet)
         (assert-runtime-alignment! spec context)
         (provenance/print-runtime-provenance! quiet context)
-        (preflight/run-backend-preflight! quiet llm-client context)
+        (let [started-at (java.util.Date.)
+              stamp (preflight/run-backend-preflight! quiet llm-client context)]
+          (record-verified-probe! stamp started-at))
         (let [[provenance run-input] (spec-kanban/start-spec! workflow-input
                                                               (:spec/provenance enriched-spec))
               ;; What the run recorded: that it threw as its owner (the

@@ -719,6 +719,10 @@
      config       - optional {:reliability {} :degradation {}}"
   meta/create-meta-loop-context)
 
+(def ^{:stratum 0} record-probe!
+  "Record a successful provider check. Args [ctx vendor started-at]."
+  meta/record-probe!)
+
 (def ^{:stratum 0} attach-run-stream!
   "Feed a run's event stream into the meta loop's metrics store: each
    event's SLI entries (workflow outcomes, failure classes, first gate
@@ -741,7 +745,7 @@
      ctx               - MetaLoopContext
      training-examples - optional vector of training records
 
-   Returns: cycle result map."
+   Returns the cycle result or nil for a recursive call on the same store."
   meta/run-cycle-from-context!)
 
 (def ^{:stratum 0} classify-task
