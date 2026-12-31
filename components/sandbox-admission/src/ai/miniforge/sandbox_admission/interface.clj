@@ -75,6 +75,16 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} restart-page!
+  "API surface class 1. Private local service restart only. Pause admissions
+   for the full scan. Start with nil, then pass each :after until absent.
+   Return published create IDs for one tenant, including terminal work.
+   Use only as hints for reconciliation. No read or launch authority."
+  [db tenant after limit]
+  (if (and (uuid? tenant) (or (nil? after) (uuid? after)) (pos-int? limit))
+    (with-store! db #(lookup/restart-page! % tenant after limit))
+    (registry/refusal :invalid-input :invalid)))
+
 (defn ^{:stratum 1} provision-input!
   "For the trusted issuer under the live authorization fence. Resolve
    the original environment identifiers and request by operation ID.
