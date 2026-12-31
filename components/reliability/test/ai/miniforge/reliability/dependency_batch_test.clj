@@ -147,6 +147,33 @@
       (is (= :healthy (:dependency/status row)))
       (is (= row (select-keys event (keys row)))))))
 
+(deftest ^{:stratum 1} test-publication-and-state-advance-are-serialized-per-engine
+  (let [stream (es/create-event-stream {:sinks []})
+        engine (rel/create-engine stream)
+        early (incident #inst "2026-12-28T10:00:00Z")
+        late (incident #inst "2026-12-28T10:02:00Z")
+        nested (promise)
+        publishing (promise)
+        release (promise)
+        entered (promise)]
+    (es/subscribe! stream ::pause
+                   (fn [event]
+                     (when (and (= :dependency/health-updated (:event/type event))
+                                (not (realized? publishing)))
+                       (deliver publishing (Thread/holdsLock (:state engine)))
+                       (deliver nested (compute! engine [late] []))
+                       (deref release 5000 nil))))
+    (let [first-run (future (compute! engine [early] []))]
+      (is (true? (deref publishing 5000 nil)))
+      (is (nil? (deref nested 5000 ::missing)))
+      (let [second-run (future (deliver entered true) (compute! engine [late] []))]
+        (is (true? (deref entered 5000 nil)))
+        (is (= ::waiting (deref second-run 200 ::waiting)))
+        (deliver release true)
+        (is (= 1 (:dependency/failure-count (deref first-run 5000 nil))))
+        (is (= 2 (:dependency/failure-count (deref second-run 5000 nil))))))
+    (is (= 2 (:dependency/failure-count (compute! engine [] []))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-delayed-check-retains-just-the-later-outage

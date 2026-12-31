@@ -138,16 +138,20 @@
   "Compute SLIs over retained windows and apply only new dependency signals.
    Publish changed projections before committing the new rolling state."
   [{:keys [event-stream state config]} metrics]
-  (let [prior @state
-        computed (calculate prior metrics config (java.util.Date.))
-        result (-> computed
-                   (select-keys [:slis :slo-checks :budgets :dependency-health])
-                   (assoc :breaches (slo/breached-slos (:slo-checks computed))
-                          :recommendation (:mode computed)))]
-    (when event-stream
-      (cycle-events/publish! event-stream (:dependency-health prior) result))
-    (reset! state computed)
-    result))
+  ;; A timed-out CLI future can still be publishing. A subscriber on this
+  ;; thread must defer its own cycle instead of replacing the in-flight one.
+  (when-not (Thread/holdsLock state)
+    (locking state
+      (let [prior @state
+            computed (calculate prior metrics config (java.util.Date.))
+            result (-> computed
+                       (select-keys [:slis :slo-checks :budgets :dependency-health])
+                       (assoc :breaches (slo/breached-slos (:slo-checks computed))
+                              :recommendation (:mode computed)))]
+        (when event-stream
+          (cycle-events/publish! event-stream (:dependency-health prior) result))
+        (reset! state computed)
+        result))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
