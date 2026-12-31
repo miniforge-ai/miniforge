@@ -58,6 +58,20 @@
                   (fallback req)))]
     (operations/invoke! (assoc client :send! send!) [:catalog])))
 
+(deftest ^{:stratum 0} refuse-crossed-route-before-inventory
+  (let [calls (atom [])
+        route! (partial catalog/list! (fn [tenant] (swap! calls conj tenant) []) (constantly :allow))
+        caller {:tenant fx/tenant :principal fx/actor :caller "operator"}
+        valid (assoc caller :read {:path "/v1/definitions"})]
+    (doseq [wrong [caller (assoc caller :mutation {:path "/v1/environments"})
+                   (assoc valid :mutation {:path "/v1/environments"})
+                   (assoc-in valid [:read :version] "2.0")
+                   (assoc-in valid [:read :path] "/v1/environments")]]
+      (is (= {:status 400} (route! wrong))))
+    (is (empty? @calls))
+    (is (= 200 (:status (route! valid))))
+    (is (= [fx/tenant] @calls))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} exercise! [path]
