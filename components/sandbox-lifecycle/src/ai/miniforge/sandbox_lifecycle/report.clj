@@ -16,7 +16,7 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.sandbox-lifecycle.report
-  "Read one bounded redacted N6 report using the digest of the original bytes."
+  "Read or write one bounded redacted N6 report using the digest of the original bytes."
   (:require
    [clojure.edn :as edn]
    [clojure.string :as str]
@@ -63,6 +63,11 @@
 (defn ^{:stratum 0} digest [data]
   (format "%064x" (BigInteger. 1 (.digest (MessageDigest/getInstance "SHA-256") data))))
 
+(defn- ^{:stratum 0} report-bytes [doc]
+  (binding [*print-length* nil *print-level* nil *print-meta* false
+            *print-readably* true *print-dup* false *print-namespace-maps* false]
+    (.getBytes (pr-str doc) StandardCharsets/UTF_8)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:private true :stratum 1} valid?
@@ -96,3 +101,12 @@
             (when (valid? doc) doc))))
       (catch CharacterCodingException _ nil)
       (catch RuntimeException _ nil))))
+
+(defn ^{:stratum 2} encode [limit doc]
+  (try+
+    (let [data (and (pos-int? limit) (valid? doc) (report-bytes doc))]
+      (when (and data (<= (alength ^bytes data) limit))
+        {:data data :sha256 (digest data)}))
+    (catch RuntimeException _ nil)))
+
+(comment (encode 1 {}))
