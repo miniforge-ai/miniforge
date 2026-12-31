@@ -17,27 +17,15 @@
 ;; limitations under the License.
 (ns ai.miniforge.sandbox.worker-integration-test
   (:require
-   [ai.miniforge.ledger-store.interface :as ledger]
-   [ai.miniforge.ledger-store.interface.protocol :as store]
    [ai.miniforge.sandbox-admission.interface :as admission]
-   [ai.miniforge.sandbox-http.acquisition :as acquisition]
    [ai.miniforge.sandbox-http.worker :as worker]
    [ai.miniforge.sandbox.service-fixtures :as fx]
    [ai.miniforge.sandbox-lifecycle.interface.operation :as operation]
    [ai.miniforge.sandbox.worker-checks :as checks]
    [ai.miniforge.sandbox.worker-fixtures :as w]
-   [clojure.test :refer [deftest is]])
-  (:import (java.nio.file Files)
-           (java.util.concurrent Semaphore)))
+   [clojure.test :refer [deftest is]]))
 
 ;------------------------------------------------------------------------------ Layer 0
-
-(defn- ^{:stratum 0} swap-store! [calls leases directory original _]
-  (when (= 3 (swap! calls inc))
-    (Files/move (.toPath (java.io.File. leases)) (.toPath (java.io.File. directory "original"))
-                (make-array java.nio.file.CopyOption 0))
-    (is (not= original (store/store-identity! (ledger/file-ledger leases) true))))
-  fx/context)
 
 (defn- ^{:stratum 0} fail-worker! [config target id error]
   (let [fail! (fn [_] (throw (java.util.concurrent.ExecutionException. error)))
@@ -95,30 +83,6 @@
     (is (not (.isLocked fence)))
     (is (= (if (#{:success :lost} scenario) 1 0) (count @launched)))))
 
-(defn- ^{:stratum 0} reopen! [lost? {:keys [ports target] :as config} id _]
-  (let [receipts (atom [])
-        leases (str (:directory ports) "/leases")
-        runtime (w/controller target leases receipts)
-        ;; A worker must finish even when its commit holds the only store permit.
-        base (assoc config :ports (assoc ports :gate (Semaphore. 1))
-                    :current! (constantly fx/context) :resolve! (partial w/plan target))
-        attach #(acquisition/attach base %)
-        attached (attach runtime)
-        active (if lost? (assoc attached :observe! (constantly nil)) attached)
-        locator {:tenant fx/tenant :target target :operation-id id}
-        original (admission/provision-input! ports fx/context id)
-        facts (admission/create-facts! ports fx/context (:request original) id)]
-    (checks/reject-invalid! attach runtime ports)
-    (is (empty? @receipts))
-    (is (fn? (:probe! attached)))
-    (is (= (if lost? :unconfirmed :acquired) (worker/acquire! active id)))
-    (is (seq @receipts))
-    (checks/recover! attach runtime config attached facts id)
-    (let [settled (admission/recover-acquisition! ports locator (:probe! (attach runtime)))]
-      (is (= :acquired (:outcome settled)))
-      (is (= 1 (get-in settled [:observation :lease :lease/generation])))
-      (is (= :blocked (worker/acquire! (attach runtime) id))))))
-
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} test-recover-the-original-admission-time
@@ -129,19 +93,6 @@
   (doseq [record! [#'operation/start-create! #'operation/record-provision-allow! #'operation/begin-provision!]
           lost? [false true]]
     (w/exercise! (partial recover-journal! record! lost?))))
-
-(defn- ^{:stratum 1} replace-store! [{:keys [ports target] :as config} id _]
-  (let [calls (atom 0)
-        receipts (atom [])
-        directory (:directory ports)
-        leases (str directory "/leases")
-        runtime (w/controller target leases receipts)
-        current! (partial swap-store! calls leases directory (:expected runtime))
-        settings (acquisition/attach (assoc config :current! current! :resolve! (partial w/plan target)) runtime)]
-    (is (= :failed (worker/acquire! settings id)))
-    (is (= 3 @calls))
-    (is (empty? @receipts))
-    (is (empty? (store/entries (ledger/file-ledger leases))))))
 
 (defn- ^{:stratum 1} fatal! [{:keys [target fence] :as config} id events]
   (let [run! (partial fail-worker! config target id)]
@@ -158,14 +109,7 @@
   (doseq [scenario [:stopped :replaced :new-revision :withdrawn :policy-change :plan-change :expired :lost :success]]
     (w/exercise! (partial handoff! scenario))))
 
-(deftest ^{:stratum 1} test-acquire-and-reopen-the-first-controller-lease
-  (doseq [lost? [false true]]
-    (w/exercise! (partial reopen! lost?))))
-
 ;------------------------------------------------------------------------------ Layer 2
-
-(deftest ^{:stratum 2} test-replaced-lease-store-stops-the-handoff
-  (w/exercise! replace-store!))
 
 (deftest ^{:stratum 2} test-preserve-fatal-worker-failures
   (w/exercise! fatal!))

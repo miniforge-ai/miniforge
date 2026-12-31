@@ -55,13 +55,6 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} controller [target leases receipts]
-  {:target target :provider (environment/fake-provider)
-   :acting {:acting/tenant-id fx/tenant :acting/principal-id fx/actor :acting/established-at (str epoch)}
-   :leases leases :expected (store/store-identity! (ledger/file-ledger leases) true)
-   :persist! (fn [& _] (is false "unexpected artifact"))
-   :emit! (fn [item] (swap! receipts conj item))})
-
 (defn ^{:stratum 1} plan [target {:keys [scope request]}]
   (let [expires (.plusSeconds epoch 60)
         digest (apply str (repeat 64 "b"))

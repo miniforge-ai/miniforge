@@ -18,12 +18,9 @@
 (ns ai.miniforge.sandbox.worker-checks
   "Capture provider and authority checks during standalone create tests."
   (:require
-   [ai.miniforge.ledger-store.interface :as ledger]
-   [ai.miniforge.sandbox-http.worker :as worker]
    [ai.miniforge.sandbox.service-fixtures :as fx]
    [ai.miniforge.sandbox.worker-fixtures :as w]
-   [clojure.test :refer [is]])
-  (:import (java.util.concurrent Semaphore)))
+   [clojure.test :refer [is]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -45,10 +42,6 @@
   (is (not (.isLocked fence)))
   (when (= :success scenario) (evidence (first @launched))))
 
-(defn- ^{:stratum 0} fail-store! [attach runtime cause]
-  (with-redefs [ledger/file-ledger (fn [_] (throw (java.util.concurrent.ExecutionException. cause)))]
-    (attach runtime)))
-
 (defn- ^{:stratum 0} current! [scenario calls id fence op]
   (is (= id op))
   (is (.isHeldByCurrentThread fence))
@@ -67,10 +60,6 @@
       [3 :expired] (assoc-in (assoc live :expires-at w/epoch) [:environment :environment/expires-at] w/epoch)
       live)))
 
-(defn- ^{:stratum 0} probe-unlocked! [config probe! proposal]
-  (is (not (.isHeldByCurrentThread (:fence config))))
-  (probe! proposal))
-
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} observe-launch [scenario launched events target fence]
@@ -79,31 +68,9 @@
         inspect (partial observe! scenario fence launched evidence)]
     {:start! start :observe! inspect :evidence evidence}))
 
-(defn ^{:stratum 1} reject-invalid! [attach runtime ports]
-  (doseq [bad [(assoc runtime :target (random-uuid))
-               (assoc-in runtime [:acting :acting/tenant-id] (random-uuid))
-               (assoc runtime :expected (:expected ports))
-               (assoc runtime :leases (str (:leases runtime) "-replacement"))]]
-    (is (nil? (attach bad))))
-  (let [fail! (partial fail-store! attach runtime)]
-    (is (thrown-with-msg? AssertionError #"store" (fail! (AssertionError. "store"))))
-    (let [result (fail! (InterruptedException.))
-          interrupted? (Thread/interrupted)]
-      (is interrupted?)
-      (is (nil? result)))))
-
 (defn ^{:stratum 1} authority [scenario calls id fence resolve-plan]
   (let [current (partial current! scenario calls id fence)
         resolve-live (partial resolve! scenario calls resolve-plan)]
     {:current! current :resolve! resolve-live}))
-
-(defn ^{:stratum 1} recover! [attach runtime config attached facts id]
-  (let [recover! (partial probe-unlocked! config (:probe! (attach runtime)))
-        recovery (assoc attached :probe! recover!)
-        offline (assoc-in recovery [:journal :gate] (Semaphore. 0))]
-    (is (= :unconfirmed (worker/recover! offline facts)))
-    (is (= :acquired (worker/recover! recovery facts)))
-    (let [snapshot ((:snapshot! config) id)]
-      (is (= [4 "seeding"] [(:position snapshot) (:state snapshot)])))))
 
 (comment (authority :success (atom 0) (random-uuid) nil identity))

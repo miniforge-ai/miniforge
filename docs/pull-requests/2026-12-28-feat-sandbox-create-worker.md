@@ -8,8 +8,8 @@
 
 ## Overview
 
-Connect the local operation journal to standalone provision and the
-file-backed environment controller. Keep the worker in the opt-in service.
+Connect the local operation journal to standalone provision through
+trusted launch and observation callbacks. Keep the worker in the opt-in service.
 
 ## Motivation
 
@@ -26,11 +26,6 @@ Recheck current authority under the service lock at handoff. Keep the
 original identifier mapping while the issuer confirms the stored intent
 and current permissions. This allows dispatch with one store permit.
 
-A separate adapter binds the target and acting principal to a pinned lease
-store and the confirmed provision grant. Use the shared-kernel request
-without a hosted placement label or namespace key. Reopen the store to
-confirm the first generation against the original effect, grant and
-request. A changed revision invalidates a pending confirmation.
 Release operation ownership before taking the service lock to publish the
 result. Leave uncertain outcomes open for reconciliation.
 
@@ -38,14 +33,14 @@ result. Leave uncertain outcomes open for reconciliation.
 
 Exercise stopped operations, policy changes, session replacement and expiry.
 Delay the initial journal write and compare the event with the original
-request time. Simulate lost journal acknowledgments and a lost provider reply. Replace
-the lease store during handoff. Check recovery after reopening the original
-store, with no second launch.
+request time. Simulate lost journal acknowledgments and a lost provider reply. Check
+recovery against the original admission, with no second launch.
 
 ## Deployment Plan
 
 Supply the same lock used by the service, current authorization and a
-trusted plan resolver. Protect the grant and lease directories. Reconcile
+trusted plan resolver. Keep this worker disconnected until a provider
+adapter can submit under the fence and wait outside it. Protect the grant and lease directories. Reconcile
 unknown results before retrying. The worker stops at acquisition.
 Only separate verification can establish readiness. Stop dispatch and
 retain pending operations and leases for recovery on rollback.
