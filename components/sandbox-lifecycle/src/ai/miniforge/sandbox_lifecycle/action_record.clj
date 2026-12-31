@@ -121,6 +121,28 @@
       (if (held? config) visible :unavailable))
     (catch java.io.IOException _ :unavailable)))
 
+(defn- ^{:stratum 1} recorded! [{:keys [directory expected actor] :as config} journal op]
+  (let [identity (actor-id actor)
+        db (ledger/pin-store (ledger/file-ledger directory) expected)
+        key (when (ledger/durable? db) (index/lookup! db config journal (:tenant identity) op nil))
+        item (when (vector? key) (read-back! db key config (store/read-entry db key)))]
+    (when (and (= op (:operation-id item)) (= identity (:identity item))
+               (= (:revision item) (get-in actor [:snapshot :revision]))
+               (= (:mapping-revision item) (:policy-revision config))
+               (= (:plan-digest config) (:plan-digest item)) (held? config))
+      item)))
+
+(defn- ^{:stratum 1} current? [{:keys [actor] :as config} journal id row {:keys [action request] :as item}]
+  (let [clock (:clock actor)
+        before (clock)
+        ordered (fn []
+                  (let [after (clock)]
+                    (when (and (instance? Instant after) (not (.isBefore ^Instant after before))) after)))]
+    (and (instance? Instant before) (held? config)
+         (journal/pending? journal id item before) (held? config)
+         (= :matched (fence/check-fence action (assoc actor :clock ordered) row request))
+         (held? config))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} submit! [{:keys [directory expected actor plan-digest] :as config} id row request action journal]
@@ -140,5 +162,19 @@
                    result)]
       (if (and answer (held? config)) answer :unavailable))
     (catch java.io.IOException _ :unavailable)))
+
+(defn ^{:stratum 2} pending! [{:keys [actor approve! read!] :as config} journal row op]
+  (try+
+    (let [id (str (get-in row [:object :id]))
+          checked (schema/checked-row id actor row)
+          {:keys [action request] :as item} (when checked (recorded! config journal op))]
+      (when (and item (= (:project item) (get-in checked [:object :project]))
+                 (= (:lease item) (:lease checked))
+                 (= action (schema/resolve-action id request))
+                 (= op (decision actor read! item)) (held? config)
+                 (= :allow (approve! actor item)) (held? config)
+                 (current? config journal id checked item))
+        item))
+    (catch java.io.IOException _ nil)))
 
 (comment (held? {:fence (ReentrantLock.)}))

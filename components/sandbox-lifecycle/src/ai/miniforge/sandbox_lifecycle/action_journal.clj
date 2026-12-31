@@ -50,3 +50,15 @@
     (when (and (instance? Instant now) (uuid? (:task-id item)) (uuid? (:event-id item))
                (pos-int? (:ledger/revision (service/change! journal scope write!))))
       operation-id)))
+
+(defn ^{:stratum 1} pending? [journal id {:keys [operation-id identity] :as item} now]
+  (let [scope {"version" "1.0" "tenantId" (str (:tenant identity)) "operationId" (str operation-id)}
+        inspect! (fn [_ _ row]
+                   (let [{:keys [projection state]} (:ledger/entry row)
+                         at (:request-recorded-at state (:requested-at item))]
+                     (when (and (= 1 (:ledger/revision row)) (= 1 (:high state))
+                                (instance? Instant now) (not (.isBefore ^Instant now (Instant/parse at)))
+                                (= (initial item id) projection)
+                                (= [(observation scope id at item)] (:events state)))
+                       {:ledger/revision 1})))]
+    (= {:ledger/revision 1} (service/change! journal scope inspect!))))

@@ -84,4 +84,13 @@
     (record/readable! ports journal op)
     :unavailable))
 
+(defn ^{:stratum 2} pending!
+  "Under the service lock, confirm a single admitted request
+   and its current environment. Supply live independent access checks.
+   No dispatch claim is made. Require exclusive effect ownership and
+   separately check target state and remaining authority before any use."
+  [ports journal row op]
+  (when (and (uuid? op) (plain? row) (plain? (:object row)) (journal? journal) (plain? ports) (ready? ports))
+    (record/pending! ports journal row op)))
+
 (comment (record! {} nil nil nil))
