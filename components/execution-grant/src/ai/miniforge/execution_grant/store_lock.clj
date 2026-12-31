@@ -7,6 +7,7 @@
             [ai.miniforge.execution-grant.messages :as msg]
             [ai.miniforge.execution-grant.store-path :as path]
             [ai.miniforge.file-durability.interface :as durability]
+            [ai.miniforge.resource-cleanup.interface :as cleanup]
             [clojure.java.io :as io])
   (:import [java.io File]
            [java.nio.channels FileChannel]
@@ -22,6 +23,8 @@
 
 (defn- ^{:stratum 0} busy []
   (anomaly/sub-anomaly :conflict :anomalies.execution-grant/admission-busy (msg/t :store/read-failed) {}))
+
+(defn- ^{:stratum 0} close! [^FileChannel channel] (.close channel))
 
 (defn- ^{:stratum 0} try-lock [^FileChannel channel]
   (try (.tryLock channel)
@@ -62,6 +65,25 @@
     (durability/sync-ancestry! (.getParentFile file))
     (catch Exception _ (unavailable))))
 
+(defn- ^{:stratum 1} call-current! [file mode expected thunk]
+  (anomaly/let-ok [_ (when (and mode (not (same-lock? file expected))) (unavailable))]
+    (let [result (thunk expected)]
+      (if (and (= mode :verify-publication) (not (same-lock? file expected)))
+        (unavailable)
+        result))))
+
+(defn- ^{:stratum 1} admit! [channel sync! invoke!]
+  (if (try-lock channel)
+    (anomaly/let-ok [_ (when sync! (sync!))] (invoke!))
+    (busy)))
+
+(defn- ^{:stratum 1} with-channel! [channel operation]
+  ;; Closing the channel releases the lock. Preserve callback failures and
+  ;; capture the return separately because finish! discards both results.
+  (let [result (volatile! nil)]
+    (cleanup/finish! #(vreset! result (operation)) (partial close! channel))
+    @result))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} call!
@@ -74,21 +96,13 @@
          (if (contains? before k)
            (busy)
            (try
-             (anomaly/let-ok [_ (when (and mode create?) (create-lock-file! file))]
-               (let [before-open (when mode (path/file-identity file false))]
-                 (if (and (true? mode) (nil? before-open))
-                   (unavailable)
-                   (anomaly/let-ok [opened (open-channel file (and create? (not mode)))]
-                     (with-open [^FileChannel channel opened]
-                       (if (try-lock channel)
-                         (anomaly/let-ok [_ (when (and sync? create?) (sync-lock! channel file))]
-                           (if (and mode (not (same-lock? file before-open)))
-                             (unavailable)
-                             (let [result (thunk before-open)]
-                               (if (and (= mode :verify-publication) (not (same-lock? file before-open)))
-                                 (unavailable)
-                                 result))))
-                         (busy)))))))
+             (anomaly/let-ok [_ (when (and mode create?) (create-lock-file! file))
+                              expected (when mode (path/file-identity file false))
+                              _ (when (and (true? mode) (nil? expected)) (unavailable))
+                              channel (open-channel file (and create? (not mode)))]
+               (let [synchronize! (when (and sync? create?) (partial sync-lock! channel file))
+                     invoke! (partial call-current! file mode expected thunk)]
+                 (with-channel! channel (partial admit! channel synchronize! invoke!))))
              (finally (swap! held-paths disj k)))))))))
 
 (comment (call! nil nil false false identity))
