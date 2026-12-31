@@ -16,8 +16,10 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.workflow.dag-merge-exec-test
-  "enumerate-conflicts against a real conflicted merge."
+  "enumerate-conflicts against a real conflicted merge; octopus-refused?
+   over the anomalies a :git-merge can return."
   (:require
+   [ai.miniforge.workflow.dag-merge-anomaly :as anomaly]
    [ai.miniforge.workflow.dag-merge-exec :as sut]
    [ai.miniforge.workflow.merge-parent-fixtures :refer [run-git! commit-file!]]
    [babashka.fs :as fs]
@@ -30,6 +32,14 @@
   "Names git C-quotes unless asked for -z output. ASCII only, so the
    fixture does not depend on the JVM's file-name encoding."
   ["src/say \"hi\".txt" "src/back\\slash.txt"])
+
+(def ^{:stratum 0} ^:private three-parents
+  "Enough parents for git's octopus strategy."
+  [{:task/id :a} {:task/id :b} {:task/id :c}])
+
+(def ^{:stratum 0} ^:private octopus-gave-up
+  "git's result when octopus gives up: exit 2, worktree put back."
+  {:exit 2 :err "Merge with strategy octopus failed.\n"})
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -55,6 +65,22 @@
     (shell/sh "git" "-C" repo "merge" "--no-edit" "--no-gpg-sign"
               "--no-verify" "branch-b")
     repo))
+
+(deftest ^{:stratum 1} octopus-refused-test
+  (let [fatal (fn [parents git-result]
+                (anomaly/merge-fatal-anomaly "task-d" :git-merge parents nil git-result))
+        two-parents (subvec three-parents 0 2)]
+    (testing "octopus giving up over three parents → refused"
+      (is (true? (sut/octopus-refused? three-parents (fatal three-parents octopus-gave-up)))))
+    (testing "the same exit from a two-parent ort merge → not refused"
+      (is (false? (sut/octopus-refused? two-parents (fatal two-parents octopus-gave-up)))))
+    (testing "a fatal git error → not refused"
+      (is (false? (sut/octopus-refused? three-parents
+                                        (fatal three-parents {:exit 128 :err "fatal: bad object"})))))
+    (testing "a conflict with markers → not refused; it goes to resolution as it is"
+      (is (false? (sut/octopus-refused?
+                   three-parents
+                   (anomaly/conflict-anomaly "task-d" :git-merge three-parents [] nil octopus-gave-up)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

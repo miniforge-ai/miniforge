@@ -214,7 +214,9 @@
    reason (dirty worktree, repo corruption, fatal error) rather than
    producing conflict markers. Routing this through the conflict-
    resolution loop would mask the original cause; surface as a
-   merge-failed anomaly so the operator sees the real problem."
+   merge-failed anomaly so the operator sees the real problem. Octopus
+   giving up on a conflict also leaves no unmerged entries; `run-merge!`
+   retries those parents as chained two-parent merges first."
   [task-id strategy parents input-key git-result]
   {:anomaly/category :anomalies/dag-multi-parent-merge-failed
    :anomaly/message  (messages/t :dag.merge/merge-failed-fatal
