@@ -16,7 +16,8 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.sandbox-lifecycle.interface.activity
-  "API surface class 1. A separate authorized environment timeline."
+  "API surface class 1 for authorized local activity reads.
+   API surface class 2 for decoding the first-party JSON activity page."
   (:require
    [ai.miniforge.runtime-signing.interface.protocol :as protocol]
    [ai.miniforge.sandbox-lifecycle.activity :as activity]

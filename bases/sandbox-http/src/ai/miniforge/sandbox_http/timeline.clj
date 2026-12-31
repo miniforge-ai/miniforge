@@ -16,7 +16,7 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.sandbox-http.timeline
-  "Environment activity for an authenticated local read."
+  "API surface class 1. Internal adapter for authenticated local activity reads."
   (:require
    [ai.miniforge.content-hash.interface :as hash]
    [ai.miniforge.sandbox-http.response :as response]

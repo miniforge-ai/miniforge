@@ -16,7 +16,7 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.sandbox-lifecycle.activity-response
-  "Validate one environment activity response without treating it as an operation stream."
+  "API surface class 2. Validate a first-party JSON activity page for one environment."
   (:require
    [ai.miniforge.sandbox-lifecycle.document :as document]
    [ai.miniforge.sandbox-lifecycle.registry :as registry]
