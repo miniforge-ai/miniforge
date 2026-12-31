@@ -19,6 +19,7 @@
   "Negotiated operations with the enrolled local Sandbox service."
   (:require
    [ai.miniforge.sandbox-client.completion :as completion]
+   [ai.miniforge.sandbox-lifecycle.interface.activity :as activity]
    [ai.miniforge.sandbox-lifecycle.interface.catalog :as catalog]
    [ai.miniforge.sandbox-lifecycle.interface.discovery :as discovery]
    [ai.miniforge.sandbox-lifecycle.interface.inventory :as inventory]
@@ -96,10 +97,12 @@
     (= 409 status) {:outcome :conflict}
     (and (= :catalog verb) (= 200 status))
     (if-let [value (catalog/decode limit body)] {:outcome :read :value value} {:outcome :unavailable})
-    (= :create verb) (accepted status limit body)
+    (#{:create :reset :clone} verb) (accepted status limit body)
     (and (= :status verb) (= 200 status))
     (snapshot settings #(exchange! settings % identity) id (aclone ^bytes body))
     (and (= :events verb) (#{200 410} status)) (events (:tenant pins) id (or after 0) status limit body)
+    (and (= 200 status) (= :activity verb))
+    (if-let [value (activity/decode id (nth command 2 nil) limit body)] {:outcome :read :value value} {:outcome :unavailable})
     (and (= 200 status) (#{:list :inspect} verb))
     (if-let [value (inventory/decode command limit body)] {:outcome :read :value value} {:outcome :unavailable})
     (= :plan verb) (review settings command status body)
@@ -109,7 +112,7 @@
 
 (defn ^{:stratum 2} invoke! [client command request]
   ;; A read can outlive the profile that provisioned the environment.
-  (let [{:keys [pins limit profile] :as settings} (if (#{:capabilities :status :events :catalog :list :inspect} (first request))
+  (let [{:keys [pins limit profile] :as settings} (if (#{:capabilities :status :events :catalog :list :inspect :activity} (first request))
                                                     (dissoc client :profile)
                                                     client)
         {:keys [status body]} (exchange! settings [:capabilities] identity)
@@ -126,5 +129,5 @@
             result (exchange! settings request (partial interpret (assoc settings :profiles chosen) frozen))]
         (case result
           nil {:outcome :unavailable}
-          :lost {:outcome (if (#{:create :plan} (first request)) :uncertain :unavailable)}
+          :lost {:outcome (if (#{:create :plan :reset :clone} (first request)) :uncertain :unavailable)}
           result)))))
