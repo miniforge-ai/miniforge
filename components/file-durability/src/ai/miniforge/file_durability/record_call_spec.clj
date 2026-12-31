@@ -15,6 +15,10 @@
    [:record/timeout-ms lock/Milliseconds]
    [:record/exit-timeout-ms lock/Milliseconds]])
 
+(def ^{:stratum 0} LaunchRecordCount
+  "Bound a guarded turn to at most four serial record operations."
+  [:int {:min 1 :max 4}])
+
 (def ^{:stratum 0} LaunchStopFlag
   [:fn #(and (instance? clojure.lang.Ref %) (boolean? @%))])
 
@@ -23,6 +27,8 @@
 (def ^{:stratum 1} Arguments [:tuple spec/QualifiedRoot record/Request Budget])
 
 (def ^{:stratum 1} GuardArguments
-  [:tuple spec/QualifiedRoot record/RecordId Budget LaunchStopFlag fn?])
+  [:tuple spec/QualifiedRoot record/RecordId
+   (conj Budget [:launch/record-count {:optional true} LaunchRecordCount])
+   LaunchStopFlag fn?])
 
 (comment Arguments)

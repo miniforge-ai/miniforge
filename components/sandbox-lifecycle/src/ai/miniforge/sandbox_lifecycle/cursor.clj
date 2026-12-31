@@ -61,13 +61,19 @@
         (when (= token (encode text)) (re-matches form text)))
       (catch IllegalArgumentException _ nil))))
 
+(defn- ^{:stratum 1} token-for [custody statement position]
+  (let [{:signature/keys [key-id value]} (signing/sign custody statement)
+        text (str position ":" key-id ":" value)]
+    (when (re-matches form text) (encode text))))
+
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} activity [custody scope visible position]
+  (token-for custody [:sandbox/activity-v1 scope (subvec visible 0 position)] position))
 
 (defn ^{:stratum 2} issue [custody context position]
   (when (and (binding? context) (valid-position? position))
-    (let [{:signature/keys [key-id value]} (signing/sign custody [:sandbox/replay-v1 context position])
-          text (str position ":" key-id ":" value)]
-      (when (re-matches form text) (encode text)))))
+    (token-for custody [:sandbox/replay-v1 context position] position)))
 
 (defn ^{:stratum 2} verify [custody context token]
   (when-let [[_ n id value] (decode token)]
@@ -76,3 +82,14 @@
                  (signing/signed? custody [:sandbox/replay-v1 context position]
                                   {:signature/key-id id :signature/value value}))
         position))))
+
+(defn ^{:stratum 2} resume-activity [custody scope visible token]
+  (let [[_ n id value] (decode token)
+        position (when n (parse-long n))
+        result (when (and position (<= position (count visible)))
+                 (signing/check custody [:sandbox/activity-v1 scope (subvec visible 0 position)]
+                                {:signature/key-id id :signature/value value}))]
+    (cond
+      (true? result) position
+      (or (false? result) (nil? result)) nil
+      :else :unavailable)))

@@ -52,7 +52,7 @@
     (let [id (:workflow/id request)
           parent (when (and (some? actor) (ready? host request)) (read-parent! actor id))]
       (if (and parent (authority/parent-claims host actor id parent))
-        (start/launch! (bind-child host actor parent) request actor)
+        (start/launch! :delegated (bind-child host actor parent) request actor)
         (refused)))
     (catch InterruptedException _
       (.interrupt (Thread/currentThread))

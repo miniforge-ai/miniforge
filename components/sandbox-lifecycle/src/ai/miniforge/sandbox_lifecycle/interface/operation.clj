@@ -62,6 +62,13 @@
       (display/valid? view) (replay/snapshot custody context state view allowed?)
       :else :unavailable)))
 
+(defn ^{:stratum 0} before-launch?
+  "Under the service fence confirm the signed, intact two-event prefix.
+   Only the worker owning this operation can interpret it as unsent."
+  [ports facts now]
+  (and (instance? Instant now) (start/valid? facts)
+       (= {:ledger/revision 2} (progress/provision! ports facts (:request facts) now :before-launch))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} read-create!

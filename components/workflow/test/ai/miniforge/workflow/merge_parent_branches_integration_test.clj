@@ -121,6 +121,18 @@
 (defn- ^{:stratum 1} file-at [commit-sha path]
   (:out (run-git! *repo* "show" (str commit-sha ":" path))))
 
+(defn- ^{:stratum 1} parent-count [commit-sha]
+  (-> (run-git! *repo* "rev-list" "--parents" "-n" "1" commit-sha)
+      :out
+      str/trim
+      (str/split #"\s+")
+      count
+      dec))
+
+(def ^{:stratum 1} ^:private default-three-parent-task
+  "The same task with no merge strategy, so it takes the default :git-merge."
+  (dissoc sequential-three-parent-task :task/merge-strategy))
+
 (defn- ^{:stratum 1} step-resolving-edit-fn
   "Mock agent-edit-fn that resolves the conflict on `conflict-path` with
    `resolution-content` for the conflicting step and stages it, as the
@@ -563,6 +575,39 @@
           "step 1 was resolved before step 2 conflicted")
       (is (str/blank? (:out (run-git! *repo* "for-each-ref" "refs/miniforge/dag-base/")))
           "no namespaced base ref"))))
+
+;------------------------------------------------------------------------------ Tests: :git-merge over 3+ parents
+(deftest ^{:stratum 2} git-merge-three-disjoint-parents-is-one-octopus-commit-test
+  (testing "given three parents touching disjoint files under the default
+            strategy → one octopus merge commit with all three as parents"
+    (create-parent-branch! "task-a" "src/a.txt" "from a\n")
+    (create-parent-branch! "task-b" "src/b.txt" "from b\n")
+    (create-parent-branch! "task-c" "src/c.txt" "from c\n")
+    (let [result (dag-orch/merge-parent-branches! (ctx-with-registry three-parent-branches)
+                                                  default-three-parent-task)]
+      (is (dag/ok? result))
+      (is (= 3 (parent-count (get-in result [:data :commit-sha])))))))
+
+(deftest ^{:stratum 2} git-merge-octopus-refusal-chains-two-parent-merges-test
+  (testing "given three parents where two add the same file under the
+            default strategy → octopus refuses without conflict markers, the
+            parents merge as chained two-parent steps, and the step that
+            conflicts is resolved"
+    (create-parent-branch! "task-a" conflict-path "from a\n")
+    (create-parent-branch! "task-b" conflict-path "from b\n")
+    (create-parent-branch! "task-c" "src/c.txt" "from c\n")
+    (let [seen (atom [])
+          ctx (with-edit-fn (ctx-with-registry three-parent-branches) (step-resolving-edit-fn seen))
+          result (dag-orch/merge-parent-branches! ctx default-three-parent-task)
+          commit-sha (get-in result [:data :commit-sha])]
+      (is (dag/ok? result) (pr-str result))
+      (is (= :git-merge (get-in result [:data :strategy])))
+      (is (= [1] (map :merge/step @seen))
+          "the conflict stopped at the step that merged task-b")
+      (is (= 2 (parent-count commit-sha))
+          "the base is the last two-parent step, not an octopus commit")
+      (is (contains? (tree-paths commit-sha) "src/c.txt"))
+      (is (= (resolution-content 1) (file-at commit-sha conflict-path))))))
 
 (use-fixtures :each temp-repo-fixture)
 

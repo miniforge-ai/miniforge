@@ -91,11 +91,19 @@
      when the merge succeeded but rev-parse HEAD failed (rare
      infrastructure case).
 
+   When octopus refuses a :git-merge of 3+ parents, the parents merge
+   again as chained two-parent steps in declaration order (spec §10.3),
+   so a content conflict stops at its step with the markers the
+   resolution sub-workflow resolves (spec §4.1).
+
    Caller checks `response/success?` for the happy path and dispatches
    on `:anomaly/category` for the failure path."
   [worktree-path task-id strategy parents input-key]
   (case strategy
-    :git-merge        (merge-exec/run-git-merge!        worktree-path task-id parents input-key strategy)
+    :git-merge        (let [outcome (merge-exec/run-git-merge! worktree-path task-id parents input-key strategy)]
+                        (if (merge-exec/octopus-refused? parents outcome)
+                          (merge-exec/run-sequential-merge! worktree-path task-id parents input-key strategy 1)
+                          outcome))
     :sequential-merge (merge-exec/run-sequential-merge! worktree-path task-id parents input-key strategy 1)
     ;; Defensive — supported-merge-strategies guards upstream stop us
     ;; from reaching this branch in normal flow. If we do, surface a
@@ -192,10 +200,12 @@
 (defn- ^{:stratum 0} merge-rest-after-resolution!
   "Finish a merge whose conflict has been resolved and committed in
    `worktree`; `resolution` is that resolution's unwrapped data
-   (`:commit-sha`, `:iterations`). A :sequential-merge conflict carries
+   (`:commit-sha`, `:iterations`). A conflict in chained two-parent steps
+   (:sequential-merge, or a :git-merge after octopus refused) carries
    its `:merge/step`; the parents after that step still merge onto the
-   resolution commit, and any of them may conflict in turn. A :git-merge
-   conflict has no step: the resolution commit is the whole merge."
+   resolution commit, and any of them may conflict in turn. A conflict
+   in a single :git-merge has no step: the resolution commit is the
+   whole merge."
   [worktree task-id parents input-key strategy conflict-anomaly resolution]
   (if-let [step (:merge/step conflict-anomaly)]
     (merge-exec/run-sequential-merge! worktree task-id parents input-key strategy (inc step))
@@ -258,8 +268,8 @@
 
 (defn ^{:stratum 1} attempt-resolution!
   "Spec §6.1 conflict path. Runs the resolution sub-workflow on the
-   conflict, then merges any :sequential-merge parents after the
-   resolved step; a later step's conflict is resolved the same way.
+   conflict, then merges any parents after the resolved step of chained
+   two-parent merges; a later step's conflict is resolved the same way.
    Once every parent is in, writes the namespaced ref and returns the
    standard merge-success shape, with `:resolved?` and
    `:resolution-iterations` (summed over every resolved conflict).

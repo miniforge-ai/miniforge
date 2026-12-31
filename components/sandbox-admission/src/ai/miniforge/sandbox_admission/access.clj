@@ -32,7 +32,7 @@
         (and (= target (dissoc object :creator))
              (= :allow (checker snapshot principal action object)))))))
 
-(defn- ^{:stratum 0} intact? [{:keys [actor request objects digest] :as record}]
+(defn ^{:stratum 0} intact? [{:keys [actor request objects digest] :as record}]
   (and (m/validate intent/Record record) (= digest (intent/fingerprint actor [request objects]))
        (= (:checksum record) (intent/fingerprint :immutable-record (dissoc record :checksum)))))
 

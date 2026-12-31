@@ -75,6 +75,10 @@
 (defn- ^{:stratum 0} spec-run-context [intent]
   {:execution/input {:intent intent}})
 
+(defn- ^{:stratum 0} dag-run-context [create-pr? phases]
+  {:execution/opts {:create-pr? create-pr?}
+   :execution/workflow {:workflow/pipeline (mapv #(hash-map :phase %) phases)}})
+
 (defn- ^{:stratum 0} task-create-pr [run-opts task-def]
   (:create-pr? (dag-orch/task-sub-opts {:execution/opts run-opts} task-def)))
 
@@ -170,11 +174,15 @@
         (commit-brick! root "components/index-quality")
         (isolation/git! (isolation/launch-env) root "checkout" "--quiet" "-b" checked-out-branch)
         (commit-brick! root "components/canary")
-        (is (= {:canary [] :uses-canary [:canary]
-                :index-quality [] :uses-index-quality []}
-               (->> (dag-orch/plan->dag-tasks plan context)
-                    (map (juxt :task/id :task/deps))
-                    (into {}))))
+        (let [tasks (dag-orch/plan->dag-tasks plan context)]
+          (is (= {:canary [] :uses-canary [:canary]
+                  :index-quality [] :uses-index-quality []}
+                 (->> tasks
+                      (map (juxt :task/id :task/deps))
+                      (into {}))))
+          (is (= ["Calls canary.interface/run-canary."]
+                 (->> tasks first :task/dependent-tasks (map :task/description)))
+              "the task the added edge depends on lists the task that now depends on it"))
         (finally
           (isolation/delete-tree! root))))))
 
@@ -727,6 +735,22 @@
           (dag-orch/emit-batch-events! results ::stream "wf-1")
           (is (= #{id-a} (set @completed-calls)))
           (is (= #{id-b} (set @failed-calls))))))))
+
+(deftest ^{:stratum 1} task-sub-input-dependent-tasks-test
+  (let [dependents [{:task/description "Add the CLI command"}]
+        depended-on (assoc (make-task-def id-a "A") :task/dependent-tasks dependents)
+        reviewed-run (dag-run-context false [:implement :verify :review])]
+    (testing "given a task others depend on, in a run that reviews its whole change → their summaries reach the sub-workflow's input"
+      (is (= dependents (:task/dependent-tasks (dag-orch/task-sub-input depended-on reviewed-run)))))
+    (testing "given a run whose tasks open pull requests → no :task/dependent-tasks: the run skips its own review"
+      (is (not (contains? (dag-orch/task-sub-input depended-on (dag-run-context true [:implement :verify :review]))
+                          :task/dependent-tasks))))
+    (testing "given a workflow with no review phase → no :task/dependent-tasks"
+      (is (not (contains? (dag-orch/task-sub-input depended-on (dag-run-context false [:implement :verify]))
+                          :task/dependent-tasks))))
+    (testing "given a task nothing depends on → no :task/dependent-tasks"
+      (is (not (contains? (dag-orch/task-sub-input (make-task-def id-a "A") reviewed-run)
+                          :task/dependent-tasks))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

@@ -18,6 +18,7 @@
 (ns ai.miniforge.agent-environment.lifecycle.active-lease
   "Confirm the provider identity and read the current active lease."
   (:require
+   [ai.miniforge.agent-environment.interface.protocol :as protocol]
    [ai.miniforge.agent-environment.lease :as lease]
    [ai.miniforge.agent-environment.lifecycle :as lifecycle]
    [ai.miniforge.agent-environment.lifecycle.support :as support]
@@ -51,14 +52,23 @@
        (= (:acting/tenant-id acting) (:environment/tenant-id request))
        (= (:acting/principal-id acting) (:environment/principal-id request))))
 
-(defn- ^{:stratum 0} original-token [{:ledger/keys [entry revision]} grant-id request]
+(defn- ^{:stratum 0} original-token [{:ledger/keys [entry revision]} grant-id request states]
   (let [token (lease/current-lease entry)]
-    (when (and (pos-int? revision) (= :state/provisioned (:entry/state entry))
+    (when (and (pos-int? revision) (contains? states (:entry/state entry))
                (= 1 (:entry/generation entry) (:lease/generation token))
                (= grant-id (:entry/grant-id entry))
                (= request (:entry/request entry)) (lease/same-request? entry request)
                (= (lease/request-key request) (lease/lease-key token)))
       token)))
+
+(defn- ^{:stratum 0} observed? [c row token request]
+  (let [{:environment/keys [namespace uid] :as environment} (get-in row [:ledger/entry :entry/environment])]
+    (when (and (string? uid) (seq uid) (= token (lease/lease-for request uid 1))
+               (= request (:environment/request environment))
+               (= namespace (lease/namespace-name request)))
+      (anomaly/let-ok [seen (protocol/observe (support/provider c)
+                                              {:target/namespace namespace :target/uid uid :target/generation 1})]
+        (and (= uid (:observed/uid seen)) (= 1 (:observed/generation seen)))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -85,12 +95,21 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
+(defn ^{:stratum 2} observe-initial-acquisition [c acting grant-id request]
+  (when (eligible? acting request)
+    (let [k (lease/request-key request)
+          db (:controller/ledger c)]
+      (anomaly/let-ok [row (checked k (store/read-entry db k))
+                       token (original-token row grant-id request #{:state/provisioned :state/cancelled})
+                       found? (when token (observed? c row token request))]
+        (when found? (confirmed-binding! db k row))))))
+
 (defn ^{:stratum 2} initial-acquisition [c acting grant-id request]
   (when (eligible? acting request)
     (let [k (lease/request-key request)
           db (:controller/ledger c)]
       (anomaly/let-ok [row (checked k (store/read-entry db k))
-                       token (original-token row grant-id request)
+                       token (original-token row grant-id request #{:state/provisioned})
                        live (when token (active-lease c acting token))]
         (when (and token (= token (:environment/lease live)))
           (confirmed-binding! db k row))))))

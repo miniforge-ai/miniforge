@@ -82,22 +82,17 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} thrown-failure-class
-  "The canonical failure class (N1 §5.3.3) of a run that threw THROWN,
-   carried by THROWABLE. Nil when the run was interrupted: THROWABLE or a
-   cause in its chain is an interruption, or THROWN is an anomaly made
-   from one. The run was then cancelled, and N3 §3.21 says consumers that
-   count failures must not count a cancellation. Otherwise a thrown
-   anomaly's type, subtype and category decide first, then the exception's
-   class and message, as they do for the workflow runner's own failed
-   event. The class is the one an anomaly made from an exception
-   preserved, not the wrapper `throw+` throws it in."
+(defn ^{:stratum 1} thrown-failure-options
+  "Return nil for an interruption, including a wrapped cause or an anomaly
+   from the owner lock. Otherwise classify the anomaly before its exception
+   and preserve its original diagnostic for dependency attribution."
   [thrown throwable]
   (when-not (or (some #(or (instance? InterruptedException %)
                            (contains? interruption-class-names (.getName (class %))))
                       (take-while some? (iterate ex-cause throwable)))
-                (contains? interruption-class-names (get-in thrown [:anomaly/data :anomaly/ex-class])))
-    (failure-classifier/classify
+                (contains? interruption-class-names (get-in thrown [:anomaly/data :anomaly/ex-class]))
+                (contains? interruption-class-names (:anomaly/ex-class thrown)))
+    (failure-classifier/event-options
      (cond-> {:exception/class (or (get-in thrown [:anomaly/data :anomaly/ex-class])
                                    (:anomaly/ex-class thrown)
                                    (str (type throwable)))
@@ -106,6 +101,11 @@
        (:anomaly/message thrown) (assoc :error/message (:anomaly/message thrown))))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} thrown-failure-class
+  "The run lifecycle treats a classless interruption as cancellation."
+  [thrown throwable]
+  (:failure/class (thrown-failure-options thrown throwable)))
 
 (defn ^{:stratum 2} execute-with-events [{:keys [run-pipeline workflow workflow-input context artifact-store
                                                  event-stream workflow-id sandbox-cleanup opts
@@ -132,7 +132,7 @@
           (when-not @completed?
             (lifecycle/publish-failure-event! event-stream workflow-id :interrupted
                                               (messages/t :workflow-runner/stopped {:error (ex-message e)})
-                                              (thrown-failure-class thrown e))
+                                              (thrown-failure-options thrown e))
             (reset! completed? true))
           (throw+)))
       (finally

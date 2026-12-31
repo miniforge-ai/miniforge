@@ -33,6 +33,7 @@
    [ai.miniforge.logging.interface :as log]
    [ai.miniforge.workflow.dag-merge-git :as merge-git]
    [ai.miniforge.workflow.dag-plan-component-deps :as component-deps]
+   [ai.miniforge.workflow.dag-plan-dependents :as dependents]
    [ai.miniforge.workflow.task-id :as task-id]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -329,7 +330,8 @@
    then a dependency on each brick's creator for every task that names a
    brick another task creates (`dag-plan-component-deps`). A brick counts
    as created when it is absent from the spec branch, the base every root
-   task's worktree forks from."
+   task's worktree forks from. Last, each task gets the tasks that depend
+   on it (`dag-plan-dependents`)."
   [plan context]
   (let [tasks (:plan/tasks plan [])
         valid-task-ids (set (map (comp normalize-task-id :task/id) tasks))
@@ -342,7 +344,7 @@
                                          (default-spec-branch context))
         creator-wired (component-deps/add-creator-deps stratum-wired existing-brick?)]
     (log-creator-deps! logger (:plan/id plan) creator-wired)
-    (:tasks creator-wired)))
+    (dependents/add-dependent-tasks (:tasks creator-wired))))
 
 ;; Plan Analysis
 (defn ^{:stratum 2} parallelizable-plan? [plan]

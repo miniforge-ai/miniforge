@@ -10,7 +10,8 @@
 
 (defn ^{:stratum 0} issue [id stopped? budget]
   (let [{:record/keys [timeout-ms exit-timeout-ms]} budget
-        total (+ (get budget :record/startup-timeout-ms 0) timeout-ms exit-timeout-ms)]
+        per-record (+ (get budget :record/startup-timeout-ms 0) timeout-ms exit-timeout-ms)
+        total (* (get budget :launch/record-count 1) per-record)]
     {:id id :stopped? stopped? :phase (ref :pending)
      :until (deadline/after-ms total) :reply (promise)}))
 

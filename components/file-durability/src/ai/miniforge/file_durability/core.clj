@@ -98,7 +98,7 @@
 
 (defn ^{:stratum 2} with-current-record! [root id budget stopped? prepare!]
   (let [turn (ticket/issue id stopped? budget)]
-    (coordinator/submit! turn (partial launch! root id budget prepare!))))
+    (coordinator/submit! turn (partial launch! root id (dissoc budget :launch/record-count) prepare!))))
 
 (comment
   ::durability-boundary)

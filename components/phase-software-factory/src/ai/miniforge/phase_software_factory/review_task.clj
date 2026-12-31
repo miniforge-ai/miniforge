@@ -205,6 +205,8 @@
                (assoc :task/files-in-scope (vec (:files-in-scope input)))
                criteria
                (assoc :task/acceptance-criteria criteria)
+               (seq (:task/dependent-tasks input))
+               (assoc :task/dependent-tasks (vec (:task/dependent-tasks input)))
                formatted
                (assoc :task/knowledge-context formatted)
                behavior-addendum
