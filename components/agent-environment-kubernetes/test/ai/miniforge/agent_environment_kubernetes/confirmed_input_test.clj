@@ -36,6 +36,19 @@
       (is (= :timed-out (:outcome (process/awaited child input limits))))
       (is (not (.isAlive child))))))
 
+(deftest ^{:stratum 0} test-diagnostics-before-the-marker
+  (doseq [limit [262145 128]]
+    (let [script "printf '%262144s' x >&2; printf '!'; cat"
+          child (.start (ProcessBuilder. ^java.util.List ["sh" "-c" script]))
+          input {:confirm! (constantly true) :supply! (constantly "sample")}
+          limits {:max-bytes limit :deadline-ms 3000 :grace-ms 100}
+          result (process/awaited child input limits)]
+      (if (= 128 limit)
+        (is (= :overflowed (:outcome result)))
+        (is (= [:exited 0 "ok\nsample" 262144]
+               [(:outcome result) (:exit result) (:out result) (count (:err result))])))
+      (is (not (.isAlive child))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} test-hold-input-until-the-open-channel-is-confirmed

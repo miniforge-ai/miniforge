@@ -37,7 +37,9 @@ A failed check stops the exchange. Treat an unknown end conservatively.
 Exercise wrong or missing UID, another principal, time spent in setup,
 expiry after channel establishment and a replacement pod. Check that
 the approval callback refuses a malformed greeting, a failed check and
-an exception. Verify a valid exchange and withdrawal before retry.
+an exception. Write 256 KiB of diagnostics before the greeting. Verify
+that the exchange completes under the limit and stops on overflow.
+Verify a valid exchange and withdrawal before retry.
 
 ## Deployment Plan
 

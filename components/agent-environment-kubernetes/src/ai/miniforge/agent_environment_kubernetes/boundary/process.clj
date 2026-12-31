@@ -85,7 +85,7 @@
 
 (defn- ^{:stratum 1} deadline-after [ms] (+ (System/nanoTime) (* nanos-per-ms ms)))
 
-(defn- ^{:stratum 1} input! [^Process process {:keys [confirm! supply!]} deadline]
+(defn- ^{:stratum 1} input! [^Process process {:keys [confirm! supply!]} deadline err]
   ;; Consume the marker from this connection before the final identity read.
   ;; The remote command waits for the acknowledgement before starting.
   (try+
@@ -102,7 +102,7 @@
     (catch Object _
       (let [cause (:throwable &throw-context)]
         (if (instance? Error cause)
-          (do (subprocess/stop-tree! process 0) (throw+))
+          (do (stopped process [err] 0 :unconfirmed) (throw+))
           :unconfirmed)))))
 
 (defn- ^{:stratum 1} ending
@@ -130,16 +130,17 @@
   [^Process process stdin {:keys [deadline-ms deadline-nanos max-bytes grace-ms]}]
   (let [relative (deadline-after deadline-ms)
         deadline (min relative (or deadline-nanos relative))
+        limits {:max-bytes max-bytes :on-overflow #(subprocess/stop-tree! process grace-ms)}
+        ;; Diagnostics can fill a pipe before the marker arrives on stdout.
+        err (subprocess/drain-stream (.getErrorStream process) limits)
         guarded? (map? stdin)
         input (cond
                 (zero? (left-ns deadline)) :timed-out
-                guarded? (input! process stdin deadline)
+                guarded? (input! process stdin deadline err)
                 :else stdin)]
     (if (keyword? input)
-      (stopped process [] grace-ms input)
-      (let [limits {:max-bytes max-bytes :on-overflow #(subprocess/stop-tree! process grace-ms)}
-            drains [(subprocess/drain-stream (.getInputStream process) limits)
-                    (subprocess/drain-stream (.getErrorStream process) limits)]
+      (stopped process [err] grace-ms (overflow-kept input [err]))
+      (let [drains [(subprocess/drain-stream (.getInputStream process) limits) err]
             _ (fed! process input (when (or guarded? deadline-nanos) deadline))
             ended (overflow-kept (ending process drains deadline) drains)]
         (if (= :exited ended)
