@@ -18,7 +18,10 @@
 (ns ai.miniforge.agent-environment.staged-acquisition-test
   (:require
    [ai.miniforge.agent-environment.conformance.fixtures :as fx]
+   [ai.miniforge.agent-environment.fake.world :as world]
    [ai.miniforge.agent-environment.interface :as env]
+   [ai.miniforge.agent-environment.interface.protocol :as protocol]
+   [ai.miniforge.execution-grant.interface :as grant]
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.ledger-store.interface.protocol :as store]
    [clojure.test :refer [deftest is]]))
@@ -40,6 +43,27 @@
     (is (empty? @(:state provider)))
     (is (identical? @handle @handle))
     (is (= 1 (count (fx/outcomes w :environment/acquire))))))
+
+(defn- ^{:stratum 0} synchronous [provider]
+  (reify protocol/EnvironmentProvider
+    (capabilities [_] (protocol/capabilities provider))
+    (probe [_ request] (protocol/probe provider request))
+    (provision! [_ target request] (protocol/provision! provider target request))
+    (observe [_ target] (protocol/observe provider target))
+    (exec! [_ target command] (protocol/exec! provider target command))
+    (write-file! [_ target path text] (protocol/write-file! provider target path text))
+    (read-file [_ target path] (protocol/read-file provider target path))
+    (cancel! [_ target] (protocol/cancel! provider target))
+    (deprovision! [_ target] (protocol/deprovision! provider target))))
+
+(defn- ^{:stratum 0} authorize! [{:keys [a run-id now expires-at grants]} keyed?]
+  (let [scope {:environment/tenant-id (:acting/tenant-id a) :environment/run-id run-id}
+        record (grant/issue {:principal (str (:acting/principal-id a)) :effect-class :effect/provision
+                             :scope (cond-> scope keyed? (assoc :environment/namespace-key? true))
+                             :expires-at expires-at}
+                            now)]
+    (swap! grants assoc (:grant/id record) record)
+    record))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -63,5 +87,24 @@
     (swap! grants dissoc (:grant/id grant))
     (is (true? (get-in (env/start-initial-acquisition! c a grant request) [:anomaly/data :environment/pre-reservation?])))
     (is (empty? (store/entries (:controller/ledger c))))))
+
+(deftest ^{:stratum 1} test-stage-refuses-otherwise-admissible-requests
+  (doseq [scenario [:synchronous :dedicated :keyed :placement]]
+    (let [caps (assoc world/default-capabilities :capabilities/namespace-key? true)
+          provider (env/fake-provider {:fake/capabilities caps})
+          runtime (if (= :synchronous scenario) (synchronous provider) provider)
+          level (if (= :dedicated scenario) :isolation/dedicated-kernel :isolation/shared-kernel)
+          {:keys [c a] :as w} (fx/world runtime level)
+          request (fx/request w a)
+          candidate (cond-> request
+                      (= :keyed scenario) (assoc :environment/namespace-key? true)
+                      (= :placement scenario) (assoc :environment/placement-id (:environment/template-hash request)))
+          record (authorize! w (= :keyed scenario))
+          denial (env/start-initial-acquisition! c a record candidate)]
+      (is (= :anomalies.agent-environment/preflight-failed (anomaly/subtype denial)) (name scenario))
+      (is (true? (get-in denial [:anomaly/data :environment/pre-reservation?])))
+      (is (empty? (store/entries (:controller/ledger c))))
+      (is (empty? @(:state provider)))
+      (is (= 1 (get-in (env/acquire! c a record candidate) [:environment/lease :lease/generation]))))))
 
 (comment (test-stage-only-the-first-acquisition))
