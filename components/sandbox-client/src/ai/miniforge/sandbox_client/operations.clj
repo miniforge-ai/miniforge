@@ -21,6 +21,7 @@
    [ai.miniforge.sandbox-client.completion :as completion]
    [ai.miniforge.sandbox-lifecycle.interface.catalog :as catalog]
    [ai.miniforge.sandbox-lifecycle.interface.discovery :as discovery]
+   [ai.miniforge.sandbox-lifecycle.interface.inventory :as inventory]
    [ai.miniforge.sandbox-lifecycle.interface.page :as page]
    [ai.miniforge.sandbox-lifecycle.interface.plan :as plan]
    [ai.miniforge.sandbox-lifecycle.interface.polling :as poll]
@@ -99,6 +100,8 @@
     (and (= :status verb) (= 200 status))
     (snapshot settings #(exchange! settings % identity) id (aclone ^bytes body))
     (and (= :events verb) (#{200 410} status)) (events (:tenant pins) id (or after 0) status limit body)
+    (and (= 200 status) (#{:list :inspect} verb))
+    (if-let [value (inventory/decode command limit body)] {:outcome :read :value value} {:outcome :unavailable})
     (= :plan verb) (review settings command status body)
     :else {:outcome :unavailable}))
 
@@ -106,7 +109,7 @@
 
 (defn ^{:stratum 2} invoke! [client command request]
   ;; A read can outlive the profile that provisioned the environment.
-  (let [{:keys [pins limit profile] :as settings} (if (#{:capabilities :status :events} (first request))
+  (let [{:keys [pins limit profile] :as settings} (if (#{:capabilities :status :events :catalog :list :inspect} (first request))
                                                     (dissoc client :profile)
                                                     client)
         {:keys [status body]} (exchange! settings [:capabilities] identity)
