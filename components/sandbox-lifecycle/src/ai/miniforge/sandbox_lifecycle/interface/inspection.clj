@@ -20,7 +20,8 @@
   (:require
    [ai.miniforge.sandbox-lifecycle.fence :as fence]
    [ai.miniforge.sandbox-lifecycle.inspection :as inspection]
-   [ai.miniforge.sandbox-lifecycle.inspection-schema :as schema]))
+   [ai.miniforge.sandbox-lifecycle.inspection-schema :as schema]
+   [ai.miniforge.sandbox-lifecycle.interface.inventory :as public]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -44,3 +45,33 @@
       (fence/check-fence action actor checked request)
       :not-found)
     :invalid))
+
+(defn- ^{:stratum 0} select-visible [actor id found row]
+  (let [candidate (str (get-in row [:object :id]))
+        checked (schema/checked-row candidate actor row)]
+    (case (when checked (inspection/permission actor checked))
+      :deny found
+      :allow (if (= candidate id) checked found)
+      (reduced :unavailable))))
+
+(defn- ^{:stratum 0} display! [actor row]
+  (let [summary (public/summary row)
+        detail (public/detail row)]
+    (if (and summary detail)
+      (cond-> (merge summary detail)
+        (= :matched (inspection/binding-status actor row))
+        (assoc "leaseId" (:lease-id row) "leaseGeneration" (get-in row [:lease :lease/generation])))
+      :unavailable)))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} inspect-inventory!
+  "Supply unique protected rows under the authority lock. Complete all
+   read decisions before confirming a lease. An unavailable decision
+   also masks an absent ID. Never reuse the selection across requests."
+  [id actor rows]
+  (let [row (reduce (partial select-visible actor id) nil rows)]
+    (case row
+      nil :not-found
+      :unavailable :unavailable
+      (display! actor row))))
