@@ -1,7 +1,7 @@
 ;; Title: Miniforge.ai
 ;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
 (ns ai.miniforge.phase-opsv.boundary.kubernetes-effect-handoff
-  "Preserve fatal admission failures without reclassifying a transport start."
+  "Preserve fatal failures without losing the transport's submission status."
   (:require [ai.miniforge.effect-transaction.interface :as effect]
             [ai.miniforge.phase-opsv.boundary.http-transport :as transport]
             [ai.miniforge.phase-opsv.boundary.kubernetes-effect-http :as http]
@@ -15,12 +15,12 @@
   (when (Thread/interrupted) (vreset! interrupted? true))
   @interrupted?)
 
-(defn- ^{:stratum 0} admit! [stage defer! dispatch launch!]
-  (try+ (dispatch launch!)
+(defn- ^{:stratum 0} preserve-fatal! [stage defer! operation value]
+  (try+ (operation value)
         (catch Error error
-          (case @stage
-            ::submitted (defer! error)
-            ::starting nil
+          ;; Once submission is possible the provider must settle uncertainty first.
+          (if (#{::starting ::submitted} @stage)
+            (defer! error)
             (reset! stage error))
           (throw+ error))))
 
@@ -67,9 +67,9 @@
 
 (defn ^{:stratum 2} call! [settings record dispatch observe! diagnostics permit! defer!]
   (let [stage (atom ::admitting)
-        admission (partial admit! stage defer! dispatch)
+        protect #(partial preserve-fatal! stage defer! %)
         start! (partial launch! stage settings record permit! defer!)
-        result (effect/call-with-provider-handoff! admission start! observe! diagnostics)]
+        result (effect/call-with-provider-handoff! (protect dispatch) start! (protect observe!) diagnostics)]
     (if (instance? Error @stage) (throw+ @stage) result)))
 
-(comment ::fatal-errors-before-transport-survive-provider-accounting)
+(comment ::fatal-errors-survive-provider-accounting)

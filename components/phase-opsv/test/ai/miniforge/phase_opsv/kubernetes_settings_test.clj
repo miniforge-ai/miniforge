@@ -52,15 +52,14 @@
     (with-redefs [config/load-config-resource (partial failures/throw-failure! failure)]
       (is (thrown? AssertionError (settings/defaults!)))
       (is (thrown? AssertionError (settings/load-settings (fixture/settings))))))
-  (let [failure (failures/structured-failure (InterruptedException.))
-        operation (partial settings/load-settings (fixture/settings))]
+  (doseq [operation [settings/defaults! (partial settings/load-settings (fixture/settings))]
+          :let [failure (failures/structured-failure (InterruptedException.))]]
     (with-redefs [config/load-config-resource (partial failures/throw-failure! failure)]
-      (doseq [read! [settings/defaults! operation]]
-        (let [[thrown flagged?] (failures/interrupted-result read!)
-              leaked? (Thread/interrupted)]
-          (is (instance? InterruptedException thrown))
-          (is flagged?)
-          (is (false? leaked?)))))))
+      (let [[thrown flagged?] (failures/interrupted-result operation)
+            leaked? (Thread/interrupted)]
+        (is (instance? InterruptedException thrown))
+        (is flagged?)
+        (is (false? leaked?))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

@@ -118,20 +118,31 @@
         (is (= record (get-in result [:anomaly/data :effect/transaction])))
         (assert-no-submission! :replicas/submission-refused record calls)))))
 
-(defn- ^{:stratum 1} check-synchronous-start-failure! [failure scenario]
-  (let [starts (atom 0)]
-    (with-redefs [http/start! (fn [_] (swap! starts inc) (throw+ failure))]
-      (let [[result _] (trial/execute scenario)
+(defn- ^{:stratum 1} check-transport-failure! [stage failure scenario]
+  (let [starts (atom 0)
+        fatal? (instance? Error failure)
+        run! (if fatal? capture-fatal! (fn [invoke!] (invoke!)))
+        fail! (fn [_] (swap! starts inc) (throw+ failure))
+        response (java.util.concurrent.CompletableFuture/failedFuture failure)]
+    (with-redefs [http/start! (if (= :start stage) fail! http/start!)]
+      (let [[result sent] (trial/with-pending-response scenario response run!)
             record (retained-record scenario)
+            audit (mapv :opsv/effect-state (forward/dispositions scenario))
+            grant (trial/current-grant scenario)
             [retry calls] (trial/execute scenario)]
         (is (= :unknown-outcome (:effect/state record)))
-        (is (= (msg/ts :experiment/native-start-uncertain) (:anomaly/message result)))
+        (is (= [:proposed :committing :unknown-outcome] audit))
+        (is (some? (:grant/revoked-at grant)))
+        (if fatal?
+          (is (identical? failure result))
+          (do (is (= :unavailable (:anomaly/type result)))
+              (is (= (msg/ts :experiment/native-start-uncertain) (:anomaly/message result)))
+              (is (= record (get-in result [:anomaly/data :effect/transaction])))))
         (is (= (msg/ts :replicas/unconfirmed) (:effect/failure record)))
-        (is (= record (get-in result [:anomaly/data :effect/transaction])))
         (is (= :conflict (:anomaly/type retry)))
         (is (= record (retained-record scenario)))
         (is (empty? (trial/mutations calls)))
-        (is (= 1 @starts))))))
+        (is (= (if (= :start stage) [1 0] [0 1]) [@starts (count (trial/mutations sent))]))))))
 
 (defn- ^{:stratum 1} check-fatal-admission! [stage {:keys [host/runtime] :as scenario}]
   (let [failure (AssertionError.)
@@ -218,9 +229,9 @@
               instrumented (update-in scenario [:host/runtime field] #(partial change-on-read! armed change scenario %))]
           (check-preparation-refusal! (partial arm-read! http/prepare armed) instrumented))))))
 
-(deftest ^{:stratum 2} synchronous-http-start-failure-retains-uncertainty-and-prevents-replay
-  (doseq [failure [(java.io.IOException.) (AssertionError.)]]
-    (trial/with-executable (partial check-synchronous-start-failure! failure))))
+(deftest ^{:stratum 2} test-transport-failure-retains-uncertainty-and-prevents-replay
+  (doseq [stage [:start :observe] failure [(java.io.IOException.) (AssertionError.)]]
+    (trial/with-executable (partial check-transport-failure! stage failure))))
 
 (deftest ^{:stratum 2} fatal-admission-rethrows-the-original-error-without-patching
   (doseq [stage [:audit :authority :preparation]]

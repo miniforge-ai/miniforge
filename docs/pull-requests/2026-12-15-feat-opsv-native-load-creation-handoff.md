@@ -27,6 +27,13 @@ Recheck the exact stored grant, its expiry and both stop fences after
 HTTP preparation. The host supplies the opaque control handle, never
 the serialized request. Loss of authority here sends no POST.
 
+Pod creation and replica trials share the Kubernetes handoff. It holds
+any JVM `Error` from submission or response handling in memory.
+The transaction records and audits `unknown-outcome` and attempts
+grant revocation. The caller then receives
+the original error. Ordinary I/O failures still return an anomaly. Cleanup
+diagnostics identify the unconfirmed step without guessing which step failed first.
+
 ## Testing plan
 
 Use mock transports on Babashka and Java 21. Check admission release
@@ -37,10 +44,12 @@ Inject fatal permit failures before start, after a nil start and after
 submission. Refuse each final write in turn. Keep the durable claim for
 reconciliation and report the unconfirmed write without provider data.
 Verify the audit history, grant revocation and original error.
+Inject an I/O exception and a JVM error at both transport boundaries.
+Check that only the errors escape and replay cannot send a second request.
 
 ## Deployment plan
 
-PR #3146 merged. This PR now targets `main`. Verify the creation-only diff,
+PR #3146 merged. This PR now targets `main`. Verify the shared handoff,
 all CI checks and both current-head reviews before merge.
 No deployment or configuration change is required.
 Nothing here releases a scheduling gate, enables a live experiment,
