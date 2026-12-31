@@ -17,6 +17,7 @@
 ;; limitations under the License.
 (ns ai.miniforge.sandbox.orders-installation-integration-test
   (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.ledger-store.interface :as ledger]
    [ai.miniforge.ledger-store.interface.protocol :as store]
    [ai.miniforge.runtime-signing.interface :as signing]
@@ -28,6 +29,21 @@
    (java.nio.file.attribute FileAttribute)))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} fail-confirm [pin fault db expected]
+  (let [backing (pin db expected)]
+    (reify
+      store/DurableLedger
+      (durable? [_] (store/durable? backing))
+      store/LedgerStore
+      (read-entry [_ k] (store/read-entry backing k))
+      (write-entry! [_ k revision entry] (store/write-entry! backing k revision entry))
+      (entries [_] (store/entries backing))
+      store/ConfirmEntry
+      (confirm-entry! [_ _ row]
+        (if (= :changed fault)
+          (update row :ledger/revision inc)
+          (anomaly/anomaly :unavailable "confirmation unavailable" {}))))))
 
 (defn- ^{:stratum 0} private-store [root name custody]
   (let [db (ledger/file-ledger (str (.resolve root name)))]
@@ -72,6 +88,21 @@
     (is (= {:ledger/revision 2} (store/replace-entry! (:ledger reopened) k row (:ledger/entry row))))
     (is (nil? (installation/lookup! reopened scope)))))
 
+(defn- ^{:stratum 1} lost-confirmation! [root credentials]
+  (doseq [fault [:changed :unavailable]]
+    (let [db (private-store root (name fault) (signing/memory-custody))
+          scope {:tenant (random-uuid) :environment (random-uuid) :operation (random-uuid)
+                 :run (random-uuid) :target (random-uuid) :generation 1}
+          k [:sandbox/orders-installation-v1 (:tenant scope) (:environment scope)]]
+      (with-redefs [ledger/pin-store (partial fail-confirm ledger/pin-store fault)]
+        (is (nil? (installation/enroll! db credentials scope)))
+        (is (nil? (installation/lookup! db scope))))
+      (let [retained (get-in (store/read-entry (:ledger db) k) [:ledger/entry :pin])]
+        (is (string? (:verifier retained)))
+        (is (nil? (installation/enroll! db credentials scope)))
+        (is (= retained (installation/lookup! db scope)))
+        (is (true? (credential/invoke! credentials scope retained string?)))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-bound-to-one-store-and-allocation
@@ -79,6 +110,7 @@
         credentials (Files/createTempDirectory root "pin-" (make-array FileAttribute 0))]
     (try
       (recover! root credentials)
+      (lost-confirmation! root credentials)
       (finally
         (doseq [file (reverse (file-seq (.toFile root)))] (Files/delete (.toPath file)))))))
 
