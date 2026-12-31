@@ -93,6 +93,60 @@
       (is (= 2 (:dependency/failure-count current)))
       (is (instance? java.util.Date (:dependency/last-observed-at current))))))
 
+(deftest ^{:stratum 1} test-an-initial-probe-fences-late-provider-failures
+  (let [engine (rel/create-engine nil)
+        early #inst "2026-12-28T10:00:00Z"
+        start #inst "2026-12-28T10:01:00Z"
+        success (probe start start)]
+    (is (nil? (compute! engine [] [success])))
+    (is (nil? (compute! engine [(incident early)] [])))
+    (is (= :degraded (:dependency/status (compute! engine [(incident start)] []))))
+    (let [row (compute! engine [] [{:dependency/id :anthropic}])]
+      (is (= :healthy (:dependency/status row)))
+      (is (= row (compute! engine [(incident early)] []))))))
+
+(deftest ^{:stratum 1} test-vendor-comes-from-the-first-named-incident
+  (let [engine (rel/create-engine nil)
+        early #inst "2026-12-28T10:00:00Z"
+        start #inst "2026-12-28T10:01:00Z"]
+    (compute! engine [] [{:dependency/id :anthropic :failure/source :external-provider}])
+    (is (= :anthropic (:dependency/vendor (compute! engine [(incident early)] []))))
+    (is (= :healthy (:dependency/status (compute! engine [] [(probe start start)]))))))
+
+(deftest ^{:stratum 1} test-a-reversed-submillisecond-probe-is-invalid
+  (let [engine (rel/create-engine nil)
+        start (java.time.Instant/parse "2026-12-28T10:01:00.000900Z")
+        end (java.time.Instant/parse "2026-12-28T10:01:00.000100Z")
+        row (compute! engine [(incident #inst "2026-12-28T10:00:00Z")] [])]
+    (is (= row (compute! engine [] [(probe start end)])))))
+
+(deftest ^{:stratum 1} test-a-delayed-check-keeps-operator-action-in-the-window
+  (let [engine (rel/create-engine nil {:dependency-health {:window-size 2}})
+        early #inst "2026-12-28T10:00:00Z"
+        start #inst "2026-12-28T10:01:00Z"
+        late #inst "2026-12-28T10:02:00Z"
+        action (assoc (incident early) :dependency/retryability :operator-action)
+        initial (compute! engine [action (incident early) (incident late)] [])]
+    (is (= 2 (:dependency/failure-count initial)))
+    (is (= :degraded (:dependency/status initial)))
+    (let [row (compute! engine [] [(probe start late)])]
+      (is (= 2 (:dependency/failure-count row)))
+      (is (= :operator-action-required (:dependency/status row)))
+      (is (= late (:dependency/last-observed-at row))))))
+
+(deftest ^{:stratum 1} test-clearing-a-new-failure-publishes-its-observation-time
+  (let [stream (es/create-event-stream {:sinks []})
+        engine (rel/create-engine stream)
+        early #inst "2026-12-28T10:00:00Z"
+        later #inst "2026-12-28T10:01:00Z"
+        start #inst "2026-12-28T10:02:00Z"]
+    (compute! engine [(incident early)] [])
+    (let [row (compute! engine [(incident later)] [(probe start start)])
+          event (last (es/get-events stream {:event-type :dependency/health-updated}))]
+      (is (= later (:dependency/last-observed-at row)))
+      (is (= :healthy (:dependency/status row)))
+      (is (= row (select-keys event (keys row)))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-delayed-check-retains-just-the-later-outage

@@ -23,13 +23,16 @@ a failure that ended the same run.
 Probe start is the conservative cutoff. Only earlier, retryable observations
 of the matching provider may clear. First success creates no row. Untagged
 direct recovery calls retain their former behavior. Across cycles, the engine
-retains the newest observations up to the configured window size. The
-projector owns thresholds and status precedence.
+projects the newest observations up to the configured window size.
+It keeps a bounded reserve of displaced failures a probe cannot clear.
+Private cutoffs suppress late deliveries even after an initial success.
+The projector owns thresholds and status precedence.
 
 The engine ignores checks with invalid start or completion times. When
 an incident has no usable observation time, the cycle clock supplies one.
 An update carries the full projection when failures remain below threshold.
-A recovery event resets the operator count, so it requires a cleared window.
+The recovery handler resets the count and keeps the previous observation.
+When that observation changes in the same cycle, a full update carries it.
 
 ## Testing Plan
 

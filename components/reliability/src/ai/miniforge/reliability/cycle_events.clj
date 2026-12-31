@@ -29,13 +29,15 @@
 
 (defn- ^{:stratum 1} dependency-health-event
   "Pick the right event constructor for a transition."
-  [event-stream current previous-status]
-  ;; A below-threshold failure still belongs in the operator table.
-  ;; Recovery resets that table's count, so only emit it for a cleared window.
-  (if (and (zero? (:dependency/failure-count current))
-           (recovered-from-unhealthy? previous-status (:dependency/status current)))
-    (events/dependency-recovered event-stream current previous-status)
-    (events/dependency-health-updated event-stream current previous-status)))
+  [event-stream current previous]
+  ;; The supervisory reset preserves the previous observation. If the
+  ;; observation changed or failures remain, send the complete row.
+  (let [status (:dependency/status previous)]
+    (if (and (zero? (:dependency/failure-count current))
+             (= (:dependency/last-observed-at previous) (:dependency/last-observed-at current))
+             (recovered-from-unhealthy? status (:dependency/status current)))
+      (events/dependency-recovered event-stream current status)
+      (events/dependency-health-updated event-stream current status))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -58,6 +60,6 @@
                                                  (:error-budget/window b))))
   (doseq [{:keys [previous current]} (dependency-health-delta prior health)]
     (stream/publish! event-stream
-                     (dependency-health-event event-stream current (:dependency/status previous)))))
+                     (dependency-health-event event-stream current previous))))
 
 (comment ::cycle-events)

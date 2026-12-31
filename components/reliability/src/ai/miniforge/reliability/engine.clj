@@ -99,13 +99,14 @@
         slis (vec (mapcat #(sli/compute-all-slis metrics %) windows))
         checks (check-all-slos-across-tiers slis tiers windows slo-targets)
         budgets (compute-budgets checks)
-        rolling (batch/advance (:dependency-health-state prior) metrics dependency-health now)
+        [rolling cutoffs] (batch/advance prior metrics dependency-health now)
         health (dependency-health/project-health rolling dependency-health)]
     {:slis slis
      :slo-checks checks
      :budgets budgets
      :dependency-health health
      :dependency-health-state rolling
+     :dependency-probe-cutoffs cutoffs
      :mode (:mode (degradation/recommendation budgets health degradation-policy))
      :last-computed-at now}))
 
@@ -128,6 +129,7 @@
           :budgets {}
           :dependency-health {}
           :dependency-health-state {}
+          :dependency-probe-cutoffs {}
           :mode :nominal
           :last-computed-at nil})
    (merge-engine-config config)))

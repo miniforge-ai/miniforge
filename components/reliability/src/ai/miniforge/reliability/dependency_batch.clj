@@ -12,7 +12,9 @@
 
 (defn- ^{:stratum 0} valid-times?
   [{start :dependency/probe-started-at end :dependency/recovered-at}]
-  (and (window/usable-time? start) (window/usable-time? end) (<= (inst-ms start) (inst-ms end))))
+  (and (window/usable-time? start)
+       (window/usable-time? end)
+       (not (pos? (compare (window/instant start) (window/instant end))))))
 
 (defn- ^{:stratum 0} observed-incident [now incident]
   ;; Use the engine's fallback clock for missing or unusable timestamps.
@@ -29,22 +31,22 @@
 
 (defn- ^{:stratum 0} apply-one [config now state [_ kind item]]
   (case kind
-    :incident (merge-with (partial window/join (:window-size config))
-                          state (health/apply-signals {} [item] [] config now))
-    :probe (window/check state item)))
+    :incident (window/record config now state item)
+    :probe (window/check (:window-size config) state item)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} advance
   "One batch of new inputs. Untagged explicit recoveries retain their
    established after-incidents semantics."
-  [state metrics config now]
+  [prior metrics config now]
   (let [incidents (map (partial observed-incident now) (filter map? (:dependency/incidents metrics)))
         recoveries (filter map? (:dependency/recoveries metrics))
         probes (filter valid-times? (filter tagged-probe? recoveries))
         explicit (remove tagged-probe? recoveries)
         ordered (timed-signals incidents probes)
-        next-state (reduce (partial apply-one config now) state ordered)]
-    (health/apply-signals next-state [] explicit config now)))
+        initial [(:dependency-health-state prior) (:dependency-probe-cutoffs prior)]
+        [rows cutoffs] (reduce (partial apply-one config now) initial ordered)]
+    [(health/apply-signals rows [] explicit config now) cutoffs]))
 
 (comment ::dependency-batch)
