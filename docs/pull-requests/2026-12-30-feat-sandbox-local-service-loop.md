@@ -40,7 +40,11 @@ connection. Check the service lock and socket after shutdown.
 Use only on a private Unix socket with protected ancestors. Preflight
 the enrollment, credential file and provider in the trusted installation
 callback. Keep callbacks bounded. Supply a dedicated service thread.
-Limit requests and replies to 8 MiB each and connections to 30 seconds.
+Supply the listener backlog, idle poll interval, shutdown timeout,
+connection deadline and byte limits in trusted installation settings.
+The host rejects a backlog over 1024, idle intervals over one second and
+shutdown or connection timeouts over 30 seconds. Both byte limits must stay at or below
+8 MiB.
 Use the authority lock to move from `:serve` to `:drain`. Wait for
 the host to return before replacing an installation. On rollback drain
 separately scheduled work and retain the ledger and outstanding leases.

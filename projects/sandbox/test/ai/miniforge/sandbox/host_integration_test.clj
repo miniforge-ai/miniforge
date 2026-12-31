@@ -38,6 +38,8 @@
 
 (defn- ^{:stratum 0} refuse! [{:keys [endpoint] :as config}]
   (doseq [invalid [(assoc config :timeout-ms 0) (assoc config :response-limit 0)
+                   (dissoc config :backlog) (assoc config :backlog 0)
+                   (assoc config :poll-ms 0) (assoc config :shutdown-ms -1)
                    (assoc config :fence nil) (assoc config :installation! (constantly nil))
                    (assoc config :state! (constantly :drain)) (assoc config :state! (constantly nil))]]
     (is (nil? (host/serve! (assoc invalid :ready! (fn [] (is false "invalid startup")))))))
@@ -71,7 +73,8 @@
                    {:owner owner :path key :target {:id @target :name "Example"}
                     :routes {} :profiles [] :current? (fn [who] (and (= owner who) @active))})
         config {:endpoint path :fence fence :installation! settings :ready! (fn [] (deliver started true) true)
-                :state! #(deref state) :timeout-ms 500 :request-limit 4096 :response-limit 4096}]
+                :state! #(deref state) :backlog 4 :poll-ms 50 :shutdown-ms 5000
+                :timeout-ms 500 :request-limit 4096 :response-limit 4096}]
     (refuse! config)
     (reset! active false)
     (is (nil? (host/serve! (assoc config :ready! (fn [] (is false "revoked owner"))))))

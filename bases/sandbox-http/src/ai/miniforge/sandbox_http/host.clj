@@ -22,7 +22,8 @@
    [ai.miniforge.sandbox-http.capabilities :as capabilities]
    [ai.miniforge.sandbox-http.connection :as connection]
    [ai.miniforge.sandbox-http.listener :as listener]
-   [ai.miniforge.sandbox-http.response :as response])
+   [ai.miniforge.sandbox-http.response :as response]
+   [malli.core :as m])
   (:import
    (java.nio.channels SelectionKey Selector ServerSocketChannel)
    (java.nio.file Path)
@@ -31,11 +32,18 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} valid? [{:keys [endpoint fence installation! state! ready! timeout-ms request-limit response-limit]}]
-  (and (instance? Path endpoint) (instance? ReentrantLock fence)
-       (every? fn? [installation! state! ready!])
-       (pos-int? timeout-ms) (<= timeout-ms 30000)
-       (every? #(and (pos-int? %) (<= % 8388608)) [request-limit response-limit])))
+(def ^{:private true :stratum 0} valid?
+  (m/validator
+   [:map
+    [:endpoint [:fn #(instance? Path %)]]
+    [:fence [:fn #(instance? ReentrantLock %)]]
+    [:installation! fn?] [:state! fn?] [:ready! fn?]
+    [:backlog [:int {:min 1 :max 1024}]]
+    [:poll-ms [:int {:min 1 :max 1000}]]
+    [:shutdown-ms [:int {:min 1 :max 30000}]]
+    [:timeout-ms [:int {:min 1 :max 30000}]]
+    [:request-limit [:int {:min 1 :max 8388608}]]
+    [:response-limit [:int {:min 1 :max 8388608}]]]))
 
 (defn- ^{:stratum 0} start! [{:keys [^ReentrantLock fence state! installation! ready!]}]
   (when (and (= :serve (state!)) (.tryLock fence))
@@ -48,15 +56,15 @@
       (finally (.unlock fence)))))
 
 (defn- ^{:stratum 0} accept! [config ^ServerSocketChannel server ^Selector selector]
-  (when (pos? (.select selector 100))
+  (when (pos? (.select selector (long (:poll-ms config))))
     (.clear (.selectedKeys selector))
     (when (and (not (.isInterrupted (Thread/currentThread))) (= :serve ((:state! config))))
       (when-let [peer (.accept server)]
         (connection/serve-one! config peer)))))
 
-(defn- ^{:stratum 0} stop! [^ScheduledThreadPoolExecutor timer drained]
+(defn- ^{:stratum 0} stop! [^ScheduledThreadPoolExecutor timer drained timeout]
   (.shutdownNow timer)
-  (when-not (.awaitTermination timer 5 TimeUnit/SECONDS)
+  (when-not (.awaitTermination timer (long timeout) TimeUnit/MILLISECONDS)
     (vreset! drained nil)))
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -90,7 +98,7 @@
   [config]
   (when (and (response/plain? config) (valid? config))
     (listener/run-bound!
-     (:endpoint config) 16
+     (:endpoint config) (:backlog config)
      (fn [server]
        (let [timer (ScheduledThreadPoolExecutor. 1)
              drained (volatile! nil)]
@@ -101,7 +109,7 @@
               (cleanup/finish!
                #(listen! (assoc config :timer timer) server selector drained)
                #(.close selector))))
-          #(stop! timer drained))
+          #(stop! timer drained (:shutdown-ms config)))
          @drained)))))
 
 (comment (serve! {}))
