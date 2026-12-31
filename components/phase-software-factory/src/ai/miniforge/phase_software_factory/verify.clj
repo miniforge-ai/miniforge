@@ -170,14 +170,17 @@
     (finally (.release slots))))
 
 (defn- ^{:stratum 0} after-slot-wait
-  "Log to LOGGER the time since WAIT-START-MS as verify's wait for a
-   test-run slot, then call RUN-TESTS. Call it only once the slot is held."
-  [logger wait-start-ms run-tests]
+  "Log the time since WAIT-START-MS as the wait for a test-run slot of the
+   task and execution in CTX, then call RUN-TESTS with TIMEOUT-MS. Call it
+   only as the tests start, as `unless-run-ended` does."
+  [ctx wait-start-ms run-tests timeout-ms]
   (let [wait-ms (clock/elapsed-since wait-start-ms)]
-    (log/info logger :verify :verify/test-slot-waited
+    (log/info (get ctx :execution/logger) :verify :verify/test-slot-waited
               {:message (messages/ts :verify/test-slot-waited {:wait-ms wait-ms})
-               :data {:verify/slot-wait-ms wait-ms}})
-    (run-tests)))
+               :data {:verify/slot-wait-ms wait-ms
+                      :task/id (get-in ctx [:execution/input :task/id])
+                      :execution/id (get ctx :execution/id)}})
+    (run-tests timeout-ms)))
 
 (defn ^{:stratum 0} infer-test-command
   "Infer the test command from the repo structure.
@@ -608,12 +611,10 @@
                              :deadline-ms (run-control/run-deadline-ms ctx)
                              :timeout-ms))
         slots (get-in ctx [:execution/opts :dag/test-run-slots])
-        bounded-run (partial unless-run-ended ctx timeout-ms run-tests)
+        start-tests (if slots (partial after-slot-wait ctx (clock/now-ms) run-tests) run-tests)
         test-results (with-test-run-slot slots
                        (run-control/time-left-ms ctx)
-                       (if slots
-                         (partial after-slot-wait (get ctx :execution/logger) (clock/now-ms) bounded-run)
-                         bounded-run))
+                       (partial unless-run-ended ctx timeout-ms start-tests))
 
         ;; Phase result carries environment reference and test metrics (N6 environment model).
         ;; No serialized code — changes live in the environment's worktree.

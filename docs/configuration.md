@@ -218,9 +218,10 @@ A value that is not an integer from 1 to 2147483647 is logged and treated
 as 1.
 
 A verify phase's time includes its wait for a slot. Each verify in a DAG run
-logs that wait as `:verify/test-slot-waited` when its tests start, with the
-milliseconds in `:verify/slot-wait-ms`. Long waits with memory to spare are
-the case for raising the limit.
+logs that wait as `:verify/test-slot-waited` when its tests start. The entry
+holds the milliseconds in `:verify/slot-wait-ms`, with the task's `:task/id`
+and `:execution/id`. A verify that a cancel or the deadline stops logs no wait.
+Long waits with memory to spare are the case for raising the limit.
 
 ## Repository linters and formatters
 

@@ -71,7 +71,7 @@
   [log-entries]
   (into []
         (comp (filter #(= :verify/test-slot-waited (:log/event %)))
-              (map (juxt :log/level (comp :verify/slot-wait-ms :data))))
+              (map (juxt :log/level :data)))
         log-entries))
 
 (deftest ^{:stratum 0} the-slot-is-returned-when-the-tests-throw-test
@@ -174,17 +174,19 @@
             cancel and frees the slot"
     (let [slots (Semaphore. 1 true)
           control-state (atom {:stopped false})
-          ran (atom false)]
+          ran (atom false)
+          [logger entries] (log/collecting-logger)
+          ctx (assoc (verify-ctx slots :control-state control-state) :execution/logger logger)]
       (.acquire slots)
       (with-redefs [verify/run-tests! (flag-setting-run ran)]
-        (let [task (start-thread #(verify/enter-verify
-                                   (verify-ctx slots :control-state control-state)))]
+        (let [task (start-thread #(verify/enter-verify ctx))]
           (is (await-queued slots))
           (swap! control-state assoc :stopped true)
           (.release slots)
           (let [result (get-in (deref (:value task) wait-ms nil) [:phase :result])]
             (is (= (messages/t :verify/run-stopped) (get-in result [:metrics :test-output]))))))
       (is (false? @ran))
+      (is (empty? (slot-waits @entries)) "a verify that starts no tests logs no wait")
       (is (= 1 (.availablePermits slots))))))
 
 (deftest ^{:stratum 2} one-slot-runs-two-tasks-tests-one-after-the-other-test
@@ -237,15 +239,18 @@
   (testing "given a run whose deadline has passed → verify takes the free
             slot, runs no tests, reports the deadline and frees the slot"
     (let [slots (Semaphore. 1 true)
-          ran   (atom false)]
+          ran   (atom false)
+          [logger entries] (log/collecting-logger)]
       (with-redefs [verify/run-tests! (flag-setting-run ran)]
         (let [result (get-in (verify/enter-verify (assoc (verify-ctx slots)
-                                                         :execution/time-limit {:deadline-ms 1}))
+                                                         :execution/time-limit {:deadline-ms 1}
+                                                         :execution/logger logger))
                              [:phase :result])]
           (is (= (messages/t :verify/deadline-passed) (get-in result [:metrics :test-output])))
           (is (= (messages/t :verify/deadline-passed) (get-in result [:error :message]))
               "the phase's error names the deadline, not a count of failed tests")))
       (is (false? @ran))
+      (is (empty? (slot-waits @entries)) "a verify that starts no tests logs no wait")
       (is (= 1 (.availablePermits slots))))))
 
 (deftest ^{:stratum 2} test-verify-whose-slot-wait-meets-the-deadline-reports-it
@@ -283,11 +288,14 @@
 
 (deftest ^{:stratum 2} test-verify-logs-how-long-it-waited-for-a-slot
   (testing "given the clock moving on while verify waits for the only slot → verify logs
-            that wait once, at info level; a run with no slots logs none"
+            that wait once, at info level, with its task and execution; a run with no
+            slots logs none"
     (let [slots (Semaphore. 1 true)
           now (atom (clock/now-ms))
+          task-id (random-uuid)
           [logger entries] (log/collecting-logger)
-          ctx (assoc (verify-ctx slots) :execution/logger logger)]
+          ctx (-> (verify-ctx slots) (assoc :execution/logger logger) (assoc-in [:execution/input :task/id] task-id))
+          logged {:verify/slot-wait-ms slot-held-ms :task/id task-id :execution/id (:execution/id ctx)}]
       (.acquire slots)
       (with-redefs [clock/now-ms (fn [] @now)
                     verify/run-tests! (fn [& _] passing-run)]
@@ -296,7 +304,7 @@
           (swap! now + slot-held-ms)
           (.release slots)
           (deref (:value task) wait-ms nil))
-        (is (= [[:info slot-held-ms]] (slot-waits @entries)))
+        (is (= [[:info logged]] (slot-waits @entries)))
         (reset! entries [])
         (verify/enter-verify (assoc (verify-ctx nil) :execution/logger logger))
         (is (empty? (slot-waits @entries)))))))

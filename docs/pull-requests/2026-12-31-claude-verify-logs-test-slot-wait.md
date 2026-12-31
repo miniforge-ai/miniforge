@@ -30,9 +30,9 @@ limit costs.
 
 | File | Change |
 |------|--------|
-| `components/phase-software-factory/src/ai/miniforge/phase_software_factory/verify.clj` | `after-slot-wait` logs `:verify/test-slot-waited` at info level to `:execution/logger`, with the wait in `:verify/slot-wait-ms`, then runs the tests. `enter-verify` hands it to `with-test-run-slot` when the run has slots, with the time from just before the wait |
+| `components/phase-software-factory/src/ai/miniforge/phase_software_factory/verify.clj` | `after-slot-wait` logs `:verify/test-slot-waited` at info level to `:execution/logger`, then runs the tests. The entry holds the wait in `:verify/slot-wait-ms`, with the task's `:task/id` and `:execution/id`: a DAG run's tasks share one default logger. `enter-verify` hands it to `unless-run-ended` when the run has slots, with the time from just before the wait, so a cancel or deadline that stops the tests logs no wait |
 | `components/phase-software-factory/resources/config/phase/messages/system.edn` | `:verify/test-slot-waited`, the log line's text |
-| `components/phase-software-factory/test/ai/miniforge/phase_software_factory/verify_test_run_slot_test.clj` | A test that holds the only slot and moves its clock 45 seconds while verify waits. Verify must log that wait once, at info level, and log nothing in a run with no slots |
+| `components/phase-software-factory/test/ai/miniforge/phase_software_factory/verify_test_run_slot_test.clj` | A test that holds the only slot and moves its clock 45 seconds while verify waits. Verify must log that wait once, at info level, with its task and execution, and log nothing in a run with no slots. The cancel and passed-deadline tests check that a verify that runs no tests logs no wait |
 | `docs/configuration.md` | The concurrent test runs section says verify's time includes the wait, and names the log entry |
 | `docs/pull-requests/2026-12-31-claude-verify-logs-test-slot-wait.md` | This doc |
 
@@ -42,10 +42,13 @@ wait, as before.
 
 ## Testing Plan
 
-- [x] `verify-test-run-slot-test` and `verify-test`: 31 tests, 90
+- [x] `verify-test-run-slot-test` and `verify-test`: 31 tests, 92
   assertions, 0 failures.
-- [x] The new test with main's `verify.clj`: 1 failure. Main logs no wait,
+- [x] The new tests with main's `verify.clj`: 1 failure. Main logs no wait,
   so the test finds no entry where it expects one 45-second wait.
+- [x] The new tests with the first version of this PR's `verify.clj`: 3
+  failures. The cancel and passed-deadline tests find a wait entry for a
+  verify that ran no tests. The wait test finds no task or execution id.
 - [x] clj-kondo: 0 errors, 0 warnings. `bb lint:stratum-files`: no findings.
   cljfmt: no changes.
 
