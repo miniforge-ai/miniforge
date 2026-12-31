@@ -18,7 +18,8 @@
 (ns ai.miniforge.gate.policy-pack.finding-scope
   "How far a change reaches inside the forms it edits when the policy gate
    decides whether a judge finding blocks: the governance setting
-   [:policy-judge :policy-judge/finding-scope] names one of `scopes`."
+   [:policy-judge :policy-judge/finding-scope] names one of `scopes`:
+   :edited-lines, :edited-forms, or :changed-files."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.gate.messages :as msg]
@@ -27,21 +28,30 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} ^:private scopes
-  "Each value the setting may take, and whether a finding inside an edited
-   form whose quoted code sits only on lines the change leaves alone is a
-   warning (see `scope/pre-existing?`). :edited-lines makes it one, since
-   the base already had that code; under :edited-forms every finding inside
-   a form the change edits blocks."
-  {:edited-lines {:demote-pre-existing? true}
-   :edited-forms {:demote-pre-existing? false}})
+  "Each value the setting may take, whether a finding inside an edited form
+   whose quoted code sits only on lines the change leaves alone is a warning
+   (:demote-pre-existing?), and whether findings outside the edited forms are
+   demoted for their position (:demote-outside?).
+
+   :edited-lines  demotes both outside and pre-existing: a finding outside
+                  the edited forms is a warning, as is one inside whose
+                  quoted code sits only on lines the change left alone.
+   :edited-forms  demotes outside only: every finding inside an edited form
+                  blocks, whether or not its code was already in the base.
+   :changed-files demotes neither: every finding in a changed file keeps its
+                  rule's enforcement regardless of its position in the file."
+  {:edited-lines  {:demote-pre-existing? true  :demote-outside? true}
+   :edited-forms  {:demote-pre-existing? false :demote-outside? true}
+   :changed-files {:demote-pre-existing? false :demote-outside? false}})
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} configured
   "The `scopes` entry GOVERNANCE, the :policy-judge governance config,
-   names: {:demote-pre-existing? bool}. An :invalid-input anomaly naming the
-   value when it names none, so a mistyped setting fails the gate instead of
-   scoping findings some other way."
+   names: {:demote-pre-existing? bool :demote-outside? bool}. An
+   :invalid-input anomaly naming the value when it names none, so a
+   mistyped setting fails the gate instead of scoping findings some
+   other way."
   [governance]
   (let [value   (:policy-judge/finding-scope governance)
         setting [:map [:policy-judge/finding-scope (into [:enum] (keys scopes))]]]
@@ -54,7 +64,10 @@
 ;;------------------------------------------------------------------------------ Rich Comment
 (comment
   (configured {:policy-judge/finding-scope :edited-lines})
-  ;; => {:demote-pre-existing? true}
+  ;; => {:demote-pre-existing? true :demote-outside? true}
+
+  (configured {:policy-judge/finding-scope :changed-files})
+  ;; => {:demote-pre-existing? false :demote-outside? false}
 
   (configured {:policy-judge/finding-scope :edited-line})
   ;; => {:anomaly/type :invalid-input :anomaly/message "Unknown policy judge finding scope :edited-line ..." ...}

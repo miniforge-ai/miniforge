@@ -345,6 +345,43 @@
       (is (:passed? result))
       (is (str/includes? (-> result :warnings first :message) "Outside the forms this change edits")))))
 
+(deftest ^{:stratum 2} with-changed-files-a-finding-outside-the-edited-form-blocks-test
+  (testing "a finding on line 9 (form B, outside the edit to form A) blocks with no warning"
+    (let [result (check (base-worktree base-content) {:content edit-a :finding-scope :changed-files} 9)]
+      (is (not (:passed? result)))
+      (is (empty? (:warnings result)))
+      (is (= [:test/judge] (map :code (:errors result)))))))
+
+(deftest ^{:stratum 2} with-changed-files-a-finding-moves-to-the-line-it-quotes-test
+  (testing "cited on form B's head, quoting its last line, blocks on that line"
+    (let [result (check (base-worktree base-content) {:content edit-a :finding-scope :changed-files}
+                        {:line 8 :current "  2)"})]
+      (is (= [10] (map :line (-> result :errors first :location :matches)))))))
+
+(deftest ^{:stratum 2} with-changed-files-a-finding-quoting-the-base-blocks-test
+  (testing "inside the edited form, quoting a line the change leaves alone, blocks"
+    (let [result (check (base-worktree base-content) {:content add-to-a :finding-scope :changed-files}
+                        {:line 6 :current "  ;; tmp"})]
+      (is (not (:passed? result)))
+      (is (empty? (:warnings result)))
+      (is (= [:test/judge] (map :code (:errors result)))))))
+
+(deftest ^{:stratum 2} with-changed-files-a-minor-finding-still-warns-test
+  (testing "a finding graded :minor inside the edit is still a warning; demote-minor applies"
+    (let [result (check (base-worktree base-content) {:content add-to-a :finding-scope :changed-files}
+                        {:line 5 :semantic/grade :minor})]
+      (is (:passed? result))
+      (is (= 1 (count (:warnings result))))
+      (is (str/starts-with? (-> result :warnings first :message) "Graded minor")))))
+
+(deftest ^{:stratum 2} with-changed-files-a-minor-finding-outside-the-edit-warns-test
+  (testing "a finding graded :minor outside the edit is a warning (not blocked, not doubled)"
+    (let [result (check (base-worktree base-content) {:content edit-a :finding-scope :changed-files}
+                        {:line 9 :semantic/grade :minor})]
+      (is (:passed? result))
+      (is (= 1 (count (:warnings result))))
+      (is (str/starts-with? (-> result :warnings first :message) "Graded minor")))))
+
 (deftest ^{:stratum 2} an-unknown-finding-scope-fails-the-gate-test
   (let [result (check (base-worktree base-content) {:content edit-a :finding-scope :edited-line} 9)]
     (is (not (:passed? result)) "even a finding outside the edit blocks: nothing is scoped")
