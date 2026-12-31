@@ -69,16 +69,18 @@
                                           (when @claimed?
                                             (report-failure! svc id :finish (outcome/record! svc id attempt target))))}
                  (seq resources) (assoc :launch/resources resources))]
-    (or (signed/refusal-for svc :recover nil run request)
-        (report-failure! svc id :recover (runner/recover! (:runner svc) launch)))))
+    (report-failure! svc id :recover
+                     (or (signed/refusal-for svc :recover nil run request)
+                         (runner/recover! (:runner svc) launch)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} enqueue!
   "Request execution at the given admission revision and report any failure."
   [svc run request]
-  (or (signed/refusal-for svc :enqueue nil run request)
-      (report-failure! svc (:run/id run) :enqueue (runner/start! (:runner svc) (launch svc run request)))))
+  (report-failure! svc (:run/id run) :enqueue
+                   (or (signed/refusal-for svc :enqueue nil run request)
+                       (runner/start! (:runner svc) (launch svc run request)))))
 
 (comment
   (launch {} {:run/id (random-uuid) :run/revision 0 :run/attempt 0

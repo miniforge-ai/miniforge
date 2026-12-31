@@ -83,6 +83,30 @@
       (is (empty? @(:store control)))
       (is (empty? @queue)))))
 
+(deftest ^{:stratum 1} a-signed-refusal-is-reported-without-queueing-the-job
+  (let [{:keys [ports control deny queue]} (sample/scenario)
+        reports (atom [])
+        svc (signed/service (assoc ports :execution-log #(swap! reports conj %)) control)]
+    (reset! deny :enqueue)
+    (let [answer (submit svc)
+          id (get-in answer [:job-service/job :run-id])
+          scope (:job-store/scope (store/read-run (:store svc) id))
+          report (fn [stage] {:execution/run-id id :execution/stage stage
+                              :execution/failure :anomalies.job-service/not-write-ready})]
+      ;; Admission is durable even if queueing fails. Recovery must use the same job.
+      (is (true? (:job-service/created? answer)))
+      (is (empty? @queue))
+      (is (= [(report :enqueue)] @reports))
+      (reset! deny nil)
+      (jobs/recover-admitted-run! svc scope id (constantly true))
+      (is (= 1 (count @queue)))
+      (is (true? ((:launch/claim! (first @queue)))))
+      (reset! deny :recover)
+      (let [outcome (jobs/recover-running-run! svc scope id (constantly true))]
+        (is (anomaly/anomaly? (:recovery/result outcome))))
+      (is (= 1 (count @queue)))
+      (is (= [(report :enqueue) (report :recover)] @reports)))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} admission-and-both-worker-claims-require-signed-state
