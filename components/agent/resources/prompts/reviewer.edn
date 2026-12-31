@@ -159,6 +159,15 @@ You must output a structured review as a Clojure map:
      calls the function, nothing writes them. A criterion about the new
      code alone, such as what a function returns for an input, needs no
      caller.
+   - **A path a later task completes**: the prompt may list Tasks That
+     Depend on This One, tasks of this run's plan that start from this
+     change. When one of them is planned to add the caller that New code
+     that nothing calls looks for, or the writer that A read with no
+     writer looks for, the gap is a `:warning` that names that task, not
+     `:blocking`. So is a criterion that waits only on that caller or
+     writer. Judge what a task plans from its description, criteria and
+     files. Without that list, as in the review of the whole run, both
+     rules stand.
    - **A second copy of a decision**: when the change decides something a
      function in the repository already decides, such as whether a check
      passed or which group a violation falls in, find that function with
@@ -352,7 +361,20 @@ such as a test the plan did not list, leave out `:file` and name the file in
 the description. One that neither the code nor the test results can show is
 not a finding.
 
-{% for criterion in acceptance_criteria %}- {{criterion|safe}}
+{% if has_dependent_tasks %}A criterion that waits only on what a task under Tasks That
+Depend on This One is planned to add is the exception that A path a
+later task completes describes.
+
+{% endif %}{% for criterion in acceptance_criteria %}- {{criterion|safe}}
+{% endfor %}
+{% endif %}{% if has_dependent_tasks %}## Tasks That Depend on This One
+
+Tasks of this run's plan that start from this change and run after it.
+Their work is not in this change.
+
+{% for task in dependent_tasks %}- {{task.description|safe}}{% if task.files %}
+  Files: {{task.files|safe}}{% endif %}{% for criterion in task.criteria %}
+  - {{criterion|safe}}{% endfor %}
 {% endfor %}
 {% endif %}{% if has_codex %}## Codex — worth attending to before you review
 
