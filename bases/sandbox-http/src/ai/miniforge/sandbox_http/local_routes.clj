@@ -81,14 +81,19 @@
         policy-project (get live :policy-project (get-in context [:targets :project]))
         clock (guard (:clock service))
         actor (assoc context :clock clock :confirm! (guard confirm!))
-        actions (data/ports service actor (:actions live) guard)]
+        actions (data/ports service actor (:actions live) guard)
+        activity (when (response/plain? (:timeline live))
+                   (-> (:timeline live)
+                       (update :environment! guard)
+                       (update :load! guard)
+                       (update :event! guard)))]
     (cond
       (not (and (held? fence) (response/plain? context) (response/plain? command))) {:status 503}
       (not (matches? owner sid context command)) {:status 401}
       (not (and (= 4 (count command)) (= route (capabilities/operation command)))) {:status 400}
       (not (and (= target (:target live)) (ready? (:tenant command) policy-revision context))) {:status 503}
       (= :catalog route) (catalog/list! (constantly definitions) (partial visible? context) command)
-      (= :activity route) (timeline/page! (:epoch service) context (:timeline live) command)
+      (= :activity route) (timeline/page! (:epoch service) context activity command)
       (#{:reset :clone} route) (data/admit! actions (:journal service) rows (:mutation command))
       (= :plan route)
       (if (and (response/plain? review) (= target (:target review)))

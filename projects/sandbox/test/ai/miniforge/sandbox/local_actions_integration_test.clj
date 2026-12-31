@@ -74,6 +74,32 @@
     (is (= {:outcome :missing} (read! cmd)))
     (reset! live before)))
 
+(defn- ^{:stratum 0} observation [id n]
+  {"version" "1.0" "type" "sandbox.transition" "tenantId" (str fx/tenant) "position" n
+   "operationId" (str (random-uuid)) "environmentId" id "eventId" (str (random-uuid))
+   "producer" "controller" "occurredAt" "2026-12-31T00:00:00Z" "recordedAt" "2026-12-31T00:00:00Z"
+   "payload" {"from" "queued" "to" "failed" "revision" 0 "attemptRef" "attempt"}})
+
+(defn- ^{:stratum 0} lost! [settings live fence id row]
+  (let [before @live]
+    (doseq [drop-at [:environment! :load! :event!]]
+      (let [calls (atom [])
+            step (fn [action result]
+                   (fn [& _]
+                     (when-not (.isHeldByCurrentThread fence) (.lock fence))
+                     (when (and (= drop-at action) (not-any? #{action} @calls)) (.unlock fence))
+                     (swap! calls conj action)
+                     result))]
+        (try
+          (swap! live update :timeline assoc :environment! (step :environment! :allow)
+                 :load! (step :load! [row]) :event! (step :event! :allow))
+          (is (= {:outcome :unavailable} (client/invoke! settings [:activity (str id)])))
+          (is (= drop-at (peek @calls)))
+          (is (not (.isHeldByCurrentThread fence)))
+          (finally
+            (when-not (.isHeldByCurrentThread fence) (.lock fence))
+            (reset! live before)))))))
+
 (defn- ^{:stratum 0} reject! [settings live fence request]
   (let [before @live
         call! #(client/invoke! settings request)
@@ -150,6 +176,7 @@
     (try
       (let [settings (paired owner path service (:session context))]
         (trace! settings live id)
+        (lost! settings live fence id (observation (str id) 1))
         (reject! settings live fence (ask :reset id))
         (recover! settings live id (ask :reset id) (ask :clone id)))
       (finally (.unlock fence)))))
