@@ -24,6 +24,7 @@
    Default gates: [:lint :tests-pass :policy-verify]"
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.clock.interface :as clock]
+            [ai.miniforge.logging.interface :as log]
             [ai.miniforge.phase.interface :as phase]
             [ai.miniforge.phase.interface.gate :as phase-gate]
             [ai.miniforge.workspace.interface :as workspace]
@@ -167,6 +168,16 @@
   (try
     (run-tests)
     (finally (.release slots))))
+
+(defn- ^{:stratum 0} after-slot-wait
+  "Log to LOGGER the time since WAIT-START-MS as verify's wait for a
+   test-run slot, then call RUN-TESTS. Call it only once the slot is held."
+  [logger wait-start-ms run-tests]
+  (let [wait-ms (clock/elapsed-since wait-start-ms)]
+    (log/info logger :verify :verify/test-slot-waited
+              {:message (messages/ts :verify/test-slot-waited {:wait-ms wait-ms})
+               :data {:verify/slot-wait-ms wait-ms}})
+    (run-tests)))
 
 (defn ^{:stratum 0} infer-test-command
   "Infer the test command from the repo structure.
@@ -596,9 +607,13 @@
                              :test-cmd (or test-cmd (infer-test-command worktree-path))
                              :deadline-ms (run-control/run-deadline-ms ctx)
                              :timeout-ms))
-        test-results (with-test-run-slot (get-in ctx [:execution/opts :dag/test-run-slots])
+        slots (get-in ctx [:execution/opts :dag/test-run-slots])
+        bounded-run (partial unless-run-ended ctx timeout-ms run-tests)
+        test-results (with-test-run-slot slots
                        (run-control/time-left-ms ctx)
-                       (partial unless-run-ended ctx timeout-ms run-tests))
+                       (if slots
+                         (partial after-slot-wait (get ctx :execution/logger) (clock/now-ms) bounded-run)
+                         bounded-run))
 
         ;; Phase result carries environment reference and test metrics (N6 environment model).
         ;; No serialized code — changes live in the environment's worktree.

@@ -22,6 +22,7 @@
    wait for a slot and bounds the test command (N11 §2.2)."
   (:require
    [ai.miniforge.clock.interface :as clock]
+   [ai.miniforge.logging.interface :as log]
    [clojure.test :refer [deftest is testing]]
    [ai.miniforge.phase-software-factory.messages :as messages]
    [ai.miniforge.phase-software-factory.verify :as verify]
@@ -34,6 +35,11 @@
   "How long a test waits for another thread to reach a point: far longer
    than a thread takes to start under load."
   10000)
+
+(def ^{:stratum 0} ^:private slot-held-ms
+  "How far a test moves its clock while it holds the only slot that a
+   queued verify waits for: the wait that verify must then log."
+  (* 45 1000))
 
 (def ^{:stratum 0} ^:private passing-run
   "A test run's result with one passing test."
@@ -60,6 +66,13 @@
   (let [result (verify/with-test-run-slot slots nil run-tests)]
     {:result result
      :interrupted? (.isInterrupted (Thread/currentThread))}))
+
+(defn- ^{:stratum 0} slot-waits
+  [log-entries]
+  (into []
+        (comp (filter #(= :verify/test-slot-waited (:log/event %)))
+              (map (juxt :log/level (comp :verify/slot-wait-ms :data))))
+        log-entries))
 
 (deftest ^{:stratum 0} the-slot-is-returned-when-the-tests-throw-test
   (testing "given a test command that throws → the exception reaches the
@@ -267,6 +280,26 @@
       (is (false? @ran))
       (verify! (verify-ctx nil))
       (is (= [true "inferred-cmd"] [@ran @seen-cmd])))))
+
+(deftest ^{:stratum 2} test-verify-logs-how-long-it-waited-for-a-slot
+  (testing "given the clock moving on while verify waits for the only slot → verify logs
+            that wait once, at info level; a run with no slots logs none"
+    (let [slots (Semaphore. 1 true)
+          now (atom (clock/now-ms))
+          [logger entries] (log/collecting-logger)
+          ctx (assoc (verify-ctx slots) :execution/logger logger)]
+      (.acquire slots)
+      (with-redefs [clock/now-ms (fn [] @now)
+                    verify/run-tests! (fn [& _] passing-run)]
+        (let [task (start-thread #(verify/enter-verify ctx))]
+          (is (await-queued slots))
+          (swap! now + slot-held-ms)
+          (.release slots)
+          (deref (:value task) wait-ms nil))
+        (is (= [[:info slot-held-ms]] (slot-waits @entries)))
+        (reset! entries [])
+        (verify/enter-verify (assoc (verify-ctx nil) :execution/logger logger))
+        (is (empty? (slot-waits @entries)))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

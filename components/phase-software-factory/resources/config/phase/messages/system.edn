@@ -1,4 +1,8 @@
 {:phase/system
  {;; Review phase — startup/config errors (system-locale; operator-facing only)
   :review/invalid-convergence-config
-  "Invalid review convergence config in defaults.edn:"}}
+  "Invalid review convergence config in defaults.edn:"
+
+  ;; Verify phase — DAG test-run slots (system-locale; operator-facing only)
+  :verify/test-slot-waited
+  "Verify waited {wait-ms}ms for a test-run slot; its tests start now"}}
