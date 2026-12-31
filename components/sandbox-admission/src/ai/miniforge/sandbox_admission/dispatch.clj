@@ -62,7 +62,7 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} commit-owned! [{:keys [ledger directory clock] :as ports}
-                                    {:keys [grant-id operation-id]} inspect! start! observe!]
+                                    {:keys [grant-id operation-id]} inspect! final! start! observe!]
   (let [effects (str directory "/effects")]
     (anomaly/let-ok [row (registry/confirmed-read! ledger [:sandbox/root operation-id])
                      pin (:ledger/entry row)
@@ -72,11 +72,11 @@
                (= :effect/provision (:effect/class tx))
                (provision/bound-decision? tx)
                (= (:proposal pin) (:effect/proposal tx)))
-        (let [locked! (partial under-lock! ports tx inspect!)
-              admit! (fn [claim!] (locked! (fn [g until] (claim! g (constantly {:admission/expires-at until})))))
+        (let [locked! (partial under-lock! ports tx)
+              admit! (fn [claim!] (locked! inspect! (fn [g until] (claim! g (constantly {:admission/expires-at until})))))
               launch! (fn [go!]
                         ;; The handoff preserves the attempt once go! has run.
-                        (let [result (locked! (fn [_ _] (go!)))]
+                        (let [result (locked! final! (fn [_ _] (go!)))]
                           (if (anomaly/anomaly? result) {:effect/outcome :failed} result)))
               run! (fn [claimed]
                      (let [receipt! (fn [handle]
@@ -104,9 +104,9 @@
       {:operation-id id :outcome :acquired :observation (:effect/observed settled)}
       :else (registry/refusal :unavailable :unavailable))))
 
-(defn ^{:stratum 2} commit! [ports prepared inspect! start! observe!]
+(defn ^{:stratum 2} commit! [ports prepared inspect! final! start! observe!]
   (let [{:keys [operation-id grant-id]} prepared]
     (if (= operation-id grant-id)
       (registry/refusal :invalid-input :invalid)
       (grant/with-admission! (:directory ports) [operation-id]
-        #(commit-owned! ports prepared inspect! start! observe!)))))
+        #(commit-owned! ports prepared inspect! final! start! observe!)))))

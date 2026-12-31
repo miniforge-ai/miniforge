@@ -72,7 +72,10 @@
     (let [result (run!)]
       (case scenario
         :stopped (is (= :blocked result))
-        :replaced (is (not= :acquired result))
+        :replaced (do
+                    (is (not= :acquired result))
+                    (is (= 2 (count (events))))
+                    (is (= "admitted" (:state ((:snapshot! config) id)))))
         (:new-revision :withdrawn :policy-change :plan-change :expired) (is (= :failed result))
         :lost (is (= :unconfirmed result))
         :success (is (= :acquired result))))
@@ -81,16 +84,59 @@
       (is (= :blocked (run!)))
       (is (= :acquired (:outcome (admission/recover-acquisition! ports locator evidence)))))
     (is (not (.isLocked fence)))
-    (is (= (if (#{:success :lost} scenario) 1 0) (count @launched)))))
+    (is (= (if (#{:success :lost} scenario) 1 0) (count @launched)))
+    (when (= :replaced scenario)
+      (is (= :unconfirmed (run!)))
+      (is (= 1 (count @launched))))))
+
+(defn- ^{:stratum 0} transition-failure! [lost? {:keys [ports target] :as config} id events]
+  (let [original operation/begin-provision!
+        fault (fn [& args] (when lost? (apply original args)) nil)
+        input (admission/provision-input! ports fx/context id)
+        facts (admission/create-facts! ports fx/context (:request input) id)
+        forbidden (fn [& _] (is false "no submission"))
+        settings (assoc config :current! (constantly fx/context) :resolve! (partial w/plan target)
+                        :start! forbidden :observe! forbidden :probe! forbidden)]
+    (with-redefs [operation/begin-provision! fault]
+      (is (= (if lost? :failed :unconfirmed) (worker/acquire! settings id))))
+    (is (= :failed (worker/recover! settings facts)))
+    (is (= :blocked (worker/acquire! settings id)))
+    (is (= "failed" (get-in (events) [3 "payload" "to"])))))
+
+(defn- ^{:stratum 0} late-failure! [phase error {:keys [ports target fence] :as config} id _]
+  (let [calls (atom 0)
+        fail! (fn [& _] (throw (java.util.concurrent.ExecutionException. error)))
+        context! (fn [_] (if (= phase (swap! calls inc)) (fail!) fx/context))
+        launch! (fn [_ _] (if (= phase :start) (fail!) :handle))
+        observe! (fn [_] (when (= phase :observe) (fail!)))
+        settings (assoc config :current! context! :resolve! (partial w/plan target)
+                        :start! launch! :observe! observe! :probe! fail!)
+        original (admission/provision-input! ports fx/context id)
+        facts (admission/create-facts! ports fx/context (:request original) id)
+        run! (if (= phase :probe) #(worker/recover! settings facts) #(worker/acquire! settings id))]
+    (when (= phase :probe) (is (= :unconfirmed (worker/acquire! settings id))))
+    (if (instance? Error error)
+      (is (thrown-with-msg? AssertionError #"late" (run!)))
+      (let [result (run!)
+            interrupted? (Thread/interrupted)]
+        (is interrupted?)
+        (is (= :unconfirmed result))))
+    (is (not (.isLocked fence)))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-unwind-before-propagating-callback-failures
+  (doseq [phase [2 3 :start :observe :probe]
+          error [(AssertionError. "late") (InterruptedException.)]]
+    (w/exercise! (partial late-failure! phase error))))
 
 (deftest ^{:stratum 1} test-recover-the-original-admission-time
   (let [admitted (.minusSeconds w/epoch 10)]
     (w/scenario! admitted (partial delayed! admitted))))
 
 (deftest ^{:stratum 1} test-recover-from-recording-failures-before-dispatch
-  (doseq [record! [#'operation/start-create! #'operation/record-provision-allow! #'operation/begin-provision!]
+  (doseq [lost? [false true]] (w/exercise! (partial transition-failure! lost?)))
+  (doseq [record! [#'operation/start-create! #'operation/record-provision-allow!]
           lost? [false true]]
     (w/exercise! (partial recover-journal! record! lost?))))
 

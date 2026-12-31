@@ -36,7 +36,7 @@
        (response/plain? (:environment plan))
        (not (contains? (:environment plan) :environment/placement-id))))
 
-(defn- ^{:stratum 0} current? [{:keys [journal ports]} facts]
+(defn ^{:stratum 0} begin! [{:keys [journal ports]} facts]
   (and (= {:ledger/revision 3}
           (operation/begin-provision! journal facts (:request facts) ((:clock ports))))
        (not (.isInterrupted (Thread/currentThread)))))
@@ -52,13 +52,10 @@
         {:keys [facts requested-at]} (admission/create-observation! ports context request operation-id)
         attempt (:request facts)
         revision (when (= operation-id (:operation facts)) (initial-revision! journal facts requested-at clock))
-        prepared (when (#{1 2 3} revision) (admission/prepare-provision! ports live))]
-    ;; The first observation, decision and transition occupy three journal
-    ;; writes. A later write, including retention, cannot renew this handoff.
+        prepared (when (#{1 2} revision) (admission/prepare-provision! ports live))]
+    ;; Refusal before claim leaves the original operation admitted.
     (when (and (= operation-id (:operation-id prepared))
-               (or (= 3 revision)
-                   (= {:ledger/revision 2} (operation/record-provision-allow! journal facts attempt (clock))))
-               (= {:ledger/revision 3} (operation/begin-provision! journal facts attempt (clock))))
+               (= {:ledger/revision 2} (operation/record-provision-allow! journal facts attempt (clock))))
       {:prepared prepared :facts facts})))
 
 (defn- ^{:stratum 1} candidate! [{:keys [ports tenant target current! resolve!]} id original]
@@ -77,8 +74,10 @@
   (when-let [{:keys [basis live]} (candidate! config id nil)]
     (some-> (prepare! config live) (assoc :basis basis))))
 
-(defn ^{:stratum 2} inspect! [config id {:keys [basis facts]} check!]
-  (let [live (:live (candidate! config id basis))]
-    (check! (when (and live (current? config facts)) live))))
+(defn ^{:stratum 2} inspect! [config id {:keys [basis facts]} launch? check!]
+  (let [ready? (or (not launch?) (begin! config facts))
+        live (when (and ready? (not (.isInterrupted (Thread/currentThread))))
+               (:live (candidate! config id basis)))]
+    (check! live)))
 
 (comment (eligible? (random-uuid) {}))

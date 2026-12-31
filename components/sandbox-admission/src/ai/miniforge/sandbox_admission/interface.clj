@@ -140,15 +140,18 @@
 
 (defn ^{:stratum 1} commit-provision!
   "Commit one prepared operation. Trusted inspect! must hold current service
-   authority stable through its callback. start! launches synchronously,
+   authority stable through its callback. Optionally supply a separate
+   final! inspection under that fence after claim. start! launches synchronously,
    returning an owned handle or nil only on definite non-submission.
    observe! must return the exact lease, correlation and target. Missing or
    mismatched evidence requires reconciliation."
-  [ports prepared inspect! start! observe!]
-  (if (m/validate [:tuple authority/Ports authority/Prepared fn? fn? fn?]
-                  [ports prepared inspect! start! observe!])
-    (with-store! ports #(dispatch/commit! (assoc ports :ledger %) prepared inspect! start! observe!))
-    (registry/refusal :invalid-input :invalid)))
+  ([ports prepared inspect! start! observe!]
+   (commit-provision! ports prepared inspect! inspect! start! observe!))
+  ([ports prepared inspect! final! start! observe!]
+   (if (m/validate [:tuple authority/Ports authority/Prepared fn? fn? fn? fn?]
+                   [ports prepared inspect! final! start! observe!])
+     (with-store! ports #(dispatch/commit! (assoc ports :ledger %) prepared inspect! final! start! observe!))
+     (registry/refusal :invalid-input :invalid))))
 
 (defn ^{:stratum 1} recover-acquisition!
   "Trusted controller recovery only. Supply the protected tenant, operation

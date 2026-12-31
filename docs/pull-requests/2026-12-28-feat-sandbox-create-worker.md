@@ -21,13 +21,16 @@ without restoring authority to a caller who has lost access.
 
 The API surface class 1 worker resolves the original scope from the admission.
 Keep the original admission time even if the journal first becomes available
-later. Record the decision and provisioning transition before dispatch.
+later. Record the decision before claim. Only a claimed attempt can
+enter provisioning. Confirm that transition before handing off to the
+provider. A pre-claim refusal leaves the original request admitted.
 Recheck current authority under the service lock at handoff. Keep the
 original identifier mapping while the issuer confirms the stored intent
 and current permissions. This allows dispatch with one store permit.
 
 Release operation ownership before taking the service lock to publish the
-result. Leave uncertain outcomes open for reconciliation.
+result. Leave uncertain outcomes open for reconciliation. Propagate
+fatal callback errors and restore interruptions after releasing ownership.
 
 ## Testing Plan
 
