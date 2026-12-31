@@ -63,7 +63,7 @@
           {:keys [receipt rows]} (inputs run)
           gaps [(last rows)]
           render #(evidence/render % receipt gaps)
-          {:keys [data sha256]} (binding [*print-length* 1 *print-level* 1 *print-meta* true] (render 65536))]
+          {:keys [data sha256]} (binding [*print-length* 1 *print-level* 1 *print-meta* true *print-readably* false] (render 65536))]
       (is (bytes? data))
       (when (bytes? data)
         (let [size (alength data)

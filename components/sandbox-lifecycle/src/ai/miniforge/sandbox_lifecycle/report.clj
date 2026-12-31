@@ -65,7 +65,7 @@
 
 (defn- ^{:stratum 0} report-bytes [doc]
   (binding [*print-length* nil *print-level* nil *print-meta* false
-            *print-dup* false *print-namespace-maps* false]
+            *print-readably* true *print-dup* false *print-namespace-maps* false]
     (.getBytes (pr-str doc) StandardCharsets/UTF_8)))
 
 ;------------------------------------------------------------------------------ Layer 1
