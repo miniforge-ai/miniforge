@@ -19,6 +19,7 @@
   "API surface class 1. Private standalone cancellation decisions."
   (:require
    [ai.miniforge.sandbox-lifecycle.cancellation :as cancellation]
+   [ai.miniforge.sandbox-lifecycle.cancellation-journal :as journal]
    [ai.miniforge.sandbox-lifecycle.cancellation-log :as log]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -34,7 +35,7 @@
 (defn- ^{:stratum 1} authenticated? [actor tenant]
   (and (plain? actor) (string? (:caller actor)) (re-matches #"[a-zA-Z0-9_-]{1,256}" (:caller actor))
        (uuid? tenant) (= tenant (:tenant actor)) (uuid? (:principal actor)) (uuid? (:session actor))
-       (every? fn? ((juxt :clock :read! :control!) actor))))
+       (fn? (:read! actor))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -61,8 +62,16 @@
    project UUID and policy revision. A returned UUID confirms intent only."
   [ports actor request]
   (let [parsed (and (ready? ports) (plain? request) (authenticated? actor (:tenant ports))
-                    (cancellation/intent actor request))]
+                    (fn? (:control! actor)) (fn? (:clock actor)) (cancellation/intent actor request))]
     (cond
       (not (ready? ports)) :unavailable
       (not parsed) :invalid
-      :else (log/access! ports (partial cancellation/request! actor parsed)))))
+      :else (log/access! ports (partial journal/request! actor parsed)))))
+
+(defn ^{:stratum 2} readable!
+  "Confirm both admission events and current access without publishing or
+   retrying. Hold the authority fence through event delivery."
+  [ports actor id]
+  (if (and (ready? ports) (uuid? id) (authenticated? actor (:tenant ports)))
+    (log/access! ports (partial journal/readable! actor id))
+    :unavailable))
