@@ -23,6 +23,7 @@
    [ai.miniforge.ledger-store.interface :as ledger]
    [ai.miniforge.ledger-store.interface.protocol :as store]
    [ai.miniforge.sandbox-admission.account :as account]
+   [ai.miniforge.sandbox-admission.binding :as binding]
    [ai.miniforge.sandbox-admission.dispatch :as dispatch]
    [ai.miniforge.sandbox-admission.issuer :as issuer]
    [ai.miniforge.sandbox-admission.authority :as authority]
@@ -128,6 +129,22 @@
   [db context request]
   (if (valid-create? context request)
     (with-store! db #(registry/record-create! % context request))
+    (registry/refusal :invalid-input :invalid)))
+
+(defn ^{:stratum 1} delivery-binding!
+  "Under the local authority fence supply the same current context and
+   revalidated plan as at dispatch. Confirm a completed standalone create
+   and its current provision grant. Return the original ticket, grant ID
+   and recorded lease for internal comparison only. No new grant, launch
+   or data permission. Verify the live lease and authorize each handoff."
+  [ports live]
+  (if (authority/valid? [ports live])
+    (with-store! ports
+      (fn [db]
+        (anomaly/let-ok [result (binding/lookup! (assoc ports :ledger db) live)]
+          (if (= (:expected ports) (store/store-identity! db false))
+            result
+            (registry/refusal :unavailable :unavailable)))))
     (registry/refusal :invalid-input :invalid)))
 
 (defn ^{:stratum 1} prepare-provision!
