@@ -65,6 +65,18 @@
         (update-in [:pod "spec" "containers"] (partial mapv #(assoc % "securityContext" container)))
         (update :runtime (partial mapv #(update-in % ["info" "runtimeSpec"] merge secure))))))
 
+(defn- ^{:stratum 0} check-container! [ok? capture i]
+  (doseq [[path v] [[["privileged"] true] [["readOnlyRootFilesystem"] false] [["allowPrivilegeEscalation"] true]
+                    [["capabilities" "add"] ["NET_ADMIN"]] [["runAsUser"] 0]]]
+    (is (false? (ok? (assoc-in capture (into [:pod "spec" "containers" i "securityContext"] path) v))) (str path)))
+  (doseq [[path v] [[["root" "readonly"] false] [["process" "user" "uid"] 0] [["process" "user" "gid"] 0]
+                    [["process" "user" "additionalGids"] [0]] [["process" "noNewPrivileges"] false]
+                    [["process" "capabilities"] nil] [["process" "capabilities" "effective"] nil]
+                    [["process" "user" "additionalGids"] false] [["process" "capabilities" "future"] []]
+                    [["process" "capabilities" "effective"] ["CAP_NET_RAW"]]
+                    [["process" "capabilities" "ambient"] ["CAP_CHOWN"]]]]
+    (is (false? (ok? (assoc-in capture (into [:runtime i "info" "runtimeSpec"] path) v))) (str path))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} example []
@@ -158,17 +170,9 @@
       (is (false? (ok? (assoc-in capture path value))) (str path)))
     (doseq [flag ["hostPID" "hostIPC" "hostNetwork" "shareProcessNamespace"]]
       (is (false? (ok? (assoc-in capture [:pod "spec" flag] true))) flag))
-    (doseq [i (range 3)]
-      (doseq [[path v] [[["privileged"] true] [["readOnlyRootFilesystem"] false] [["allowPrivilegeEscalation"] true]
-                        [["capabilities" "add"] ["NET_ADMIN"]] [["runAsUser"] 0]]]
-        (is (false? (ok? (assoc-in capture (into [:pod "spec" "containers" i "securityContext"] path) v))) (str path)))
-      (doseq [[path v] [[["root" "readonly"] false] [["process" "user" "uid"] 0] [["process" "user" "gid"] 0]
-                        [["process" "user" "additionalGids"] [0]] [["process" "noNewPrivileges"] false]
-                        [["process" "capabilities"] nil] [["process" "capabilities" "effective"] nil]
-                        [["process" "user" "additionalGids"] false] [["process" "capabilities" "future"] []]
-                        [["process" "capabilities" "effective"] ["CAP_NET_RAW"]]
-                        [["process" "capabilities" "ambient"] ["CAP_CHOWN"]]]]
-        (is (false? (ok? (assoc-in capture (into [:runtime i "info" "runtimeSpec"] path) v))) (str path))))
+    (doseq [i (range 3)] (check-container! ok? capture i))
     (is (true? (ok? (assoc-in capture [:runtime 2 "info" "runtimeSpec" "process" "capabilities"] {"effective" []}))))
     (is (true? (ok? capture)))
     (is (true? (ok? (update capture :runtime #(vec (reverse %))))))))
+
+(comment (test-reject-changed-process-controls))

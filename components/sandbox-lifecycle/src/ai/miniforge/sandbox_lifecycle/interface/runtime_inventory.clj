@@ -63,3 +63,5 @@
     (and (matches? expected capture) (process/restricted? capture))
     (catch IllegalArgumentException _ false)
     (catch ClassCastException _ false)))
+
+(comment (processes-match? {} {}))
