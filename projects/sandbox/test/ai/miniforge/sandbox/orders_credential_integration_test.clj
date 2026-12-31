@@ -1,0 +1,90 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.sandbox.orders-credential-integration-test
+  (:require
+   [ai.miniforge.file-durability.interface :as disk]
+   [ai.miniforge.sandbox-http.orders-credential :as credential]
+   [clojure.test :refer [deftest is]])
+  (:import
+   (java.nio.file Files LinkOption Path)
+   (java.nio.file.attribute FileAttribute PosixFilePermissions)
+   (java.security MessageDigest)
+   (java.util HexFormat)))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} scope []
+  {:tenant (random-uuid) :operation (random-uuid) :target (random-uuid)
+   :run (random-uuid) :environment (random-uuid) :generation 1})
+
+(defn- ^{:stratum 0} digest [^String proof]
+  (.formatHex (HexFormat/of) (.digest (MessageDigest/getInstance "SHA-256") (.getBytes proof "US-ASCII"))))
+
+(defn- ^{:stratum 0} isolated! [check!]
+  (let [dir (Files/createTempDirectory "orders-private-" (make-array FileAttribute 0))
+        root (.toRealPath dir (make-array LinkOption 0))]
+    (try
+      (check! root)
+      (finally
+        (with-open [paths (Files/list root)]
+          (doseq [p (iterator-seq (.iterator paths))] (Files/delete p)))
+        (Files/delete root)))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-reopen-only-the-approved-installation
+  (isolated!
+   (fn [root]
+     (let [original (scope)
+           clone (scope)
+           first-pin (credential/issue! root original)
+           second-pin (credential/issue! root clone)
+           read! #(credential/invoke! root %1 %2 digest)]
+       (is (string? first-pin))
+       (is (string? second-pin))
+       (is (not= first-pin second-pin))
+       (is (nil? (credential/issue! root original)))
+       (is (= first-pin (read! original first-pin)))
+       (is (= second-pin (read! clone second-pin)))
+       (is (nil? (read! original second-pin)))
+       (is (nil? (read! clone first-pin)))
+       (doseq [k (keys original)]
+         (let [changed (assoc original k (if (= k :generation) 2 (random-uuid)))]
+           (is (nil? (read! changed first-pin)))))
+       (is (nil? (credential/invoke! root original first-pin (fn [_] (throw (Exception. "private"))))))
+       (is (thrown? AssertionError
+                    (credential/invoke! root original first-pin (fn [_] (throw (AssertionError. "fatal"))))))))))
+
+(deftest ^{:stratum 1} test-private-before-first-write
+  (isolated!
+   (fn [^Path root]
+     (let [id (scope)
+           write! disk/write-temporary-bytes!
+           mode (atom nil)
+           observe! (fn [file data]
+                      (reset! mode (Files/getPosixFilePermissions (.toPath file) (make-array LinkOption 0)))
+                      (write! file data))]
+       (Files/setPosixFilePermissions root (PosixFilePermissions/fromString "rwxr-x---"))
+       (is (nil? (credential/issue! root id)))
+       (is (empty? (.listFiles (.toFile root))))
+       (Files/setPosixFilePermissions root (PosixFilePermissions/fromString "rwx------"))
+       (with-redefs [disk/write-temporary-bytes! observe!]
+         (is (string? (credential/issue! root id))))
+       (is (= (PosixFilePermissions/fromString "rw-------") @mode))))))
+
+(comment (test-reopen-only-the-approved-installation))
