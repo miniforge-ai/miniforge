@@ -127,7 +127,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: miniforge-ai/stratum-lint
-          ref: ccde3a1182a3c68e6579a10bcc18506db3a5e469
+          ref: 9b7226e22fa6fa5202e55435f2d12ae251997648
           token: ${{ steps.reader.outputs.token }}
           path: lint
           sparse-checkout: clojure/src
