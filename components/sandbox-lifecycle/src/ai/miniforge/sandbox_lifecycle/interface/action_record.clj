@@ -44,6 +44,12 @@
          (pos-int? (:revision snapshot)) (pos-int? policy-revision) (= policy-revision (:mapping-revision snapshot))
          (string? plan-digest) (re-matches #"[a-f0-9]{64}" plan-digest))))
 
+(defn- ^{:stratum 1} journal? [journal]
+  (and (plain? journal) (plain? (:expected journal)) (= :file (get-in journal [:expected :ledger/kind]))
+       (string? (:directory journal)) (.isAbsolute (java.io.File. ^String (:directory journal)))
+       (instance? java.util.concurrent.Semaphore (:gate journal))
+       (satisfies? protocol/KeyCustody (:custody journal))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} record!
@@ -59,6 +65,23 @@
     (cond
       (not (#{:sandbox/reset :sandbox/clone} action)) :invalid
       (not (and (plain? ports) (ready? ports))) :unavailable
-      :else (record/submit! ports id row request action))))
+      :else (record/submit! ports id row request action nil))))
+
+(defn ^{:stratum 2} admit!
+  "Same trusted inputs as record!. Require the protected journal and
+   confirm the original request observation before returning the ID."
+  [ports journal id row request]
+  (let [action (schema/resolve-action id request)]
+    (cond
+      (not (#{:sandbox/reset :sandbox/clone} action)) :invalid
+      (not (and (journal? journal) (plain? ports) (ready? ports))) :unavailable
+      :else (record/submit! ports id row request action journal))))
+
+(defn ^{:stratum 2} readable!
+  "Confirm an authorized operation ID under the same lock as replay."
+  [ports journal op]
+  (if (and (uuid? op) (journal? journal) (plain? ports) (ready? ports))
+    (record/readable! ports journal op)
+    :unavailable))
 
 (comment (record! {} nil nil nil))
