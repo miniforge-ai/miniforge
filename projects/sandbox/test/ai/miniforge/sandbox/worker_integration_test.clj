@@ -60,6 +60,7 @@
 
 (defn- ^{:stratum 0} handoff! [scenario {:keys [target fence ports] :as config} id events]
   (let [calls (atom 0)
+        pending? (#{:lost :crash-after} scenario)
         launched (atom [])
         locator {:tenant fx/tenant :operation-id id :target target}
         {:keys [evidence] :as provider} (checks/observe-launch scenario launched events target fence)
@@ -70,24 +71,27 @@
     (is (= :blocked (worker/acquire! (assoc settings :tenant (random-uuid)) id)))
     (is (= :blocked (worker/acquire! (assoc settings :target (random-uuid)) id)))
     (reset! calls 0)
-    (let [result (run!)]
+    (let [result (if (= :crash-after scenario) (checks/crash! true run!) (run!))]
       (case scenario
         :stopped (is (= :blocked result))
         :replaced (do
                     (is (not= :acquired result))
+                    (checks/legacy! config id)
                     (is (= 2 (count (events))))
                     (is (= "admitted" (:state ((:snapshot! config) id)))))
         (:new-revision :withdrawn :policy-change :plan-change :expired) (is (= :failed result))
-        :lost (is (= :unconfirmed result))
+        (:lost :crash-after) (is (= :unconfirmed result))
         :success (is (= :acquired result))))
-    (when (#{:success :lost} scenario)
-      (is (= (if (= :lost scenario) 3 4) (count (events))))
+    (when (or pending? (= :success scenario))
+      (is (= (if pending? 3 4) (count (events))))
       (is (= :blocked (run!)))
-      (when (= :lost scenario)
+      (when pending?
         (let [tx (effect/read-record (str (:directory ports) "/effects") id)
               probe! (fn [grant proposal] (is (= grant (:effect/grant-id tx))) (evidence proposal))
               recovery (assoc config :probe! probe!)]
+          (is (= (if (= :lost scenario) :unknown-outcome :committing) (:effect/state tx)))
           (is (= :unconfirmed (worker/recover! (assoc config :probe! (constantly nil)) id)))
+          (is (= tx (effect/read-record (str (:directory ports) "/effects") id)))
           (is (= 3 (count (events))))
           (is (= :acquired (worker/recover! recovery id)))
           (is (= :acquired (worker/recover! recovery id)))
@@ -95,7 +99,7 @@
           (is (= "seeding" (get-in (events) [3 "payload" "to"])))))
       (is (= :acquired (:outcome (admission/recover-acquisition! ports locator evidence)))))
     (is (not (.isLocked fence)))
-    (is (= (if (#{:success :lost} scenario) 1 0) (count @launched)))
+    (is (= (if (or pending? (= :success scenario)) 1 0) (count @launched)))
     (when (= :replaced scenario)
       (is (= :unconfirmed (run!)))
       (is (= 1 (count @launched))))))
@@ -139,15 +143,8 @@
 (defn- ^{:stratum 0} crash! [{:keys [ports target] :as config} id events]
   (let [forbidden (fn [& _] (is false "no provider call"))
         settings (assoc config :current! (constantly fx/context) :resolve! (partial w/plan target)
-                        :start! forbidden :observe! forbidden :probe! forbidden)
-        commit! effect/commit-guarded!
-        crash (fn [dir tx clock admit! run!]
-                (let [claimed? (atom false)
-                      after (fn [claim!] (let [x (admit! claim!)] (reset! claimed? true) x))
-                      at #(if @claimed? (throw (java.io.IOException.)) (clock))]
-                  (commit! dir tx at after run!)))]
-    (with-redefs [effect/commit-guarded! crash]
-      (is (= :unconfirmed (worker/acquire! settings id))))
+                        :start! forbidden :observe! forbidden :probe! forbidden)]
+    (is (= :unconfirmed (checks/crash! false #(worker/acquire! settings id))))
     (is (= :committing (:effect/state (effect/read-record (str (:directory ports) "/effects") id))))
     (is (= 2 (count (events))))
     (is (= :unconfirmed (worker/recover! (assoc-in settings [:journal :expected] (:expected ports)) id)))
@@ -185,7 +182,7 @@
     (is (= 1 (count (events))))))
 
 (deftest ^{:stratum 1} test-confirm-the-intent-before-provider-handoff
-  (doseq [scenario [:stopped :replaced :new-revision :withdrawn :policy-change :plan-change :expired :lost :success]]
+  (doseq [scenario [:stopped :replaced :new-revision :withdrawn :policy-change :plan-change :expired :lost :crash-after :success]]
     (w/exercise! (partial handoff! scenario))))
 
 ;------------------------------------------------------------------------------ Layer 2

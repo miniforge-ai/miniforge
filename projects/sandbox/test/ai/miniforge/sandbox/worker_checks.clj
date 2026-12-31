@@ -18,11 +18,42 @@
 (ns ai.miniforge.sandbox.worker-checks
   "Capture provider and authority checks during standalone create tests."
   (:require
+   [ai.miniforge.effect-transaction.interface :as effect]
+   [ai.miniforge.sandbox-admission.interface :as admission]
    [ai.miniforge.sandbox.service-fixtures :as fx]
    [ai.miniforge.sandbox.worker-fixtures :as w]
    [clojure.test :refer [is]]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(defn ^{:stratum 0} legacy! [{:keys [ports target fence]} id]
+  (let [read! #(effect/read-record (str (:directory ports) "/effects") id)
+        tx (read!)
+        prepared {:operation-id id :grant-id (:effect/grant-id tx)}
+        basis (admission/provision-input! ports fx/context id)
+        live (assoc (w/plan target basis) :request (:request basis) :operation-id id :context fx/context)
+        inspect! (fn [check!] (check! live))
+        forbidden (fn [_] (is false "legacy dispatch bypassed the journal"))]
+    (is (= :proposed (:effect/state tx)))
+    (.lock fence)
+    (try
+      (is (= :unauthorized (:anomaly/type (admission/commit-provision! ports prepared inspect! forbidden forbidden))))
+      (finally (.unlock fence)))
+    (is (= tx (read!)))))
+
+(defn ^{:stratum 0} crash! [launch? acquire!]
+  (let [commit! effect/commit-guarded!
+        crash (fn [dir tx clock admit! run!]
+                (let [claimed? (atom false)
+                      after (fn [claim!] (let [x (admit! claim!)] (reset! claimed? true) x))
+                      ;; At the post-claim clock boundary, optionally run the real launch path.
+                      ;; Simulate process loss before the commit can persist a result.
+                      at #(if @claimed?
+                            (do (when launch? (run! (effect/read-record dir (:effect/id tx))))
+                                (throw (java.io.IOException.)))
+                            (clock))]
+                  (commit! dir tx at after run!)))]
+    (with-redefs [effect/commit-guarded! crash] (acquire!))))
 
 (defn- ^{:stratum 0} evidence-for [target proposal]
   (let [record (:sandbox/intent proposal)
