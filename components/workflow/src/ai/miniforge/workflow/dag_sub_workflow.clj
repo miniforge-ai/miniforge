@@ -227,6 +227,10 @@
      (assoc :files-in-scope (task-files-in-scope task-def context))
      (:task/component task-def)
      (assoc :task/component (:task/component task-def))
+     ;; The plan's tasks that build on this one: the review phase reads
+     ;; them to tell a caller still to come from a missing one.
+     (seq (:task/dependent-tasks task-def))
+     (assoc :task/dependent-tasks (:task/dependent-tasks task-def))
      ;; PR provenance: parent run id + source spec, shared across the DAG's
      ;; PRs; :task/id (above) distinguishes them.
      (get-in context [:execution/input :spec/path])

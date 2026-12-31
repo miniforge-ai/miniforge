@@ -17,7 +17,8 @@
 ;; limitations under the License.
 (ns ai.miniforge.phase-software-factory.task-criteria-test
   "The acceptance criteria in a run's input, and the planner's and the
-   reviewer's tasks carrying them."
+   reviewer's tasks carrying them; the reviewer's also carries the plan's
+   tasks that depend on a DAG task."
   (:require
    [ai.miniforge.phase-software-factory.plan-agent :as plan-agent]
    [ai.miniforge.phase-software-factory.review-task :as review-task]
@@ -76,3 +77,11 @@
       (is (= task-criteria (:task/acceptance-criteria (build (:task inputs))))))
     (testing (str "given no criteria → the " (name agent) "'s task has no such key")
       (is (not (contains? (build (:none inputs)) :task/acceptance-criteria))))))
+
+(deftest ^{:stratum 2} the-reviewer-is-given-the-tasks-that-depend-on-it-test
+  (let [dependents [{:task/description "Add the CLI command"}]]
+    (testing "given a DAG task's dependents → the reviewer's task has them"
+      (is (= dependents (:task/dependent-tasks
+                         (reviewer-task (assoc (:task inputs) :task/dependent-tasks dependents))))))
+    (testing "given none → the reviewer's task has no such key"
+      (is (not (contains? (reviewer-task (:task inputs)) :task/dependent-tasks))))))

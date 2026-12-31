@@ -170,11 +170,15 @@
         (commit-brick! root "components/index-quality")
         (isolation/git! (isolation/launch-env) root "checkout" "--quiet" "-b" checked-out-branch)
         (commit-brick! root "components/canary")
-        (is (= {:canary [] :uses-canary [:canary]
-                :index-quality [] :uses-index-quality []}
-               (->> (dag-orch/plan->dag-tasks plan context)
-                    (map (juxt :task/id :task/deps))
-                    (into {}))))
+        (let [tasks (dag-orch/plan->dag-tasks plan context)]
+          (is (= {:canary [] :uses-canary [:canary]
+                  :index-quality [] :uses-index-quality []}
+                 (->> tasks
+                      (map (juxt :task/id :task/deps))
+                      (into {}))))
+          (is (= ["Calls canary.interface/run-canary."]
+                 (->> tasks first :task/dependent-tasks (map :task/description)))
+              "the task the added edge depends on lists the task that now depends on it"))
         (finally
           (isolation/delete-tree! root))))))
 
@@ -727,6 +731,16 @@
           (dag-orch/emit-batch-events! results ::stream "wf-1")
           (is (= #{id-a} (set @completed-calls)))
           (is (= #{id-b} (set @failed-calls))))))))
+
+(deftest ^{:stratum 1} task-sub-input-dependent-tasks-test
+  (let [dependents [{:task/description "Add the CLI command"}]]
+    (testing "given a task others depend on → their summaries reach the sub-workflow's input"
+      (is (= dependents
+             (:task/dependent-tasks
+              (dag-orch/task-sub-input (assoc (make-task-def id-a "A") :task/dependent-tasks dependents))))))
+    (testing "given a task nothing depends on → no :task/dependent-tasks"
+      (is (not (contains? (dag-orch/task-sub-input (make-task-def id-a "A"))
+                          :task/dependent-tasks))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

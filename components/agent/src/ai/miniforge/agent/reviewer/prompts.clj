@@ -29,7 +29,8 @@
    - The artifact formatter that turns a `CodeArtifact` into the
      markdown the LLM sees (`format-artifact-for-review`).
    - The user-prompt builder, including the scope-bound `## Scope`
-     section, the task's acceptance criteria and the warnings implement's gates passed the change with
+     section, the task's acceptance criteria, the plan's tasks that depend on
+     it and the warnings implement's gates passed the change with
      (`build-review-prompt`).
    - The bounded enumeration-retry prompt used when the LLM rejects
      without enumerating blockers (`enumeration-retry-prompt`).
@@ -111,6 +112,14 @@
     (pr-str (cond-> tests
               (map? (get tests :metrics)) (update :metrics dissoc :test-output)))))
 
+(defn- ^{:stratum 0} dependent-task-entry [dependent]
+  (let [description (criteria/bullet-text (str (:task/description dependent)))
+        criterion-lines (map criteria/bullet-text (criteria/items (:task/acceptance-criteria dependent)))
+        files (:task/exclusive-files dependent)]
+    (cond-> {"description" description
+             "criteria" criterion-lines}
+      (seq files) (assoc "files" (str/join ", " files)))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} reviewer-window
@@ -164,6 +173,7 @@
          tests (:task/tests input)
          codex-landings (:task/codex-landings input)
          gate-warnings (:task/gate-warnings input)
+         dependent-tasks (:task/dependent-tasks input)
          base-diff (:task/base-diff input)
          review-scope (scope/effective-review-scope input)
          artifact-text (artifact-fmt artifact)]
@@ -180,6 +190,8 @@
        "has_constraints" (not (str/blank? (str constraints)))
        "has_acceptance_criteria" (some? acceptance-criteria)
        "acceptance_criteria" (map criteria/bullet-text acceptance-criteria)
+       "has_dependent_tasks" (boolean (seq dependent-tasks))
+       "dependent_tasks" (map dependent-task-entry dependent-tasks)
        "artifact_text" artifact-text
        "has_tests" (some? tests)
        "tests" (when (some? tests) (format-test-results tests))
