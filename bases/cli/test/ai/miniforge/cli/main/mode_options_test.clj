@@ -79,4 +79,20 @@
     (let [args [cmd ":m" ":local" arg "--" ":m" ":governed" ":m" ":local" arg "target"]]
       (is (= :execution-mode (:option (parsed args)))))))
 
+(deftest ^{:stratum 1} every-dispatch-level-selects-its-own-option-style
+  (doseq [root [["--run-id" "x"] [":run-id" "x"]]
+          group [[":execution-mode" "governed"] ["--execution-mode" "governed"]]
+          leaf [["build.edn" "-m" "local"] [":spec" "build.edn" ":m" "local"]]]
+    (let [args (vec (concat root ["workflow"] group ["execute"] leaf))]
+      (is (= :execution-mode (:option (parsed args))) (str args))))
+  (is (= :governed (:execution-mode (parsed ["--run-id" "x" "workflow" ":quiet" "true" "execute"
+                                             "build.edn" "-m" "governed"])))))
+
+(deftest ^{:stratum 1} a-mode-inside-an-ambiguous-cluster-cannot-be-replaced
+  (doseq [cmd [["resume"] ["run"] ["workflow" "execute"]]
+          flag ["-rm" "-wm" "-qrm" "-vm" "-:m" "-wm=governed" "-wmgoverned"]]
+    (let [args (into cmd [flag "governed" "-m" "local"])
+          parsed-args (parsed args)]
+      (is (= :org.babashka/cli (:type parsed-args)) (str args)))))
+
 (comment ::mode-assertions)

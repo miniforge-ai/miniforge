@@ -24,28 +24,33 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} canonical [args command]
+(defn- ^{:stratum 1} canonical [args cmds]
   ;; Scalar parsing on the JVM can put a repeated value into the positional
   ;; slot. Give each option an attached value and leave every other token alone.
-  (loop [[arg value & more :as pending] args out [] mode nil started? false style nil]
+  (loop [[arg value & more :as pending] args out [] mode nil commands (seq cmds) style nil]
     (let [style (or style (second (re-find #"^([-:])" (or arg ""))))
           keyword-opts? (= ":" style)
           flag (when arg (assertion arg keyword-opts?))]
       (cond
-        (or (nil? arg) (and (not keyword-opts?) (= "--" arg))) [(into out pending) mode]
-        (and (not started?) (= command arg)) (recur (next pending) (conj out arg) mode true nil)
+        (nil? arg) (when-not commands [out mode])
+        ;; dispatch starts a new parser for each subcommand, including the group.
+        (= (first commands) arg) (recur (next pending) (conj out arg) mode (next commands) nil)
+        (and (not keyword-opts?) (= "--" arg)) (when-not commands [(into out pending) mode])
         (contains? #{"--no-execution-mode" "-no-execution-mode" ":no-execution-mode"} arg) nil
-        (nil? flag) (recur (next pending) (conj out arg) mode started? style)
+        ;; A loose short-option cluster can hide -m behind an untyped flag.
+        ;; Only replay known boolean prefixes. The typed -b consumes its suffix.
+        (and (nil? flag) (not keyword-opts?) (re-matches #"-(?!-)[^=bm]*m.*" arg)) nil
+        (nil? flag) (recur (next pending) (conj out arg) mode commands style)
         :else
         (let [[prefix attached] flag
               raw (or attached value)
               claim (some-> raw cli/parse-keyword)
               next-args (if attached (next pending) more)
               result (cond-> out prefix (conj prefix))]
-          (when (and started? (#{:local :governed} claim) (or (nil? mode) (= mode claim)))
+          (when (and (nil? commands) (#{:local :governed} claim) (or (nil? mode) (= mode claim)))
             (recur next-args
                    (conj result (if keyword-opts? (str claim) (str "--execution-mode=" (name claim))))
-                   claim started? style)))))))
+                   claim commands style)))))))
 
 (defn- ^{:stratum 1} dispatch! [entry parsed [argv mode]]
   (cond
@@ -57,7 +62,7 @@
 
 (defn ^{:stratum 2} guard [args {:keys [cmds] :as entry}]
   (if (contains? #{["run"] ["resume"] ["workflow" "execute"]} cmds)
-    (assoc entry :fn #(dispatch! entry % (canonical args (last cmds))))
+    (assoc entry :fn #(dispatch! entry % (canonical args cmds)))
     entry))
 
 (comment ::execution-mode)
