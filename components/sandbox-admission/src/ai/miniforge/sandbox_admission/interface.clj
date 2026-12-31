@@ -50,6 +50,12 @@
   (let [valid (m/validator intent/Context)]
     (fn [value] (try (valid value) (catch ClassCastException _ false)))))
 
+(defn- ^{:stratum 0} worker-for? [worker id]
+  (or (nil? worker)
+      (and (intent/plain? worker) (= #{:journal :facts} (set (keys worker)))
+           (intent/plain? (:journal worker)) (= :file (:ledger/kind (:journal worker)))
+           (intent/plain? (:facts worker)) (= id (:operation (:facts worker))))))
+
 (defn- ^{:stratum 0} with-store! [{:keys [ledger expected gate]} run!]
   (if (and (satisfies? store/LedgerStore ledger) (ledger/durable? ledger)
            (satisfies? store/ConfirmEntry ledger) (= :file (:ledger/kind expected))
@@ -149,22 +155,46 @@
 
 (defn ^{:stratum 1} prepare-provision!
   "Trusted standalone issuer only. No workflow or delegated requests.
-   Supply the authenticated current policy, plan and session from the service."
-  [ports live]
-  (if (authority/valid? [ports live])
-    (with-store! ports #(issuer/prepare! (assoc ports :ledger %) live))
-    (registry/refusal :invalid-input :invalid)))
+   Supply current policy, plan and session. Bind the worker journal
+   and facts at first preparation. Retries cannot switch dispatch mode."
+  ([ports live] (prepare-provision! ports live nil))
+  ([ports live worker]
+   (if (and (authority/valid? [ports live]) (worker-for? worker (:operation-id live)))
+     (with-store! ports #(issuer/prepare! (assoc ports :ledger % :worker worker) live))
+     (registry/refusal :invalid-input :invalid))))
 
 (defn ^{:stratum 1} commit-provision!
   "Commit one prepared operation. Trusted inspect! must hold current service
-   authority stable through its callback. start! launches synchronously,
+   authority stable through its callback. For a journal worker also supply
+   its pinned journal identity and confirmed admission facts, with a separate
+   final! inspection under that fence after claim. start! launches synchronously,
    returning an owned handle or nil only on definite non-submission.
    observe! must return the exact lease, correlation and target. Missing or
    mismatched evidence requires reconciliation."
-  [ports prepared inspect! start! observe!]
-  (if (m/validate [:tuple authority/Ports authority/Prepared fn? fn? fn?]
-                  [ports prepared inspect! start! observe!])
-    (with-store! ports #(dispatch/commit! (assoc ports :ledger %) prepared inspect! start! observe!))
+  ([ports prepared inspect! start! observe!]
+   (commit-provision! ports prepared nil inspect! inspect! start! observe!))
+  ([ports prepared worker inspect! final! start! observe!]
+   (if (and (m/validate [:tuple authority/Ports authority/Prepared fn? fn? fn? fn?]
+                        [ports prepared inspect! final! start! observe!])
+            (worker-for? worker (:operation-id prepared)))
+     (with-store! ports #(dispatch/commit! (assoc ports :ledger %) (assoc prepared :worker worker) inspect! final! start! observe!))
+     (registry/refusal :invalid-input :invalid))))
+
+(defn ^{:stratum 1} recover-worker!
+  "Reopen protected worker facts without user read authority. Under operation
+   ownership reconfirm that exact marker, grant and journal before probing."
+  [ports locator journal before? probe!]
+  (if (m/validate [:tuple authority/Ports authority/Locator :map fn? fn?] [ports locator journal before? probe!])
+    (with-store! ports
+      (fn [db]
+        (let [id (:operation-id locator)
+              marker (:ledger/entry (registry/confirmed-read! db [:sandbox/worker id]))
+              {:keys [facts grant-id]} marker]
+          (when (and (= journal (:journal marker)) (uuid? grant-id) (= id (:operation facts))
+                     (= (:tenant locator) (:tenant facts)))
+            (let [bound (assoc locator :worker (dissoc marker :grant-id) :before? (partial before? facts))
+                  result (dispatch/recover! (assoc ports :ledger db) bound (partial probe! grant-id))]
+              (when (= id (:operation-id result)) (assoc result :facts facts)))))))
     (registry/refusal :invalid-input :invalid)))
 
 (defn ^{:stratum 1} recover-acquisition!
