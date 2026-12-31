@@ -1,0 +1,51 @@
+{:spec/title "The planner keeps in one task what only passes verify together"
+
+ :spec/description
+ "Each task of a plan is verified by itself, before the tasks after it start:
+  verify runs the tests of every component that depends on the task's change.
+  The planner's prompt (`components/agent/resources/prompts/planner.edn`, `DAG
+  Decomposition Rules`) does not say so. It says to split at every component
+  boundary.
+
+  On 2026-12-26 a spec asked for an export in `worker-model` and for its use in
+  `job-runner-environment`, whose tests fail on a busy host until they use it.
+  The planner made two tasks. The first one, a single line, failed verify on
+  tests that only the second one repairs, and its implementer was then asked to
+  repair them.
+
+  Tell the planner how a task is verified, and that a change which leaves tests
+  failing until another change arrives goes in the same task as that change,
+  across component boundaries too."
+
+ :spec/intent
+ {:type :bugfix
+  :scope ["components/agent/resources/prompts/planner.edn"
+          "components/agent/test/ai/miniforge/agent/prompts_test.clj"]}
+
+ :spec/constraints
+ ["This is one task"
+  "The rule is a new numbered heuristic under `### Decomposition Heuristics`, after the last one. Heuristic 1 and the sentence above the heuristics that says `you MUST decompose` name it as their exception, so the prompt does not contradict itself"
+  "The new heuristic says three things: verify runs on each task alone, with the tests of the components that depend on what it changed; a task that would leave one of those tests failing until a later task lands is merged with that later task; and a spec that asks for one task gets one task"
+  "Name removals and signature changes as the usual case: the old function goes away in the task that moves its last caller"
+  "Do not renumber the existing heuristics: guideline 8 refers to heuristic 3 by number. Leave the worked example and every other section as they are"
+  "The prompt is one EDN string: escape each double quote in it"
+  "In prompts_test.clj, add the pattern as a def beside `single-parent-rule` and the test beside `test-planner-prompt-allows-several-dependencies`, in the same style. The file keeps its two layers"]
+
+ :spec/acceptance-criteria
+ ["A test fails when the planner's prompt does not say that each task is verified by itself"
+  "A test fails when the planner's prompt does not say that work which only passes verify together is one task, across components too"
+  "The existing tests in prompts_test.clj and planner_test.clj pass unchanged"]
+
+ ;; The JVM queue on the development host counts towards both limits.
+ :spec/test-timeout-ms 7200000
+ :spec/load-timeout-ms 7200000
+
+ :spec/priority
+ {:tier :high
+  :axes #{:correctness :dogfood-enabler}
+  :theme :dogfood-resilience
+  :rationale "A plan split at a component boundary can hold a task that cannot pass verify, which costs a run its implement attempts."
+  :blocks []
+  :blocked-by []}
+
+ :spec/workflow-type :canonical-sdlc}

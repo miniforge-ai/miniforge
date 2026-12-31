@@ -47,6 +47,34 @@
    only makes the planner chain independent tasks."
   #"(?i)at most ONE entry|depend on exactly ONE upstream|dag-non-forest")
 
+(def ^{:stratum 0} each-task-verified-alone
+  "Planner text saying verify runs on each task by itself, with the tests
+   of every component that depends on what it changed, and needs them all to
+   pass, those that failed before the task included."
+  #"Verify runs on each\s+task alone, with the tests of every component that depends on what it\s+changed, and all of them must pass\. That a task breaks nothing is not\s+enough")
+
+(def ^{:stratum 0} merge-across-components
+  "Planner text saying a task that leaves tests failing until a later task
+   lands is merged with that task, whichever components the two change."
+  #"would leave one of those tests failing until a later task lands is\s+merged with that later task, across component boundaries too")
+
+(def ^{:stratum 0} name-only-task-merged
+  "Planner text putting a change that only adds a name for one later task
+   into that task. Without it the planner still gives a one-line export a
+   task of its own, since the export by itself breaks no test."
+  #"only add a name that one later task uses, such as an export\s+or a schema key in another component\. It is part of that later task")
+
+(def ^{:stratum 0} one-task-heuristic
+  "The heading of the heuristic that merges such tasks. The number is part
+   of it: the prompt's split-per-component rules refer to it by number."
+  #"\n7\. \*\*Work that only passes verify together = one task\.\*\*")
+
+(def ^{:stratum 0} split-rule-exceptions
+  "The two split-per-component rules, each naming heuristic 7 as its
+   exception."
+  [#"separate tasks per boundary, unless\s+heuristic 7 merges them"
+   #"One component = one task, unless heuristic 7 merges them"])
+
 (def ^{:stratum 0} example-plan-section
   "The planner prompt's worked example plan, from its heading to the note
    that follows it."
@@ -265,6 +293,17 @@
   (testing "given the planner prompt → it does not limit a task to one dependency"
     (is (nil? (re-find single-parent-rule
                        (:prompt/system (prompts/load-prompt-data :planner)))))))
+
+(deftest ^{:stratum 1} test-planner-prompt-keeps-work-that-only-passes-verify-together
+  (let [system (:prompt/system (prompts/load-prompt-data :planner))]
+    (testing "given the planner prompt → it says each task is verified by itself"
+      (is (re-find each-task-verified-alone system)))
+    (testing "given the planner prompt → it merges tasks that only pass verify together, across components too"
+      (is (re-find merge-across-components system))
+      (is (re-find name-only-task-merged system)))
+    (testing "given the planner prompt → both rules that split per component name that heuristic as their exception"
+      (is (re-find one-task-heuristic system))
+      (is (every? #(re-find % system) split-rule-exceptions)))))
 
 (deftest ^{:stratum 1} test-prompts-defer-error-handling-to-the-policy-rules
   (testing "given the implementer and reviewer prompts → no text prescribes ex-info, which the exceptions-as-data policy rule forbids"
