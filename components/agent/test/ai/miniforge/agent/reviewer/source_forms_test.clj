@@ -1,0 +1,56 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.agent.reviewer.source-forms-test
+  (:require
+   [clojure.test :refer [deftest is testing]]
+   [ai.miniforge.agent.reviewer.source-forms :as forms]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} places [text cited]
+  (map (juxt :row :col) (forms/uses (forms/read-forms text) (symbol cited))))
+
+(deftest ^{:stratum 0} read-forms-test
+  (testing "text that does not read as Clojure reads as nil"
+    (is (nil? (forms/read-forms "(f"))))
+  (testing "a top-level reader conditional gives each of its branches"
+    (is (= '[(f) (g) (h)] (forms/read-forms "#?(:clj (f) :cljs (g)) (h)"))))
+  (testing "a file's kind comes from its extension"
+    (is (forms/clojure-path? "src/a/b.cljc"))
+    (is (not (forms/clojure-path? "scripts/check.py")))))
+
+(deftest ^{:stratum 0} test-names-test
+  (testing "only live deftests are named, past their metadata"
+    (is (= #{"real-test" "slow-test"}
+           (forms/test-names
+            (forms/read-forms (str "(deftest real-test)\n(t/deftest ^:slow slow-test)\n;; (deftest ghost-test)\n"
+                                   "#_(deftest ghost-test)\n(comment (deftest ghost-test))\n\"(deftest ghost-test)\"")))))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} uses-test
+  (testing "only live code uses a name: not a comment, string, #_ form or rich comment block"
+    (is (= [[5 2]] (places ";; (run ctx)\n\"(run ctx)\"\n#_(run ctx)\n(comment (run ctx))\n(run ctx)" "run"))))
+  (testing "the name's definition, a require and a declare do not use it"
+    (is (empty? (places "(ns a (:require [b :refer [run]]))\n(declare run)\n(defn ^String run [x] (run x))" "run"))))
+  (testing "a longer or dotted name is another symbol; an alias must match when given"
+    (is (empty? (places "(run+checks x) (run.checks x) (run/checks x)" "run")))
+    (is (= [[1 2]] (places "(a/run! x) (b/run! x)" "a/run!")))
+    (is (= [[1 2] [1 13]] (places "(a/run! x) (b/run! x)" "run!"))))
+  (testing "a keyword is used whole, namespace and all"
+    (is (= [[1 8]] (places "(get m :config/key :config/key-id ::config/key)" ":config/key")))))

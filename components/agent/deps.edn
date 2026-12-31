@@ -17,6 +17,7 @@
         ai.miniforge/llm {:local/root "../llm"}
         ai.miniforge/progress-detector {:local/root "../progress-detector"}
         babashka/fs {:mvn/version "0.5.34"}
+        borkdude/edamame {:mvn/version "1.6.42"}
         slingshot/slingshot {:mvn/version "0.12.2"}
         selmer/selmer {:mvn/version "1.13.1"}}
  :aliases
