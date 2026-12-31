@@ -21,6 +21,7 @@
    [ai.miniforge.resource-cleanup.interface :as cleanup]
    [ai.miniforge.sandbox-admission.interface :as admission]
    [ai.miniforge.sandbox-http.handoff :as handoff]
+   [ai.miniforge.sandbox-lifecycle.interface.cancellation :as cancel]
    [ai.miniforge.sandbox-lifecycle.interface.operation :as operation]
    [slingshot.slingshot :refer [throw+ try+]]))
 
@@ -55,7 +56,10 @@
 (defn ^{:stratum 1} commit! [{:keys [ports start! observe!] :as config} id initial prepared]
   (let [failure (volatile! nil)
         inspect (partial capture! failure (partial inspect! config id initial))
-        start (partial capture! failure start! (:grant-id prepared))
+        launch! (fn [proposal]
+                  (when (= :clear (cancel/state! config id))
+                    (start! (:grant-id prepared) proposal)))
+        start (partial capture! failure launch!)
         observe (partial capture! failure observe!)]
     (try
       (admission/commit-provision! ports prepared {:journal (:expected (:journal config)) :facts (:facts initial)}

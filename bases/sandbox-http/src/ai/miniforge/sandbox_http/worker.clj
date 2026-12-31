@@ -22,6 +22,7 @@
    [ai.miniforge.sandbox-http.handoff :as handoff]
    [ai.miniforge.sandbox-http.response :as response]
    [ai.miniforge.sandbox-http.worker-callbacks :as callbacks]
+   [ai.miniforge.sandbox-lifecycle.interface.cancellation :as cancel]
    [ai.miniforge.sandbox-lifecycle.interface.acquisition :as settlement]
    [slingshot.slingshot :refer [try+]])
   (:import (java.util.concurrent.locks ReentrantLock)))
@@ -42,10 +43,19 @@
       lease (assoc :environment-id (:lease/task-id lease) :generation (:lease/generation lease)))))
 
 (defn- ^{:stratum 0} settle! [{:keys [journal ports] :as config} facts receipt]
-  ;; A claim can fail before the launch inspection records its transition.
-  ;; Only a confirmed, unsent failure may complete that missing prefix.
-  (when (= :failed (:outcome receipt)) (handoff/begin! config facts))
-  (settlement/record! journal facts (:request facts) receipt ((:clock ports))))
+  ;; A confirmed unsent failure may still need to complete the missing
+  ;; launch prefix. Check the register again after sampling the clock.
+  (let [id (:operation-id receipt)
+        outcome (:outcome receipt)
+        initial (cancel/state! config id)
+        _ (when (and (= :clear initial) (= :failed outcome)) (handoff/begin! config facts))
+        at (when (= :clear initial) ((:clock ports)))
+        status (if at (cancel/state! config id) initial)]
+    (cond
+      (= :requested status) :containment-required
+      (not (and at (= :clear status))) :unconfirmed
+      (= {:ledger/revision 4} (settlement/record! journal facts (:request facts) receipt at)) outcome
+      :else :unconfirmed)))
 
 (defn- ^{:stratum 0} dispatch! [{:keys [fence] :as config} id]
   (let [initial (handoff/under-fence! fence #(handoff/initialize! config id))]
@@ -64,10 +74,8 @@
         ;; fence. Release that ownership before locking for publication.
         result (callbacks/recover-owned! config locator probe!)
         receipt (receipt-for result)]
-    (if (and (= id (:operation-id result))
-             (= {:ledger/revision 4}
-                (handoff/under-fence! fence #(settle! config (:facts result) receipt))))
-      (:outcome result)
+    (if (= id (:operation-id result))
+      (handoff/under-fence! fence #(settle! config (:facts result) receipt))
       :unconfirmed)))
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -90,7 +98,9 @@
    request handling. current! returns the live context only for an active
    session and unstopped operation. resolve! must revalidate the pinned plan
    and deadline. start! receives the grant ID and proposal. Hand off
-   synchronously and observe independently. Reconcile any
+   synchronously and observe independently. Supply the initialized
+   cancellation register capacity. On :containment-required, fence
+   any late acquisition and reconcile with cleanup authority. Reconcile any
    earlier submission before retry. No result permits execution or access."
   [config id]
   (try+

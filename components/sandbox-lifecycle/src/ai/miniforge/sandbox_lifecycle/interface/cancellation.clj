@@ -1,0 +1,68 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.sandbox-lifecycle.interface.cancellation
+  "API surface class 1. Private standalone cancellation decisions."
+  (:require
+   [ai.miniforge.sandbox-lifecycle.cancellation :as cancellation]
+   [ai.miniforge.sandbox-lifecycle.cancellation-log :as log]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} plain? [value]
+  (and (map? value) (not (record? value)) (not (sorted? value))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} ready? [ports]
+  (and (plain? ports) (plain? (:journal ports)) (log/held? ports)))
+
+(defn- ^{:stratum 1} authenticated? [actor tenant]
+  (and (plain? actor) (string? (:caller actor)) (re-matches #"[a-zA-Z0-9_-]{1,256}" (:caller actor))
+       (uuid? tenant) (= tenant (:tenant actor)) (uuid? (:principal actor)) (uuid? (:session actor))
+       (every? fn? ((juxt :clock :read! :control!) actor))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} initialize!
+  "Run once under the service lock on a new installation before any dispatch.
+   Supply the tenant UUID, pinned journal, fence and positive capacity.
+   Never recreate a missing register during recovery."
+  [ports]
+  (and (ready? ports) (true? (log/access! ports nil))))
+
+(defn ^{:stratum 2} state!
+  "Trusted controllers only. Check under the same lock through dispatch and
+   completion. Only :clear permits further authorization checks. :requested
+   requires independent containment and reconciliation."
+  [ports target]
+  (if (and (ready? ports) (uuid? target))
+    (log/access! ports (partial cancellation/lookup target))
+    :unavailable))
+
+(defn ^{:stratum 2} request!
+  "Supply an authenticated actor in this tenant and the decoded N5 intent.
+   read! checks the target and optional prior cancellation. control! authorizes
+   the original operation and scope at commit and returns the decision UUID,
+   project UUID and policy revision. A returned UUID confirms intent only."
+  [ports actor request]
+  (let [parsed (and (ready? ports) (plain? request) (authenticated? actor (:tenant ports))
+                    (cancellation/intent actor request))]
+    (cond
+      (not (ready? ports)) :unavailable
+      (not parsed) :invalid
+      :else (log/access! ports (partial cancellation/request! actor parsed)))))
