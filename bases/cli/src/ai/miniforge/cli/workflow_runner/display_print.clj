@@ -19,11 +19,11 @@
   "Printing of workflow header, summary, and final result."
   (:require
    [clojure.pprint]
-   [clojure.walk :as walk]
    [cheshire.core :as json]
    [ai.miniforge.cli.app-config :as app-config]
    [ai.miniforge.cli.messages :as messages]
    [ai.miniforge.cli.workflow-runner.display-ansi :as ansi]
+   [ai.miniforge.cli.workflow-runner.display-result-document :as document]
    [ai.miniforge.cli.workflow-runner.display-summary :as summary]
    [ai.miniforge.cli.workflow-runner.display-summary-lines :as lines]))
 
@@ -51,38 +51,31 @@
       (doseq [err errors]
         (println (str "  • " err))))))
 
+(defn ^{:stratum 0} print-error-document
+  "Print the error document (`document/error-document`) for `e`, a run's
+   throw, as the one JSON value on stdout."
+  [e]
+  (println (json/generate-string (document/error-document e) {:pretty true}))
+  (flush))
+
 (defn ^{:stratum 0} print-pretty-result
   "Print a compact human-readable summary of the workflow result.
    Full EDN dump is available via --output edn."
   [result]
   (println (summary/format-compact-summary result)))
 
-(defn- ^{:stratum 0} json-encodable
-  "`x` with every value cheshire cannot encode replaced by its string
-   form. A run's result is its whole execution context, which holds
-   runtime handles (the event-stream atom, the logger fn, the compiled
-   FSM's fns), and java.time values that the JVM's cheshire refuses;
-   encoding it as-is throws."
-  [x]
-  (walk/postwalk
-   (fn [v]
-     (if (or (nil? v) (string? v) (number? v) (boolean? v) (keyword? v)
-             (symbol? v) (char? v) (uuid? v) (instance? java.util.Date v)
-             (coll? v))
-       v
-       (str v)))
-   x))
-
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} print-result
   "Print `result` in the `:output` format. `quiet` suppresses only the
    human-readable forms: :json and :edn are always printed, since the
-   caller asked for them in order to read them."
+   caller asked for them in order to read them. :json is the result's
+   document (`document/result-document`), a contract; :edn is the whole
+   run context, for debugging, and not a contract."
   [result {:keys [output quiet]}]
   (when (or (not quiet) (contains? #{:json :edn} output))
     (case output
-      :json   (println (json/generate-string (json-encodable result) {:pretty true}))
+      :json   (println (json/generate-string (document/result-document result) {:pretty true}))
       :pretty (print-pretty-result result)
       :edn    (clojure.pprint/pprint result)
       (clojure.pprint/pprint result)))
