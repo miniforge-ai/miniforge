@@ -20,9 +20,28 @@
   (:require
    [ai.miniforge.agent-environment.interface :as env]
    [ai.miniforge.anomaly.interface :as anomaly])
-  (:import (java.time Instant)))
+  (:import (java.time Instant)
+           (java.util.concurrent.atomic AtomicReference)))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(defn ^{:stratum 0} buffer []
+  (AtomicReference. clojure.lang.PersistentQueue/EMPTY))
+
+(defn ^{:stratum 0} buffer? [x]
+  (and (instance? AtomicReference x)
+       (instance? clojure.lang.PersistentQueue (.get ^AtomicReference x))))
+
+(defn- ^{:stratum 0} capture! [^AtomicReference receipts receipt]
+  (loop []
+    (let [pending (.get receipts)]
+      (when-not (.compareAndSet receipts pending (conj pending receipt))
+        (recur)))))
+
+(defn ^{:stratum 0} acknowledge! [^AtomicReference receipts receipt]
+  (let [pending (.get receipts)]
+    (and (some? receipt) (= receipt (peek pending))
+         (.compareAndSet receipts pending (pop pending)))))
 
 (defn- ^{:stratum 0} current? [controller acting lease deadline]
   (try
@@ -49,10 +68,12 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} pinned [{:keys [controller acting expected]}]
-  (let [bound (and (env/durable-lease-store? controller) (env/pin-lease-controller controller expected))]
+(defn- ^{:stratum 1} pinned [{:keys [controller acting expected receipts receipt-limit]}]
+  (let [local (assoc controller :controller/emit! (partial capture! receipts))
+        bound (and (env/durable-lease-store? controller) (env/pin-lease-controller local expected))
+        room? #(< (count (.get ^AtomicReference receipts)) receipt-limit)]
     (when (and bound (not (anomaly/anomaly? bound)))
-      {:live? (partial current? bound acting)
+      {:live? #(and (room?) (current? bound acting %1 %2) (room?))
        :execution! (partial cancel! bound acting)})))
 
 ;------------------------------------------------------------------------------ Layer 2

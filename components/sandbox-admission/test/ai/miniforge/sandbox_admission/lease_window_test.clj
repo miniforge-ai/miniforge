@@ -51,7 +51,8 @@
               prior {:decision (random-uuid) :action :withdraw-access :target target
                      :issued now :expires (.plusSeconds now 10)}
               stopped (atom [])
-              ports {:controller controller :acting actor :expected expected :clock clock
+              ports {:controller controller :receipts (window/receipt-buffer) :receipt-limit 16
+                     :acting actor :expected expected :clock clock
                      :preview! (fn [t] (swap! stopped conj t) :applied)}]
           (is (= lease (:environment/lease (env/active-lease controller actor lease))))
           (is (some? lease))
@@ -131,5 +132,41 @@
        (reset! at (:issued prior))
        (is (not (within-window? target)))
        (is (= :applied (:execution (withdraw! target :expiry))))))))
+
+(deftest ^{:stratum 1} avoid-blocked-publication
+  (exercise!
+   (fn [ports target prior {:keys [stopped]}]
+     (let [attempts (atom 0)
+           sink (promise)
+           blocked! (fn [_] (swap! attempts inc) (deref sink 50 nil))
+           config (assoc-in ports [:controller :controller/emit!] blocked!)
+           {:keys [within-window? withdraw!]} (window/arm config target prior)]
+       (is (true? (within-window? target)))
+       (is (= :applied (:execution (withdraw! target :release))))
+       (is (= [target] @stopped))
+       (is (zero? @attempts))
+       (let [buffer (:receipts ports)
+             receipt (window/pending buffer)]
+         (is (uuid? (:receipt/id receipt)))
+         (is (not (window/acknowledge! buffer (assoc receipt :receipt/id (random-uuid)))))
+         (is (= receipt (window/pending buffer)))
+         (is (window/acknowledge! buffer receipt))
+         (is (not (window/acknowledge! buffer receipt)))
+         (is (window/acknowledge! buffer (window/pending buffer)))
+         (is (= :environment/cancel (:receipt/operation (window/pending buffer))))
+         (is (window/acknowledge! buffer (window/pending buffer)))
+         (is (nil? (window/pending buffer))))))))
+
+(deftest ^{:stratum 1} still-withdraw-when-publication-falls-behind
+  (exercise!
+   (fn [ports target prior {:keys [stopped]}]
+     (let [buffer (:receipts ports)
+           {:keys [within-window? withdraw!]} (window/arm (assoc ports :receipt-limit 2) target prior)]
+       (is (not (within-window? target)))
+       (is (= :applied (:execution (withdraw! target :expiry))))
+       (is (= [target] @stopped))
+       (dotimes [_ 2] (is (window/acknowledge! buffer (window/pending buffer))))
+       (is (= :environment/cancel (:receipt/operation (window/pending buffer))))
+       (is (not (within-window? target)))))))
 
 (comment (refuse-altered-bindings))

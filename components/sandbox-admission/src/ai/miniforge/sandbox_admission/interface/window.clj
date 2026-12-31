@@ -29,7 +29,26 @@
 (defn- ^{:stratum 0} plain? [value]
   (and (map? value) (not (sorted? value)) (not (record? value))))
 
+(defn ^{:stratum 0} receipt-buffer
+  "Create a private in-memory queue before arming. Keep it even on refusal.
+   Publish the oldest receipt outside the service fence. Reconcile after
+   process loss. In-memory capture does not establish durable publication."
+  []
+  (window/buffer))
+
+(defn ^{:stratum 0} pending
+  "Read the oldest unpublished controller receipt without removing it."
+  [receipts]
+  (when (window/buffer? receipts)
+    (peek (.get ^java.util.concurrent.atomic.AtomicReference receipts))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} acknowledge!
+  "After durable publication, remove only the exact oldest receipt.
+   On contention, reread and retry with the original acknowledgement."
+  [receipts receipt]
+  (and (window/buffer? receipts) (plain? receipt) (window/acknowledge! receipts receipt)))
 
 (def ^{:private true :stratum 1} ports?
   (m/validator
@@ -38,14 +57,18 @@
      [:controller [:and [:fn plain?] env/Controller]]
      [:expected [:and [:fn plain?] [:map [:ledger/kind [:= :file]]]]]
      [:acting [:and [:fn plain?] tenancy/ActingContext]]
-     [:clock fn?] [:preview! fn?]]]))
+     [:clock fn?] [:preview! fn?]
+     [:receipts [:fn window/buffer?]] [:receipt-limit pos-int?]]]))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} arm
   "Install a verified independent withdrawal decision before activation.
    Bind the original owner, session, installation, exact lease and pinned
-   store under the service fence. Supply an idempotent preview stop for
+   store under the service fence. Supply :receipts from receipt-buffer
+   and a positive :receipt-limit. The limit fences use and renewal.
+   Withdrawal must still capture receipts above the limit.
+   Supply an idempotent preview stop for
    this generation. Check within-window? under that fence on every use,
    alongside current authorization. On expiry, revocation, release or
    authority loss call withdraw! even when checks fail. Retain its audit

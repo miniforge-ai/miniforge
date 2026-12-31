@@ -26,12 +26,19 @@ reconciliation. Use the pinned controller to cancel work, try the separate
 preview stop and return pending audit debt. Leave removal to the
 independent cleanup path.
 
+Queue probe and cancellation receipts in memory. Keep the queue in the
+supervisor even on refusal and publish outside the service lock. Remove
+only the exact acknowledged head. An audit backlog closes access at the
+configured threshold. It cannot prevent stop receipts from being captured.
+Process loss requires reconciliation against protected bindings.
+
 ## Testing Plan
 
 Acquire a real controller lease on the fake provider. Withhold the grant,
 reach lease expiry, replace the expected ledger identity and present a
 different owner or generation. Check refusal after restart and preserve
-uncertainty while still attempting preview withdrawal.
+uncertainty while still attempting preview withdrawal. Block the audit
+sink, fill the queue and replay an old acknowledgement.
 
 ## Deployment Plan
 
