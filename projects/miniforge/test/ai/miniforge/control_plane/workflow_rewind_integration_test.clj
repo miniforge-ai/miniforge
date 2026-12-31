@@ -230,4 +230,33 @@
            (is (= ::fixture/handed-off (attempt ["w1"])))
            (check-prefix! sample active disk)))))))
 
+(deftest ^{:stratum 2 :integration true} restore-cannot-skip-the-requested-rewind-phase
+  (native/call-with-root
+   (fn [root]
+     (support/with-directory
+       (fn [dir]
+         (let [{:keys [subject actor prior disk launched stream consumed] :as sample}
+               (fixture/scenario! root dir :governed :paused)
+               id (:workflow/id subject)
+               active (atom disk)
+               seen (atom [])
+               location {:checkpoint/root dir :checkpoint/run-directory (str dir "/" id)}
+               host (rewind-host sample active (atom true) location identity :plan)
+               skip (fn [& args]
+                      (let [context (apply (:restore host) args)
+                            phase (:from-phase context)]
+                        (swap! seen conj phase)
+                        (if (= :plan phase) (assoc context :from-phase :build) context)))
+               attempt (rewind/rewinder (assoc host :restore skip))]
+           (is (anomaly/any-anomaly? (attempt subject :plan actor)))
+           (is (= [:build :plan] @seen))
+           (is (= :before-plan (:workflow/machine-state (:manifest @active))))
+           (is (= [:workflow/started :workflow/machine-snapshot-written]
+                  (mapv (comp :event/type second) @stream)))
+           (is (false? @consumed))
+           (is (empty? @launched))
+           (is (= (select-keys prior [:workflow/attempt-id :authority/fence-generation])
+                  (:authority/attempt (grant/read-identified-run-authority root id
+                                                                           (:workflow/identity-digest subject)))))))))))
+
 (comment ::rewind-is-not-time-travel)
