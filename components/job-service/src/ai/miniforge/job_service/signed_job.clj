@@ -90,7 +90,8 @@
         expected (:submission/admission pending)]
     (if (and (contains? svc ::check!) (true? (:job-store/created? answer)))
       (do
-        (reset! reserved (:run/id expected))
+        ;; A retry can complete a claim made under a different UUID.
+        (when (uuid? (:run/id run)) (reset! reserved (:run/id run)))
         (if (= expected (select-keys run (keys expected)))
           (or (refusal-for svc :admit acting run (:submission/request pending)) answer)
           (refusal/error :unavailable :anomalies.job-service/not-write-ready :not-write-ready {})))

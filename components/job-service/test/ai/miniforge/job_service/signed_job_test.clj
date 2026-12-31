@@ -8,6 +8,8 @@
             [ai.miniforge.job-service.interface :as jobs]
             [ai.miniforge.job-service.interface.signed :as signed]
             [ai.miniforge.job-store.interface :as store]
+            [ai.miniforge.ledger-store.interface :as ledger-store]
+            [ai.miniforge.ledger-store.interface.protocol :as ledger]
             [ai.miniforge.job-service.signed-job-fixtures :as sample]
             [ai.miniforge.workflow-identity.interface :as identity]
             [clojure.test :refer [deftest is]]))
@@ -164,6 +166,34 @@
         (is (anomaly/anomaly? ((:launch/claim! recovery))))
         (is (nil? ((:launch/finish! recovery) :succeeded))))
       (is (= [(report :enqueue) (report :recover) (report :reclaim)] @reports)))))
+
+(deftest ^{:stratum 1} an-interrupted-create-reports-the-original-claim-id
+  (let [{:keys [ports control queue]} (sample/scenario)
+        inner (ledger-store/memory-ledger)
+        interrupted (reify ledger/LedgerStore
+                      (read-entry [_ k] (ledger/read-entry inner k))
+                      (entries [_] (ledger/entries inner))
+                      (write-entry! [_ k revision entry]
+                        (if (contains? entry :job-store/run)
+                          (anomaly/sub-anomaly :unavailable :anomalies.agent-environment/ledger-unavailable "down" {})
+                          (ledger/write-entry! inner k revision entry))))
+        original (random-uuid)
+        retry (random-uuid)
+        logged (atom [])
+        open (fn [backend id]
+               (signed/service (assoc ports :store (store/ledger-backed-store backend)
+                                      :run-id (constantly id) :execution-log #(swap! logged conj %))
+                               control))]
+    (is (anomaly/anomaly? (submit (open interrupted original))))
+    (is (empty? @logged))
+    (let [restarted (open inner retry)]
+      (is (= :not-write-ready (f/error-code (submit restarted))))
+      (is (= original (get-in (store/read-run (:store restarted) original) [:job-store/run :run/id])))
+      (is (anomaly/anomaly? (store/read-run (:store restarted) retry)))
+      (is (= [{:execution/run-id original :execution/stage :admit
+               :execution/failure :anomalies.job-service/not-write-ready}] @logged))
+      (is (empty? @(:store control)))
+      (is (empty? @queue)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
