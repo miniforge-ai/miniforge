@@ -29,7 +29,8 @@
    [ai.miniforge.event-stream.interface :as es]
    [ai.miniforge.event-stream.interface.manifest :as es-manifest]
    [ai.miniforge.response.interface :as response]
-   [ai.miniforge.workflow.interface :as workflow]))
+   [ai.miniforge.workflow.interface :as workflow]
+   [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -48,14 +49,15 @@
 
 (defn ^{:stratum 0} publish-failure-event!
   "Publish a workflow failure event, swallowing exceptions. A nil
-   FAILURE-CLASS publishes the event without `:failure/class`."
-  [event-stream workflow-id error-type message failure-class]
-  (try
+   OPTIONS value publishes the event without `:failure/class`."
+  [event-stream workflow-id error-type message options]
+  (try+
     (es/publish! event-stream
                  (es/workflow-failed event-stream workflow-id
                                      {:message message
                                       :errors [{:type error-type :message message}]}
-                                     {:failure/class failure-class}))
+                                     options))
+    (catch map? _ nil)
     (catch Exception _ nil)))
 
 (defn- ^{:stratum 0} best-effort-shutdown?
@@ -103,7 +105,7 @@
                                         :errors (or (seq (:execution/errors result))
                                                     [{:type :unknown-failure
                                                       :message (failure-message result)}])}
-                                       {:failure/class (workflow/failure-class result)})))))
+                                       (workflow/failure-options result))))))
 
 ;; lifecycle helpers
 ;; Peers; none calls another. `run-workflow!` composes them in the parent.

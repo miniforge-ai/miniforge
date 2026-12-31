@@ -17,7 +17,7 @@
       (:message error) (:anomaly/message cause)))
 
 (defn- ^{:stratum 0} classified [error cause message]
-  (failure/classify
+  (failure/event-options
    (assoc (select-keys cause [:anomaly/type :anomaly/subtype :anomaly/category])
           :exception/class (or (get-in cause [:anomaly/data :anomaly/ex-class])
                                (:anomaly/ex-class cause)
@@ -51,11 +51,16 @@
         details (cond-> {:message message :errors errors}
                   error (assoc :diagnostic error)
                   cause (assoc :anomaly cause))
-        options (cond-> {:failure/class (classified error cause message)}
+        options (cond-> (classified error cause message)
                   (keyword? phase-name) (assoc :workflow/failure-phase phase-name))]
     {:error details :options options}))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} failure-options
+  "Only the selected attempt can attribute a terminal failure."
+  [context]
+  (select-keys (:options (data context)) [:failure/class :failure/attribution]))
 
 (defn ^{:stratum 2} failure-class
   "The canonical failure class (N1 §5.3.3) of the failure that ended

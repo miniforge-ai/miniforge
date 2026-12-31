@@ -320,6 +320,10 @@
    :cancel/source :cancel/reason? :action/id?}."
   pipeline/cancellation)
 
+(def ^{:stratum 0} failure-options
+  "Class and optional attribution for the failure that ended a run."
+  failure-event/failure-options)
+
 (def ^{:stratum 0} failure-class
   "The canonical failure class (N1 §5.3.3) of a failed run result: the
    `:failure/class` the workflow runner's own :workflow/failed event gives

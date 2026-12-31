@@ -43,5 +43,5 @@ and the [dependency taxonomy](../../work/external-dependency-health-and-failure-
 
 ## Checklist
 
-- [ ] Check the selected failure and both publication profiles.
-- [ ] Check the outgoing diff against N1 and N3.
+- [x] Check the selected failure and both publication profiles.
+- [x] Check the outgoing diff against N1 and N3.
