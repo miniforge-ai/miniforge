@@ -27,6 +27,7 @@ The selector checks each enabled source against reviewed versions and matches th
 Uncertain scope reserves all enrolled instructions. Disabled packs contribute none.
 The checker requires the numbered lines in order and rejects continuations and indented duplicates.
 Catalog entries must fit on one line. Paths ending in parent directory segments count as uncertain.
+Rule 210 reaches Clojure tests independently of rule 212. Its phase and path exclusions still apply.
 
 ## Testing Plan
 

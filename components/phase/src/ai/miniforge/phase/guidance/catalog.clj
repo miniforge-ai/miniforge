@@ -47,6 +47,14 @@
 (defn- ^{:stratum 0} all-pins [entries]
   (mapcat :pins (vals entries)))
 
+(defn- ^{:stratum 0} guidance-scope [rule]
+  ;; 210 covers tests as well as source. Keep its enforcement globs intact.
+  (let [clojure-files ["**/*.clj" "**/*.cljc"]
+        globs (get-in rule [:rule/applies-to :file-globs])]
+    (if (and (= :std/clojure (:rule/id rule)) (seq globs))
+      (update-in rule [:rule/applies-to :file-globs] into clojure-files)
+      rule)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} ^:private Manifest
@@ -66,11 +74,9 @@
 (defn- ^{:stratum 1} applicable-ids [rules {:keys [artifact] :as context}]
   (let [paths (:artifact/paths artifact)
         broad? (or (not (sequential? paths)) (empty? paths) (some uncertain-path? paths))
-        candidates (if broad? rules (policy/filter-applicable-rules rules context))
-        ids (into #{} (map :rule/id) candidates)]
-    ;; 210 explicitly covers tests despite its source-only globs.
-    (cond-> ids
-      (contains? ids :std/clojure-no-requiring-resolve) (conj :std/clojure))))
+        scoped (mapv guidance-scope rules)
+        candidates (if broad? scoped (policy/filter-applicable-rules scoped context))]
+    (into #{} (map :rule/id) candidates)))
 
 (defn- ^{:stratum 1} valid-index? [manifest texts]
   (let [ids (map first (all-pins manifest))]

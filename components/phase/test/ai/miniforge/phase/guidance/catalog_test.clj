@@ -33,7 +33,13 @@
   (let [pins (update-vals instructions hash/content-hash)
         sources #{(hash/content-hash rule)}
         entry {:pack "sample" :sources sources :pins pins}]
-    {:sample/lang entry}))
+    {(:rule/id rule) entry}))
+
+(defn- ^{:stratum 0} clojure-rule []
+  (let [scope {:phases #{:implement}
+               :file-globs ["components/**/src/**/*.clj"]
+               :exclude-globs ["vendor/**"]}]
+    {:rule/id :std/clojure :rule/applies-to scope}))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -44,6 +50,20 @@
         sample (sut/read-catalog (manifest-for source texts) texts)
         selected (sut/resolve-clauses sample [source] #{} context)]
     (:instructions selected)))
+
+(deftest ^{:stratum 1} test-clojure-test-scope-without-companion
+  (let [rule (clojure-rule)
+        instructions {"210.inline-test" "Extract multiline callbacks."}
+        catalog (sut/read-catalog (manifest-for rule instructions) instructions)]
+    (doseq [[phase path expected] [[:implement "components/x/test/x_test.clj" instructions]
+                                   [:implement "test/x_test.cljc" instructions]
+                                   [:implement "components/x/src/x.clj" instructions]
+                                   [:implement "vendor/test/x_test.clj" {}]
+                                   [:implement "test/README.md" {}]
+                                   [:review "test/x_test.clj" {}]]]
+      (let [ctx {:phase phase :artifact {:artifact/paths [path]}}
+            selection (sut/resolve-clauses catalog [rule] #{} ctx)]
+        (is (= expected (:instructions selection)) path)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
