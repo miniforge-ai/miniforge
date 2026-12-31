@@ -69,6 +69,10 @@ A workflow with no review phase gets none for the same reason.
   CI's git is newer.
 - [x] On main's code, the new assertions fail: 7 of them, across the other
   three namespaces. `dag-plan-dependents-test` cannot load there.
+- [x] With the list withheld from runs that open pull requests or have no
+  review phase: `dag-plan-dependents-test` and `dag-orchestrator-test`, 39
+  tests, 132 assertions. Only the same git assertion fails. On the previous
+  head, the two withheld cases fail.
 - [x] clj-kondo: 0 errors, 0 warnings. `bb lint:stratum-files`: no findings.
   cljfmt: no changes.
 
