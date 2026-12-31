@@ -36,6 +36,23 @@
          "payload" {"action" (name action) "requestRef" (str task-id) "intentDigest" digest
                     "policyRevision" (str "policy-" mapping-revision "-relations-" revision)}))
 
+(defn- ^{:stratum 0} allowed [scope id {:keys [action correlation]} now event-id]
+  (assoc scope
+         (if (= :sandbox/clone action) "sourceEnvironmentId" "environmentId") id
+         "position" 2 "type" "sandbox.decided" "occurredAt" (str now) "recordedAt" (str now)
+         "eventId" event-id "producer" "controller"
+         "payload" {"decision" "allow" "reasonCode" "authorized" "decisionRef" (str correlation)}))
+
+(defn- ^{:stratum 0} reserve! [db custody row scope event]
+  (let [view (get-in row [:ledger/entry :projection])
+        saved (audit/save! db custody scope row event view)
+        fresh (when (= {:ledger/revision 2} saved) (audit/load! db custody scope))
+        events (get-in row [:ledger/entry :state :events])]
+    (when (and (= 2 (:ledger/revision fresh))
+               (= view (get-in fresh [:ledger/entry :projection]))
+               (= (conj events event) (get-in fresh [:ledger/entry :state :events])))
+      saved)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} publish! [journal id {:keys [operation-id identity requested-at] :as item} now]
@@ -51,14 +68,36 @@
                (pos-int? (:ledger/revision (service/change! journal scope write!))))
       operation-id)))
 
-(defn ^{:stratum 1} pending? [journal id {:keys [operation-id identity] :as item} now]
+(defn- ^{:stratum 1} prefix? [row scope id item now claimed?]
+  (let [{:keys [projection state]} (:ledger/entry row)
+        at (:request-recorded-at state (:requested-at item))
+        event (observation scope id at item)
+        decision (second (:events state))
+        recorded (get decision "recordedAt")
+        expected (if claimed? 2 1)]
+    (and (= expected (:ledger/revision row) (:high state)) (= 1 (:first state))
+         (instance? Instant now) (not (.isBefore ^Instant now (Instant/parse at)))
+         (= (initial item id) projection)
+         (if claimed?
+           (and (string? recorded) (not (.isBefore (Instant/parse recorded) (Instant/parse at)))
+                (not (.isBefore ^Instant now (Instant/parse recorded)))
+                (= [event (allowed scope id item recorded (get decision "eventId"))] (:events state)))
+           (= [event] (:events state))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} matches? [journal id {:keys [operation-id identity] :as item} now claimed?]
   (let [scope {"version" "1.0" "tenantId" (str (:tenant identity)) "operationId" (str operation-id)}
-        inspect! (fn [_ _ row]
-                   (let [{:keys [projection state]} (:ledger/entry row)
-                         at (:request-recorded-at state (:requested-at item))]
-                     (when (and (= 1 (:ledger/revision row)) (= 1 (:high state))
-                                (instance? Instant now) (not (.isBefore ^Instant now (Instant/parse at)))
-                                (= (initial item id) projection)
-                                (= [(observation scope id at item)] (:events state)))
-                       {:ledger/revision 1})))]
-    (= {:ledger/revision 1} (service/change! journal scope inspect!))))
+        expected {:ledger/revision (if claimed? 2 1)}
+        inspect! (fn [_ _ row] (when (prefix? row scope id item now claimed?) expected))]
+    (= expected (service/change! journal scope inspect!))))
+
+(defn ^{:stratum 2} claim! [journal id {:keys [operation-id identity] :as item} now]
+  (let [scope {"version" "1.0" "tenantId" (str (:tenant identity)) "operationId" (str operation-id)}
+        event (allowed scope id item now (str (random-uuid)))
+        install! (fn [db custody row]
+                   (when (prefix? row scope id item now false)
+                     (reserve! db custody row scope event)))]
+    (= {:ledger/revision 2} (service/change! journal scope install!))))
+
+(comment (initial {} nil))

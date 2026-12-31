@@ -24,20 +24,29 @@ plan. Require current read and action permissions, the exact initial
 event and projection, and an independent confirmation of the same
 unexpired lease. Withhold the request if trusted time moves backward.
 
+A separate claim records the authorization decision once by replacing
+the confirmed first journal revision. Read the signed second revision
+back before returning the request. The original worker can check this
+binding again. A repeated claim cannot authorize another submission.
+Recovery must independently reconcile uncertain effects.
+
 ## Testing Plan
 
 Reopen both action types. Change the lease, project, session, mapping,
 plan or live permission. Withhold or expire the journal, omit the
 service lock and move the clock backward during confirmation. Verify
-that a repeated check returns the unchanged request.
+that a repeated inspection returns the unchanged request. Claim once,
+lose the reply, replay admission, and check that only the first worker
+could claim the action. Verify both event bindings and deny a second
+claim even after payload retention expires.
 
 ## Deployment Plan
 
 Run under the same service lock as admission. Supply current
 authorization and inventory. Keep dispatch disabled until the controller
 can establish exclusive effect ownership, recheck the target and
-reconcile uncertain outcomes. A successful check leaves the journal
-unchanged. To roll back, stop these checks and preserve both stores.
+reconcile uncertain outcomes. Inspection leaves the journal unchanged.
+Reserve an attempt only under exclusive ownership. To roll back, stop these checks and preserve both stores.
 
 ## Related Issues/PRs
 

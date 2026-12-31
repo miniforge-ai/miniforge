@@ -132,15 +132,17 @@
                (= (:plan-digest config) (:plan-digest item)) (held? config))
       item)))
 
-(defn- ^{:stratum 1} current? [{:keys [actor] :as config} journal id row {:keys [action request] :as item}]
+(defn- ^{:stratum 1} current? [{:keys [actor] :as config} journal id row {:keys [action request] :as item} mode]
   (let [clock (:clock actor)
         before (clock)
         ordered (fn []
                   (let [after (clock)]
                     (when (and (instance? Instant after) (not (.isBefore ^Instant after before))) after)))]
     (and (instance? Instant before) (held? config)
-         (journal/pending? journal id item before) (held? config)
+         (journal/matches? journal id item before (= mode :claimed)) (held? config)
          (= :matched (fence/check-fence action (assoc actor :clock ordered) row request))
+         (held? config)
+         (or (not= mode :claim) (journal/claim! journal id item before))
          (held? config))))
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -163,17 +165,17 @@
       (if (and answer (held? config)) answer :unavailable))
     (catch java.io.IOException _ :unavailable)))
 
-(defn ^{:stratum 2} pending! [{:keys [actor approve! read!] :as config} journal row op]
+(defn ^{:stratum 2} confirm! [{:keys [actor approve! read!] :as config} journal row op mode]
   (try+
     (let [id (str (get-in row [:object :id]))
           checked (schema/checked-row id actor row)
           {:keys [action request] :as item} (when checked (recorded! config journal op))]
-      (when (and item (= (:project item) (get-in checked [:object :project]))
+      (when (and (#{:inspect :claim :claimed} mode) item (= (:project item) (get-in checked [:object :project]))
                  (= (:lease item) (:lease checked))
                  (= action (schema/resolve-action id request))
                  (= op (decision actor read! item)) (held? config)
                  (= :allow (approve! actor item)) (held? config)
-                 (current? config journal id checked item))
+                 (current? config journal id checked item mode))
         item))
     (catch java.io.IOException _ nil)))
 
