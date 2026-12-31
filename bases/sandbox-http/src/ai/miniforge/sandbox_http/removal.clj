@@ -16,7 +16,7 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.sandbox-http.removal
-  "Match the independent, authenticated inventory to the pinned local orders allocation."
+  "API surface class 1. Match independent inventory to the pinned local orders allocation."
   (:require
    [ai.miniforge.agent-environment.interface :as env]
    [ai.miniforge.sandbox-http.response :as response]
