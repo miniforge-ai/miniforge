@@ -23,6 +23,7 @@
    [ai.miniforge.runtime-signing.interface :as signing]
    [ai.miniforge.sandbox-http.orders-credential :as credential]
    [ai.miniforge.sandbox-http.orders-installation :as installation]
+   [ai.miniforge.sandbox.orders-fixtures :as fixtures]
    [clojure.test :refer [deftest is]])
   (:import
    (java.nio.file Files LinkOption)
@@ -64,8 +65,7 @@
   (let [custody (signing/memory-custody)
         original (private-store root "original" custody)
         other (private-store root "copy" custody)
-        scope {:tenant (random-uuid) :environment (random-uuid) :operation (random-uuid)
-               :run (random-uuid) :target (random-uuid) :generation 1}
+        scope (fixtures/scope)
         k [:sandbox/orders-installation-v1 (:tenant scope) (:environment scope)]
         _ (doseq [bad [(dissoc original :custody) (dissoc original :expected) (assoc original :expected (:expected other))]]
             (is (nil? (installation/enroll! bad credentials scope))))
@@ -91,8 +91,7 @@
 (defn- ^{:stratum 1} lost-confirmation! [root credentials]
   (doseq [fault [:changed :unavailable]]
     (let [db (private-store root (name fault) (signing/memory-custody))
-          scope {:tenant (random-uuid) :environment (random-uuid) :operation (random-uuid)
-                 :run (random-uuid) :target (random-uuid) :generation 1}
+          scope (fixtures/scope)
           k [:sandbox/orders-installation-v1 (:tenant scope) (:environment scope)]]
       (with-redefs [ledger/pin-store (partial fail-confirm ledger/pin-store fault)]
         (is (nil? (installation/enroll! db credentials scope)))
