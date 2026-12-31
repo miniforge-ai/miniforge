@@ -17,11 +17,19 @@
 ;; limitations under the License.
 (ns ai.miniforge.sandbox.inventory-integration-test
   (:require
+   [ai.miniforge.relation-checker.interface :as relation]
+   [ai.miniforge.sandbox-client.interface.operations :as ops]
+   [ai.miniforge.sandbox-http.capabilities :as capabilities]
+   [ai.miniforge.sandbox-http.handler :as handler]
    [ai.miniforge.sandbox-http.inventory :as inventory]
    [ai.miniforge.sandbox-http.response :as response]
+   [ai.miniforge.sandbox-lifecycle.interface.inventory :as public]
    [ai.miniforge.sandbox.service-fixtures :as fx]
+   [cheshire.core :as json]
    [clojure.test :refer [deftest is]])
-  (:import (java.time Instant)))
+  (:import (java.io ByteArrayInputStream) (java.nio.file Files LinkOption)
+           (java.nio.file.attribute FileAttribute PosixFilePermissions)
+           (java.time Instant)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -42,6 +50,13 @@
 (defn- ^{:stratum 0} command [id]
   (let [path (str "/v1/environments" (when id (str "/" id)))]
     (assoc (dissoc fx/command :mutation) :read (cond-> {:path path} id (assoc :version "1.0")))))
+
+(defn- ^{:stratum 0} encode [value]
+  (.getBytes ^String (json/generate-string value) "UTF-8"))
+
+(defn- ^{:stratum 0} transmit! [settings request]
+  (let [reply (handler/handle (assoc settings :limit 8192) (update request :body #(ByteArrayInputStream. %)))]
+    (select-keys reply [:status :body])))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -143,5 +158,100 @@
       (is (= 2 @probes)))
     (is (= {:status 503} (page (assoc-in ports [:rows 0 :object :tenant] (random-uuid)))))
     (is (= {:status 503} (page (assoc-in ports [:actor :snapshot :tenant] (random-uuid)))))))
+
+(deftest ^{:stratum 1} read-only-assignment
+  (let [id (random-uuid)
+        row (record-for id)
+        project (get-in row [:object :project])
+        foreign (random-uuid)
+        hidden (-> (record-for (random-uuid))
+                   (assoc-in [:object :project] foreign)
+                   (assoc-in [:summary "project" "id"] (str foreign)))
+        role [:local/view 1]
+        checker (relation/activate
+                 {:revision 1 :limits {:depth 1 :fan-out 8 :work 32}
+                  :sets {role {:kind :sandbox/environment :includes #{} :deny #{} :own #{} :allow #{:sandbox/read}}}
+                  :bindings {[fx/tenant "example.invalid" "view"] [{:project project :set role}]}})
+        snapshot {:tenant fx/tenant :revision 1 :mapping-revision 1 :controllers {fx/actor fx/person}
+                  :assignments {[:tenant fx/person] #{["example.invalid" "view"]}}}
+        actor (assoc fx/context :checker checker :snapshot snapshot)
+        ports {:rows [hidden row] :actor actor :policy-revision 1}
+        withdrawn (assoc-in ports [:actor :snapshot] (assoc snapshot :revision 2 :assignments {}))]
+    (is (= :deny (checker snapshot fx/principal :sandbox/discover (get-in actor [:targets :project]))))
+    (is (= {:status 200 :projection {"environments" [(:summary row)]}} (inventory/perform! ports (command nil))))
+    (is (= {:status 404} (inventory/perform! ports (command (get-in hidden [:object :id])))))
+    (is (= {:status 200 :projection (merge (:summary row) (:detail row))} (inventory/perform! ports (command id))))
+    (is (= {:status 200 :projection {"environments" []}} (inventory/perform! withdrawn (command nil))))
+    (is (= {:status 404} (inventory/perform! withdrawn (command id))))))
+
+(deftest ^{:stratum 1} closed-inventory
+  (let [id (random-uuid)
+        {:keys [summary detail]} (record-for id)
+        snapshot (merge summary detail)
+        cmd [:inspect (str id)]
+        decode #(public/decode %1 65536 (encode %2))
+        page #(decode [:list] {"environments" %})
+        maximum (mapv (fn [_] (:summary (record-for (random-uuid)))) (range 32))]
+    (is (= {"environments" maximum} (page maximum)))
+    (is (nil? (page (conj maximum summary))))
+    (is (nil? (page [summary summary])))
+    (is (nil? (page [(assoc summary "leaseId" "secret")])))
+    (is (nil? (page [(assoc-in summary ["project" "id"] "wrong")])))
+    (is (nil? (public/decode [:list] 128 (.getBytes "{\"environments\":[],\"environments\":[]}" "UTF-8"))))
+    (is (= snapshot (decode cmd snapshot)))
+    (is (nil? (decode [:inspect (str (random-uuid))] snapshot)))
+    (is (nil? (public/decode cmd 3 (encode snapshot))))
+    (is (nil? (public/decode cmd 65536 (.getBytes (str (json/generate-string snapshot) "{}") "UTF-8"))))
+    (doseq [bad [{"leaseId" "token"} {"leaseGeneration" 1} {"leaseId" "token" "leaseGeneration" 0}
+                 {"leaseId" "token" "leaseGeneration" 9007199254740992}
+                 {"revision" 12.5} {"private" "value"} {"services" (into (detail "services") (detail "services"))}]]
+      (is (nil? (decode cmd (merge snapshot bad)))))
+    (let [holder (assoc snapshot "leaseId" "opaque" "leaseGeneration" 2)]
+      (is (= holder (decode cmd holder))))))
+
+(defn- ^{:stratum 1} exchange! [path id row]
+  (let [owner {:identity/principal fx/principal :identity/caller "operator"
+               :identity/tenant {:tenant/id fx/tenant :tenant/kind :operator
+                                 :tenant/display-name "Example" :tenant/created-at #inst "2026"}}
+        actor (assoc-in fx/context [:snapshot :tenant] fx/tenant)
+        active (atom {:actor actor :policy-revision 1 :rows [row]})
+        route! #(inventory/perform! @active %)
+        server {:owner owner :path path :target {:id "local" :name "Test"}
+                :profiles [:isolation/shared-kernel] :current? (partial = owner)
+                :routes {:list route! :inspect route! :plan (constantly {:status 422})}}
+        invoke! (fn [cfg cmd]
+                  (ops/invoke! {:path path :enrollment owner :limit 8192 :profile :isolation/shared-kernel
+                                :pins {:target "local" :tenant (str fx/tenant) :operator (str fx/actor)}
+                                :send! (partial transmit! (capabilities/settings cfg))} cmd))
+        inspect [:inspect (str id)]]
+    (is (= {:outcome :read :value {"environments" [(:summary row)]}} (invoke! server [:list])))
+    (is (= {:outcome :read :value (merge (:summary row) (:detail row))} (invoke! server inspect)))
+    (is (= {:outcome :missing} (invoke! server [:inspect (str (random-uuid))])))
+    (is (= {:outcome :unavailable} (invoke! (update server :routes dissoc :inspect) inspect)))
+    (is (= {:outcome :invalid} (invoke! server [:list "extra"])))
+    (is (nil? (capabilities/settings (assoc server :profiles []))))
+    (let [read-only (-> server (assoc :profiles []) (update :routes dissoc :plan))]
+      (is (= (:value (invoke! server inspect)) (:value (invoke! read-only inspect))))
+      (is (= {:outcome :read :value {"environments" [(:summary row)]}} (invoke! read-only [:list]))))
+    (is (= {:outcome :failed}
+           (invoke! server [:plan "request" (encode {"version" "1.0" "arguments" {"project" "local"
+                                                                                  "definition" "example/orders"
+                                                                                  "definitionVersion" "1"}})])))
+    (swap! active assoc-in [:actor :checker] (constantly :deny))
+    (is (= {:outcome :read :value {"environments" []}} (invoke! server [:list])))
+    (is (= {:outcome :missing} (invoke! server inspect)))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} read-negotiated-inventory
+  (let [root (.toRealPath (Files/createTempDirectory "read-" (make-array FileAttribute 0)) (make-array LinkOption 0))
+        path (.resolve root "operator.key")
+        id (random-uuid)]
+    (try
+      (Files/createFile path (into-array FileAttribute
+                                         [(PosixFilePermissions/asFileAttribute (PosixFilePermissions/fromString "rw-------"))]))
+      (spit (.toFile path) (apply str (repeat 64 "a")))
+      (exchange! path id (record-for id))
+      (finally (Files/deleteIfExists path) (Files/deleteIfExists root)))))
 
 (comment (consistent-inventory))
