@@ -21,6 +21,8 @@
    [ai.miniforge.ledger-store.interface :as ledger]
    [ai.miniforge.ledger-store.interface.protocol :as store]
    [ai.miniforge.runtime-signing.interface :as signing]
+   [ai.miniforge.sandbox-lifecycle.action-index :as index]
+   [ai.miniforge.sandbox-lifecycle.action-journal :as journal]
    [ai.miniforge.sandbox-lifecycle.fence :as fence]
    [ai.miniforge.sandbox-lifecycle.inspection-schema :as schema]
    [slingshot.slingshot :refer [try+]])
@@ -38,7 +40,8 @@
         data (assoc intent :attempt 1 :lease (:lease row) :project (get-in row [:object :project]))
         bytes (signing/canonical-bytes data)]
     (when (instance? Instant now)
-      (assoc data :operation-id (random-uuid) :correlation (random-uuid) :requested-at (str now)
+      (assoc data :operation-id (random-uuid) :task-id (random-uuid) :event-id (random-uuid)
+             :correlation (random-uuid) :requested-at (str now)
              :revision (get-in actor [:snapshot :revision]) :mapping-revision (get-in actor [:snapshot :mapping-revision])
              :digest (format "%064x" (BigInteger. 1 (.digest (MessageDigest/getInstance "SHA-256") bytes)))))))
 
@@ -56,6 +59,11 @@
     :allow (:operation-id request)
     :deny :not-found
     :unavailable))
+
+(defn- ^{:stratum 0} actor-id [{:keys [principal caller session snapshot]}]
+  (let [who (:principal/id principal)]
+    {:principal who :session session :caller caller :tenant (:tenant snapshot)
+     :person (get-in snapshot [:controllers who])}))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -90,15 +98,35 @@
       (= intent (select-keys item (keys intent))) visible
       :else :conflict)))
 
+(defn- ^{:stratum 1} begin! [db key {:keys [actor] :as config} journal id op]
+  (let [item (read-back! db key config (store/read-entry db key))
+        now ((:clock actor))]
+    (when (and (= op (:operation-id item)) (uuid? (:event-id item)) (uuid? (:task-id item))
+               (instance? Instant now) (held? config)
+               (= key (index/lookup! db config journal (second key) op key)) (held? config))
+      (journal/publish! journal id item now))))
+
+(defn ^{:stratum 1} readable! [{:keys [directory expected actor read!] :as config} journal op]
+  (try+
+    (let [who (actor-id actor)
+          db (ledger/pin-store (ledger/file-ledger directory) expected)
+          key (when (ledger/durable? db) (index/lookup! db config journal (:tenant who) op nil))
+          item (when (vector? key) (read-back! db key config (store/read-entry db key)))
+          visible (cond
+                    (= key :not-found) :not-found
+                    (not= op (:operation-id item)) :unavailable
+                    (not= who (:identity item)) :not-found
+                    (not (held? config)) :unavailable
+                    :else (decision actor read! item))]
+      (if (held? config) visible :unavailable))
+    (catch java.io.IOException _ :unavailable)))
+
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} submit! [{:keys [directory expected actor plan-digest] :as config} id row request action]
+(defn ^{:stratum 2} submit! [{:keys [directory expected actor plan-digest] :as config} id row request action journal]
   (try+
-    (let [{:keys [principal caller session snapshot]} actor
-          who (:principal/id principal)
-          identity {:principal who :session session :caller caller :tenant (:tenant snapshot)
-                    :person (get-in snapshot [:controllers who])}
-          key [:sandbox/standalone (:tenant snapshot) caller action (:key request)]
+    (let [identity (actor-id actor)
+          key [:sandbox/standalone (:tenant identity) (:caller identity) action (:key request)]
           intent {:identity identity :action action :request request :plan-digest plan-digest}
           db (ledger/pin-store (ledger/file-ledger directory) expected)
           prior (when (ledger/durable? db) (store/read-entry db key))
@@ -106,8 +134,11 @@
           result (cond
                    (map? fresh) (remember! db key config fresh)
                    fresh fresh
-                   :else (existing! db key config intent prior))]
-      (if (and result (held? config)) result :unavailable))
+                   :else (existing! db key config intent prior))
+          answer (if (and journal (uuid? result) (held? config))
+                   (begin! db key config journal id result)
+                   result)]
+      (if (and answer (held? config)) answer :unavailable))
     (catch java.io.IOException _ :unavailable)))
 
 (comment (held? {:fence (ReentrantLock.)}))
