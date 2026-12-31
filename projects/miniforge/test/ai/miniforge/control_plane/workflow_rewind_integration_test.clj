@@ -89,19 +89,63 @@
     (is (not= (get-in disk [:manifest :checkpoint/generation])
               (get-in selected [:manifest :checkpoint/generation])))))
 
+(defn- ^{:stratum 0} later-checkpoint! [{:keys [target prior disk]}]
+  (let [controller (:controller target)
+        current (generations/load-current controller (:workflow/id prior) (constantly disk))
+        draft (-> (:manifest current)
+                  (dissoc :record/binding :checkpoint/generation :checkpoint/digests)
+                  (assoc :workflow/phases-completed [:plan :build :test]
+                         :workflow/phase-checkpoints {:plan "plan" :build "build" :test "test"}
+                         :workflow/workspace-checkpoints ["w1" "w2" "w3"]))
+        files (merge (:files current) {"build" (byte-array [4]) "test" (byte-array [5])
+                                       "w1" (byte-array [6 7]) "w2" (byte-array [8]) "w3" (byte-array [9])})
+        stored (atom nil)]
+    (is (some? (generations/commit! controller prior (:selection current) draft files
+                                    (fn [manifest data] (reset! stored {:manifest manifest :files data})))))
+    @stored))
+
+(defn- ^{:stratum 0} later-restore [original claims snapshots manifest files]
+  (if (= :before-build (:workflow/machine-state manifest))
+    (when (= [10] (vec (files "snapshot")))
+      {:execution/id (:workflow/id claims) :execution/mode (:execution/mode claims)
+       :workflow/identity-digest (:workflow/identity-digest manifest)
+       :execution/machine-snapshot {:state :before-build} :execution/machine-state :before-build
+       :execution/machine-context {} :execution/phase-results {:plan {:status :done}}
+       :from-state :before-build :from-phase :build :skipping [:plan]})
+    (when-let [context (original claims snapshots manifest files)]
+      (assoc context :skipping [:plan :build :test] :from-phase :release
+             :execution/phase-results (zipmap [:plan :build :test] (repeat {:status :done}))))))
+
+(defn- ^{:stratum 0} check-prefix! [{:keys [prior target stream launched]} active disk]
+  (let [current (generations/load-current (:controller target) (:workflow/id prior) (constantly @active))
+        {:keys [manifest files]} current
+        [owner receipt] (peek @stream)]
+    (is (= [:plan] (:workflow/phases-completed manifest) (:skipping receipt)))
+    (is (= {:plan "plan"} (:workflow/phase-checkpoints manifest)))
+    (is (= ["w1"] (:workflow/workspace-checkpoints manifest)))
+    (is (= #{"spec" "plan" "snapshot" "w1"} (set (keys files))))
+    (is (= [2] (vec (files "plan")) (vec (get-in disk [:files "plan"]))))
+    (is (= [6 7] (vec (files "w1")) (vec (get-in disk [:files "w1"]))))
+    (is (= [[4] [5] [8] [9]] (mapv #(vec (get-in disk [:files %])) ["build" "test" "w2" "w3"])))
+    (is (= :workflow/resumed (:event/type receipt)))
+    (is (= :build (:from-phase receipt)))
+    (is (= [owner] (mapv first @launched)))
+    (is (not= (:workflow/attempt-id prior) (:workflow/attempt-id owner)))
+    (is (journal/verified? (:controller target) owner receipt))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} rewind-host [{:keys [target actor prior stream disk]} active permission location report?]
+(defn- ^{:stratum 1} rewind-host [{:keys [target actor prior stream disk]} active permission location report? expected]
   (assoc target
          :read-checkpoint! (fn [_] @active)
          :checkpoint-location (constantly location)
          :rebuild-snapshot rebuild :validate-rewind? validate-draft?
          :restore (partial restore (:restore target))
          :authorize-rewind? (fn [principal _ owner _ phase]
-                              (and (= actor principal) (= prior owner) (= :plan phase)))
+                              (and (= actor principal) (= prior owner) (= expected phase)))
          :consume-rewind! (fn [_ owner _ _] (and (= prior owner) (compare-and-set! permission true false)))
          :publish-rewind! (fn [selection phase manifest data]
-                            (is (= :plan phase))
+                            (is (= expected phase))
                             (is (= (get-in disk [:manifest :checkpoint/generation])
                                    (get-in selection [:reference :checkpoint/generation])))
                             (when report? (retain-snapshot! target prior stream location manifest))
@@ -118,7 +162,7 @@
                active (atom disk)
                permission (atom true)
                location {:checkpoint/root dir :checkpoint/run-directory (str dir "/" (:workflow/id subject))}
-               host (rewind-host sample active permission location true)]
+               host (rewind-host sample active permission location true :plan)]
            (check-before-write! host subject actor)
            (is (true? @permission))
            (is (= disk @active))
@@ -134,11 +178,37 @@
          (let [{:keys [subject actor disk launched] :as sample} (fixture/scenario! root dir :governed :paused)
                active (atom disk)
                location {:checkpoint/root dir :checkpoint/run-directory (str dir "/" (:workflow/id subject))}
-               host (rewind-host sample active (atom true) location false)]
+               host (rewind-host sample active (atom true) location false :plan)]
            (is (anomaly/any-anomaly? ((rewind/rewinder host) subject :plan actor)))
            (is (empty? @launched))
            (is (not= disk @active))
            (is (nil? (generations/load-current (:controller host) (:workflow/id subject)
                                                (:read-checkpoint! host))))))))))
+
+(deftest ^{:stratum 2} ^:integration rewind-keeps-only-the-earlier-phase-and-workspace
+  (native/call-with-root
+   (fn [root]
+     (support/with-directory
+       (fn [dir]
+         (let [{:keys [target subject actor stream] :as sample} (fixture/scenario! root dir :governed :paused)
+               disk (later-checkpoint! sample)
+               active (atom disk)
+               permission (atom true)
+               location {:checkpoint/root dir :checkpoint/run-directory (str dir "/" (:workflow/id subject))}
+               host (assoc (rewind-host (assoc sample :disk disk) active permission location true :build)
+                           :restore (partial later-restore (:restore target))
+                           :validate-rewind? (constantly true))
+               attempt (fn [paths]
+                         (let [builder (fn [_ _ _ phase kept]
+                                         (is (= :build phase))
+                                         (is (= [:plan] kept))
+                                         {:state :before-build :snapshot (byte-array [10]) :workspaces paths})]
+                           ((rewind/rewinder (assoc host :rebuild-snapshot builder)) subject :build actor)))]
+           (is (anomaly/any-anomaly? (attempt ["w2"])))
+           (is (true? @permission))
+           (is (= disk @active))
+           (is (= 1 (count @stream)))
+           (is (= ::fixture/handed-off (attempt ["w1"])))
+           (check-prefix! sample active disk)))))))
 
 (comment ::rewind-is-not-time-travel)
