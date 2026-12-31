@@ -19,6 +19,7 @@
   "Negotiated operations with the enrolled local Sandbox service."
   (:require
    [ai.miniforge.sandbox-client.completion :as completion]
+   [ai.miniforge.sandbox-lifecycle.interface.catalog :as catalog]
    [ai.miniforge.sandbox-lifecycle.interface.discovery :as discovery]
    [ai.miniforge.sandbox-lifecycle.interface.page :as page]
    [ai.miniforge.sandbox-lifecycle.interface.polling :as poll]
@@ -86,6 +87,8 @@
     (= 403 status) {:outcome :refused}
     (= 404 status) {:outcome :missing}
     (= 409 status) {:outcome :conflict}
+    (and (= :catalog verb) (= 200 status))
+    (if-let [value (catalog/decode limit body)] {:outcome :read :value value} {:outcome :unavailable})
     (= :create verb) (accepted status limit body)
     (and (= :status verb) (= 200 status))
     (snapshot settings #(exchange! settings % identity) id (aclone ^bytes body))
