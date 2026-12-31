@@ -18,8 +18,8 @@
 (ns ai.miniforge.sandbox-client.interface.installation
   "API surface class 1. Read the installed operator's private local settings."
   (:require
-   [ai.miniforge.file-durability.interface :as disk]
    [ai.miniforge.runtime-signing.interface :as signing]
+   [ai.miniforge.sandbox-client.local-path :as local-path]
    [clojure.edn :as edn]
    [clojure.string :as str]
    [malli.core :as m])
@@ -48,14 +48,6 @@
   ;; Consume whole runs without backtracking, even for a long escaped label.
   (boolean (re-matches #"\s*\{(?:[\sa-zA-Z0-9_,:/-]++|\x22(?:[^\x22\\]++|\\[\x22\\])*+\x22)*+\}\s*" text)))
 
-(defn- ^{:stratum 0} private? [^Path dir path]
-  (let [links (into-array LinkOption [LinkOption/NOFOLLOW_LINKS])
-        mode #(PosixFilePermissions/toString (Files/getPosixFilePermissions % links))]
-    (and (.isAbsolute dir) (= dir (disk/resolve-protected-directory (.toFile dir)))
-         (Files/isRegularFile path links) (= 1 (Files/getAttribute path "unix:nlink" links))
-         (= (signing/process-owner) (Files/getOwner dir links) (Files/getOwner path links))
-         (= "rwx------" (mode dir)) (#{"rw-------" "r--------"} (mode path)))))
-
 (defn- ^{:stratum 0} installation [^Path dir settings]
   (let [{:keys [tenant operator caller tenant-name operator-name created-ms target target-name]} settings
         id (parse-uuid tenant)]
@@ -67,6 +59,14 @@
                                   :principal/tenant-id id :principal/display-name operator-name}}
      :target {:id target :name target-name} :pins (select-keys settings [:target :tenant :operator])
      :limit (:limit settings) :profile (:profile settings) :timeout-ms (:timeout-ms settings)}))
+
+(defn- ^{:stratum 0} private? [dir path]
+  (let [links (into-array LinkOption [LinkOption/NOFOLLOW_LINKS])
+        owner (signing/process-owner)]
+    (and (local-path/private-directory? dir owner links)
+         (Files/isRegularFile path links) (= 1 (Files/getAttribute path "unix:nlink" links))
+         (= owner (Files/getOwner path links))
+         (#{"rw-------" "r--------"} (PosixFilePermissions/toString (Files/getPosixFilePermissions path links))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

@@ -67,6 +67,16 @@
     (is (nil? (installation/read! dir)))
     (Files/setPosixFilePermissions path (PosixFilePermissions/fromString "rw-------"))))
 
+(defn- ^{:stratum 0} check-owner! [dir]
+  (let [name (System/getProperty "user.name")
+        settings (installation/read! dir)]
+    (try
+      (System/setProperty "user.name" (str (random-uuid)))
+      (is (some? settings))
+      (is (= settings (installation/read! dir)))
+      (finally
+        (if name (System/setProperty "user.name" name) (System/clearProperty "user.name"))))))
+
 (defn- ^{:stratum 0} execute! [dir verb]
   (command/execute! dir [verb] (ByteArrayInputStream. (byte-array 0))))
 
@@ -104,6 +114,7 @@
       (private-file! key secret)
       (reject! dir config (sample))
       (is (= 1 (:exit (execute! dir "capabilities"))))
+      (check-owner! dir)
       (exchange! dir secret)
       (finally
         (doseq [file [key config dir]] (Files/deleteIfExists file))))))
