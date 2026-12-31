@@ -22,6 +22,7 @@
    [ai.miniforge.job-runner.interface :as runner]
    [ai.miniforge.job-service.injected :as injected]
    [ai.miniforge.job-service.signed-job :as signed]
+   [ai.miniforge.job-service.write :as write]
    [ai.miniforge.job-service.outcome :as outcome]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -34,6 +35,16 @@
   answer)
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} reserve!
+  "Report a signed reservation that lost confirmation. Log only after leaving
+   the write fence and only for the winning creation, never a replay."
+  [svc acting pending]
+  (let [reserved (atom nil)
+        result (write/commit! svc #(signed/reserve! svc acting pending reserved))]
+    (if-let [id @reserved]
+      (report-failure! svc id :admit result)
+      result)))
 
 (defn- ^{:stratum 1} launch
   [svc {:run/keys [id workflow attempt] :as run} {:keys [inputs resources] :as request}]

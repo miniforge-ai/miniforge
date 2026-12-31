@@ -59,9 +59,30 @@
     (is (= 1 (count @queue)))
     (is (not-any? #(contains? (first @queue) %) [:custody :store :authorize-job?]))))
 
+(deftest ^{:stratum 1} correlate-lost-admission-acknowledgement-outside-the-write-fence
+  (let [{:keys [queue ports control]} (sample/scenario)
+        inside? (atom false)
+        logged (atom [])
+        fence (fn [commit! refused]
+                (reset! inside? true)
+                (commit!)
+                (reset! inside? false)
+                refused)
+        log! (fn [event] (swap! logged conj [@inside? event]))
+        svc (signed/service (assoc ports :write-fence! fence :execution-log log!) control)]
+    (is (= :not-write-ready (f/error-code (submit svc))))
+    (let [id (get-in @logged [0 1 :execution/run-id])]
+      (is (uuid? id))
+      (is (= id (get-in (store/read-run (:store svc) id) [:job-store/run :run/id])))
+      (is (= [[false {:execution/run-id id :execution/stage :admit
+                      :execution/failure :anomalies.job-service/not-write-ready}]] @logged)))
+    (is (empty? @queue))))
+
 (deftest ^{:stratum 1} recovery-cannot-issue-a-missing-identity
   (doseq [failure [:offline :admit]]
-    (let [{:keys [svc calls queue deny ports control]} (sample/scenario)
+    (let [{:keys [calls queue deny ports control]} (sample/scenario)
+          logged (atom [])
+          svc (signed/service (assoc ports :execution-log #(swap! logged conj %)) control)
           scope [(str (f/id "tenant-a")) (str (f/id "alice"))]]
       (is (anomaly/anomaly? (signed/service (dissoc ports :write-fence!) control)))
       (reset! deny failure)
@@ -70,8 +91,14 @@
       (reset! deny nil)
       (reset! calls [])
       (is (= :not-write-ready (f/error-code (submit svc))))
-      (let [reports (jobs/recover-admitted! svc scope (constantly true))]
+      (let [reports (jobs/recover-admitted! svc scope (constantly true))
+            id (:recovery/run-id (first reports))]
         (is (= 1 (count reports)))
+        (is (uuid? id))
+        (is (= (mapv (fn [stage] {:execution/run-id id :execution/stage stage
+                                  :execution/failure :anomalies.job-service/not-write-ready})
+                     [:admit :enqueue])
+               @logged))
         (is (anomaly/anomaly? (:recovery/result (first reports)))))
       (is (empty? @queue))
       (is (empty? @calls)))))

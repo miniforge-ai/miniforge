@@ -21,7 +21,10 @@
    stored job attempt. Require true for admission, replay, queue and claim.
    The runner still needs native ownership, signed start or continuation,
    live grants and capsule enforcement before dispatch. A job attempt counter
-   never grants workflow authority. Reconcile any unconfirmed reservation."
+   never grants workflow authority. The optional :execution-log receives
+   :admit with the reserved UUID after a confirmed creation loses admission
+   or write acknowledgement. Reconcile against the protected store even
+   if a crash prevented logging. Never reissue an unsigned reservation."
   [ports controller]
   (if (and (fn? (:write-fence! ports)) (fn? (:authorize-job? controller)))
     (anomaly/let-ok [svc (jobs/service ports)]

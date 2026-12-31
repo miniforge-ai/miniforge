@@ -186,7 +186,7 @@
                                (existing-resource-request svc acting idempotency-key request)
                                (anomaly/let-ok [_ (write/require-ready svc)
                                                 pending (submission svc acting decision idempotency-key request)]
-                                 (write/commit! svc #(signed/reserve! svc acting pending)))))
+                                 (execution/reserve! svc acting pending))))
                    _ (when-not (true? (:job-store/created? admitted))
                        (signed/refusal-for svc :replay acting (:job-store/run admitted) request))]
     (when (true? (:job-store/created? admitted))

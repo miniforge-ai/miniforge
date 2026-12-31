@@ -84,14 +84,16 @@
           (assoc expected :job/attempt attempt :authority/root-id (:authority/root-id controller)
                  :workflow/identity-digest (get-in admission [:identity :identity/digest])))))))
 
-(defn ^{:stratum 1} reserve! [svc acting pending]
+(defn ^{:stratum 1} reserve! [svc acting pending reserved]
   (let [answer (injected/called :store store/create-run! (:store svc) pending)
         run (:job-store/run answer)
         expected (:submission/admission pending)]
     (if (and (contains? svc ::check!) (true? (:job-store/created? answer)))
-      (if (= expected (select-keys run (keys expected)))
-        (or (refusal-for svc :admit acting run (:submission/request pending)) answer)
-        (refusal/error :unavailable :anomalies.job-service/not-write-ready :not-write-ready {}))
+      (do
+        (reset! reserved (:run/id expected))
+        (if (= expected (select-keys run (keys expected)))
+          (or (refusal-for svc :admit acting run (:submission/request pending)) answer)
+          (refusal/error :unavailable :anomalies.job-service/not-write-ready :not-write-ready {})))
       answer)))
 
 ;------------------------------------------------------------------------------ Layer 2
