@@ -17,7 +17,8 @@
 ;; limitations under the License.
 (ns ai.miniforge.workflow.dag-finalize-test
   "Which tasks a DAG's terminal result lists as failed, with their messages,
-   including a failure in a batch whose rate-limited task ran again."
+   including a failure in a batch whose rate-limited task ran again, and the
+   ids of every failed task, a dependent of a failed task included."
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.logging.interface :as log]
@@ -40,11 +41,12 @@
    :rate-limited (dag/err :task-execution-failed "rate limit reached" {})})
 
 (defn- ^{:stratum 0} plan-task
-  [id]
-  {:task/id           id
-   :task/description  "stand-in task"
-   :task/type         :implement
-   :task/dependencies []})
+  ([id] (plan-task id []))
+  ([id deps]
+   {:task/id           id
+    :task/description  "stand-in task"
+    :task/type         :implement
+    :task/dependencies deps}))
 
 (defn- ^{:stratum 0} run-task
   "Stand-in for `execute-single-task`: FAILING-ID's task fails; LIMITED-ID's
@@ -83,6 +85,21 @@
           (is (= [{:task-id failing-id :message "Exceeded 5 redirects"}]
                  (:task-failures result))))))))
 
+(deftest ^{:stratum 1} test-failed-task-ids-include-a-failed-task-s-dependents
+  (testing "given a task that fails, one that depends on it and one that succeeds →
+            :failed-task-ids lists the failed task and its dependent, sorted, and
+            :task-failures only the one that ran"
+    (let [[logger _] (log/collecting-logger)
+          [failing-id dependent-id ok-id] (sort-by str (repeatedly 3 random-uuid))
+          plan {:plan/id (random-uuid)
+                :plan/name "a failure and its dependent"
+                :plan/tasks [(plan-task dependent-id [failing-id]) (plan-task failing-id) (plan-task ok-id)]}]
+      (with-redefs [dag-orch/execute-single-task (partial run-task failing-id nil (atom 0))]
+        (let [result (dag-orch/execute-plan-as-dag plan {:logger logger})]
+          (is (= 1 (:tasks-completed result)))
+          (is (= [failing-id dependent-id] (:failed-task-ids result)))
+          (is (= [failing-id] (mapv :task-id (:task-failures result)))))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-task-failures-lists-failed-tasks-that-ran
@@ -91,8 +108,9 @@
            (:task-failures (finalize #{:failed :dependent}))))))
 
 (deftest ^{:stratum 2} test-no-failed-task-leaves-no-task-failures
-  (testing "given no failed task → the result has no :task-failures"
-    (is (not (contains? (finalize #{}) :task-failures)))))
+  (testing "given no failed task → the result has no :task-failures or :failed-task-ids"
+    (is (not (contains? (finalize #{}) :task-failures)))
+    (is (not (contains? (finalize #{}) :failed-task-ids)))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
