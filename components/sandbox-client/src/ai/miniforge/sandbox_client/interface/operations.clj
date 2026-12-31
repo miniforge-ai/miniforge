@@ -34,10 +34,10 @@
   (when (and (vector? command) (<= 1 (count command) 4))
     (let [[verb id body position] command]
       (case verb
-        :create (when (and (= 3 (count command)) (bytes? body) (<= (alength ^bytes body) limit))
-                  (let [copy (aclone ^bytes body)]
-                    (when-not (anomaly/anomaly? (lifecycle/decode-mutation (request/write-path command) [id] limit copy))
-                      (assoc command 2 copy))))
+        (:create :plan) (when (and (= 3 (count command)) (bytes? body) (<= (alength ^bytes body) limit))
+                          (let [copy (aclone ^bytes body)]
+                            (when-not (anomaly/anomaly? (lifecycle/decode-mutation (request/write-path command) [id] limit copy))
+                              (assoc command 2 copy))))
         (:capabilities :catalog :status) (when (request/read-path command) command)
         :events (when-let [args (case (count command)
                                   2 command
