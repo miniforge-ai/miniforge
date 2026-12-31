@@ -95,4 +95,27 @@
           parsed-args (parsed args)]
       (is (= :org.babashka/cli (:type parsed-args)) (str args)))))
 
+(deftest ^{:stratum 1} command-names-in-option-values-do-not-end-a-dispatch-level
+  (doseq [args [["--worktree" "workflow" "--quiet" "true" "workflow" ":execution-mode" "governed"
+                 "execute" "build.edn" "-m" "local"]
+                ["--worktree" "run" "--quiet" "true" "run" ":execution-mode" "governed"
+                 ":m" "local" "build.edn"]
+                ["workflow" "--worktree" "execute" "--quiet" "true" "execute" ":execution-mode" "governed"
+                 ":m" "local" "build.edn"]]]
+    (is (= :execution-mode (:option (parsed args))) (str args)))
+  (is (= :local (:execution-mode (parsed ["--worktree" "workflow" "--quiet" "true" "workflow" "execute"
+                                          "build.edn" "-m" "local"])))))
+
+(deftest ^{:stratum 1} declared-single-hyphen-options-on-the-jvm
+  ;; The packaged Babashka parser treats these spellings as short clusters.
+  (let [spec (:spec (first (filter #(= ["run"] (:cmds %)) main/dispatch-table)))]
+    (if (= "id" (:resume (:opts (cli/parse-args ["-resume" "id"] {:spec spec}))))
+      (do
+        (is (= {:resume "id"} (parsed ["run" "-resume" "id"])))
+        (is (= {:spec "build.edn" :max-time "20"} (parsed ["run" "build.edn" "-max-time" "20"])))
+        (is (= {:workflow-id "id" :from-phase :plan} (parsed ["resume" "id" "-from-phase" "plan"])))
+        (is (= {:resume "id" :execution-mode :local} (parsed ["run" "-resume" "id" "-m" "local"])))
+        (is (= :execution-mode (:option (parsed ["run" "-resume" "id" "-m" "governed" "-m" "local"])))))
+      (is (= :org.babashka/cli (:type (parsed ["run" "-resume" "id"])))))))
+
 (comment ::mode-assertions)
