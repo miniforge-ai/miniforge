@@ -20,6 +20,7 @@
   (:require
    [ai.miniforge.runtime-signing.interface.protocol :as protocol]
    [ai.miniforge.sandbox-lifecycle.activity :as activity]
+   [ai.miniforge.sandbox-lifecycle.activity-response :as wire]
    [malli.core :as m]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -32,6 +33,13 @@
    [:map {:closed true} [:tenant :uuid] [:environment :uuid] [:principal :uuid] [:session :uuid]
     [:caller [:and :string [:re #"\A[A-Za-z0-9_-]{1,256}\z"]]]
     [:authorization [:and :string [:re #"\A[0-9a-f]{64}\z"]]]]))
+
+(defn ^{:stratum 0} decode
+  "API surface class 2. Check an authenticated page for the requested local environment."
+  [id cursor limit data]
+  (when (and (string? id) (or (nil? cursor) (string? cursor))
+             (pos-int? limit) (bytes? data) (<= (alength ^bytes data) limit))
+    (wire/decode id cursor data)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
