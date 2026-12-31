@@ -77,7 +77,36 @@
       (is (not (.isLocked fence)))
       @pending)))
 
+(defn- ^{:stratum 0} mismatched-lease! [{:keys [ports target] :as config} id _]
+  (let [runtime (checks/controller target (str (:directory ports) "/leases") (atom []))
+        base (assoc config :current! (constantly fx/context) :resolve! (partial w/plan target))
+        start! environment/start-initial-acquisition!
+        launches (atom 0)
+        original (atom nil)
+        alter-reply! (fn [& args]
+                       (swap! launches inc)
+                       (let [pending (apply start! args)]
+                         (delay
+                           (let [result @pending]
+                             (reset! original (:environment/lease result))
+                             (assoc-in result [:environment/lease :lease/task-id] (random-uuid))))))
+        locator {:tenant fx/tenant :target target :operation-id id}]
+    (with-redefs [environment/start-initial-acquisition! alter-reply!]
+      (is (= :unconfirmed (worker/acquire! (acquisition/attach base runtime) id)))
+      (is (= "provisioning" (:state ((:snapshot! config) id))))
+      (is (= 1 (:lease/generation @original)))
+      (let [reopened (acquisition/attach base runtime)
+            read-only (dissoc reopened :start! :observe!)]
+        (is (= :acquired (worker/recover! read-only id)))
+        (is (= @original (get-in (admission/recover-acquisition! ports locator (constantly nil))
+                                 [:observation :lease])))
+        (is (= :blocked (worker/acquire! reopened id))))
+      (is (= 1 @launches)))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-recover-original-lease-after-a-mismatched-reply
+  (w/exercise! mismatched-lease!))
 
 (defn- ^{:stratum 1} reopen! [lost? {:keys [ports target] :as config} id _]
   (let [receipts (atom [])
