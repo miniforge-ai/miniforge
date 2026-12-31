@@ -57,7 +57,9 @@
   (if (coll? form) (seq form) [(:form form)]))
 
 (defn- ^{:stratum 0} same-name? [sym cited]
-  (and (= (name sym) (name cited)) (or (nil? (namespace cited)) (= (namespace sym) (namespace cited)))))
+  (and (= (name sym) (name cited))
+       (= (str/starts-with? (str sym) ":") (str/starts-with? (str cited) ":"))
+       (or (nil? (namespace cited)) (= (namespace sym) (namespace cited)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

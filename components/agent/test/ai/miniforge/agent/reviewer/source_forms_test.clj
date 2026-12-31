@@ -52,5 +52,6 @@
     (is (empty? (places "(run+checks x) (run.checks x) (run/checks x)" "run")))
     (is (= [[1 2]] (places "(a/run! x) (b/run! x)" "a/run!")))
     (is (= [[1 2] [1 13]] (places "(a/run! x) (b/run! x)" "run!"))))
-  (testing "a keyword is used whole, namespace and all"
-    (is (= [[1 8]] (places "(get m :config/key :config/key-id ::config/key)" ":config/key")))))
+  (testing "a keyword is used whole, namespace and all, and only a keyword uses it"
+    (is (= [[1 8]] (places "(get m :config/key :config/key-id ::config/key)" ":config/key")))
+    (is (empty? (places "(get m :config/key)" "key")))))
