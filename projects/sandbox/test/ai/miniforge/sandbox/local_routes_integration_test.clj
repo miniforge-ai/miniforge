@@ -17,7 +17,10 @@
 ;; limitations under the License.
 (ns ai.miniforge.sandbox.local-routes-integration-test
   (:require
+   [ai.miniforge.ledger-store.interface.protocol :as store]
+   [ai.miniforge.relation-checker.interface :as relation]
    [ai.miniforge.sandbox-http.local-routes :as routes]
+   [ai.miniforge.sandbox.plan-fixtures :as plan]
    [ai.miniforge.sandbox.service-fixtures :as fx]
    [ai.miniforge.sandbox.worker-fixtures :as w]
    [clojure.test :refer [deftest is]]))
@@ -29,6 +32,43 @@
         summary {"id" "example/orders" "version" "1.0.0" "project" {"name" "Local" "id" (str (:project pin))}
                  "isolation" "shared-kernel" "lifetimeSeconds" 1800 "data" {"kind" "empty"}}]
     (assoc (select-keys pin [:project :definition :dataset]) :tenant fx/tenant :summary summary)))
+
+(defn- ^{:stratum 0} owned [live row]
+  (let [objects [:project :definition :dataset]
+        roles (for [kind objects]
+                [[(keyword "local" (name kind)) 1]
+                 {:kind (keyword "sandbox" (name kind)) :includes #{} :deny #{} :allow #{}
+                  :own #{(if (= :project kind) :sandbox/discover :sandbox/read)}}])
+        bindings (mapv (fn [[role _]] {:project (:project row) :set role}) roles)
+        checker (relation/activate
+                 {:revision 1 :limits {:depth 1 :fan-out 8 :work 32} :sets (into {} roles)
+                  :bindings {[fx/tenant "example.invalid" "view"] bindings}})
+        targets (into {} (for [kind objects]
+                           [kind (assoc (get-in fx/context [:targets kind]) :creator [:tenant fx/person])]))]
+    (-> live
+        (update-in [:context :snapshot] dissoc :actions)
+        (assoc-in [:context :snapshot :assignments] {[:tenant fx/person] #{["example.invalid" "view"]}})
+        (assoc-in [:context :checker] checker)
+        (assoc-in [:definitions 0 :targets] targets))))
+
+(defn- ^{:stratum 0} check-loss! [{:keys [fence db] :as service} live]
+  (let [review (plan/settings (:directory db))
+        check (fn [& _]
+                (when (.isHeldByCurrentThread fence) (.unlock fence))
+                :allow)
+        create (assoc-in fx/command [:mutation :key] "fresh")
+        cases [[:plan :sandbox/plan plan/command (:db review) (:context review)]
+               [:create :sandbox/create create db (:context live)]]]
+    (doseq [[action op command storage context] cases]
+      (let [actor (-> context (assoc :checker check) (assoc-in [:snapshot :tenant] fx/tenant))
+            current (assoc live :context actor :review (assoc review :target (:target service)))
+            route (get (routes/bind (assoc service :resolve! (constantly current)) #{action}) action)
+            key [:sandbox/standalone fx/tenant "operator" op (get-in command [:mutation :key])]]
+        (try
+          (is (= {:status 503} (route (:session actor) command)))
+          (is (not (.isHeldByCurrentThread fence)))
+          (is (= store/absent (store/read-entry (:ledger storage) key)))
+          (finally (when-not (.isHeldByCurrentThread fence) (.lock fence))))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -62,6 +102,22 @@
       (is (= {:status 202 :operation-id id} ((:create bound) session fx/command)))
       (is (= 200 (:status (status!))))
       (is (= 200 (:status (invoke! :events (str url "/events")))))
+      (reset! snapshot (dissoc live :policy-project))
+      (is (= 200 (:status (status!))))
+      (is (= 200 (:status (invoke! :list "/v1/environments"))))
+      (reset! snapshot (assoc live :policy-project nil))
+      (is (= {:status 503} (status!)))
+      (is (= {:status 503} (invoke! :list "/v1/environments")))
+      (let [authorized (owned live row)]
+        (reset! snapshot authorized)
+        (is (= {:status 200 :projection {"definitions" [(:summary row)]}} (catalog!)))
+        (doseq [kind [:project :definition :dataset]]
+          (reset! snapshot (assoc-in authorized [:definitions 0 :targets kind :creator] [:tenant (random-uuid)]))
+          (is (= {:status 200 :projection {"definitions" []}} (catalog!)))
+          (doseq [field [:id :project :tenant]]
+            (reset! snapshot (assoc-in authorized [:definitions 0 :targets kind field] (random-uuid)))
+            (is (= {:status 503} (catalog!))))))
+      (check-loss! service live)
       (doseq [[path value] [[[:target] (random-uuid)] [[:context :snapshot :tenant] (random-uuid)]
                             [[:context :snapshot :mapping-revision] 2] [[:context :checker] (constantly :indeterminate)]]]
         (reset! snapshot (assoc-in live path value))

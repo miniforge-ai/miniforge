@@ -40,7 +40,10 @@ policy, visibility withdrawal and a mutation sent to a read handler.
 
 Enable only installed handlers for a qualified local target. Supply
 the verified session from the registration, protected stores and a
-fresh policy snapshot under the authority lock. Retain the project for
+fresh policy snapshot under the authority lock. Use the session targets
+or supply matching per-row `:targets` with each object’s creator. Refuse
+callback results after lock loss, including during plan and create. Use
+the current project unless policy-project is explicit. Retain it for
 policy checks after plan withdrawal. Use trusted display fields and
 independent operation and lease decisions. Bound the tenant inventory
 and hold the lock through delivery. Disable the added routes to roll

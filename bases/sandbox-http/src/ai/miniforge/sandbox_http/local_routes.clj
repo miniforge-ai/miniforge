@@ -23,7 +23,8 @@
    [ai.miniforge.sandbox-http.inventory :as inventory]
    [ai.miniforge.sandbox-http.operations :as operations]
    [ai.miniforge.sandbox-http.plan :as plan]
-   [ai.miniforge.sandbox-http.response :as response])
+   [ai.miniforge.sandbox-http.response :as response]
+   [slingshot.slingshot :refer [throw+ try+]])
   (:import (java.util.concurrent.locks ReentrantLock)))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -41,11 +42,15 @@
        (uuid? (:tenant command))
        (= (:tenant command) (:principal/tenant-id principal) (get-in owner [:identity/tenant :tenant/id]))))
 
-(defn- ^{:stratum 0} visible? [{:keys [snapshot principal checker]} _ {:keys [tenant project] :as row}]
-  (let [decision (fn [[action kind]]
-                   (checker snapshot principal action
-                            {:kind (keyword "sandbox" (name kind)) :tenant tenant
-                             :id (get row kind) :project project}))
+(defn- ^{:stratum 0} visible? [{:keys [snapshot principal checker targets]} _ {:keys [tenant project] :as row}]
+  (let [objects (get row :targets targets)
+        decision (fn [[action kind]]
+                   (let [object (get objects kind)]
+                     (when (and (response/plain? object)
+                                (= {:kind (keyword "sandbox" (name kind)) :tenant tenant
+                                    :id (get row kind) :project project}
+                                   (dissoc object :creator)))
+                       (checker snapshot principal action object))))
         decisions (mapv decision [[:sandbox/discover :project] [:sandbox/read :definition] [:sandbox/read :dataset]])]
     (cond
       (not-every? #{:allow :deny} decisions) :indeterminate
@@ -56,11 +61,23 @@
   (and (fn? checker) (response/plain? snapshot) (= tenant (:tenant snapshot))
        (pos-int? (:revision snapshot)) (pos-int? revision) (= revision (:mapping-revision snapshot))))
 
+(defn- ^{:stratum 0} guarded [held-now? callback]
+  (when (fn? callback)
+    (fn [& args]
+      (when-not (held-now?) (throw+ {:type ::lost}))
+      (let [result (apply callback args)]
+        (when-not (held-now?) (throw+ {:type ::lost}))
+        result))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} serve! [{:keys [owner fence resolve! policy-revision target] :as service} route sid command]
   (let [live (when (and (held? fence) (uuid? sid)) (resolve! sid))
-        {:keys [context definitions rows confirm! review allow? policy-project]} (when (response/plain? live) live)]
+        {:keys [definitions rows confirm! review allow?]} (when (response/plain? live) live)
+        guard (partial guarded #(held? fence))
+        context (when (response/plain? (:context live)) (update (:context live) :checker guard))
+        policy-project (get live :policy-project (get-in context [:targets :project]))
+        clock (guard (:clock service))]
     (cond
       (not (and (held? fence) (response/plain? context) (response/plain? command))) {:status 503}
       (not (matches? owner sid context command)) {:status 401}
@@ -72,10 +89,11 @@
         (plan/review! (assoc review :context context :policy-revision policy-revision) command)
         {:status 503})
       (#{:list :inspect} route)
-      (inventory/perform! {:actor (assoc context :confirm! confirm! :clock (:clock service)) :request-session sid
+      (inventory/perform! {:actor (assoc context :confirm! (guard confirm!) :clock clock) :request-session sid
                            :rows rows :policy-revision policy-revision :policy-project policy-project} command)
       (#{:create :events :status} route)
-      (operations/perform! (assoc service :context context :policy-project policy-project :allow? allow?) command)
+      (operations/perform! (assoc service :context context :policy-project policy-project
+                                  :clock clock :allow? (guard allow?)) command)
       :else {:status 404})))
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -84,15 +102,18 @@
   "Pass only to the session registry. Supply trusted owner, target, stores
    and installed actions. Resolve the current session under the service
    fence through delivery. Bind display data, decisions and lease probes
-   to that same snapshot. Retain policy-project after plan withdrawal."
+   to that same snapshot. Provide per-row :targets when catalog objects
+   differ from the session targets. Retain policy-project after plan withdrawal."
   [service enabled]
   (when (and (response/plain? service) (fn? (:resolve! service)) (fn? (:clock service))
              (response/plain? (:owner service)) (uuid? (:target service))
              (set? enabled) (every? #{:catalog :plan :list :inspect :create :status :events} enabled))
     (let [route (fn [action]
                   (fn [sid command]
-                    (let [answer (serve! service action sid command)]
-                      (if (held? (:fence service)) answer {:status 503}))))]
+                    (try+
+                      (let [answer (serve! service action sid command)]
+                        (if (held? (:fence service)) answer {:status 503}))
+                      (catch [:type ::lost] _ {:status 503}))))]
       (zipmap enabled (map route enabled)))))
 
 (comment (bind {} #{}))
