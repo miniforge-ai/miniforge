@@ -11,9 +11,13 @@
             [ai.miniforge.workflow.chain-composition :as composition]
             [ai.miniforge.workflow.chain-definition-spec :as spec]
             [ai.miniforge.workflow.chain-outcome :as outcome]
+            [ai.miniforge.workflow.chain-step-execution :as step]
             [ai.miniforge.workflow.messages :as messages]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} refused []
+  (anomaly/anomaly :unauthorized (messages/t :chain/unverified-child) {}))
 
 (defn- ^{:stratum 0} prepare [definition]
   (let [detached (composition/detach definition)]
@@ -36,13 +40,20 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} run-chain [definition input options]
-  (anomaly/let-ok [opts (runtime-options/prepare options)
-                   admitted (prepare definition)]
-    (let [result (execute-retained! admitted input opts)]
-      (if (and (contains? opts :chain/event-stream) (outcome/failure-value? result))
-        (outcome/with-run-identity result (:chain/run-record admitted))
-        result))))
+(defn ^{:stratum 2} run-chain
+  ([definition input options] (run-chain definition input options nil))
+  ([definition input options host]
+   (anomaly/let-ok [opts (runtime-options/prepare options)
+                    admitted (prepare definition)]
+     (let [result (cond
+                    (contains? opts ::step/controller) (refused)
+                    (nil? host) (execute-retained! admitted input opts)
+                    (true? ((:authorize-chain? host) (:chain/run-record admitted) input))
+                    (execute-retained! admitted input (assoc opts ::step/controller host))
+                    :else (refused))]
+       (if (and (contains? opts :chain/event-stream) (outcome/failure-value? result))
+         (outcome/with-run-identity result (:chain/run-record admitted))
+         result)))))
 
 (comment
   ::resolved-chain-admission)

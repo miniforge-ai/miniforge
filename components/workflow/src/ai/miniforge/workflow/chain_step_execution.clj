@@ -4,6 +4,7 @@
 (ns ai.miniforge.workflow.chain-step-execution
   "Own child-run identity across step lifecycle effects."
   (:require [ai.miniforge.workflow.boundary.chain-step :as child]
+            [ai.miniforge.workflow.boundary.signed-child :as signed]
             [ai.miniforge.workflow.chain-edge-execution :as edge]
             [ai.miniforge.workflow.chain-publication :as publication]
             [ai.miniforge.workflow.chain-step-publication :as terminal]
@@ -22,7 +23,9 @@
 (defn- ^{:stratum 1} execute-started! [opts step index previous input]
   (let [report (edge/prepare! step previous input opts)
         child-opts (dissoc opts :chain/event-stream :chain/run-record :chain/definition-id :chain/upstream-workflow-id)
-        result (child/execute step report child-opts)
+        result (if (contains? opts ::controller)
+                 (signed/execute! (::controller opts) step index opts report)
+                 (child/execute step report child-opts))
         receipt (terminal/terminal! opts step index result)]
     (if (outcome/failure-value? receipt)
       (merge result (emission-failure opts (or (:execution/emission-failure result) receipt)))
