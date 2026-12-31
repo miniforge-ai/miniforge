@@ -228,7 +228,7 @@
    time of the attempt that was written.
    A new reservation carries this controller's claim until its TTL ends,
    and `grant-id`, the grant that authorized the acquire."
-  [controller request grant-id]
+  [controller request grant-id & [initial?]]
   (let [clock (:controller/clock controller)
         at (volatile! (clock))]
     (if (lease/expired? request @at)
@@ -237,8 +237,12 @@
                                                (lease/request-key request)
                                                (fn [existing]
                                                  (let [now (vreset! at (clock))]
-                                                   (claimed request (claim-for controller now) grant-id now existing))))]
-        (decided request @at changed)))))
+                                                   (if (and initial? (some? existing))
+                                                     existing
+                                                     (claimed request (claim-for controller now) grant-id now existing)))))]
+        (if (and initial? (some? (:ledger/before changed)))
+          (lease/decision :refuse :anomalies.agent-environment/acquire-in-flight)
+          (decided request @at changed))))))
 
 (defn ^{:stratum 1} settle!
   "Apply `f` to the entry `lease` names, only while it is still current:

@@ -84,6 +84,9 @@
       (when-not (:fake/no-steps? opts)
         {:deprovision/steps [(world/step :step/namespace-deleted (world/delete-outcome before target uncertain?))]})))
 
+  protocol/StagedProvision
+  (start-provision! [this target request]
+    (let [result (protocol/provision! this target request)] (delay result)))
   protocol/NamespaceKeyProvider
   (revoke-key! [_ target]
     (let [updated (swap! state world/revoked target)]

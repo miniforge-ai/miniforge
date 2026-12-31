@@ -60,6 +60,12 @@
      [Step]}`; a delete accepted but not confirmed gone is
      `:outcome/uncertain`, never applied."))
 
+(defprotocol ^{:stratum 0} StagedProvision
+  "Optional handoff for callers holding a submission fence."
+  (start-provision! [provider target request]
+    "Submit all creates synchronously. Return a delay that observes readiness
+     and produces the same report as provision! without further creation."))
+
 (defprotocol ^{:stratum 0} ModelObservationProvider
   "Read-only hosted model readiness with one overall timeout."
   (observe-model-target [provider target timeout-ms]

@@ -294,10 +294,10 @@
       (not (cluster/placement-available? run runtime)) [:anomalies.agent-environment-kubernetes/no-eligible-nodes]
       :else [])))
 
-(defn- ^{:stratum 1} provision
+(defn- ^{:stratum 1} submit
   "Read the cluster's UID, then create the namespace with its profile hash,
    the provider's pod access there, and the pod; nothing when that UID is
-   unreadable. Once the pod is created, wait up to the ready timeout and
+   unreadable. The returned delay waits up to the ready timeout to
    add the readiness steps, so a service that never passes its probe fails
    the acquire. Returns the joined UID."
   [{:keys [settings clock] :as provider} target request]
@@ -310,11 +310,13 @@
         placed (when uid (assoc target :target/uid uid :target/cluster-uid cluster-uid
                                 :target/placement-id (:environment/placement-id request)))
         environment-uid (when uid (handle/environment-uid cluster-uid uid))
-        pod (when placed (workload/provision! settings run isolation placed request clock))
+        pending (when placed (workload/start! settings run isolation placed request clock))
         first-step (step/named :step/namespace (namespace-outcome created uid))]
-    (assoc pod
-           :provision/uid environment-uid
-           :provision/steps (into [first-step] (:provision/steps pod)))))
+    (delay
+      (let [pod (when pending @pending)]
+        (assoc pod
+               :provision/uid environment-uid
+               :provision/steps (into [first-step] (:provision/steps pod)))))))
 
 (defn- ^{:stratum 1} observe
   "The namespace's state, or `cluster-mismatch` when the target's UID names
@@ -347,16 +349,19 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defrecord ^{:stratum 2} KubernetesProvider [settings runner clock]
+  protocol/StagedProvision
+  (start-provision! [this target request]
+    (cond
+      (guard/unavailable? settings request)
+      (delay {:provision/uid nil :provision/steps [(step/named :step/worker-policy :outcome/failed)]})
+      (room/unavailable? settings request (clock))
+      (delay {:provision/uid nil :provision/steps [(step/named :step/room-key :outcome/failed)]})
+      :else (submit this target request)))
   protocol/EnvironmentProvider
   (capabilities [_] (capabilities-of settings))
   (probe [this request] (preflight-failures this request))
   (provision! [this target request]
-    (cond
-      (guard/unavailable? settings request)
-      {:provision/uid nil :provision/steps [(step/named :step/worker-policy :outcome/failed)]}
-      (room/unavailable? settings request (clock))
-      {:provision/uid nil :provision/steps [(step/named :step/room-key :outcome/failed)]}
-      :else (provision this target request)))
+    @(protocol/start-provision! this target request))
   (observe [this target] (observe settings target (runner-for this nil)))
   (exec! [this target command]
     (guarded this target (runner-for this (:exec/timeout-ms command)) :checks/profile

@@ -96,6 +96,9 @@
     (and (string? workload-uid) (not (str/blank? workload-uid)))
     (assoc :environment/workload-uid workload-uid)))
 
+(defn- ^{:stratum 0} target-for [request generation]
+  {:target/namespace (lease/namespace-name request) :target/uid nil :target/generation generation})
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} recovered-uid
@@ -148,15 +151,20 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} provision
-  [c acting request generation]
-  (let [target {:target/namespace (lease/namespace-name request)
-                :target/uid nil
-                :target/generation generation}
-        provisioned (protocol/provision! (support/provider c) target request)
-        steps (support/reported-steps provisioned :provision/steps)
-        env (if (:provision/uid provisioned)
-              (created-environment request target provisioned)
-              (support/environment request target (recovered-uid c target steps)))]
-    (if (and env (= :outcome/applied (receipt/steps-outcome steps)))
-      (adopted c acting request target env steps)
-      (provision-failed c acting request target env steps))))
+  [c acting request generation & [staged?]]
+  (let [target (target-for request generation)
+        provider (support/provider c)
+        pending (if staged?
+                  (protocol/start-provision! provider target request)
+                  (delay (protocol/provision! provider target request)))
+        completion
+        (delay
+          (let [provisioned @pending
+                steps (support/reported-steps provisioned :provision/steps)
+                env (if (:provision/uid provisioned)
+                      (created-environment request target provisioned)
+                      (support/environment request target (recovered-uid c target steps)))]
+            (if (and env (= :outcome/applied (receipt/steps-outcome steps)))
+              (adopted c acting request target env steps)
+              (provision-failed c acting request target env steps))))]
+    (if staged? completion @completion)))
