@@ -26,16 +26,24 @@ registry to confirm the exact active record. Reuse the local caller
 signature and the existing private file checks. Nothing in the HTTP
 request can select an acting session.
 
+The file registry signs the session record together with its registration
+ID, store identity and revision. Confirm each record against the pinned
+store. A second revision permanently withdraws the session. A lost reply
+can be reconciled with the original registration ID.
+
 ## Testing Plan
 
 Use two private roots with matching operator settings. Cross their
 credentials and signed records, withdraw a session, alter the expiry,
 release the lock and replace the original key. Count route calls and
-verify their session IDs. Exercise the existing local socket command.
+verify their session IDs. Reopen file signing custody and the registry with
+fresh handles. Confirm access, withdraw the session, then reopen again
+and reject both access and reactivation. Exercise the existing local socket command.
 
 ## Deployment Plan
 
-Use a private root per session. Protect ancestors and ACLs. Supply the
+Use a private root and a fresh registration UUID per session. Pass the
+approved registry directory and its pinned identity separately. Protect ancestors and ACLs. Supply the
 approved settings independently of local.edn. Serialize enrollment,
 key changes and withdrawal with the same service lock. Protect the
 active registry, trusted time and signing custody across restart.

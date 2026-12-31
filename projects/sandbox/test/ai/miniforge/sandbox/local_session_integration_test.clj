@@ -23,6 +23,8 @@
    [ai.miniforge.sandbox-http.capabilities :as capabilities]
    [ai.miniforge.sandbox-http.handler :as handler]
    [ai.miniforge.sandbox-http.local-session :as session]
+   [ai.miniforge.sandbox-http.session-registry :as registry]
+   [ai.miniforge.sandbox.worker-fixtures :as w]
    [clojure.test :refer [deftest is]])
   (:import (java.io ByteArrayInputStream)
            (java.nio.file Files LinkOption)
@@ -31,6 +33,11 @@
            (java.util.concurrent.locks ReentrantLock)))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} sample []
+  {:schema 1 :operator (str (random-uuid)) :tenant (str (random-uuid)) :caller "operator"
+   :target "local" :created-ms 1700000000000 :operator-name "Example" :tenant-name "Example"
+   :target-name "Development" :profile :isolation/shared-kernel :limit 8192 :timeout-ms 3000})
 
 (defn- ^{:stratum 0} install! [root config]
   (let [dir (Files/createTempDirectory root "session-" (make-array FileAttribute 0))
@@ -48,12 +55,13 @@
   (let [{:keys [owner path]} (installation/read! dir)]
     (client/enrolled-request owner path (Instant/now) 8192 [:status id])))
 
+(defn- ^{:stratum 0} reopen [ports key]
+  (assoc ports :custody (signing/file-custody key) :fence (doto (ReentrantLock.) (.lock))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} exercise! [root fence]
-  (let [config {:schema 1 :operator (str (random-uuid)) :tenant (str (random-uuid)) :caller "operator"
-                :target "local" :created-ms 1700000000000 :operator-name "Example" :tenant-name "Example"
-                :target-name "Development" :profile :isolation/shared-kernel :limit 8192 :timeout-ms 3000}
+  (let [config (sample)
         a (install! root config)
         b (install! root config)
         now (Instant/now)
@@ -110,6 +118,43 @@
     (is (= 401 (read-status settings second-request)))
     (is (= [(:session one) (:session two)] @calls))))
 
+(defn- ^{:stratum 1} restart! [root]
+  (let [dir (install! root (sample))
+        key (.toFile (.resolve root "keys/service.key"))
+        db (w/storage root "registry")
+        installed (installation/read! dir)
+        ports {:root dir :approved (dissoc installed :endpoint :path :pins) :clock #(Instant/now)
+               :registry (select-keys db [:directory :expected]) :registration (random-uuid)
+               :current? (constantly true) :profiles [] :routes {:status (fn [_ _] {:status 404})}}
+        before (reopen ports key)
+        expiry (.plusSeconds (Instant/now) 120)
+        id (try
+             (is (nil? (registry/installation! before)))
+             (registry/start! before expiry)
+             (finally (.unlock (:fence before))))
+        after (reopen ports key)
+        signed (sign dir (random-uuid))]
+    (try
+      (is (uuid? id))
+      (is (nil? (registry/start! after expiry)))
+      (is (nil? (registry/installation! (assoc after :registration (random-uuid)))))
+      (is (nil? (registry/installation! (assoc-in after [:registry :expected] (:expected (w/storage root "wrong"))))))
+      (is (nil? (registry/withdraw! after (random-uuid))))
+      (is (nil? (registry/installation! (assoc after :custody (signing/memory-custody)))))
+      (is (nil? (registry/installation! (assoc after :fence (ReentrantLock.)))))
+      (let [active (registry/installation! after)]
+        (is (= 404 (read-status active signed)))
+        (is (= 401 (read-status (registry/installation! (assoc after :current? (constantly false))) signed)))
+        (is (true? (registry/withdraw! after id)))
+        (is (= 401 (read-status active signed))))
+      (finally (.unlock (:fence after))))
+    (let [again (reopen ports key)]
+      (try
+        (is (nil? (registry/installation! again)))
+        (is (true? (registry/withdraw! again id)))
+        (is (nil? (registry/start! again expiry)))
+        (finally (.unlock (:fence again)))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} same-operator-separate-sessions
@@ -118,6 +163,7 @@
     (.lock fence)
     (try
       (exercise! dir fence)
+      (restart! dir)
       (finally
         (.unlock fence)
         (doseq [file (reverse (file-seq (.toFile dir)))] (Files/deleteIfExists (.toPath file)))))))
