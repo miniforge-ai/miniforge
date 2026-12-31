@@ -32,6 +32,10 @@
     (core/operate-record! root request budget)
     (boundary/invalid-input :record-operation)))
 
+(def ^{:stratum 0} LaunchRecordCount
+  "One to four serial record operations covered by one launch ticket."
+  record-call/LaunchRecordCount)
+
 (def ^{:stratum 0} LaunchStopFlag
   "One host-owned boolean ref per run. Once stopped, never reset it for a new attempt."
   record-call/LaunchStopFlag)
@@ -39,7 +43,9 @@
 (defn ^{:stratum 0} with-current-record!
   "Queue a guarded read with the host's shared per-run stop ref. The trusted
    prepare! checks current authority and returns a zero-argument synchronous
-   handoff or an anomaly. Never wait for a provider response in this turn.
+   handoff or an anomaly. The trusted adapter can include :launch/record-count
+   in the budget for a composite turn. It scales only the single ticket deadline
+   from issue (default one operation). Never wait for a provider response here.
    Call outside transactions and agent actions. Keep the root live until cleanup;
    an uncertain result does not establish non-submission."
   [root id budget stopped? prepare!]

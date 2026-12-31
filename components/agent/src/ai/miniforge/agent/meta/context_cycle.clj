@@ -28,13 +28,12 @@
 (defn ^{:stratum 0} run-cycle-from-context!
   "Run one meta-loop cycle using the accumulated metrics in `ctx`."
   [ctx & [training-examples]]
-  (meta-loop/run-meta-loop-cycle!
-   {:event-stream (:event-stream ctx)
-    :reliability-engine (:reliability-engine ctx)
-    :degradation-manager (:degradation-manager ctx)
-    :diagnosis-config (:diagnosis-config ctx)
-    :improvement-pipeline (:improvement-pipeline ctx)
-    :metrics @(:metrics-store ctx)
-    :training-examples training-examples}))
+  ;; Timeouts leave the runner's future alive. Serialize snapshots of the
+  ;; same store, while allowing producers to keep appending via swap!.
+  (let [store (:metrics-store ctx)]
+    (when-not (Thread/holdsLock store)
+      (locking store
+        (meta-loop/run-meta-loop-cycle!
+         (assoc ctx :metrics @store :pending-store store :training-examples training-examples))))))
 
 (comment ::context-cycle)

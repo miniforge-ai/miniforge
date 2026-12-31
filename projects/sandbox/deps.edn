@@ -1,4 +1,4 @@
-;; Opt-in Sandbox service contracts. No executable entry point yet.
+;; Opt-in Sandbox service contracts and local operator command.
 {:paths []
  :deps {org.clojure/clojure {:mvn/version "1.12.0"}
         ai.miniforge/anomaly {:local/root "../../components/anomaly"}
@@ -7,13 +7,17 @@
         ai.miniforge/ledger-store {:local/root "../../components/ledger-store"}
         ai.miniforge/messages {:local/root "../../components/messages"}
         ai.miniforge/sandbox-admission {:local/root "../../components/sandbox-admission"}
+        ai.miniforge/sandbox-data {:local/root "../../components/sandbox-data"}
         ai.miniforge/agent-environment {:local/root "../../components/agent-environment"}
         ai.miniforge/agent-environment-readiness {:local/root "../../components/agent-environment-readiness"}
+        ai.miniforge/agent-environment-kubernetes {:local/root "../../components/agent-environment-kubernetes"}
+        ai.miniforge/subprocess {:local/root "../../components/subprocess"}
         ai.miniforge/execution-grant {:local/root "../../components/execution-grant"}
         ai.miniforge/workflow-identity {:local/root "../../components/workflow-identity"}
         ai.miniforge/effect-transaction {:local/root "../../components/effect-transaction"}
         ai.miniforge/kubernetes-target {:local/root "../../components/kubernetes-target"}
         ai.miniforge/latency {:local/root "../../components/latency"}
+        ai.miniforge/sandbox-definition {:local/root "../../components/sandbox-definition"}
         ai.miniforge/sandbox-client {:local/root "../../components/sandbox-client"}
         ai.miniforge/config {:local/root "../../components/config"}
         ai.miniforge/conformance {:local/root "../../components/conformance"}
@@ -26,4 +30,5 @@
         ai.miniforge/sandbox-cli {:local/root "../../bases/sandbox-cli"}
         ai.miniforge/sandbox-http {:local/root "../../bases/sandbox-http"}
         ai.miniforge/sandbox-lifecycle {:local/root "../../components/sandbox-lifecycle"}}
- :aliases {:integration {:extra-paths ["test"]}}}
+ :aliases {:mfs {:main-opts ["-m" "ai.miniforge.sandbox-cli.main"]}
+           :integration {:extra-paths ["test"]}}}

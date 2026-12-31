@@ -39,6 +39,7 @@
    [ai.miniforge.workflow.dag-merge-git :as merge-git]
    [ai.miniforge.workflow.dag-plan :as dag-plan]
    [ai.miniforge.workflow.dag-resume-branches :as resume-branches]
+   [ai.miniforge.workflow.definition :as definition]
    [ai.miniforge.workflow.stop-signal :as stop-signal]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -194,6 +195,11 @@
   [context]
   (not (false? (get-in context [:execution/opts :create-pr?]))))
 
+(defn- ^{:stratum 0} run-has-review-phase?
+  [context]
+  (boolean (some #(= :review (:phase %))
+                 (definition/execution-pipeline (:execution/workflow context)))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} task-sub-input
@@ -227,6 +233,15 @@
      (assoc :files-in-scope (task-files-in-scope task-def context))
      (:task/component task-def)
      (assoc :task/component (:task/component task-def))
+     ;; The plan's tasks that build on this one: the review phase reads
+     ;; them to tell a caller still to come from a missing one. The run
+     ;; must review its whole change before any of it ships, so the gap
+     ;; still blocks there. When the tasks open pull requests, their work
+     ;; ships first (and the canonical workflow skips that review).
+     (and (seq (:task/dependent-tasks task-def))
+          (not (run-opens-prs? context))
+          (run-has-review-phase? context))
+     (assoc :task/dependent-tasks (:task/dependent-tasks task-def))
      ;; PR provenance: parent run id + source spec, shared across the DAG's
      ;; PRs; :task/id (above) distinguishes them.
      (get-in context [:execution/input :spec/path])

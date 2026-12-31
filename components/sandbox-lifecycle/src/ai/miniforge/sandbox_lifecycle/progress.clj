@@ -115,6 +115,10 @@
                     (= (start/requested scope facts requested recorded) (first events))
                     (ordered? [requested recorded at started (str now)]))
            (case phase
+             :before-launch
+             (when (and (= 2 (:ledger/revision row) high) (= 1 revision)
+                        (= decision observation) (= "admitted" (:state projection)))
+               {:ledger/revision 2})
              :decision
              (when (and (= 1 revision) (#{1 2} high) (= "admitted" (:state projection)))
                (audit/save! db custody scope row observation projection))

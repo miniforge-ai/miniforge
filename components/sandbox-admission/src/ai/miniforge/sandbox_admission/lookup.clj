@@ -48,6 +48,18 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} candidate? [db tenant {:ledger/keys [key revision entry]}]
+  (let [id (nth key 2 nil)]
+    (when (and (= 3 (count key)) (uuid? id) (= 1 revision) (intent/plain? entry) (pointer? entry)
+               (= {:ledger/entry entry :ledger/revision 1} (registry/confirmed-read! db key)))
+      (let [k [:sandbox/standalone tenant (:caller entry) :sandbox/create (:key entry)]
+            row (registry/confirmed-read! db k)
+            record (:ledger/entry row)]
+        (and (= 1 (:ledger/revision row)) (intent/plain? record) (access/intact? record)
+             (= id (:operation-id record)) (= tenant (get-in record [:actor :tenant]))
+             (= (:caller entry) (get-in record [:actor :caller]))
+             (= (:key entry) (get-in record [:request :key])))))))
+
 (defn- ^{:stratum 1} indexed! [db context id]
   ;; Check current read authority before a row-specific confirmation can reveal the operation.
   (anomaly/let-ok [{pointer :ledger/entry revision :ledger/revision :as index}
@@ -102,3 +114,20 @@
            (access/creatable? context r))
       (assoc (select-keys r [:operation-id :request :correlation]) :scope (provision/scope r))
       :else (registry/refusal :not-found :refused))))
+
+(defn ^{:stratum 2} restart-page! [db tenant after limit]
+  (let [rows (store/entries db)
+        relevant? (fn [{k :ledger/key}]
+                    (and (vector? k) (= :sandbox/create-lookup (first k)) (= tenant (second k))))
+        indexes (when (vector? rows) (filterv relevant? rows))
+        id #(nth (:ledger/key %) 2 nil)]
+    (if (and indexes (every? (comp uuid? id) indexes)
+             (= (count indexes) (count (into #{} (map id) indexes))))
+      (let [ordered (sort-by (comp str id) indexes)
+            restarts (if after (drop-while #(not (pos? (compare (str (id %)) (str after)))) ordered) ordered)
+            page (vec (take limit restarts))]
+        (if (every? (partial candidate? db tenant) page)
+          (cond-> {:operations (mapv id page)}
+            (seq (drop limit restarts)) (assoc :after (id (peek page))))
+          (registry/refusal :unavailable :unavailable)))
+      (registry/refusal :unavailable :unavailable))))

@@ -30,6 +30,8 @@
           (doseq [[index value] [[0 root] [1 nil] [2 {}] [3 false] [3 (atom false)]
                                  [3 (ref nil)] [3 (ref :stopped)] [4 nil] [4 :not-a-function]]]
             (is (= :invalid-input (:anomaly/type (invoke! (assoc valid index value))))))
+          (doseq [n [nil 0 5 1.5 "4"]]
+            (is (= :invalid-input (:anomaly/type (invoke! (assoc-in valid [2 :launch/record-count] n))))))
           (is (zero? @entered))
           (is (= 1 (invoke! valid)))
           (is (= 2 (invoke! (assoc valid 3 (ref true))))))))))

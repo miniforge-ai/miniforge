@@ -14,18 +14,24 @@
      (N3 §3.9); for an event without one, it is the phase of the workflow
      id's latest :workflow/phase-started.
 
+   A classified failure may also carry one dependency incident. A
+   verified backend probe supplies a separate recovery input. A projected
+   health event or a successful workflow supplies neither.
+
    `process-event` is a pure reducer step: no atom, no event stream.
 
    Layer 0: entry and state helpers; the phase-started translator
    Layer 1: the other event translators
-   Layer 2: process-event")
+   Layer 2: process-event"
+  (:require [ai.miniforge.agent.meta.dependency-feed :as dependency]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn ^{:stratum 0} initial-state
   "An empty reducer state:
      :current-phase — {workflow-id phase}
-     :gate-attempts — #{[workflow-id phase gate-id]} already counted"
+     :gate-attempts — #{[workflow-id phase gate-id]} already counted
+     :failed-events — ids of failed events already counted, once seen"
   []
   {:current-phase {}
    :gate-attempts #{}})
@@ -57,10 +63,24 @@
 (defn- ^{:stratum 1} translate-failed
   "SLI-1 and SLI-6 for a failure that names its class; none for one without."
   [state event]
-  (let [ts (:event/timestamp event)]
-    [state (when-let [failure-class (:failure/class event)]
-             [(feed-entry :workflow-metrics {:status :failed :timestamp ts})
-              (feed-entry :failure-events {:failure/class failure-class :timestamp ts})])]))
+  (let [ts (:event/timestamp event)
+        id (:event/id event)
+        failure-class (:failure/class event)
+        incident (dependency/incident event)]
+    (if (or (not failure-class) (contains? (:failed-events state) id))
+      [state nil]
+      [(cond-> state id (update :failed-events (fnil conj #{}) id))
+       (cond-> [(feed-entry :workflow-metrics {:status :failed :timestamp ts})
+                (feed-entry :failure-events {:failure/class failure-class :timestamp ts})]
+         incident (conj (feed-entry :dependency/incidents incident)))])))
+
+(defn ^{:stratum 1} verified-probe
+  "A host probe succeeded. Its id identifies this delivery during acknowledgement."
+  [vendor id started-at completed-at]
+  (feed-entry :dependency/recoveries
+              {:dependency/id vendor :dependency/recovered-at completed-at
+               :dependency/probe-started-at started-at
+               :event/id id :timestamp completed-at}))
 
 (defn- ^{:stratum 1} translate-gate
   "SLI-4: an entry for the first evaluation of a gate in a phase of a

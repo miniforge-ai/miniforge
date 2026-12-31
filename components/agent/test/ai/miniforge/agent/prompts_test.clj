@@ -190,6 +190,11 @@
    that changes the code on that path."
   #"When a criterion says what the system does, such as\s+that every agent invocation records its stop reason, put it in a task\s+that changes the code on that path, and name that code in the\s+criterion: new code that only tests call does not meet it\.")
 
+(def ^{:stratum 0} suggestions-follow-the-rules
+  "The reviewer guideline that a suggestion at any severity follows the
+   rules the review applies, matched whole up to the next guideline."
+  #"- Make every suggestion, at every severity, follow the rules you review\s+against\. A fix that a Policy Rule or another of your findings\s+forbids, such as a `throw` outside a process boundary, sends the change\s+back again\. When the plain fix breaks a rule, suggest the fix the rule\s+allows\.(?=\n- )")
+
 (defn- ^{:stratum 0} fault-anomaly
   [f]
   (try+
@@ -319,6 +324,11 @@
 (deftest ^{:stratum 1} test-reviewer-prompt-blocks-a-second-copy-of-a-decision
   (testing "given the reviewer prompt → the whole second-copy item is present: trigger, trace past the call, hardcoded-set example, blocking rule and fix"
     (is (re-find second-copy-of-a-decision-blocks
+                 (:prompt/system (prompts/load-prompt-data :reviewer))))))
+
+(deftest ^{:stratum 1} test-reviewer-prompt-suggestions-follow-the-rules
+  (testing "given the reviewer prompt → every suggestion, warnings included, follows the rules the review applies"
+    (is (re-find suggestions-follow-the-rules
                  (:prompt/system (prompts/load-prompt-data :reviewer))))))
 
 (deftest ^{:stratum 1} test-reviewer-prompt-blocks-on-severity-alone
