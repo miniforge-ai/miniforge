@@ -14,7 +14,9 @@ nothing calls, so it blocked the first task for a caller that the plan gives
 to a later one. Each DAG task now carries the plan's tasks that depend on it,
 and its reviewer reads them. A missing caller or writer that one of those
 tasks is planned to add is a warning that names the task. The review of the
-whole run gets no such list, so it still blocks on the gap.
+whole run gets no such list, so it still blocks on the gap. So a task gets
+the list only in a run that has that review. Its tasks open no pull requests,
+and its workflow has a review phase.
 
 ## Motivation
 
@@ -36,7 +38,7 @@ runs beside it cannot.
 |------|--------|
 | `components/workflow/src/ai/miniforge/workflow/dag_plan_dependents.clj` | New. `add-dependent-tasks` gives each task `:task/dependent-tasks`: the description, criteria and planned files of every task that reaches it through `:task/deps`, in plan order. A task nothing depends on gets no key |
 | `components/workflow/src/ai/miniforge/workflow/dag_plan.clj` | `plan->dag-tasks` adds the dependents last, after the creator dependencies, so they follow the final `:task/deps` |
-| `components/workflow/src/ai/miniforge/workflow/dag_sub_workflow.clj` | `task-sub-input` passes `:task/dependent-tasks` into the task's sub-workflow |
+| `components/workflow/src/ai/miniforge/workflow/dag_sub_workflow.clj` | `task-sub-input` passes `:task/dependent-tasks` into the task's sub-workflow when the run's tasks open no pull requests and its workflow has a review phase |
 | `components/phase-software-factory/src/ai/miniforge/phase_software_factory/review_task.clj` | `build-review-task` passes it on to the reviewer |
 | `components/agent/src/ai/miniforge/agent/reviewer/prompts.clj` | `build-review-prompt` renders each dependent with its files and criteria. A dependent with no description renders as an empty bullet |
 | `components/agent/resources/prompts/reviewer.edn` | A rule, A path a later task completes: a gap that a listed task is planned to fill is a `:warning` naming that task. A Tasks That Depend on This One section, and a line under the criteria that points to the rule |
@@ -49,14 +51,13 @@ runs beside it cannot.
 The key is `:task/dependent-tasks`, not `:task/dependents`, which
 `supervisory-state` already uses for a vector of task ids.
 
-## Trade-off
+## Why only some runs
 
-With pull requests on, each task opens its own. A task whose caller comes in a
-dependent's pull request now passes review. Its pull request can then carry
-code that nothing calls until the dependent's pull request lands. If the
-dependent fails, the run fails, but that pull request stays open with the
-uncalled code. If every task passes and the caller never comes, the review of
-the whole run blocks the run.
+When the tasks open pull requests, each task's work ships before the review
+of the whole run, and the canonical workflow skips that review
+(`:skip-after-dag?`). A warning at the task would let through a gap that no
+later task closes. So those tasks get no list, and both rules stand as before.
+A workflow with no review phase gets none for the same reason.
 
 ## Testing Plan
 
