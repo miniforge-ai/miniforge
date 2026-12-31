@@ -84,4 +84,30 @@
     (record/readable! ports journal op)
     :unavailable))
 
+(defn ^{:stratum 2} pending!
+  "Under the service lock, confirm a single admitted request
+   and its current environment. Supply live independent access checks.
+   No dispatch claim is made. Require exclusive effect ownership and
+   separately check target state and remaining authority before any use."
+  [ports journal row op]
+  (when (and (uuid? op) (plain? row) (plain? (:object row)) (journal? journal) (plain? ports) (ready? ports))
+    (record/confirm! ports journal row op :inspect)))
+
+(defn ^{:stratum 2} claim!
+  "Under the same authority lock, reserve one controller attempt. A
+   missing result never permits dispatch. Reconcile a lost result from
+   durable state. Before any effect independently recheck the live
+   target, remaining authority and action-specific preconditions."
+  [ports journal row op]
+  (when (and (uuid? op) (plain? row) (plain? (:object row)) (journal? journal) (plain? ports) (ready? ports))
+    (record/confirm! ports journal row op :claim)))
+
+(defn ^{:stratum 2} claimed!
+  "Recheck the current binding for an already claimed action. Only
+   the original exclusive worker may continue an attempt. Recovery
+   can observe or reconcile but never infer a new dispatch right."
+  [ports journal row op]
+  (when (and (uuid? op) (plain? row) (plain? (:object row)) (journal? journal) (plain? ports) (ready? ports))
+    (record/confirm! ports journal row op :claimed)))
+
 (comment (record! {} nil nil nil))

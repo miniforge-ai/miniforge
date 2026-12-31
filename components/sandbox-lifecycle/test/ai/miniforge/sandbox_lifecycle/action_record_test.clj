@@ -89,7 +89,7 @@
           (is (= other (run! again changed clone)))
           (is (= :conflict (run! again row (assoc-in clone [:body "arguments" "destinationProject"] "new")))))
         (is (= 2 (count (store/entries db))))
-        (checks/check-journal! again id first-id reset clone))
+        (checks/check-journal! config id first-id reset clone row))
       (finally (.unlock lock)))))
 
 ;------------------------------------------------------------------------------ Layer 1
