@@ -49,16 +49,6 @@
       (catch Exception _ nil))))
 
 ;; Deterministic helpers — pure, table-driven where possible
-(def ^{:stratum 0} ^:private test-path-patterns
-  "Regex set — any match flags a path as test-code for :code/tests-added?.
-   Kept as data so the detection is a single `some` over a table, not a
-   growing cond ladder."
-  [#"(^|/)test/"
-   #"(^|/)spec/"
-   #"_test\.[A-Za-z0-9]+$"
-   #"\.test\.[A-Za-z0-9]+$"
-   #"_spec\.[A-Za-z0-9]+$"])
-
 (defn ^{:stratum 0} detect-scope-deviations
   "Return paths in `files` that are not in `intent-scope`. When
    `intent-scope` is nil/empty, returns []."
@@ -329,6 +319,11 @@
            :worktree-path worktree-path
            :conflicted-paths (vec (sort paths))}}))
 
+(defn ^{:stratum 0} detect-tests-added
+  "True when any file in the diff is a test file."
+  [files]
+  (boolean (some (comp paths/test-path? :path) files)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} CuratedArtifact
@@ -345,11 +340,6 @@
    [:code/language {:optional true} [:maybe :string]]
    [:code/curated-at inst?]
    [:code/curator-source [:enum :deterministic :hybrid]]])
-
-(defn- ^{:stratum 1} test-path?
-  "True when `path` matches any of the test-path patterns."
-  [path]
-  (boolean (some #(re-find % path) test-path-patterns)))
 
 (defn ^{:stratum 1} deterministic-summary
   "Produce a summary string from file counts and actions using the
@@ -434,11 +424,6 @@
     (schema/valid)
     (schema/invalid (schema/explain CuratedArtifact artifact)
                     {:errors (schema/explain CuratedArtifact artifact)})))
-
-(defn ^{:stratum 2} detect-tests-added
-  "True when any file in the diff is a test file."
-  [files]
-  (boolean (some (comp test-path? :path) files)))
 
 (defn ^{:stratum 2} source-file-count
   "Raw vs substantive count for one collection source's result — so a diff of
