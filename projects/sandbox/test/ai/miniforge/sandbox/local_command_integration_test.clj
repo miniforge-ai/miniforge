@@ -1,0 +1,101 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.sandbox.local-command-integration-test
+  (:require
+   [ai.miniforge.sandbox-cli.main :as command]
+   [ai.miniforge.sandbox-client.interface.installation :as installation]
+   [ai.miniforge.sandbox-http.capabilities :as capabilities]
+   [ai.miniforge.sandbox-http.connection :as connection]
+   [ai.miniforge.sandbox-http.listener :as listener]
+   [cheshire.core :as json]
+   [clojure.string :as str]
+   [clojure.test :refer [deftest is]])
+  (:import
+   (java.io ByteArrayInputStream)
+   (java.nio.file Files LinkOption)
+   (java.nio.file.attribute FileAttribute PosixFilePermissions)
+   (java.util.concurrent ScheduledThreadPoolExecutor)
+   (java.util.concurrent.locks ReentrantLock)))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} sample []
+  {:schema 1 :operator (str (random-uuid)) :tenant (str (random-uuid)) :caller "operator"
+   :target "local" :created-ms 1700000000000 :operator-name "Example" :tenant-name "Example"
+   :target-name "Development" :profile :isolation/shared-kernel :limit 8192 :timeout-ms 3000})
+
+(defn- ^{:stratum 0} private-file! [path content]
+  (Files/createFile path (into-array FileAttribute
+                                     [(PosixFilePermissions/asFileAttribute (PosixFilePermissions/fromString "rw-------"))]))
+  (spit (.toFile path) content))
+
+(defn- ^{:stratum 0} reject! [dir path input]
+  (let [valid (pr-str input)]
+    (doseq [bad [(str valid " {}") (str "#_{} " valid) (str valid valid) (apply str (repeat 8193 " "))
+                 (pr-str (assoc input :endpoint "elsewhere")) (pr-str (assoc input :target "../local"))
+                 (pr-str (assoc input :operator "")) (pr-str (assoc input :operator "1-1-1-1-1")) (pr-str (assoc input :timeout-ms 0))
+                 (pr-str (assoc input :limit Long/MAX_VALUE)) (pr-str (dissoc input :tenant))]]
+      (spit (.toFile path) bad)
+      (is (nil? (installation/read! dir))))
+    (spit (.toFile path) valid)
+    (Files/setPosixFilePermissions path (PosixFilePermissions/fromString "rw-r-----"))
+    (is (nil? (installation/read! dir)))
+    (Files/setPosixFilePermissions path (PosixFilePermissions/fromString "rw-------"))))
+
+(defn- ^{:stratum 0} execute! [dir verb]
+  (command/execute! dir [verb] (ByteArrayInputStream. (byte-array 0))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} exchange! [dir secret]
+  (let [{:keys [endpoint] :as local} (installation/read! dir)
+        timer (doto (ScheduledThreadPoolExecutor. 1) (.setRemoveOnCancelPolicy true))
+        offer (assoc (select-keys local [:owner :path :target]) :routes {} :profiles [(:profile local)] :current? (constantly true))
+        config {:timer timer :endpoint endpoint :timeout-ms 3000 :request-limit 8192 :response-limit 8192
+                :settings! #(capabilities/settings offer) :fence (ReentrantLock.)}
+        serve! (fn [server]
+                 (let [task (future (connection/serve-one! config (.accept server)))
+                       {:keys [exit stdout]} (execute! dir "capabilities")]
+                   (is (zero? exit))
+                   (is (not (str/includes? stdout secret)))
+                   (is (= "local" (get-in (json/parse-string stdout) ["result" "target" "id"])))
+                   (true? (deref task 5000 :stalled))))]
+    (try
+      (is (true? (listener/run-bound! endpoint 2 serve!)))
+      (finally (.shutdownNow timer)))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-local-command
+  (let [dir (.toRealPath (Files/createTempDirectory "s" (make-array FileAttribute 0)) (make-array LinkOption 0))
+        config (.resolve dir "local.edn")
+        key (.resolve dir "operator.key")
+        secret (apply str (repeat 64 "a"))]
+    (try
+      (is (zero? (:exit (execute! dir "--help"))))
+      (is (zero? (:exit (execute! dir "--version"))))
+      (is (= 3 (:exit (execute! dir "capabilities"))))
+      (private-file! config "")
+      (private-file! key secret)
+      (reject! dir config (sample))
+      (is (= 1 (:exit (execute! dir "capabilities"))))
+      (exchange! dir secret)
+      (finally
+        (doseq [file [key config dir]] (Files/deleteIfExists file))))))
+
+(comment (test-local-command))

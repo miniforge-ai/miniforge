@@ -1,0 +1,92 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.sandbox-client.interface.installation
+  "API surface class 1. Read the installed operator's private local settings."
+  (:require
+   [ai.miniforge.file-durability.interface :as disk]
+   [ai.miniforge.runtime-signing.interface :as signing]
+   [clojure.edn :as edn]
+   [clojure.string :as str]
+   [malli.core :as m])
+  (:import
+   (java.nio.file Files LinkOption OpenOption Path)
+   (java.nio.file.attribute PosixFilePermissions)
+   (java.util Date)))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:private true :stratum 0} valid?
+  (let [id [:and [:string {:min 36 :max 36}] [:fn #(= % (str (parse-uuid %)))]]
+        ref [:and :string [:re #"\A[A-Za-z0-9_-]{1,256}\z"]]
+        label [:and [:string {:max 256}] [:fn #(not (str/blank? %))] [:re #"\A[^\p{C}\p{Zl}\p{Zp}]+\z"]]]
+    (m/validator
+     [:map {:closed true}
+      [:schema [:= 1]] [:tenant id] [:operator id] [:target ref] [:caller ref]
+      [:created-ms [:int {:min 1 :max 253402300799999}]]
+      [:tenant-name label] [:operator-name label] [:target-name label]
+      [:profile [:enum :isolation/shared-kernel :isolation/dedicated-kernel]]
+      [:limit [:int {:min 1 :max 8388608}]]
+      [:timeout-ms [:int {:min 1 :max 30000}]]])))
+
+(defn- ^{:stratum 0} private? [^Path dir path]
+  (let [links (into-array LinkOption [LinkOption/NOFOLLOW_LINKS])
+        mode #(PosixFilePermissions/toString (Files/getPosixFilePermissions % links))]
+    (and (.isAbsolute dir) (= dir (disk/resolve-protected-directory (.toFile dir)))
+         (Files/isRegularFile path links) (= 1 (Files/getAttribute path "unix:nlink" links))
+         (= (signing/process-owner) (Files/getOwner dir links) (Files/getOwner path links))
+         (= "rwx------" (mode dir)) (#{"rw-------" "r--------"} (mode path)))))
+
+(defn- ^{:stratum 0} installation [^Path dir settings]
+  (let [{:keys [tenant operator caller tenant-name operator-name created-ms target target-name]} settings
+        id (parse-uuid tenant)]
+    {:endpoint (.resolve dir "service.sock") :path (.resolve dir "operator.key")
+     :owner {:identity/caller caller
+             :identity/tenant {:tenant/id id :tenant/kind :operator :tenant/display-name tenant-name
+                               :tenant/created-at (Date. (long created-ms))}
+             :identity/principal {:principal/id (parse-uuid operator) :principal/kind :human
+                                  :principal/tenant-id id :principal/display-name operator-name}}
+     :target {:id target :name target-name} :pins (select-keys settings [:target :tenant :operator])
+     :limit (:limit settings) :profile (:profile settings) :timeout-ms (:timeout-ms settings)}))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} read-map [path]
+  (with-open [in (Files/newInputStream path (into-array OpenOption [LinkOption/NOFOLLOW_LINKS]))]
+    (let [data (.readNBytes in 8193)
+          text (String. data "UTF-8")]
+      ;; The local v1 format is one flat map. Exclude nesting, tags, comments,
+      ;; reader macros and trailing forms before invoking the EDN reader.
+      (when (and (<= (alength data) 8192) (re-matches #"\s*\{[\p{L}\p{N}\s\x22_.,:/-]*\}\s*" text))
+        (let [settings (binding [*read-eval* false] (edn/read-string text))]
+          (when (valid? settings) settings))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} read!
+  "Read one owner-only local.edn under the protected installation root.
+   Protect ancestors and ACLs and serialize changes through the entire call.
+   This selects an installation. Each request still requires fresh proof."
+  [root]
+  (try
+    (when (and (instance? Path root) (not (.isInterrupted (Thread/currentThread))))
+      (let [file (.resolve ^Path root "local.edn")]
+        (when (private? root file)
+          (some->> (read-map file) (installation root)))))
+    (catch Exception _ nil)))
+
+(comment (read! nil))
