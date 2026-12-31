@@ -38,7 +38,8 @@
                           (let [copy (aclone ^bytes body)]
                             (when-not (anomaly/anomaly? (lifecycle/decode-mutation (request/write-path command) [id] limit copy))
                               (assoc command 2 copy))))
-        (:capabilities :catalog :status) (when (request/read-path command) command)
+        :list (when (= 1 (count command)) command)
+        (:capabilities :catalog :status :inspect) (when (request/read-path command) command)
         :events (when-let [args (case (count command)
                                   2 command
                                   4 (when (and (nat-int? position) (<= position 9007199254740991)) (pop command))

@@ -27,10 +27,11 @@
 
 (defn- ^{:stratum 0} registered? [routes profiles]
   (and (response/plain? routes)
-       (every? #{:catalog :create :status :events} (keys routes))
+       (every? #{:catalog :plan :list :inspect :create :status :events} (keys routes))
        (every? fn? (vals routes))
        (vector? profiles) (<= (count profiles) 2)
        (every? #{:isolation/shared-kernel :isolation/dedicated-kernel} profiles)
+       (or (not (contains? routes :plan)) (seq profiles))
        (or (not (contains? routes :create))
            (and (seq profiles) (contains? routes :status) (contains? routes :events)))))
 
@@ -50,9 +51,13 @@
                        [(:id target) (:name target) (:tenant/display-name tenant) (:principal/display-name principal)]))
       (discovery/negotiate pins :capabilities nil 8192 (.getBytes ^String (json/generate-string doc) "UTF-8")))))
 
-(defn- ^{:stratum 0} operation [{:keys [read mutation]}]
+(defn ^{:stratum 0} operation [{:keys [read mutation]}]
   (cond
     (or (= read {:path "/v1/definitions"}) (= read {:path "/v1/definitions" :version "1.0"})) :catalog
+    (or (= read {:path "/v1/environments"}) (= read {:path "/v1/environments" :version "1.0"})) :list
+    (and (= 2 (count read)) (= "1.0" (:version read)) (string? (:path read))
+         (re-matches #"/v1/environments/[a-zA-Z0-9_-]{1,256}" (:path read))) :inspect
+    (= "/v1/plans" (:path mutation)) :plan
     (= "/v1/environments" (:path mutation)) :create
     (and (string? (:path read)) (= "1.0" (:version read)))
     (when-let [[_ suffix] (re-matches #"/v1/operations/[a-f0-9-]{36}(/events)?" (:path read))]

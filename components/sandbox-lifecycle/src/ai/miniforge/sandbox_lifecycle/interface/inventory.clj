@@ -16,62 +16,31 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.sandbox-lifecycle.interface.inventory
-  "API surface class 1. Public read-only local inventory fields."
+  "API surface class 1 for internal inventory projections.
+   API surface class 2 for decoding first-party JSON inventory responses."
   (:require
-   [ai.miniforge.sandbox-lifecycle.timestamp :as time]
-   [clojure.string :as str]
-   [malli.core :as m]))
+   [ai.miniforge.sandbox-lifecycle.inventory :as inventory]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:private true :stratum 0} label
-  [:and [:string {:max 256}] [:fn #(not (str/blank? %))] [:re #"\A[^\p{C}\p{Zl}\p{Zp}]+\z"]])
+(defn- ^{:stratum 0} plain? [row]
+  (and (map? row) (not (record? row)) (not (sorted? row))))
 
-(defn- ^{:stratum 0} plain? [value]
-  (and (map? value) (not (sorted? value)) (not (record? value))))
+(defn ^{:stratum 0} decode
+  "API surface class 2. Check one complete local inventory response
+   against the original list or inspection command. Nil refuses."
+  [command limit data]
+  (when (and (vector? command) (pos-int? limit) (bytes? data) (<= (alength ^bytes data) limit))
+    (inventory/decode command data)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(def ^{:private true :stratum 1} summary?
-  (let [instant [:and [:string {:max 30}] [:fn time/utc]]]
-    (m/validator
-     [:map {:closed true}
-      ["environmentId" label] ["name" label] ["definition" label]
-      ["project" [:map {:closed true} ["id" label] ["name" label]]]
-      ["owner" [:map {:closed true} ["name" label]]]
-      ["state" label] ["access" label] ["cleanup" label] ["expiresAt" instant]
-      ["observedAt" {:optional true} instant]])))
+(defn ^{:stratum 1} summary [row]
+  (when (and (plain? row) (plain? (:object row)))
+    (inventory/summary row)))
 
-(def ^{:private true :stratum 1} detail?
-  (let [data [:or [:map {:closed true} ["kind" [:enum "empty" "static"]]]
-              [:map {:closed true} ["kind" [:= "synthetic"]] ["profile" label]
-               ["seed" [:int {:min -9007199254740991 :max 9007199254740991}]]]]
-        kernel [:enum "shared-kernel" "dedicated-kernel"]
-        service [:map {:closed true} ["name" label] ["status" label]]]
-    (m/validator
-     [:map {:closed true}
-      ["revision" [:int {:min 0 :max 9007199254740991}]]
-      ["isolation" [:map {:closed true} ["requested" kernel] ["observed" {:optional true} kernel]]]
-      ["services" [:vector {:max 32} service]] ["verification" label] ["data" data]
-      ["cost" [:map {:closed true} ["status" [:= "unknown"]]]]
-      ["operations" [:vector {:max 0} :any]] ["previews" [:vector {:max 0} :any]]
-      ["actions" [:vector {:max 0} :any]]])))
-
-;------------------------------------------------------------------------------ Layer 2
-
-(defn ^{:stratum 2} summary [{:keys [object summary]}]
-  (when (and (plain? summary) (plain? (get summary "project")) (plain? (get summary "owner"))
-             (summary? summary) (= (str (:id object)) (get summary "environmentId"))
-             (= (str (:project object)) (get-in summary ["project" "id"])))
-    summary))
-
-(defn ^{:stratum 2} detail [{:keys [revision detail]}]
-  (when (and (plain? detail) (every? plain? (map detail ["isolation" "data" "cost"]))
-             (vector? (get detail "services")) (<= (count (get detail "services")) 32)
-             (every? plain? (get detail "services"))
-             (detail? detail) (= revision (get detail "revision")))
-    (let [services (get detail "services")]
-      (when (= (count services) (count (into #{} (map #(get % "name")) services)))
-        detail))))
+(defn ^{:stratum 1} detail [row]
+  (when (plain? row)
+    (inventory/detail row)))
 
 (comment (summary {}))
