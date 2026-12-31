@@ -97,11 +97,15 @@
 (defn ^{:stratum 2} request! [actor {:keys [target] :as intent} {:keys [db custody] :as ports} requests]
   (let [prior (existing (select-keys intent [:caller :key]) requests)
         original (or (:target prior) target)
-        permission (visible ports actor original prior)
-        row (when (and (= :allow permission) (nil? prior)) (recording/load! db custody (subject ports target)))]
+        nested (some #(when (= original (:operation %)) %) requests)
+        permission (visible ports actor original (or prior nested))
+        row (when (and (= :allow permission) (nil? prior) (nil? nested))
+              (recording/load! db custody (subject ports target)))]
     (cond
       (not= :allow permission) permission
       prior (if (= intent (select-keys prior (keys intent))) (:operation prior) :conflict)
+      ;; The register can outlive the reply or precede event publication.
+      nested :conflict
       (= store/absent row) :not-found
       (or (anomaly/anomaly? row) (not (log/held? ports))) :unavailable
       :else (accept! ports actor intent requests row))))

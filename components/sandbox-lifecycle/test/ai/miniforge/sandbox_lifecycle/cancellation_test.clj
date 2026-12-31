@@ -88,6 +88,10 @@
        (let [id (invoke! actor)]
          (is (uuid? id))
          (is (not= target id))
+         (let [nested (assoc request :path (str "/v1/operations/" id "/cancel") :key "nested")
+               hidden (assoc actor :read! (constantly :deny))]
+           (is (= :not-found (cancel/request! ports hidden nested)))
+           (is (= :conflict (cancel/request! ports actor nested))))
          (is (= :requested (cancel/state! ports target)))
          (is (= id (retry! request)))
          (is (= id (invoke! (assoc actor :control! (constantly :deny)))))
