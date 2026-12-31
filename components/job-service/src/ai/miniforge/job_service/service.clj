@@ -27,6 +27,7 @@
    [ai.miniforge.job-service.ceiling :as ceiling]
    [ai.miniforge.job-service.execution :as execution]
    [ai.miniforge.job-service.injected :as injected]
+   [ai.miniforge.job-service.signed-job :as signed]
    [ai.miniforge.job-service.inputs :as inputs]
    [ai.miniforge.job-service.paging :as paging]
    [ai.miniforge.job-service.pending-approvals :as approvals]
@@ -185,8 +186,10 @@
                                (existing-resource-request svc acting idempotency-key request)
                                (anomaly/let-ok [_ (write/require-ready svc)
                                                 pending (submission svc acting decision idempotency-key request)]
-                                 (write/commit! svc #(injected/called :store job-store/create-run! (:store svc) pending)))))]
-    (when (:job-store/created? admitted)
+                                 (write/commit! svc #(signed/reserve! svc acting pending)))))
+                   _ (when-not (true? (:job-store/created? admitted))
+                       (signed/refusal-for svc :replay acting (:job-store/run admitted) request))]
+    (when (true? (:job-store/created? admitted))
       (execution/enqueue! svc (:job-store/run admitted) request))
     (receipt svc acting admitted)))
 
