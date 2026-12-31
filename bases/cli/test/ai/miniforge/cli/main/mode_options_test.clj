@@ -118,4 +118,17 @@
         (is (= :execution-mode (:option (parsed ["run" "-resume" "id" "-m" "governed" "-m" "local"])))))
       (is (= :org.babashka/cli (:type (parsed ["run" "-resume" "id"])))))))
 
+(deftest ^{:stratum 1} negative-looking-targets-do-not-select-hyphen-style
+  (doseq [cmd [["run"] ["resume"] ["workflow" "execute"]]
+          target ["-1.edn" "-203" "-9mode"]]
+    (let [args (into cmd [target ":m" ":governed"])
+          conflict (into args [":m" ":local" "-m" "local"])]
+      (is (= :governed (:execution-mode (parsed args))) (str args))
+      (is (= :execution-mode (:option (parsed conflict))) (str conflict)))))
+
+(deftest ^{:stratum 1} an-option-following-a-single-hyphen-name-can-make-it-a-cluster
+  (doseq [opt ["-max-time" "-from-phase" "-resume"]]
+    (let [args ["workflow" "execute" opt "-m" "local" "build.edn"]]
+      (is (= :execution-mode (:option (parsed args))) (str args)))))
+
 (comment ::mode-assertions)
