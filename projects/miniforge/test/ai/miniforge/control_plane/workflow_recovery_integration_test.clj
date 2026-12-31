@@ -125,6 +125,32 @@
       (is (= stopped (grant/read-identified-run-authority root (:workflow/id prior)
                                                           (:workflow/identity-digest prior)))))))
 
+(deftest ^{:stratum 1} ^:integration full-stop-of-the-successor-does-not-fence-the-checkpoint-producer
+  (native/call-with-root
+   (fn [root]
+     (support/with-directory
+       (fn [source-dir]
+         (support/with-directory
+           (fn [destination-dir]
+             (let [{:keys [prior actor] :as sample} (fixture/scenario! root source-dir :governed :paused)
+                   previous (select-keys prior [:workflow/attempt-id :authority/fence-generation])
+                   moved (grant/advance-run-attempt! root (:workflow/id prior)
+                                                     (:workflow/identity-digest prior) previous)
+                   attempt (:authority/attempt moved)
+                   stopped (stop! root prior)
+                   {:keys [subject selection] :as approved} (successor! sample)
+                   {:keys [host sent started permission safe]} (destination-host sample approved destination-dir rebuild)]
+               (is (= prior (:producer selection)))
+               (is (= 2 (:authority/fence-generation attempt)))
+               (is (not= (:workflow/attempt-id previous) (:workflow/attempt-id attempt)))
+               (is (= :full-stop (:authority/state stopped)))
+               (is (= attempt (:authority/fenced-attempt stopped)))
+               (is (true? @safe))
+               (is (anomaly/any-anomaly? ((launch/launcher host) subject actor)))
+               (is (true? @permission))
+               (is (nil? @started))
+               (is (empty? @sent))))))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2 :integration true} only-a-fully-stopped-source-can-start-an-approved-successor
