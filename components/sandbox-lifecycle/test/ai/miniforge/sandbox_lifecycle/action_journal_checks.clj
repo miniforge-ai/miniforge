@@ -20,6 +20,7 @@
    [ai.miniforge.ledger-store.interface :as ledger]
    [ai.miniforge.ledger-store.interface.protocol :as store]
    [ai.miniforge.runtime-signing.interface :as signing]
+   [ai.miniforge.sandbox-lifecycle.action-result-checks :as results]
    [ai.miniforge.sandbox-lifecycle.interface.action-record :as request]
    [ai.miniforge.sandbox-lifecycle.interface.operation :as operation]
    [clojure.test :refer [is]])
@@ -106,13 +107,15 @@
       (is (= op (run! ports)))
       (is (nil? (claim! ports)))
       (is (nil? (request/pending! ports journal row op)))
-      (is (= [event decision] (:events (page!)))))
-    (is (= {:ledger/revision 3} (operation/expire! journal stream later controls)))
+      (is (= [event decision] (:events (page!))))
+      (results/complete! ports journal row claimed page!)
+      (is (= op (run! ports))))
+    (is (= {:ledger/revision 6} (operation/expire! journal stream later controls)))
     (is (nil? (request/claim! config journal row op)))
     (is (nil? (request/claimed! config journal row op)))
-    (is (= {:expired 3} (page!)))
+    (is (= {:expired 6} (page!)))
     (is (= op (run! (assoc-in config [:actor :clock] (constantly later)))))
-    (is (= {:expired 3} (page!)))))
+    (is (= {:expired 6} (page!)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
