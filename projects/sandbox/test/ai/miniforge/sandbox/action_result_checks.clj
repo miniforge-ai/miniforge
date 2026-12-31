@@ -31,7 +31,10 @@
                    (let [{:keys [body] :as response} (send! request)]
                      (if (= (str "/v1/operations/" op "/events") (:target request))
                        (let [page (json/parse-string (String. ^bytes body "UTF-8"))
-                             wire (json/generate-string (assoc-in page path value))]
+                             altered (if (= :source path)
+                                       (update page "events" (fn [rows] (mapv #(assoc % "sourceEnvironmentId" value) rows)))
+                                       (assoc-in page path value))
+                             wire (json/generate-string altered)]
                          (reset! changed true)
                          (assoc response :body (.getBytes ^String wire "UTF-8")))
                        response)))
@@ -55,13 +58,27 @@
         observation {:operation op :attempt (:correlation item) :source (str (get-in row [:object :id]))
                      :lease lease :target (str (:lease/task-id lease)) :project (when copy? "copy")
                      :digest (:digest item) :evidence (random-uuid) :verifier (random-uuid) :status :passed}
-        ports (assoc config :observe-result! (constantly observation))]
+        ports (assoc config :observe-result! (constantly observation))
+        receipt (assoc (select-keys observation [:operation :attempt :source :target :digest :evidence :verifier :status])
+                       :action (:action item) :request (:task-id item) :pins (:pins settings))
+        trusted (assoc settings :action-receipt! (fn [pins id] (when (and (= (:pins settings) pins) (= op id)) receipt)))]
     (is (= op (:operation-id item)))
     (is (= [3 4 5] (mapv #(action/complete! ports journal row op %) [:begin :observe :finish])))
-    (let [result (call! [:status op])]
+    (is (= :uncertain (:outcome (call! [:status op]))))
+    (doseq [wrong [(assoc receipt :operation (random-uuid)) (assoc-in receipt [:pins :target] "other")
+                   (assoc receipt :source (str (random-uuid))) (assoc receipt :status :failed)
+                   (assoc receipt :attempt (random-uuid)) (assoc receipt :evidence (random-uuid))]]
+      (let [changed (assoc settings :action-receipt! (constantly wrong))]
+        (is (= :uncertain (:outcome (client/invoke! changed [:status op]))))))
+    (let [result (client/invoke! trusted [:status op])]
       (is (= :verified (:outcome result)))
       (is (= (:target observation) (get-in result [:value "environmentId"]))))
-    (doseq [[path value] [[["events" 3 "payload" "status"] "failed"]
+    (when copy? (substitute! trusted op :source (str (random-uuid))))
+    (doseq [[path value] [[["events" 0 "payload" "intentDigest"] (apply str (repeat 64 "a"))]
+                          [["events" 0 "payload" "requestRef"] (str (random-uuid))]
+                          [["events" 3 "payload" "verifierRef"] (str (random-uuid))]
+                          [["events" 3 "payload" "evidenceRef"] (str (random-uuid))]
+                          [["events" 3 "payload" "status"] "failed"]
                           [["events" 3 "payload" "checkId"] "foreign"]
                           [["events" 4 "payload" "attemptRef"] (str (random-uuid))]
                           [["events" 1 "payload" "decision"] "deny"]
@@ -69,4 +86,4 @@
                           [["events" 3 "environmentId"] (str (random-uuid))]
                           [["events" 0 "sourceEnvironmentId"] (str (random-uuid))]
                           [["nextCursor"] "other"]]]
-      (substitute! settings op path value))))
+      (substitute! trusted op path value))))

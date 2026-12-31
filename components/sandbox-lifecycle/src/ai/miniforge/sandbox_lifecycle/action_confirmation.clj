@@ -29,6 +29,23 @@
 (defn- ^{:stratum 0} allowed? [attempt payload]
   (= {"decision" "allow" "reasonCode" "authorized" "decisionRef" attempt} payload))
 
+(defn- ^{:stratum 0} matches? [receipt action target events]
+  (let [source (get-in events [0 "sourceEnvironmentId"])
+        request (get-in events [0 "payload"])
+        decision (get-in events [1 "payload"])
+        proof (get-in events [3 "payload"])]
+    (and (map? receipt) (not (record? receipt)) (not (sorted? receipt))
+         (every? uuid? ((juxt :operation :attempt :request :evidence :verifier) receipt))
+         (= (:operation receipt) (parse-uuid (get-in events [0 "operationId"])))
+         (= (:action receipt) (case action "clone" :sandbox/clone "reset" :sandbox/reset))
+         (= :passed (:status receipt))
+         (= (:source receipt) (or source target)) (= (:target receipt) target)
+         (= (str (:request receipt)) (get request "requestRef"))
+         (= (:digest receipt) (get request "intentDigest"))
+         (= (str (:attempt receipt)) (get decision "decisionRef"))
+         (= (str (:verifier receipt)) (get proof "verifierRef"))
+         (= (str (:evidence receipt)) (get proof "evidenceRef")))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} binding? [action target events]
@@ -56,7 +73,7 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} confirmed? [snapshot {:strs [events nextCursor]}]
+(defn ^{:stratum 2} confirmed? [snapshot {:strs [events nextCursor]} receipt]
   (let [{:strs [action state environmentId requestedAt changedAt cursor position operationRevision]} snapshot
         times (mapv #(get % "recordedAt") events)]
     (and (= action-length position (count events)) (= 3 operationRevision)
@@ -65,6 +82,7 @@
          (= requestedAt (get-in events [0 "occurredAt"])) (= changedAt (peek times))
          (= (subvec times 1) (mapv #(get % "occurredAt") (rest events)))
          (settlement/ordered? (into [requestedAt] times))
-         (binding? action environmentId events) (sequence? action events))))
+         (binding? action environmentId events) (sequence? action events)
+         (matches? receipt action environmentId events))))
 
-(comment (confirmed? {} {}))
+(comment (confirmed? {} {} {}))

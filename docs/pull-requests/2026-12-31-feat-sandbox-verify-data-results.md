@@ -23,18 +23,26 @@ Use the negotiated event limit and the expected history length for each
 action. Confirm the state changes in order. Require the same attempt
 and a successful observation for the installed orders check. For a
 clone, distinguish the source from the assigned environment. For a
-reset, require the original target throughout.
+reset, require the original target throughout. Compare the source,
+target, request, digest, attempt, evidence and verifier against a
+separately authenticated receipt for this operation and service.
 
 ## Testing Plan
 
 Resume both operations through the enrolled client. Replace the result,
 check identifier, action, source, target, decision, attempt and final
-cursor in turn. Check that every substitution prevents verification.
+cursor in turn. Substitute the same incorrect source on every clone
+event. Replace the evidence and verifier with well-formed UUIDs. Check that every substitution prevents verification.
 Repeat the verified create cases and the read-only inventory checks.
 
 ## Deployment Plan
 
 Use the existing read routes and keep live access checks independent.
+Supply the protected receipt lookup through `:action-receipt!`, keyed
+by the service pins and operation UUID. It must combine the trusted
+admission and the independently authenticated final observation.
+Never derive this record from the replay being checked. Without it
+the client reports uncertainty.
 An incomplete history requires resynchronization or reconciliation.
 Never resubmit a mutation while verifying a result. To roll back,
 restore the previous client and retain all operation records.

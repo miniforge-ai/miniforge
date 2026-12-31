@@ -58,14 +58,17 @@
 
 (defn ^{:stratum 1} confirmed-action?
   "Check the complete local reset or clone observation sequence. Require
-   authenticated responses for this operation. Confer no access."
-  [tenant operation limit snapshot-data page-data]
+   authenticated responses and a separately trusted receipt for this
+   tenant and operation. Never construct the receipt from replay data.
+   Supply the request and proof UUIDs, original attempt, intent digest,
+   action, source, target and final verdict. Confer no access."
+  [tenant operation limit snapshot-data page-data receipt]
   (let [snapshot (polling/decode limit snapshot-data)]
     (boolean
-     (and (uuid? tenant) (uuid? operation) snapshot (polling/snapshot? operation snapshot)
+     (and (uuid? tenant) (= (str tenant) (get-in receipt [:pins :tenant])) (uuid? operation) snapshot (polling/snapshot? operation snapshot)
           (let [scope {"tenantId" (str tenant) "operationId" (str operation) "version" "1.0"}]
             (when-let [history (confirmation/history scope limit page-data action-length)]
-              (action/confirmed? snapshot history)))))))
+              (action/confirmed? snapshot history receipt)))))))
 
 (defn ^{:stratum 1} record!
   "Hold the service fence and supply the original create facts and confirmed

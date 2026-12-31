@@ -72,10 +72,15 @@
 (defn ^{:stratum 2} verify! [{:keys [limit pins] :as settings} fetch! id view snapshot]
   (let [create? (= "create" (get view "action"))
         length (if create? verification/create-length verification/action-length)
-        confirm? (if create? verification/confirmed? verification/confirmed-action?)
-        history (collect! settings fetch! id length)]
+        history (collect! settings fetch! id length)
+        tenant (parse-uuid (:tenant pins))
+        lookup (:action-receipt! settings)
+        receipt (when (and (not create?) (vector? history) (fn? lookup)) (lookup pins id))]
     (cond
       (map? history) history
-      (confirm? (parse-uuid (:tenant pins)) id limit snapshot history)
+      (if create?
+        (verification/confirmed? tenant id limit snapshot history)
+        (and (= pins (:pins receipt))
+             (verification/confirmed-action? tenant id limit snapshot history receipt)))
       {:outcome :verified :value view}
       :else {:outcome :uncertain :operation-id id})))
