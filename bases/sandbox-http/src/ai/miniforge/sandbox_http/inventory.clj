@@ -45,8 +45,8 @@
                        (= :sandbox/environment (:kind %))) objects)
          (= (count rows) (count (into #{} (map :id) objects))))))
 
-(defn- ^{:stratum 0} ready? [{:keys [policy-project] :as ports} {:keys [snapshot principal checker targets]} tenant]
-  (let [project (if (contains? ports :policy-project) policy-project (:project targets))]
+(defn- ^{:stratum 0} ready? [ports {:keys [snapshot principal checker targets]} tenant]
+  (let [project (get ports :policy-project (when (response/plain? targets) (:project targets)))]
     (and (response/plain? project) (= :sandbox/project (:kind project))
          (= tenant (:tenant project)) (uuid? (:id project)) (= (:id project) (:project project))
          (try+
@@ -71,12 +71,7 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} perform!
-  "Use one trusted tenant inventory and current actor under the authority
-   lock through delivery. Supply display fields already cleared for readers.
-   Retain :policy-project after plan withdrawal.
-   Pass :request-session only for an independently authenticated request
-   session. Omit it on principal-only routes to suppress lease disclosure."
+(defn- ^{:stratum 1} dispatch!
   [{:keys [policy-revision rows request-session] :as ports} command]
   (let [actor (when (response/plain? (:actor ports)) (:actor ports))
         tenant (:tenant command) id (target (:read command)) snapshot (:snapshot actor)
@@ -100,5 +95,19 @@
           {:status 200 :projection {"environments" items}}
           {:status 503}))
       :else (inspect! current id rows))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} perform!
+  "Use one trusted tenant inventory and current actor under the authority
+   lock through delivery. Supply display fields already cleared for readers.
+   Retain :policy-project after plan withdrawal.
+   Pass :request-session only for an independently authenticated request
+   session. Omit it on principal-only routes to suppress lease disclosure."
+  [ports command]
+  (cond
+    (not (response/plain? ports)) {:status 503}
+    (not (and (response/plain? command) (response/plain? (:read command)))) {:status 400}
+    :else (dispatch! ports command)))
 
 (comment (perform! {} {}))

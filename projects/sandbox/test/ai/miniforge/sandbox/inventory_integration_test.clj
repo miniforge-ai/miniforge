@@ -100,6 +100,14 @@
         (is (= {:status 503} (inspect offline)))
         (is (= {:status 503} (run! offline (random-uuid))))
         (is (= {:status 503} (page (assoc offline :rows []))))))
+    (let [malformed (sorted-map "wrong" true)]
+      (is (= {:status 503} (page malformed)))
+      (is (= {:status 400} (inventory/perform! ports malformed)))
+      (is (= {:status 400} (inventory/perform! ports (assoc (command nil) :read malformed))))
+      (doseq [path [[:actor :targets] [:actor :snapshot] [:actor :targets :project]
+                    [:rows 1] [:rows 1 :object] [:rows 1 :summary] [:rows 1 :summary "project"]]]
+        (is (= {:status 503} (inspect (assoc-in ports path malformed))))
+        (is (= {:status 503} (page (assoc-in ports path malformed))))))
     (doseq [bad [(assoc ports :actor (sorted-map "wrong" true))
                  (assoc-in ports [:actor :principal] (sorted-map "wrong" true))
                  (update ports :actor #(into (sorted-map) %))
