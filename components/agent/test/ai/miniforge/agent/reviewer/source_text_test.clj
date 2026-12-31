@@ -35,6 +35,29 @@
   (testing "a quote of nothing but an elision holds nothing"
     (is (not (text/quoted-in? "(f a)" "...")))))
 
+(deftest ^{:stratum 0} spans-test
+  (testing "a quote's parts match in order, across any whitespace, closing parens left out"
+    (is (= [[0 10]] (text/spans "(f a\n  b c)" "(f a b c)")))
+    (is (= [[0 8]] (text/spans "(f a b c)" "(f a … c")))
+    (is (empty? (text/spans "(f c b a)" "(f a ... c"))))
+  (testing "each match of the quote is a stretch"
+    (is (= [[0 4] [6 10]] (text/spans "(g x) (g x)" "(g x"))))
+  (testing "a quote of nothing but an elision matches nothing"
+    (is (empty? (text/spans "(f a)" "...")))))
+
+(deftest ^{:stratum 0} places-test
+  (testing "a reader's 1-based place becomes indexes into the text"
+    (is (= [0 3 6] (text/line-starts "ab\ncd\n")))
+    (is (= [3 5] (text/offsets [0 3] {:row 2 :col 1 :end-row 2 :end-col 3}))))
+  (testing "a place is within a span only when it lies wholly inside it"
+    (is (text/within? [[0 4]] [1 3]))
+    (is (not (text/within? [[0 4]] [3 5])))))
+
+(deftest ^{:stratum 0} word-in-test
+  (is (text/word-in? "x = run(y)" "run"))
+  (is (not (text/word-in? "prerun(y)" "run")))
+  (is (not (text/word-in? "run_all(y)" "run"))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} uses-test

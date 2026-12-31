@@ -19,7 +19,7 @@
   "Reads Clojure source as text: the names its definition forms bind,
    whether it uses a name, and whether it holds a quoted line."
   (:require [clojure.string :as str])
-  (:import (java.util.regex Pattern)))
+  (:import (java.util.regex Matcher Pattern)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -51,9 +51,33 @@
     (if (str/starts-with? token ":") token (last (str/split token #"/")))))
 
 (defn- ^{:stratum 0} line-parts [line]
-  (->> (str/split line #"\s*(?:\.\.\.|…)\s*")
+  (->> (str/split (str line) #"\s*(?:\.\.\.|…)\s*")
        (map #(str/replace % #"[\s)]+$" ""))
        (remove str/blank?)))
+
+(defn- ^{:stratum 0} part-pattern [part]
+  (str/join "\\s+" (map #(Pattern/quote %) (str/split (str/trim part) #"\s+"))))
+
+(defn ^{:stratum 0} line-starts
+  "The index in TEXT where each of its lines starts, first line first."
+  [text]
+  (into [0] (keep-indexed #(when (= \newline %2) (inc %1))) (str text)))
+
+(defn ^{:stratum 0} offsets
+  "`[start end]` indexes into a text, given its `line-starts`, of a place a
+   reader reports as 1-based `{:row :col :end-row :end-col}`, END exclusive."
+  [starts {:keys [row col end-row end-col]}]
+  [(+ (nth starts (dec row)) (dec col)) (+ (nth starts (dec end-row)) (dec end-col))])
+
+(defn ^{:stratum 0} within?
+  "True when `[start end]` lies inside one of SPANS."
+  [spans [start end]]
+  (boolean (some (fn [[from to]] (<= from start end to)) spans)))
+
+(defn ^{:stratum 0} word-in?
+  "True when TEXT holds WORD whole, not inside a longer identifier."
+  [text word]
+  (boolean (re-find (re-pattern (str "(?<!\\w)" (Pattern/quote word) "(?!\\w)")) (str text))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -68,6 +92,17 @@
   (let [edge    (str "(?:(?<![" symbol-chars ":])|(?![" symbol-chars ":]))")
         matcher (re-matcher (re-pattern (str edge (Pattern/quote part) edge)) text)]
     (when (.find matcher (int from)) (.end matcher))))
+
+(defn ^{:stratum 1} spans
+  "Each `[start end]` stretch of TEXT, END exclusive, that LINE matches:
+   LINE's parts in order, any run of whitespace matching any other, a
+   stretch LINE marks with `...` or `…` matching anything, and closing
+   parens LINE leaves out free to follow. None when LINE keeps no part."
+  [text line]
+  (let [parts   (line-parts line)
+        matcher ^Matcher (re-matcher (re-pattern (str/join "[\\s\\S]*?" (map part-pattern parts))) (str text))]
+    (loop [found []]
+      (if (and (seq parts) (.find matcher)) (recur (conj found [(.start matcher) (.end matcher)])) found))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
