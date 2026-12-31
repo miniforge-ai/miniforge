@@ -9,7 +9,7 @@
 ## Overview
 
 Accept the execution mode assertion on both resume commands. Refuse inconsistent or unknown values
-before running the command.
+before running the command, including through the `mf workflow execute` alias.
 
 ## Motivation
 
@@ -24,7 +24,7 @@ parser keeps the original file or workflow ID. Reject a mismatch through the exi
 
 ## Testing Plan
 
-Exercise both spellings and fresh runs with aliases, repeated values, contradictory values and a
+Exercise every path into the run and resume handlers with aliases, repeated values, contradictory values and a
 positional argument after the flag. Run the packaged CLI against isolated checkpoints in quiet mode.
 
 ## Deployment Plan

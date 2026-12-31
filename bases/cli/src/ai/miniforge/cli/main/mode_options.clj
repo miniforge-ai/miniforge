@@ -2,7 +2,7 @@
 ;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.cli.main.mode-options
-  "Check all mode assertions before dispatching run or resume."
+  "Check all mode assertions before dispatching run, workflow execute or resume."
   (:require [ai.miniforge.cli.messages :as messages]
             [babashka.cli :as cli]))
 
@@ -32,7 +32,7 @@
           keyword-opts? (= ":" style)
           flag (when arg (assertion arg keyword-opts?))]
       (cond
-        (or (nil? arg) (= "--" arg)) [(into out pending) mode]
+        (or (nil? arg) (and (not keyword-opts?) (= "--" arg))) [(into out pending) mode]
         (and (not started?) (= command arg)) (recur (next pending) (conj out arg) mode true nil)
         (contains? #{"--no-execution-mode" "-no-execution-mode" ":no-execution-mode"} arg) nil
         (nil? flag) (recur (next pending) (conj out arg) mode started? style)
@@ -56,8 +56,8 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} guard [args {:keys [cmds] :as entry}]
-  (if (contains? #{["run"] ["resume"]} cmds)
-    (assoc entry :fn #(dispatch! entry % (canonical args (first cmds))))
+  (if (contains? #{["run"] ["resume"] ["workflow" "execute"]} cmds)
+    (assoc entry :fn #(dispatch! entry % (canonical args (last cmds))))
     entry))
 
 (comment ::execution-mode)

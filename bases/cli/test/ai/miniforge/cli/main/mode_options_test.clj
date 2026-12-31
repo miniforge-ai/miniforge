@@ -31,7 +31,8 @@
   (is (= {:execution-mode :governed :spec "build.edn"} (parsed ["run" "-m" "governed" "build.edn"]))))
 
 (deftest ^{:stratum 1} a-later-flag-cannot-replace-an-assertion
-  (doseq [command [["resume" "id"] ["run" "--resume" "id"] ["run" "build.edn"]]
+  (doseq [command [["resume" "id"] ["run" "--resume" "id"] ["run" "build.edn"]
+                   ["workflow" "execute" "build.edn"] ["workflow" "execute" "build.edn" "--resume" "id"]]
           flags [["--execution-mode" "governed" "-m" "local"]
                  ["-m" "local" "--execution-mode" "governed"]
                  ["-m" "local" "-m" "governed" "-m" "local"]
@@ -66,5 +67,16 @@
            (parsed ["resume" flag "original-id" "-m" "local" "-m" "local"])))
     (is (= {:workflow-id "original-id" :execution-mode :local}
            (parsed ["resume" "-m" "local" "-m" ":local" flag "original-id"])))))
+
+(deftest ^{:stratum 1} workflow-execute-uses-the-run-guard
+  (let [command ["workflow" "execute"]]
+    (is (= "build.edn" (:spec (parsed (into command ["-m" ":local" "-m" "local" "--quiet" "build.edn"])))))
+    (is (= :governed (:execution-mode (parsed (into command ["build.edn" "-m" ":governed"])))))
+    (is (= :execution-mode (:option (parsed ["workflow" "--execution-mode" "governed" "execute" "a" "-m" "local"]))))))
+
+(deftest ^{:stratum 1} double-hyphen-is-data-in-keyword-mode
+  (doseq [[cmd arg] [["resume" ":workflow-id"] ["run" ":spec"]]]
+    (let [args [cmd ":m" ":local" arg "--" ":m" ":governed" ":m" ":local" arg "target"]]
+      (is (= :execution-mode (:option (parsed args)))))))
 
 (comment ::mode-assertions)
