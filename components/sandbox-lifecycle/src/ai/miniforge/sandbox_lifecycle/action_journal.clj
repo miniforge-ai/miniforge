@@ -84,6 +84,16 @@
                 (= [event (allowed scope id item recorded (get decision "eventId"))] (:events state)))
            (= [event] (:events state))))))
 
+(defn ^{:stratum 1} decided? [row scope id item now]
+  (let [{:keys [events high first]} (get-in row [:ledger/entry :state])
+        recorded (get-in events [1 "recordedAt"])]
+    (and (= 1 first) (= high (:ledger/revision row) (count events)) (<= 2 high 5)
+         (instance? Instant now) (string? recorded)
+         (= (observation scope id (get-in events [0 "recordedAt"]) item) (get events 0))
+         (= (allowed scope id item recorded (get-in events [1 "eventId"])) (get events 1))
+         (not (.isBefore (Instant/parse recorded) (Instant/parse (get-in events [0 "recordedAt"]))))
+         (not (.isBefore ^Instant now (Instant/parse recorded))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} matches? [journal id {:keys [operation-id identity] :as item} now claimed?]
@@ -99,5 +109,11 @@
                    (when (prefix? row scope id item now false)
                      (reserve! db custody row scope event)))]
     (= {:ledger/revision 2} (service/change! journal scope install!))))
+
+(defn ^{:stratum 2} settling? [journal id {:keys [operation-id identity] :as item} now]
+  (let [scope {"version" "1.0" "tenantId" (str (:tenant identity)) "operationId" (str operation-id)}
+        inspect! (fn [_ _ row]
+                   (when (decided? row scope id item now) (select-keys row [:ledger/revision])))]
+    (pos-int? (:ledger/revision (service/change! journal scope inspect!)))))
 
 (comment (initial {} nil))
