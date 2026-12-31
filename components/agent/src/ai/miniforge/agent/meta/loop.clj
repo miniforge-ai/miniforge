@@ -106,6 +106,10 @@
      :cycle/degradation-mode degradation-mode
      :cycle/recommendation recommendation}))
 
+(def ^{:stratum 0} record-probe!
+  "Record a successful provider check in this context."
+  sli-subscriber/record-probe!)
+
 (defn ^{:stratum 0} attach-run-stream!
   "Append the SLI entries of each event on RUN-STREAM, a run's event
    stream, to CTX's metrics store, which the next cycles compute from.

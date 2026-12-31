@@ -2,6 +2,8 @@
 (ns ai.miniforge.agent.meta.dependency-feed-test
   "Reducer fences and the one-shot semantics of the subscriber."
   (:require [ai.miniforge.agent.meta.sli-feed :as feed]
+            [ai.miniforge.agent.meta.sli-subscriber :as subscriber]
+            [ai.miniforge.event-stream.interface :as es]
             [ai.miniforge.failure-classifier.interface :as failure]
             [clojure.test :refer [deftest is]]))
 
@@ -31,5 +33,24 @@
       (let [[_ entries] (feed/process-event (feed/initial-state)
                                             (assoc event :failure/attribution facts))]
         (is (= [:workflow-metrics :failure-events] (mapv :entry-type entries)))))))
+
+(deftest ^{:stratum 1} test-incident-and-probe-share-retention
+  (let [stream (es/create-event-stream {:sinks []})
+        store (atom {})
+        ctx {:metrics-store store :reliability-engine {:config {:windows [:1h]}}}
+        at (java.time.Instant/now)
+        event (assoc (failed) :event/timestamp at)]
+    (subscriber/subscribe-to-run! stream store ::run [:1h])
+    (es/publish! stream (assoc (failed) :event/timestamp java.time.Instant/MAX))
+    (es/publish! stream event)
+    (subscriber/record-probe! ctx :anthropic (java.util.Date/from at))
+    (let [[incident :as incidents] (:dependency/incidents @store)
+          [probe] (:dependency/recoveries @store)]
+      (is (= 1 (count incidents)))
+      (is (= (:event/id event) (:event/id incident)))
+      (is (= (java.util.Date/from at) (:dependency/observed-at incident)))
+      (is (= :anthropic (:dependency/id probe)))
+      (is (uuid? (:event/id probe)))
+      (is (= (:timestamp probe) (:dependency/recovered-at probe))))))
 
 (comment ::dependency-feed-test)

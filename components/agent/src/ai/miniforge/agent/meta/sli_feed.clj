@@ -74,6 +74,14 @@
                 (feed-entry :failure-events {:failure/class failure-class :timestamp ts})]
          incident (conj (feed-entry :dependency/incidents incident)))])))
 
+(defn ^{:stratum 1} verified-probe
+  "A host probe succeeded. Its id identifies this delivery during acknowledgement."
+  [vendor id started-at completed-at]
+  (feed-entry :dependency/recoveries
+              {:dependency/id vendor :dependency/recovered-at completed-at
+               :dependency/probe-started-at started-at
+               :event/id id :timestamp completed-at}))
+
 (defn- ^{:stratum 1} translate-gate
   "SLI-4: an entry for the first evaluation of a gate in a phase of a
    workflow id, none for a later one. The phase is EVENT's :workflow/phase,
