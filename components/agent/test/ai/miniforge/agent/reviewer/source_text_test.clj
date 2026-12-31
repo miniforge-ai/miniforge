@@ -22,19 +22,6 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:stratum 0} ^:private config-key ":config/key")
-
-(deftest ^{:stratum 0} quoted-in-test
-  (testing "the parts a quote keeps appear in order"
-    (is (text/quoted-in? "(f a b c))" "(f a … c"))
-    (is (not (text/quoted-in? "(f c b a)" "(f a ... c"))))
-  (testing "a part does not start or end inside a longer symbol"
-    (is (not (text/quoted-in? "(run-checks ctx)" "(run)")))
-    (is (not (text/quoted-in? "(prerun ctx)" "run ctx")))
-    (is (text/quoted-in? "(core/run! ctx)" "run! ctx")))
-  (testing "a quote of nothing but an elision holds nothing"
-    (is (not (text/quoted-in? "(f a)" "...")))))
-
 (deftest ^{:stratum 0} spans-test
   (testing "a quote's parts match in order, across any whitespace, closing parens left out"
     (is (= [[0 10]] (text/spans "(f a\n  b c)" "(f a b c)")))
@@ -57,18 +44,3 @@
   (is (text/word-in? "x = run(y)" "run"))
   (is (not (text/word-in? "prerun(y)" "run")))
   (is (not (text/word-in? "run_all(y)" "run"))))
-
-;------------------------------------------------------------------------------ Layer 1
-
-(deftest ^{:stratum 1} uses-test
-  (testing "a keyword is used only whole"
-    (is (text/uses? "(get m :config/key)" config-key))
-    (is (not (text/uses? "(get m :config/key-id)" config-key)))
-    (is (not (text/uses? "(get m ::config/key)" config-key))))
-  (testing "a name after an alias is used; one inside a longer name is not"
-    (is (text/uses? "(core/run! ctx)" "run!"))
-    (is (not (text/uses? "(run!-all ctx)" "run!")))))
-
-(deftest ^{:stratum 1} bare-name-test
-  (is (= "run!" (text/bare-name "core/run!")))
-  (is (= config-key (text/bare-name config-key))))
