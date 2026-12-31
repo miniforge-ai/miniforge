@@ -24,13 +24,15 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(def ^{:stratum 0} ^:private gap
+  "What may part two words of a quote in the file: whitespace, commas and
+   whole line comments, all of which Clojure reads as whitespace."
+  "(?:[\\s,]|;[^\\n]*\\n)+")
+
 (defn- ^{:stratum 0} line-parts [line]
   (->> (str/split (str line) #"\s*(?:\.\.\.|…)\s*")
        (map #(str/replace % #"[\s)]+$" ""))
        (remove str/blank?)))
-
-(defn- ^{:stratum 0} part-pattern [part]
-  (str/join "\\s+" (map #(Pattern/quote %) (str/split (str/trim part) #"\s+"))))
 
 (defn ^{:stratum 0} line-starts
   "The index in TEXT where each of its lines starts, first line first."
@@ -55,9 +57,14 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} spans
+(defn- ^{:stratum 1} part-pattern [part]
+  (str/join gap (map #(Pattern/quote %) (str/split (str/trim part) #"\s+"))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} spans
   "Each `[start end]` stretch of TEXT, END exclusive, that LINE matches:
-   LINE's parts in order, any run of whitespace matching any other, a
+   LINE's parts in order, any `gap` between its words matching any other, a
    stretch LINE marks with `...` or `…` matching anything, and closing
    parens LINE leaves out free to follow. None when LINE keeps no part."
   [text line]

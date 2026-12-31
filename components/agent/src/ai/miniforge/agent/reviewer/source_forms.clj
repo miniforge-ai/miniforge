@@ -22,6 +22,7 @@
   (:require [ai.miniforge.agent.reviewer.source-bindings :as bindings]
             [ai.miniforge.agent.reviewer.source-scope :as scope]
             [clojure.string :as str]
+            [clojure.walk :as walk]
             [edamame.core :as edamame]
             [slingshot.slingshot :refer [try+]]))
 
@@ -34,12 +35,13 @@
 
 (def ^{:stratum 0} ^:private skipped-heads
   "Heads of forms that name code without running it: a namespace's
-   requires, a forward declaration, a rich comment block."
-  #{"comment" "declare" "ns"})
+   requires, a forward declaration, a rich comment block, a generated
+   class's methods."
+  #{"comment" "declare" "gen-class" "gen-interface" "ns"})
 
 (def ^{:stratum 0} ^:private let-heads
   "Heads of forms that bind locals in a binding vector."
-  #{"let" "let*" "loop" "loop*" "when-let" "if-let" "when-some" "if-some" "when-first" "for" "doseq" "dotimes" "with-open"})
+  #{"let" "let*" "loop" "loop*" "when-let" "if-let" "when-some" "if-some" "when-first" "for" "doseq" "dotimes" "with-open" "with-local-vars"})
 
 (def ^{:stratum 0} ^:private fn-heads
   "Heads of forms that bind locals in parameter vectors."
@@ -52,13 +54,19 @@
 (def ^{:stratum 0} ^:private type-heads
   "Heads of forms whose method bodies bind their parameters but not their
    method's name."
-  #{"reify" "defrecord" "deftype" "defprotocol" "extend-type" "extend-protocol" "proxy"})
+  #{"reify" "defrecord" "deftype" "defprotocol" "definterface" "extend-type" "extend-protocol" "proxy"})
 
 (defn- ^{:stratum 0} located [{:keys [obj loc]}]
   (cond
     (symbol? obj)  (with-meta obj loc)
     (keyword? obj) (with-meta (symbol (str obj)) loc)
     :else          obj))
+
+(defn- ^{:stratum 0} unresolved [alias]
+  (symbol (str "::" alias)))
+
+(defn- ^{:stratum 0} keyword-of [form]
+  (if (and (symbol? form) (str/starts-with? (str form) ":")) (keyword (subs (str form) 1)) form))
 
 (defn- ^{:stratum 0} literal-quote [form]
   (list (with-meta 'quote {:quoted true}) form))
@@ -107,14 +115,14 @@
 
 (def ^{:stratum 1} ^:private read-opts
   "edamame options that read any Clojure source: every syntax, reader
-   conditionals kept, aliases and tagged literals left unresolved, and each
+   conditionals kept, tagged literals and `::` aliases unresolved, and each
    symbol given its place as `{:row :col :end-row :end-col}` metadata. A
    keyword reads as the symbol of its text, `:a/b` as `:a/b`, so it has a
    place too. A quote's head carries metadata, which the `quote` a
    syntax-quote expands to lacks."
   {:all          true
    :read-cond    :preserve
-   :auto-resolve #(symbol (str "::" %))
+   :auto-resolve unresolved
    :readers      (fn [tag] #(tagged-literal tag %))
    :quote        literal-quote
    :postprocess  located})
@@ -131,6 +139,16 @@
   "The names of the `deftest` forms among FORMS, a file's top-level forms."
   [forms]
   (set (for [[head bound] (keep definition forms) :when (= "deftest" (name head))] (name bound))))
+
+(defn- ^{:stratum 1} aliases
+  "How FORMS' `ns` form resolves `::` keywords: `:current` to its namespace
+   and each alias to the namespace it names. An `ns` form the parser refuses,
+   as one holding a reader conditional, names no alias."
+  [forms]
+  (let [ns-form (first (filter #(core-form? #{"ns"} %) forms))]
+    (assoc (try+ (:aliases (edamame/parse-ns-form (walk/postwalk keyword-of ns-form)))
+                 (catch Exception _ {}))
+           :current (second ns-form))))
 
 (defn- ^{:stratum 1} children [local mode form]
   (cond
@@ -153,11 +171,14 @@
 
 (defn ^{:stratum 2} read-forms
   "TEXT's top-level forms as `read-opts` reads them, a top-level reader
-   conditional giving each of its branches; nil when TEXT does not read as
-   Clojure."
+   conditional giving each of its branches, and `::k` read in the namespace
+   TEXT's `ns` form names, `::a/k` in the one its alias `a` names; nil when
+   TEXT does not read as Clojure."
   [text]
   (try+
-    (doall (mapcat top-level (edamame/parse-string-all (str text) read-opts)))
+    (let [read  #(doall (mapcat top-level (edamame/parse-string-all (str text) (assoc read-opts :auto-resolve %))))
+          names (aliases (read unresolved))]
+      (read #(or (get names %) (unresolved %))))
     ;; edamame refuses syntax with an ex-info, whose data `try+` matches
     ;; (`map?`); text the JVM refuses, such as a bad regex, throws an
     ;; Exception. Either way TEXT does not read.

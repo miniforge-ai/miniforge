@@ -27,6 +27,9 @@
     (is (= [[0 10]] (text/spans "(f a\n  b c)" "(f a b c)")))
     (is (= [[0 8]] (text/spans "(f a b c)" "(f a … c")))
     (is (empty? (text/spans "(f c b a)" "(f a ... c"))))
+  (testing "commas and whole line comments part words as whitespace does, but a comment's words are not the file's"
+    (is (= [[0 14]] (text/spans "(f a, ;; b\n  c)" "(f a c)")))
+    (is (empty? (text/spans "(f a ;; c\n)" "(f a c"))))
   (testing "each match of the quote is a stretch"
     (is (= [[0 4] [6 10]] (text/spans "(g x) (g x)" "(g x"))))
   (testing "a quote of nothing but an elision matches nothing"

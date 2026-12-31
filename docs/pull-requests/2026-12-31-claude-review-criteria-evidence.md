@@ -23,13 +23,17 @@ Every citation must name a file the change touched; the checker reads only
 those. It reads a Clojure file as forms with edamame, so comments, strings,
 `#_` forms and rich comment blocks never count as code. A quoted form is
 data, where only a keyword counts. A syntax-quote's template is code, so a
-macro's call to the name counts.
+macro's call to the name counts. A `::k` keyword reads in the namespace of
+the file's `ns` form, and `::a/k` in the one its alias `a` names. So a
+citation names a keyword in full.
 
-A `:behavior` quote must match live code that uses the cited name. A
-binding of the name is no use. In the scope of a local of an unqualified
-name, and in a definition of that name, only a qualified symbol of it
-counts. A `defmethod` uses its multimethod. The `ns` form and a `declare`
-do not count, and a test file never counts as a caller. A `:code`
+A `:behavior` quote must match live code that uses the cited name.
+Whitespace, commas and whole line comments between its words match one
+another. A binding of the name is no use. In the scope of a local of an
+unqualified name, and in a definition of that name, only a qualified symbol
+of it counts. A `defmethod` uses its multimethod. The `ns` form, a
+`declare`, a `gen-class`, and a protocol or interface signature do not
+count, and a test file never counts as a caller. A `:code`
 citation must name a live `deftest`. A criterion with no citation that
 holds gets a finding.
 
@@ -86,6 +90,8 @@ in one branch of a reader conditional hides the name in both. A call other
 than `defmethod` whose head starts with `def` and whose second element is
 the cited name reads as its definition. A keyword written as a namespaced
 map's key, `:k` in `#:a{:k 1}`, has no place, so it is not a use of `:a/k`.
+The locals of `areduce` and `amap` hide nothing. A file's first `ns` form
+gives its namespace throughout.
 
 It also does not catch new code whose only caller is itself called only by
 tests. Nor does it catch tests that stub a call so that the property under
