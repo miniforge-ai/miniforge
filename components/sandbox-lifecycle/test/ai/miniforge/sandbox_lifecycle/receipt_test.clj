@@ -33,7 +33,7 @@
 
 (defn ^{:stratum 0} verify [value receipt]
   (let [data (fixture/utf8 (pr-str value))]
-    (evidence/verify 65536 data (assoc receipt :sha256 (fixture/sha data)))))
+    (evidence/verify fixture/report-limit data (assoc receipt :sha256 (fixture/sha data)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -75,7 +75,7 @@
                  (assoc-in receipt [:inventory 1 :source] "other")
                  (assoc-in receipt [:inventory 1 :expected] "changed")]]
       (is (anomaly/anomaly? (verify sample bad))))
-    (is (anomaly/anomaly? (evidence/verify 65536 (fixture/utf8 (pr-str sample)) (sorted-map "x" true))))))
+    (is (anomaly/anomaly? (evidence/verify fixture/report-limit (fixture/utf8 (pr-str sample)) (sorted-map "x" true))))))
 
 (deftest ^{:stratum 2} refuse-ambiguous-receipt-bindings
   (let [sample (assoc run :checks rows)
@@ -95,3 +95,5 @@
                                   (-> receipt
                                       (assoc-in [:inventory 1] (first inventory))
                                       (update :resolved dissoc "positive")))))))
+
+(comment (clojure.test/run-tests 'ai.miniforge.sandbox-lifecycle.receipt-test))

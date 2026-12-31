@@ -108,3 +108,5 @@
       (when (and data (<= (alength ^bytes data) limit))
         {:data data :sha256 (digest data)}))
     (catch RuntimeException _ nil)))
+
+(comment (encode 1 {}))

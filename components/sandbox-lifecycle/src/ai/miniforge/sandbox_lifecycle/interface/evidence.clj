@@ -50,3 +50,5 @@
   [limit protected gaps]
   (or (writer/assemble limit protected gaps)
       (anomaly/anomaly :invalid-input (translate :invalid) {})))
+
+(comment (render 1 {} []))

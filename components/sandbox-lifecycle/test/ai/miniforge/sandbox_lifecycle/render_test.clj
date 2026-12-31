@@ -36,26 +36,34 @@
                :resolved {"positive" {:run run :row failure} "negative" {:run run :row pass}}}
      :rows [pass failure unrun]}))
 
-(deftest ^{:stratum 0} preserve-the-orders-inventory
+(defn- ^{:stratum 0} inventory-entry [[scope id source expected]]
+  {:scope scope :check id :source source :expected expected})
+
+(defn- ^{:stratum 0} check-report [checks receipt gaps]
+  (let [{:keys [data sha256]} (evidence/render fixture/report-limit receipt gaps)]
+    (local/verify fixture/report-limit data (assoc receipt :sha256 sha256) checks)))
+
+(defn- ^{:stratum 0} constrained-print [render]
+  (binding [*print-length* 1 *print-level* 1 *print-meta* true *print-readably* false]
+    (render fixture/report-limit)))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} preserve-the-orders-inventory
   (let [manifest (slurp (io/resource "config/sandbox-lifecycle/local-orders.edn") :encoding "UTF-8")
         revision (fixture/sha (fixture/utf8 manifest))
         run (assoc fx/run :target :real-local :inventory-revision revision)
-        inventory (vec (for [[_ cases] (:phases (edn/read-string manifest))
-                             [scope id source expected] cases]
-                         {:scope scope :check id :source source :expected expected}))
+        phases (:phases (edn/read-string manifest))
+        inventory (mapv inventory-entry (mapcat second phases))
         rows (mapv #(assoc % :status :pass :evidence-ref (:check %)) inventory)
         records (into {} (for [row rows] [(:check row) {:run run :row row}]))
         full {:inventory inventory :resolved records :run run}
         partial-run (update full :resolved dissoc (:check (first rows)))
-        check (fn [receipt gaps]
-                (let [{:keys [data sha256]} (evidence/render 65536 receipt gaps)]
-                  (local/verify 65536 data (assoc receipt :sha256 sha256) (mapv :check rows))))]
+        check (partial check-report (mapv :check rows))]
     (is (= 61 (count inventory)))
     (is (= :verified-rows (check full [])))
     (is (= :incomplete (check partial-run [(assoc (first inventory) :status :fail :missing-reason "Lost")])))
-    (is (anomaly/anomaly? (evidence/render 65536 partial-run [(first rows)])))))
-
-;------------------------------------------------------------------------------ Layer 1
+    (is (anomaly/anomaly? (evidence/render fixture/report-limit partial-run [(first rows)])))))
 
 (deftest ^{:stratum 1} preserve-the-frozen-run
   (doseq [target [:synthetic :real-local]]
@@ -63,7 +71,7 @@
           {:keys [receipt rows]} (inputs run)
           gaps [(last rows)]
           render #(evidence/render % receipt gaps)
-          {:keys [data sha256]} (binding [*print-length* 1 *print-level* 1 *print-meta* true *print-readably* false] (render 65536))]
+          {:keys [data sha256]} (constrained-print render)]
       (is (bytes? data))
       (when (bytes? data)
         (let [size (alength data)
@@ -74,16 +82,18 @@
           (is (anomaly/anomaly? (render (dec size))))
           (is (= :incomplete (evidence/verify size data protected)))
           (is (anomaly/anomaly? (evidence/verify size data (assoc-in protected [:run :target] :hosted))))
-          (aset-byte data 0 (byte 32))
+          (aset-byte data 0 (byte \space))
           (is (anomaly/anomaly? (evidence/verify size data protected))))))))
 
 (deftest ^{:stratum 1} reject-conflicts-and-private-fields
   (let [{:keys [receipt rows]} (inputs fx/run)
-        gap (last rows)]
+        gap (last rows)
+        ;; Exercise the first character past the report schema's reason limit.
+        oversized-reason (apply str (repeat (inc 256) "a"))]
     (doseq [bad [nil [] [gap gap] [gap (second rows)] [(assoc gap :status :pass)]
                  [(assoc gap :detail "private")] [(assoc gap :source "other")]
-                 [(assoc gap :missing-reason (apply str (repeat 257 "a")))]]]
-      (is (anomaly/anomaly? (evidence/render 65536 receipt bad))))
+                 [(assoc gap :missing-reason oversized-reason)]]]
+      (is (anomaly/anomaly? (evidence/render fixture/report-limit receipt bad))))
     (doseq [bad [nil (assoc receipt :sha256 "provided") (assoc receipt :raw "private") (sorted-map)
                  (assoc-in receipt [:run :metadata] {"detail" "private"})
                  (assoc-in receipt [:run :checks] [])
@@ -93,6 +103,6 @@
                  (assoc-in receipt [:resolved "positive" :run :target] :real-local)
                  (update receipt :inventory conj (first fx/inventory))
                  (update receipt :resolved dissoc "positive")]]
-      (is (anomaly/anomaly? (evidence/render 65536 bad [gap]))))))
+      (is (anomaly/anomaly? (evidence/render fixture/report-limit bad [gap]))))))
 
 (comment (preserve-the-frozen-run))

@@ -58,3 +58,5 @@
                    (same-inventory? (:inventory receipt) rows)
                    (resolved? matches? (:resolved receipt) rows))
           (if (every? #(= :pass (:status %)) rows) :verified-rows :incomplete))))))
+
+(comment (plain? {}))

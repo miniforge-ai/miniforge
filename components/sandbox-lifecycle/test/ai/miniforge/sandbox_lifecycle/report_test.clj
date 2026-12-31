@@ -25,6 +25,10 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(def ^{:stratum 0} report-limit
+  "Allow 64 KiB so the full orders inventory fits when the test is about content."
+  (* 64 1024))
+
 (def ^{:stratum 0} sample
   {:report/version "sandbox/v1.0" :target :synthetic :revision "test" :inventory-revision "exercise"
    :adapters {"orders" "fixture"} :observer "observer" :configuration-digest (apply str (repeat 64 "a"))
@@ -40,7 +44,7 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} inspect [raw]
-  (report/decode 65536 raw (sha raw)))
+  (report/decode report-limit raw (sha raw)))
 
 (deftest ^{:stratum 1} bind-exact-bytes-and-size
   (let [data (utf8 (pr-str sample))
@@ -92,3 +96,5 @@
       (is (= (result missing) (read-row missing)))
       (is (nil? (read-row (update missing :missing-reason str "a"))))
       (is (nil? (read-row row))))))
+
+(comment (inspect (utf8 (pr-str sample))))

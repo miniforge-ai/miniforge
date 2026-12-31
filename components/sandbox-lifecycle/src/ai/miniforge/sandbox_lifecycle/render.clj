@@ -52,3 +52,5 @@
         {:keys [data sha256] :as result} (and rows (report/encode limit (assoc (:run receipt) :checks rows)))]
     (when (and result (receipt/compare-report limit data (assoc receipt :sha256 sha256)))
       result)))
+
+(comment (assemble 1 {} []))
