@@ -5,10 +5,13 @@
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.event-stream.interface :as events]
             [ai.miniforge.event-stream.messages :as msg]
+            [ai.miniforge.event-stream.schema :as schema]
             [ai.miniforge.event-stream.snowflake :as snowflake]
             [ai.miniforge.event-stream.workflow-draft-fixtures :as fixture]
+            [ai.miniforge.failure-classifier.interface :as failure]
             [ai.miniforge.response.interface :as response]
             [clojure.test :refer [deftest is]]
+            [malli.core :as m]
             [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -22,6 +25,9 @@
   ([stream workflow-id error]
    (events/workflow-failed stream workflow-id error
                            {:failure/class :failure.class/task-code :workflow/failure-phase :opsv/verify})))
+
+(defn- ^{:stratum 0} attributed [opts stream workflow-id]
+  (events/workflow-failed stream workflow-id {:message "fixture failure"} opts))
 
 (defn- ^{:stratum 0} error-cases []
   [{:message "fixture failure" :type :fixture}
@@ -178,6 +184,22 @@
       (is (= (:cancel/requested-by cli-cancellation) (:cancel/requested-by event)))
       (is (= (msg/t :workflow/cancelled {:requested-by (:cancel/requested-by cli-cancellation)})
              (:message event))))))
+
+(deftest ^{:stratum 2} test-attribution-survives-both-profiles-and-journal-replay
+  (let [opts (failure/event-options {:error/message "Claude 429"})
+        extra (assoc-in opts [:failure/attribution :failure/context] "private")
+        invalid (assoc-in opts [:failure/attribution :failure/vendor] "private")
+        constructor (partial attributed extra)
+        stream (events/create-event-stream {:sinks []})
+        id (random-uuid)
+        legacy (constructor stream id)]
+    (is (= :anthropic (get-in opts [:failure/attribution :failure/vendor])))
+    (is (= opts (select-keys legacy (keys opts))))
+    (is (m/validate schema/WorkflowFailed legacy))
+    (is (not (m/validate schema/WorkflowFailed (merge legacy extra))))
+    (is (not (contains? (attributed invalid stream id) :failure/attribution)))
+    (is (not (contains? (attributed (dissoc opts :failure/class) stream id) :failure/attribution)))
+    (fixture/with-stream (partial verify-current constructor opts))))
 
 (deftest ^{:stratum 2} current-terminal-facts-commit-and-replay
   (doseq [:let [action-id (random-uuid)]

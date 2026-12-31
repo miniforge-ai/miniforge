@@ -5,6 +5,7 @@
   "Shared terminal payload projection; publication identity stays with the envelope."
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.event-stream.messages :as msg]
+            [ai.miniforge.failure-classifier.interface :as failure]
             [ai.miniforge.response.interface :as response]
             [clojure.string :as str]))
 
@@ -75,8 +76,9 @@
       (anomaly/anomaly :invalid-input (msg/system :workflow/invalid-cancellation)
                        {:cancellation cancellation :duration-ms duration-ms}))))
 
-(defn ^{:stratum 2} failed [error failure-class]
-  (let [details (error-details error)
+(defn ^{:stratum 2} failed [error {failure-class :failure/class facts :failure/attribution}]
+  (let [attribution (when failure-class (failure/attribution facts))
+        details (error-details error)
         fallback (msg/t :workflow/unknown-error)
         event-data (anomaly-data
                     (or (error-anomaly error)
@@ -87,6 +89,7 @@
              :workflow/error-details details
              :workflow/anomaly-code (:anomaly-code event-data)
              :workflow/retryable? (get event-data :retryable? false)}
-      failure-class (assoc :failure/class failure-class))))
+      failure-class (assoc :failure/class failure-class)
+      attribution (assoc :failure/attribution attribution))))
 
 (comment ::workflow-terminal-projection)
