@@ -301,11 +301,11 @@
         unfinished-reason (when-not (= :error agent-status)
                             (phase-gate/unfinished-reason (:phase ctx)))
         ;; A parse-error or output-capture failure's message carries
-        ;; test output, as does an uncounted run's list of compile errors,
-        ;; which can hold any text: it is never read as a timeout or a
-        ;; rate limit.
+        ;; test output, as does an uncounted run's list of compile or
+        ;; workspace errors, which can hold any text: it is never read as a
+        ;; timeout or a rate limit.
         output-text? (some #(true? (get-in result [:metrics %]))
-                           [:parse-error? :output-limit? :output-unsettled? :compile-errors?])
+                           [:parse-error? :output-limit? :output-unsettled? :compile-errors? :workspace-errors?])
         ;; A run that counted failing tests reports their names and
         ;; counts, never a provider's reply: a test named for rate limits,
         ;; or 429 failures, is not a rate limit. The timeout check stays
@@ -636,6 +636,10 @@
                      (and (seq (:compile-errors test-results))
                           (not (:timed-out? test-results)))
                      (assoc :compile-errors? true)
+                     ;; So does its list of workspace errors.
+                     (and (seq (:workspace-errors test-results))
+                          (not (:timed-out? test-results)))
+                     (assoc :workspace-errors? true)
                      (seq (:failures test-results))
                      (assoc :failures (:failures test-results)))
         summary    (if passed?
