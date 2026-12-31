@@ -17,22 +17,23 @@
 ;; limitations under the License.
 (ns ai.miniforge.agent.reviewer.source-scope
   "How a form that binds locals reads: which of its parts are bindings, read
-   as data, which are code, and where a local hides a cited name.")
+   as data, which are code, and where a local hides a cited name."
+  (:require [ai.miniforge.agent.reviewer.source-bindings :as bindings]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn ^{:stratum 0} walks
-  "Each of FORMS paired with MODE: `:code`, where a symbol is a use, or
-   `:data`, where only a keyword is."
+  "Each of FORMS paired with MODE: `:code`, where a symbol is a use;
+   `:shadowed`, code where a local hides the cited name, so only a
+   qualified symbol is; or `:data`, where only a keyword is."
   [mode forms]
   (map #(vector mode %) forms))
 
-(defn ^{:stratum 0} shadows?
-  "True when PATTERN binds a local named LOCAL; a keyword in PATTERN binds
-   none. LOCAL is nil for a name no local can hide: a keyword or a qualified
-   symbol."
-  [local pattern]
-  (boolean (and local (some #(and (symbol? %) (= local (name %)) (not= \: (first (str %)))) (tree-seq coll? seq pattern)))))
+(defn ^{:stratum 0} scoped
+  "The mode of code in PATTERN's scope: `:shadowed` when PATTERN binds a
+   local named LOCAL, MODE otherwise."
+  [local mode pattern]
+  (if (bindings/binds? local pattern) :shadowed mode))
 
 (defn- ^{:stratum 0} arity? [form]
   (or (vector? form) (and (seq? form) (vector? (first form)))))
@@ -48,42 +49,43 @@
   [form]
   (and (seq? form) (symbol? (first form)) (arity? (second form))))
 
-(defn- ^{:stratum 1} arity-walks [local [params & body]]
-  (concat (walks :data [params]) (when-not (shadows? local params) (walks :code body))))
+(defn ^{:stratum 1} binding-walks
+  "How a `let`-like form reads in MODE: each pattern is a binding; each init
+   up to and including the first pattern that binds LOCAL is code in MODE;
+   later inits and the body are shadowed code when a pattern bound LOCAL."
+  [local mode [_ bindings & body]]
+  (let [all          (pairs bindings)
+        [free bound] (split-with #(not (bindings/binds? local (first %))) all)
+        inner        (if (seq bound) :shadowed mode)]
+    (concat (walks :data (map first all))
+            (walks mode (map second (concat free (take 1 bound))))
+            (walks inner (concat (map second (rest bound)) body)))))
+
+(defn- ^{:stratum 1} arity-walks [local mode [params & body]]
+  (concat (walks :data [params]) (walks (scoped local mode params) body)))
 
 (defn ^{:stratum 1} local-walks
-  "How `(head value local & body)`, a `catch` or `as->`, reads: VALUE is code,
-   LOCAL a binding, and BODY code unless LOCAL hides the name."
-  [local [_ value bound & body]]
-  (concat (walks :code [value]) (walks :data [bound]) (when-not (shadows? local [bound]) (walks :code body))))
-
-(defn ^{:stratum 1} binding-walks
-  "How a `let`-like form reads: each pattern is a binding; each init is code
-   up to and including the first pattern that binds LOCAL; the body is code
-   unless a pattern bound LOCAL."
-  [local [_ bindings & body]]
-  (let [all          (pairs bindings)
-        [free bound] (split-with #(not (shadows? local (first %))) all)]
-    (concat (walks :data (map first all))
-            (walks :code (map second (concat free (take 1 bound))))
-            (when (empty? bound) (walks :code body)))))
+  "How `(head value local & body)`, a `catch` or `as->`, reads in MODE:
+   VALUE is code, LOCAL a binding, and BODY code in LOCAL's scope."
+  [local mode [_ value bound & body]]
+  (concat (walks mode [value]) (walks :data [bound]) (walks (scoped local mode [bound]) body)))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} fn-walks
-  "How a `fn`-like form reads: its name and parameters are bindings and the
-   rest code, but an arity's body is code only when its parameters do not
-   bind LOCAL, and a name that binds LOCAL hides it in the whole form."
-  [local [_ & more]]
+  "How a `fn`-like form reads in MODE: its name and parameters are bindings
+   and the rest code in its name's scope, an arity's body also in the scope
+   of its parameters."
+  [local mode [_ & more]]
   (let [[named more]  (if (symbol? (first more)) [(first more) (rest more)] [nil more])
         [pre arities] (split-with (complement arity?) more)
-        arity-forms   (if (vector? (first arities)) [arities] arities)]
-    (when-not (shadows? local [named])
-      (concat (walks :data [named])
-              (walks :code pre)
-              (mapcat #(if (arity? %) (arity-walks local %) (walks :code [%])) arity-forms)))))
+        arity-forms   (if (vector? (first arities)) [arities] arities)
+        inner         (scoped local mode [named])]
+    (concat (walks :data [named])
+            (walks inner pre)
+            (mapcat #(if (arity? %) (arity-walks local inner %) (walks inner [%])) arity-forms))))
 
 ;; Rich comment
 (comment
-  (binding-walks "x" '(let [y (f x) x 1 z (g x)] x))  ; => ([:data y] [:data x] [:data z] [:code (f x)] [:code 1])
-  (fn-walks "x" '(fn [x] (f x))))  ; => ([:data nil] [:data [x]])
+  (binding-walks "x" :code '(let [y (f x) x 1 z (g x)] x))  ; => (... [:code (f x)] [:code 1] [:shadowed (g x)] [:shadowed x])
+  (fn-walks "x" :code '(fn [x] (f x))))  ; => ([:data nil] [:data [x]] [:shadowed (f x)])

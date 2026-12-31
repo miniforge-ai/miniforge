@@ -47,6 +47,7 @@
   (testing "each way a citation fails names its problem"
     (is (= :criterion/unmet (problem (caller change/live-call change/new-fn :met? false))))
     (is (= :evidence/test-caller (problem (caller "(core/run! {})" "run!" :file change/test-path))))
+    (is (= :evidence/test-caller (problem (caller "run_checks(client)" "run_checks" :file change/tests-dir-path))))
     (is (= :evidence/quote-not-in-file (problem (caller "(run-checks other)" change/new-fn))))
     (is (= :evidence/incomplete (problem (dissoc (caller change/live-call change/new-fn) :quote))))
     (is (= :evidence/unknown-kind (problem (caller change/live-call change/new-fn :kind :test))))

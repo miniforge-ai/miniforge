@@ -28,6 +28,7 @@
   "Regex set — any match flags a path as test code. Kept as data so the
    detection is a single `some` over a table, not a growing cond ladder."
   [#"(^|/)test/"
+   #"(^|/)tests/"
    #"(^|/)spec/"
    #"_test\.[A-Za-z0-9]+$"
    #"\.test\.[A-Za-z0-9]+$"
@@ -36,8 +37,8 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} test-path?
-  "True when PATH is test code: under a `test/` or `spec/` directory, or
-   named `_test.*`, `.test.*` or `_spec.*`."
+  "True when PATH is test code: under a `test/`, `tests/` or `spec/`
+   directory, or named `_test.*`, `.test.*` or `_spec.*`."
   [path]
   (boolean (some #(re-find % path) test-path-patterns)))
 

@@ -17,7 +17,8 @@
 ;; limitations under the License.
 (ns ai.miniforge.agent.reviewer.criteria-evidence-test-support
   "A change to check criteria evidence against: a source file, its test, a
-   doc, a script and a Clojure file that does not read.")
+   doc, a script, a script under `tests/` and a Clojure file that does not
+   read.")
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -30,6 +31,8 @@
 (def ^{:stratum 0} doc-path "docs/x.md")
 
 (def ^{:stratum 0} script-path "scripts/check.py")
+
+(def ^{:stratum 0} tests-dir-path "projects/x/tests/check_client.py")
 
 (def ^{:stratum 0} broken-path "components/x/src/ai/x/broken.clj")
 
@@ -48,4 +51,5 @@
    test-path   "(ns ai.x.core-test)\n\n(deftest run-checks-test\n  (is (core/run! {})))\n;; (deftest ghost-test)\n"
    doc-path    "# X\n"
    script-path "def run_checks(ctx):\n    return check_all(ctx)\n"
+   tests-dir-path "def check_client():\n    run_checks(client)\n"
    broken-path "(defn f ["})

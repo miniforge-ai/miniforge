@@ -19,7 +19,8 @@
   "Reads Clojure source as forms, so a comment, a string, a `#_` form, a
    quote or a rich comment block never counts as code: the tests a file
    defines, and where its live code uses a name."
-  (:require [ai.miniforge.agent.reviewer.source-scope :as scope]
+  (:require [ai.miniforge.agent.reviewer.source-bindings :as bindings]
+            [ai.miniforge.agent.reviewer.source-scope :as scope]
             [clojure.string :as str]
             [edamame.core :as edamame]
             [slingshot.slingshot :refer [try+]]))
@@ -38,7 +39,7 @@
 
 (def ^{:stratum 0} ^:private let-heads
   "Heads of forms that bind locals in a binding vector."
-  #{"let" "loop" "when-let" "if-let" "when-some" "if-some" "when-first" "for" "doseq" "dotimes" "with-open"})
+  #{"let" "let*" "loop" "loop*" "when-let" "if-let" "when-some" "if-some" "when-first" "for" "doseq" "dotimes" "with-open"})
 
 (def ^{:stratum 0} ^:private fn-heads
   "Heads of forms that bind locals in parameter vectors."
@@ -49,7 +50,8 @@
   #{"catch" "as->"})
 
 (def ^{:stratum 0} ^:private type-heads
-  "Heads of forms whose method bodies bind their parameters."
+  "Heads of forms whose method bodies bind their parameters but not their
+   method's name."
   #{"reify" "defrecord" "deftype" "defprotocol" "extend-type" "extend-protocol" "proxy"})
 
 (defn- ^{:stratum 0} located [{:keys [obj loc]}]
@@ -73,9 +75,6 @@
   (let [chosen (take-nth 2 (rest (:form conditional)))]
     (if (:splicing? conditional) (apply concat chosen) chosen)))
 
-(defn- ^{:stratum 0} keyword-name? [sym]
-  (str/starts-with? (str sym) ":"))
-
 (defn- ^{:stratum 0} core-form? [heads form]
   (let [head (when (seq? form) (first form))]
     (and (symbol? head) (contains? heads (name head)) (contains? #{nil "clojure.core"} (namespace head)))))
@@ -83,18 +82,26 @@
 (defn- ^{:stratum 0} quoted? [form]
   (and (seq? form) (= 'quote (first form)) (some? (meta (first form)))))
 
-(defn- ^{:stratum 0} letfn-walks [local [_ specs & body]]
-  (let [specs (filter seq? specs)]
-    (when-not (scope/shadows? local (map first specs))
-      (concat (mapcat #(scope/fn-walks local (cons 'fn %)) specs) (scope/walks :code body)))))
+(defn- ^{:stratum 0} letfn-walks [local mode [_ specs & body]]
+  (let [specs (filter seq? specs)
+        inner (scope/scoped local mode (mapv first specs))]
+    (concat (mapcat #(scope/fn-walks local inner (cons 'fn %)) specs) (scope/walks inner body))))
 
-(defn- ^{:stratum 0} method-walks [local [_ multi dispatch & tail]]
-  (concat (scope/walks :code [dispatch]) (scope/fn-walks local (list* 'fn multi tail))))
+(defn- ^{:stratum 0} method-walks [local mode [_ multi dispatch & tail]]
+  (concat (scope/walks mode [multi dispatch]) (scope/fn-walks local mode (cons 'fn tail))))
 
-(defn- ^{:stratum 0} type-walks [local [head & parts]]
-  (let [fields (when (contains? #{"defrecord" "deftype"} (name head)) (second parts))]
-    (when-not (scope/shadows? local [fields])
-      (mapcat #(if (scope/method-spec? %) (scope/fn-walks local (cons 'fn %)) (scope/walks :code [%])) parts))))
+(defn- ^{:stratum 0} type-walks [local mode [head & parts]]
+  (let [fields (when (contains? #{"defrecord" "deftype"} (name head)) (second parts))
+        inner  (scope/scoped local mode [fields])]
+    (mapcat #(if (scope/method-spec? %) (scope/fn-walks local inner (cons 'fn (rest %))) (scope/walks inner [%])) parts)))
+
+(defn- ^{:stratum 0} same-name? [sym cited]
+  (and (= (name sym) (name cited))
+       (= (bindings/keyword-symbol? sym) (bindings/keyword-symbol? cited))
+       (or (nil? (namespace cited)) (= (namespace sym) (namespace cited)))))
+
+(defn- ^{:stratum 0} live? [mode sym]
+  (or (= :code mode) (bindings/keyword-symbol? sym) (and (= :shadowed mode) (some? (namespace sym)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -120,11 +127,6 @@
 (defn- ^{:stratum 1} top-level [form]
   (if (reader-conditional? form) (mapcat top-level (branches form)) [form]))
 
-(defn- ^{:stratum 1} same-name? [sym cited]
-  (and (= (name sym) (name cited))
-       (= (keyword-name? sym) (keyword-name? cited))
-       (or (nil? (namespace cited)) (= (namespace sym) (namespace cited)))))
-
 (defn ^{:stratum 1} test-names
   "The names of the `deftest` forms among FORMS, a file's top-level forms."
   [forms]
@@ -138,14 +140,14 @@
     (= :data mode)                                             (scope/walks :data form)
     (core-form? skipped-heads form)                            nil
     (quoted? form)                                             (scope/walks :data (rest form))
-    (scope/shadows? local [(second (definition form))])        nil
-    (and (core-form? let-heads form) (vector? (second form)))  (scope/binding-walks local form)
-    (core-form? fn-heads form)                                 (scope/fn-walks local form)
-    (and (core-form? #{"letfn"} form) (vector? (second form))) (letfn-walks local form)
-    (core-form? #{"defmethod"} form)                           (method-walks local form)
-    (core-form? local-heads form)                              (scope/local-walks local form)
-    (core-form? type-heads form)                               (type-walks local form)
-    :else                                                      (scope/walks :code form)))
+    (core-form? #{"defmethod"} form)                           (method-walks local mode form)
+    (bindings/binds? local [(second (definition form))])       (children nil :shadowed form)
+    (and (core-form? let-heads form) (vector? (second form)))  (scope/binding-walks local mode form)
+    (core-form? fn-heads form)                                 (scope/fn-walks local mode form)
+    (and (core-form? #{"letfn"} form) (vector? (second form))) (letfn-walks local mode form)
+    (core-form? local-heads form)                              (scope/local-walks local mode form)
+    (core-form? type-heads form)                               (type-walks local mode form)
+    :else                                                      (scope/walks mode form)))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -167,13 +169,14 @@
    CITED, a symbol: a symbol of its name, and of its namespace or alias when
    it has one, or the keyword it names. A rich comment block, a namespace's
    requires, a `declare` and a quote hold no symbol use. A binding is no
-   use, and a local of CITED's name hides it in its scope, as a definition
-   of an unqualified CITED's name hides it in that definition."
+   use, and in the scope of a local of an unqualified CITED's name, as in a
+   definition of that name other than a `defmethod`, only a qualified
+   symbol of it is."
   [forms cited]
-  (let [local (when-not (or (namespace cited) (keyword-name? cited)) (name cited))]
+  (let [local (when-not (or (namespace cited) (bindings/keyword-symbol? cited)) (name cited))]
     (loop [todo (apply list (scope/walks :code forms)) found []]
       (let [[mode form] (peek todo)
-            use?        (and (symbol? form) (:row (meta form)) (same-name? form cited) (or (= :code mode) (keyword-name? form)))]
+            use?        (and (symbol? form) (:row (meta form)) (same-name? form cited) (live? mode form))]
         (cond
           (empty? todo) found
           use?          (recur (pop todo) (conj found (meta form)))

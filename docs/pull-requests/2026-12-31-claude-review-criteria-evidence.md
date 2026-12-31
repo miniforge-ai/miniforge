@@ -26,11 +26,12 @@ data, where only a keyword counts. A syntax-quote's template is code, so a
 macro's call to the name counts.
 
 A `:behavior` quote must match live code that uses the cited name. A
-binding of the name is no use, and a local of the name hides it within its
-scope. A definition of an unqualified name holds no use of it. The `ns`
-form and a `declare` do not count, and a test file never counts as a
-caller. A `:code` citation must name a live `deftest`. A criterion with no
-citation that holds gets a finding.
+binding of the name is no use. In the scope of a local of an unqualified
+name, and in a definition of that name, only a qualified symbol of it
+counts. A `defmethod` uses its multimethod. The `ns` form and a `declare`
+do not count, and a test file never counts as a caller. A `:code`
+citation must name a live `deftest`. A criterion with no citation that
+holds gets a finding.
 
 ## Motivation
 
@@ -54,13 +55,14 @@ that predates the change shows nothing new.
 | `components/agent/src/ai/miniforge/agent/reviewer/criteria_evidence.clj` | New. `findings` returns one finding for each criterion no citation shows met |
 | `components/agent/src/ai/miniforge/agent/reviewer/source_forms.clj` | New. Reads Clojure source as forms: the live `deftest` names, and where live code uses a symbol or keyword |
 | `components/agent/src/ai/miniforge/agent/reviewer/source_scope.clj` | New. How a form that binds locals reads: which parts are bindings and which are code, and where a local hides a cited name |
+| `components/agent/src/ai/miniforge/agent/reviewer/source_bindings.clj` | New. Whether a binding form binds a name: a symbol in it, a map pattern's `:keys`, `:syms`, `:strs` and `:as` names, in either branch of a reader conditional |
 | `components/agent/src/ai/miniforge/agent/reviewer/source_text.clj` | New. The stretches of a file a quote matches, and whether a reader's position falls inside one |
 | `components/agent/deps.edn` | Adds `borkdude/edamame` 1.6.42, the version the gate component already uses |
-| `components/agent/src/ai/miniforge/agent/scope_paths.clj` | Gains `test-path?`, moved from the curator unchanged, so the reviewer and the curator share one definition of a test path |
+| `components/agent/src/ai/miniforge/agent/scope_paths.clj` | Gains `test-path?`, moved from the curator, so the reviewer and the curator share one definition of a test path. It now also counts a path under a `tests/` directory as test code, so the curator's check for added tests counts such a file too |
 | `components/agent/src/ai/miniforge/agent/curator/evidence.clj` | `detect-tests-added` calls `paths/test-path?`. Stratum-lint moved it to layer 0 |
-| `components/agent/test/ai/miniforge/agent/reviewer/criteria_evidence_test.clj` | New. Each problem a citation can have, including quotes of a comment, a definition or a rich comment block |
+| `components/agent/test/ai/miniforge/agent/reviewer/criteria_evidence_test.clj` | New. Each problem a citation can have, including quotes of a comment, a definition or a rich comment block, and a caller under a `tests/` directory |
 | `components/agent/test/ai/miniforge/agent/reviewer/criteria_evidence_test_support.clj` | New. The change the tests check citations against |
-| `components/agent/test/ai/miniforge/agent/reviewer/source_forms_test.clj` | New. Live code only, type hints, longer and dotted names, aliases, keywords, quotes, bindings and locals |
+| `components/agent/test/ai/miniforge/agent/reviewer/source_forms_test.clj` | New. Live code only, type hints, longer and dotted names, aliases, keywords, quotes, bindings and locals, qualified uses in a local's scope, `defmethod` targets and method bodies |
 | `components/agent/test/ai/miniforge/agent/reviewer/source_text_test.clj` | New. Quote stretches, positions and whole words |
 | `docs/pull-requests/2026-12-31-claude-review-criteria-evidence.md` | This doc |
 
@@ -78,9 +80,11 @@ There the name need only be a whole word of the quote, so the checker
 cannot tell a call from a definition or a comment.
 
 Some forms read less exactly than Clojure does. A `case` constant counts as
-a use. An `if-let` local hides the name in the else branch too, and so does
-a name in a destructuring default. A call whose head starts with `def` and
-whose second element is the cited name reads as its definition.
+a use. An `if-let` local hides the name's unqualified uses in the else
+branch too. A use inside a destructuring default reads as data. A binding
+in one branch of a reader conditional hides the name in both. A call other
+than `defmethod` whose head starts with `def` and whose second element is
+the cited name reads as its definition.
 
 It also does not catch new code whose only caller is itself called only by
 tests. Nor does it catch tests that stub a call so that the property under
