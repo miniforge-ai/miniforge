@@ -23,6 +23,7 @@
    [ai.miniforge.runtime-signing.interface :as signing]
    [ai.miniforge.sandbox-admission.interface :as admission]
    [ai.miniforge.sandbox-http.operations :as operations]
+   [ai.miniforge.sandbox-lifecycle.interface.cancellation :as cancel]
    [ai.miniforge.sandbox.service-fixtures :as fx]
    [clojure.test :refer [is]])
   (:import
@@ -83,11 +84,14 @@
               path (str "/v1/operations/" id "/events")
               events (assoc (dissoc fx/command :mutation) :read {:version "1.0" :path path})
               ports (assoc db :directory (str root "/control") :clock clock)
-              read! (partial snapshot! service events)]
+              read! (partial snapshot! service events)
+              fence (ReentrantLock.)
+              config {:ports ports :snapshot! read! :capacity 16 :fence fence
+                      :journal journal :tenant fx/tenant :target (random-uuid)}]
           (is (uuid? id))
-          (run! {:ports ports :snapshot! read!
-                 :journal journal :tenant fx/tenant :target (random-uuid) :fence (ReentrantLock.)}
-                id #(get-in (operations/perform! service events) [:projection :events]))))
+          (.lock fence)
+          (try (is (true? (cancel/initialize! config))) (finally (.unlock fence)))
+          (run! config id #(get-in (operations/perform! service events) [:projection :events]))))
       (finally (doseq [f (reverse (file-seq root))] (Files/delete (.toPath f)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
