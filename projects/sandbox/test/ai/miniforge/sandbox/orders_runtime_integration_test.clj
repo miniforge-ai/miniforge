@@ -71,6 +71,10 @@
     (let [pin (installation/enroll! installation credentials scope)
           {:keys [provider resolve!]} (prepare config)
           services (get-in provider [:settings :kubernetes/services])]
+      (let [reads (atom 0)
+            once (fn [_] (when (= 1 (swap! reads inc)) original))]
+        (is (nil? (prepare (assoc config :approved! once))))
+        (is (= 2 @reads)))
       (is (= ["db" "api"] (mapv :service/name services)))
       (is (= (repeat 2 {"PROBE_DIGEST" (:verifier pin)}) (map :service/env services)))
       (is (= (:target scope) (:target (resolve! basis))))

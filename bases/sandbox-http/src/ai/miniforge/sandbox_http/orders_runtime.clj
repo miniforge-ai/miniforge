@@ -44,28 +44,42 @@
 (defn- ^{:stratum 0} binding! [{:keys [tenant target installation credentials]} basis]
   (let [scope {:tenant tenant :target target :operation (:operation-id basis) :generation 1
                :run (get-in basis [:scope :environment/run-id])
-               :environment (get-in basis [:scope :environment/task-id])}]
-    (when-let [pin (installation/lookup! installation scope)]
-      (when (credential/invoke! credentials scope pin (constantly true)) pin))))
+               :environment (get-in basis [:scope :environment/task-id])}
+        pin (installation/lookup! installation scope)]
+    (when (and pin (credential/invoke! credentials scope pin (constantly true))) pin)))
 
 (defn- ^{:stratum 0} placement [basis {:keys [approval input]} runtime clock]
-  (let [observed (provider/capabilities runtime)]
-    (when (= observed (get-in input [:target :capabilities]))
-      (let [result (dispatch/resolve-orders basis approval input (clock))]
-        (when (= :isolation/shared-kernel (get-in result [:environment :environment/isolation])) result)))))
+  (let [matches? (= (provider/capabilities runtime) (get-in input [:target :capabilities]))
+        result (when matches? (dispatch/resolve-orders basis approval input (clock)))]
+    (when (= :isolation/shared-kernel (get-in result [:environment :environment/isolation])) result)))
 
-(defn- ^{:stratum 0} build [{:keys [settings input]} basis pin]
-  (when-let [services (:services (data/local-orders input (get-in basis [:request :plan-digest])))]
-    (let [installed (mapv #(assoc % :service/env {"PROBE_DIGEST" (:verifier pin)}) services)
-          runtime (kube/create-provider (assoc settings :kubernetes/services installed))]
-      (when-not (anomaly/anomaly? runtime) runtime))))
+(defn- ^{:stratum 0} build [review pin services]
+  (let [installed (mapv #(assoc % :service/env {"PROBE_DIGEST" (:verifier pin)}) services)
+        runtime (kube/create-provider (assoc (:settings review) :kubernetes/services installed))]
+    (when-not (anomaly/anomaly? runtime) {:provider runtime :pin pin})))
+
+(defn- ^{:stratum 0} pair! [basis recheck {:keys [provider pin]}]
+  (let [resolve! (partial recheck pin provider)]
+    (when (resolve! basis) {:provider provider :resolve! resolve!})))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} recheck! [{:keys [fence approved! clock] :as config} original pin runtime basis]
   (when (and (held? fence) (= basis (get-in original [:approval :admission]))
-             (= original (approved! basis)) (= pin (binding! config basis)) (held? fence))
+             (= original (approved! basis)) (held? fence) (= pin (binding! config basis)) (held? fence))
     (placement basis original runtime clock)))
+
+(defn- ^{:stratum 1} reviewed! [{:keys [principal tenant target approved! clock]} basis]
+  (let [{:keys [approval settings] :as review} (approved! basis)]
+    (when (and (response/plain? review) (= principal (:principal approval))
+               (= tenant (get-in basis [:scope :environment/tenant-id])) (= target (:target approval))
+               (local? settings) (placement basis review (kube/create-provider settings) clock))
+      review)))
+
+(defn- ^{:stratum 1} install [review basis pin]
+  (some->> (data/local-orders (:input review) (get-in basis [:request :plan-digest]))
+           :services
+           (build review pin)))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -75,16 +89,10 @@
    return it with current settings and verified target inputs under that
    same lock. Supply the paired provider and resolver to one worker only.
    No cluster calls. Require separate preflight and launch authority."
-  [{:keys [principal tenant target approved! clock fence] :as config} basis]
+  [{:keys [approved! clock fence] :as config} basis]
   (when (and (held? fence) (fn? approved!) (fn? clock) (response/plain? basis))
-    (let [{:keys [approval settings] :as review} (approved! basis)]
-      (when (and (response/plain? review) (= principal (:principal approval))
-                 (= tenant (get-in basis [:scope :environment/tenant-id])) (= target (:target approval))
-                 (local? settings) (placement basis review (kube/create-provider settings) clock))
-        (when-let [pin (binding! config basis)]
-          (when-let [runtime (build review basis pin)]
-            (let [resolve! (partial recheck! config review pin runtime)]
-              (when (resolve! basis)
-                {:provider runtime :resolve! resolve!}))))))))
+    (let [review (reviewed! config basis)
+          pin (when (and review (held? fence)) (binding! config basis))]
+      (some->> pin (install review basis) (pair! basis (partial recheck! config review))))))
 
 (comment (prepare! {} nil))
