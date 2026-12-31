@@ -69,6 +69,7 @@
    [:workflow/failed
     [:and Terminal
      [:map
+      [:failure/attribution {:optional true} legacy/TerminalAttribution]
       [:workflow/failure-phase {:optional true} [:maybe :keyword]]
       [:workflow/failure-reason :string]
       [:failure/class failure/FailureClass]

@@ -27,7 +27,7 @@
 (defn ^{:stratum 1} workflow-failed [stream workflow-id error & [opts]]
   (if (current/active? stream)
     (terminal-draft stream workflow-id :workflow/failed
-                    (merge (fields/failed error (:failure/class opts))
+                    (merge (fields/failed error opts)
                            (select-keys opts [:workflow/failure-phase])))
     (legacy/workflow-failed stream workflow-id error opts)))
 

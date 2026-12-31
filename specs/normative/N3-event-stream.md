@@ -350,6 +350,11 @@ Workflow entity, which retains its full enum.
 
 #### workflow/failed
 
+The runtime MAY attribute the terminal failure to a dependency or the user environment.
+It MUST derive attribution and class from the same failure. Attribution MUST contain
+only the source, dependency class, retryability and, when known, vendor keywords
+defined by the [dependency taxonomy](../../work/external-dependency-health-and-failure-attribution.spec.edn).
+
 ```clojure
 {:event/type :workflow/failed
  :workflow/id uuid
@@ -357,6 +362,11 @@ Workflow entity, which retains its full enum.
  :workflow/failure-phase :implement
  :workflow/failure-reason string       ; REQUIRED: human-readable description
  :failure/class keyword               ; REQUIRED: canonical class (see N1 §5.3.3)
+ :failure/attribution                 ; OPTIONAL: classifier-owned dependency facts
+ {:failure/source :external-platform
+  :failure/vendor :github             ; optional when vendor is unknown
+  :dependency/class :outage
+  :dependency/retryability :retryable}
  :workflow/error-details {...}
 
  :message "Workflow failed: {reason}"}

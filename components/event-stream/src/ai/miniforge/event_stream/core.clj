@@ -670,8 +670,8 @@
         event (create-envelope stream :workflow/completed workflow-id (:message payload))]
     (terminal/attach event payload)))
 
-(defn ^{:stratum 2} workflow-failed [stream workflow-id error & [{:keys [failure/class]}]]
-  (let [payload (terminal/failed error class)
+(defn ^{:stratum 2} workflow-failed [stream workflow-id error & [opts]]
+  (let [payload (terminal/failed error opts)
         event (create-envelope stream :workflow/failed workflow-id (:message payload))]
     (terminal/attach event payload)))
 

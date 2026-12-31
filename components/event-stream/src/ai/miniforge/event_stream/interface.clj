@@ -487,9 +487,9 @@
   "Build and return a :workflow/failed event envelope map. Normalizes
    the error (Throwable, anomaly map, or plain map) into
    :workflow/failure-reason, :workflow/error-details,
-   :workflow/anomaly-code, and :workflow/retryable?; optional
-   :failure/class. Current drafts require the class and may carry
-   :workflow/failure-phase in opts."
+   :workflow/anomaly-code and :workflow/retryable?. With :failure/class,
+   opts may supply :failure/attribution. Invalid attribution is omitted.
+   Current drafts require the class and may carry :workflow/failure-phase."
   events/workflow-failed)
 
 (def ^{:stratum 0} valid-cancellation?
