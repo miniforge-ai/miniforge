@@ -10,6 +10,10 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(def ^{:stratum 0 :private true} delegated-record-count
+  "One child snapshot plus parent checks before publication, after retention and at handoff."
+  4)
+
 (defn- ^{:stratum 0} call! [open? operation]
   (locking open?
     (if @open?
@@ -24,15 +28,19 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} invoke! [root owner stopped? prepare]
-  ;; Ticket withdrawal can return before the launch agent leaves preparation.
-  ;; Close entry first, then join only an in-flight callback. Monitor acquisition
-  ;; preserves interruption. Never await a queued turn or a provider response.
-  (let [open? (volatile! true)]
-    (try+
-      (grant/with-run-attempt! root owner stopped? (partial prepare! open? prepare))
-      (finally
-        (vreset! open? false)
-        (locking open? nil)))))
+(defn ^{:stratum 2} invoke!
+  ([root owner stopped? prepare]
+   (invoke! :single root owner stopped? prepare))
+  ([scope root owner stopped? prepare]
+   ;; Close entry on withdrawal and join only an in-flight callback, preserving interruption.
+   (let [open? (volatile! true)
+         checked (partial prepare! open? prepare)]
+     (try+
+       (case scope
+         :single (grant/with-run-attempt! root owner stopped? checked)
+         :delegated (grant/with-run-attempt! root owner stopped? checked delegated-record-count))
+       (finally
+         (vreset! open? false)
+         (locking open? nil))))))
 
 (comment ::bounded-controller-callbacks)

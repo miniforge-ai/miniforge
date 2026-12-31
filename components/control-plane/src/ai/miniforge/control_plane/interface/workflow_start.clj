@@ -18,6 +18,6 @@
    a zero-argument synchronous handoff or an anomaly. Never wait for provider completion
    here. Reconcile uncertain outcomes. Never replay a historical receipt to launch work."
   [host]
-  (partial boundary/launch! host))
+  (partial boundary/launch! :single host))
 
 (comment ::protected-host)

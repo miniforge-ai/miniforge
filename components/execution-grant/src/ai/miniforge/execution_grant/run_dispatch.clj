@@ -27,12 +27,13 @@
 
 (def ^{:stratum 0} Arguments
   [:tuple :any (conj schema/Attempt [:workflow/id :uuid] [:workflow/identity-digest schema/IdentityDigest])
-   durability/LaunchStopFlag fn?])
+   durability/LaunchStopFlag fn? durability/LaunchRecordCount])
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} invoke! [root owner stopped? prepare!]
-  (durability/with-current-record! root (str (:workflow/id owner)) settings/budget stopped?
-    (partial prepare-current! owner prepare!)))
+(defn ^{:stratum 1} invoke! [root owner stopped? prepare! record-count]
+  (let [budget (cond-> settings/budget (> record-count 1) (assoc :launch/record-count record-count))]
+    (durability/with-current-record! root (str (:workflow/id owner)) budget stopped?
+      (partial prepare-current! owner prepare!))))
 
 (comment ::never-wait-for-the-provider-under-the-publication-lock)

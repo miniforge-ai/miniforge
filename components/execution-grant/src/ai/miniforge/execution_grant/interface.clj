@@ -291,12 +291,16 @@
    The trusted prepare! must recheck grant, policy and revocation and return
    a zero-argument synchronous handoff or an anomaly. The coordinator claims
    before handoff. Observe completion outside this call and preserve evidence
-   even on cleanup failure. The owner map does not authenticate a caller."
-  [root owner stopped? prepare!]
-  (let [args [root owner stopped? prepare!]]
-    (if (valid-input? run-dispatch/Arguments args)
-      (run-dispatch/invoke! root owner stopped? prepare!)
-      (invalid :run/invalid run-dispatch/Arguments args))))
+   even on cleanup failure. The owner map does not authenticate a caller.
+   Trusted adapters may budget one to four serial record operations including
+   the snapshot (default one). Never derive this count from a request."
+  ([root owner stopped? prepare!]
+   (with-run-attempt! root owner stopped? prepare! 1))
+  ([root owner stopped? prepare! record-count]
+   (let [args [root owner stopped? prepare! record-count]]
+     (if (valid-input? run-dispatch/Arguments args)
+       (run-dispatch/invoke! root owner stopped? prepare! record-count)
+       (invalid :run/invalid run-dispatch/Arguments args)))))
 
 (defn ^{:stratum 1} register-identified-run-authority!
   "Reserve the UUID for the controller's already verified identity digest.

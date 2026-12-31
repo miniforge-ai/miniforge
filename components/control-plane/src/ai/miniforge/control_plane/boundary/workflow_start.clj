@@ -90,7 +90,7 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} launch! [{:keys [controller pin stop-flag] :as host} request actor]
+(defn ^{:stratum 2} launch! [scope {:keys [controller pin stop-flag] :as host} request actor]
   (try+
     (if (ready? host)
       (let [payload (volatile! nil)
@@ -104,7 +104,7 @@
             id (:workflow/id request)]
         (if-let [signed (identity/admit! (assoc controller :resolve-inputs capture) request actor)]
           (anomaly/let-ok [owner (acquire! host signed id)]
-            (exclusion/invoke! (:root pin) owner (stop-flag id)
+            (exclusion/invoke! scope (:root pin) owner (stop-flag id)
                                (partial prepare! host signed @payload owner)))
           (refused)))
       (refused))
