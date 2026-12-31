@@ -16,10 +16,12 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.sandbox-lifecycle.interface.activity
-  "API surface class 1. A separate authorized environment timeline."
+  "API surface class 1 for authorized local activity reads.
+   API surface class 2 for decoding the first-party JSON activity page."
   (:require
    [ai.miniforge.runtime-signing.interface.protocol :as protocol]
    [ai.miniforge.sandbox-lifecycle.activity :as activity]
+   [ai.miniforge.sandbox-lifecycle.activity-response :as wire]
    [malli.core :as m]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -32,6 +34,13 @@
    [:map {:closed true} [:tenant :uuid] [:environment :uuid] [:principal :uuid] [:session :uuid]
     [:caller [:and :string [:re #"\A[A-Za-z0-9_-]{1,256}\z"]]]
     [:authorization [:and :string [:re #"\A[0-9a-f]{64}\z"]]]]))
+
+(defn ^{:stratum 0} decode
+  "API surface class 2. Check an authenticated page for the requested local environment."
+  [id cursor limit data]
+  (when (and (string? id) (or (nil? cursor) (string? cursor))
+             (pos-int? limit) (bytes? data) (<= (alength ^bytes data) limit))
+    (wire/decode id cursor data)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
