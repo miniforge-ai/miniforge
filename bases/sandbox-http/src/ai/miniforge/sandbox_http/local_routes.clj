@@ -89,6 +89,10 @@
   (when (and (response/plain? service) (fn? (:resolve! service)) (fn? (:clock service))
              (response/plain? (:owner service)) (uuid? (:target service))
              (set? enabled) (every? #{:catalog :plan :list :inspect :create :status :events} enabled))
-    (zipmap enabled (map #(partial serve! service %) enabled))))
+    (let [route (fn [action]
+                  (fn [sid command]
+                    (let [answer (serve! service action sid command)]
+                      (if (held? (:fence service)) answer {:status 503}))))]
+      (zipmap enabled (map route enabled)))))
 
 (comment (bind {} #{}))
