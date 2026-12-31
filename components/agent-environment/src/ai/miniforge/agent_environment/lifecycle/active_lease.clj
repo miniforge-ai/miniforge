@@ -18,6 +18,7 @@
 (ns ai.miniforge.agent-environment.lifecycle.active-lease
   "Confirm the provider identity and read the current active lease."
   (:require
+   [ai.miniforge.agent-environment.interface.protocol :as protocol]
    [ai.miniforge.agent-environment.lease :as lease]
    [ai.miniforge.agent-environment.lifecycle :as lifecycle]
    [ai.miniforge.agent-environment.lifecycle.support :as support]
@@ -60,6 +61,15 @@
                (= (lease/request-key request) (lease/lease-key token)))
       token)))
 
+(defn- ^{:stratum 0} observed? [c row token request]
+  (let [{:environment/keys [namespace uid] :as environment} (get-in row [:ledger/entry :entry/environment])]
+    (when (and (string? uid) (seq uid) (= token (lease/lease-for request uid 1))
+               (= request (:environment/request environment))
+               (= namespace (lease/namespace-name request)))
+      (anomaly/let-ok [seen (protocol/observe (support/provider c)
+                                              {:target/namespace namespace :target/uid uid :target/generation 1})]
+        (and (= uid (:observed/uid seen)) (= 1 (:observed/generation seen)))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} confirmed-binding! [db k row]
@@ -84,6 +94,15 @@
                 (refusal/reason-anomaly :anomalies.agent-environment/environment-not-ready {})))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} observe-initial-acquisition [c acting grant-id request]
+  (when (eligible? acting request)
+    (let [k (lease/request-key request)
+          db (:controller/ledger c)]
+      (anomaly/let-ok [row (checked k (store/read-entry db k))
+                       token (original-token row grant-id request)
+                       found? (when token (observed? c row token request))]
+        (when found? (confirmed-binding! db k row))))))
 
 (defn ^{:stratum 2} initial-acquisition [c acting grant-id request]
   (when (eligible? acting request)
