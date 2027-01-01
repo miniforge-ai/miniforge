@@ -20,13 +20,15 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(deftest ^{:stratum 0} native-admission-precedes-retained-reads-even-for-internal-callers-test
-  (let [reads (atom 0)]
-    (with-redefs [plan/read! (fn [& _] (swap! reads inc) nil)]
-      (doseq [verify! [candidate/verify! recovery/verify!
-                       phase/verify-kubernetes-candidate-environment! phase/verify-kubernetes-baseline-recovery!]]
-        (is (= :invalid-input (:anomaly/type (verify! {} {:approved? true})))))
-      (is (zero? @reads)))))
+(defn- ^{:stratum 0} check-admission [verify! ctx input]
+  (let [reads (atom 0)
+        stop (anomaly/anomaly :unavailable "retained read reached" {})]
+    (with-redefs [plan/read! (fn [& _] (swap! reads inc) stop)]
+      (is (= :invalid-input (:anomaly/type (verify! {} {}))))
+      (is (= :invalid-input (:anomaly/type (verify! ctx (assoc input :approved? true)))))
+      (is (zero? @reads))
+      (is (= stop (verify! ctx input)))
+      (is (= 1 @reads)))))
 
 (defn- ^{:stratum 0} check-retained [{:keys [ctx plan-id input]} output]
   (let [report (:opsv/native-candidate-environment output)
@@ -57,6 +59,14 @@
     (is (empty? (get-in output [:anomaly/data :opsv/phase-output :opsv/phase-produced-artifact-refs])))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} native-admission-precedes-retained-reads-even-for-internal-callers-test
+  (fixtures/with-input
+    (fn [{:keys [ctx] :as fixture}]
+      (doseq [verify! [candidate/verify! phase/verify-kubernetes-candidate-environment!]]
+        (check-admission verify! ctx (:candidate/input fixture)))
+      (doseq [verify! [recovery/verify! phase/verify-kubernetes-baseline-recovery!]]
+        (check-admission verify! ctx (baseline/verification-input fixture))))))
 
 (defn- ^{:stratum 1} check-candidate [fixture]
   (let [[output calls] (fixtures/verify fixture (:candidate/routes fixture))
