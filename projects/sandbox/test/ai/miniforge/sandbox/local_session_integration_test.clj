@@ -138,6 +138,11 @@
         signed (sign dir (random-uuid))]
     (try
       (is (uuid? id))
+      (is (= expiry (registry/session-until! after id)))
+      (is (nil? (registry/session-until! after (random-uuid))))
+      (doseq [bad [(assoc after :clock (constantly expiry)) (assoc after :current? (constantly :unknown))
+                   (assoc after :fence (ReentrantLock.)) (assoc after :registration (random-uuid))]]
+        (is (nil? (registry/session-until! bad id))))
       (is (nil? (registry/start! after expiry)))
       (is (nil? (registry/installation! (assoc after :registration (random-uuid)))))
       (is (nil? (registry/installation! (assoc-in after [:registry :expected] (:expected (w/storage root "wrong"))))))
@@ -162,6 +167,7 @@
         (is (= 404 (read-status active signed)))
         (is (= 401 (read-status (registry/installation! (assoc after :current? (constantly false))) signed)))
         (is (true? (registry/withdraw! after id)))
+        (is (nil? (registry/session-until! after id)))
         (is (nil? (publish! after)))
         (is (= 401 (read-status active signed))))
       (finally (.unlock (:fence after))))

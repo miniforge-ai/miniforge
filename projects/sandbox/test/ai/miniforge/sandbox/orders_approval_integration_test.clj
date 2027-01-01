@@ -51,6 +51,11 @@
       (reset! live true)
       (is (= expected (approval/confirm! cfg basis true)))
       (is (= expected (verify cfg)))
+      (is (true? (approval/recheck! cfg expected)))
+      (let [raise #(approval/recheck! (assoc cfg :authorized? (fn [_] (throw (RuntimeException. ^Throwable %)))) expected)]
+        (is (thrown? AssertionError (raise (AssertionError.))))
+        (is (= [nil true] (try [(raise (InterruptedException.)) (.isInterrupted (Thread/currentThread))]
+                               (finally (Thread/interrupted))))))
       (let [again (assoc cfg :authorized? (constantly true))
             other (w/storage (:directory ports) "substitute")
             row (store/read-entry (:ledger db) key)]
@@ -74,6 +79,9 @@
                               [[:tenant] (random-uuid)] [[:target] (random-uuid)]
                               [[:policy-revision] 2] [[:authorized?] (constantly :indeterminate)]]]
           (is (nil? (approval/confirm! (assoc-in again path value) basis true))))
+        (doseq [[field value] [[:transport-hash fx/digest] [:cluster nil] [:policy-hash (apply str (repeat 64 "c"))] [:target (random-uuid)]
+                               [:expires-at (.plusSeconds end 1)] [:policy-revision 2]]]
+          (is (not (approval/recheck! (assoc cfg field value) expected))))
         (is (= row (store/read-entry (:ledger db) key)))
         (is (= expected (verify (assoc-in cfg [:approval-store :ledger]
                                           (:ledger (w/storage (:directory ports) "approvals"))))))

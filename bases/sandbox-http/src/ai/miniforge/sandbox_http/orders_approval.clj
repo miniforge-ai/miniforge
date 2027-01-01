@@ -62,6 +62,30 @@
                (= {:ledger/revision 1} (store/write-entry! db key nil signature)))
       {:ledger/revision 1 :ledger/entry signature})))
 
+(defn- ^{:stratum 0} statement [{:keys [context ports approval-store cluster transport-hash] :as config} key approval]
+  (cond-> [(:expected approval-store) key 1 (:expected ports) (:session context) (:caller context)
+           (get-in context [:snapshot :controllers (:principal approval)]) approval]
+    (or (contains? config :cluster) (contains? config :transport-hash)) (conj [:kubernetes/cluster-uid cluster transport-hash])))
+
+(defn- ^{:stratum 0} original? [{:keys [context tenant] :as config} approval]
+  (let [fields [:target :policy-revision :policy-hash :expires-at]]
+    (and (response/plain? approval) (= :allow (:policy approval))
+         (= tenant (get-in approval [:admission :scope :environment/tenant-id]))
+         (= (:principal approval) (get-in context [:principal :principal/id]))
+         (= (:policy-revision approval) (get-in context [:snapshot :mapping-revision]))
+         (= (select-keys config fields) (select-keys approval fields)))))
+
+(defn ^{:stratum 0} lookup!
+  "Only for read-only approval checks before submission. Never wrap a provider effect."
+  [read! & args]
+  (try+
+    (apply read! args)
+    (catch Object _
+      (let [fatal (cleanup/fatal-cause (:throwable &throw-context))]
+        (cond
+          (instance? Error fatal) (throw fatal)
+          (instance? InterruptedException fatal) (.interrupt (Thread/currentThread)))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} permitted? [{:keys [ports fence authorized?]} {:keys [admitted-at expires-at] :as approval}]
@@ -82,19 +106,23 @@
   "Use fresh trusted inputs under the authority fence. Supply the original
    absolute expiry, current policy digest and an independent positive check
    for this exact placement, live session, remaining budget and stop state.
+   For an orders acquisition supply the independently verified kube-system
+   UUID in :cluster and approved flattened content hash in :transport-hash.
    Pass true once for an explicitly approved decision. Use false to reopen.
    A match still requires revalidation of the plan and the worker grant."
   [config basis record?]
   (try+
     (let [{:keys [tenant fence context ports approval-store authorized?]} (when (response/plain? config) config)
           ready (and (held? fence) (boolean? record?) (fn? authorized?) (fn? (:clock ports))
+                     (or (not-any? #(contains? config %) [:cluster :transport-hash])
+                         (and (uuid? (:cluster config)) (string? (:transport-hash config))
+                              (re-matches #"[a-f0-9]{64}" (:transport-hash config))))
                      (every? response/plain? [config context ports approval-store basis (:scope basis) (:request basis)]))
           db (when ready (pinned approval-store))
           approval (when (ledger/durable? db) (current! config basis))
           key [:sandbox/orders-approval-v1 tenant (:operation-id basis)]
-          statement [(:expected approval-store) key 1 (:expected ports) (:session context) (:caller context)
-                     (get-in context [:snapshot :controllers (:principal approval)]) approval]]
-      (when (and (permitted? config approval) (verified? db key approval-store statement record?)
+          signed (statement config key approval)]
+      (when (and (permitted? config approval) (verified? db key approval-store signed record?)
                  (= approval (current! config basis)) (permitted? config approval))
         approval))
     (catch Object _
@@ -102,5 +130,16 @@
         (cond
           (instance? Error fatal) (throw fatal)
           (instance? InterruptedException fatal) (.interrupt (Thread/currentThread)))))))
+
+(defn ^{:stratum 2} recheck!
+  "After confirm!, recheck the signature and permission without acquiring another admission permit.
+   The issuer independently checks the original intent before claiming and launching."
+  [{:keys [tenant approval-store fence] :as config} approval]
+  (lookup!
+   #(let [key [:sandbox/orders-approval-v1 tenant (get-in approval [:admission :operation-id])]
+          db (when (and (held? fence) (original? config approval)) (pinned approval-store))]
+      (and (ledger/durable? db) (permitted? config approval)
+           (verified? db key approval-store (statement config key approval) false)
+           (permitted? config approval)))))
 
 (comment (confirm! {} nil false))
