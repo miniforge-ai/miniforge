@@ -233,15 +233,16 @@
      (assoc :files-in-scope (task-files-in-scope task-def context))
      (:task/component task-def)
      (assoc :task/component (:task/component task-def))
-     ;; The plan's tasks that build on this one: the review phase reads
-     ;; them to tell a caller still to come from a missing one. The run
-     ;; must review its whole change before any of it ships, so the gap
-     ;; still blocks there. When the tasks open pull requests, their work
-     ;; ships first (and the canonical workflow skips that review).
-     (and (seq (:task/dependent-tasks task-def))
+     ;; The plan's tasks whose work this one's worktree does not hold: the
+     ;; review phase reads them to tell a caller or writer still to come
+     ;; from a missing one. The run must review its whole change before
+     ;; any of it ships, so the gap still blocks there. When the tasks
+     ;; open pull requests, their work ships first (and the canonical
+     ;; workflow skips that review).
+     (and (seq (:task/other-plan-tasks task-def))
           (not (run-opens-prs? context))
           (run-has-review-phase? context))
-     (assoc :task/dependent-tasks (:task/dependent-tasks task-def))
+     (assoc :task/other-plan-tasks (:task/other-plan-tasks task-def))
      ;; PR provenance: parent run id + source spec, shared across the DAG's
      ;; PRs; :task/id (above) distinguishes them.
      (get-in context [:execution/input :spec/path])

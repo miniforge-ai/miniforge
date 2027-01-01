@@ -30,27 +30,30 @@
    :task/exclusive-files [(str "src/" (name id) ".clj")]
    :task/type :implement})
 
-(defn- ^{:stratum 0} dependent-descriptions [tasks]
-  (into {} (map (juxt :task/id #(mapv :task/description (:task/dependent-tasks %)))) tasks))
+(defn- ^{:stratum 0} listed-descriptions [tasks]
+  (into {} (map (juxt :task/id #(mapv :task/description (:task/other-plan-tasks %)))) tasks))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(deftest ^{:stratum 1} add-dependent-tasks-test
-  (testing "given a chain a <- b <- c → each task gets every task that reaches it, in plan order"
+(deftest ^{:stratum 1} add-other-plan-tasks-test
+  (testing "given a chain a <- b <- c → each task lists the tasks it does not depend on, in plan order"
     (is (= {:a ["Task b" "Task c"] :b ["Task c"] :c []}
-           (dependent-descriptions
-            (sut/add-dependent-tasks [(dag-task :a []) (dag-task :b [:a]) (dag-task :c [:b])])))))
-  (testing "given a diamond → the fan-in task is listed once"
-    (is (= {:a ["Task b" "Task c" "Task d"] :b ["Task d"] :c ["Task d"] :d []}
-           (dependent-descriptions
-            (sut/add-dependent-tasks [(dag-task :a []) (dag-task :b [:a])
-                                      (dag-task :c [:a]) (dag-task :d [:b :c])])))))
-  (testing "given a task nothing depends on → no key, so the task is as it was"
-    (let [tasks [(dag-task :a []) (dag-task :b [])]]
-      (is (= tasks (sut/add-dependent-tasks tasks)))))
-  (testing "a dependent carries its description, criteria and files only"
+           (listed-descriptions
+            (sut/add-other-plan-tasks [(dag-task :a []) (dag-task :b [:a]) (dag-task :c [:b])])))))
+  (testing "given a diamond → the two middle tasks list each other, and the fan-in task lists none"
+    (is (= {:a ["Task b" "Task c" "Task d"] :b ["Task c" "Task d"] :c ["Task b" "Task d"] :d []}
+           (listed-descriptions
+            (sut/add-other-plan-tasks [(dag-task :a []) (dag-task :b [:a])
+                                       (dag-task :c [:a]) (dag-task :d [:b :c])])))))
+  (testing "given two tasks with no path between them → each lists the other"
+    (is (= {:a ["Task b"] :b ["Task a"]}
+           (listed-descriptions (sut/add-other-plan-tasks [(dag-task :a []) (dag-task :b [])])))))
+  (testing "given a plan of one task → no key, so the task is as it was"
+    (let [tasks [(dag-task :a [])]]
+      (is (= tasks (sut/add-other-plan-tasks tasks)))))
+  (testing "a listed task carries its description, criteria and files only"
     (is (= [{:task/description "Task b"
              :task/acceptance-criteria ["b is done"]
              :task/exclusive-files ["src/b.clj"]}]
-           (:task/dependent-tasks
-            (first (sut/add-dependent-tasks [(dag-task :a []) (dag-task :b [:a])])))))))
+           (:task/other-plan-tasks
+            (first (sut/add-other-plan-tasks [(dag-task :a []) (dag-task :b [:a])])))))))

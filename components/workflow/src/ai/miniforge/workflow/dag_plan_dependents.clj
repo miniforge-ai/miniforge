@@ -16,44 +16,46 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.workflow.dag-plan-dependents
-  "Give each DAG task the plan's tasks that depend on it. A task's worktree
-   holds only its dependencies' work, so only a task that depends on this
-   one, directly or through others, can add a caller of its code. Its
-   reviewer reads them to tell a caller still to come from a missing one."
+  "Give each DAG task the plan's tasks whose work its worktree does not hold:
+   every task but itself and those it depends on. A task that depends on it
+   builds on its change; any other meets it in the review of the whole run.
+   Its reviewer reads them to tell a caller or writer still to come from a
+   missing one."
   (:require
    [ai.miniforge.workflow.dag-plan-component-deps :as component-deps]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn ^{:stratum 0} dependent-summary [dependent]
-  (select-keys dependent [:task/description :task/acceptance-criteria :task/exclusive-files]))
+(defn ^{:stratum 0} task-summary [task]
+  (select-keys task [:task/description :task/acceptance-criteria :task/exclusive-files]))
 
-(defn ^{:stratum 0} depends-on? [deps-map id other]
-  (and (not= id (:task/id other))
-       (component-deps/reaches? deps-map (:task/id other) id)))
+(defn ^{:stratum 0} outside-base? [deps-map id other]
+  (not (component-deps/reaches? deps-map id (:task/id other))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} with-dependent-tasks [deps-map dag-tasks task]
-  (let [dependents (filterv #(depends-on? deps-map (:task/id task) %) dag-tasks)]
+(defn ^{:stratum 1} with-other-plan-tasks [deps-map dag-tasks task]
+  (let [others (filterv #(outside-base? deps-map (:task/id task) %) dag-tasks)]
     (cond-> task
-      (seq dependents) (assoc :task/dependent-tasks (mapv dependent-summary dependents)))))
+      (seq others) (assoc :task/other-plan-tasks (mapv task-summary others)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} add-dependent-tasks
-  "DAG-TASKS, each with `:task/dependent-tasks`: a summary of every task that
-   reaches it through the final `:task/deps`, in plan order. A task nothing
-   depends on gets no key."
+(defn ^{:stratum 2} add-other-plan-tasks
+  "DAG-TASKS, each with `:task/other-plan-tasks`: a summary of every other task
+   it does not reach through the final `:task/deps`, in plan order. A task that
+   reaches every other one gets no key."
   [dag-tasks]
   (let [deps-map (component-deps/task-deps-map dag-tasks)]
-    (mapv #(with-dependent-tasks deps-map dag-tasks %) dag-tasks)))
+    (mapv #(with-other-plan-tasks deps-map dag-tasks %) dag-tasks)))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
-  (add-dependent-tasks [{:task/id :reader :task/deps []
-                         :task/description "Read a policy document from a URL."}
-                        {:task/id :cli :task/deps [:reader]
-                         :task/description "Add miniforge policy compile <url>."}])
+  (add-other-plan-tasks [{:task/id :reader :task/deps []
+                          :task/description "Read a policy document from a URL."}
+                         {:task/id :writer :task/deps []
+                          :task/description "Record each fetch the reader makes."}
+                         {:task/id :cli :task/deps [:reader]
+                          :task/description "Add miniforge policy compile <url>."}])
 
   :leave-this-here)
