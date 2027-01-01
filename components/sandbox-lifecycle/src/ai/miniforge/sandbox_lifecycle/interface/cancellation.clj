@@ -23,7 +23,8 @@
    [ai.miniforge.sandbox-lifecycle.cancellation-log :as log]
    [ai.miniforge.sandbox-lifecycle.early-stop :as stop]
    [ai.miniforge.sandbox-lifecycle.removed-stop :as removed]
-   [ai.miniforge.sandbox-lifecycle.start :as start]))
+   [ai.miniforge.sandbox-lifecycle.start :as start]
+   [ai.miniforge.sandbox-lifecycle.unsent-stop :as unsent]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -87,6 +88,15 @@
   (if (and (ready? ports) (uuid? target))
     (log/access! ports (partial stop/settle! target))
     :unavailable))
+
+(defn ^{:stratum 2} settle-unsent!
+  "Trusted worker only. Supply the original signed facts and confirmed
+   no-submission result under the service fence. A missing observation
+   or a provider error cannot establish this result."
+  [ports facts receipt now]
+  (when (and (ready? ports) (start/valid? facts) (= (:tenant ports) (:tenant facts))
+             (= receipt {:operation-id (:operation facts) :outcome :failed}) (instance? java.time.Instant now))
+    (log/access! ports (partial unsent/settle! facts now))))
 
 (defn ^{:stratum 2} settle-removed!
   "Controller only. After independent removal of the protected create
