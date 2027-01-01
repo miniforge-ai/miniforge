@@ -28,7 +28,9 @@ sequence when either service loses its lock. Confirm each result with
 a fresh application challenge. Check the separate cancellation
 register entry for the reset or clone as well as both allocations.
 The clone operation belongs to the source journal. Require the
-authority callback to bind it to this exact request.
+authority callback to bind it to this exact request. Include the same
+operation UUID in the durable destination claim. Check both service
+locks before continuing from any nested authorization callback.
 
 ## Testing Plan
 
@@ -39,7 +41,10 @@ application saw only one write and the source remained unchanged.
 Withdraw authority before reading and recover after reauthorization.
 Cancel an admitted reset before the write and an admitted clone before
 a later read. Cancel the source inside the final authorization callback.
-Verify the worker refuses each case. Check that private input fits the
+Try to adopt an earlier copy with a different operation UUID after
+cancellation. Drop the destination lock inside a source permission check.
+Verify the worker refuses each case. Change the orders before reset
+and verify the original rows through the independent read. Check that private input fits the
 provider limit of 509 bytes.
 
 ## Deployment Plan
@@ -48,7 +53,10 @@ Keep the adapter internal. Bind the service locks, authority callbacks
 and independent inventory before dispatch. Keep access closed until
 operation verification and a fresh access decision. For rollback stop
 new work and retain both journals, credentials and data receipts for
-reconciliation and separately authorized cleanup.
+reconciliation and separately authorized cleanup. Supply the clone UUID
+as `:operation` on the internal data ports. Previous claims without that
+UUID require separate reconciliation. Never infer the missing identity
+or repeat the write.
 
 ## Related Issues/PRs
 

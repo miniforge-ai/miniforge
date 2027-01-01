@@ -49,7 +49,7 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} lost! [service spec {:keys [acknowledge? calls]} _]
+(defn- ^{:stratum 1} lost! [service spec {:keys [acknowledge? calls data]} _]
   (let [request (confirmed spec)
         current? (atom true)
         owns? (fn [r b] (and @current? (= request r) (= (:binding spec) b)))
@@ -57,18 +57,24 @@
         confirm! #(reset/reconcile! subject spec request)]
     (reset! acknowledge? true)
     (is (= {:revision 1} (baseline/deliver! service spec)))
-    (reset! acknowledge? false)
-    (deny! subject spec request)
-    (is (= [:seed] @calls))
-    (is (nil? (reset/submit! subject spec request)))
-    (is (nil? (reset/submit! subject spec request)))
-    (is (= [:seed :reset] @calls))
-    (reset! current? false)
-    (is (nil? (confirm!)))
-    (reset! current? true)
-    (is (= 2 (:ledger/revision (confirm!))))
-    (is (= 2 (:ledger/revision (confirm!))))
-    (is (= [:seed :reset :read :read] @calls))))
+    (let [original (:orders @data)]
+      (is (seq original))
+      (swap! data assoc :orders [])
+      (is (empty? (:orders @data)))
+      (reset! acknowledge? false)
+      (deny! subject spec request)
+      (is (= [:seed] @calls))
+      (is (nil? (reset/submit! subject spec request)))
+      (is (nil? (reset/submit! subject spec request)))
+      (is (= [:seed :reset] @calls))
+      (is (= original (:orders @data)))
+      (reset! current? false)
+      (is (nil? (confirm!)))
+      (reset! current? true)
+      (is (= 2 (:ledger/revision (confirm!))))
+      (is (= 2 (:ledger/revision (confirm!))))
+      (is (= original (:orders @data)))
+      (is (= [:seed :reset :read :read] @calls)))))
 
 (defn- ^{:stratum 1} stopped! [service spec {:keys [acknowledge? calls]} _]
   (let [request (assoc-in (confirmed spec) [:ticket :operation] (fixtures/action! service spec :reset))

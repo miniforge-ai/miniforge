@@ -29,7 +29,7 @@
 (defn- ^{:stratum 0} exchange! [{:keys [source destination authorized? operation]} request action call!]
   (let [held? #(and (orders-access/held? (get-in source [:service :fence]))
                     (orders-access/held? (get-in destination [:service :fence])))
-        ports {:source (:store (:service source)) :destination (:store (:service destination))
+        ports {:operation operation :source (:store (:service source)) :destination (:store (:service destination))
                :authorized? (fn [op r] (and (= request r) (held?) (true? (authorized? operation op r)) (held?)))}
         plan (:plan (:spec destination))
         result (case action
@@ -44,7 +44,8 @@
     (when (and (response/plain? service) (response/plain? request)
                (= (:plan (:spec source)) (:plan spec))
                (not= (:pod (:spec source)) (:pod spec)))
-      (let [bound (assoc service :allowed? (partial access/permitted? pair request))]
+      (let [bound (assoc service :peer-fence (get-in source [:service :fence])
+                         :allowed? (partial access/permitted? pair request))]
         (driver/invoke! bound spec action (partial exchange! pair request action))))))
 
 ;------------------------------------------------------------------------------ Layer 2

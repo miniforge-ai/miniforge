@@ -35,8 +35,8 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} permitted? [{:keys [source destination authorized? operation]} request action binding pod]
-  (let [original (:service source)
-        target (:service destination)
+  (let [target (:service destination)
+        original (assoc (:service source) :peer-fence (:fence target))
         held? #(and (access/held? (:fence original)) (access/held? (:fence target)))]
     (and (held?) (uuid? operation)
          (not= operation (get-in request [:source :ticket :operation]))

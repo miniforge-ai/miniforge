@@ -63,7 +63,7 @@
                       :plan-digest (get-in context [:targets :plan :plan-digest])
                       :approve! (constantly :allow) :read! (constantly :allow))
         args (case verb :clone {"destinationProject" "orders-copy"} :reset {"confirm" true})
-        command {:key (name verb) :path (str "/v1/environments/" id "/actions/" (name verb))
+        command {:key (str (random-uuid)) :path (str "/v1/environments/" id "/actions/" (name verb))
                  :body {"version" "1.0" "expectedRevision" 1 "leaseId" "current"
                         "leaseGeneration" 1 "arguments" args}}
         op (action/admit! config journal (str id) row command)]
@@ -92,8 +92,8 @@
         _ (is (= pin (installation/lookup! installation scope)))
         _ (is (nil? (installation/lookup! installation (assoc scope :run (random-uuid)))))
         pod (str (random-uuid))
-        state {:permission (atom true) :calls (atom []) :refuse-reply? (atom false) :acknowledge? (atom false)}
-        driver (partial app/application! (:verifier pin) state (atom nil))
+        state {:data (atom nil) :baseline (atom nil) :permission (atom true) :calls (atom []) :refuse-reply? (atom false) :acknowledge? (atom false)}
+        driver (partial app/application! (:verifier pin) state (:data state))
         provider (env/fake-provider {:fake/workload-uid pod :fake/exec-fn driver :fake/clock (:clock ports)})
         runtime (assoc (checks/controller target (str (:directory ports) "/leases") (atom [])) :provider provider)
         live (app/provision! config runtime basis input)

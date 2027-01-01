@@ -41,13 +41,14 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} permitted? [{:keys [ports fence allowed?] :as service} {:keys [binding pod timeout-ms]} action]
-  (let [ticket (:ticket binding)
-        live (when (and (held? fence) (running? service ticket)) (candidate! service ticket))]
-    (when (and live (held? fence) (= (:operation ticket) (:operation-id live))
-               (= binding (admission/delivery-binding! ports live)) (held? fence)
-               (true? (allowed? action binding pod)) (held? fence)
+  (let [locked? #(and (held? fence) (or (not (contains? service :peer-fence)) (held? (:peer-fence service))))
+        ticket (:ticket binding)
+        live (when (and (locked?) (running? service ticket) (locked?)) (candidate! service ticket))]
+    (when (and live (locked?) (= (:operation ticket) (:operation-id live))
+               (= binding (admission/delivery-binding! ports live)) (locked?)
+               (true? (allowed? action binding pod)) (locked?)
                (.isBefore (.plusMillis ^Instant ((:clock ports)) timeout-ms) ^Instant (:expires-at live))
-               (held? fence) (running? service ticket))
+               (locked?) (running? service ticket) (locked?))
       live)))
 
 ;------------------------------------------------------------------------------ Layer 2

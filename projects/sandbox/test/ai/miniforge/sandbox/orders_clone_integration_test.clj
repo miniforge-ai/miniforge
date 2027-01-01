@@ -29,6 +29,21 @@
   {:ticket (get-in spec [:binding :ticket]) :storage-id (random-uuid)
    :credential-digest (get-in spec [:credential-pin :verifier])})
 
+(defn- ^{:stratum 0} lose-destination! [pair request]
+  (let [lock (java.util.concurrent.locks.ReentrantLock.)
+        checked (atom 0)
+        subject (-> pair
+                    (assoc-in [:destination :service :fence] lock)
+                    (assoc-in [:source :service :allowed?]
+                              (fn [& _]
+                                (when (= 1 (swap! checked inc)) (.unlock lock))
+                                true)))]
+    (.lock lock)
+    (try
+      (is (nil? (clone/deliver! subject request)))
+      (is (= 1 @checked))
+      (finally (when (.isHeldByCurrentThread lock) (.unlock lock))))))
+
 (defn- ^{:stratum 0} deny! [pair request]
   (let [deliver! #(clone/deliver! pair %)]
     (let [fence (java.util.concurrent.locks.ReentrantLock.)
@@ -72,6 +87,7 @@
     (is (= {:revision 1} (baseline/deliver! service spec)))
     (is (= 1 (:ledger/revision (baseline/verify! service spec))))
     (deny! pair request)
+    (lose-destination! pair request)
     (is (empty? @(:calls state)))
     (is (nil? (clone/deliver! pair request)))
     (is (nil? (clone/deliver! pair request)))
@@ -81,7 +97,12 @@
     (reset! allowed true)
     (is (= 1 (:ledger/revision (clone/reconcile! pair request))))
     (case boundary
-      :action (fixtures/stop! service op 1)
+      :action (do
+                (fixtures/stop! service op 1)
+                (let [next-id (fixtures/action! service spec :clone)
+                      later (assoc pair :operation next-id :authorized? (fn [id _ r] (and (= next-id id) (= request r))))]
+                  (is (not= op next-id))
+                  (is (nil? (clone/reconcile! later request)))))
       :source (let [cancel! (fn [id action r]
                               (when (= :read action)
                                 (fixtures/stop! service (get-in request [:source :ticket :operation]) 3))
