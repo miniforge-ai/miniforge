@@ -105,11 +105,8 @@
             (#{:refused :interrupted :eof :invalid-frame} message) message
             (true? (guard! holder (partial deliver! output handle! message))) (recur)
             :else (stopped))))
-      (catch InterruptedException _ (.interrupt (Thread/currentThread)) :interrupted)
       (catch Exception error
-        ;; Babashka cannot import InterruptedIOException. Its timeout subclasses are ordinary disconnects.
-        (when (= "java.io.InterruptedIOException" (.getName (class error)))
-          (.interrupt (Thread/currentThread)))
+        (session/restore-interrupt! error)
         (stopped)))))
 
 (comment (serve! nil nil nil nil nil))

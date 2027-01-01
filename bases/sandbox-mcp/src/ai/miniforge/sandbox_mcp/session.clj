@@ -21,7 +21,21 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} process! [phase invoke! msg]
+(defn ^{:stratum 0} restore-interrupt!
+  "Preserve cancellation across client and transport failures. Socket timeouts
+   also extend InterruptedIOException but do not signal cancellation."
+  [error]
+  ;; Babashka cannot import InterruptedIOException.
+  (loop [cause error seen #{}]
+    (cond
+      (or (nil? cause) (contains? seen cause)) nil
+      (or (instance? InterruptedException cause)
+          (= "java.io.InterruptedIOException" (.getName (class cause)))) (.interrupt (Thread/currentThread))
+      :else (recur (ex-cause cause) (conj seen cause)))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} process! [phase invoke! msg]
   (let [valid (and (rpc/plain? msg) (= "2.0" (get msg "jsonrpc")) (string? (get msg "method")))
         id (when valid (get msg "id"))
         envelope {:jsonrpc "2.0" :id (when (rpc/id? id) id)}]
@@ -32,12 +46,13 @@
       :else
       (try
         (merge envelope (rpc/respond! phase invoke! (get msg "method") (get msg "params" {})))
-        (catch InterruptedException _ (.interrupt (Thread/currentThread)) (merge envelope (rpc/error -32603)))
-        (catch Exception _ (merge envelope (rpc/error -32603)))))))
+        (catch Exception error
+          (restore-interrupt! error)
+          (merge envelope (rpc/error -32603)))))))
 
-;------------------------------------------------------------------------------ Layer 1
+;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 1} open
+(defn ^{:stratum 2} open
   "Trusted host only. Bind a separately authenticated agent and session.
    Supply a client that checks current delegation and service authorization
    through delivery for every [holder command]. Never bind an operator client.

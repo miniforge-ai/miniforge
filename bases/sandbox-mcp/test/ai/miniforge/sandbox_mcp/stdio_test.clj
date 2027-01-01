@@ -84,39 +84,46 @@
     (is (zero? (.size out)))))
 
 (deftest ^{:stratum 1} client-interrupt-stops-delivery
-  (let [out (ByteArrayOutputStream.)
-        stream (input (str hello catalog catalog))
-        client! (fn [& _] (throw (InterruptedException.)))]
-    (try
-      (let [end (stdio/serve! (holder) client! authorized! stream out)
-            interrupted (Thread/interrupted)]
-        (is (= :interrupted end))
-        (is interrupted)
-        (is (= (count catalog) (.available stream)))
-        (is (= 1 (count (str/split-lines (.toString out "UTF-8"))))))
-      (finally (Thread/interrupted)))))
+  (doseq [error [(InterruptedException.) (ex-info "client" {} (InterruptedException.))]]
+    (let [out (ByteArrayOutputStream.)
+          stream (input (str hello catalog catalog))
+          client! (fn [& _] (throw error))]
+      (try
+        (let [end (stdio/serve! (holder) client! authorized! stream out)
+              interrupted (Thread/interrupted)]
+          (is (= :interrupted end))
+          (is interrupted)
+          (is (= (count catalog) (.available stream)))
+          (is (= 1 (count (str/split-lines (.toString out "UTF-8"))))))
+        (finally (Thread/interrupted))))))
 
 (deftest ^{:stratum 1} blocked-read-preserves-interruption
-  (with-open [in (PipedInputStream.) source (PipedOutputStream. in)]
-    (let [out (ByteArrayOutputStream.)
-          done (promise)
-          worker (Thread. (fn []
-                            (let [end (stdio/serve! (holder) identity authorized! in out)]
-                              (deliver done [end (Thread/interrupted)]))))]
-      (.write source (int 32))
-      (.start worker)
-      (try
-        (loop [remaining 500]
-          (when (and (pos? remaining) (or (pos? (.available in))
-                                          (not= "TIMED_WAITING" (str (.getState worker)))))
-            (Thread/sleep 10)
-            (recur (dec remaining))))
-        (is (zero? (.available in)))
-        (.interrupt worker)
-        (is (= [:interrupted true] (deref done 5000 :timeout)))
-        (is (zero? (.size out)))
-        (finally (.interrupt worker) (.close source) (.join worker 5000)))
-      (is (not (.isAlive worker))))))
+  (doseq [client? [false true]]
+    (with-open [in (PipedInputStream.) source (PipedOutputStream. in)]
+      (let [out (ByteArrayOutputStream.)
+            stream (if client? (input (str hello catalog catalog)) in)
+            started (atom false)
+            client! (fn [& _] (when (compare-and-set! started false true) (.read in) (.read in)))
+            done (promise)
+            worker (Thread. (fn []
+                              (let [end (stdio/serve! (holder) client! authorized! stream out)]
+                                (deliver done [end (Thread/interrupted)]))))]
+        (.write source (int 32))
+        (.start worker)
+        (try
+          (loop [remaining 500]
+            (when (and (pos? remaining) (or (pos? (.available in))
+                                            (not= "TIMED_WAITING" (str (.getState worker)))))
+              (Thread/sleep 10)
+              (recur (dec remaining))))
+          (is (zero? (.available in)))
+          (is (= client? @started))
+          (.interrupt worker)
+          (is (= [:interrupted true] (deref done 5000 :timeout)))
+          (is (= (if client? 1 0) (count (remove empty? (str/split-lines (.toString out "UTF-8"))))))
+          (is (= (if client? (count catalog) 0) (.available stream)))
+          (finally (.interrupt worker) (.close source) (.join worker 5000)))
+        (is (not (.isAlive worker)))))))
 
 (deftest ^{:stratum 1} socket-timeout-is-a-disconnect
   (let [sink (proxy [OutputStream] [] (write [& _] (throw (SocketTimeoutException.))))]
@@ -145,6 +152,16 @@
     (is (= (count catalog) (.available stream)))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} client-timeout-is-a-service-failure
+  (let [client! (fn [& _] (throw (SocketTimeoutException.)))]
+    (try
+      (let [[end rows] (exchange! (holder) client! (input (str hello catalog)))
+            interrupted (Thread/interrupted)]
+        (is (= :eof end))
+        (is (= -32603 (get-in rows [1 "error" "code"])))
+        (is (not interrupted)))
+      (finally (Thread/interrupted)))))
 
 (deftest ^{:stratum 2} each-stream-requires-its-own-session
   (let [actor (holder)
