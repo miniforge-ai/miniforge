@@ -26,8 +26,9 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} authorized? [{:keys [reset-authorized? quiesced? allowed? fence] :as service} request action binding pod]
-  (let [live? #(and (access/held? fence) (access/running? service (:ticket request))
-                    (access/held? fence) (access/running? service (:ticket binding)) (access/held? fence))]
+  (let [held? #(and (access/held? fence) (access/unchanged? service))
+        live? #(and (held?) (access/running? service (:ticket request))
+                    (held?) (access/running? service (:ticket binding)) (held?))]
     (and (live?) (true? (allowed? action binding pod))
          (live?) (true? (quiesced? request binding))
          (live?) (true? (reset-authorized? request binding)) (live?))))
@@ -47,7 +48,7 @@
   (when (and (response/plain? service) (response/plain? request) (pos-int? (:revision request))
              (true? (:confirm request)) (response/plain? (:ticket request))
              (every? fn? [(:quiesced? service) (:allowed? service) (:reset-authorized? service)]))
-    (let [bound (assoc service :allowed? (partial authorized? service request))]
+    (let [bound (assoc service :authority service :allowed? (partial authorized? service request))]
       (driver/invoke! bound spec action (partial exchange! bound spec request action)))))
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -55,7 +56,10 @@
 (defn ^{:stratum 2} submit!
   "Hold the service fence. Bind the distinct reset ticket, expected revision
    and confirmation to current authorization. Confirm withdrawal and writer
-   quiescence on every check. Never repeat an uncertain submission."
+   quiescence on every check. Pin the service :revision to its positive
+   :authority-revision AtomicLong. Advance the counter under the fence
+   before any permission or writer state change, including in callbacks.
+   Never repeat an uncertain submission."
   [service spec request]
   (invoke! service spec request :reset))
 

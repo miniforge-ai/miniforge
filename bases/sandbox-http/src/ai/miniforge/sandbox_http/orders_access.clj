@@ -46,8 +46,10 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} permitted? [{:keys [ports fence allowed?] :as service} {:keys [binding pod timeout-ms]} action]
-  (let [locked? #(and (held? fence) (or (not (contains? service :peer-fence))
-                                        (and (held? (:peer-fence service)) (unchanged? (:authority service)))))
+  (let [paired? (contains? service :peer-fence)
+        locked? #(and (held? fence) (or (not paired?) (held? (:peer-fence service)))
+                      (or (and (not paired?) (not (contains? service :authority)))
+                          (unchanged? (:authority service))))
         ticket (:ticket binding)
         live (when (and (locked?) (running? service ticket) (locked?)) (candidate! service ticket))]
     (when (and live (locked?) (= (:operation ticket) (:operation-id live))
