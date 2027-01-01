@@ -25,10 +25,18 @@
    [ai.miniforge.sandbox-data.interface.dispatch :as dispatch]
    [ai.miniforge.sandbox-http.orders-credential :as credential]
    [ai.miniforge.sandbox-http.orders-installation :as installation]
-   [ai.miniforge.sandbox-http.response :as response])
-  (:import (java.util.concurrent.locks ReentrantLock)))
+   [ai.miniforge.sandbox-http.response :as response]
+   [slingshot.slingshot :refer [try+]])
+  (:import (java.nio.file Files LinkOption Path)
+           (java.util.concurrent.locks ReentrantLock)))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} flat? [^Path root]
+  (let [links (into-array LinkOption [LinkOption/NOFOLLOW_LINKS])]
+    (and (Files/isDirectory root links)
+         (with-open [items (Files/newDirectoryStream root)]
+           (every? #(Files/isRegularFile % links) (seq items))))))
 
 (defn- ^{:stratum 0} held? [fence]
   (and (instance? ReentrantLock fence) (.isHeldByCurrentThread ^ReentrantLock fence)
@@ -64,6 +72,20 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} separate-directories?
+  "Require two flat protected POSIX roots. Hold ancestry and mounts stable.
+   File identity detects aliases. A descendant requires a child directory."
+  [{:keys [^Path credentials ^Path transport-directory]}]
+  (try+
+    (and (instance? Path credentials) (instance? Path transport-directory)
+         (.isAbsolute credentials) (.isAbsolute transport-directory)
+         (not (Files/isSameFile credentials transport-directory))
+         (flat? credentials) (flat? transport-directory))
+    (catch java.io.IOException _ false)
+    (catch SecurityException _ false)
+    ;; DirectoryIteratorException is not available by name on Babashka.
+    (catch RuntimeException e (if (instance? java.io.IOException (ex-cause e)) false (throw e)))))
+
 (defn- ^{:stratum 1} recheck! [{:keys [fence approved! clock] :as config} original pin runtime basis]
   (when (and (held? fence) (= basis (get-in original [:approval :admission]))
              (= original (approved! basis)) (held? fence) (= pin (binding! config basis)) (held? fence))
@@ -94,5 +116,26 @@
     (let [review (reviewed! config basis)
           pin (when (and review (held? fence)) (binding! config basis))]
       (some->> pin (install review basis) (pair! basis (partial recheck! config review))))))
+
+(defn ^{:stratum 2} recovery-provider!
+  "Trusted worker only. Under the recovery fence, supply the original basis,
+   authenticated installation review with :input and :settings, cluster and
+   transport pin, and the recovery binding from the original reservation.
+   Reconstruct the services without launch approval. Namespace submission
+   stays disabled. Pass only to the recovery controller. Independently
+   authorize observation and any cleanup. Never hand this provider to a client."
+  [{:keys [fence tenant cluster transport-hash transport-directory exclusive-endpoint?] :as config} basis review expected]
+  (when (and (held? fence) (every? response/plain? [config basis review (:input review)])
+             (uuid? tenant) (= tenant (get-in basis [:scope :environment/tenant-id]))
+             (= "orders" (get-in basis [:request :plan-ref])) (uuid? cluster)
+             (every? #(and (string? %) (re-matches #"[0-9a-f]{64}" %)) [expected transport-hash])
+             (fn? exclusive-endpoint?) (local? (:settings review)) (separate-directories? config))
+    (let [pin (binding! config basis)
+          runtime (when (and pin (held? fence)) (:provider (install review basis pin)))
+          guarded (when (and runtime (held? fence))
+                    (kube/guard-acquisition runtime cluster (constantly false) transport-directory transport-hash exclusive-endpoint?))]
+      (when (and guarded (held? fence) (= expected (provider/recovery-binding guarded))
+                 (= pin (binding! config basis)) (held? fence))
+        guarded))))
 
 (comment (prepare! {} nil))

@@ -19,6 +19,7 @@
   (:require
    [ai.miniforge.agent-environment.interface.protocol :as provider]
    [ai.miniforge.agent-environment-kubernetes.interface :as kube]
+   [ai.miniforge.content-hash.interface :as hash]
    [ai.miniforge.ledger-store.interface :as ledger]
    [ai.miniforge.ledger-store.interface.protocol :as store]
    [ai.miniforge.runtime-signing.interface :as signing]
@@ -26,6 +27,7 @@
    [ai.miniforge.sandbox-http.orders-installation :as installation]
    [ai.miniforge.sandbox-http.orders-runtime :as runtime]
    [ai.miniforge.sandbox.orders-fixtures :as fixtures]
+   [cheshire.core :as json]
    [clojure.java.io :as io]
    [clojure.test :refer [deftest is]])
   (:import (java.nio.file Files LinkOption) (java.nio.file.attribute FileAttribute)
@@ -50,6 +52,56 @@
      :approval {:admission basis :principal (random-uuid) :target (:target scope) :policy :allow
                 :admitted-at time :expires-at (.plusSeconds time 60)
                 :policy-revision 1 :policy-hash (apply str (repeat 64 "b"))}}))
+
+(defn- ^{:stratum 0} recover! [config original root prepared]
+  (let [basis (get-in original [:approval :admission])
+        cluster (random-uuid)
+        directory (Files/createTempDirectory root "transport" (make-array FileAttribute 0))
+        transport (json/generate-string {:contexts [{:name "test" :context {:cluster "one" :user "local"}}]
+                                         :clusters [{:name "one" :cluster {:server "https://one.invalid" :certificate-authority-data "QQ=="}}]
+                                         :users [{:name "local" :user {:token "fixture"}}]})
+        digest (hash/content-hash transport)
+        opts (assoc (dissoc config :approved! :clock) :cluster cluster :transport-hash digest :transport-directory directory
+                    :exclusive-endpoint? (fn [uid pin] (and (= uid cluster) (= pin digest))))
+        calls (atom [])
+        system {:kind "Namespace" :apiVersion "v1" :metadata {:name "kube-system" :uid (str cluster)}}
+        run (fn [_ [op resource :as args] _]
+              (swap! calls conj [op resource])
+              {:kubectl/exit 0 :kubectl/err ""
+               :kubectl/out (case [op resource]
+                              ["config" "view"] (if (some #{"--flatten"} args) transport "https://one.invalid")
+                              ["get" "namespace"] (json/generate-string {:apiVersion "v1" :kind "List" :items [system]})
+                              (throw (AssertionError. "unexpected effect")))})
+        build kube/create-provider
+        prior (kube/guard-acquisition (build (:settings prepared) run) cluster (constantly true) directory digest (:exclusive-endpoint? opts))
+        pin (provider/recovery-binding prior)
+        review (dissoc original :approval)
+        restore runtime/recovery-provider!]
+    (with-redefs [kube/create-provider #(build % run)]
+      (let [rebuild #(restore % basis review pin)
+            fresh (rebuild opts)
+            target {:target/namespace "orders" :target/generation 1}]
+        (is (= pin (provider/recovery-binding fresh)))
+        (is (= (:settings prepared) (:settings fresh)))
+        (is (= {:observed/uid nil :observed/generation nil :observed/ready? false} (provider/observe fresh target)))
+        (with-redefs-fn {#'runtime/flat? (fn [_] (throw (RuntimeException. (java.io.IOException. "read"))))}
+          #(is (nil? (rebuild opts))))
+        (is (= provider/not-submitted @(provider/start-provision! fresh target {:environment/isolation :isolation/shared-kernel})))
+        (is (not-any? #(= "create" (first %)) @calls))
+        (doseq [bad [(assoc opts :credentials directory) (assoc opts :transport-directory (:credentials config))
+                     (dissoc opts :transport-hash) (assoc opts :transport-hash (hash/content-hash "other"))
+                     (assoc opts :exclusive-endpoint? (constantly false)) (assoc opts :target (random-uuid))
+                     (assoc opts :tenant (random-uuid)) (assoc opts :cluster (random-uuid)) (dissoc opts :installation)]]
+          (is (nil? (rebuild bad))))
+        (is (nil? (restore opts basis review (apply str (repeat 64 "b")))))
+        (is (nil? (restore opts (assoc-in basis [:request :plan-digest] "changed") review pin)))
+        (is (nil? (restore opts basis (assoc-in review [:settings :kubernetes/services] []) pin)))
+        (is (nil? (restore opts basis (assoc-in review [:settings :kubernetes/image] "other") pin)))
+        (let [child (Files/createTempDirectory directory "nested" (make-array FileAttribute 0))]
+          (is (nil? (rebuild opts)))
+          (Files/delete child))
+        (.unlock (:fence opts))
+        (try (is (nil? (rebuild opts))) (finally (.lock (:fence opts))))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -105,6 +157,7 @@
       (reset! live original)
       (reset! clock (.plusSeconds now 60))
       (is (nil? (resolve! basis)))
+      (recover! config original root provider)
       (reset! clock now)
       (is (= :allow (:policy (resolve! basis))))
       (Files/delete (.resolve credentials (str (:environment scope) ".orders")))
