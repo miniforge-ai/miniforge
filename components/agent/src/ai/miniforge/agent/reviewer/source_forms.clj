@@ -59,7 +59,7 @@
 (def ^{:stratum 0} definition-heads
   "The core heads whose form defines the name after the head. Inside another
    form, a call whose head starts with def, as `(default-opts x)`, defines nothing."
-  #{"def" "defn" "defn-" "defmacro" "defonce" "defmulti" "defmethod" "defprotocol" "defrecord" "deftype" "definterface"})
+  #{"def" "defn" "defn-" "defmacro" "defonce" "defmulti" "defmethod" "defprotocol" "defrecord" "deftype" "definterface" "definline" "defstruct"})
 
 (defn- ^{:stratum 0} located [{:keys [obj loc]}]
   (cond
@@ -88,8 +88,8 @@
   (let [chosen (take-nth 2 (rest (:form form)))]
     (cond
       (not (reader-conditional? form)) [form]
-      (:splicing? form)                (apply concat chosen)
-      :else                            chosen)))
+      (:splicing? form)                (mapcat branches (apply concat chosen))
+      :else                            (mapcat branches chosen))))
 
 (defn- ^{:stratum 0} core-form? [heads form]
   (let [head (when (seq? form) (first form))]
@@ -146,9 +146,6 @@
   [form]
   (when (core-form? type-heads form) (for [part (mapcat branches (rest form)) :when (scope/method-spec? part)] [(first form) (first part)])))
 
-(defn- ^{:stratum 1} top-level [form]
-  (if (reader-conditional? form) (mapcat top-level (branches form)) [form]))
-
 (defn ^{:stratum 1} test-names
   "The names of the `deftest` forms among FORMS, a file's top-level forms."
   [forms]
@@ -190,7 +187,7 @@
    TEXT does not read as Clojure."
   [text]
   (try+
-    (let [read  #(doall (mapcat top-level (edamame/parse-string-all (str text) (assoc read-opts :auto-resolve %))))
+    (let [read  #(doall (mapcat branches (edamame/parse-string-all (str text) (assoc read-opts :auto-resolve %))))
           names (aliases (read unresolved))]
       (read #(or (get names %) (unresolved %))))
     ;; edamame refuses syntax with an ex-info, whose data `try+` matches

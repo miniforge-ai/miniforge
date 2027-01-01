@@ -18,13 +18,15 @@
 (ns ai.miniforge.agent.reviewer.criteria-evidence-test-support
   "A change to check criteria evidence against: a source file, its test, a
    doc, a script, a script under `tests/` and a Clojure file that does not
-   read.")
+   read; and the files it left alone.")
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} source-path "components/x/src/ai/x/core.clj")
 
 (def ^{:stratum 0} unchanged-path "components/y/src/ai/y/main.clj")
+
+(def ^{:stratum 0} unchanged-script-path "scripts/app.py")
 
 (def ^{:stratum 0} test-path "components/x/test/ai/x/core_test.clj")
 
@@ -60,6 +62,18 @@
 
 (def ^{:stratum 0} spliced-method-call "(core/pause job)")
 
+(def ^{:stratum 0} nested-method-call "(core/resume job)")
+
+(def ^{:stratum 0} spliced-nested-method-call "(core/retire job)")
+
+(def ^{:stratum 0} struct-call "(struct core/layout 1)")
+
+(def ^{:stratum 0} inline-call "(core/twice ctx)")
+
+(def ^{:stratum 0} broken-call "(broken/f ctx)")
+
+(def ^{:stratum 0} script-call "run_checks(ctx)")
+
 (def ^{:stratum 0} helper-call "(core/helper ctx)")
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -70,8 +84,9 @@
                     "(defn- ^{:stratum 0} run-checks [ctx]\n  (check/all ctx))\n\n"
                     "(defn run! [ctx]\n  (run-checks\n    ctx\n    :strict))\n\n"
                     "(do #?@(:clj [(defn nested-fn [ctx] ctx)]))\n"
-                    "(extend-type String check/Runner (stop [s] s) #?(:clj (halt [s] s)) #?@(:cljs [(pause [s] s)]))\n"
-                    "(def registry (do (defn helper [x] (default-of old-fn x)) {}))\n"
+                    "(extend-type String check/Runner (stop [s] s) #?(:clj (halt [s] s)) #?@(:cljs [(pause [s] s)])\n"
+                    "  #?(:clj #?(:clj (resume [s] s))) #?@(:cljs [#?(:cljs (retire [s] s))]))\n"
+                    "(def registry (do (defn helper [x] (default-of old-fn x)) (defstruct layout :id) (definline twice [x] x) {}))\n"
                     "(comment (run-checks {} :strict) (defn old-fn [ctx] ctx))\n"
                     "(clojure.core/comment (defn old-fn [ctx] ctx))\n")
    test-path   "(ns ai.x.core-test)\n\n(deftest run-checks-test\n  (is (core/run! {})))\n;; (deftest ghost-test)\n"
@@ -82,4 +97,5 @@
    broken-path "(defn f ["})
 
 (def ^{:stratum 1} unchanged
-  {unchanged-path (str "(ns ai.y.main)\n\n(defn main [ctx]\n  " old-call "\n  " changed-var-call "\n  " nested-call "\n  " keyword-call "\n  " method-call "\n  " conditional-method-call "\n  " spliced-method-call "\n  " helper-call ")\n")})
+  {unchanged-path (str "(ns ai.y.main)\n\n(defn main [ctx]\n  " old-call "\n  " changed-var-call "\n  " nested-call "\n  " keyword-call "\n  " method-call "\n  " conditional-method-call "\n  " spliced-method-call "\n  " helper-call "\n  " nested-method-call "\n  " spliced-nested-method-call "\n  " struct-call "\n  " inline-call "\n  " broken-call ")\n")
+   unchanged-script-path (str script-call "\n")})

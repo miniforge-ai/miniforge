@@ -19,7 +19,8 @@
   "Checks the evidence a review cites for each acceptance criterion against
    the text of each file it cites: the change's copy, or the repository's for a file it
    left alone. That file shows only a criterion met before the change, so may not cite a
-   use of a var or method a changed file defines: a test in the change shows that."
+   use of a var or method a changed file defines: a test in the change shows that. A
+   changed file not read as Clojure forms counts as defining each whole word it holds."
   (:require [ai.miniforge.agent.reviewer.source-forms :as forms]
             [ai.miniforge.agent.reviewer.source-text :as text]
             [ai.miniforge.agent.scope-paths :as paths]
@@ -63,11 +64,11 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} defined-names [texts]
-  (set (for [[path content] texts
-             :when (forms/clojure-path? path)
-             [_ bound] (mapcat definitions (forms/read-forms content))]
-         (name bound))))
+(defn- ^{:stratum 1} defined-in [texts]
+  (let [readings (for [[path content] texts] [content (when (forms/clojure-path? path) (forms/read-forms content))])
+        names    (set (for [[_ parsed] readings [_ bound] (mapcat definitions parsed)] (name bound)))
+        unread   (keep (fn [[content parsed]] (when (nil? parsed) content)) readings)]
+    (fn [cited] (or (contains? names cited) (some #(text/word-in? % cited) unread)))))
 
 (defn- ^{:stratum 1} entry-problem
   [changed unchanged defined {:keys [met? kind file] :or {kind :behavior} :as entry}]
@@ -115,7 +116,7 @@
    - `:file`: `:file` itself, a file the change added or edited, not deleted."
   [criterion-count entries changed unchanged]
   (let [cited (group-by :criterion entries)
-        check (partial entry-problem changed unchanged (defined-names changed))]
+        check (partial entry-problem changed unchanged (defined-in changed))]
     (vec (keep #(criterion-finding % (get cited %) check) (range 1 (inc criterion-count))))))
 
 ;; Rich comment
