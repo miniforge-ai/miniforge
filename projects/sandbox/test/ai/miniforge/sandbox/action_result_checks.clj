@@ -20,6 +20,7 @@
    [ai.miniforge.sandbox-client.interface.installation :as installation]
    [ai.miniforge.sandbox-client.interface.socket :as socket]
    [ai.miniforge.sandbox-client.interface.operations :as client]
+   [ai.miniforge.sandbox-http.action-publication :as publication]
    [ai.miniforge.sandbox-http.data-actions :as data]
    [ai.miniforge.sandbox-lifecycle.interface.action-record :as action]
    [cheshire.core :as json]
@@ -94,6 +95,23 @@
       (is (nil? (lookup! (:pins settings) op)))
       (is (= pos (action/complete! ports journal row op step))))
     (is (= receipt (lookup! (:pins settings) op)))
+    (let [prior @live
+          output (atom [])
+          report! (fn [_ _ _ _ value] (swap! output conj value) true)
+          status! #(call! [:status op])]
+      (try
+        (with-redefs [publication/publish! report!]
+          (swap! live update :actions assoc :observe-result! (constantly observation) :disclose! (constantly :deny))
+          (status!)
+          (is (empty? @output))
+          (swap! live assoc-in [:actions :disclose!] (constantly :allow))
+          (status!)
+          (is (= [(dissoc receipt :pins)] @output))
+          (reset! output [])
+          (swap! live assoc-in [:actions :read!] (constantly :deny))
+          (is (= :missing (:outcome (status!))))
+          (is (empty? @output)))
+        (finally (reset! live prior))))
     (installed! settings (lookup! (:pins settings) op) op)
     (is (nil? (lookup! (:pins settings) (random-uuid))))
     (is (nil? (action/receipt! (assoc ports :read! (constantly :deny)) journal op)))

@@ -169,7 +169,7 @@
                     :policy-project (get-in context [:targets :project])
                     :actions (assoc (select-keys db [:expected :directory]) :custody (:custody journal)
                                     :plan-digest fx/digest :approve! (constantly :allow) :read! (constantly :allow))})
-        service {:fence fence :target target :owner owner :clock (:clock ports) :epoch "private" :policy-revision 1
+        service {:fence fence :receipt-registry {:fence fence} :target target :owner owner :clock (:clock ports) :epoch "private" :policy-revision 1
                  :resolve! (fn [_] @live) :db ports :journal journal}
         key-path (.toPath (File. (.getParentFile (File. dir)) "operator.key"))
         path (Files/createFile key-path (into-array FileAttribute

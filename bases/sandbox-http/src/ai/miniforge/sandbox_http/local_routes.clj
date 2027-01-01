@@ -23,7 +23,6 @@
    [ai.miniforge.sandbox-http.catalog :as catalog]
    [ai.miniforge.sandbox-http.data-actions :as data]
    [ai.miniforge.sandbox-http.inventory :as inventory]
-   [ai.miniforge.sandbox-http.operations :as operations]
    [ai.miniforge.sandbox-http.plan :as plan]
    [ai.miniforge.sandbox-http.response :as response]
    [ai.miniforge.sandbox-http.timeline :as timeline]
@@ -106,10 +105,10 @@
       (inventory/perform! {:actor actor :request-session sid
                            :rows rows :policy-revision policy-revision :policy-project policy-project} command)
       (#{:create :events :status} route)
-      (operations/perform! (assoc service :context context :policy-project policy-project
-                                  :clock clock :allow? (guard allow?)
-                                  :read-action! (partial cancel/readable! service control
-                                                         (when actions (partial data/read! actions (:journal service))))) command)
+      (data/perform! actions (assoc service :context context :policy-project policy-project
+                                    :clock clock :allow? (guard allow?)
+                                    :read-action! (partial cancel/readable! service control
+                                                           (when actions (partial data/read! actions (:journal service))))) command)
       :else {:status 404})))
 
 ;------------------------------------------------------------------------------ Layer 2
