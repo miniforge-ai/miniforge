@@ -28,7 +28,8 @@
    No function here prints or returns the token or the value."
   (:require
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
-   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.acquisition :refer [without-interrupt]]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.acquisition
+    :refer [attach-outcome! attaching-on-throw mark-cleanup-throw! without-interrupt]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container :refer [attempt-label]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.dir-trust :as dir-trust]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway :as gateway]
@@ -38,11 +39,12 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process
     :refer [default-release-timeout-ms exit-failure run-runtime-process-timed run-runtime-timed]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.session-files :as session-files]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.throwables :refer [suppress-where-rethrown!]]
    [ai.miniforge.dag-executor.result :as result]
    [ai.miniforge.resource-cleanup.interface :as cleanup]
    [clojure.java.io :as io]
    [clojure.string :as str]
-   [slingshot.slingshot :refer [try+]])
+   [slingshot.slingshot :refer [throw+ try+]])
   (:import
    (java.io File)
    (java.nio.file Files Path)
@@ -173,6 +175,18 @@
         (assoc-in [:error :data :release-record] record)
         (update-in [:error :message] str " " (get-in released [:error :message])))))
 
+(defn ^{:stratum 0} carrying-record
+  "(f), a removal, whose throw is marked as a cleanup's
+   (`mark-cleanup-throw!`) and rethrown carrying `record` (no secret in
+   it) under `:release-record` on a suppressed ex-info
+   (`suppress-where-rethrown!`), so the caller can release it again."
+  [record f]
+  (try+ (f)
+        (catch Object _
+          (mark-cleanup-throw! (:throwable &throw-context))
+          (suppress-where-rethrown! (:throwable &throw-context) (ex-info "release record" {:release-record record}))
+          (throw+))))
+
 (defn ^{:stratum 0} remove-program-dir!
   "Deletes the program directory `dir`: ok, else
    `:egress/gateway-release-failed` with what failed, returned and not
@@ -242,8 +256,11 @@
    process's user owns and alone can write, it is deleted and the result
    is the same refusal; a delete that fails (`remove-program-dir!`) is
    under its `:cleanup`, and the attempt and directory under its
-   `:release-record` (`with-cleanup`). A throw while it is checked or
-   filled removes it and propagates (`cleanup/after-failure!`). The
+   `:release-record` (`with-cleanup`); one that throws carries the refusal
+   on its throw (`attaching-on-throw`). A throw while it is checked or
+   filled removes it and propagates (`cleanup/after-failure!`); a delete
+   that throws carries the attempt and directory under `:release-record`
+   on its own throw (`carrying-record`). The
    directory's name starts with `program-dir-prefix` of `attempt`."
   [files config attempt]
   (if-let [missing (first (remove io/resource files))]
@@ -258,11 +275,13 @@
             (let [{:keys [status row]} (dir-trust/check-made-dir made (:uid root))]
               (if (= :trusted status)
                 (fill-program! (.toFile made) files config)
-                (with-cleanup (unsafe-program-dir status row made)
-                  (remove-program-dir! (str made))
-                  {:attempt attempt :program-dir (str made)})))
+                (let [refusal (unsafe-program-dir status row made)]
+                  (with-cleanup refusal
+                    (attaching-on-throw refusal #(remove-program-dir! (str made)))
+                    {:attempt attempt :program-dir (str made)}))))
             (catch Object _
-              (cleanup/after-failure! (:throwable &throw-context) remove!))))))))
+              (cleanup/after-failure! (:throwable &throw-context)
+                                      #(carrying-record {:attempt attempt :program-dir (str made)} remove!)))))))))
 
 (defn ^{:stratum 1} run-step
   "Runs runtime `args` for step `message-key` of the sidecar's start: ok,
@@ -330,7 +349,8 @@
    together, stops it, reads the gateway's evidence lines from it and
    removes it, by id (§5.8.9), then removes each network that carries the
    label, then the program directory when its name records the same
-   attempt. Another acquisition's
+   attempt. A record with no sidecar, a program directory's alone, lists
+   no container. Another acquisition's
    resources stay, and its evidence is not read. Every step runs even when
    one before it fails, a failed read of the evidence included. It runs
    out of reach of an interrupt (`without-interrupt`): an interrupted
@@ -342,26 +362,32 @@
    sidecar, or the program directory, whose removal failure is returned,
    not thrown, unless it is an Error or an interrupt. A failure carries
    the same entry in its data: once the sidecar is gone, a second release
-   can only find `:no-sidecar`."
+   can only find `:no-sidecar`. A directory removal that throws carries
+   the first failure of the steps before it, else a release failure for
+   the directory, that entry included either way (`attaching-on-throw`)."
   [descriptor {:keys [attempt sidecar networks program-dir drain-ms]}]
   (without-interrupt
    (fn []
-     (let [owned    (owned-sidecars descriptor sidecar attempt)
+     (let [owned    (if sidecar (owned-sidecars descriptor sidecar attempt) {:ids []})
            evidence (read-evidence descriptor (first (:ids owned)) drain-ms)
            removed  (and owned
                          (every? #(zero? (:exit (run-runtime-timed default-release-timeout-ms descriptor "rm" "-f" %)))
                                  (:ids owned)))
            nets     (mapv #(network/remove-network! descriptor % attempt) (reverse networks))
-           dir      (if (and program-dir (owned-dir? program-dir (program-dir-prefix attempt)))
-                      (remove-program-dir! program-dir)
-                      (result/ok {}))]
-       (if-let [failure (cond
-                          (some (complement result/ok?) nets) (first (remove result/ok? nets))
-                          (not removed)
-                          (failed :egress/gateway-release-failed :gateway/sidecar-remove-failed {:sidecar sidecar})
-                          (not (result/ok? dir)) dir)]
-         (result/map-err failure #(update % :data merge evidence))
-         (result/ok (assoc evidence :released? true)))))))
+           outcome  (fn [dir]
+                      (if-let [failure (cond
+                                         (some (complement result/ok?) nets) (first (remove result/ok? nets))
+                                         (not removed)
+                                         (failed :egress/gateway-release-failed :gateway/sidecar-remove-failed
+                                                 {:sidecar sidecar})
+                                         (not (result/ok? dir)) dir)]
+                        (result/map-err failure #(update % :data merge evidence))
+                        (result/ok (assoc evidence :released? true))))]
+       (outcome (if (and program-dir (owned-dir? program-dir (program-dir-prefix attempt)))
+                  (attaching-on-throw (outcome (failed :egress/gateway-release-failed :gateway/program-dir-remove-threw
+                                                       {:dir program-dir}))
+                                      #(remove-program-dir! program-dir))
+                  (result/ok {})))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -381,10 +407,16 @@
    capsule joins after `run`. On a failure, what this call created is
    removed and the failure returned, with a failed removal under its
    `:cleanup` and the record under `:release-record`. On a throw, an
-   interrupt included, it is removed through `cleanup/after-failure!`, a
-   failed removal is suppressed on the throw with the same data, and the
-   throw propagates. `release!` runs out of reach of an interrupt, so a
-   step the interrupt ended, which leaves the flag set, is still removed."
+   interrupt included, it is removed through `cleanup/after-failure!`, and
+   a removal that fails is suppressed with the same data on the throw and on
+   the Error or interrupt in its cause chain (`suppress-where-rethrown!`),
+   its result attached as an outcome too (`attach-outcome!`). On either
+   path a removal that throws carries the record on its own
+   throw, which after a throw `after-failure!` rethrows or suppresses;
+   after a returned failure that throw carries the failure too
+   (`attaching-on-throw`).
+   `release!` runs out of reach of an interrupt, so a step the interrupt
+   ended, which leaves the flag set, is still removed."
   [descriptor {:keys [attempt container-name topology resolved token program-files image-wait-ms] :as launch}]
   (let [sidecar (gateway/sidecar-name-for container-name)
         image   (gateway-image/ensure-image! descriptor image-wait-ms (:build-timeout-ms resolved))
@@ -396,18 +428,26 @@
                  :drain-ms    (gateway/drain-ms resolved)
                  :networks    (mapv :name (:networks topology))
                  :program-dir dir
-                 :capsule-attach (:capsule-attach topology)}]
+                 :capsule-attach (:capsule-attach topology)}
+        ;; A release that throws carries the record, as a failed one does
+        ;; (`with-cleanup`), so the caller can release it again.
+        release-keeping-record! (fn [] (carrying-record record #(release! descriptor record)))]
     (cond
       (not (result/ok? image))  image
       (not (result/ok? staged)) staged
       :else
-      (let [gate (try+ (gated-argv descriptor launch sidecar id dir)
+      (let [;; A delete after the gate that fails keeps the directory's
+            ;; record, and one that throws carries it, with the gate's
+            ;; refusal when it returned one: no network or sidecar exists.
+            dir-record {:attempt attempt :program-dir dir}
+            gate (try+ (gated-argv descriptor launch sidecar id dir)
                        (catch Object _
                          (cleanup/after-failure! (:throwable &throw-context)
-                                                 (partial session-files/delete-tree! dir))))
+                                                 #(carrying-record dir-record (partial session-files/delete-tree! dir)))))
             argv (get-in gate [:data :argv])]
         (if-not (result/ok? gate)
-          (with-cleanup gate (remove-program-dir! dir) record)
+          (with-cleanup gate (attaching-on-throw gate #(carrying-record dir-record (partial remove-program-dir! dir)))
+            dir-record)
           (let [steps   (concat
                          (for [{:keys [name bridge create]} (:networks topology)]
                            (fn [_] (network/create-network! descriptor name bridge attempt create)))
@@ -425,12 +465,13 @@
                           (catch Object _
                             (let [t (:throwable &throw-context)]
                               (cleanup/after-failure!
-                               t #(let [released (release! descriptor record)]
+                               t #(let [released (release-keeping-record!)]
                                     (when-not (result/ok? released)
-                                      (.addSuppressed ^Throwable t
-                                                      (ex-info (str (get-in released [:error :message]))
-                                                               {:cleanup        (:error released)
-                                                                :release-record record}))))))))]
+                                      (suppress-where-rethrown!
+                                       t (ex-info (str (get-in released [:error :message]))
+                                                  {:cleanup        (:error released)
+                                                   :release-record record}))
+                                      (attach-outcome! t released)))))))]
             (if (result/ok? started)
               (result/ok record)
-              (with-cleanup started (release! descriptor record) record))))))))
+              (with-cleanup started (attaching-on-throw started release-keeping-record!) record))))))))

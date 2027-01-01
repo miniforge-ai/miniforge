@@ -22,20 +22,24 @@
    failed start made."
   (:require
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.acquisition :as acq]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.dir-trust :as dir-trust]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway :as gateway]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-acquire :as gateway-acquire]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-image :as gateway-image]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-sidecar :as sidecar]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.gateway-topology :as topology]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process :as process]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.session-files :as session-files]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.throwables :as throwables]
    [ai.miniforge.dag-executor.protocols.impl.runtime.process :as runtime-process]
    [ai.miniforge.dag-executor.result :as result]
    [ai.miniforge.subprocess.interface :as subprocess]
    [clojure.edn :as edn]
    [clojure.java.io :as io]
    [clojure.string :as str]
-   [clojure.test :refer [deftest is testing]])
+   [clojure.test :refer [deftest is testing]]
+   [slingshot.slingshot :refer [try+]])
   (:import
    (java.nio.file Files LinkOption)
    (java.nio.file.attribute FileAttribute PosixFilePermissions)))
@@ -105,7 +109,8 @@
    `inspect` reports it stopped when `exits?`. `interrupt` names where the thread is
    interrupted: :run ends that command as the real helpers do (exit 130,
    the flag left set) and :logs sets the flag during a read of the logs.
-   `throws` names the step that throws an IOException: :deliver. While
+   `throws` names the step that throws: :deliver throws an IOException,
+   :deliver-wrapped an ex-info whose cause is an AssertionError. While
    the flag is set, every command ends at once with exit 130, as a real
    one does. Each `run` prints a new full id, kept in `:ids` by name; the
    secret's `exec` and `logs` reach the container a name holds now, or the
@@ -205,6 +210,8 @@
                  (cond
                    (.isInterrupted (Thread/currentThread)) {:exit 130 :out "" :err "FAKE interrupted"}
                    (and stdin-bytes (= :deliver throws))   (throw (java.io.IOException. "FAKE pipe closed"))
+                   (and stdin-bytes (= :deliver-wrapped throws))
+                   (throw (ex-info "FAKE wrapped" {} (AssertionError. "FAKE fatal")))
                    (and stdin-bytes (fail :deliver))       {:exit 1 :out "" :err "FAKE exec error"}
                    :else (do (when stdin-bytes (swap! delivered conj (target (nth args 2))))
                              (merge {:out "" :err ""} (answer (vec args))))))}))
@@ -352,6 +359,26 @@
           (is (str/includes? (get-in r [:error :message]) "FAKE cannot delete"))
           (is (= attempt (get-in r [:error :data :release-record :attempt])))
           (is (sidecar/owned-dir? dir (sidecar/program-dir-prefix attempt)))))
+      (finally (delete (str root))))))
+
+(deftest ^{:stratum 1} test-a-refused-program-directory-whose-delete-throws-an-error-keeps-the-refusal-and-the-record
+  (let [root   (Files/createTempDirectory "gateway-root-" (make-array FileAttribute 0))
+        delete session-files/delete-tree!]
+    (try
+      (let [e    (with-redefs [sidecar/temp-root          (constantly (str root))
+                               dir-trust/check-made-dir   (constantly {:status :not-own-dir
+                                                                       :row    {:path "FAKE" :uid 4242 :mode 040755 :dir? true}})
+                               session-files/delete-tree! (fn [_] (throw (AssertionError. "FAKE disk")))]
+                   (try+ (sidecar/stage-program! program-files {} attempt) nil
+                         (catch Object _ (:throwable &throw-context))))
+            tree (throwables/suppressed-tree e)]
+        (testing "given a refused program directory whose delete throws an Error → that Error, the refusal on it"
+          (is (= "FAKE disk" (ex-message e)))
+          (is (= [:egress/gateway-program-dir-unsafe]
+                 (keep #(get-in (::acq/outcome (ex-data %)) [:error :code]) tree))))
+        (testing "given the same → the directory's record on it, for a release to retry"
+          (is (some #(sidecar/owned-dir? % (sidecar/program-dir-prefix attempt))
+                    (keep #(get-in (ex-data %) [:release-record :program-dir]) tree)))))
       (finally (delete (str root))))))
 
 (deftest ^{:stratum 1} test-the-ready-wait-bounds-each-read-and-ignores-a-late-ready-line
@@ -682,14 +709,130 @@
       (is (empty? @(:networks rt)) (pr-str why))
       (is (not (.exists (io/file (:program-dir record)))) (pr-str why)))))
 
-(deftest ^{:stratum 2} test-a-removal-that-fails-after-a-throw-is-suppressed-on-it
-  (let [rt (fake-runtime {:throws :deliver :fail #{:network-rm}})
-        e  (with-runtime rt #(try (sidecar/start! podman (launch)) nil (catch Throwable t t)))
-        s  (first (.getSuppressed ^Throwable e))]
-    (is (instance? java.io.IOException e))
-    (is (= :egress/network-remove-failed (get-in (ex-data s) [:cleanup :code])))
-    (is (= [(str capsule "-net")] (get-in (ex-data s) [:release-record :networks])))
-    (is (not-any? #(str/includes? (pr-str (ex-data s)) %) [token ((:value resolved))]))))
+(deftest ^{:stratum 2} test-a-removal-that-fails-after-a-throw-is-suppressed-on-what-propagates
+  (doseq [[label throws thrown]
+          [["given a step that throws → the record suppressed on the throw" :deliver java.io.IOException]
+           ["given a step whose throw has an Error cause → the record suppressed on the Error, which propagates"
+            :deliver-wrapped AssertionError]]]
+    (testing label
+      (let [rt (fake-runtime {:throws throws :fail #{:network-rm}})
+            e  (with-runtime rt #(try+ (sidecar/start! podman (launch)) nil
+                                       (catch Object _ (:throwable &throw-context))))
+            s  (first (.getSuppressed ^Throwable e))]
+        (is (instance? thrown e))
+        (is (= :egress/network-remove-failed (get-in (ex-data s) [:cleanup :code])))
+        (is (= [(str capsule "-net")] (get-in (ex-data s) [:release-record :networks])))
+        (is (not-any? #(str/includes? (pr-str (ex-data s)) %) [token ((:value resolved))]))))))
+
+(deftest ^{:stratum 2} test-the-acquire-reports-the-first-release-of-a-start-that-throws
+  (let [rt       (fake-runtime {:throws :deliver :fail #{:network-rm}})
+        gateways (atom {})
+        e        (with-runtime rt #(try+ (gateway-acquire/start! podman gateways (launch) 1000) nil
+                                         (catch Object _ (:throwable &throw-context))))
+        r        (#'acq/acquire-failed-result e)
+        released (filter #(= :egress/network-remove-failed (get-in % [:error :code])) (get-in r [:error :data :outcomes]))]
+    (testing "given a step that throws and a first release whose network removal fails → that release's failure, once, in the acquire's :outcomes"
+      (is (instance? java.io.IOException e))
+      (is (= :acquire-failed (get-in r [:error :code])))
+      (is (= 1 (count released)))
+      (is (= [(str capsule "-net")] (:networks (get @gateways capsule))) "the record a release can retry")
+      (is (not-any? #(str/includes? (pr-str r) %) [token ((:value resolved))])))
+    (some-> (staged-dir rt) session-files/delete-tree!)))
+
+(deftest ^{:stratum 2} test-the-acquire-keeps-the-record-of-a-start-that-throws-with-an-error-cause
+  (let [delete session-files/delete-tree!]
+    (doseq [[label opts delete!]
+            [["given a removal that fails → the record on the Error, kept" {:fail #{:network-rm}} delete]
+             ["given a removal that throws an Error → the record on that throw, suppressed on the Error, kept" {}
+              (fn [_] (throw (AssertionError. "FAKE disk")))]]]
+      (let [rt       (fake-runtime (assoc opts :throws :deliver-wrapped))
+            gateways (atom {})
+            e        (with-redefs [session-files/delete-tree! delete!]
+                       (with-runtime rt #(try+ (gateway-acquire/start! podman gateways (launch) 1000) nil
+                                               (catch Object _ (:throwable &throw-context)))))]
+        (testing label
+          (is (= "FAKE fatal" (ex-message e)))
+          (is (= [(str capsule "-net")] (:networks (get @gateways capsule))) "the record a release can retry"))
+        (some-> (staged-dir rt) delete)))))
+
+(deftest ^{:stratum 2} test-the-acquire-keeps-the-record-of-a-failed-start-whose-release-throws
+  (let [delete   session-files/delete-tree!
+        rt       (fake-runtime {:fail #{:deliver}})
+        gateways (atom {})
+        e        (with-redefs [session-files/delete-tree! (fn [_] (throw (AssertionError. "FAKE disk")))]
+                   (with-runtime rt #(try+ (gateway-acquire/start! podman gateways (launch) 1000) nil
+                                           (catch Object _ (:throwable &throw-context)))))]
+    (testing "given a delivery that fails and a release that throws an Error → that throw, the record kept"
+      (is (= "FAKE disk" (ex-message e)))
+      (is (= [(str capsule "-net")] (:networks (get @gateways capsule))) "the record a release can retry"))
+    (testing "given the same → the delivery's failure and the directory's release failure on the throw, for the acquire's :outcomes"
+      (is (= #{:egress/gateway-start-failed :egress/gateway-release-failed}
+             (set (map #(get-in % [:error :code]) (acq/attached-outcomes e)))))
+      (is (= 2 (count (acq/attached-outcomes e)))))
+    (some-> (staged-dir rt) delete)))
+
+(deftest ^{:stratum 2} test-a-staging-throw-whose-delete-throws-keeps-the-directorys-record
+  (let [delete   session-files/delete-tree!
+        gateways (atom {})
+        e        (with-redefs [sidecar/fill-program!       (fn [& _] (throw (java.io.IOException. "FAKE write")))
+                               session-files/delete-tree! (fn [_] (throw (java.io.IOException. "FAKE disk")))]
+                   (with-runtime (fake-runtime {})
+                     #(try+ (gateway-acquire/start! podman gateways (launch) 1000) nil
+                            (catch Object _ (:throwable &throw-context)))))
+        kept     (get @gateways capsule)]
+    (testing "given a program file's write that throws and a delete that throws → the write's throw, the directory's record kept"
+      (is (= "FAKE write" (ex-message e)))
+      (is (= attempt (:attempt kept)))
+      (is (str/includes? (str (:program-dir kept)) (sidecar/program-dir-prefix attempt)) "the record a release can retry")
+      (is (some-> (:program-dir kept) io/file .isDirectory)))
+    (testing "given the same → the delete's throw marked as a cleanup's, for the acquire's :cleanup-throws"
+      (is (= ["java.io.IOException"] (keep #(::acq/cleanup-throw (ex-data %)) (throwables/suppressed-tree e)))))
+    (testing "given that record → its release lists no container and deletes the directory"
+      (let [rt       (fake-runtime {})
+            released (with-runtime rt #(sidecar/release! podman kept))]
+        (is (:ok? released) (pr-str released))
+        (is (= [] @(:calls rt)))
+        (is (not (some-> (:program-dir kept) io/file .exists)))))
+    (when-let [dir (:program-dir kept)]
+      (when (.exists (io/file dir)) (delete dir)))))
+
+(deftest ^{:stratum 2} test-a-gate-failure-whose-delete-throws-keeps-the-directorys-record
+  (let [delete session-files/delete-tree!
+        start  (fn [gateways launch thrown]
+                 (with-redefs [session-files/delete-tree! (fn [_] (throw thrown))]
+                   (with-runtime (fake-runtime {})
+                     #(try+ (gateway-acquire/start! podman gateways launch 1000) nil
+                            (catch Object _ (:throwable &throw-context))))))
+        kept?  (fn [record] (sidecar/owned-dir? (:program-dir record) (sidecar/program-dir-prefix attempt)))]
+    (testing "given a gate refusal whose delete throws an Error → that throw, the directory's record kept, the refusal on it"
+      (let [gateways (atom {})
+            e        (start gateways (assoc (launch) :token (subs image-id 7 50)) (AssertionError. "FAKE disk"))
+            kept     (get @gateways capsule)]
+        (is (= "FAKE disk" (ex-message e)))
+        (is (kept? kept) "the record a release can retry")
+        (is (= [:security-policy-violation]
+               (keep #(get-in (::acq/outcome (ex-data %)) [:error :code]) (throwables/suppressed-tree e))))
+        (some-> (:program-dir kept) delete)))
+    (testing "given a gate that throws and a delete that throws → the gate's throw, the directory's record kept"
+      (let [gateways (atom {})
+            e        (with-redefs [sidecar/gated-argv (fn [& _] (throw (java.io.IOException. "FAKE gate")))]
+                       (start gateways (launch) (java.io.IOException. "FAKE disk")))
+            kept     (get @gateways capsule)]
+        (is (= "FAKE gate" (ex-message e)))
+        (is (kept? kept) "the record a release can retry")
+        (is (= ["java.io.IOException"] (keep #(::acq/cleanup-throw (ex-data %)) (throwables/suppressed-tree e)))
+            "the delete's throw marked as a cleanup's")
+        (some-> (:program-dir kept) delete)))
+    (testing "given a gate refusal whose delete fails, not throws → the directory's record alone, no sidecar or network"
+      (let [gateways (atom {})
+            r        (with-redefs [session-files/delete-tree! (fn [_] (throw (java.io.IOException. "FAKE disk")))]
+                       (with-runtime (fake-runtime {})
+                         #(gateway-acquire/start! podman gateways (assoc (launch) :token (subs image-id 7 50)) 1000)))
+            kept     (get @gateways capsule)]
+        (is (= :security-policy-violation (get-in r [:error :code])))
+        (is (= #{:attempt :program-dir} (set (keys kept))))
+        (is (kept? kept) "the record a release can retry")
+        (some-> (:program-dir kept) delete)))))
 
 (deftest ^{:stratum 2} test-a-directory-that-cannot-be-removed-is-a-release-failure-not-a-throw
   (let [rt     (fake-runtime {})
@@ -710,6 +853,29 @@
       (finally
         (delete (:program-dir record))
         (some-> (staged-dir failed) delete)))))
+
+(deftest ^{:stratum 2} test-a-directory-delete-that-throws-keeps-the-releases-evidence
+  (let [delete  session-files/delete-tree!
+        release (fn [rt record]
+                  (with-redefs [session-files/delete-tree! (fn [_] (throw (AssertionError. "FAKE disk")))]
+                    (with-runtime rt #(try+ (sidecar/release! podman record) nil
+                                            (catch Object _ (:throwable &throw-context))))))]
+    (doseq [[label opts code] [["a sidecar and its network removed" {} :egress/gateway-release-failed]
+                               ["a network removal that fails" {:fail #{:network-rm}} :egress/network-remove-failed]]]
+      (let [rt     (fake-runtime opts)
+            record (:data (with-runtime rt #(sidecar/start! podman (launch))))]
+        (try
+          (testing (str "given " label " and a directory delete that throws an Error → that Error, carrying "
+                        code " with the evidence, not a completed release")
+            (let [e        (release rt record)
+                  outcomes (acq/attached-outcomes e)]
+              (is (= "FAKE disk" (ex-message e)))
+              (is (= [code] (map #(get-in % [:error :code]) outcomes)))
+              (is (= [[evidence-line]] (map #(get-in % [:error :data :evidence/model-gateway]) outcomes)))
+              (is (not-any? :released? (map :data outcomes)))
+              (is (empty? @(:sidecars rt)))))
+          (finally
+            (delete (:program-dir record))))))))
 
 (deftest ^{:stratum 2} test-release-finishes-under-an-interrupt-and-sets-it-again
   (doseq [[label pending?] [["an interrupt pending before release" true]

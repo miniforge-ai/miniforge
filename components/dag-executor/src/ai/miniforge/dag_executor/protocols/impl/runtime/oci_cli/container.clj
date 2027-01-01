@@ -283,7 +283,9 @@
 
 (defn ^{:stratum 1} remove-attempt-containers
   "Remove each container launch `attempt` made, found by its
-   `attempt-label`, or by LABEL when given. A `run -d` that fails can
+   `attempt-label`, or by LABEL when given, and when given CONTAINER-NAME
+   only the one of that name: the gateway's sidecar carries the capsule's
+   attempt label and is left to its own release. A `run -d` that fails can
    leave the container it created, since the runtime removes one whose
    start failed only with `--rm`. A container of the same name that
    another attempt made has another label and is left in place. The list
@@ -291,10 +293,12 @@
    the runtime lists none or removes each it lists, false when the list
    or a removal fails."
   ([descriptor attempt] (remove-attempt-containers descriptor attempt attempt-label))
-  ([descriptor attempt label]
-   (let [listed (run-runtime-timed default-release-timeout-ms descriptor
-                                   "ps" "-a" "-q" "--no-trunc"
-                                   "--filter" (str "label=" label "=" attempt))
+  ([descriptor attempt label] (remove-attempt-containers descriptor attempt label nil))
+  ([descriptor attempt label container-name]
+   (let [listed (apply run-runtime-timed default-release-timeout-ms descriptor
+                       "ps" "-a" "-q" "--no-trunc"
+                       "--filter" (str "label=" label "=" attempt)
+                       (when container-name ["--filter" (str "name=^" container-name "$")]))
          ids    (remove str/blank? (str/split-lines (get listed :out "")))]
      (result/ok {:released? (and (zero? (:exit listed))
                                  (every? #(zero? (:exit (run-runtime-timed default-release-timeout-ms

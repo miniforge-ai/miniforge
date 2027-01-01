@@ -41,6 +41,17 @@
 ;; ============================================================================
 (def ^{:stratum 0} default-workdir "/workspace")
 
+(defn ^{:stratum 0} agent-backend
+  "The backend whose CLI the capsule runs: env-config's :agent-backend, or
+   else the configured [:llm :backend]. `build-launch-plan` keeps its
+   credentials, and `gateway-acquire/prepare` refuses a model gateway of
+   another backend."
+  [env-config]
+  ;; `or`, not a get default: the user config is read only when env-config
+  ;; names no backend.
+  (or (:agent-backend env-config)
+      (get-in (config/load-merged-config) [:llm :backend])))
+
 (defn ^{:stratum 0} keep-alive-command
   "The capsule's main process. With a time limit in milliseconds it is
    `/bin/sleep` for that many seconds, rounded up: when it exits the
@@ -187,10 +198,7 @@
   ([image-digest env-config] (build-launch-plan image-digest env-config {}))
   ([image-digest env-config image-env]
    (let [trust-level (get execution-plan/trust-levels (:trust-level env-config) :untrusted)
-         ;; `or`, not a get default: the user config is read only when
-         ;; env-config names no backend.
-         backend     (or (:agent-backend env-config)
-                         (get-in (config/load-merged-config) [:llm :backend]))
+         backend     (agent-backend env-config)
          served      (:model-gateway/credential-names env-config)
          keep-names  (cond-> (-> agent-credential-names
                                  (into (llm/backend-credential-env backend))

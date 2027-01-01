@@ -466,15 +466,19 @@ answers it with `204` and no body, never contacts the upstream for it, and recor
 (§5.8.10). Such a route needs no token (§5.8.5).
 
 The upstream is the declared `:upstream`, unless the miniforge process env sets the backend's base-URL variable
-(§5.2). That value then replaces `:upstream`. It MUST be an `https` URL with a host, a port from 1 to 65535 if
-it gives one, and no query or fragment, since the relay appends each request's path and query to it (§5.8.5), or
-the acquisition fails with `:egress/gateway-upstream-invalid`. The capsule never chooses the upstream.
+(§5.2). That value then replaces `:upstream`. It MUST be an `https` URL with a host, no userinfo, a port from 1
+to 65535 if it gives one, and no query or fragment, since the relay appends each request's path and query to it
+(§5.8.5), or the acquisition fails with `:egress/gateway-upstream-invalid`. The capsule never chooses the
+upstream.
 
 The acquisition fails with `:egress/credential-not-substitutable`, before it creates anything, when:
 
 1. the backend has no `:gateway` declaration, as for `:codex` today;
 2. the launch's credential is not the declared `:credential-env`, as for `CLAUDE_CODE_OAUTH_TOKEN` today;
-3. no value resolves for the declared credential (§5.8.3).
+3. no value resolves for the declared credential (§5.8.3);
+4. `:model-gateway/backend` is not a keyword, a refusal that names the value's type and never the value;
+5. the launch's agent backend, its `:agent-backend` or else the configured `[:llm :backend]`, is not the gateway's
+   backend, since the agent's CLI would read a credential the gateway does not serve.
 
 A declared `:drain-ms` that is not a whole number from 1 to 2147483647 (`Integer/MAX_VALUE`, the gateway's
 `max-drain-ms`) fails it with `:egress/gateway-drain-invalid`, before the credential checks. Under that bound the
@@ -641,8 +645,10 @@ the container's configuration, which `inspect` prints, so §2.2 item 2's env fil
    reported with the refusal, with the directory to remove.
 6. The sidecar runs with the capsule's hardening flags: `--cap-drop=ALL`, `--read-only`,
    `--security-opt=no-new-privileges`, a non-root user, and the registry's memory, CPU and process limits.
-7. Its complete mount set is the read-only root, the read-only program directory, and item 1's tmpfs. Nothing
-   else is writable. Podman's `--read-only` adds writable tmpfs mounts at `/tmp`, `/var/tmp` and `/dev/shm`
+7. Its complete mount set is the read-only root, the read-only program directory, item 1's tmpfs, and the
+   registry's `:default-mounts-mask` for the runtime: for Podman, an empty read-only tmpfs at `/run/secrets`,
+   the path its `mounts.conf` default line mounts into every container. Nothing else is writable. Podman's
+   `--read-only` adds writable tmpfs mounts at `/tmp`, `/var/tmp` and `/dev/shm`
    unless `--read-only-tmpfs=false` is given (measured on Podman 5.8.3), so the sidecar argv carries the
    registry's flag that turns them off. The gateway needs no `/tmp`: in the gateway image, with every path but
    item 1's tmpfs read-only, a babashka program using the gateway's libraries (http-kit's server and the JDK
@@ -659,8 +665,9 @@ host path, and these rules:
    limits, each given once with the registry's value. A boolean flag counts only as the runtime reads it: in
    `--http-proxy false` Podman reads `false` as the image.
 3. One host mount: the program directory, read-only, given as `-v` or `--volume`. No `--mount`, runtime socket,
-   other bind mount, volume or writable bind. The only tmpfs is the secret path of item 1, with item 1's options,
-   and the registry's flag that stops the runtime adding its own writable mounts is present (item 7).
+   other bind mount, volume or writable bind. The tmpfs mounts are the secret path of item 1, with item 1's
+   options, then the runtime's `:default-mounts-mask` as the registry gives it, and the registry's flag that
+   stops the runtime adding its own writable mounts is present (item 7).
 4. Attachment only to the networks §5.8.2 gives the sidecar for the launch's profile.
 5. No published port (`-p`, `--publish`, `-P`, `--publish-all`).
 6. The image as the id §8.3's build produced (`sha256:<64 hex>`), with `--pull=never`.
@@ -807,7 +814,10 @@ A `Basic` envelope is never built, because the gateway sends the value in its ow
    sidecar the runtime reports stopped fails the start, ready line or not. The delivery and each read of the
    sidecar's stdout and state name it by the full container id its `run` printed, not by its name. A `run` that
    prints no full id fails the start.
-4. Create the capsule on its network, with §5.8.3's env and the ownership label.
+4. Gate the capsule's launch again, with the time left before the run's deadline then, so its keep-alive does not
+   include the time step 3 took. The keep-alive counts from the capsule's own start, in whole seconds rounded up
+   (`launch/keep-alive-command`). A deadline passed by then creates nothing, and steps 2 and 3 are undone as
+   for a failed start. Create the capsule from that plan on its network, with §5.8.3's env and the ownership label.
 5. Bootstrap the workspace (N11 §4.2).
 
 The ownership id is the acquisition's attempt UUID, which the executor already sets on the capsule as label
@@ -819,7 +829,19 @@ Release removes the capsule before it stops the sidecar. No request can start af
 flight ends as soon as the gateway sees its client close (§5.8.10), so the sidecar's grace can be short. Release
 then stops the sidecar with the runtime's `stop` and a grace longer than the declaration's `:drain-ms`, so the
 gateway's own wait ends before the runtime kills it, and the stop command's timeout is derived from that grace.
-It reads the stopped sidecar's stdout (§5.8.10) and then removes it.
+It reads the stopped sidecar's stdout (§5.8.10) and then removes it. A capsule whose removal fails does not keep the
+sidecar: release still stops and removes it, since a sidecar kept beside a capsule release could not stop would keep
+that capsule's path to the credential, and release returns the capsule's failure.
+
+An acquire that fails after step 3 undoes steps 2 and 3. A sidecar release that fails there is tried once more,
+keeping the first release's evidence entry when it had one, unless the retry read complete evidence, which is
+kept. One that fails again leaves the acquire's failure naming what is left, under `:gateway-left`: the attempt,
+the sidecar's name and the networks' names, and nothing else. A release there that throws is rethrown unchanged,
+carrying the first release's failure, when there was one, and `:gateway-left` when a record is left. An acquire
+that finishes after its caller stopped waiting, at its deadline or on an interrupt of the caller, is held by no
+caller. It is released, and a release of it that fails or throws is logged with its code or class and
+`:gateway-left`, as is one whose capsule was not removed. One that failed is logged with its code when it carries
+`:gateway-left`, and no release runs.
 
 Release learns the ownership id only from the executor's record of the acquisition. It never derives the id
 from a resource found by name, the capsule's label included: a capsule of a later acquisition can reuse the
@@ -1430,7 +1452,7 @@ Baseline forbids or a host-path PersistentVolume it does not allow. Selection th
 | N11D2.EG.44 | MUST | Run the sidecar only from the id the executor's own build of the bundled context produced, never from an image found by name (§8.3). |
 | N11D2.EG.45 | MUST | Grant `:network-modes/isolated` only when every live fact the runtime's registry qualification lists holds a measured value and the version is a release at least its least version; otherwise fail with `:egress/runtime-unqualified` naming the fact (§8.1). |
 | N11D2.EG.46 | MUST | Set `NO_PROXY` and `no_proxy` in a gateway capsule's env to include the gateway, merged with any existing value (§5.8.3). |
-| N11D2.EG.47 | MUST | Give the sidecar only a read-only root, the read-only program directory and one capped `noexec` owner-only tmpfs, with the runtime's added writable mounts turned off (§5.8.4). |
+| N11D2.EG.47 | MUST | Give the sidecar only a read-only root, the read-only program directory, one capped `noexec` owner-only tmpfs and the runtime's empty read-only mask, with the runtime's added writable mounts turned off (§5.8.4). |
 | N11D2.EG.48 | MUST | Fail a gateway launch whose capsule env would hold a `:provider-env` variable non-blank with `:egress/provider-mode-unsupported`, naming it, before any network or container exists (§5.8.1). |
 | N11D2.EG.49 | MUST | Record `:evidence/model-gateway-unavailable` with the reason, never an empty `:evidence/model-gateway`, when release cannot read the gateway's lines whole; the reason holds none of the runtime's stderr (§5.8.10). |
 | N11D2.EG.50 | MUST | Remove the capsule before stopping the sidecar; stop it with a grace longer than `:drain-ms` and read its lines only once it has stopped; end the gateway's output with the drained line and its request count, and count the lines whole only when exactly that many precede it, else record `:not-drained` or `:count-mismatch` (§5.8.9, §5.8.10). |
@@ -1659,8 +1681,9 @@ sender's, apart from the controls' own. Source NAT can hide that sender's addres
     variables hold the preset host and the gateway's name.
 46. The sidecar's mounts, read from `inspect` and from `/proc/self/mounts` in the sidecar, are the read-only
     root, the read-only program directory and the secret tmpfs with `noexec`, `nosuid`, `nodev`, mode `0700`
-    and a 1 MiB cap; writing to `/tmp`, `/var/tmp` and `/dev/shm` fails. A sidecar argv with another mount, a
-    writable bind, or without the flag that stops runtime-added tmpfs mounts fails §5.8.4's gate.
+    and a 1 MiB cap, and on Podman an empty read-only tmpfs at `/run/secrets`; writing to `/tmp`, `/var/tmp` and
+    `/dev/shm` fails. A sidecar argv with another mount, a writable bind, without the runtime's mask, or without
+    the flag that stops runtime-added tmpfs mounts fails §5.8.4's gate.
 47. At release, a sidecar whose logs cannot be read, because `logs` fails, times out or passes the runner's
     capture limit, is removed with its networks, and the evidence is `:evidence/model-gateway-unavailable` with
     the reason and no `:evidence/model-gateway`. So is the evidence of a release for which no sidecar holds the
@@ -1731,7 +1754,7 @@ PR. Paths are under `components/dag-executor/src/ai/miniforge/dag_executor/` unl
   sets `:model-gateway/capsule-env` over the launch's own values, and adds `:model-gateway/no-proxy`'s host names to
   NO_PROXY and no_proxy. `security-gate-check` (`oci_cli/launch.clj`) refuses such a launch when it cannot read the
   image's ENV, and any launch whose capsule would hold a non-blank `:model-gateway/provider-env` variable
-  (`:egress/provider-mode-unsupported`). No code sets those keys yet.
+  (`:egress/provider-mode-unsupported`). Only `gateway-env-config` (`oci_cli/gateway_acquire.clj`) sets those keys.
 - **Open-egress warning.** The OCI-CLI executor records `:egress/open?` on the capsule's metadata from the
   launch plan's security args (`open-egress?`, `oci_cli/container.clj`): true with no profile and for `:standard`
   and `:full`. Governed mode warns for each such capsule a run uses, whether the run acquired it
@@ -1740,7 +1763,34 @@ PR. Paths are under `components/dag-executor/src/ai/miniforge/dag_executor/` unl
   (`components/workflow/src/ai/miniforge/workflow/environment_notifications.clj`) logs the warning and publishes
   a `:capsule/open-egress` event, which the CLI prints on stderr in every output mode. A capsule whose metadata
   does not say, such as a Kubernetes one, gets a text saying its egress could not be confirmed as restricted.
-- **Model gateway.** No acquisition creates a gateway, a gateway token or an isolated network. `oci_cli/gateway.clj`
+- **Model gateway.** An OCI acquisition whose env-config has the key `:model-gateway/backend`, which no caller sets
+  yet, gets a gateway (§5.8.9). `prepare` (`oci_cli/gateway_acquire.clj`) runs before the task image build and the
+  session mount: it refuses, a value that is not a backend's keyword included, named by its type only, and an
+  agent backend other than the gateway's (`launch/agent-backend`, which `build-launch-plan` reads too), or gives
+  the env-config the gate checks, with a new token. The sidecar starts before the capsule. The gate runs again
+  after the start, and the capsule launches from that plan, with the time left then, or not at all once the
+  deadline has passed. The capsule, by the id its create returned, joins the networks its own launch's record names
+  before bootstrap (`attach!`, `connect!`). A failure after the start, or a release, removes the capsule, then the
+  sidecar, whether the capsule's removal succeeds, fails or throws. A failed acquire then deletes its session
+  directory once the capsule is gone, even when the gateway's release throws, and keeps a failed sidecar release
+  under `[:error :data :model-gateway]`; a release whose sidecar release fails keeps the capsule's own release under
+  `:capsule`, and one whose sidecar release throws carries the capsule's release on the throw. A start whose own
+  removal fails or throws keeps the record it left, the program directory's alone when staging threw or the
+  sidecar's gate failed and its delete failed or threw, a thrown start's from anywhere in the throw's suppressed tree
+  (`throwables/suppressed-tree`, which visits each throwable once), under the capsule's name, unless another record
+  holds that name, so a release can try again. A start that fails,
+  returned or thrown, lists no capsule: it releases its own gateway once, a kept record included, and deletes its
+  session directory. A throw in an acquire or its rollback keeps the gateway's release and any failure it
+  replaced under the `:acquire-failed` error's `:outcomes`, and the class name of each cleanup's own throw under
+  `:cleanup-throws` (`oci_cli/acquisition.clj`). A rollback releases the gateway with
+  `gateway-acquire/rollback-release!`, which tries a failed release once more, keeps complete evidence the retry
+  read (`with-evidence-of`), names what a second failure left (`left`) under `:gateway-left`, and attaches the
+  first failure and what is left to a release's throw (`attaching-left-on-throw`).
+  `gateway-acquire/late-release!` releases an acquire that finished after its caller stopped waiting (its deadline
+  or an interrupt) and logs a release that fails, throws or leaves its capsule (`:released? false`)
+  (`:oci/late-release-failed`). `gateway-acquire/late-failure!` logs such an acquire that failed with
+  `:gateway-left` (`:oci/late-acquire-left`). A sidecar release whose program
+  directory delete throws carries the result of the steps before it, its evidence entry included. `oci_cli/gateway.clj`
   holds the sidecar's plan as data, and only the gateway's own namespaces (`oci_cli/gateway_*.clj`) and tests require
   it: `resolve-gateway` gives §5.8.1's refusals, a declared `:drain-ms` past `model-gateway`'s `max-drain-ms`
   (`limits.clj`, which the gateway's `config-problem` checks too) first,
@@ -1751,8 +1801,8 @@ PR. Paths are under `components/dag-executor/src/ai/miniforge/dag_executor/` unl
   `default-drain-ms`, 5000 (`drain-ms`); and `ready?` and `evidence` read its stdout. `topology`
   (`oci_cli/gateway_topology.clj`) gives the `:standard` profile's gateway
   network, which the sidecar and the capsule join, and refuses `:none` and `:full`; `check-sidecar`
-  (`oci_cli/gateway_gate.clj`) checks a sidecar's `run` argv against §5.8.4. Nothing but tests requires
-  `gateway_topology.clj`, and only `gateway_sidecar.clj` and tests require `gateway_gate.clj`. `create-network!`,
+  (`oci_cli/gateway_gate.clj`) checks a sidecar's `run` argv against §5.8.4. Only `gateway_acquire.clj` and tests
+  require `gateway_topology.clj`; only `gateway_sidecar.clj` and tests require `gateway_gate.clj`. `create-network!`,
   `check-isolated` and `remove-network!` (`oci_cli/network.clj`) create a capsule's isolated network, check the
   runtime's qualification for it (§8.1) and remove it; only `gateway_sidecar.clj` and tests call `create-network!` and
   `remove-network!`, and only tests call `check-isolated`. `components/model-gateway` holds the gateway's request
@@ -1764,11 +1814,12 @@ PR. Paths are under `components/dag-executor/src/ai/miniforge/dag_executor/` unl
   and writes at most one evidence line per request, with no header, body, query, token or value, and the entry point
   (`main.clj`), which reads and deletes the secret file before it listens and then prints its ready line. The server's
   own error and warning lines name only an exception's class, never a request's method or path (§5.8.10). Outside
-  tests, no sidecar runs the program yet. The miniforge project lists the component, and no brick requires it.
-  `backends.edn` declares the `:claude` backend's `:gateway` map (§5.8.1), for `ANTHROPIC_API_KEY`.
-  `load-backend-data` (`components/llm/src/ai/miniforge/llm/protocols/impl/llm_client/settings.clj`) validates it as
-  the file loads, and nothing but tests uses its values yet; `request.clj` and `resolve-gateway` take a map of its
-  shape. Its `:drain-ms` is 5000 and its `:build-timeout-ms` 900000.
+  tests, no sidecar runs the program yet. Each project that includes `dag-executor` lists the component, and only
+  `gateway_acquire.clj` requires it. `backends.edn` declares the `:claude` backend's `:gateway` map (§5.8.1), for
+  `ANTHROPIC_API_KEY`, which `prepare` reads. `load-backend-data`
+  (`components/llm/src/ai/miniforge/llm/protocols/impl/llm_client/settings.clj`) validates it as the file loads;
+  `request.clj` and `resolve-gateway` take a map of its shape. Its `:drain-ms` is 5000 and its `:build-timeout-ms`
+  900000.
   `images.edn`
   declares the gateway image, `:gateway`, built from `Dockerfile.task-gateway`: the eclipse-temurin 21 JDK base
   and babashka 1.13.231, both pinned. It is never pulled, and `task-runner-images` leaves it out, so
@@ -1785,8 +1836,9 @@ PR. Paths are under `components/dag-executor/src/ai/miniforge/dag_executor/` unl
   then for the runtime to report the sidecar running, naming the sidecar in each by the full id its `run` printed
   (`run-sidecar!`).
   `release!` stops the sidecar, reads its evidence lines, then removes it, the networks that carry the label and the
-  program directory. Nothing but tests calls either. The stop's grace is the drain time rounded up to whole seconds,
-  plus one (`stop-grace-s`), and `release!` keeps the request lines only when the drained line ends the output and its
+  program directory. Only `gateway_acquire.clj` and tests call either. The stop's grace is the drain time rounded
+  up to whole seconds, plus one (`stop-grace-s`), and `release!` keeps the request lines only when the drained line
+  ends the output and its
   count equals them (`evidence`); otherwise it records the evidence as unavailable, with `:not-drained` or
   `:count-mismatch`. On the stop signal the gateway program stops accepting, waits up to its config's `:drain-ms` for
   requests in flight, and prints its drained line with the request count (`drain!`, `http/server.clj`, §5.8.10).
@@ -1811,22 +1863,25 @@ PR. Paths are under `components/dag-executor/src/ai/miniforge/dag_executor/` unl
   declares two: `:network-modes/isolated`, with its `:isolated-network-create` options and its
   `:isolated-network-qualified` facts (rootful Podman 5.8.3 or later with netavark 1.17.2 on Fedora CoreOS 44, kernel
   7.0.9-205.fc44.aarch64), and `:network-attach`, checked on Podman 5.8.3. `:network-modes/internal` is not declared.
-  No acquisition checks required capabilities before `acquire-environment!` yet: `check-isolated`
-  (`oci_cli/network.clj`) checks the isolated capability and its facts, and `check-capabilities`
-  (`oci_cli/gateway_topology.clj`) checks the capabilities a gateway profile needs; nothing but their tests calls
-  them. `descriptor/capable?` is used for the `:rootless` finding in `plan_security.clj`, in `check-isolated` and in
+  `check-isolated` (`oci_cli/network.clj`) checks the isolated capability and its facts, and only tests call it.
+  `check-capabilities` (`oci_cli/gateway_topology.clj`) checks the capabilities a gateway profile needs, and
+  `prepare` calls it for a launch with `:model-gateway/backend`, before anything exists. `descriptor/capable?` is
+  used for the `:rootless` finding in `plan_security.clj`, in `check-isolated` and in
   `check-capabilities`. Podman's `:flags` also hold the gateway sidecar's `:no-host-proxy-env` and `:no-runtime-tmpfs`
-  run flags and its `:private-tmpfs-options` (§5.8.4), which only `sidecar-run-args` and `check-sidecar` read, and the
-  gateway network's `:gateway-route-metric` options (§5.8.2), which only `topology` names.
+  run flags and its `:private-tmpfs-options` (§5.8.4), which only `sidecar-run-args` and `check-sidecar` read.
+  `build-runtime-fs-args` gives the task capsule Podman's `:default-mounts-mask`, `sidecar-run-args` gives it to
+  the sidecar, and `check-sidecar` requires it after the secret tmpfs. Podman's `:flags` also hold the gateway
+  network's `:gateway-route-metric` options (§5.8.2), which only `topology` names.
 - **Naming and release.** The capsule's name, which is also its environment id, is `miniforge-task-` plus the
   first 8 characters of the task id (`container-name-prefix`, `container-name-uuid-slice`,
   `oci_cli/container.clj`). Each launch attempt labels its container `ai.miniforge.launch-attempt` with a new
-  UUID (`attempt-label`), and a create that fails or throws removes every container with that attempt's label
-  (`remove-attempt-containers`). The environment record keeps `:container-id` and `:container-name`, not the
-  launch-attempt id. `release-environment!` (`protocols/impl/runtime/oci_cli.clj`) stops and removes the capsule
-  by its name. No acquisition creates a network or a sidecar, and no release removes one: only
-  `gateway_sidecar.clj`'s `start!` and `release!` call `create-network!` and `remove-network!` (`oci_cli/network.clj`),
-  and nothing but tests calls those two.
+  UUID (`attempt-label`), and a create that fails or throws removes every container of the capsule's name with that
+  attempt's label (`remove-attempt-containers`). The environment record keeps `:container-id` and
+  `:container-name`, not the launch-attempt id. `release-environment!` (`protocols/impl/runtime/oci_cli.clj`)
+  stops and removes the capsule by its name, then the gateway its acquisition recorded
+  (`gateway-acquire/release!`). Only an acquisition with
+  `:model-gateway/backend` creates a network or a sidecar: `gateway_sidecar.clj`'s `start!` and `release!` are the
+  only callers of `create-network!` and `remove-network!` (`oci_cli/network.clj`).
 - **Kubernetes.** Governed selection uses the dag-executor's `KubernetesExecutor`. Its Job spec
   (`protocols/impl/kubernetes.clj`) sets `automountServiceAccountToken: false`, and before it accepts the
   environment the executor checks that the Job template the API server returns and the running Pod both still set

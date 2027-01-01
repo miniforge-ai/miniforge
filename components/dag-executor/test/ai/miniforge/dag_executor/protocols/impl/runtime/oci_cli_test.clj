@@ -1078,11 +1078,11 @@
                                 (fn [_timeout _descriptor & args]
                                   (swap! calls conj (vec args))
                                   (get responses (vec args) {:exit 0 :out "" :err ""}))]
-                    (get-in (oci-ctr/remove-attempt-containers (docker-descriptor) "a-1") [:data :released?])))
-        listing ["ps" "-a" "-q" "--no-trunc" "--filter" "label=ai.miniforge.launch-attempt=a-1"]
+                    (get-in (oci-ctr/remove-attempt-containers (docker-descriptor) "a-1" oci-ctr/attempt-label "c1") [:data :released?])))
+        listing ["ps" "-a" "-q" "--no-trunc" "--filter" "label=ai.miniforge.launch-attempt=a-1" "--filter" "name=^c1$"]
         id1     (apply str (repeat 64 "a"))
         id2     (apply str (repeat 64 "b"))]
-    (testing "given the attempt's containers listed by full id → each is removed by that id, and released"
+    (testing "given the attempt's containers of the capsule's name listed by full id → each is removed by that id, and released"
       (is (true? (removal {listing {:exit 0 :out (str id1 "\n" id2 "\n") :err ""}})))
       (is (= [listing ["rm" "-f" id1] ["rm" "-f" id2]] @calls)))
     (testing "given none listed → released, and nothing removed"

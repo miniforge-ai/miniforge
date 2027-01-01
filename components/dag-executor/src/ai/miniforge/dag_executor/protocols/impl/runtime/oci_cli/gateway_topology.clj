@@ -70,7 +70,8 @@
    joins after `run` on the runtime's default network. `:none` is
    `:egress/gateway-needs-network` and `:full`, or a profile with no
    topology, `:egress/profile-forbidden`. `check-capabilities` refuses
-   `:restricted` first."
+   `:restricted` first. `backend` is how the `:none` refusal names the
+   backend, which `prepare` gives as `backend-label`'s name."
   [profile container-name attempt backend]
   (let [net (network/network-name-for container-name)]
     (case profile

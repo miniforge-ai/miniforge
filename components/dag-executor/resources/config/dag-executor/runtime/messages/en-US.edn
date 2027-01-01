@@ -26,6 +26,7 @@
   ;; Isolated per-capsule network (N11-delta-2 §5.8.2)
   :network/capability-missing "Runtime {kind} cannot create an isolated network ({capability}), which a governed launch with a model gateway needs."
   :network/create-failed      "Could not create the capsule network {network}: {err}"
+  :network/attach-failed      "Could not attach the capsule {container} to the network {network}: {err}"
   :network/create-timeout     "Creating the capsule network {network} took longer than {ms} ms"
   :network/list-failed        "Could not list the networks this launch created, so {network} was not removed."
   :network/in-use             "The capsule network {network} is still used by: {containers}."
@@ -38,6 +39,8 @@
   ;; OCI runtime adapter diagnostics
   :oci/acquire-failed        "OCI runtime acquire failed"
   :oci/acquire-deadline      "[oci-cli] acquire-environment! deadline {ms}ms exceeded; cancelling runtime subprocess."
+  :oci/late-release-failed   "The acquire of {environment-id} finished after its caller stopped waiting (its deadline or an interrupt), and its release failed."
+  :oci/late-acquire-left     "An acquire of attempt {attempt} failed after its caller stopped waiting (its deadline or an interrupt), and its model gateway's release failed."
   :oci/acquire-timeout       "OCI runtime acquire-environment! exceeded {ms}ms — likely a stuck daemon or image pull"
   :oci/command-interrupted   "Runtime command interrupted"
   :oci/command-timeout       "Runtime command exceeded {ms}ms deadline — process destroyed"
@@ -144,6 +147,15 @@
   :state/log-metrics-updated    "Run metrics updated"
 
   ;; Model gateway (N11-delta-2 §5.8). Names only, never a value.
+  :gateway/release-threw
+  "The model gateway's release threw before it returned a result."
+
+  :gateway/backend-unnamed
+  "The launch sets :model-gateway/backend to a value of type {type}, which names no backend. Set it to a backends.edn key, or leave the key out for a launch without a model gateway."
+
+  :gateway/backend-mismatch
+  "The launch's model gateway serves {backend}, but its agent backend is {agent}, whose CLI would read a credential the gateway does not serve. Set :model-gateway/backend to the agent backend."
+
   :gateway/no-declaration
   "The {backend} backend declares no model gateway, so a governed capsule cannot receive its credential. Use a backend whose backends.edn entry has a :gateway map."
   :gateway/credential-not-served
@@ -157,7 +169,7 @@
   :gateway/drain-invalid
   "The {backend} model gateway's declared :drain-ms is {drain-ms}; it must be a whole number from 1 to {max}. Nothing was created."
   :gateway/upstream-invalid
-  "{variable} in miniforge's environment must be an https URL with a host, a port from 1 to 65535 if it gives one, and no query or fragment to be the {backend} model gateway's upstream."
+  "{variable} in miniforge's environment must be an https URL with a host, no user info, a port from 1 to 65535 if it gives one, and no query or fragment to be the {backend} model gateway's upstream."
   :gateway/image-env-unreadable
   "Cannot read the ENV of image {image}, so a model gateway launch cannot blank a credential it sets. Nothing was created."
   :gateway/provider-mode-unsupported
@@ -168,6 +180,8 @@
   "A governed launch with a model gateway cannot use the {profile} network profile. Use :standard or :restricted."
   :gateway/capability-missing
   "Runtime {kind} lacks {capability}, which the model gateway needs under the {profile} network profile."
+  :gateway/unrecorded
+  "This executor keeps no record of model gateways, so it cannot start the {backend} gateway. Nothing was created."
   :gateway/gate-refused
   "The model gateway sidecar's launch broke these rules of its security gate: {rules}. Nothing was created."
   :gateway/image-failed
@@ -205,4 +219,6 @@
   :gateway/sidecar-remove-failed
   "Could not remove the model gateway sidecar {sidecar}."
   :gateway/program-dir-remove-failed
-  "Could not remove the model gateway's program directory {dir}: {err}"}}
+  "Could not remove the model gateway's program directory {dir}: {err}"
+  :gateway/program-dir-remove-threw
+  "Removing the model gateway's program directory {dir} threw."}}

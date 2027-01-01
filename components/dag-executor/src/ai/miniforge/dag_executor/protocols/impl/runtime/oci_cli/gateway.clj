@@ -159,9 +159,11 @@
 
 (defn- ^{:stratum 0} https-url?
   "True when `s` parses as a URI whose scheme is https, in any case, that
-   names a host, gives no port or one from 1 to 65535, and has no query or
-   fragment, empty ones included: the relay appends each request's path
-   and query to it (§5.8.1, §5.8.5). `URI` parses any digits as the port,
+   names a host, has no userinfo, gives no port or one from 1 to 65535,
+   and has no query or fragment, empty ones included: the relay appends
+   each request's path and query to it (§5.8.1, §5.8.5). With a host the
+   authority is server-based, so `URI` gives its userinfo, empty for
+   `https://@host`, and nil for none. `URI` parses any digits as the port,
    and gives -1 for none."
   [s]
   (try+
@@ -169,6 +171,7 @@
           port (.getPort u)]
       (boolean (and (some-> (.getScheme u) (.equalsIgnoreCase "https"))
                     (not (str/blank? (.getHost u)))
+                    (nil? (.getRawUserInfo u))
                     (or (= -1 port) (<= 1 port 65535))
                     (nil? (.getRawQuery u))
                     (nil? (.getRawFragment u)))))
@@ -215,8 +218,10 @@
    with `attempt`, hardened as a capsule is, with an owner-only tmpfs for
    the secret and `host-dir` (the program and its configuration) mounted
    read-only. Nothing else is writable: the registry's `:no-runtime-tmpfs`
-   stops the runtime adding its own writable tmpfs mounts (§5.8.4 item 7).
-   It sets no env, so the sidecar's env is its image's ENV (§5.8.4 item 4);
+   stops the runtime adding its own writable tmpfs mounts (§5.8.4 item 7),
+   and its `:default-mounts-mask` covers, with an empty read-only tmpfs,
+   the path the runtime mounts into every container. It sets no env, so
+   the sidecar's env is its image's ENV (§5.8.4 item 4);
    the registry's `:no-host-proxy-env` keeps the runtime from adding its
    own proxy variables."
   [descriptor image sidecar networks attempt host-dir]
@@ -229,6 +234,7 @@
                  (registry/flag kind :no-runtime-tmpfs)
                  ["--tmpfs" (str secret-dir ":" (registry/flag kind :private-tmpfs-options))
                   "-v" (str host-dir ":" mount-path ":ro")]
+                 (registry/flag kind :default-mounts-mask)
                  (build-resource-args descriptor {})
                  [image "bb" "-cp" (str mount-path "/src") "-m" main-ns
                   (str mount-path "/" config-name)]))))
