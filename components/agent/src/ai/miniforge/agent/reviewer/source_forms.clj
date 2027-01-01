@@ -89,9 +89,12 @@
   (when (and (seq? form) (symbol? (first form)) (symbol? (second form)))
     (when (str/starts-with? (name (first form)) "def") [(first form) (second form)])))
 
-(defn- ^{:stratum 0} core-form? [heads form]
+(defn ^{:stratum 0} core-form?
+  "True when FORM is a list whose head names one of HEADS, bare or qualified
+   with `clojure.core` or `cljs.core`."
+  [heads form]
   (let [head (when (seq? form) (first form))]
-    (and (symbol? head) (contains? heads (name head)) (contains? #{nil "clojure.core"} (namespace head)))))
+    (and (symbol? head) (contains? heads (name head)) (contains? #{nil "clojure.core" "cljs.core"} (namespace head)))))
 
 (defn- ^{:stratum 0} quoted? [form]
   (and (seq? form) (= 'quote (first form)) (some? (meta (first form)))))

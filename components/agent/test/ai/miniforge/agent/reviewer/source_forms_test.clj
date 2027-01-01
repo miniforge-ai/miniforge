@@ -69,8 +69,9 @@
     (is (empty? (places "(def a '(run ctx)) (def b (quote (run ctx)))" "run")))
     (is (= [[1 10]] (places "(def a '[:config/key])" ":config/key")))
     (is (= [[1 19]] (places "(defmacro m [x] `(run ~x))" "run"))))
-  (testing "a skipped head may be qualified, and a definition holds no use wherever it sits"
-    (is (empty? (places "(clojure.core/comment (run ctx)) (do (defn run [ctx] (run ctx)))" "run"))))
+  (testing "a skipped head may be qualified with clojure.core or cljs.core, and a definition holds no use wherever it sits"
+    (is (empty? (places "(clojure.core/comment (run ctx)) (do (defn run [ctx] (run ctx)))" "run")))
+    (is (empty? (places "(cljs.core/comment (run ctx)) (cljs.core/let [run inc] (run 1))" "run"))))
   (testing "a qualified name is used inside a definition of its bare name"
     (is (= [[1 19]] (places "(defn run! [ctx] (core/run! ctx))" "core/run!"))))
   (testing "a binding is no use, and a local hides the name in its scope but not before it"

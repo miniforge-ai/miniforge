@@ -60,8 +60,8 @@
    (let [found (when (some-> (forms/definition form) first name defines?) (forms/definition form))
          inner (if (and (seq? form) (not= 'do (first form))) forms/definition-heads defines?)]
      (cond
-       (and (seq? form) (contains? #{'comment 'clojure.core/comment 'quote} (first form))) nil
-       (coll? form)                                                                        (concat (some-> found vector) (forms/defined-methods form) (mapcat #(definitions inner %) (cond->> form found (drop 2))))))))
+       (forms/core-form? #{"comment" "quote"} form) nil
+       (coll? form)                                 (concat (some-> found vector) (forms/defined-methods form) (mapcat #(definitions inner %) (cond->> form found (drop 2))))))))
 
 (defn- ^{:stratum 0} criterion-finding [n entries check]
   (let [problems (map check entries)]
