@@ -26,7 +26,7 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} exchange! [{:keys [source destination authorized? operation] :as pair} request action call!]
-  (let [live? #(access/allocations? pair action)
+  (let [live? #(access/allocations? pair request action)
         ports {:operation operation :source (:store (:service source)) :destination (:store (:service destination))
                :authorized? (fn [op r] (and (= request r) (live?) (true? (authorized? operation op r)) (live?)))}
         plan (:plan (:spec destination))
@@ -55,8 +55,9 @@
    :operation in the source journal. Bind authorized? to the operation
    UUID, action and request. Pin a positive :revision from the shared
    :authority-revision AtomicLong before either check. Under the service
-   fences, advance it before every permission change on either side,
-   including changes inside callbacks. Never reuse a revision.
+   fences, advance it before any permission, storage or installation
+   change on either side, even during callbacks, ledger writes and
+   application handoff. Never reuse a revision.
    Reconcile before access."
   [pair request]
   (invoke! pair request :seed))

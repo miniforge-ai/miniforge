@@ -114,6 +114,27 @@
       (is (false? @allowed))
       (is (empty? (store/entries ledger))))))
 
+(defn- ^{:stratum 0} replace-allocation! [pair request side]
+  (let [spec (get-in pair [:destination :spec])
+        lookup! installation/lookup!
+        op (get-in request [side :ticket :operation])]
+    (doseq [field [:storage :installation]]
+      (let [changed (atom false)
+            armed (atom false)
+            replace! (fn [& _] (when @armed (reset! changed true)) true)
+            storage! (fn [& _] (when-not (and @changed (= :storage field)) (get-in request [side :storage-id])))
+            pin! (fn [db scope] (when-not (and @changed (= :installation field) (= op (:operation scope))) (lookup! db scope)))
+            subject (-> pair (assoc :authorized? replace!) (assoc-in [side :service :storage!] storage!))]
+        (with-redefs [installation/lookup! pin!
+                      data/deliver! (fn [ports r _ _]
+                                      (reset! armed true)
+                                      (is (not ((:authorized? ports) :create-destination r))))]
+          (clone/deliver! subject request)
+          (is @changed)
+          (reset! changed false)
+          (is (not (access/permitted? subject request :seed (:binding spec) (:pod spec))))
+          (is @changed))))))
+
 (defn- ^{:stratum 0} withdraw-source! [pair request]
   (let [revision (java.util.concurrent.atomic.AtomicLong. 1)
         visible (atom true)
@@ -128,7 +149,7 @@
                     (assoc :authority-revision revision)
                     (assoc-in [:source :service :allowed?] source!)
                     (assoc-in [:destination :service :allowed?] target!))]
-    (is (not (access/allocations? subject :seed)))
+    (is (not (access/allocations? subject request :seed)))
     (is (false? @visible))
     (.incrementAndGet revision)
     (reset! visible true)
@@ -199,6 +220,7 @@
     (stop-source! pair request)
     (stop-between! pair request)
     (stop-data! pair request)
+    (replace-allocation! pair request (if (= boundary :source) :source :destination))
     (withdraw-source! pair request)
     (withdraw-destination! pair request)
     (withdraw-data! pair request (if (= boundary :source) :source :destination))

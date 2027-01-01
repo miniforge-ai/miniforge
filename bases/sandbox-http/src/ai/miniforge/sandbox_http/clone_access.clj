@@ -43,6 +43,11 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} pinned? [{:keys [source destination] :as pair} request]
+  (let [live? #(current? pair)]
+    (and (live?) (same-allocation? live? source (:source request))
+         (live?) (same-allocation? live? destination (:destination request)) (live?))))
+
 (defn- ^{:stratum 1} guarded [pair {:keys [service]} peer]
   (let [allowed? (fn [action binding pod]
                    (and (current? pair) (true? ((:allowed? service) action binding pod)) (current? pair)))]
@@ -50,12 +55,12 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} allocations? [{:keys [source destination] :as pair} action]
+(defn ^{:stratum 2} allocations? [{:keys [source destination] :as pair} request action]
   (and (current? pair)
        (some? (access/current! (guarded pair source destination) (:spec source) :read))
        (current? pair)
        (some? (access/current! (guarded pair destination source) (:spec destination) action))
-       (current? pair)))
+       (pinned? pair request)))
 
 (defn ^{:stratum 2} permitted? [{:keys [source destination authorized? operation] :as pair} request action binding pod]
   (let [target (:service destination)
@@ -66,10 +71,8 @@
          (not= operation (get-in request [:destination :ticket :operation]))
          (live?) (true? ((:allowed? target) action binding pod))
          (live?) (some? (access/current! original (:spec source) :read))
-         (live?) (same-allocation? live? source (:source request))
-         (live?) (same-allocation? live? destination (:destination request))
-         (live?) (true? (authorized? operation :read-source request))
+         (pinned? pair request) (true? (authorized? operation :read-source request))
          (live?) (true? (authorized? operation :create-destination request))
          (live?) (true? (authorized? operation action request)) (live?)
          (some? (access/permitted? original (:spec source) :read)) (live?)
-         (true? ((:allowed? target) action binding pod)) (live?))))
+         (true? ((:allowed? target) action binding pod)) (pinned? pair request))))

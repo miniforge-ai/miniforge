@@ -58,8 +58,11 @@ For reset, advance the authority counter before any change in writer
 quiescence or permission. Check the pinned revision through handoff.
 For clone, keep one shared authority counter across the pair. Pin its positive
 revision before checking permissions. Advance the counter under the
-service locks before any permission change on either side, including
-withdrawal and restoration within a callback. A changed revision
+service locks before changing permissions, storage or installation
+identity on either side. Maintain this rule through journal writes
+and application dispatch, including loss and restoration inside
+callbacks. Check both identities around the data decision and
+again before handoff. A changed revision
 invalidates the pair for this attempt. Never reset or reuse a revision.
 
 Keep the adapter internal. Bind the service locks, authority callbacks
