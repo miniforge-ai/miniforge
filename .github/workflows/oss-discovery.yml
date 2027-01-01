@@ -36,7 +36,7 @@ jobs:
   contracts:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
       - uses: actions/setup-python@v7
@@ -65,7 +65,7 @@ jobs:
       OSS_DECISION: ${{ inputs.decision }}
       OSS_REASON: ${{ inputs.reason }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
       - uses: actions/setup-python@v7
@@ -90,7 +90,7 @@ jobs:
           test -n "$OPENROUTER_API_KEY" || { echo 'Grant this repository access to OSS_DISCOVERY_OPENROUTER_API_KEY or OPENROUTER_API_KEY.'; exit 1; }
       - name: Checkout durable catalog state
         id: state
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
         with:
           ref: oss-catalog-state
           path: .oss-state
@@ -103,7 +103,7 @@ jobs:
           CATALOG_ACTION: ${{ inputs.action || 'refresh' }}
           OSS_DISCOVERY_TARGET: ${{ github.sha }}
         run: python3 eval/oss-adoption/discovery/catalog.py .oss-state --action "$CATALOG_ACTION"
-      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+      - uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e
         if: ${{ !cancelled() && steps.state.outcome == 'success' }}
         id: app
         with:
