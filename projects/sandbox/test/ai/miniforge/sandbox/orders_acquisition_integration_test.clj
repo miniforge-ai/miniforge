@@ -104,15 +104,22 @@
                                   (reset! endpoint "https://second.invalid"))
                                 (when (and (= :unsafe scenario) (not= "-o" (second args)))
                                   (Files/setPosixFilePermissions (.toPath (.getParentFile file)) (PosixFilePermissions/fromString "rwxrwx---")))
-                                (ok (json/generate-string {:metadata meta :items (remove nil? [{:metadata meta} (get @resources "Namespace")])})))
+                                (let [system {:apiVersion "v1" :kind "Namespace" :metadata meta}]
+                                  (ok (json/generate-string (if (= "-o" (second args))
+                                                              system
+                                                              {:kind "List" :apiVersion "v1"
+                                                               :items (remove nil? [system (get @resources "Namespace")])})))))
           ["wait" "--for=condition=Ready"] (ok "")
           ["get" "pod"] (let [pod (get @resources "Pod")
                               ready (fn [c] {:name (:name c) :ready true})
                               status {:phase "Running" :conditions [{:type "Ready" :status "True"}]
                                       :containerStatuses (mapv ready (get-in pod [:spec :containers]))}]
                           (swap! calls conj [:read-pod server])
-                          (ok (json/generate-string (assoc pod :status status))))
-          ["create" "-f"] (if (= :success scenario)
+                          (if (= :unreadable scenario)
+                            (staging/unavailable)
+                            (ok (json/generate-string (assoc pod :status status)))))
+          ["delete" "--raw"] (throw (AssertionError. "unexpected cleanup"))
+          ["create" "-f"] (if (#{:success :unreadable} scenario)
                             (let [object (assoc-in (json/parse-string stdin true) [:metadata :uid] (str (random-uuid)))]
                               (swap! calls conj [:create (:kind object)])
                               (swap! resources assoc (:kind object) object)
@@ -273,6 +280,12 @@
                                          granted (assoc runtime :authorize-recovery? (fn [_ scope] (= grant-id (:grant-id scope))))]
                                      (is (nil? (probe! runtime)))
                                      (is (nil? (probe! (update-in granted [:provider :settings] dissoc :kubernetes/services))))
+                                     (let [runner (get-in granted [:provider :runner])
+                                           lost (fn [settings args stdin]
+                                                  (if (= ["get" "pod"] (take 2 args))
+                                                    (staging/unavailable)
+                                                    (runner settings args stdin)))]
+                                       (is (nil? (probe! (assoc-in granted [:provider :runner] lost)))))
                                      (is (some? (probe! granted)))))
                                  ((:observe! bound) handle))]
                     (assoc bound :observe! check!)))
@@ -302,6 +315,9 @@
       (cond
         (= :success scenario) (do (is (= ["Namespace" "RoleBinding" "Pod"] (mapv second creates)))
                                   (is (<= 2 (count (filter #(= :read-pod (first %)) @calls)))))
+        (= :unreadable scenario) (do (is (= ["Namespace" "RoleBinding" "Pod"] (mapv second creates)))
+                                     (is (= 1 (count (filter #(= :read-pod (first %)) @calls))))
+                                     (is (= :read-pod (first (last @calls)))))
         (#{:pin :lost} scenario)
         (do (is (= [[:create "https://first.invalid"]] creates))
             (if (= :pin scenario)
@@ -309,7 +325,7 @@
                 (is (= (json/parse-string (transport "https://first.invalid")) (some-> body json/parse-string)))
                 (is (and file (not (.exists file))))
                 (is (= [:identity (second (first creates))] (last (take-while #(not= :create (first %)) @calls)))))
-              (is (= [:identity "https://first.invalid"] (last @calls)))))
+              (is (= [:create "https://first.invalid"] (last @calls)))))
         :else (is (empty? creates))))))
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -333,7 +349,7 @@
     (with-redefs [fx/context (assoc-in fx/context [:targets :plan :plan-digest] digest)
                   fx/command (assoc-in fx/command [:mutation :body "arguments" "planDigest"] digest)]
       (doseq [scenario [:replace :cancel :ready]] (w/exercise! (partial exercise! input scenario approved)))
-      (doseq [scenario [:changed :wrong :withdraw :retarget :pin :lost :unsafe :expired :backend :success]]
+      (doseq [scenario [:changed :wrong :withdraw :retarget :pin :lost :unsafe :expired :backend :unreadable :success]]
         (w/exercise! (partial guarded! input scenario approved))))))
 
 (comment (test-one-permit-through-the-signed-approval-and-provider))
