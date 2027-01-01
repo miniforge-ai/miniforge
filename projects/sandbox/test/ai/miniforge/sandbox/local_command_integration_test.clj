@@ -82,7 +82,7 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} exchange! [dir secret]
+(defn- ^{:stratum 1} exchange! [dir secret verb]
   (let [{:keys [endpoint] :as local} (installation/read! dir)
         timer (doto (ScheduledThreadPoolExecutor. 1) (.setRemoveOnCancelPolicy true))
         offer (assoc (select-keys local [:owner :path :target]) :routes {} :profiles [(:profile local)] :current? (constantly true))
@@ -90,10 +90,14 @@
                 :settings! #(capabilities/settings offer) :fence (ReentrantLock.)}
         serve! (fn [server]
                  (let [task (future (connection/serve-one! config (.accept server)))
-                       {:keys [exit stdout]} (execute! dir "capabilities")]
+                       {:keys [exit stdout]} (execute! dir verb)
+                       result (get (json/parse-string stdout) "result")]
                    (is (zero? exit))
                    (is (not (str/includes? stdout secret)))
-                   (is (= "local" (get-in (json/parse-string stdout) ["result" "target" "id"])))
+                   (if (= "doctor" verb)
+                     (is (= {"apiVersion" "1.0" "sandboxEventVersion" "1.0"
+                             "isolationProfile" "shared-kernel" "operations" []} result))
+                     (is (= "local" (get-in result ["target" "id"]))))
                    (true? (deref task 5000 :stalled))))]
     (try
       (is (true? (listener/run-bound! endpoint 2 serve!)))
@@ -110,12 +114,17 @@
       (is (zero? (:exit (execute! dir "--help"))))
       (is (zero? (:exit (execute! dir "--version"))))
       (is (= 3 (:exit (execute! dir "capabilities"))))
+      (is (= 3 (:exit (execute! dir "doctor"))))
+      (is (str/includes? (:stdout (execute! dir "--help")) "doctor"))
       (private-file! config "")
       (private-file! key secret)
       (reject! dir config (sample))
       (is (= 1 (:exit (execute! dir "capabilities"))))
       (check-owner! dir)
-      (exchange! dir secret)
+      (is (= 1 (:exit (execute! dir "doctor"))))
+      (is (= 2 (:exit (command/execute! dir ["doctor" "--key" "K"] (ByteArrayInputStream. (byte-array 0))))))
+      (exchange! dir secret "capabilities")
+      (exchange! dir secret "doctor")
       (finally
         (doseq [file [key config dir]] (Files/deleteIfExists file))))))
 

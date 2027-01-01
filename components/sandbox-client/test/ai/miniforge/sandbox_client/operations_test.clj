@@ -217,3 +217,31 @@
                   :interrupt-read []
                   (:delivery :interrupt-throw) ["/v1/capabilities" "/v1/environments"]
                   ["/v1/capabilities"]) @seen)))))))
+
+(deftest ^{:stratum 2} diagnose-only-the-installed-profile
+  (exercise!
+   (fn [settings]
+     (let [seen (atom [])
+           reply (atom {:status 200 :body (data offer)})
+           check! (fn [config cmd]
+                    (ops/invoke! (assoc config :send! (fn [req] (swap! seen conj (:target req)) @reply)) cmd))
+           doctor! #(check! settings [:doctor])]
+       (is (= {:outcome :invalid} (check! settings [:doctor "elsewhere"])))
+       (is (= {:outcome :invalid} (check! (dissoc settings :profile) (list :doctor))))
+       (is (= {:outcome :configuration} (check! (dissoc settings :profile) [:doctor])))
+       (is (empty? @seen))
+       (is (= {:outcome :read :value {"apiVersion" "1.0" "sandboxEventVersion" "1.0"
+                                      "isolationProfile" "shared-kernel" "operations" ["create" "status" "events"]}}
+              (doctor!)))
+       (is (= ["/v1/capabilities"] @seen))
+       (doseq [changed [(assoc offer "apiVersion" "2.0") (assoc offer "sandboxEventVersions" ["2.0"])
+                        (assoc-in offer ["target" "id"] "foreign") (assoc-in offer ["operator" "id"] "other")
+                        (assoc-in offer ["tenant" "id"] "another")
+                        (assoc offer "isolationProfiles" ["dedicated-kernel"]) (assoc offer "isolationProfiles" [])]]
+         (reset! reply {:status 200 :body (data changed)})
+         (is (= {:outcome :unavailable} (doctor!))))
+       (is (= :read (:outcome (check! settings [:capabilities]))))
+       (doseq [[status outcome] [[403 :refused] [401 :unauthenticated] [503 :unavailable]]]
+         (reset! reply {:status status :body (data offer)})
+         (is (= {:outcome outcome} (doctor!))))
+       (is (= (repeat 12 "/v1/capabilities") @seen))))))
