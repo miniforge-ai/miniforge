@@ -16,16 +16,16 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.agent.reviewer.evidence-gate
-  "The evidence gate on the review of a spec's whole change: an approval
-   stands only when the evidence it cites shows each of the spec's
-   acceptance criteria met, in a file the change touched or, for a
-   criterion met before the change, a file it left alone."
+  "The evidence gate on the review of a spec's whole change: an approval stands
+   only when its cited evidence shows each acceptance criterion met, in a file the
+   change touched or, for one met before the change, a file it left alone."
   (:require [clojure.java.io :as io]
             [ai.miniforge.agent.acceptance-criteria :as criteria]
             [ai.miniforge.agent.file-artifacts :as file-artifacts]
             [ai.miniforge.agent.messages :as msg]
             [ai.miniforge.agent.reviewer.criteria-evidence :as evidence]
-            [ai.miniforge.agent.reviewer.llm-response :as llm-response]))
+            [ai.miniforge.agent.reviewer.llm-response :as llm-response]
+            [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -46,8 +46,7 @@
    :evidence/no-live-use        :reviewer.evidence/no-live-use})
 
 (def ^{:stratum 0} ^:private max-evidence-bytes
-  "The most bytes, all together, of the cited files the change left alone that
-   one review reads (4 MiB): past any source file, far short of a review's heap."
+  "The most bytes of left-alone cited files one review reads: past any source file, far under its heap."
   (* 4 1024 1024))
 
 (defn ^{:stratum 0} cited-evidence
@@ -66,17 +65,18 @@
   [findings]
   (mapv (partial hash-map :severity :blocking :description) findings))
 
-(defn- ^{:stratum 0} within-read-limit [limit workdir paths]
-  (:kept (reduce (fn [{:keys [kept bytes] :as read} ^String path]
-                   (let [total (+ bytes (.length (java.io.File. (io/file workdir) path)))]
-                     (cond-> read (<= total limit) (assoc :kept (conj kept path) :bytes total))))
-                 {:kept [] :bytes 0} paths)))
+(defn- ^{:stratum 0} keep-within-limit [limit workdir {:keys [kept bytes] :as read} path]
+  (try+
+    (let [total (+ bytes (.length (.getCanonicalFile (java.io.File. (io/file workdir) ^String path))))]
+      (cond-> read (<= total limit) (assoc :kept (conj kept path) :bytes total)))
+    (catch java.io.IOException _ read)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} unchanged-texts [workdir changed review]
-  (let [left-alone (->> (cited-evidence review) (keep :file) (filter string?) distinct (remove changed))]
-    (into {} (map (juxt :path :content)) (file-artifacts/rehydrate-files workdir (within-read-limit max-evidence-bytes workdir left-alone)))))
+  (let [left-alone (->> (cited-evidence review) (keep :file) (filter string?) distinct (remove changed))
+        readable   (:kept (reduce (partial keep-within-limit max-evidence-bytes workdir) {:kept [] :bytes 0} left-alone))]
+    (into {} (map (juxt :path :content)) (file-artifacts/rehydrate-files workdir readable))))
 
 (defn- ^{:stratum 1} finding-text [items {:keys [criterion problem] :as finding}]
   (let [cited (:entry finding)]
@@ -88,8 +88,7 @@
 
 (defn ^{:stratum 1} asks-evidence?
   "True when the review of ARTIFACT must cite evidence for each of INPUT's acceptance
-   criteria: INPUT asks for it and has criteria, and the change touched a file with
-   content. A change that touched none, as when its spec was found done, shows none met."
+   criteria: INPUT asks for it and has criteria, and the change touched a file with content."
   [input artifact]
   (boolean (and (:task/criteria-evidence? input)
                 (criteria/items (:task/acceptance-criteria input))
@@ -98,10 +97,9 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} findings
-  "One blocking issue for each acceptance criterion that REVIEW, with DECISION an approval,
-   does not show met, numbered as the review prompt numbers them. A cited file is read from
-   ARTIFACT when the change touched it, else from WORKDIR, its worktree. Nil when the review
-   was not asked for evidence (`asks-evidence?`) or DECISION is not an approval."
+  "A blocking issue per acceptance criterion REVIEW does not show met, numbered as its prompt
+   numbers them, reading a cited file from ARTIFACT if the change touched it, else WORKDIR.
+   Nil unless the review was asked for evidence (`asks-evidence?`) and DECISION is an approval."
   [input artifact review decision workdir]
   (let [items   (some-> (criteria/items (:task/acceptance-criteria input)) vec)
         changed (changed-texts artifact)]

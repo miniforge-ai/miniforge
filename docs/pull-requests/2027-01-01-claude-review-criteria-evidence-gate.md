@@ -63,8 +63,11 @@ citations and acts on the checker's findings.
   refuses paths that leave the worktree. It takes the worktree from
   `:execution/worktree-path` or `:worktree-path`, as the review phase does.
   It checks each such file's size before reading it, and reads at most
-  4 MiB of them in all. A file that would take the total past that limit
-  is left unread, so a citation of it does not hold.
+  4 MiB of them in all. It measures the file the path leads to, the one
+  the read opens, so a path through `..` counts as the file it reaches.
+  A file that would take the total past that limit is left unread, and
+  so is a path that cannot be resolved. A citation of either does not
+  hold.
   A `:behavior` citation in such a file may not name a var that a changed
   file defines. That includes a var defined inside a form such as `do`,
   in a reader conditional's branch, or in another definition's
@@ -106,7 +109,7 @@ citations and acts on the checker's findings.
 | `components/agent/src/ai/miniforge/agent/reviewer/combine.clj` | A split review keeps every session's evidence |
 | `components/agent/src/ai/miniforge/agent/reviewer/llm_response.clj` | `approval-decisions` is public. New `supported-decision`, the decision a review's own findings support |
 | `components/agent/src/ai/miniforge/agent/reviewer.clj` | Checks the evidence against the run's worktree, read from either key the review phase reads, runs the retry, and blocks an approval whose evidence still fails, adding the findings to the review's issues. The retry function takes its prompt, so both retries share it. Both the first review and a retry get the warnings-only reading. The gate-only review, with no backend, is held to the gate as well |
-| `components/agent/test/ai/miniforge/agent/reviewer/evidence_gate_test.clj` | New. Which reviews are asked for evidence, which the gate checks, the text of its findings, and catalog text for every checker problem. A criterion met by a file in a temporary worktree holds; a path out of the worktree is not read, and neither is a file past the size limit |
+| `components/agent/test/ai/miniforge/agent/reviewer/evidence_gate_test.clj` | New. Which reviews are asked for evidence, which the gate checks, the text of its findings, and catalog text for every checker problem. A criterion met by a file in a temporary worktree holds; a path out of the worktree is not read, and neither is a file past the size limit, whether cited directly, through a directory the worktree lacks, or by its absolute path |
 | `components/agent/test/ai/miniforge/agent/reviewer/criteria_evidence_test.clj` and `criteria_evidence_test_support.clj` | A use in a file the change left alone holds, unless it names a var or method a changed file defines, at top level, in a reader conditional inside a `do`, in a definition's initializer or in an `extend-type`; a var defined only in a `comment` block, bare or qualified, or only passed to a call whose head starts with def, does not count; a keyword use holds; a `:file` citation of such a file, or of a deleted one, does not; a cited file with no text is not found |
 | `components/agent/test/ai/miniforge/agent/reviewer_test.clj` | An evidenced approval stands. A failed one is asked for again, and blocks if it fails twice, with each finding once in the review's issues. An approval citing a file the change left alone stands when the run's worktree has it, under either worktree key. A retry that rejects on a blocker decides; one that rejects with only warnings and evidence that holds is a conditional approval. Split sessions keep their evidence. With no backend, a review asked for evidence requests changes with one blocker that is also a review issue, and one not asked for it is approved |
 | `components/agent/test/ai/miniforge/agent/reviewer/prompts_test.clj` | The evidence section for the spec's review and not a DAG task's, and the retry prompt. The gate tests cover which reviews `asks-evidence?` accepts |
@@ -215,4 +218,11 @@ added empty, as deleted.
   assertions and 0 failures. With the read limit removed, the gate test
   errors: the file past the limit is read, the citation holds, and no
   finding comes back.
+- Commit 13: the gate, checker, prompt and reviewer tests pass, 85
+  tests with 433 assertions and 0 failures. With the limit measured on
+  the path as cited, the gate test fails once. There, a file past the
+  limit is read when cited through a directory the worktree lacks. With
+  the file built by `io/file`, the gate test errors on the absolute
+  path, which `io/file` refuses. With the read limit removed, the gate
+  test fails twice, on the direct path and on the detour.
 - clj-kondo, cljfmt and stratum-lint report nothing on the changed files.

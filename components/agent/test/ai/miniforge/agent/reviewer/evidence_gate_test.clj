@@ -58,6 +58,10 @@
   {:criterion 1 :met? true :kind :behavior :file source-path
    :quote "(log/append! log entry)" :name "append!"})
 
+(def ^{:stratum 1} ^:private detour-path
+  "The changed source file, cited through a directory the worktree lacks."
+  (str "missing/../" source-path))
+
 (def ^{:stratum 1} ^:private documented
   "Evidence that the second criterion is met."
   {:criterion 2 :met? true :kind :file :file docs-path})
@@ -104,9 +108,10 @@
         (let [[finding & more] (evidence-gate/findings spec-input docs-change escaping :approved repo)]
           (is (nil? more))
           (is (str/includes? finding outside-path))))
-      (testing "given a cited file the change left alone that passes the read limit → it is not read"
+      (testing "given a cited file the change left alone that passes the read limit, by any path to it → it is not read"
         (spit (str (fs/path repo source-path)) (apply str (:content (first (:code/files artifact))) (repeat @#'evidence-gate/max-evidence-bytes \;)))
-        (is (str/includes? (first (evidence-gate/findings spec-input docs-change met-before :approved repo)) source-path)))
+        (doseq [cited [source-path detour-path (str (fs/path repo source-path))]]
+          (is (some #(str/includes? % cited) (evidence-gate/findings spec-input docs-change (assoc-in met-before [:review/criteria-evidence 0 :file] cited) :approved repo)))))
       (finally (fs/delete-tree root)))))
 
 (deftest ^{:stratum 2} asks-evidence-only-of-a-spec-change-test
