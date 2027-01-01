@@ -188,7 +188,9 @@
   "Read-only recovery for trusted controllers. Supply the protected original
    grant ID and request and a pinned lease store. Match the first recorded
    lease to the provider UID and generation even after withdrawal or loss of
-   readiness. This observation grants no access. Verify workload identity,
+   readiness. Bound entries require the same installation and independent
+   recovery permission through the observation. This observation grants
+   no access. Verify workload identity,
    readiness and current authority separately before any use."
   [c acting grant-id request]
   (or (v/check v/Controller c v/Acting acting :uuid grant-id schema/Request request)
