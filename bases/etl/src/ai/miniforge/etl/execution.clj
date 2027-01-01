@@ -16,13 +16,15 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.etl.execution
-  "Runs an admitted plan on the execution backend that the caller names, and
-   puts on disk what the run leaves."
+  "Runs an admitted plan as a durable run, on the execution backend that the
+   caller names, and puts on disk what the run leaves."
   {:miniforge/runtime :jvm-only}
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.etl.cursors :as cursors]
    [ai.miniforge.etl.outcomes :as outcomes]
+   [ai.miniforge.etl.runs :as runs]
+   [ai.miniforge.pipeline-run-store.interface :as run-store]
    [ai.miniforge.pipeline-runner.interface :as pr-run]
    [ai.miniforge.schema.interface :as schema]))
 
@@ -61,13 +63,20 @@
 
 (defn- ^{:stratum 0} keep-run!
   "Write the run's record outcomes, under the key its plan was admitted
-   under, then its cursors. The cursors come second because a record the
-   run left out is not read again once they move past it: until its outcome
-   is on disk, they stay where they were."
-  [context pipeline-path {:keys [plan pipeline]} result]
-  (->> result
-       (outcomes/keep-outcomes! pipeline-path (:plan/request-key plan))
-       (cursors/persist-cursors! (:logger context) pipeline-path pipeline)))
+   under, then its cursors, then record in the store that the run `owned`
+   ended. The cursors come second because a record the run left out is not
+   read again once they move past it: until its outcome is on disk, they
+   stay where they were. The end comes last, so a process that dies before
+   it leaves a run that can be resumed. A run that its journal could not
+   follow is not over, and may be another process's by now: it leaves
+   nothing, and is marked :run/unfinished?."
+  [context pipeline-path {:keys [plan pipeline]} owned result]
+  (if (:journal/anomaly result)
+    (assoc result :run/unfinished? true)
+    (->> result
+         (outcomes/keep-outcomes! pipeline-path (:plan/request-key plan))
+         (cursors/persist-cursors! (:logger context) pipeline-path pipeline)
+         (runs/end! owned))))
 
 (defn ^{:stratum 0} refused
   "A run failure for an anomaly raised before the run started, as when
@@ -75,7 +84,33 @@
   [refusal]
   (schema/failure :pipeline-run (:anomaly/message refusal) {:anomaly refusal}))
 
+(defn- ^{:stratum 0} with-pinned-earlier-run
+  "`context` with the earlier run that the run `owned` is pinned to, when
+   the context has none: a resumed run goes on from the run it began with,
+   which its caller need not name again. Returns schema/success :context,
+   or a failure when that run's outcomes cannot be read."
+  [pipeline-path owned context]
+  (let [run-id (when-not (:pipeline-run/recovers context) (runs/recovers owned))
+        found  (when run-id (outcomes/earlier-run pipeline-path run-id))]
+    (cond
+      (nil? found)           (schema/success :context context)
+      (schema/failed? found) (schema/failure :pipeline-run (:error found))
+      :else                  (schema/success :context (assoc context :pipeline-run/recovers (:earlier found))))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} as-owned
+  "`context` for the worker of the run `owned`: with that run, the
+   watermark that `pipeline` left, and the earlier run it goes on from. The
+   watermark is read here, once the run is owned. Read before, another run
+   could move it in between, and this one would read again what that one
+   delivered. Returns schema/success :context, or the failure to read the
+   watermark or the earlier run."
+  [pipeline-path pipeline owned context]
+  (let [primed (cursors/prime-context (:logger context) pipeline-path pipeline (assoc context :pipeline-run/owned owned))]
+    (if (schema/failed? primed)
+      primed
+      (with-pinned-earlier-run pipeline-path owned (:context primed)))))
 
 (defn- ^{:stratum 1} run-on-backend
   "Run admitted `plan` on the backend `context` names under
@@ -99,14 +134,31 @@
 
 (defn ^{:stratum 2} execute!
   "Run the plan of `admission`, {:plan :bind :pipeline :connectors}, of the
-   pipeline at `pipeline-path`. The backend's worker runs it under `context`,
-   which also names the backend, under :execution/backend. When the run is
-   over its record outcomes and its cursors are written, as `keep-run!`
-   does. Returns the run's result."
+   pipeline at `pipeline-path`. This process owns the run while it lasts, as
+   `runs/own!` says; a run that it may not own fails before any stage runs,
+   as does one whose watermark or earlier run cannot be read. The backend's
+   worker runs the plan under `context`, which also names the backend,
+   under :execution/backend, and finds the owned run there under
+   :pipeline-run/owned, with the watermark as `as-owned` reads it. When the
+   run is over its record outcomes and its cursors are written, and only
+   then does the store say that it ended, as `keep-run!` does. Returns the
+   run's result: with :run/unfinished? true when the run is not over and
+   the next plain run would wait for it, as `runs/end!` says, and with the
+   number of stages that had ended before under :run/resumed-stages when
+   it was resumed."
   [pipeline-path {:keys [plan] :as admission} context]
-  (let [worker (assoc (select-keys admission [:bind :connectors]) :context context)
-        result (run-on-backend plan worker context)]
-    (persist-uninterrupted (partial keep-run! context pipeline-path admission result))))
+  (let [owning (runs/own! pipeline-path plan context)
+        owned  (:owned owning)]
+    (if (schema/failed? owning)
+      owning
+      (try
+        (let [ready  (as-owned pipeline-path (:pipeline admission) owned context)
+              worker (assoc (select-keys admission [:bind :connectors]) :context (:context ready))
+              result (if (schema/failed? ready) ready (run-on-backend plan worker context))
+              kept   (persist-uninterrupted (partial keep-run! context pipeline-path admission owned result))]
+          (merge kept (select-keys owning [:run/resumed-stages])))
+        (finally
+          (run-store/release-run! owned))))))
 
 (comment
-  (execute! "pipeline.edn" {:plan nil} {:execution/backend :local}))
+  (execute! "pipeline.edn" {:plan nil} {:runs/unfinished :resume}))

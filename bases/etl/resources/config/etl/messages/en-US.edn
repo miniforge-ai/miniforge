@@ -37,6 +37,7 @@
 
   ;; A run that a process owns, or that one left unfinished when it died (--resume, --replace)
   :run/unfinished         "etl run: run {run} of this pipeline did not finish. Go on with it with --resume, or give it up with --replace."
+  :run/nothing-unfinished "etl run: this pipeline has no unfinished run to go on with. If the run went on from an earlier one, name that one again with --recover."
   :run/owned              "etl run: this pipeline is running already, in this process or another one."
   :run/plan-changed       "etl run: unfinished run {run} was started from another pipeline, environment or inputs, so it cannot be resumed. Give it up with --replace."
   :run/code-changed       "etl run: unfinished run {run} was started by other code or with other functions registered, or to go on from another earlier run, so it cannot be resumed. Give it up with --replace."

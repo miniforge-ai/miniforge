@@ -24,7 +24,6 @@
   {:miniforge/runtime :jvm-only}
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
-   [ai.miniforge.etl.cursors :as cursors]
    [ai.miniforge.etl.execution :as execution]
    [ai.miniforge.etl.inputs :as inputs]
    [ai.miniforge.etl.outcomes :as outcomes]
@@ -131,19 +130,28 @@
    written, under `context`'s :request/key or, when it has none, the
    canonical paths of both files; stage ids derive from that key and the
    stage names, so running the same pack under the same key gives the same
-   ids, however its paths are written. The plan
-   runs on the execution backend `context` names under :execution/backend,
-   :local when it names none; a kind this runner does not have fails the
-   run before any stage runs. Each call builds its own local backend, so
-   running a pack again under the same key runs it again. `context` is
-   passed through to the backend's `execute-pipeline` (intended for
-   event-stream, log sinks, etc.); its `:logger`, if any, also carries the
-   cursor store's own logging. A caller interrupted while it waits
-   cancels the run, waits for it to stop, and gets its result, with the
-   thread's interrupt flag set again once the run's cursors are persisted.
+   ids, however its paths are written. The plan runs on the execution
+   backend `context` names under :execution/backend, :local when it names
+   none; a kind this runner does not have fails the run before any stage
+   runs. `context` is passed through to the backend's `execute-pipeline`
+   (intended for event-stream, log sinks, etc.); its `:logger`, if any, also
+   carries the cursor store's own logging. A caller interrupted while it
+   waits cancels the run, waits for it to stop, and gets its result, with
+   the thread's interrupt flag set again once what the run leaves is on
+   disk.
+
+   One process at a time runs a key. The run is kept on disk beside the
+   pipeline while it lasts, so that another process can go on with it after
+   this one died. Such an unfinished run is refused, unless `context` says
+   under :runs/unfinished to :resume it or to :replace it. A run that has
+   ended does not stop the next, and leaves :resume nothing to go on with:
+   that is refused too. :runs/directory names another place to keep runs
+   in. See `etl.runs` and `execution/execute!`, also for what the result
+   then says.
 
    An `:incremental` pipeline resumes from the watermark its previous
-   run persisted and writes a new one when this run succeeds — see
+   run persisted, read once this process owns the run, and writes a new
+   one when this run succeeds — see
    `etl.cursors` for which modes and outcomes that covers, and note
    that it owns `:pipeline-run/connector-cursors` in the context it
    hands the runner.
@@ -152,14 +160,18 @@
    became of each record, whose path is in the result under
    :outcomes/path — see `etl.outcomes`. A `context` that names an earlier
    run's id under :outcomes/recover goes on from that file: the run sends
-   no record the earlier one delivered.
+   no record the earlier one delivered. It is admitted under the earlier
+   run's key unless the context has its own. When that is not the pack's
+   own key, the run is found unfinished only by a context that names the
+   earlier run again.
 
    Returns the pipeline-runner result map: schema/success, or
    schema/failure carrying `:pipeline-run` when execution began. A
    failure raised before that — bad inputs, an unsupported connector
    type, a refused admission, an unknown backend, an unreadable cursor
-   file, an earlier run that cannot be recovered — has no run to report and
-   leaves `:pipeline-run` nil."
+   file, an earlier run that cannot be recovered, a run that another
+   process has or left unfinished, a :resume with no run to go on with —
+   has no run to report and leaves `:pipeline-run` nil."
   ([pipeline-path env-path]
    (run-pack pipeline-path env-path {}))
   ([pipeline-path env-path context]
@@ -172,11 +184,7 @@
              admission (admit-and-bind (run-key pipeline-path env-path context) (:inputs loaded))]
          (if (schema/failed? admission)
            admission
-           (let [admitted (:admission admission)
-                 primed   (cursors/prime-context (:logger context) pipeline-path (:pipeline admitted) context)]
-             (if (schema/failed? primed)
-               primed
-               (execution/execute! pipeline-path admitted (with-built-in-transforms (:context primed)))))))))))
+           (execution/execute! pipeline-path (:admission admission) (with-built-in-transforms context))))))))
 
 (defn ^{:stratum 2} validate-pack
   "Load the pipeline at `pipeline-path` with `env-path`, admit and bind it
@@ -194,4 +202,4 @@
           (preflighted (:admission admission)))))))
 
 (comment
-  (run-pack "pipeline.edn" "env.edn" {:execution/backend :local}))
+  (run-pack "pipeline.edn" "env.edn" {:runs/unfinished :resume}))

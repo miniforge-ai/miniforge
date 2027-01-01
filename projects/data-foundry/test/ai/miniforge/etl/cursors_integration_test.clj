@@ -341,7 +341,7 @@
                                                 {:pipeline/mode :incremental} result)))
         (is (= expected (when (.exists (cursor-file pack)) (persisted-offset pack)))))))
 
-  (testing "a watermark that cannot be written fails the run, keeping the run and its execution id"
+  (testing "a watermark that cannot be written fails the run as not over, keeping the run and its execution id"
     (let [pack   (write-pack! :incremental 1)
           run-id #uuid "4c3b2a19-0f8e-4d7c-9b6a-5e4d3c2b1a09"
           result (assoc (run-result :completed one-cursor) :execution/id run-id)
@@ -349,6 +349,7 @@
           out    (cursors/persist-cursors! nil (:pipeline-path pack)
                                            {:pipeline/mode :incremental} result)]
       (is (schema/failed? out))
+      (is (true? (:run/unfinished? out)))
       (is (= (:pipeline-run result) (:pipeline-run out)))
       (is (= run-id (:execution/id out)))))
 
