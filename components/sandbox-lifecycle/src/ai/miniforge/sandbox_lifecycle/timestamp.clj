@@ -34,6 +34,9 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} insertions-before [day]
+  (count (filter #(neg? (compare % day)) leap-days)))
+
 (defn ^{:stratum 1} utc [value]
   (when (string? value)
     (when-let [[_ day minute second-part fraction]
@@ -44,3 +47,10 @@
           [(.toEpochSecond (OffsetDateTime/parse (str day "T" minute ":00Z")))
            second-part (bigdec (str "0." (or fraction "0")))]
           (catch DateTimeException _ nil))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} seconds [value]
+  (when-let [[minute second-part fraction] (utc value)]
+    (let [whole (+ minute (parse-long second-part) (insertions-before (subs value 0 10)))]
+      (.add ^java.math.BigDecimal fraction (bigdec whole)))))

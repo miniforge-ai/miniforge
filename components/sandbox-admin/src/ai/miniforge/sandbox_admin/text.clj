@@ -20,9 +20,10 @@
    does not know reads as unknown, never as healthy."
   (:require
    [ai.miniforge.messages.interface :as messages]
+   [ai.miniforge.sandbox-lifecycle.interface.time :as time]
    [clojure.string :as str])
   (:import
-   [java.time Duration Instant]))
+   [java.time Duration]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -35,16 +36,10 @@
    "failed" :bad "fail" :bad "seed-failed" :bad "refused" :bad "unhealthy" :bad
    "expired" :warn "withdrawn" :warn "uncertain" :warn "pending" :warn "unknown" :warn "unrun" :warn "partial" :warn "unproven" :warn})
 
-(defn- ^{:stratum 0} seconds-between [^Instant start ^Instant end]
-  (max 0 (.getSeconds (Duration/between start end))))
-
-(defn- ^{:stratum 0} seconds-left [^Instant at time]
-  (.getSeconds (Duration/between at (Instant/parse time))))
-
-(defn- ^{:stratum 0} later?
-  "True when `end` is more than `limit` past `start`."
-  [^Duration limit ^Instant start ^Instant end]
-  (pos? (compare (Duration/between start end) limit)))
+(defn- ^{:stratum 0} difference
+  "The page clock is an Instant. Wire values retain their full precision."
+  [start end]
+  (.subtract ^java.math.BigDecimal (time/seconds (str end)) (time/seconds (str start))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -64,14 +59,14 @@
 (defn ^{:stratum 1} past?
   "True when no whole second is left until `time`."
   [{:keys [at]} time]
-  (not (pos? (seconds-left at time))))
+  (< (difference at time) 1))
 
 (defn ^{:stratum 1} stale?
   "True when `time` cannot describe the present: too old, ahead of the clock,
    or missing. `now` holds the time a page is made, `:at`, and the greatest
    age an observation may have, `:stale-after`."
   [{:keys [at stale-after]} time]
-  (or (nil? time) (later? stale-after (Instant/parse time) at) (later? stale-after at (Instant/parse time))))
+  (or (nil? time) (> (abs (difference time at)) (.getSeconds ^Duration stale-after))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -97,16 +92,16 @@
     (str/join " " parts)))
 
 (defn ^{:stratum 2} elapsed
-  "Time from the reported `start` to the instant `end`."
+  "Whole elapsed seconds from the reported start to the reported end or page clock."
   [start end]
-  (span (seconds-between (Instant/parse start) end)))
+  (span (max 0 (long (difference start end)))))
 
 (defn ^{:stratum 2} until
   "How long until `time`, or that it has passed."
   [{:keys [at] :as now} time]
   (if (past? now time)
     (t :time/expired)
-    (t :time/left {:span (span (seconds-left at time))})))
+    (t :time/left {:span (span (long (difference at time)))})))
 
 (defn ^{:stratum 2} cost [{:keys [status amountUsd]}]
   (if (and (contains? #{"reported" "estimated"} status) amountUsd)
@@ -116,8 +111,10 @@
 (defn ^{:stratum 2} age
   "How old an observation is; says so when it is stale or there is none."
   [{:keys [at stale-after]} time]
-  (cond
-    (nil? time) (t :time/never-observed)
-    (later? stale-after at (Instant/parse time)) (t :time/ahead)
-    :else (t (if (later? stale-after (Instant/parse time) at) :time/stale :time/observed)
-             {:span (span (seconds-between (Instant/parse time) at))})))
+  (let [delta (when time (difference time at))
+        limit (.getSeconds ^Duration stale-after)]
+    (cond
+      (nil? delta) (t :time/never-observed)
+      (< delta (- limit)) (t :time/ahead)
+      :else (t (if (> delta limit) :time/stale :time/observed)
+               {:span (span (max 0 (long delta)))}))))
