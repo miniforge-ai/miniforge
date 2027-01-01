@@ -48,8 +48,8 @@
     (is (= [[5 2]] (places ";; (run ctx)\n\"(run ctx)\"\n#_(run ctx)\n(comment (run ctx))\n(run ctx)" "run"))))
   (testing "the name's definition, a require and a declare do not use it"
     (is (empty? (places "(ns a (:require [b :refer [run]]))\n(declare run)\n(defn ^String run [x] (run x))" "run"))))
-  (testing "an interface signature and a generated class's methods are no use, and with-local-vars binds"
-    (is (empty? (places "(definterface I (run [x])) (gen-interface :name I :methods [[run [] void]]) (with-local-vars [run 1] (run 1))" "run"))))
+  (testing "an interface signature, a generated class's methods and a deftest are no use, and with-local-vars binds"
+    (is (empty? (places "(definterface I (run [x])) (gen-interface :name I :methods [[run [] void]]) (with-local-vars [run 1] (run 1)) (deftest t (run))" "run"))))
   (testing "a longer or dotted name is another symbol; an alias must match when given"
     (is (empty? (places "(run+checks x) (run.checks x) (run/checks x)" "run")))
     (is (= [[1 2]] (places "(a/run! x) (b/run! x)" "a/run!")))

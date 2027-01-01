@@ -33,7 +33,7 @@ another. A binding of the name is no use. In the scope of a local of an
 unqualified name, and in a definition of that name, only a qualified symbol
 of it counts. A `defmethod` uses its multimethod. The `ns` form, a
 `declare`, a `gen-class`, and a protocol or interface signature do not
-count, and a test file never counts as a caller. A `:code`
+count. Neither a test file nor a `deftest` counts as a caller. A `:code`
 citation must name a live `deftest`. A criterion with no citation that
 holds gets a finding.
 

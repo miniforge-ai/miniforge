@@ -34,10 +34,10 @@
   #{"bb" "clj" "cljc" "cljd" "cljs" "edn"})
 
 (def ^{:stratum 0} ^:private skipped-heads
-  "Heads of forms that name code without running it: a namespace's
+  "Heads of forms whose code no production run runs: a namespace's
    requires, a forward declaration, a rich comment block, a generated
-   class's methods."
-  #{"comment" "declare" "gen-class" "gen-interface" "ns"})
+   class's methods, a test."
+  #{"comment" "declare" "deftest" "gen-class" "gen-interface" "ns"})
 
 (def ^{:stratum 0} ^:private let-heads
   "Heads of forms that bind locals in a binding vector."
