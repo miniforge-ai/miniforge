@@ -21,6 +21,7 @@
    [ai.miniforge.runtime-signing.interface.protocol :as protocol]
    [ai.miniforge.sandbox-lifecycle.action-record :as record]
    [ai.miniforge.sandbox-lifecycle.action-result :as result]
+   [ai.miniforge.sandbox-lifecycle.result-store :as results]
    [ai.miniforge.sandbox-lifecycle.inspection-schema :as schema])
   (:import (java.util.concurrent.locks ReentrantLock)))
 
@@ -130,5 +131,25 @@
   [ports journal op]
   (when (and (uuid? op) (journal? journal) (plain? ports) (ready? ports) (fn? (:observe-result! ports)))
     (result/receipt! ports journal op)))
+
+(defn ^{:stratum 2} retain-result!
+  "Under the service fence, before journal completion, verify and retain
+   one independent observation of a claimed action. Supply observe-result!
+   from a trusted verifier and confirm-result! returning :allow for the
+   actor, item and proof only after checking current access to both objects
+   and the exact independent evidence. Never infer a new dispatch right."
+  [ports journal row op]
+  (when (and (uuid? op) (plain? row) (plain? (:object row)) (journal? journal) (plain? ports)
+             (ready? ports) (fn? (:observe-result! ports)) (fn? (:confirm-result! ports)))
+    (results/retain! ports journal row op)))
+
+(defn ^{:stratum 2} retained-result!
+  "Read-only observer for complete! and receipt! under the original fence.
+   Supply a fresh confirm-result! with the same obligations as retain-result!.
+   Missing evidence must stay unavailable on restart."
+  [ports journal item]
+  (when (and (plain? item) (uuid? (:operation-id item)) (journal? journal) (plain? ports)
+             (ready? ports) (fn? (:confirm-result! ports)))
+    (results/recover! ports journal item)))
 
 (comment (record! {} nil nil nil))
