@@ -28,6 +28,7 @@
         ai.miniforge/resource-cleanup {:local/root "../../components/resource-cleanup"}
         ai.miniforge/runtime-signing {:local/root "../../components/runtime-signing"}
         ai.miniforge/sandbox-cli {:local/root "../../bases/sandbox-cli"}
+        ai.miniforge/sandbox-mcp {:local/root "../../bases/sandbox-mcp"}
         ai.miniforge/sandbox-http {:local/root "../../bases/sandbox-http"}
         ai.miniforge/sandbox-lifecycle {:local/root "../../components/sandbox-lifecycle"}}
  :aliases {:mfs {:main-opts ["-m" "ai.miniforge.sandbox-cli.main"]}
