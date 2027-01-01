@@ -16,8 +16,14 @@
    :verification/measurements :verification-measurements})
 
 (def ^{:stratum 0} ^:private simulated-material-counts
-  {:experiment-pack 1 :metric-snapshot 1 :convergence 1 :policy 2
-   :verification 1 :verification-measurements 1 :verification-lineage 1 :actuation 1})
+  {[:experiment-pack :experiment-pack] 1
+   [:metric-snapshot :opsv-metric-snapshot] 1
+   [:convergence :review] 1
+   [:policy :operational-policy-proposal] 2
+   [:verification :opsv-verification-report] 1
+   [:verification-measurements :opsv-metric-snapshot] 1
+   [:verification-lineage :opsv-verification-report] 1
+   [:actuation :review] 1})
 
 (defn ^{:stratum 0} reopen [directory refs]
   (mapv (partial artifact/read-published directory) refs))
@@ -57,7 +63,7 @@
   (let [by-id (into {} (map (juxt :artifact/id identity)) records)
         report (first (filter #(= :verification-lineage (material-kind %)) records))]
     (is (= (count records) (count by-id)))
-    (is (= simulated-material-counts (frequencies (map material-kind records))))
+    (is (= simulated-material-counts (frequencies (map (juxt material-kind :artifact/type) records))))
     (assert-report by-id report)
     (doseq [link report-links]
       (assert-link by-id (:artifact/content report) link))))

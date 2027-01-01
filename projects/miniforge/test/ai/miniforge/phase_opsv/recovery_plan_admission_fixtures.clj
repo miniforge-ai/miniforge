@@ -39,7 +39,7 @@
         directory (get-in completed [:execution/opts :opsv/artifact-directory])]
     (is (seq refs))
     (doseq [id refs]
-      (is (= :telemetry (:artifact/type (artifact/read-published directory id))))
+      (is (= :opsv-metric-snapshot (:artifact/type (artifact/read-published directory id))))
       (is (contains? (:opsv/artifact-refs assembly) id)))
     (assoc-in completed [:execution/input :opsv/metric-snapshot-artifact-refs] refs)))
 

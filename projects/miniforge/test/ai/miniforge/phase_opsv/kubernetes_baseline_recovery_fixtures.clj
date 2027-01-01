@@ -28,13 +28,16 @@
 (defn ^{:stratum 0} drift-events [{:keys [ctx]}]
   (filterv #(= :opsv.drift/detected (:event/type %)) (events/get-events (:event-stream ctx))))
 
-(defn ^{:stratum 0} verify [{:keys [ctx] :as fixture} routes]
-  (let [calls (atom [])
-        input (dissoc (:restoration/request fixture) :effect/id)]
-    (with-redefs [transport/start! (partial wire/reply! routes calls) transport/response-fields identity]
-      [(phase/verify-kubernetes-baseline-recovery! ctx input) @calls])))
+(defn ^{:stratum 0} verification-input [fixture]
+  (dissoc (:restoration/request fixture) :effect/id))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} verify [{:keys [ctx] :as fixture} routes]
+  (let [calls (atom [])
+        input (verification-input fixture)]
+    (with-redefs [transport/start! (partial wire/reply! routes calls) transport/response-fields identity]
+      [(phase/verify-kubernetes-baseline-recovery! ctx input) @calls])))
 
 (defn ^{:stratum 1} changed-routes [path value fixture]
   (let [routes (get-in fixture [:native :routes])]
