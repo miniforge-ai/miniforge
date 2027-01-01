@@ -8,15 +8,16 @@
             [ai.miniforge.phase-opsv.boundary.kubernetes-forward-admission :as admission]
             [ai.miniforge.phase-opsv.boundary.kubernetes-forward-readiness :as readiness]
             [ai.miniforge.phase-opsv.messages :as msg]
+            [ai.miniforge.phase-opsv.run-attempt :as attempt]
             [ai.miniforge.phase-opsv.run-control :as control]
             [slingshot.slingshot :refer [try+ throw+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn ^{:stratum 0} launch-if-current! [runtime ctx record start!]
-  (let [grant-permit! (authority/prepare! admission/current-context! runtime (:effect/grant-id record) ctx record)]
-    (when (fn? grant-permit!)
-      (authority/with-permit! runtime ctx grant-permit! #(when-not (control/stopped? (:control runtime)) (start!))))))
+  (let [send! #(when-not (control/stopped? (:control runtime)) (start!))]
+    (attempt/forward! (:control runtime)
+                      (partial authority/prepare-launch! admission/current-context! runtime ctx record send!))))
 
 (defn- ^{:stratum 0} refused [failure]
   {:effect/outcome :failed
@@ -63,14 +64,7 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} admit-forward! [defer! runtime issued ready record prepare-and-launch!]
-  ;; This permit allows preparation only. Do not hold it during the second
-  ;; durable read: launch-if-current! takes a fresh permit for the actual start.
-  (let [approved? (volatile! false)
-        approve! #(do (vreset! approved? true) ::prepare)
-        result (try+ (invoke! runtime issued ready record approve!)
-                     (catch Error error
-                       (if @approved? (do (defer! error) nil) (throw+))))]
-    (if (= ::prepare result) (prepare-and-launch!) result)))
+  (authority/after-approval! (partial invoke! runtime issued ready record) defer! prepare-and-launch!))
 
 (comment
   (admission/snapshot {}))

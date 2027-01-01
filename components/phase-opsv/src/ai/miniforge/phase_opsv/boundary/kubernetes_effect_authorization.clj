@@ -6,9 +6,19 @@
             [ai.miniforge.execution-grant.interface :as grant]
             [ai.miniforge.phase-opsv.boundary.kubernetes-forward-admission :as admission]
             [ai.miniforge.phase-opsv.boundary.kubernetes-grant-window :as window]
-            [slingshot.slingshot :refer [try+]]))
+            [slingshot.slingshot :refer [try+ throw+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(defn ^{:stratum 0} after-approval! [permit! defer! prepare-and-launch!]
+  ;; This permit allows preparation only. Do not hold it during the second
+  ;; durable read: launch-if-current! takes a fresh permit for the actual start.
+  (let [approved? (volatile! false)
+        approve! #(do (vreset! approved? true) ::prepare)
+        result (try+ (permit! approve!)
+                     (catch Error error
+                       (if @approved? (do (defer! error) nil) (throw+))))]
+    (if (= ::prepare result) (prepare-and-launch!) result)))
 
 (defn ^{:stratum 0} prepare! [current-context! runtime id expected record]
   (anomaly/let-ok [ctx (current-context! runtime)
@@ -31,6 +41,10 @@
             (start!))))))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} prepare-launch! [current-context! runtime ctx record start!]
+  (anomaly/let-ok [permit! (prepare! current-context! runtime (:effect/grant-id record) ctx record)]
+    (partial with-permit! runtime ctx permit! start!)))
 
 (defn ^{:stratum 1} call! [current-context! runtime issued ready record start!]
   (let [expected (:context ready)]
