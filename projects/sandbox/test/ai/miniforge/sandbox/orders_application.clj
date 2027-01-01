@@ -51,7 +51,7 @@
 
 (defn ^{:stratum 0} provision! [{:keys [target fence] :as config} runtime basis input]
   (let [approval {:admission basis :principal fx/actor :target target :policy :allow :policy-revision 1
-                  :policy-hash (apply str (repeat 64 "b")) :admitted-at w/epoch :expires-at (.plusSeconds w/epoch 120)}
+                  :policy-hash (apply str (repeat 64 "b")) :admitted-at w/epoch :expires-at (.plusSeconds w/epoch (get config :duration 120))}
         resolve! #(dispatch/resolve-orders % approval input w/epoch)
         settings (acquisition/attach (assoc config :current! (constantly fx/context) :resolve! resolve!) runtime)
         id (:operation-id basis)]

@@ -56,7 +56,10 @@ provider limit of 509 bytes.
 
 For reset, advance the authority counter before any change in writer
 quiescence or permission. Check the pinned revision through handoff.
-For clone, keep one shared authority counter across the pair. Pin its positive
+For clone, bind the earlier access expiry as the pair deadline.
+Both clocks must leave time for the destination command, including
+after the last callback. Pass that deadline to the provider.
+Keep one shared authority counter across the pair. Pin its positive
 revision before checking permissions. Advance the counter under the
 service locks before changing permissions, storage or installation
 identity on either side. Maintain this rule through journal writes

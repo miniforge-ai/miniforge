@@ -34,39 +34,23 @@
   {:ticket (get-in spec [:binding :ticket]) :storage-id (random-uuid)
    :credential-digest (get-in spec [:credential-pin :verifier])})
 
-(defn- ^{:stratum 0} lose-destination! [pair request]
-  (let [lock (java.util.concurrent.locks.ReentrantLock.)
-        checked (atom 0)
-        subject (-> pair
-                    (assoc-in [:destination :service :fence] lock)
-                    (assoc-in [:source :service :allowed?]
-                              (fn [& _]
-                                (when (= 1 (swap! checked inc)) (.unlock lock))
-                                true)))]
-    (.lock lock)
-    (try
-      (is (nil? (clone/deliver! subject request)))
-      (is (= 1 @checked))
-      (finally (when (.isHeldByCurrentThread lock) (.unlock lock))))))
-
-(defn- ^{:stratum 0} lose-during-lookup! [pair request]
-  (let [lock (java.util.concurrent.locks.ReentrantLock.)
-        called (atom false)
-        subject (-> pair
-                    (assoc-in [:destination :service :fence] lock)
-                    (assoc-in [:source :service :storage!] (fn [& _] (reset! called true))))
-        original installation/lookup!
-        lookup! (fn [db scope]
-                  (let [pin (original db scope)]
-                    (when (= (:operation scope) (get-in request [:source :ticket :operation])) (.unlock lock))
-                    pin))]
-    (.lock lock)
-    (try
-      (with-redefs [installation/lookup! lookup!]
-        (is (nil? (clone/deliver! subject request)))
-        (is (not (.isHeldByCurrentThread lock)))
-        (is (false? @called)))
-      (finally (when (.isHeldByCurrentThread lock) (.unlock lock))))))
+(defn- ^{:stratum 0} lose-lock! [pair request]
+  (doseq [step [:approval :lookup :storage]]
+    (let [lock (java.util.concurrent.locks.ReentrantLock.)
+          seen (atom []) original installation/lookup!
+          visit! (fn [k] (swap! seen conj k) (when (= k step) (.unlock lock)) true)
+          subject (-> pair
+                      (assoc-in [(if (= step :storage) :source :destination) :service :fence] lock)
+                      (assoc-in [:source :service :allowed?] (fn [& _] (visit! :approval)))
+                      (assoc-in [:source :service :storage!] (fn [& _] (visit! :storage) (get-in request [:source :storage-id])))
+                      (assoc :authorized? (fn [& _] (visit! :decision))))]
+      (.lock lock)
+      (try
+        (with-redefs [installation/lookup! (fn [db scope] (let [pin (original db scope)] (visit! :lookup) pin))]
+          (is (nil? (clone/deliver! subject request)))
+          (is (not (.isHeldByCurrentThread lock)))
+          (is (= step (peek @seen))))
+        (finally (when (.isHeldByCurrentThread lock) (.unlock lock)))))))
 
 (defn- ^{:stratum 0} stop-source! [pair request]
   (let [spec (get-in pair [:destination :spec])
@@ -135,6 +119,20 @@
           (is (not (access/permitted? subject request :seed (:binding spec) (:pod spec))))
           (is @changed))))))
 
+(defn- ^{:stratum 0} expire-source! [{:keys [deadline] :as pair} request]
+  (let [{:keys [binding pod]} (get-in pair [:destination :spec])
+        now (atom (.minusSeconds deadline 120))
+        late (fn [& _] (reset! now (.minusSeconds deadline 5)) true)
+        subject (assoc-in pair [:source :service :ports :clock] #(deref now))
+        checks (atom 0)
+        old (get-in pair [:destination :service :allowed?])]
+    (is (.isBefore deadline (:expires-at ((get-in pair [:destination :service :live!]) nil))))
+    (is (not (access/allocations? (assoc-in subject [:destination :service :allowed?] late) request :seed)))
+    (reset! now (.minusSeconds deadline 120))
+    (let [last-check! (fn [& args] (when (= 2 (swap! checks inc)) (late)) (apply old args))]
+      (is (not (access/permitted? (assoc-in subject [:destination :service :allowed?] last-check!)
+                                  request :seed binding pod))))))
+
 (defn- ^{:stratum 0} withdraw-source! [pair request]
   (let [revision (java.util.concurrent.atomic.AtomicLong. 1)
         visible (atom true)
@@ -172,20 +170,9 @@
 
 (defn- ^{:stratum 0} deny! [pair request]
   (let [deliver! #(clone/deliver! pair %)]
-    (let [fence (java.util.concurrent.locks.ReentrantLock.)
-          called (atom false)
-          lost (-> pair
-                   (assoc-in [:source :service :fence] fence)
-                   (assoc-in [:source :service :storage!]
-                             (fn [& _] (.unlock fence) (get-in request [:source :storage-id])))
-                   (assoc :authorized? (fn [& _] (reset! called true) false)))]
-      (.lock fence)
-      (try
-        (is (nil? (clone/deliver! lost request)))
-        (is (false? @called))
-        (finally (when (.isHeldByCurrentThread fence) (.unlock fence)))))
     (is (nil? (clone/deliver! (dissoc pair :operation) request)))
-    (doseq [bad [(dissoc pair :authority-revision) (dissoc pair :revision) (assoc pair :revision 2)]]
+    (doseq [bad [(dissoc pair :deadline) (assoc pair :deadline (.plusSeconds (:deadline pair) 1))
+                 (dissoc pair :authority-revision) (dissoc pair :revision) (assoc pair :revision 2)]]
       (is (nil? (clone/deliver! bad request))))
     (is (nil? (clone/deliver! (assoc pair :operation (random-uuid)) request)))
     (is (nil? (deliver! (assoc request :revision 2))))
@@ -200,7 +187,7 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} exercise! [boundary service spec source _]
-  (let [[destination other state] (fixtures/destination! service spec)
+  (let [[destination other state] (fixtures/destination! (assoc service :duration 180) spec)
         request {:source (side spec) :destination (side other) :revision 1 :project "orders-copy"}
         allowed (atom true)
         op (fixtures/action! service spec :clone)
@@ -208,24 +195,26 @@
                                           (contains? #{:create-destination :read-source :seed :read} action)))
         from (constantly (get-in request [:source :storage-id]))
         to (constantly (get-in request [:destination :storage-id]))
-        pair {:operation op :authority-revision (java.util.concurrent.atomic.AtomicLong. 1) :revision 1
+        pair {:operation op :deadline (:expires-at ((:live! service) nil)) :authority-revision (java.util.concurrent.atomic.AtomicLong. 1) :revision 1
               :source {:service (assoc service :storage! from) :spec spec}
               :destination {:service (assoc destination :storage! to) :spec other} :authorized? permitted?}]
     (reset! (:acknowledge? source) true)
     (is (= {:revision 1} (baseline/deliver! service spec)))
     (is (= 1 (:ledger/revision (baseline/verify! service spec))))
     (deny! pair request)
-    (lose-destination! pair request)
-    (lose-during-lookup! pair request)
+    (lose-lock! pair request)
     (stop-source! pair request)
     (stop-between! pair request)
+    (expire-source! pair request)
     (stop-data! pair request)
     (replace-allocation! pair request (if (= boundary :source) :source :destination))
     (withdraw-source! pair request)
     (withdraw-destination! pair request)
     (withdraw-data! pair request (if (= boundary :source) :source :destination))
     (is (empty? @(:calls state)))
-    (is (nil? (clone/deliver! pair request)))
+    (let [execute! env/exec-on-workload!]
+      (with-redefs [env/exec-on-workload! (fn [& args] (is (= (:deadline pair) (last args))) (apply execute! args))]
+        (is (nil? (clone/deliver! pair request)))))
     (is (nil? (clone/deliver! pair request)))
     (is (= [:seed] @(:calls state)))
     (reset! allowed false)

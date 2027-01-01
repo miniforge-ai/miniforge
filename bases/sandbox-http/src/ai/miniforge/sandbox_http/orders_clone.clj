@@ -58,7 +58,7 @@
    fences, advance it before any permission, storage or installation
    change on either side, even during callbacks, ledger writes and
    application handoff. Never reuse a revision.
-   Reconcile before access."
+   Pin :deadline to the earlier access expiry. Reconcile before access."
   [pair request]
   (invoke! pair request :seed))
 

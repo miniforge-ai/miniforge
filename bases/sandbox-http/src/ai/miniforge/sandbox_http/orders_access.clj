@@ -38,6 +38,12 @@
 (defn ^{:stratum 0} running? [service ticket]
   (= :clear (cancel/state! service (:operation ticket))))
 
+(defn ^{:stratum 0} time-left? [{:keys [source destination deadline]}]
+  (let [timeout (get-in destination [:spec :timeout-ms])]
+    (and (instance? Instant deadline) (pos-int? timeout)
+         (every? #(.isBefore (.plusMillis ^Instant ((get-in % [:service :ports :clock])) timeout) deadline)
+                 [source destination]))))
+
 (defn- ^{:stratum 0} candidate! [{:keys [target tenant live!]} ticket]
   (let [{:keys [operation]} ticket]
     (when (and (uuid? operation) (= target (:target ticket)) (= tenant (:tenant ticket)))
@@ -51,12 +57,14 @@
                       (or (and (not paired?) (not (contains? service :authority)))
                           (unchanged? (:authority service))))
         ticket (:ticket binding)
-        live (when (and (locked?) (running? service ticket) (locked?)) (candidate! service ticket))]
+        live (when (and (locked?) (running? service ticket) (locked?)) (candidate! service ticket))
+        deadline (if paired? (get-in service [:authority :deadline]) (:expires-at live))]
     (when (and live (locked?) (= (:operation ticket) (:operation-id live))
                (= binding (admission/delivery-binding! ports live)) (locked?)
-               (true? (allowed? action binding pod)) (locked?)
-               (.isBefore (.plusMillis ^Instant ((:clock ports)) timeout-ms) ^Instant (:expires-at live))
-               (locked?) (running? service ticket) (locked?))
+               (instance? Instant deadline) (not (.isAfter ^Instant deadline (:expires-at live)))
+               (true? (allowed? action binding pod)) (locked?) (running? service ticket) (locked?)
+               (.isBefore (.plusMillis ^Instant ((:clock ports)) timeout-ms) deadline)
+               (or (not paired?) (time-left? (:authority service))) (locked?))
       live)))
 
 ;------------------------------------------------------------------------------ Layer 2

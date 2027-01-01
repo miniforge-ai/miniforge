@@ -46,7 +46,9 @@
 (defn- ^{:stratum 1} pinned? [{:keys [source destination] :as pair} request]
   (let [live? #(current? pair)]
     (and (live?) (same-allocation? live? source (:source request))
-         (live?) (same-allocation? live? destination (:destination request)) (live?))))
+         (live?) (same-allocation? live? destination (:destination request)) (live?)
+         (access/time-left? pair) (access/held? (get-in source [:service :fence]))
+         (access/held? (get-in destination [:service :fence])) (access/unchanged? pair))))
 
 (defn- ^{:stratum 1} guarded [pair {:keys [service]} peer]
   (let [allowed? (fn [action binding pod]
