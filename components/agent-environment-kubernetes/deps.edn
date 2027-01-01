@@ -4,8 +4,10 @@
         ai.miniforge/anomaly {:local/root "../anomaly"}
         ai.miniforge/conformance {:local/root "../conformance"}
         ai.miniforge/content-hash {:local/root "../content-hash"}
+        ai.miniforge/file-durability {:local/root "../file-durability"}
         ai.miniforge/kubernetes-target {:local/root "../kubernetes-target"}
         ai.miniforge/messages {:local/root "../messages"}
+        ai.miniforge/resource-cleanup {:local/root "../resource-cleanup"}
         ai.miniforge/subprocess {:local/root "../subprocess"}
         cheshire/cheshire {:mvn/version "5.13.0"}
         metosin/malli {:mvn/version "0.16.4"}
